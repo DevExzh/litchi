@@ -35,7 +35,11 @@ fn rejected_rule_operands_name_the_assignment() {
                 "whole" => NewNode::wire("dataValidation").prop(Key::wire("formula1"), "0"),
                 _ => NewNode::wire("dataValidation").prop(Key::wire("operator"), "greaterThan"),
             };
-            for formula in ["(A1,B1)", "A1:B2 B1:B3", "{1,2}"] {
+            for formula in ["(A1,B1)", "A1:B2 B1:B3", "{1,2}", "A1:INDEX(A1:A5,2)"] {
+                if format == FileFormat::Xls && formula.contains("INDEX") {
+                    // BIFF8 checks the consumer's operand class while encoding.
+                    continue;
+                }
                 let value = match kind {
                     "list" => format!("={formula}"),
                     _ if threshold => format!("formula:{formula}"),

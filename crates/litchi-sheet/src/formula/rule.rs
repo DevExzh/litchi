@@ -28,7 +28,8 @@ pub fn refusal(format: FileFormat, expr: &Expr) -> Option<&'static str> {
                     Some("Excel does not accept an intersection in this rule formula")
                 },
                 Expr::Binary(BinaryOp::Range, first, last)
-                    if format == FileFormat::Xlsx && !(cell(first) && cell(last)) =>
+                    if (format == FileFormat::Xlsx || (format == FileFormat::Xlsb && restricted))
+                        && !(cell(first) && cell(last)) =>
                 {
                     Some("Excel does not accept this range operator in a rule formula")
                 },
