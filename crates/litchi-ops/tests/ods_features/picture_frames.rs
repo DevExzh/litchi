@@ -891,3 +891,20 @@ fn row_and_cell_prefixes_keep_the_same_drawing_origins() {
         Some("9")
     );
 }
+
+#[test]
+fn relocation_retains_local_drawing_namespaces() {
+    let file = modify(&anchored(), |s| {
+        s.replace(
+            "<table:table-cell><draw:frame",
+            r#"<table:table-cell xmlns:local="http://www.w3.org/1999/xlink"><draw:frame"#,
+        )
+        .replace(" xlink:href=", " local:href=")
+    });
+    assert_drawing_namespaces(&file);
+    let moved = file
+        .set(PIC, props! {Key::wire("x")=>7,Key::wire("y")=>5})
+        .must();
+    assert_drawing_namespaces(&moved);
+    assert_eq!(prop(&moved, PIC, "src"), prop(&file, PIC, "src"));
+}

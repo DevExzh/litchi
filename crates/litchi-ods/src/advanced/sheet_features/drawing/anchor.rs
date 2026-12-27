@@ -205,7 +205,29 @@ pub(crate) fn relocate(
             "cannot detach a grouped picture".into(),
         ));
     }
-    let markup = xml[span.start..span.end].to_owned();
+    // A binding on a source cell or row disappears on relocation. Carry
+    // these declarations with the frame, respecting nearer declarations.
+    let mut inherited = std::collections::BTreeMap::new();
+    let mut parent = span.parent;
+    while let Some(i) = parent.filter(|&i| i != table) {
+        let owner = &spans[i];
+        if xml[owner.start..owner.tag_end].contains("xmlns") {
+            for (prefix, uri) in crate::advanced::root_namespace_bindings(&xml, &spans, i)? {
+                inherited.entry(prefix).or_insert(uri);
+            }
+        }
+        parent = owner.parent;
+    }
+    let raw = &xml[span.start..span.end];
+    let markup = if inherited.is_empty() {
+        raw.to_owned()
+    } else {
+        let declared = crate::advanced::root_namespace_bindings(&xml, &spans, at)?
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
+        crate::advanced::bind_fragment_namespaces(raw, &inherited, &declared)?
+    };
     let insertion = insert(&xml, &spans, table, cell, markup.clone())?;
     if insertion.0.contains(&span.start) {
         // Both changes occupy a single repeated cell or row. Split its
