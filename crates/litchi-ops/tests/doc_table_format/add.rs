@@ -189,3 +189,34 @@ fn replay_inserts_tables_around_the_original_paragraphs() {
         assert_eq!(file.dump().unwrap().items(), dump.items());
     }
 }
+
+#[test]
+fn replay_keeps_preferred_widths_when_word_apportions_the_spacing() {
+    let file = create(FileFormat::Doc)
+        .unwrap()
+        .batch(
+            &[table(Props::from_wire([
+                ("data", "left,right"),
+                ("colWidths", "2200,4000"),
+                ("cellSpacing", "30"),
+            ]))],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    let mut bytes = file.to_bytes().unwrap();
+    // The grid of the resaved table includes the spacing. The TC80s
+    // still specify the original preferred widths.
+    let def = [8, 0xd6, 48, 0, 2, 0, 0, 0x98, 8, 0x38, 0x18];
+    let start = bytes.windows(def.len()).position(|w| w == def).unwrap();
+    bytes[start + 7..start + 9].copy_from_slice(&2228i16.to_le_bytes());
+    let file = open_bytes(bytes).unwrap();
+    let replay = create(FileFormat::Doc)
+        .unwrap()
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        read(replay.file(), TABLE, "colWidths").as_deref(),
+        Some("2200dxa,4000dxa")
+    );
+}

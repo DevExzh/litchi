@@ -7,7 +7,7 @@ impl Node<'_> {
     pub(crate) fn replay_table(&self) -> Option<(&litchi_doc::Table, String)> {
         match self.item() {
             super::Item::Table(table) if self.doc.parsed().sections().len() == 1 => {
-                Some((table, grid(table)?))
+                Some((table, grid(table, true)?))
             },
             _ => None,
         }
@@ -43,38 +43,45 @@ fn uniform<T: PartialEq>(
 
 // DOC has no separate grid. Only report a width list when it describes
 // every row, including any direct cell preferences.
-fn grid(table: &litchi_doc::Table) -> Option<String> {
+fn grid(table: &litchi_doc::Table, replay: bool) -> Option<String> {
     use litchi_doc::parts::tap::WidthType;
     use std::fmt::Write;
-    let first = &table.iter_rows().next()?.properties()?.cell_boundaries;
-    let widths = |pair: &[i16]| i32::from(pair[1]) - i32::from(pair[0]);
-    let cols = first.len().checked_sub(1)?;
+    let cols = table.column_count().ok()?;
     if !(1..=63).contains(&cols) {
         return None;
     }
-    for row in table.iter_rows() {
+    let mut widths = [0; 63];
+    for (r, row) in table.iter_rows().enumerate() {
         let p = row.properties()?;
         if row.cell_count().ok()? != cols
-            || p.cell_boundaries.len() != first.len()
+            || p.cell_boundaries.len() != cols + 1
             || p.cell_properties.len() != cols
-            || p.cell_boundaries
-                .windows(2)
-                .map(widths)
-                .ne(first.windows(2).map(widths))
         {
             return None;
         }
-        for (cell, w) in p.cell_properties.iter().zip(first.windows(2).map(widths)) {
-            if cell
-                .preferred_width
-                .is_some_and(|p| p.width_type != WidthType::Twips || i32::from(p.value) != w)
-            {
+        // When cells have spacing Word redistributes the grid on save.
+        // Replay the original preferences if they still fill the same span.
+        let spaced = replay && p.cell_spacing.is_some_and(|s| s.width != 0);
+        let mut total = 0;
+        for (i, edges) in p.cell_boundaries.windows(2).enumerate() {
+            let actual = i32::from(edges[1]) - i32::from(edges[0]);
+            let w = match p.cell_properties[i].preferred_width {
+                Some(w) if w.width_type == WidthType::Twips => i32::from(w.value),
+                Some(_) => return None,
+                None => actual,
+            };
+            if (!spaced && w != actual) || (r != 0 && w != widths[i]) {
                 return None;
             }
+            widths[i] = w;
+            total += w;
+        }
+        if total != i32::from(p.cell_boundaries[cols]) - i32::from(p.cell_boundaries[0]) {
+            return None;
         }
     }
     let mut grid = String::new();
-    for width in first.windows(2).map(widths) {
+    for &width in &widths[..cols] {
         if !(1..=31680).contains(&width) {
             return None;
         }
@@ -101,7 +108,7 @@ pub(super) fn table_value(table: &litchi_doc::Table, index: usize) -> Option<Val
         } else {
             "fixed"
         })),
-        5 => Some(Value::Text(Cow::Owned(grid(table)?))),
+        5 => Some(Value::Text(Cow::Owned(grid(table, false)?))),
         6 => Some(Value::Int(i64::from(uniform(table, |p| {
             Some(p.cell_spacing?.width)
         })?))),
