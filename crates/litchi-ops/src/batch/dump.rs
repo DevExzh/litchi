@@ -1879,6 +1879,13 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     runs += 1;
                     continue;
                 }
+                #[cfg(feature = "docx")]
+                if kind == ElementKind::Run
+                    && out.format == FileFormat::Docx
+                    && docx::split_run(out, path, &text, &add, &rest, &mut runs)
+                {
+                    continue;
+                }
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
                     add.push(crate::Key::wire("text"), break_lines(&text));

@@ -271,12 +271,7 @@ pub(super) fn plan(
     candidate
         .get_part_mut(&source.presentation_name)?
         .set_blob(xml);
-    let captured = super::model::capture_with_provenance_and_semantic_limits(
-        &candidate,
-        source.limits,
-        source.physical_source_provenance,
-        source.owner_state.semantic_limits.clone(),
-    )?;
+    let captured = super::model::capture_with_parent_snapshot(&candidate, source)?;
     if captured
         .slides
         .get(position)
@@ -356,4 +351,51 @@ fn available_name(source: &Snapshot) -> Result<PackURI> {
         }
     }
     Err(refuse("no collision-free slide part name is available"))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parts::take_source_xml_scans;
+    use crate::{Package, Result};
+    use litchi_core::Position;
+
+    fn deck(slides: usize) -> Result<Package> {
+        let mut builder = crate::builder::Builder::new()?;
+        let presentation = builder.presentation()?;
+        for index in 0..slides {
+            let slide = presentation.add_slide()?;
+            slide.add_text_box(&format!("slide {index}"), 36, 36, 144, 54);
+        }
+        Package::from_reader(std::io::Cursor::new(builder.build()?.to_bytes()?))
+    }
+
+    /// An insertion must not read the slides it leaves alone, or a deck that
+    /// is built slide by slide takes quadratic time.
+    #[test]
+    fn an_insertion_scans_only_the_new_and_the_staged_slides() -> Result<()> {
+        let scans = |slides: usize, staged: bool| -> Result<usize> {
+            let source = deck(slides)?.opened_presentation()?;
+            let mut edit = source.edit();
+            if staged {
+                assert!(edit.set_shape_text(0, 0, "changed")?);
+            }
+            take_source_xml_scans();
+            edit.insert_slide_located(Position::new(1), "Blank")?;
+            let scans = take_source_xml_scans();
+            let commit = edit.commit()?;
+            let snapshot = commit.snapshot();
+            let cold = super::super::model::capture_with_provenance(
+                &snapshot.package,
+                snapshot.limits,
+                snapshot.physical_source_provenance,
+            )?;
+            assert_eq!(snapshot.slides(), cold.slides());
+            assert_eq!(snapshot.revision(), cold.revision());
+            Ok(scans)
+        };
+        assert_eq!(scans(2, false)?, scans(20, false)?);
+        // The slide staged before the insertion is proved once.
+        assert_eq!(scans(20, true)?, scans(20, false)? + 1);
+        Ok(())
+    }
 }

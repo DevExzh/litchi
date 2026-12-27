@@ -8,6 +8,7 @@
 //! zero-based coordinates; relative references of shared formulas are
 //! resolved against their cell before they enter the tree.
 
+pub mod classes;
 pub mod functions;
 pub mod open;
 mod origin;

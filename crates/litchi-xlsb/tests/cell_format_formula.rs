@@ -440,3 +440,114 @@ fn cell_format_materializes_absent_style_resources_without_restyling_its_neighbo
         );
     }
 }
+
+#[test]
+fn equal_text_repairs_old_formula_tokens_and_preserves_excel_tokens() {
+    use litchi_xlsb::formula::ParsedFormula;
+    let mut sheet = builder::Worksheet::new("Sheet1");
+    let values = [
+        (
+            "COLUMN(B1)",
+            vec![0x44, 0, 0, 0, 0, 1, 0xc0, 0x42, 1, 9, 0],
+            true,
+        ),
+        (
+            "IFERROR(1,2)",
+            vec![
+                0x1e, 1, 0, 0x19, 0x80, 7, 0, 0x1e, 2, 0, 0x19, 8, 2, 0, 0x41, 0xe0, 1,
+            ],
+            true,
+        ),
+        (
+            "CHOOSE(2,10,20)",
+            vec![
+                0x1e, 2, 0, 0x19, 4, 2, 0, 6, 0, 7, 0, 14, 0, 0x1e, 10, 0, 0x19, 8, 10, 0, 0x1e,
+                20, 0, 0x19, 8, 3, 0, 0x42, 3, 100, 0,
+            ],
+            true,
+        ),
+        (
+            "SUM(A1:A2)",
+            vec![
+                0x25, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0xc0, 0, 0xc0, 0x19, 0x10, 0, 0,
+            ],
+            false,
+        ),
+    ];
+    for (row, (_, tokens, repair)) in (0..).zip(&values) {
+        sheet.set_cell_formula_binary(
+            row,
+            3,
+            0.0.into(),
+            ParsedFormula {
+                rgce: tokens.clone(),
+                rgcb: Vec::new(),
+            },
+            *repair,
+            0,
+        );
+    }
+    let mut builder = Builder::new();
+    builder.add_worksheet(sheet);
+    let package = builder.build().unwrap();
+    let mut edit = package
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    for (row, (text, _, repair)) in (0..).zip(values) {
+        assert_eq!(formula(package.workbook().unwrap(), row, 3).0, text);
+        assert_eq!(
+            edit.set_formula_text(at(row, 3), text).unwrap(),
+            repair,
+            "{text}"
+        );
+        assert!(!edit.set_formula_text(at(row, 3), text).unwrap());
+    }
+    let after = edit.commit().unwrap().into_package();
+    let mut edit = after
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    assert!(edit.set_formula_text(at(0, 3), "ROW(B1)").unwrap());
+    assert!(edit.set_formula_text(at(0, 3), "COLUMN(B1)").unwrap());
+    assert!(edit.commit().unwrap().patch().is_noop());
+}
+
+#[test]
+fn displayed_reference_errors_keep_their_original_tokens() {
+    use litchi_xlsb::formula::ParsedFormula;
+    let mut sheet = builder::Worksheet::new("Sheet1");
+    for (row, (token, width)) in (0..).zip([(0x4a, 7), (0x4b, 13), (0x5c, 9), (0x5d, 15)]) {
+        // IFERROR(#REF!,2) as a reference error followed by Excel's jump.
+        let mut rgce = vec![token];
+        rgce.resize(width, 0);
+        rgce.extend([0x19, 0x80, 3, 0, 0x1e, 2, 0, 0x19, 8, 2, 0, 0x41, 0xe0, 1]);
+        sheet.set_cell_formula_binary(
+            row,
+            3,
+            2.0.into(),
+            ParsedFormula { rgce, rgcb: vec![] },
+            false,
+            0,
+        );
+    }
+    let mut builder = Builder::new();
+    builder.add_worksheet(sheet);
+    let package = builder.build().unwrap();
+    let mut edit = package
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    for row in 0..4 {
+        let text = formula(package.workbook().unwrap(), row, 3).0;
+        assert_eq!(text, "IFERROR(#REF!,2)");
+        assert!(!edit.set_formula_text(at(row, 3), &text).unwrap());
+    }
+    assert!(edit.commit().unwrap().patch().is_noop());
+}

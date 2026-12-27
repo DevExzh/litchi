@@ -200,7 +200,7 @@ impl Edit {
         let old = [bounds.x(), bounds.y(), bounds.width(), bounds.height()];
         let to: [i64; 4] = std::array::from_fn(|i| axes[i].unwrap_or(old[i]));
         let span = ranges(&scene, xml, &[at])?.remove(0);
-        let element = reframed(&xml[span.clone()], to).map_err(|e| match e.refusal() {
+        let element = reframed(&xml[span.clone()], id, to).map_err(|e| match e.refusal() {
             Some(reason) => unplaced(reason.reason()),
             None => e,
         })?;
