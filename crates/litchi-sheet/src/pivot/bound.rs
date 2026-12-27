@@ -19,19 +19,42 @@ impl Bound {
         {
             return Self::Number(number);
         }
-        let unclear = digits
-            // Signs, currencies, months and the halves of a day.
-            && text.split(|c: char| !c.is_alphabetic())
-                .filter(|word| !word.is_empty())
-                .all(|word| {
-                    let word = word.to_lowercase();
-                    static WORDS: &str = "january february march april may june july august \
-                                          september october november december";
-                    (!text.starts_with(char::is_alphabetic)
-                        && matches!(&*word, "a" | "p" | "am" | "pm" | "e"))
-                        || word.len() > 2 && WORDS.split(' ').any(|month| month.starts_with(&word))
-                });
-        if unclear { Self::Unclear } else { Self::Text }
+        if !digits {
+            return Self::Text;
+        }
+        // Signs, currencies, months and the halves of a day leave the text
+        // unclear. Any other word makes it a text.
+        static MONTHS: &[&str] = &[
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+        ];
+        let named = text.starts_with(char::is_alphabetic);
+        for word in text.split(|c: char| !c.is_alphabetic()) {
+            // One or two letters can shorten the halves of a day only.
+            let names = match word.len() {
+                0 => continue,
+                1 | 2 if named => return Self::Text,
+                1 | 2 => &["am", "pm", "e"],
+                _ => MONTHS,
+            };
+            if !names.iter().any(|name| {
+                name.get(..word.len())
+                    .is_some_and(|start| super::selection::alike(start, word))
+            }) {
+                return Self::Text;
+            }
+        }
+        Self::Unclear
     }
 }
 

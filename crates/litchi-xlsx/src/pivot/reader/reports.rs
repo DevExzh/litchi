@@ -459,17 +459,30 @@ impl Axes {
     /// whether it includes inner fields. Excel's "Repeat All Item Labels"
     /// marks every field. Other choices of single fields have no setting.
     fn repeated(&self, marked: &[u32]) -> (Option<bool>, bool) {
-        let outer = |field: &u32| self.outer.contains(&Some(*field));
-        if !self.fields.iter().any(|field| marked.contains(field)) {
-            return (Some(false), false);
+        let outer = |field: u32| self.outer[0] == Some(field) || self.outer[1] == Some(field);
+        let (mut all, mut first) = (true, true);
+        for &field in &self.parents {
+            let on = holds(marked, field);
+            all &= on;
+            first &= on == outer(field);
         }
-        let all = self.parents.iter().all(|field| marked.contains(field));
-        let first = (self.parents.iter()).all(|field| marked.contains(field) == outer(field));
-        (
-            (all || first).then_some(true),
-            all && !marked.iter().all(outer),
-        )
+        let (mut any, mut inner) = (false, false);
+        for &field in marked {
+            any |= holds(&self.fields, field);
+            inner |= !outer(field);
+        }
+        if any {
+            ((all || first).then_some(true), all && inner)
+        } else {
+            (Some(false), false)
+        }
     }
+}
+
+// The lists are short, so one plain search serves all callers.
+#[inline(never)]
+fn holds(fields: &[u32], field: u32) -> bool {
+    fields.contains(&field)
 }
 
 fn inspect(report: &mut Report, xml: &[u8], axes: &Axes) -> Result<()> {

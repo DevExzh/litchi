@@ -5,6 +5,7 @@ use super::calculate::{Datum, Summary};
 use super::grid::{datum, member};
 use super::view::View;
 use super::{Order, Result, Selection, Source, bad, cache::Item, unsupported};
+use std::cmp::Ordering;
 
 // Excel's built-in English custom lists. Other labels retain their lexical order.
 pub(super) fn calendar(label: &str) -> i64 {
@@ -15,14 +16,17 @@ pub(super) fn calendar(label: &str) -> i64 {
         "January February March April May June July August September October November December",
     ];
     for list in LISTS {
-        if let Some(i) = list
-            .split_ascii_whitespace()
-            .position(|s| label.eq_ignore_ascii_case(s))
-        {
+        if let Some(i) = list.split_ascii_whitespace().position(|s| alike(label, s)) {
             return i as i64;
         }
     }
     12
+}
+
+// Kept out of line: the compiler would repeat it for each entry of a list.
+#[inline(never)]
+pub(super) fn alike(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
 }
 
 /// Property spelling, SpreadsheetML filter type and custom filter operator.
@@ -59,39 +63,45 @@ pub struct LabelFilter {
 impl LabelFilter {
     fn parse(source: &Source, view: &View, text: &str) -> Result<Self> {
         let invalid = || bad("labelFilter", "expected field:comparison:value");
+        let bytes = text.as_bytes();
         if source.cache.cache_fields.iter().any(|f| {
-            f.name.contains(':')
-                && text
-                    .get(..f.name.len())
-                    .is_some_and(|part| part.eq_ignore_ascii_case(&f.name))
-                && text.as_bytes().get(f.name.len()) == Some(&b':')
+            let name = f.name.as_bytes();
+            bytes.get(name.len()) == Some(&b':')
+                && name.contains(&b':')
+                && bytes[..name.len()].eq_ignore_ascii_case(name)
         }) {
             return Err(unsupported(
                 "labelFilter",
                 "the row heading contains a colon",
             ));
         }
-        let (name, rest) = text.split_once(':').ok_or_else(invalid)?;
-        let (kind, value) = rest.split_once(':').ok_or_else(invalid)?;
+        let mut parts = text.splitn(3, ':');
+        let (Some(name), Some(kind), Some(mut first)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return Err(invalid());
+        };
         let op = LABELS
             .iter()
-            .position(|l| l.0.eq_ignore_ascii_case(kind))
+            .position(|l| alike(l.0, kind))
             .ok_or_else(invalid)?;
-        let (first, second) = if op >= 10 {
-            let pair = value
-                .split_once([':', ','])
-                .filter(|(_, b)| !b.is_empty())
-                .ok_or_else(invalid)?;
-            if pair.1.contains([':', ',']) {
+        let mut second = "";
+        if op >= 10 {
+            let mut separators = first
+                .bytes()
+                .enumerate()
+                .filter(|(_, b)| matches!(b, b':' | b','));
+            let at = separators.next().ok_or_else(invalid)?.0;
+            if separators.next().is_some() {
                 return Err(unsupported(
                     "labelFilter",
                     "a between filter needs two unambiguous bounds",
                 ));
             }
-            pair
-        } else {
-            (value, "")
-        };
+            (first, second) = (&first[..at], &first[at + 1..]);
+            if second.is_empty() {
+                return Err(invalid());
+            }
+        }
         Self::bind(source, view, name, op, first, second)
     }
     fn bind(
@@ -111,10 +121,9 @@ impl LabelFilter {
         if first.is_empty() {
             return Err(invalid());
         }
-        if [first, second]
-            .iter()
-            .any(|v| v.contains(['*', '?', '~']) || v.encode_utf16().count() > 255)
-        {
+        if [first, second].iter().any(|v| {
+            v.bytes().any(|b| matches!(b, b'*' | b'?' | b'~')) || v.encode_utf16().count() > 255
+        }) {
             return Err(unsupported(
                 "labelFilter",
                 "expected a short literal caption",
@@ -146,115 +155,97 @@ impl LabelFilter {
     /// equals texts of the same value too, but excludes just the number.
     /// Numbers come before every text bound.
     fn keep(&self, items: &[Item], key: fn(&str) -> Box<str>) -> Result<Vec<bool>> {
-        let refuse = |why| unsupported("labelFilter", why);
-        let unclear = || refuse("Excel may read this value as a number or a date");
+        let op = self.op;
         let (a, b) = (key(&self.first), key(&self.second));
         let low = Bound::of(&self.first);
-        let high = (self.op > 9).then(|| Bound::of(&self.second));
+        let high = if op > 9 { Bound::of(&self.second) } else { low };
         // These compare the displayed text of every label.
-        let part = matches!(self.op, 2..=5);
-        let has = |kind: fn(&Item) -> bool| items.iter().any(kind);
-        let ordered = self.op > 5;
-        let symbol = |text: &str| !text.starts_with(char::is_alphabetic);
-        if part {
-        } else if low == Bound::Unclear && self.op != 0 || high == Some(Bound::Unclear) {
-            return Err(unclear());
-        } else if self.op != 0
-            && [&self.first, &self.second].iter().any(|v| {
-                ["true", "false"]
-                    .iter()
-                    .any(|word| v.trim().eq_ignore_ascii_case(word))
-            })
-        {
-            return Err(refuse("only equals can compare with a truth value"));
-        } else if matches!(low, Bound::Number(_)) && has(|item| matches!(item, Item::Error(_))) {
-            return Err(refuse("a number cannot be compared with error labels"));
-        } else if (low == Bound::Text && matches!(high, Some(Bound::Number(_))))
-            || (self.op == 11 && matches!(low, Bound::Number(_)) && high == Some(Bound::Text))
-        {
-            return Err(refuse("a range needs two numbers or two texts"));
-        } else if ordered
-            && low == Bound::Text
-            && (symbol(&a) || (self.op > 9 && symbol(&b)))
-            && has(|item| matches!(item, Item::Number(_)))
-        {
-            return Err(refuse("numbers cannot be compared with this text"));
+        let part = matches!(op, 2..=5);
+        // Some bounds have a known result only in a field without these.
+        let (mut numbers, mut errors) = (false, false);
+        for item in items {
+            numbers |= matches!(item, Item::Number(_));
+            errors |= matches!(item, Item::Error(_));
         }
+        let symbol = |text: &str| !text.starts_with(char::is_alphabetic);
+        let truth = |text: &str| alike(text, "true") || alike(text, "false");
+        let unknown = !part
+            && match (low, high) {
+                (Bound::Number(_), Bound::Number(_)) => errors,
+                // A range from a number to a text holds nothing.
+                (Bound::Number(_), Bound::Text) => errors || op == 11,
+                (Bound::Text, Bound::Text) => {
+                    (op != 0 && (truth(&a) || truth(&b)))
+                        || (op > 5 && numbers && (symbol(&a) || (op > 9 && symbol(&b))))
+                },
+                (Bound::Unclear, _) => op != 0,
+                _ => true,
+            };
         let mut keep = Vec::new();
         for item in items {
-            let text;
-            let name = match item {
-                Item::String(s) => s.as_str(),
-                Item::Missing => "(blank)",
-                Item::DateTime(_) => return Err(refuse("date filters require a calendar")),
-                _ => {
-                    text = item.as_string();
-                    &text
+            let text = item.as_string();
+            let mut name = text.as_str();
+            // What Excel reads in the label itself.
+            let mut value = Bound::Text;
+            match item {
+                Item::Missing => name = "(blank)",
+                Item::Number(n) => value = Bound::Number(*n),
+                Item::String(s) => value = Bound::of(s),
+                Item::DateTime(_) => {
+                    return Err(unsupported(
+                        "labelFilter",
+                        "date filters require a calendar",
+                    ));
                 },
-            };
-            let number = match item {
-                Item::Number(n) => Some(*n),
+                _ => {},
+            }
+            let name = key(name);
+            let same = name == a;
+            if unknown
+                || (op == 0
+                    && !same
+                    && low != Bound::Text
+                    && value != Bound::Text
+                    && (low == Bound::Unclear || value == Bound::Unclear))
+            {
+                return Err(unsupported(
+                    "labelFilter",
+                    "it is not known which labels Excel keeps for this value",
+                ));
+            }
+            let number = match value {
+                Bound::Number(n) if matches!(item, Item::Number(_)) => Some(n),
                 _ => None,
             };
-            let name = key(name);
-            keep.push(match (low, high) {
-                _ if part => self.matches(&name, &a, &b),
-                (Bound::Number(low), None | Some(Bound::Number(_))) => match self.op {
-                    0 => match item {
-                        Item::String(s) if name != a => match Bound::of(s) {
-                            Bound::Number(n) => n == low,
-                            Bound::Text => false,
-                            Bound::Unclear => return Err(unclear()),
-                        },
-                        _ => name == a || number == Some(low),
-                    },
-                    1 => number != Some(low),
-                    _ => number.is_some_and(|n| {
-                        let high = match high {
-                            Some(Bound::Number(high)) => high,
-                            _ => low,
-                        };
-                        in_order(self.op, n, low, high)
-                    }),
+            keep.push(match (op, low, high) {
+                (0, ..) => same || (value == low && value != Bound::Text),
+                (1, Bound::Number(low), _) => number != Some(low),
+                (1, ..) => !same,
+                (2, ..) => name.starts_with(&*a),
+                (3, ..) => name.ends_with(&*a),
+                (4 | 5, ..) => name.contains(&*a) == (op == 4),
+                (_, Bound::Number(low), Bound::Number(high)) => {
+                    number.is_some_and(|n| in_order(op, n.total_cmp(&low), n.total_cmp(&high)))
                 },
-                // A range from a number to a text holds nothing.
-                (Bound::Number(_), _) => false,
-                _ if ordered && number.is_some() => matches!(self.op, 8 | 9 | 11),
-                (Bound::Unclear, _)
-                    if name != a
-                        && (number.is_some()
-                            || matches!(item, Item::String(s) if Bound::of(s) != Bound::Text)) =>
-                {
-                    return Err(unclear());
-                },
-                _ => self.matches(&name, &a, &b),
+                (_, Bound::Number(_), _) => false,
+                _ if number.is_some() => in_order(op, Ordering::Less, Ordering::Less),
+                _ => in_order(op, name.cmp(&a), name.cmp(&b)),
             });
         }
         Ok(keep)
     }
-
-    fn matches(&self, text: &str, a: &str, b: &str) -> bool {
-        match self.op {
-            0 => text == a,
-            1 => text != a,
-            2 => text.starts_with(a),
-            3 => text.ends_with(a),
-            4 => text.contains(a),
-            5 => !text.contains(a),
-            op => in_order(op, text, a, b),
-        }
-    }
 }
 
-/// The comparisons from `greaterThan` on, as numbered in [`LABELS`].
-fn in_order<T: PartialOrd>(op: usize, value: T, a: T, b: T) -> bool {
+/// The comparisons from `greaterThan` on, as numbered in [`LABELS`], given
+/// the order of a label relative to the first and the second bound.
+fn in_order(op: usize, low: Ordering, high: Ordering) -> bool {
     match op {
-        6 => value > a,
-        7 => value >= a,
-        8 => value < a,
-        9 => value <= a,
-        10 => a <= value && value <= b,
-        _ => value < a || value > b,
+        6 => low.is_gt(),
+        7 => low.is_ge(),
+        8 => low.is_lt(),
+        9 => low.is_le(),
+        10 => low.is_ge() && high.is_le(),
+        _ => low.is_lt() || high.is_gt(),
     }
 }
 
