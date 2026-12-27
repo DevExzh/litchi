@@ -81,6 +81,12 @@ pub(super) fn publish(
             let source = edit.source().clone();
             let options = edit.options();
             let result = edit.commit_paragraph_appearances(&positions, &patches);
+            if let Err(litchi_rtf::edit::Error::Update { index, source }) = result {
+                // The native validator already identified this patch. Restore
+                // its refusal so warning mode can skip just the original key.
+                failed = index;
+                return Err(*source);
+            }
             if result.is_err() {
                 // Search only on failure. Every prefix uses the same resource
                 // slots and the same original paragraph positions.

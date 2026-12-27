@@ -422,3 +422,29 @@ fn protected_run_keeps_the_error_class_and_original_key() {
         assert_eq!(error.property_wire(), Some("KeRn"));
     }
 }
+
+#[test]
+fn style_refusal_after_a_list_edit_uses_the_original_wire_key() {
+    let bytes = br"{\rtf1{\stylesheet{\s1 Good;}{\s2\outl Bad;}}\pard A\par\pard B\par\pard C\par}";
+    let file = open_bytes(bytes.as_slice()).unwrap();
+    let items = [
+        set(P, &[("listStyle", "ordered")]),
+        set("/body/p[2]", &[("style", "Good")]),
+        set("/body/p[3]", &[("sTyLeId", "2")]),
+    ];
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(
+        (error.code(), error.item(), error.property_wire()),
+        (Code::UnsupportedProperty, Some(2), Some("sTyLeId"))
+    );
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch_with(&items, &warn.mode(mode)).unwrap();
+        let ItemResult::Applied(last) = &result.value()[2] else {
+            panic!("expected a warning on the refused style")
+        };
+        assert_eq!(last.warnings[0].property_wire(), Some("sTyLeId"));
+        assert_eq!(value(result.file(), P, "listStyle"), "ordered");
+        assert_eq!(value(result.file(), "/body/p[2]", "style"), "Good");
+    }
+}
