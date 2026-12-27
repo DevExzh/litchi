@@ -138,7 +138,12 @@ PPTX dumps match layouts by name and then by type. A table can keep separate
 row heights, merges, cell margins, fills, borders and formatted text. Cell
 text may include commas, semicolons, outer spaces and line breaks. Nested
 groups of shapes and connectors can be rebuilt. A connector uses the paths
-of the restored drawings to reconnect its ends.
+of the restored drawings to reconnect its ends. Text boxes can keep different
+formatting, links and tooltips on individual runs, including inside a group.
+
+The dump leaves out hidden drawings and reports them. It also warns when
+replay loses a picture mask or outline, a connector click action or an
+accessibility title.
 
 A PPTX dump embeds a shared picture once. Later pictures can use a source
 such as `src=cid:/slide[1]/picture[1]` to refer to an earlier picture while
