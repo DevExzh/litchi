@@ -267,6 +267,15 @@ pub(super) fn extend(
     }
     additions.rules(&mut core, rules);
     additions.try_group(&mut core, empty, false);
+    // One remaining import may span the entire rest of the worksheet.
+    // Try its first complete cell separately, so a required sheet rename
+    // does not cost a value even after the prefix has been packed.
+    if let [(_, block)] = cells.as_mut_slice()
+        && block.kind.as_deref() == Some("cells")
+        && let Some(first) = blocks::take_first(block)
+    {
+        cells.insert(0, (0, first));
+    }
     additions.in_order(&mut core, cells, 1, false);
     out.items = core.items;
 }

@@ -598,6 +598,16 @@ fn expanded_text_fits_the_published_worksheet_across_blocks() {
             .map(|i| i.props.as_ref().unwrap().len())
             .sum::<usize>();
         assert!((9_999..rows * columns.len()).contains(&cells), "{cells}");
+        let column = columns.as_bytes()[cells % columns.len()] as char;
+        let row = cells / columns.len() + 1;
+        let lost = rows * columns.len() - cells;
+        let detail = format!("({lost}, first at /sheet[1]/{column}{row})");
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains(&detail)),
+            "{detail}"
+        );
         assert_eq!(
             dump.warnings()
                 .iter()

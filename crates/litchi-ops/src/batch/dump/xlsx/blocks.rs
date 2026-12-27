@@ -73,6 +73,27 @@ pub(super) fn separate_styles(out: &mut Out, tags: &mut Vec<u32>, labels: &mut V
     }
 }
 
+/// Separate one address, including its type and formatting, for a
+/// bounded retry. Never separate properties of the same cell.
+pub(super) fn take_first(block: &mut BatchItem<'static>) -> Option<BatchItem<'static>> {
+    let props = block.props.as_mut()?;
+    let key = props.as_slice().first()?.0.as_str().split_once('.')?.0;
+    let n = props
+        .iter()
+        .take_while(|(k, _)| k.as_str().split_once('.').is_some_and(|(at, _)| at == key))
+        .count();
+    if n == props.len() {
+        return None;
+    }
+    let mut first = BatchItem::new("import");
+    first.path = block.path.clone();
+    first.kind = block.kind.clone();
+    let mut fields = std::mem::take(props).into_iter();
+    first.props = Some(fields.by_ref().take(n).collect());
+    props.extend(fields);
+    Some(first)
+}
+
 pub(super) fn count(item: &BatchItem<'_>) -> usize {
     fn address(key: &str) -> &str {
         key.split_once('.').map_or(key, |(at, _)| at)
@@ -217,6 +238,16 @@ fn packing_keeps_the_whole_formatted_scalar_assignment() {
     for key in ["A1.numberformat", "A1.value", "A10000.formula"] {
         assert!(props.get(Key::wire(key)).is_some());
     }
+    let first = take_first(&mut out.items[0]).unwrap();
+    assert_eq!(first.props.unwrap().len(), 2);
+    assert!(
+        out.items[0]
+            .props
+            .as_ref()
+            .unwrap()
+            .get(Key::wire("A10000.formula"))
+            .is_some()
+    );
 }
 
 #[cfg(test)]
