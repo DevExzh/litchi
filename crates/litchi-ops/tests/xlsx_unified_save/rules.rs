@@ -761,7 +761,7 @@ fn linked_bar_extension_has_a_slot_at_the_operation_limit() {
 fn validation_survives_a_large_hidden_catalog() {
     let xml = format!(
         r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>
-        <dataValidations count="1"><dataValidation type="whole" operator="greaterThan" sqref="A1:A9"><formula1>0</formula1></dataValidation></dataValidations></worksheet>"#
+        <dataValidations count="1"><dataValidation type="list" sqref="D2:D4"><formula1>VisibleLast</formula1></dataValidation></dataValidations></worksheet>"#
     );
     let mut names = String::from("<definedNames>");
     for i in 1..=900 {
@@ -769,7 +769,7 @@ fn validation_survives_a_large_hidden_catalog() {
             r#"<definedName name="Test_{i}" hidden="1">Data!$A${i}</definedName>"#
         ));
     }
-    names.push_str("</definedNames>");
+    names.push_str(r#"<definedName name="VisibleLast">MiddleName</definedName><definedName name="MiddleName" hidden="1">HiddenLast</definedName><definedName name="HiddenLast" hidden="1">Data!$A$1</definedName></definedNames>"#);
     let file = open_bytes_owner(package_with_parts(false, &xml, &names, ""), false);
     let dump = file.dump().unwrap();
     assert!(
@@ -782,6 +782,18 @@ fn validation_survives_a_large_hidden_catalog() {
             .iter()
             .any(|i| i.kind.as_deref() == Some("namedrange"))
     );
+
+    let blank = create(FileFormat::Xlsx).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = blank.batch(dump.items(), mode).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let xml = String::from_utf8(member(&bytes, "xl/workbook.xml")).unwrap();
+        for name in ["HiddenLast", "MiddleName", "VisibleLast"] {
+            assert!(xml.contains(&format!(r#"name="{name}""#)), "{name}");
+        }
+        let sheet = String::from_utf8(member(&bytes, "xl/worksheets/sheet1.xml")).unwrap();
+        assert!(sheet.contains("<formula1>VisibleLast</formula1>"));
+    }
 }
 
 #[test]

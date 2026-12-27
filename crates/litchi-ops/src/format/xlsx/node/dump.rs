@@ -586,7 +586,7 @@ impl super::Node<'_> {
             return used;
         }
         let bindings = self.name_bindings();
-        bindings.each_use(items, tables, &mut |_, _, mut name| {
+        let mut retain = |mut name: usize| {
             // A name that a dump writes refers to at most one other.
             while !std::mem::replace(&mut used[name], true) {
                 let scope = bindings.table.entries()[name].scope.formula_sheet();
@@ -596,7 +596,16 @@ impl super::Node<'_> {
                 let Some(next) = next else { break };
                 name = next;
             }
-        });
+        };
+        bindings.each_use(items, tables, &mut |_, _, name| retain(name));
+        // An alias can be used by a validation, a rule or INDIRECT. Keep
+        // its target chain ahead of unrelated declarations even when no
+        // cell formula names the alias directly.
+        for (i, name) in names.iter().enumerate() {
+            if !name.hidden && matches!(text::parse(&name.reference), Ok(Expr::Name(_))) {
+                retain(i);
+            }
+        }
         used
     }
 
