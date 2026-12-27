@@ -136,3 +136,15 @@ fn duration(bytes: &[u8]) -> Option<u32> {
     }
     samples
 }
+
+/// PPT stores the two ends of each media anchor in signed eighths of a
+/// point. Check the coordinates after rounding to the writer's whole points.
+pub(super) fn fits_anchor(frame: &litchi_pptx::authoring::Xfrm) -> bool {
+    fn fits(start: i64, length: i64) -> bool {
+        let points = |v: i64| v.saturating_add(6350).div_euclid(12_700);
+        let left = points(start);
+        let right = left + points(length).max(1);
+        length > 0 && left >= -4096 && right <= 4095
+    }
+    fits(frame.x, frame.cx) && fits(frame.y, frame.cy)
+}

@@ -21,3 +21,22 @@ fn unsupported_picture_markup_does_not_hide_other_audio() {
         round_trip(&src, 1);
     }
 }
+
+#[test]
+fn invalid_anchor_does_not_register_an_unused_sound() {
+    for (x, y) in [(i32::MAX, 0), (0, i32::MAX), (52000000, 0)] {
+        let mut bad = audio(2, WAV, None);
+        let frame = bad.xfrm.as_mut().unwrap();
+        frame.x = i64::from(x);
+        frame.y = i64::from(y);
+        let src = authored(vec![bad]);
+        let ppt = convert_ok(&src, FileFormat::Ppt, "bad position");
+        assert_eq!(ppt.report.converted(Category::Media), 0);
+        assert_eq!(ppt.report.findings_in(Category::Media).count(), 1);
+        let pres = litchi_ppt::Package::from_bytes(&ppt.output)
+            .unwrap()
+            .presentation()
+            .unwrap();
+        assert!(pres.embedded_sounds().unwrap().is_none());
+    }
+}

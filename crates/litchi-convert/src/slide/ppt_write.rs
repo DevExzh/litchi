@@ -1128,7 +1128,7 @@ impl Writer<'_, '_, '_> {
                     ..
                 } = &shape.kind
                 {
-                    let Some(frame) = xfrm else {
+                    let Some(frame) = xfrm.filter(sounds::fits_anchor) else {
                         self.recorder.dropped(
                             Category::Media,
                             location,
