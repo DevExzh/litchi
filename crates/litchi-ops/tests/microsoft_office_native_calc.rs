@@ -273,13 +273,13 @@ fn native_evaluation_limits_and_volatile_derivative_boundaries_are_explicit() {
             &Value::Number(30.0)
         );
         assert!(f.to_bytes().unwrap() == before);
-        // The XLS cell writer deliberately uses its 14-function tokenizer;
-        // NOW is outside that authoring profile, unlike the read evaluator.
+        // SUMIFS came after the built-in functions of BIFF8, so the XLS cell
+        // writer refuses it.
         if extension == "xls" {
             let error = f
                 .set(
                     "Sheet1!Z100",
-                    props! {litchi_ops::Key::wire("formula") => "NOW()"},
+                    props! {litchi_ops::Key::wire("formula") => "SUMIFS(A1:A5,B1:B5,1)"},
                 )
                 .unwrap_err();
             assert_eq!(error.code(), Code::InvalidValue);
@@ -289,7 +289,6 @@ fn native_evaluation_limits_and_volatile_derivative_boundaries_are_explicit() {
                 "the XLS formula expression cannot be encoded as BIFF8 tokens"
             );
             assert!(f.to_bytes().unwrap() == before);
-            continue;
         }
         // An explicitly library-authored derivative, not a native NOW specimen.
         // XLSB keeps the existing formula owner and its cache because its
@@ -304,12 +303,17 @@ fn native_evaluation_limits_and_volatile_derivative_boundaries_are_explicit() {
             .unwrap_or_else(|e| panic!("{extension}: {e}; {:?}", e.leaf()));
         let source = derivative.to_bytes().unwrap();
         let result = derivative.evaluate(target, &Options::new().recalculate(true));
-        // The retained XLSB cache is preferred even when recalculation is
-        // requested. The uncached XLSX derivative refuses a clock read.
-        if extension == "xlsb" {
+        // A cached value is preferred even when recalculation is requested:
+        // XLSB retains the old one, and a new XLS formula stores an empty
+        // text. The uncached XLSX derivative refuses a clock read.
+        if extension != "xlsx" {
             let result = result.unwrap();
             assert_eq!(result.origin(), Origin::Cached);
-            assert_eq!(result.value(), &Value::Number(30.0));
+            let cached = match extension {
+                "xlsb" => Value::Number(30.0),
+                _ => Value::Text("".into()),
+            };
+            assert_eq!(result.value(), &cached);
         } else {
             let e = result.unwrap_err();
             assert_eq!(e.code(), Code::UnsupportedCapability);

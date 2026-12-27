@@ -5,7 +5,10 @@ mod body;
 mod coverage;
 mod drawings;
 mod fidelity;
+mod formatting;
 mod layout;
+mod levels;
+mod paragraph;
 mod styles;
 
 use std::collections::HashMap;
@@ -201,6 +204,15 @@ pub(in crate::word) fn read_model(
     }
 }
 
+/// Where a section starts in the body.
+#[derive(Clone, Copy)]
+struct SectionStarting<'a> {
+    at: usize,
+    master: Option<Element<'a>>,
+    region: Option<Element<'a>>,
+    first_page: Option<u32>,
+}
+
 struct Reader<'a, 'r, 'o> {
     target: FileFormat,
     doc: Document,
@@ -213,6 +225,9 @@ struct Reader<'a, 'r, 'o> {
     list_defs: HashMap<&'a str, usize>,
     outline: Option<Element<'a>>,
     list_styles: litchi_odt::elements::text::ListStyles<'a>,
+    /// List levels whose label formatting is still to be resolved, by
+    /// definition and level.
+    level_labels: Vec<(usize, usize, Element<'a>)>,
     lists: layout::ListStory<'a>,
     sequences: Vec<layout::Sequence>,
     last_instance: [HashMap<usize, usize>; 2],
@@ -228,9 +243,10 @@ struct Reader<'a, 'r, 'o> {
     nested_note_refs: Vec<Inline>,
     image_ids: HashMap<(&'a str, Option<&'a str>), usize>,
     first_master: Option<&'a str>,
+    line_numbering: Option<LineNumbering>,
     masters: Vec<Element<'a>>,
     layouts: HashMap<&'a str, Element<'a>>,
-    section_starts: Vec<(usize, Option<Element<'a>>, Option<Element<'a>>)>,
+    section_starts: Vec<SectionStarting<'a>>,
     budget: Budget,
     spaces: usize,
     grid_columns: usize,
@@ -258,6 +274,7 @@ fn lower<'a>(
         reader.index(dom.root_element().consume())?;
     }
     reader.styles.link(&mut reader.doc, reader.rec)?;
+    reader.level_labels()?;
     // Resolve percentage styles against declared parents first. The
     // renderer fallback is twelve points, expressed in half points.
     reader.doc.defaults.run.size.get_or_insert(24);
@@ -310,6 +327,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             list_defs: HashMap::new(),
             outline: None,
             list_styles: Default::default(),
+            level_labels: Vec::new(),
             lists: Default::default(),
             sequences: Vec::new(),
             last_instance: Default::default(),
@@ -325,6 +343,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             nested_note_refs: Vec::new(),
             image_ids: HashMap::new(),
             first_master: None,
+            line_numbering: None,
             masters: Vec::new(),
             layouts: HashMap::new(),
             section_starts: Vec::new(),
@@ -432,9 +451,10 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                                 )?;
                             },
                             (TEXTNS, "outline-style") => self.outline = Some(definition),
-                            (TEXTNS, "notes-configuration" | "linenumbering-configuration") => {
-                                self.loss(Category::Numbering)?
+                            (TEXTNS, "linenumbering-configuration") => {
+                                self.line_numbering = formatting::line_numbering(definition);
                             },
+                            (TEXTNS, "notes-configuration") => self.loss(Category::Numbering)?,
                             _ => self.loss(Category::Styles)?,
                         }
                     }

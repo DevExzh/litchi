@@ -595,6 +595,30 @@ pub(crate) const fn is_worksheet_view_record(record_type: u16) -> bool {
 ///
 /// Returns an error if validation, decoding, encoding, or the requested operation fails.
 pub fn parse_sxview(data: &[u8]) -> Result<PivotViewDef> {
+    let (mut view, mut offset) = view_header(data, false)?;
+    view.data_axis = PivotAxis::from_sxview_data_axis(binary::read_u16_le_at(data, 18)?)?;
+    if view.first_header_row < view.first_row
+        || view.first_header_row > view.last_row
+        || view.first_data_row < view.first_row
+        || view.first_data_row > view.last_row
+        || view.first_data_col < view.first_col
+        || view.first_data_col > view.last_col
+    {
+        return Err(cache_invalid(
+            SXVIEW_TYPE,
+            "invalid or reversed PivotTable output range",
+        ));
+    }
+    let cch_data = usize::from(binary::read_u16_le_at(data, 42)?);
+    view.data_field_name = read_xl_string_no_cch(data, &mut offset, cch_data)?;
+    if offset != data.len() {
+        return Err(cache_invalid(SXVIEW_TYPE, "trailing SXVIEW payload"));
+    }
+    Ok(view)
+}
+
+// The table name and range are independent of the data axis and caption.
+pub(super) fn view_header(data: &[u8], partial: bool) -> Result<(PivotViewDef, usize)> {
     if data.len() < 44 {
         return Err(Error::InvalidLength {
             expected: 44,
@@ -612,7 +636,6 @@ pub fn parse_sxview(data: &[u8]) -> Result<PivotViewDef> {
     let cache_index = binary::read_u16_le_at(data, 14)?;
     // [MS-XLS] 2.4.313 has `reserved` written as zero and ignored on read,
     // as Excel and LibreOffice ignore it.
-    let data_axis = PivotAxis::from_sxview_data_axis(binary::read_u16_le_at(data, 18)?)?;
     let data_position = binary::read_u16_le_at(data, 20)?;
     let field_count = binary::read_u16_le_at(data, 22)?;
     let row_field_count = binary::read_u16_le_at(data, 24)?;
@@ -624,58 +647,45 @@ pub fn parse_sxview(data: &[u8]) -> Result<PivotViewDef> {
     let flags = binary::read_u16_le_at(data, 36)?;
     let auto_format_index = binary::read_u16_le_at(data, 38)?;
     let cch_name = usize::from(binary::read_u16_le_at(data, 40)?);
-    let cch_data = usize::from(binary::read_u16_le_at(data, 42)?);
-    if usize::from(field_count) > MAX_PIVOT_FIELDS {
+    // A partial header only identifies the view. It never sizes a field list.
+    if !partial && usize::from(field_count) > MAX_PIVOT_FIELDS {
         return Err(Error::ReaderLimit {
             collection: "PivotTable fields",
             limit: MAX_PIVOT_FIELDS,
         });
     }
-    if first_row > last_row
-        || first_col > last_col
-        || first_header_row < first_row
-        || first_header_row > last_row
-        || first_data_row < first_row
-        || first_data_row > last_row
-        || first_data_col < first_col
-        || first_data_col > last_col
-    {
-        return Err(cache_invalid(
-            SXVIEW_TYPE,
-            "invalid or reversed PivotTable output range",
-        ));
-    }
-
     let mut offset = 44;
-    let name = read_xl_string_no_cch(data, &mut offset, cch_name)?;
-    let data_field_name = read_xl_string_no_cch(data, &mut offset, cch_data)?;
-    if offset != data.len() {
-        return Err(cache_invalid(SXVIEW_TYPE, "trailing SXVIEW payload"));
-    }
-
-    Ok(PivotViewDef {
-        first_row,
-        last_row,
-        first_col,
-        last_col,
-        first_header_row,
-        first_data_row,
-        first_data_col,
-        cache_index,
-        row_field_count,
-        col_field_count,
-        page_field_count,
-        data_field_count,
-        data_row_count,
-        data_col_count,
-        field_count,
-        data_axis,
-        data_position,
-        flags,
-        auto_format_index,
-        name,
-        data_field_name,
-    })
+    let name = match read_xl_string_no_cch(data, &mut offset, cch_name) {
+        Ok(name) => name,
+        Err(_) if partial && first_row <= last_row && first_col <= last_col => String::new(),
+        Err(error) => return Err(error),
+    };
+    Ok((
+        PivotViewDef {
+            first_row,
+            last_row,
+            first_col,
+            last_col,
+            first_header_row,
+            first_data_row,
+            first_data_col,
+            cache_index,
+            row_field_count,
+            col_field_count,
+            page_field_count,
+            data_field_count,
+            data_row_count,
+            data_col_count,
+            field_count,
+            data_axis: PivotAxis::None,
+            data_position,
+            flags,
+            auto_format_index,
+            name,
+            data_field_name: String::new(),
+        },
+        offset,
+    ))
 }
 
 /// Parse an SXVD record.

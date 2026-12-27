@@ -5,38 +5,32 @@
 //! paragraph and run; the style names and hierarchy are kept as user
 //! styles. What the writer cannot hold is reported.
 
+mod formatting;
+mod lists;
+mod tables;
+
 use std::collections::HashMap;
 
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::SectionValue;
-use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
 use litchi_doc::parts::document_properties::ProtectionSettings;
-use litchi_doc::parts::pap::{
-    Border as DocBorder, BorderStyle as DocBorderStyle, Borders as DocBorders,
-    TabAlignment as DocTabAlignment, TabLeader as DocTabLeader, TabStop as DocTabStop,
-};
 use litchi_doc::parts::styles::StyleKind as DocStyleKind;
-use litchi_doc::parts::tap::{
-    BorderStyle as TapBorder, BorderType, CellBorders, CellShading, ShadingPattern as DocPattern,
-    VerticalAlignment, VerticalMergeStatus,
-};
 use litchi_doc::writer::{
     BookmarkEntry, CharacterFormatting, CommentEntry, FloatingPosition, FootnoteEntry,
-    HeaderFooterBlock, HeaderFooterParagraph, HeaderFooterTable, HeaderFooterTableCell,
-    HeaderFooterTableRow, Kind as DocShapeKind, LineSpacing as DocLineSpacing, ListFormatOverride,
-    ListLevel as DocListLevel, ListStructure, ParagraphFormatting, ParagraphItem,
-    Picture as DocPicture, Shape as DocShape, StyleDefinition,
+    HeaderFooterBlock, HeaderFooterParagraph, Kind as DocShapeKind, ParagraphFormatting,
+    ParagraphItem, Picture as DocPicture, Shape as DocShape, StyleDefinition,
 };
 
 use crate::error::{Error, Result};
 use crate::report::{Category, ImageKind, Location, Reason, Recorder, Story};
 use crate::shared::image;
 use crate::word::bridge;
+use crate::word::cascade::Cascade;
+use crate::word::loss::Ledger;
 use crate::word::model::{
-    Alignment, Block, Border, BorderStyle, BreakKind, Defaults, Document, Highlight,
-    HorizontalFrom, Inline, LevelText, LineSpacing, NoteKind, ParaProps, Paragraph, RunProps,
-    SectionProps, SectionStart, SectionVerticalAlign, Shading, StyleKind, TabAlignment, TabLeader,
-    Table, Underline, VerticalAlign, VerticalFrom, VerticalMerge, Wrap,
+    Block, BreakKind, CellTextDirection, Document, DocumentGrid, HorizontalFrom, Inline,
+    LineNumberRestart, NoteKind, Paragraph, SectionProps, SectionStart, SectionVerticalAlign,
+    StyleKind, VerticalFrom, Wrap,
 };
 
 fn header_paragraphs(blocks: &[HeaderFooterBlock]) -> u64 {
@@ -86,16 +80,13 @@ fn prepare(
         recorder,
         builder: litchi_doc::Builder::new(),
         style_slots: Vec::new(),
-        default_paragraph: model
-            .styles
-            .iter()
-            .position(|style| style.kind == StyleKind::Paragraph && style.is_default),
-        last_paragraph: None,
+        cascade: Cascade::new(&model),
         cp: 0,
         bookmark_starts: Vec::new(),
         pictures: vec![None; model.images.len()],
         reported: Vec::new(),
         pending_equations: Vec::new(),
+        lost: Ledger::default(),
         comment_ranges: HashMap::new(),
     };
     if !resources.picture_titles.is_empty() {
@@ -152,6 +143,7 @@ fn prepare(
     writer.body()?;
     writer.headers_footers()?;
     writer.settings()?;
+    writer.lost.report(writer.recorder)?;
     // The converted document is authored by litchi, not the source
     // application.
     let mut metadata = litchi_core::Metadata {
@@ -357,7 +349,43 @@ fn section_values(props: &SectionProps) -> Vec<SectionValue> {
             SectionStart::NewPage => litchi_doc::section::BreakKind::NewPage,
         }));
     }
+    if let Some(lines) = props.line_numbering.filter(|lines| lines.count_by > 0) {
+        use litchi_doc::section::LineNumberRestart as Restart;
+        values.extend([
+            SectionValue::LineInterval(lines.count_by.min(100)),
+            SectionValue::LineStart(lines.start.clamp(1, 32_767)),
+            SectionValue::LineDistance(lines.distance.min(31_680)),
+            SectionValue::LineRestart(match lines.restart {
+                LineNumberRestart::EachPage => Restart::EachPage,
+                LineNumberRestart::EachSection => Restart::EachSection,
+                LineNumberRestart::Continuous => Restart::Continuous,
+            }),
+        ]);
+    }
+    if props.document_grid != DocumentGrid::None {
+        use litchi_doc::section::PageGridMode as Mode;
+        values.push(SectionValue::GridMode(match props.document_grid {
+            DocumentGrid::None => Mode::Disabled,
+            DocumentGrid::Lines => Mode::LinesOnly,
+            DocumentGrid::LinesAndCharacters => Mode::CharactersAndLines,
+            DocumentGrid::SnapToCharacters => Mode::EnforceCharacterGrid,
+        }));
+    }
+    if let Some(pitch @ 1..=31_680) = props.line_pitch {
+        values.push(SectionValue::GridLinePitch(pitch as u16));
+    }
+    values.extend(section_flow(props).map(SectionValue::TextFlow));
     values
+}
+
+/// The DOC form of a section's text direction; two of them have none.
+const fn section_flow(props: &SectionProps) -> Option<litchi_doc::section::TextFlow> {
+    use litchi_doc::section::TextFlow as Flow;
+    match props.text_direction {
+        Some(CellTextDirection::TopToBottomRightToLeft) => Some(Flow::TopToBottomAsian),
+        Some(CellTextDirection::BottomToTopLeftToRight) => Some(Flow::BottomToTop),
+        _ => None,
+    }
 }
 
 struct Writer<'m, 'r, 'o> {
@@ -366,10 +394,7 @@ struct Writer<'m, 'r, 'o> {
     builder: litchi_doc::Builder,
     /// The DOC style index of each model style.
     style_slots: Vec<Option<u16>>,
-    default_paragraph: Option<usize>,
-    // The same base applies to every run in a paragraph, and often to the
-    // next paragraph too. Retain just one resolved chain per document.
-    last_paragraph: Option<(usize, Defaults)>,
+    cascade: Cascade<'m>,
     /// The main-story character position of the next character.
     cp: u32,
     /// Open bookmarks: (id, name, start).
@@ -378,49 +403,21 @@ struct Writer<'m, 'r, 'o> {
     pictures: Vec<Option<Option<DocPicture>>>,
     reported: Vec<(Category, Reason)>,
     pending_equations: Vec<PendingEquation>,
+    lost: Ledger,
     comment_ranges: HashMap<usize, (u32, u32)>,
-}
-
-/// Overlays `over` on `base`: every property `over` sets wins.
-macro_rules! overlay {
-    ($base:expr, $over:expr; $($field:ident),* $(,)?) => {
-        $( if $over.$field.is_some() { $base.$field = $over.$field.clone(); } )*
-    };
-}
-
-pub(super) fn overlay_run(base: &mut RunProps, over: &RunProps) {
-    overlay!(base, over;
-        bold, bold_cs, italic, italic_cs, underline, underline_color, strike, double_strike,
-        caps, small_caps, hidden, outline, shadow, emboss, imprint, no_proof, vertical,
-        position, size, size_cs, color, highlight, shading, border, spacing, kerning, scale,
-        right_to_left, complex_script, emphasis, special_vanish, revision);
-    overlay!(base.fonts, over.fonts; ascii, high_ansi, east_asia, complex_script, hint);
-    overlay!(base.language, over.language; latin, east_asia, bidi);
-}
-
-pub(super) fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
-    overlay!(base, over;
-        alignment, indent_left, indent_right, indent_first_line, indent_left_chars,
-        indent_right_chars, indent_first_line_chars, space_before, space_after,
-        space_before_lines, space_after_lines, space_before_auto, space_after_auto,
-        line_spacing, keep_next, keep_lines, page_break_before, widow_control,
-        contextual_spacing, suppress_line_numbers, suppress_auto_hyphens, mirror_indents,
-        bidi, kinsoku, word_wrap, overflow_punctuation, top_line_punctuation,
-        auto_space_east_asian_latin, auto_space_east_asian_numbers, outline_level, shading,
-        numbering);
-    overlay!(base.borders, over.borders; top, left, bottom, right, between, bar);
-    for tab in &over.tabs {
-        base.tabs
-            .retain(|existing| existing.position != tab.position);
-        if tab.alignment != TabAlignment::Clear {
-            base.tabs.push(*tab);
-        }
-    }
 }
 
 impl Writer<'_, '_, '_> {
     fn section_columns(&mut self) -> Result<()> {
         for (index, section) in self.model.sections.iter().enumerate() {
+            if section_flow(&section.props).is_none()
+                && !matches!(
+                    section.props.text_direction,
+                    None | Some(CellTextDirection::LeftToRightTopToBottom)
+                )
+            {
+                self.lost.note(Category::Sections, "section text direction");
+            }
             if section.props.columns.count <= 1 {
                 continue;
             }
@@ -513,66 +510,6 @@ impl Writer<'_, '_, '_> {
         self.recorder.degraded(category, location, reason)
     }
 
-    /// The style chain of `index`, root first.
-    fn chain(&self, index: Option<usize>) -> Vec<usize> {
-        let mut chain = Vec::new();
-        let mut current = index;
-        while let Some(style) = current {
-            if chain.contains(&style) || chain.len() > 64 {
-                break;
-            }
-            chain.push(style);
-            current = self
-                .model
-                .styles
-                .get(style)
-                .and_then(|style| style.based_on);
-        }
-        chain.reverse();
-        chain
-    }
-
-    fn paragraph_defaults(&mut self, style: Option<usize>) -> &Defaults {
-        let Some(index) = style.or(self.default_paragraph) else {
-            return &self.model.defaults;
-        };
-        if self
-            .last_paragraph
-            .as_ref()
-            .is_none_or(|(last, _)| *last != index)
-        {
-            let mut defaults = self.model.defaults.clone();
-            for base in self.chain(Some(index)) {
-                let style = &self.model.styles[base];
-                overlay_paragraph(&mut defaults.paragraph, &style.paragraph);
-                overlay_run(&mut defaults.run, &style.run);
-            }
-            self.last_paragraph = Some((index, defaults));
-        }
-        &self
-            .last_paragraph
-            .as_ref()
-            .expect("resolved paragraph style")
-            .1
-    }
-
-    fn effective_paragraph(&mut self, props: &ParaProps) -> ParaProps {
-        let mut effective = self.paragraph_defaults(props.style).paragraph.clone();
-        overlay_paragraph(&mut effective, props);
-        effective.style = props.style.or(self.default_paragraph);
-        effective
-    }
-
-    fn effective_run(&mut self, paragraph_style: Option<usize>, props: &RunProps) -> RunProps {
-        let mut effective = self.paragraph_defaults(paragraph_style).run.clone();
-        for index in self.chain(props.style) {
-            overlay_run(&mut effective, &self.model.styles[index].run);
-        }
-        overlay_run(&mut effective, props);
-        effective.style = props.style;
-        effective
-    }
-
     fn styles(&mut self) -> Result<()> {
         self.style_slots = vec![None; self.model.styles.len()];
         let mut names: Vec<String> = vec!["normal".to_owned(), "default paragraph font".to_owned()];
@@ -614,61 +551,6 @@ impl Writer<'_, '_, '_> {
                 Reason::FlattenedToText,
             )?;
         }
-        Ok(())
-    }
-
-    fn lists(&mut self) -> Result<()> {
-        for definition in &self.model.numbering.definitions {
-            let mut structure = ListStructure::new(definition.id);
-            structure.template_id = definition.template.unwrap_or(0);
-            structure.levels = (0..9u8)
-                .map(|number| {
-                    let Some(level) = definition.levels.get(usize::from(number)) else {
-                        return DocListLevel::new(1, litchi_doc::writer::NumberFormat::Arabic);
-                    };
-                    let format = litchi_doc::writer::NumberFormat::try_from(level.format.0)
-                        .unwrap_or(litchi_doc::writer::NumberFormat::Arabic);
-                    let mut doc = DocListLevel::new(level.start, format);
-                    doc.number_text = level
-                        .text
-                        .iter()
-                        .map(|part| match part {
-                            LevelText::Literal(text) => text.clone(),
-                            LevelText::Level(level) => format!("%{}", u16::from(*level) + 1),
-                        })
-                        .collect();
-                    doc.indent_left = level.paragraph.indent_left.unwrap_or(0);
-                    doc.indent_hanging =
-                        level.paragraph.indent_first_line.map_or(0, |first| -first);
-                    doc
-                })
-                .collect();
-            self.builder.add_list(structure);
-        }
-        for (index, instance) in self.model.numbering.instances.iter().enumerate() {
-            let Some(definition) = self.model.numbering.definitions.get(instance.definition) else {
-                continue;
-            };
-            let lfo_id = u32::try_from(index + 1).unwrap_or(u32::MAX);
-            let lfo = ListFormatOverride::new(definition.id, lfo_id);
-            if instance.start_overrides.is_empty() {
-                self.builder.add_list_override(lfo);
-            } else if self
-                .builder
-                .add_list_override_start_values(lfo, &instance.start_overrides)
-                .is_err()
-            {
-                self.recorder.degraded(
-                    Category::Numbering,
-                    Location::Document,
-                    Reason::NotRepresentable,
-                )?;
-            }
-        }
-        self.recorder.converted(
-            Category::Numbering,
-            self.model.numbering.definitions.len() as u64,
-        );
         Ok(())
     }
 
@@ -791,7 +673,7 @@ impl Writer<'_, '_, '_> {
             // for marks or embedded items that bypass character formatting.
             self.loss_once(Category::TrackedChanges, location, Reason::NotRepresentable)?;
         }
-        let props = self.effective_paragraph(&paragraph.props);
+        let mut props = self.cascade.paragraph(&paragraph.props);
         if [
             props.indent_first_line_chars,
             props.indent_left_chars,
@@ -819,7 +701,7 @@ impl Writer<'_, '_, '_> {
                 Reason::Approximated,
             )?;
         }
-        let formatting = self.paragraph_formatting(&props, &paragraph.props);
+        let formatting = self.paragraph_formatting(&mut props);
         if props.tabs.len() > MAX_TABS {
             self.loss_once(
                 Category::ParagraphFormatting,
@@ -1280,490 +1162,6 @@ impl Writer<'_, '_, '_> {
         Ok((runs, formatting))
     }
 
-    fn table(&mut self, table: &Table, index: usize) -> Result<()> {
-        let location = Location::Table { index };
-        let columns: usize = table
-            .rows
-            .iter()
-            .map(|row| {
-                row.cells
-                    .iter()
-                    .map(|cell| usize::from(cell.props.grid_span.max(1)))
-                    .sum::<usize>()
-            })
-            .max()
-            .unwrap_or(1)
-            .clamp(1, 63);
-        if table.rows.is_empty() {
-            return Ok(());
-        }
-        if columns > MAX_TABLE_COLUMNS {
-            // A row this wide does not fit one PAPX page of the DOC writer:
-            // keep its cell text as paragraphs.
-            self.loss_once(
-                Category::Tables,
-                location,
-                Reason::ExceedsTargetLimit {
-                    limit: crate::report::TargetLimit::TableColumns,
-                    value: columns as u64,
-                    maximum: MAX_TABLE_COLUMNS as u64,
-                },
-            )?;
-            let paragraphs: Vec<Paragraph> = self
-                .cell_paragraphs(
-                    &table
-                        .rows
-                        .iter()
-                        .flat_map(|row| {
-                            row.cells
-                                .iter()
-                                .flat_map(|cell| cell.blocks.iter().cloned())
-                        })
-                        .collect::<Vec<_>>(),
-                    location,
-                )?
-                .into_iter()
-                .cloned()
-                .collect();
-            for (offset, paragraph) in paragraphs.iter().enumerate() {
-                self.main_paragraph(paragraph, index + offset)?;
-            }
-            return Ok(());
-        }
-        let table_index = self
-            .builder
-            .add_table_in_flow(table.rows.len(), columns)
-            .map_err(write_error)?;
-        let widths: Vec<u16> = (0..columns)
-            .map(|column| {
-                table
-                    .grid
-                    .get(column)
-                    .and_then(|width| u16::try_from(*width).ok())
-                    .filter(|width| *width > 0)
-                    .unwrap_or(u16::try_from(8640 / columns).unwrap_or(1440))
-            })
-            .collect();
-        let mut header_prefix = true;
-        let mut merging = vec![false; columns];
-        for (row_index, row) in table.rows.iter().enumerate() {
-            let mut formatting = litchi_doc::writer::TableRow::default();
-            header_prefix &= row.props.header;
-            formatting.is_header = header_prefix;
-            formatting.allow_break = !row.props.cant_split;
-            formatting.height = match row.props.height {
-                Some(crate::word::model::RowHeight::AtLeast(value)) => {
-                    i16::try_from(value).unwrap_or(i16::MAX)
-                },
-                Some(crate::word::model::RowHeight::Exact(value)) => {
-                    -i16::try_from(value).unwrap_or(i16::MAX)
-                },
-                None => 0,
-            };
-            let mut column = 0usize;
-            for cell in &row.cells {
-                let span = usize::from(cell.props.grid_span.max(1));
-                for part in 0..span {
-                    if column >= columns {
-                        break;
-                    }
-                    let mut doc_cell = litchi_doc::writer::TableCell {
-                        width: widths[column],
-                        merged: part > 0,
-                        ..Default::default()
-                    };
-                    doc_cell.vertical_merge = match cell.props.vertical_merge {
-                        Some(VerticalMerge::Restart) => {
-                            merging[column] = true;
-                            VerticalMergeStatus::First
-                        },
-                        Some(VerticalMerge::Continue) if merging[column] => {
-                            VerticalMergeStatus::Merged
-                        },
-                        Some(VerticalMerge::Continue) => {
-                            merging[column] = true;
-                            VerticalMergeStatus::First
-                        },
-                        None => {
-                            merging[column] = false;
-                            VerticalMergeStatus::None
-                        },
-                    };
-                    if part == 0 {
-                        doc_cell.vertical_alignment = match cell.props.vertical_align {
-                            Some(crate::word::model::CellVerticalAlign::Center) => {
-                                VerticalAlignment::Center
-                            },
-                            Some(crate::word::model::CellVerticalAlign::Bottom) => {
-                                VerticalAlignment::Bottom
-                            },
-                            _ => VerticalAlignment::Top,
-                        };
-                        let borders = &cell.props.borders;
-                        let fallback = &table.props.borders;
-                        doc_cell.borders = CellBorders {
-                            top: borders.top.or(fallback.top).map(tap_border),
-                            left: borders.left.or(fallback.left).map(tap_border),
-                            bottom: borders.bottom.or(fallback.bottom).map(tap_border),
-                            right: borders.right.or(fallback.right).map(tap_border),
-                            diagonal_down: None,
-                            diagonal_up: None,
-                        };
-                        doc_cell.shading = cell.props.shading.map(cell_shading);
-                        doc_cell.no_wrap = cell.props.no_wrap;
-                        doc_cell.fit_text = cell.props.fit_text;
-                    }
-                    formatting.cells.push(doc_cell);
-                    column += 1;
-                }
-            }
-            while formatting.cells.len() < columns {
-                merging[formatting.cells.len()] = false;
-                formatting.cells.push(litchi_doc::writer::TableCell {
-                    width: widths[formatting.cells.len()],
-                    ..Default::default()
-                });
-            }
-            let row_bytes = formatting.encoded_len().unwrap_or(usize::MAX);
-            if row_bytes > MAX_ROW_PROPERTY_BYTES {
-                for cell in &mut formatting.cells {
-                    cell.borders = CellBorders::default();
-                }
-                self.loss_once(
-                    Category::Tables,
-                    location,
-                    Reason::ExceedsTargetLimit {
-                        limit: crate::report::TargetLimit::RecordSize,
-                        value: row_bytes as u64,
-                        maximum: MAX_ROW_PROPERTY_BYTES as u64,
-                    },
-                )?;
-            }
-            if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
-                for cell in &mut formatting.cells {
-                    cell.shading = None;
-                    cell.padding_top = None;
-                    cell.padding_left = None;
-                    cell.padding_bottom = None;
-                    cell.padding_right = None;
-                }
-            }
-            if self
-                .builder
-                .set_table_row_formatting(table_index, row_index, formatting)
-                .is_err()
-            {
-                self.loss_once(Category::Tables, location, Reason::Approximated)?;
-            }
-            let mut column = 0usize;
-            for cell in &row.cells {
-                let span = usize::from(cell.props.grid_span.max(1));
-                if column >= columns {
-                    self.loss_once(
-                        Category::Tables,
-                        location,
-                        Reason::ExceedsTargetLimit {
-                            limit: crate::report::TargetLimit::TableColumns,
-                            value: columns as u64 + 1,
-                            maximum: 63,
-                        },
-                    )?;
-                    break;
-                }
-                let mut paragraph_number = 0usize;
-                let mut nested_seen = false;
-                for block in &cell.blocks {
-                    let Block::Paragraph(paragraph) = block else {
-                        if let Block::Table(nested) = block {
-                            nested_seen = true;
-                            self.nested_table(table_index, row_index, column, nested, location)?;
-                        }
-                        continue;
-                    };
-                    if nested_seen {
-                        self.loss_once(Category::Tables, location, Reason::Approximated)?;
-                    }
-                    if paragraph.inlines.iter().any(|inline| {
-                        matches!(inline, Inline::Picture(picture) if picture.floating.is_some())
-                    }) {
-                        self.recorder.degraded(
-                            Category::Images,
-                            Location::TableCell {
-                                table: index,
-                                row: row_index,
-                                column,
-                            },
-                            Reason::Approximated,
-                        )?;
-                    }
-                    let (items, formatting) =
-                        self.paragraph_items(paragraph, Story::Main, index, false)?;
-                    self.cp += paragraph_output_length(paragraph) + 1;
-                    let result = if paragraph_number == 0 {
-                        self.builder.set_table_cell_paragraph_items(
-                            table_index,
-                            row_index,
-                            column,
-                            items,
-                            formatting,
-                        )
-                    } else {
-                        self.builder.append_table_cell_paragraph_items(
-                            table_index,
-                            row_index,
-                            column,
-                            items,
-                            formatting,
-                        )
-                    };
-                    result.map_err(write_error)?;
-                    paragraph_number += 1;
-                }
-                if paragraph_number == 0 && !nested_seen {
-                    self.cp += 1;
-                }
-                // Merged continuation cells hold one empty paragraph each.
-                self.cp += u32::try_from(span.saturating_sub(1)).unwrap_or(0);
-                column += span;
-            }
-            for _ in column..columns {
-                self.cp += 1;
-            }
-            // The row-end mark.
-            self.cp += 1;
-        }
-        // The paragraph the writer adds after each table.
-        self.cp += 1;
-        self.recorder.converted(Category::Tables, 1);
-        Ok(())
-    }
-
-    fn nested_table(
-        &mut self,
-        parent_table: usize,
-        parent_row: usize,
-        parent_column: usize,
-        table: &Table,
-        location: Location,
-    ) -> Result<()> {
-        let root = litchi_doc::writer::Builder::table_path(parent_table);
-        self.nested_table_path(&root, parent_row, parent_column, table, location, 1)
-    }
-
-    fn nested_table_path(
-        &mut self,
-        parent: &litchi_doc::writer::TablePath,
-        parent_row: usize,
-        parent_column: usize,
-        table: &Table,
-        location: Location,
-        depth: usize,
-    ) -> Result<()> {
-        if depth > 8 {
-            self.loss_once(Category::Tables, location, Reason::FlattenedToText)?;
-            return Ok(());
-        }
-        let columns = table
-            .rows
-            .iter()
-            .map(|row| {
-                row.cells
-                    .iter()
-                    .map(|cell| usize::from(cell.props.grid_span.max(1)))
-                    .sum::<usize>()
-            })
-            .max()
-            .unwrap_or(1)
-            .clamp(1, MAX_TABLE_COLUMNS);
-        if table.rows.is_empty() {
-            return Ok(());
-        }
-        let widths: Vec<u16> = (0..columns)
-            .map(|column| {
-                table
-                    .grid
-                    .get(column)
-                    .and_then(|width| u16::try_from(*width).ok())
-                    .filter(|width| *width > 0)
-                    .unwrap_or(u16::try_from(8640 / columns).unwrap_or(1440))
-            })
-            .collect();
-        let mut prepared = Vec::with_capacity(table.rows.len());
-        for (row_index, row) in table.rows.iter().enumerate() {
-            let height = match row.props.height {
-                Some(crate::word::model::RowHeight::AtLeast(value)) => {
-                    i16::try_from(value).unwrap_or(i16::MAX)
-                },
-                Some(crate::word::model::RowHeight::Exact(value)) => {
-                    -i16::try_from(value).unwrap_or(i16::MAX)
-                },
-                None => 0,
-            };
-            let mut formatting = litchi_doc::writer::TableRow {
-                is_header: row.props.header,
-                allow_break: !row.props.cant_split,
-                height,
-                ..Default::default()
-            };
-            let mut column = 0usize;
-            for cell in &row.cells {
-                let span = usize::from(cell.props.grid_span.max(1));
-                for part in 0..span {
-                    if column >= columns {
-                        break;
-                    }
-                    let mut doc_cell = litchi_doc::writer::TableCell {
-                        width: widths[column],
-                        merged: part > 0,
-                        ..Default::default()
-                    };
-                    if part == 0 {
-                        doc_cell.vertical_merge = match cell.props.vertical_merge {
-                            Some(VerticalMerge::Restart) => VerticalMergeStatus::First,
-                            Some(VerticalMerge::Continue) => VerticalMergeStatus::Merged,
-                            None => VerticalMergeStatus::None,
-                        };
-                        let fallback = &table.props.borders;
-                        doc_cell.borders = CellBorders {
-                            top: cell.props.borders.top.or(fallback.top).map(tap_border),
-                            left: cell.props.borders.left.or(fallback.left).map(tap_border),
-                            bottom: cell
-                                .props
-                                .borders
-                                .bottom
-                                .or(fallback.bottom)
-                                .map(tap_border),
-                            right: cell.props.borders.right.or(fallback.right).map(tap_border),
-                            diagonal_down: None,
-                            diagonal_up: None,
-                        };
-                        doc_cell.shading = cell.props.shading.map(cell_shading);
-                        doc_cell.no_wrap = cell.props.no_wrap;
-                        doc_cell.fit_text = cell.props.fit_text;
-                    }
-                    formatting.cells.push(doc_cell);
-                    column += 1;
-                }
-            }
-            while formatting.cells.len() < columns {
-                formatting.cells.push(litchi_doc::writer::TableCell {
-                    width: widths[formatting.cells.len()],
-                    ..Default::default()
-                });
-            }
-            let row_formatting = formatting;
-            let mut prepared_cells = Vec::new();
-            column = 0;
-            for cell in &row.cells {
-                let span = usize::from(cell.props.grid_span.max(1));
-                if column >= columns {
-                    break;
-                }
-                let paragraphs = cell
-                    .blocks
-                    .iter()
-                    .filter_map(|block| match block {
-                        Block::Paragraph(paragraph) => Some(paragraph),
-                        Block::Table(_) => None,
-                    })
-                    .collect::<Vec<_>>();
-                let child_tables = cell
-                    .blocks
-                    .iter()
-                    .filter_map(|block| match block {
-                        Block::Table(table) => Some(table),
-                        Block::Paragraph(_) => None,
-                    })
-                    .collect::<Vec<_>>();
-                let mut prepared_paragraphs = Vec::new();
-                for paragraph in paragraphs {
-                    let (items, paragraph_formatting) = self.paragraph_items(
-                        paragraph,
-                        Story::Main,
-                        parent_row + row_index,
-                        false,
-                    )?;
-                    prepared_paragraphs.push((items, paragraph_formatting));
-                }
-                prepared_cells.push((column, prepared_paragraphs, child_tables));
-                column += span;
-            }
-            prepared.push((row_formatting, prepared_cells));
-        }
-        let current = self
-            .builder
-            .add_nested_table_path_in_cell(
-                parent,
-                parent_row,
-                parent_column,
-                table.rows.len(),
-                columns,
-            )
-            .map_err(write_error)?;
-        for (row_index, (formatting, cells)) in prepared.into_iter().enumerate() {
-            self.builder
-                .set_table_path_row_formatting(&current, row_index, formatting)
-                .map_err(write_error)?;
-            for (column, paragraphs, children) in cells {
-                for (number, (items, paragraph_formatting)) in paragraphs.into_iter().enumerate() {
-                    let result = if number == 0 {
-                        self.builder.set_table_path_cell_paragraph_items(
-                            &current,
-                            row_index,
-                            column,
-                            items,
-                            paragraph_formatting,
-                        )
-                    } else {
-                        self.builder.append_table_path_cell_paragraph_items(
-                            &current,
-                            row_index,
-                            column,
-                            items,
-                            paragraph_formatting,
-                        )
-                    };
-                    result.map_err(write_error)?;
-                }
-                for child in children {
-                    self.nested_table_path(
-                        &current,
-                        row_index,
-                        column,
-                        child,
-                        location,
-                        depth + 1,
-                    )?;
-                }
-            }
-        }
-        self.recorder.converted(Category::Tables, 1);
-        Ok(())
-    }
-
-    /// A cell's paragraphs, flattening nested tables.
-    fn cell_paragraphs<'b>(
-        &mut self,
-        blocks: &'b [Block],
-        location: Location,
-    ) -> Result<Vec<&'b Paragraph>> {
-        let mut out = Vec::new();
-        for block in blocks {
-            match block {
-                Block::Paragraph(paragraph) => out.push(paragraph),
-                Block::Table(table) => {
-                    self.loss_once(Category::Tables, location, Reason::FlattenedToText)?;
-                    for row in &table.rows {
-                        for cell in &row.cells {
-                            out.extend(self.cell_paragraphs(&cell.blocks, location)?);
-                        }
-                    }
-                },
-            }
-        }
-        Ok(out)
-    }
-
     fn header_blocks(
         &mut self,
         blocks: &[Block],
@@ -1793,183 +1191,6 @@ impl Writer<'_, '_, '_> {
             ));
         }
         Ok(out)
-    }
-
-    fn header_table(
-        &mut self,
-        table: &Table,
-        story: Story,
-        location: Location,
-    ) -> Result<HeaderFooterTable> {
-        let columns: usize = table
-            .rows
-            .iter()
-            .map(|row| {
-                row.cells
-                    .iter()
-                    .map(|cell| usize::from(cell.props.grid_span.max(1)))
-                    .sum::<usize>()
-            })
-            .max()
-            .unwrap_or(1)
-            .clamp(1, 63);
-        if table.rows.is_empty() {
-            self.loss_once(Category::Tables, location, Reason::NotRepresentable)?;
-            return Ok(HeaderFooterTable::default());
-        }
-        let widths: Vec<u16> = (0..columns)
-            .map(|column| {
-                table
-                    .grid
-                    .get(column)
-                    .and_then(|width| u16::try_from(*width).ok())
-                    .filter(|width| *width > 0)
-                    .unwrap_or(u16::try_from(8640 / columns).unwrap_or(1440))
-            })
-            .collect();
-        let mut header_prefix = true;
-        let mut merging = vec![false; columns];
-        let mut rows = Vec::with_capacity(table.rows.len());
-        for (row_index, row) in table.rows.iter().enumerate() {
-            let mut formatting = litchi_doc::writer::TableRow::default();
-            header_prefix &= row.props.header;
-            formatting.is_header = header_prefix;
-            formatting.allow_break = !row.props.cant_split;
-            formatting.height = match row.props.height {
-                Some(crate::word::model::RowHeight::AtLeast(value)) => {
-                    i16::try_from(value).unwrap_or(i16::MAX)
-                },
-                Some(crate::word::model::RowHeight::Exact(value)) => {
-                    -i16::try_from(value).unwrap_or(i16::MAX)
-                },
-                None => 0,
-            };
-            let mut cells = Vec::new();
-            let mut column = 0usize;
-            for cell in &row.cells {
-                let span = usize::from(cell.props.grid_span.max(1));
-                for part in 0..span {
-                    if column >= columns {
-                        break;
-                    }
-                    let mut doc_cell = litchi_doc::writer::TableCell {
-                        width: widths[column],
-                        merged: part > 0,
-                        ..Default::default()
-                    };
-                    doc_cell.vertical_merge = match cell.props.vertical_merge {
-                        Some(VerticalMerge::Restart) => {
-                            merging[column] = true;
-                            VerticalMergeStatus::First
-                        },
-                        Some(VerticalMerge::Continue) if merging[column] => {
-                            VerticalMergeStatus::Merged
-                        },
-                        Some(VerticalMerge::Continue) => {
-                            merging[column] = true;
-                            VerticalMergeStatus::First
-                        },
-                        None => {
-                            merging[column] = false;
-                            VerticalMergeStatus::None
-                        },
-                    };
-                    let blocks = if part == 0 {
-                        self.header_blocks(&cell.blocks, story, location)?
-                    } else {
-                        vec![HeaderFooterBlock::Paragraph(HeaderFooterParagraph::plain(
-                            "",
-                        ))]
-                    };
-                    if part == 0 {
-                        doc_cell.vertical_alignment = match cell.props.vertical_align {
-                            Some(crate::word::model::CellVerticalAlign::Center) => {
-                                VerticalAlignment::Center
-                            },
-                            Some(crate::word::model::CellVerticalAlign::Bottom) => {
-                                VerticalAlignment::Bottom
-                            },
-                            _ => VerticalAlignment::Top,
-                        };
-                        let borders = &cell.props.borders;
-                        let fallback = &table.props.borders;
-                        doc_cell.borders = CellBorders {
-                            top: borders.top.or(fallback.top).map(tap_border),
-                            left: borders.left.or(fallback.left).map(tap_border),
-                            bottom: borders.bottom.or(fallback.bottom).map(tap_border),
-                            right: borders.right.or(fallback.right).map(tap_border),
-                            diagonal_down: None,
-                            diagonal_up: None,
-                        };
-                        doc_cell.shading = cell.props.shading.map(cell_shading);
-                        doc_cell.no_wrap = cell.props.no_wrap;
-                        doc_cell.fit_text = cell.props.fit_text;
-                        doc_cell.padding_top = cell
-                            .props
-                            .margins
-                            .top
-                            .and_then(|value| u16::try_from(value).ok());
-                        doc_cell.padding_left = cell
-                            .props
-                            .margins
-                            .left
-                            .and_then(|value| u16::try_from(value).ok());
-                        doc_cell.padding_bottom = cell
-                            .props
-                            .margins
-                            .bottom
-                            .and_then(|value| u16::try_from(value).ok());
-                        doc_cell.padding_right = cell
-                            .props
-                            .margins
-                            .right
-                            .and_then(|value| u16::try_from(value).ok());
-                    }
-                    formatting.cells.push(doc_cell);
-                    cells.push(HeaderFooterTableCell { blocks });
-                    column += 1;
-                }
-            }
-            while formatting.cells.len() < columns {
-                merging[formatting.cells.len()] = false;
-                formatting.cells.push(litchi_doc::writer::TableCell {
-                    width: widths[formatting.cells.len()],
-                    ..Default::default()
-                });
-                cells.push(HeaderFooterTableCell {
-                    blocks: vec![HeaderFooterBlock::Paragraph(HeaderFooterParagraph::plain(
-                        "",
-                    ))],
-                });
-            }
-            let row_bytes = formatting.encoded_len().unwrap_or(usize::MAX);
-            if row_bytes > MAX_ROW_PROPERTY_BYTES {
-                for cell in &mut formatting.cells {
-                    cell.borders = CellBorders::default();
-                }
-                self.loss_once(
-                    Category::Tables,
-                    location,
-                    Reason::ExceedsTargetLimit {
-                        limit: crate::report::TargetLimit::RecordSize,
-                        value: row_bytes as u64,
-                        maximum: MAX_ROW_PROPERTY_BYTES as u64,
-                    },
-                )?;
-            }
-            if formatting.encoded_len().unwrap_or(usize::MAX) > MAX_ROW_PROPERTY_BYTES {
-                for cell in &mut formatting.cells {
-                    cell.shading = None;
-                    cell.padding_top = None;
-                    cell.padding_left = None;
-                    cell.padding_bottom = None;
-                    cell.padding_right = None;
-                }
-            }
-            rows.push(HeaderFooterTableRow { cells, formatting });
-            let _ = row_index;
-        }
-        Ok(HeaderFooterTable { rows })
     }
 
     fn headers_footers(&mut self) -> Result<()> {
@@ -2011,197 +1232,6 @@ impl Writer<'_, '_, '_> {
         }
         Ok(())
     }
-
-    fn paragraph_formatting(&self, props: &ParaProps, direct: &ParaProps) -> ParagraphFormatting {
-        let mut formatting = ParagraphFormatting {
-            style_index: props
-                .style
-                .filter(|style| {
-                    self.model
-                        .styles
-                        .get(*style)
-                        .is_some_and(|style| style.kind == StyleKind::Paragraph)
-                })
-                .and_then(|style| self.style_slots.get(style).copied().flatten()),
-            alignment: props.alignment.map(|alignment| match alignment {
-                Alignment::Left => 0,
-                Alignment::Center => 1,
-                Alignment::Right => 2,
-                Alignment::Justify
-                | Alignment::JustifyLow
-                | Alignment::JustifyMedium
-                | Alignment::JustifyHigh => 3,
-                Alignment::Distribute | Alignment::ThaiDistribute => 4,
-            }),
-            left_indent_chars: props.indent_left_chars.and_then(|n| i16::try_from(n).ok()),
-            right_indent_chars: props.indent_right_chars.and_then(|n| i16::try_from(n).ok()),
-            first_line_indent_chars: props
-                .indent_first_line_chars
-                .and_then(|n| i16::try_from(n).ok()),
-            auto_space_east_asian_latin: props.auto_space_east_asian_latin,
-            auto_space_east_asian_numbers: props.auto_space_east_asian_numbers,
-            left_indent: props.indent_left,
-            right_indent: props.indent_right,
-            first_line_indent: props.indent_first_line,
-            space_before: props.space_before,
-            space_after: props.space_after,
-            space_before_auto: props.space_before_auto,
-            space_after_auto: props.space_after_auto,
-            widow_control: props.widow_control,
-            keep: props.keep_lines,
-            keep_with_next: props.keep_next,
-            page_break_before: props.page_break_before,
-            bidi: props.bidi,
-            outline_level: props.outline_level,
-            contextual_spacing: props.contextual_spacing,
-            mirror_indents: props.mirror_indents,
-            no_line_numbering: props.suppress_line_numbers,
-            no_auto_hyphenation: props.suppress_auto_hyphens,
-            kinsoku: props.kinsoku,
-            word_wrap: props.word_wrap,
-            line_spacing: props.line_spacing.and_then(|spacing| match spacing {
-                LineSpacing::Auto(value) => DocLineSpacing::multiple_240ths(value).ok(),
-                LineSpacing::AtLeast(value) => DocLineSpacing::at_least_twips(value).ok(),
-                LineSpacing::Exact(value) => DocLineSpacing::exact_twips(value).ok(),
-            }),
-            ..ParagraphFormatting::default()
-        };
-        if let Some(numbering) = props.numbering {
-            formatting.ilvl = Some(numbering.level.min(8));
-            formatting.ilfo = Some(
-                numbering
-                    .instance
-                    .map_or(0, |instance| u16::try_from(instance + 1).unwrap_or(0)),
-            );
-        }
-        if let Some(shading) = props.shading {
-            formatting.shading = Some(cell_shading(shading));
-        }
-        formatting.borders = DocBorders {
-            top: props.borders.top.map(paragraph_border),
-            left: props.borders.left.map(paragraph_border),
-            bottom: props.borders.bottom.map(paragraph_border),
-            right: props.borders.right.map(paragraph_border),
-            between: props.borders.between.map(paragraph_border),
-            bar: props.borders.bar.map(paragraph_border),
-        };
-        formatting.tab_stops_to_add = props
-            .tabs
-            .iter()
-            .filter(|tab| tab.alignment != TabAlignment::Clear)
-            .take(MAX_TABS)
-            .map(|tab| DocTabStop {
-                position: tab.position,
-                alignment: match tab.alignment {
-                    TabAlignment::Center => DocTabAlignment::Center,
-                    TabAlignment::Right => DocTabAlignment::Right,
-                    TabAlignment::Decimal => DocTabAlignment::Decimal,
-                    TabAlignment::Bar => DocTabAlignment::Bar,
-                    TabAlignment::Left | TabAlignment::Clear => DocTabAlignment::Left,
-                },
-                leader: match tab.leader {
-                    TabLeader::None => DocTabLeader::None,
-                    TabLeader::Dot => DocTabLeader::Dots,
-                    TabLeader::Hyphen => DocTabLeader::Hyphens,
-                    TabLeader::Underscore => DocTabLeader::Underline,
-                    TabLeader::Heavy => DocTabLeader::Heavy,
-                    TabLeader::MiddleDot => DocTabLeader::MiddleDot,
-                },
-            })
-            .collect();
-        let _ = direct;
-        formatting
-    }
-
-    fn character_formatting(
-        &mut self,
-        paragraph_style: Option<usize>,
-        direct: &RunProps,
-        location: Location,
-    ) -> Result<CharacterFormatting> {
-        let props = self.effective_run(paragraph_style, direct);
-        if props.revision.is_some() {
-            self.loss_once(Category::TrackedChanges, location, Reason::NotYetSupported)?;
-        }
-        if props.emphasis.is_some() || props.border.is_some() || props.shading.is_some() {
-            self.loss_once(
-                Category::CharacterFormatting,
-                location,
-                Reason::NotYetSupported,
-            )?;
-        }
-        if props
-            .revision
-            .as_ref()
-            .is_some_and(|revision| revision.kind == crate::word::model::RevisionKind::Deleted)
-        {
-            // Deleted text is kept, hidden, so its words survive.
-            return Ok(CharacterFormatting {
-                hidden: Some(true),
-                strike: Some(true),
-                ..CharacterFormatting::default()
-            });
-        }
-        Ok(CharacterFormatting {
-            style_index: props
-                .style
-                .filter(|style| {
-                    self.model.styles.get(*style).is_some_and(|style| {
-                        style.kind == StyleKind::Character
-                            && style.builtin
-                                != Some(crate::word::model::BuiltinStyle::DefaultParagraphFont)
-                    })
-                })
-                .and_then(|style| self.style_slots.get(style).copied().flatten())
-                .filter(|slot| *slot >= 15),
-            bold: props.bold,
-            italic: props.italic,
-            underline: props
-                .underline
-                .map(|underline| underline != Underline::None),
-            underline_style: props.underline.map(underline_style),
-            strike: props.strike,
-            double_strike: props.double_strike,
-            superscript: props
-                .vertical
-                .map(|vertical| vertical == VerticalAlign::Superscript),
-            subscript: props
-                .vertical
-                .map(|vertical| vertical == VerticalAlign::Subscript),
-            small_caps: props.small_caps,
-            all_caps: props.caps,
-            hidden: props.hidden,
-            font_size: props.size,
-            font_name: props.fonts.ascii,
-            other_font: props.fonts.high_ansi,
-            east_asian_font: props.fonts.east_asia,
-            complex_script_font: props.fonts.complex_script,
-            color: props
-                .color
-                .flatten()
-                .map(|color| (color.r, color.g, color.b)),
-            highlight: props.highlight.map(highlight),
-            language: props.language.latin,
-            east_asian_language: props.language.east_asia,
-            complex_script_language: props.language.bidi,
-            spacing: props.spacing,
-            kerning: props.kerning,
-            scale: props.scale,
-            outline: props.outline,
-            shadow: props.shadow,
-            emboss: props.emboss,
-            imprint: props.imprint,
-            no_proof: props.no_proof,
-            right_to_left: props.right_to_left,
-            bold_complex_script: props.bold_cs,
-            italic_complex_script: props.italic_cs,
-            complex_script_size: props.size_cs,
-            position: props
-                .position
-                .and_then(|position| litchi_doc::parts::chp::CharacterPosition::new(position).ok()),
-            ..CharacterFormatting::default()
-        })
-    }
 }
 
 fn custom_property_value(
@@ -2233,13 +1263,6 @@ fn custom_property_value(
         Value::I64(_) | Value::Empty => None,
     }
 }
-
-/// The largest row property set kept with its cell borders; a row-end
-/// PAPX must fit one FKP page.
-const MAX_ROW_PROPERTY_BYTES: usize = 400;
-
-/// The widest table the DOC writer's row properties hold.
-const MAX_TABLE_COLUMNS: usize = 20;
 
 /// The most tab stops written per paragraph; a PAPX must fit one FKP page.
 const MAX_TABS: usize = 32;
@@ -2386,167 +1409,4 @@ fn collect_text(blocks: &[Block], out: &mut Vec<String>) {
             },
         }
     }
-}
-
-const fn underline_style(underline: Underline) -> UnderlineStyle {
-    match underline {
-        Underline::None => UnderlineStyle::None,
-        Underline::Single | Underline::DashLong => UnderlineStyle::Single,
-        Underline::Words => UnderlineStyle::WordsOnly,
-        Underline::Double | Underline::WavyDouble => UnderlineStyle::Double,
-        Underline::Dotted | Underline::DottedHeavy => UnderlineStyle::Dotted,
-        Underline::Thick => UnderlineStyle::Thick,
-        Underline::Dash | Underline::DashedHeavy | Underline::DashLongHeavy => {
-            UnderlineStyle::Dashed
-        },
-        Underline::DotDash | Underline::DashDotHeavy => UnderlineStyle::DashDot,
-        Underline::DotDotDash | Underline::DashDotDotHeavy => UnderlineStyle::DashDotDot,
-        Underline::Wave | Underline::WavyHeavy => UnderlineStyle::Wavy,
-    }
-}
-
-const fn highlight(color: Highlight) -> HighlightColor {
-    match color {
-        Highlight::None => HighlightColor::None,
-        Highlight::Black => HighlightColor::Black,
-        Highlight::Blue => HighlightColor::Blue,
-        Highlight::Cyan => HighlightColor::Cyan,
-        Highlight::Green => HighlightColor::Green,
-        Highlight::Magenta => HighlightColor::Magenta,
-        Highlight::Red => HighlightColor::Red,
-        Highlight::Yellow => HighlightColor::Yellow,
-        Highlight::White => HighlightColor::White,
-        Highlight::DarkBlue => HighlightColor::DarkBlue,
-        Highlight::DarkCyan => HighlightColor::DarkCyan,
-        Highlight::DarkGreen => HighlightColor::DarkGreen,
-        Highlight::DarkMagenta => HighlightColor::DarkMagenta,
-        Highlight::DarkRed => HighlightColor::DarkRed,
-        Highlight::DarkYellow => HighlightColor::DarkYellow,
-        Highlight::DarkGray => HighlightColor::DarkGray,
-        Highlight::LightGray => HighlightColor::LightGray,
-    }
-}
-
-const fn border_type(style: BorderStyle) -> (BorderType, DocBorderStyle) {
-    match style {
-        BorderStyle::None => (BorderType::None, DocBorderStyle::None),
-        BorderStyle::Single | BorderStyle::Hairline => (BorderType::Single, DocBorderStyle::Single),
-        BorderStyle::Thick => (BorderType::Thick, DocBorderStyle::Thick),
-        BorderStyle::Double => (BorderType::Double, DocBorderStyle::Double),
-        BorderStyle::Dotted => (BorderType::Dotted, DocBorderStyle::Dotted),
-        BorderStyle::Dashed => (BorderType::Dashed, DocBorderStyle::Dashed),
-        BorderStyle::DotDash => (BorderType::DotDash, DocBorderStyle::DotDash),
-        BorderStyle::DotDotDash => (BorderType::DotDotDash, DocBorderStyle::DotDotDash),
-        BorderStyle::Triple => (BorderType::Triple, DocBorderStyle::Triple),
-        BorderStyle::ThinThickSmall => (
-            BorderType::ThinThickSmall,
-            DocBorderStyle::ThinThickSmallGap,
-        ),
-        BorderStyle::ThickThinSmall => (
-            BorderType::ThickThinSmall,
-            DocBorderStyle::ThickThinSmallGap,
-        ),
-        BorderStyle::ThinThickThinSmall => (
-            BorderType::ThinThickThinSmall,
-            DocBorderStyle::ThinThickThinSmallGap,
-        ),
-        BorderStyle::ThinThickMedium => (
-            BorderType::ThinThickMedium,
-            DocBorderStyle::ThinThickMediumGap,
-        ),
-        BorderStyle::ThickThinMedium => (
-            BorderType::ThickThinMedium,
-            DocBorderStyle::ThickThinMediumGap,
-        ),
-        BorderStyle::ThinThickThinMedium => (
-            BorderType::ThinThickThinMedium,
-            DocBorderStyle::ThinThickThinMediumGap,
-        ),
-        BorderStyle::ThinThickLarge => (
-            BorderType::ThinThickLarge,
-            DocBorderStyle::ThinThickLargeGap,
-        ),
-        BorderStyle::ThickThinLarge => (
-            BorderType::ThickThinLarge,
-            DocBorderStyle::ThickThinLargeGap,
-        ),
-        BorderStyle::ThinThickThinLarge => (
-            BorderType::ThinThickThinLarge,
-            DocBorderStyle::ThinThickThinLargeGap,
-        ),
-        BorderStyle::Wave => (BorderType::Wave, DocBorderStyle::Wave),
-        BorderStyle::DoubleWave => (BorderType::DoubleWave, DocBorderStyle::DoubleWave),
-        BorderStyle::DashSmallGap => (BorderType::DashSmall, DocBorderStyle::DashSmallGap),
-        BorderStyle::DashDotStroked => (BorderType::DashDotStroked, DocBorderStyle::DashDotStroked),
-        BorderStyle::ThreeDEmboss => (BorderType::Emboss, DocBorderStyle::ThreeDEmboss),
-        BorderStyle::ThreeDEngrave => (BorderType::Engrave, DocBorderStyle::ThreeDEngrave),
-        BorderStyle::Outset => (BorderType::Outset, DocBorderStyle::Outset),
-        BorderStyle::Inset => (BorderType::Inset, DocBorderStyle::Inset),
-    }
-}
-
-fn tap_border(border: Border) -> TapBorder {
-    TapBorder {
-        width: border.width,
-        color: border.color.map(|color| (color.r, color.g, color.b)),
-        border_type: border_type(border.style).0,
-        spacing: border.space,
-        shadow: border.shadow,
-        frame: false,
-    }
-}
-
-fn paragraph_border(border: Border) -> DocBorder {
-    DocBorder {
-        style: border_type(border.style).1,
-        width: border.width,
-        color: border.color.map(|color| (color.r, color.g, color.b)),
-        spacing: border.space,
-        shadow: border.shadow,
-        frame: false,
-    }
-}
-
-fn cell_shading(shading: Shading) -> CellShading {
-    CellShading {
-        foreground_color: shading.color.map(|color| (color.r, color.g, color.b)),
-        background_color: shading.fill.map(|color| (color.r, color.g, color.b)),
-        pattern: pattern(shading.pattern.0),
-    }
-}
-
-/// The DOC shading pattern of an `ipat` code.
-fn pattern(code: u8) -> DocPattern {
-    const ORDER: [DocPattern; 26] = [
-        DocPattern::Auto,
-        DocPattern::Solid,
-        DocPattern::Percent5,
-        DocPattern::Percent10,
-        DocPattern::Percent20,
-        DocPattern::Percent25,
-        DocPattern::Percent30,
-        DocPattern::Percent40,
-        DocPattern::Percent50,
-        DocPattern::Percent60,
-        DocPattern::Percent70,
-        DocPattern::Percent75,
-        DocPattern::Percent80,
-        DocPattern::Percent90,
-        DocPattern::DarkHorizontal,
-        DocPattern::DarkVertical,
-        DocPattern::DarkReverseDiagonal,
-        DocPattern::DarkDiagonal,
-        DocPattern::DarkCross,
-        DocPattern::DarkDiagonalCross,
-        DocPattern::Horizontal,
-        DocPattern::Vertical,
-        DocPattern::ReverseDiagonal,
-        DocPattern::Diagonal,
-        DocPattern::Cross,
-        DocPattern::DiagonalCross,
-    ];
-    ORDER
-        .get(usize::from(code))
-        .copied()
-        .unwrap_or(DocPattern::Auto)
 }

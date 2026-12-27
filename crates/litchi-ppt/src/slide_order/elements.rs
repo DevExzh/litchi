@@ -635,9 +635,9 @@ impl Transaction {
     /// A URL or slide link appends an `ExHyperlinkContainer` to the live
     /// document's external-object list (raising its identifier seed) and,
     /// with a tooltip, an `ExHyperlink9Container` screen tip to its
-    /// `___PPT9` tag; a jump needs no definition. Definitions a replaced or
-    /// removed link leaves unused are kept, as `PowerPoint` keeps them. An
-    /// equal link is an exact no-op.
+    /// `___PPT9` tag. A jump needs no definition. At commit, removing or
+    /// replacing the last reference releases the definition and its screen
+    /// tip. Shared definitions survive. An equal link is an exact no-op.
     ///
     /// # Errors
     ///
@@ -820,12 +820,12 @@ impl Transaction {
             )?;
             Ok(Replacement { slide, document })
         })?;
-        if *style != Default::default() {
+        if range.is_empty() || *style != Default::default() {
             let end = range
                 .start
                 .checked_add(text.encode_utf16().count())
                 .ok_or_else(missing_record)?;
-            self.set_text_style(target, None, range.start..end, style)?;
+            self.style_range(target, None, range.start..end, style, range.is_empty())?;
         }
         Ok(())
     }
@@ -836,6 +836,17 @@ impl Transaction {
         cell: Option<(Position, Position)>,
         range: std::ops::Range<usize>,
         style: &crate::text_edit::TextStyle,
+    ) -> Result<()> {
+        self.style_range(target, cell, range, style, false)
+    }
+
+    fn style_range(
+        &mut self,
+        target: crate::text_edit::Target,
+        cell: Option<(Position, Position)>,
+        range: std::ops::Range<usize>,
+        style: &crate::text_edit::TextStyle,
+        insert: bool,
     ) -> Result<()> {
         self.require_position(target.slide())?;
         let invalid = |reason| {
@@ -919,6 +930,7 @@ impl Transaction {
                         records,
                         range.clone(),
                         style,
+                        insert,
                         limits,
                         &defaults,
                     )

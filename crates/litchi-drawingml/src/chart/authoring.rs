@@ -57,6 +57,7 @@ use crate::color::{Argb, Rgb};
 use crate::line::PresetDash;
 use crate::{Error, Result};
 
+mod names;
 mod read;
 mod workbook;
 
@@ -516,6 +517,8 @@ pub struct Spec {
     /// Per-series worksheet references: `(series index, values reference,
     /// categories reference)`.
     series_references: Vec<(usize, String, Option<String>)>,
+    /// The cells that series take their names from.
+    name_cells: names::Cells,
 }
 
 const CHART_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
@@ -578,6 +581,7 @@ impl Spec {
             sizes: Vec::new(),
             labels: Vec::new(),
             series_references: Vec::new(),
+            name_cells: names::Cells::default(),
         }
     }
 
@@ -800,9 +804,13 @@ impl Spec {
         self
     }
 
-    /// Set the data binding.
+    /// Set the data binding. Inline values take the names of the series
+    /// along.
     #[must_use]
     pub fn with_binding(mut self, binding: Binding) -> Self {
+        if binding == Binding::Literal {
+            self.name_cells = names::Cells::default();
+        }
         self.binding = binding;
         self
     }
@@ -1882,6 +1890,8 @@ impl Spec {
         limits.validate_chart(&chart)?;
         let mut xml = Vec::with_capacity(4096.min(limits.max_output_bytes));
         crate::chart::writer::write_with_rels(&mut xml, &chart, &limits, external_data, None)?;
+        self.name_cells
+            .bind(&mut xml, &self.series, limits.max_output_bytes)?;
         for &change in &self.formats {
             xml = crate::chart::edit::codec::series::apply(&xml, None, change)?;
             if xml.len() > limits.max_output_bytes {

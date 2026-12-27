@@ -689,7 +689,11 @@ impl ControlStack {
                 "PtgAttrIf branch offset does not match the token span",
             ));
         }
-        if frame.kind == Self::CHOOSE && usize::from(frame.offsets[frame.goto_count + 1]) != span {
+        // The offsets of the choices count from the start of the offsets.
+        let table = 2 * (frame.branch_count + 1);
+        if frame.kind == Self::CHOOSE
+            && usize::from(frame.offsets[frame.goto_count + 1]) != span + table
+        {
             return Err(invalid(
                 "PtgAttrChoose branch offset does not match the token span",
             ));

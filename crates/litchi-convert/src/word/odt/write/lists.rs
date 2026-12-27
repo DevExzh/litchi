@@ -139,6 +139,19 @@ impl Writer<'_, '_, '_> {
         overrides: &[(u8, u32)],
     ) -> Result<()> {
         let loc = Location::Document;
+        // A label takes its formatting from a text style; the properties
+        // inside a level choose the font of a bullet only.
+        let mut labels = Vec::new();
+        for level in &def.levels {
+            let properties = self.run_properties(&level.run);
+            let mut label = String::new();
+            if !properties.is_empty() {
+                label = self.names.automatic("Label");
+                styled(out, "style:style", "style:name", &label);
+                let _ = write!(out, " style:family=\"text\">{properties}</style:style>");
+            }
+            labels.push((label, properties));
+        }
         styled(out, "text:list-style", "style:name", name);
         if let Some(name) = &def.name {
             attr(out, "style:display-name", name);
@@ -147,6 +160,10 @@ impl Writer<'_, '_, '_> {
         for (i, level) in def.levels.iter().enumerate() {
             let mut a = String::new();
             attr(&mut a, "text:level", &(i + 1).to_string());
+            let (style, run) = &labels[i];
+            if !style.is_empty() {
+                attr(&mut a, "text:style-name", style);
+            }
             let label = level
                 .text
                 .iter()
@@ -184,10 +201,10 @@ impl Writer<'_, '_, '_> {
             let mut align = String::new();
             let left = twips_to_pt(p.indent_left.unwrap_or_default().into());
             attr(&mut align, "fo:margin-left", &left);
-            attr(
+            attr_string(
                 &mut align,
                 "fo:text-indent",
-                &twips_to_pt(p.indent_first_line.unwrap_or_default().into()),
+                twips_to_pt(p.indent_first_line.unwrap_or_default().into()),
             );
             attr(
                 &mut align,
@@ -199,10 +216,10 @@ impl Writer<'_, '_, '_> {
                 },
             );
             if level.suffix == LevelSuffix::Tab {
-                attr(
+                attr_string(
                     &mut align,
                     "text:list-tab-stop-position",
-                    &twips_to_pt(
+                    twips_to_pt(
                         p.tabs
                             .first()
                             .map_or(p.indent_left.unwrap_or_default(), |t| t.position)
@@ -226,7 +243,9 @@ impl Writer<'_, '_, '_> {
                 &props,
                 &element("style:list-level-label-alignment", &align, ""),
             );
-            children.push_str(&self.run_properties(&level.run, loc)?);
+            if level.format.0 == 23 {
+                children.push_str(run);
+            }
             out.push_str(&element(tag, &a, &children));
             let rest = ParaProps {
                 indent_left: p.indent_left,
@@ -235,7 +254,9 @@ impl Writer<'_, '_, '_> {
                 ..ParaProps::default()
             };
             if level.legal
-                || level.restart_after.is_some()
+                || level
+                    .restart_after
+                    .is_some_and(|after| usize::from(after) < i)
                 || level.style.is_some()
                 || *p != rest
                 || level.run.style.is_some()
@@ -254,7 +275,6 @@ impl Writer<'_, '_, '_> {
 pub(super) struct Lists {
     instance: Option<usize>,
     items: Vec<&'static str>,
-    previous: HashMap<usize, usize>,
 }
 
 impl Lists {
@@ -275,6 +295,7 @@ impl Lists {
         &mut self,
         w: &mut Writer<'_, '_, '_>,
         out: &mut String,
+        story: Story,
         reference: Option<NumberingRef>,
         loc: Location,
     ) -> Result<()> {
@@ -311,9 +332,9 @@ impl Lists {
                 if self.items.is_empty() {
                     w.list_id += 1;
                     attr(out, "text:style-name", name);
-                    attr(out, "xml:id", &format!("list{}", w.list_id));
-                    if let Some(id) = self.previous.insert(i, w.list_id) {
-                        attr(out, "text:continue-list", &format!("list{id}"));
+                    attr_format(out, "xml:id", format_args!("list{}", w.list_id));
+                    if let Some(id) = w.lists.insert((story, i), w.list_id) {
+                        attr_format(out, "text:continue-list", format_args!("list{id}"));
                     }
                 }
                 let item = if self.items.len() + 1 == depth {
