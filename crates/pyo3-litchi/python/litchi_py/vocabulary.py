@@ -5022,6 +5022,7 @@ RtfParagraphProps = TypedDict(
         "pBdr.top": str,
         "pageBreakBefore": bool,
         "rightIndent": Union[int, float, str, Length],
+        "rtl": bool,
         "shading": Union[str, RGBColor],
         "shadow": bool,
         "shd": str,
