@@ -8,8 +8,13 @@ pub(crate) fn check(formula: &ParsedFormula) -> Result<(), &'static str> {
     if formula.rgce.first() == Some(&(ptg_types::PTG_MEM_FUNC + 0x20)) {
         return Err("Excel does not accept a wrapped reference operator in a rule formula");
     }
-    if !formula.rgcb.is_empty()
-        && Parser::with_base_cell_and_extra(
+    check_threshold(formula)
+}
+
+// Excel can retain a PtgMemFunc in a visual threshold.
+pub(crate) fn check_threshold(formula: &ParsedFormula) -> Result<(), &'static str> {
+    if !formula.rgcb.is_empty() {
+        let tokens = Parser::with_base_cell_and_extra(
             &formula.rgce,
             &formula.rgcb,
             0,
@@ -17,13 +22,14 @@ pub(crate) fn check(formula: &ParsedFormula) -> Result<(), &'static str> {
             crate::raw::Limits::DEFAULT,
         )
         .parse()
-        .is_ok_and(|tokens| {
-            tokens
-                .iter()
-                .any(|token| matches!(token, Token::Array { .. }))
-        })
-    {
-        return Err("Excel does not accept an array constant in this rule formula");
+        .map_err(|_| "cannot read the extra data of this rule formula")?;
+
+        if tokens
+            .iter()
+            .any(|token| matches!(token, Token::Array { .. }))
+        {
+            return Err("Excel does not accept an array constant in this rule formula");
+        }
     }
     Ok(())
 }

@@ -430,7 +430,7 @@ fn write_cfvo<W: Write>(writer: &mut Encoder<W>, cfvo: &Value, icon_set: bool) -
     }
     let formula = effective_cfvo_formula(cfvo)?;
     if let Some(formula) = &formula {
-        crate::rule_formula::check(formula).map_err(Error::InvalidFormula)?;
+        crate::rule_formula::check_threshold(formula).map_err(Error::InvalidFormula)?;
     }
     if matches!(cfvo.cfvo_type, 2 | 3) && formula.is_some() {
         return Err(invalid("BrtCFVO", "min/max threshold contains a formula"));
