@@ -5,7 +5,8 @@ use super::{K, STRICT_DIRECTION, SectionKey, TEXT_DIRECTION, resolve};
 use crate::Result;
 use crate::registry::{Access, Operation};
 use crate::value::{Scalar, ValueType};
-use litchi_docx::section::{Descriptor, Inventory, layout::raw::Field as F};
+use litchi_docx::header_footer::Role;
+use litchi_docx::section::{Descriptor, Inventory, Reference, layout::raw::Field as F};
 
 static SIDES: &[(F, F, F, F)] = &[
     (F::TopVal, F::TopSz, F::TopColor, F::TopSpace),
@@ -185,6 +186,24 @@ impl Layout {
     }
 }
 
+// Word resolves each default, first-page and even-page link independently,
+// including links hidden by the current section's page settings.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Stories<'a>([Option<(Role, &'a Reference)>; 6]);
+
+impl<'a> Stories<'a> {
+    fn apply(&mut self, section: &'a Descriptor) {
+        for (offset, role, refs) in [
+            (0, Role::Header, section.headers()),
+            (3, Role::Footer, section.footers()),
+        ] {
+            for link in refs {
+                self.0[offset + link.kind as usize - 1] = Some((role, link));
+            }
+        }
+    }
+}
+
 impl Docx {
     pub(in super::super) fn remove_sections(
         &self,
@@ -219,17 +238,58 @@ impl Docx {
             |before, limits, document, _| {
                 let limits = limits.sections_value();
                 let snapshot = layout::Snapshot::from_document(document, limits)?;
+                let sections = snapshot.inventory().sections();
+                let mut removed = vec![false; sections.len()];
                 let mut cuts = Vec::with_capacity(breaks.len());
-                // Deleting a break joins both sections under the following layout.
                 for index in breaks {
                     let span = snapshot.section_break_range(index).ok_or_else(|| {
                         element::refusal("the section break has no editable source range")
                     })?;
+                    removed[index] = true;
                     cuts.push((span, Vec::new()));
                 }
-                let count = snapshot.inventory().sections().len();
+                let mut original = Stories::default();
+                let mut surviving = Stories::default();
+                for (i, section) in sections.iter().enumerate() {
+                    original.apply(section);
+                    if removed[i] {
+                        continue;
+                    }
+                    surviving.apply(section);
+                    if surviving != original {
+                        let mut missing = Vec::new();
+                        for (old, new) in original.0.into_iter().zip(surviving.0) {
+                            if let Some(link) = old
+                                && old != new
+                            {
+                                missing.push(link);
+                            }
+                        }
+                        cuts.push(document.section_with_inherited_stories(&snapshot, i, &missing)?);
+                        surviving = original;
+                    }
+                }
                 let xml = main_part::splice(before, cuts, budget)?;
-                if Inventory::parse(&xml, limits)?.sections().len() + nodes.len() != count {
+                let inventory = Inventory::parse(&xml, limits)?;
+                let mut wanted = Stories::default();
+                let mut actual = Stories::default();
+                let mut remaining = inventory.sections().iter();
+                for (section, deleted) in sections.iter().zip(removed) {
+                    wanted.apply(section);
+                    if deleted {
+                        continue;
+                    }
+                    let next = remaining
+                        .next()
+                        .ok_or_else(|| element::refusal("the following section is missing"))?;
+                    actual.apply(next);
+                    if actual != wanted {
+                        return Err(element::refusal(
+                            "removing the section break would change a header or footer",
+                        ));
+                    }
+                }
+                if remaining.next().is_some() {
                     return Err(element::refusal("the section break could not be removed"));
                 }
                 Ok(xml)
