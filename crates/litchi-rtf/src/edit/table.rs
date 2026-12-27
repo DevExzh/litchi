@@ -348,7 +348,7 @@ impl Controls {
         if let Some(n) = patch.indent
             && !match number(words, "tblindtype") {
                 None | Some(0..=2) => current == Some(n),
-                _ => number(words, "tblind") == Some(n),
+                _ => number(words, "tblind").unwrap_or_default() == n,
             }
         {
             self.set(

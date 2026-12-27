@@ -412,3 +412,22 @@ fn padding_and_indent_use_the_new_padding_in_either_order() {
         assert_eq!(row.cells()[0].right_boundary(), Some(2828));
     }
 }
+
+#[test]
+fn implicit_zero_indent_keeps_a_consistent_grid() {
+    let source = br"{\rtf1\ansi\trowd\trgaph108\trleft-108\tblindtype3\cellx1332\pard\intbl x\cell\row\pard end}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let set = || Props::new().with(Key::wire("indent"), 0);
+    assert_eq!(file.set(TABLE, set()).unwrap().to_bytes().unwrap(), source);
+    let inconsistent = br"{\rtf1\ansi\trowd\trgaph108\trleft200\tblindtype3\cellx1640\pard\intbl x\cell\row\pard end}";
+    let edited = open_bytes(inconsistent.as_slice())
+        .unwrap()
+        .set(TABLE, set())
+        .unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+    let row = &doc.tables()[0].rows()[0];
+    assert_eq!(row.geometry().left_edge_twips(), Some(-108));
+    assert_eq!(row.cells()[0].right_boundary(), Some(1332));
+    assert_eq!(edited.set(TABLE, set()).unwrap().to_bytes().unwrap(), bytes);
+}
