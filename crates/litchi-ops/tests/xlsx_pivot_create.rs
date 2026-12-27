@@ -211,6 +211,28 @@ fn table_and_defined_name_resolve_on_the_source_sheet() {
         let result = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
         assert_eq!(prop(&result, "/Tabelle2/pivottable[2]", "source"), name);
         assert_eq!(prop(&result, "/Tabelle2/H7", "display"), sum);
+        let error = result
+            .set(
+                "/Tabelle2/pivottable[2]",
+                props! {Key::wire("LaYout")=>"tabular"},
+            )
+            .err()
+            .unwrap();
+        assert_eq!(
+            (error.code(), error.property_wire()),
+            (Code::UnsupportedProperty, Some("LaYout"))
+        );
+        let spaced = result
+            .set(
+                "/Tabelle2/pivottable[2]",
+                props! {Key::wire("blankRows")=>true},
+            )
+            .unwrap();
+        assert_eq!(
+            prop(&spaced, "/Tabelle2/pivottable[2]", "blankRows"),
+            "true"
+        );
+        assert_eq!(prop(&spaced, "/Tabelle2/H7", "display"), sum);
         assert_eq!(
             prop(&result, "/Tabelle2/pivottable[1]", "location"),
             "A3:D7"
@@ -255,7 +277,7 @@ fn warning_retries_keep_the_other_settings_and_aggregate_order() {
                 .prop(Key::wire("source"), "A1:D4")
                 .prop(
                     Key::wire("valueFields"),
-                    "Price:sum,Price:min:percent_of_total",
+                    "Price:sum,Price:min:normal:custom",
                 ),
         )
         .err()
