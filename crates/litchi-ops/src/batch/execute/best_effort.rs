@@ -123,6 +123,7 @@ pub(super) fn direct<'i>(
         &items,
         options,
         results,
+        Vec::new(),
         &mut |edit, items, results| {
             edit.isolated(|edit| {
                 for item in items {
@@ -215,6 +216,7 @@ pub(super) fn shapes(
     items: &[BatchItem<'_>],
     options: &Options,
     results: &mut Vec<ItemResult>,
+    refused: Vec<crate::Error>,
 ) -> Result<()> {
     publish(
         FileFormat::Pptx,
@@ -222,6 +224,7 @@ pub(super) fn shapes(
         items,
         options,
         results,
+        refused,
         &mut super::pptx::publish,
     )
 }
@@ -238,8 +241,20 @@ fn publish(
     mut items: &[BatchItem<'_>],
     options: &Options,
     results: &mut Vec<ItemResult>,
+    refused: Vec<crate::Error>,
     attempt: &mut Attempt<'_>,
 ) -> Result<()> {
+    // Only the native structural splice excludes preflight failures. Put
+    // them back before dispatching any singleton so warnings and errors
+    // always use the original wire index.
+    let gaps = !refused.is_empty();
+    let mut refused = refused.into_iter().peekable();
+    let mut fill = |results: &mut Vec<ItemResult>| {
+        while let Some(error) = refused.next_if(|e| e.item() == Some(results.len())) {
+            results.push(ItemResult::Failed(error));
+        }
+    };
+    fill(results);
     // Halve a declined attempt. After repeated refusals, require a pair
     // of successes before growing the window again. A bad item every
     // other command then costs one ordinary dispatch, without rescanning
@@ -252,16 +267,23 @@ fn publish(
             let first = results.len();
             match attempt(edit, &items[..count], results) {
                 Ok(n) if n > 0 => {
+                    if gaps {
+                        for result in results.split_off(first) {
+                            results.push(result);
+                            fill(results);
+                        }
+                    }
                     items = &items[n..];
                     if n == count {
                         width = count.saturating_mul(2);
                     } else {
                         // A structural edit may fill the source slide cache.
-                        // Resolve the boundary item alone, then resume with
-                        // half the remaining group on the new revision.
+                        // Once the boundary item has run, the entire suffix
+                        // is eligible on the new revision.
                         single(format, edit, &items[0], options, results)?;
                         items = &items[1..];
-                        width = if n == 1 { 1 } else { (count - n - 1) / 2 };
+                        fill(results);
+                        width = items.len();
                     }
                     good = 0;
                     continue;
@@ -281,7 +303,9 @@ fn publish(
         }
         single(format, edit, item, options, results)?;
         items = tail;
-        if matches!(results.last(), Some(ItemResult::Applied(_))) {
+        let applied = matches!(results.last(), Some(ItemResult::Applied(_)));
+        fill(results);
+        if applied {
             good += 1;
             if good >= 2 {
                 width = 2;

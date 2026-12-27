@@ -480,50 +480,56 @@ fn managed_shape_property_revision_retains_resources_and_checks_cancellation() {
 fn a_batch_of_plain_appends_keeps_the_direct_shape_index() {
     use litchi_pptx::opened::{ShapeAddition, ShapeBatch};
     for strict in [false, true] {
-        let before = bytes_with_unknown_attribute(strict);
-        let source = open(&before);
-        let mut separate = source.edit().unwrap();
-        let shapes = ["left & right", "one < two", "", "中"].map(|text| ShapeAddition {
-            text,
-            preset: None,
-            name: None,
-            bounds: BOUNDS,
-        });
-        let mut id = 0;
-        for shape in &shapes {
-            id = separate
-                .add_text_box(Position::new(0), shape.text, BOUNDS)
+        for (before, indexed) in [
+            (bytes(&[2, 1], strict), true),
+            (bytes_with_unknown_attribute(strict), false),
+        ] {
+            let source = open(&before);
+            let mut separate = source.edit().unwrap();
+            let shapes = ["left & right", "one < two", "", "中"].map(|text| ShapeAddition {
+                text,
+                preset: None,
+                name: None,
+                bounds: BOUNDS,
+            });
+            let mut id = 0;
+            for shape in &shapes {
+                id = separate
+                    .add_text_box(Position::new(0), shape.text, BOUNDS)
+                    .unwrap();
+            }
+            let expected = separate
+                .commit()
+                .unwrap()
+                .into_package()
+                .to_bytes()
                 .unwrap();
+            let mut edit = source.edit().unwrap();
+            let counts = edit
+                .edit_direct_shapes(Position::new(0), ShapeBatch::Append(&shapes))
+                .unwrap();
+            assert_eq!(counts, (2, 2));
+            let (after, patch) = edit.commit().unwrap().into_parts();
+            let slide = after
+                .presentation()
+                .unwrap()
+                .slide(Position::new(0))
+                .unwrap();
+            if indexed {
+                assert!(slide.proves_appended_shape(Position::new(5), id).unwrap());
+            }
+            assert_eq!(after.to_bytes().unwrap(), expected);
+            assert_eq!(
+                members(
+                    &after
+                        .apply(&patch.inverse())
+                        .unwrap()
+                        .into_package()
+                        .to_bytes()
+                        .unwrap()
+                ),
+                members(&before)
+            );
         }
-        let expected = separate
-            .commit()
-            .unwrap()
-            .into_package()
-            .to_bytes()
-            .unwrap();
-        let mut edit = source.edit().unwrap();
-        let counts = edit
-            .edit_direct_shapes(Position::new(0), ShapeBatch::Append(&shapes))
-            .unwrap();
-        assert_eq!(counts, (2, 2));
-        let (after, patch) = edit.commit().unwrap().into_parts();
-        let slide = after
-            .presentation()
-            .unwrap()
-            .slide(Position::new(0))
-            .unwrap();
-        assert!(slide.proves_appended_shape(Position::new(5), id).unwrap());
-        assert_eq!(after.to_bytes().unwrap(), expected);
-        assert_eq!(
-            members(
-                &after
-                    .apply(&patch.inverse())
-                    .unwrap()
-                    .into_package()
-                    .to_bytes()
-                    .unwrap()
-            ),
-            members(&before)
-        );
     }
 }

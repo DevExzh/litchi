@@ -36,6 +36,24 @@ fn shape(item: &BatchItem<'_>) -> bool {
         })
 }
 
+fn refusal(edit: &Edit, item: &BatchItem<'_>, options: &Options) -> Option<crate::Error> {
+    let format = Some(FileFormat::Pptx);
+    let error = match super::admit(Verb::of(item), item, format) {
+        Ok(op) => edit
+            .independent_shape_refusal(&op)?
+            .with_format(FileFormat::Pptx),
+        Err(error) => error,
+    };
+    if super::fatal(&error)
+        || options.unsupported == super::Unsupported::Warn
+            && (error.code() == crate::Code::UnsupportedProperty
+                || super::style_warning(item, format, &error).is_some())
+    {
+        return None;
+    }
+    Some(super::warnings::wire_error(item, error))
+}
+
 fn text(item: &BatchItem<'_>) -> bool {
     Verb::of(item) == Verb::Set
         && item.props.as_ref().is_some_and(|props| {
@@ -73,6 +91,36 @@ impl<'i> Appends<'i> {
                 return Ok(Some((first, item)));
             }
             let mut remaining = limits.max_staged_bytes();
+            let joins = |next: &BatchItem<'_>| {
+                shape(next) || text(next) && refusal(edit, next, options).is_some()
+            };
+            if options.mode == BatchMode::BestEffort
+                && shape(&item)
+                && source
+                    .peek()
+                    .is_some_and(|(n, next)| *n < limit && joins(next))
+                && fits(&item, &mut remaining)
+            {
+                let mut group = Vec::new();
+                let mut refused = Vec::new();
+                let mut current = (first, item);
+                loop {
+                    let (index, item) = current;
+                    if let Some(error) = refusal(edit, &item, options) {
+                        refused.push(error.with_item(index));
+                    } else {
+                        group.push(item);
+                    }
+                    let Some(next) = source.next_if(|(n, next)| {
+                        *n < limit && joins(next) && fits(next, &mut remaining)
+                    }) else {
+                        break;
+                    };
+                    current = next;
+                }
+                best_effort::shapes(edit, &group, options, results, refused)?;
+                continue;
+            }
             if run(&item)
                 && source
                     .peek()
@@ -89,7 +137,7 @@ impl<'i> Appends<'i> {
                     group.push(next);
                 }
                 if options.mode == BatchMode::BestEffort {
-                    best_effort::shapes(edit, &group, options, results)?;
+                    best_effort::shapes(edit, &group, options, results, Vec::new())?;
                 } else if group.len() == 1 || publish(edit, &group, results)? == 0 {
                     self.first = first;
                     self.retry = group.into_iter();
@@ -122,7 +170,7 @@ impl<'i> Appends<'i> {
             let count = if paired > 0 && options.mode == BatchMode::BestEffort {
                 // Consume the pair even if it cannot join, so the next set
                 // cannot read past a buffered, unpaired add.
-                best_effort::shapes(edit, &group[..paired], options, results)?;
+                best_effort::shapes(edit, &group[..paired], options, results, Vec::new())?;
                 paired
             } else if paired >= 4 {
                 publish(edit, &group[..paired], results)?
@@ -197,7 +245,7 @@ pub(super) fn apply(
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
     if options.mode == BatchMode::BestEffort {
-        return best_effort::shapes(edit, group, options, results);
+        return best_effort::shapes(edit, group, options, results, Vec::new());
     }
     let unsupported = options.unsupported;
     let mut rest = &group[publish(edit, group, results)?..];

@@ -6,6 +6,16 @@ use crate::batch::BatchItem;
 use crate::format::pptx::write::coalesce::Plan;
 
 impl Edit {
+    pub(crate) fn independent_shape_refusal(
+        &self,
+        op: &crate::batch::BatchOp<'_>,
+    ) -> Option<crate::Error> {
+        let File::Pptx(base) = &self.current else {
+            return None;
+        };
+        base.independent_shape_refusal(op, &self.limits)
+    }
+
     pub(crate) fn starts_pptx_shapes(&self, item: &BatchItem<'_>) -> bool {
         matches!(&self.current, File::Pptx(base) if base.starts_shape_group(item, &self.limits))
     }

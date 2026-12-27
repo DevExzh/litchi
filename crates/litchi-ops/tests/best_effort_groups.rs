@@ -258,3 +258,33 @@ fn long_replacements_bound_the_number_and_size_of_retained_commands() {
         assert_eq!(batch.diagnostics().operations(), count);
     }
 }
+
+#[test]
+fn invalid_shapes_do_not_split_the_surviving_additions() {
+    let file = deck();
+    let add = items(r#"[{"command":"add","parent":"/slide[1]","type":"shape","props":{"width":"2cm","height":"1cm","text":"box"}}]"#).remove(0);
+    let mut invalid = add.clone();
+    invalid.props = Some(Props::from_wire([("width", "bad"), ("height", "1cm")]));
+    let mut missing = add.clone();
+    missing.parent = Some("/slide[77]".into());
+    let mut skipped = add.clone();
+    skipped
+        .props
+        .as_mut()
+        .unwrap()
+        .push(litchi_ops::Key::wire("Extra"), "unavailable");
+    let commands = [
+        invalid.clone(),
+        add.clone(),
+        invalid.clone(),
+        add.clone(),
+        missing,
+        skipped,
+        add,
+        invalid,
+    ];
+    compare(&file, &commands, Unsupported::Refuse);
+    compare(&file, &commands, Unsupported::Warn);
+    let batch = file.batch(commands, BatchMode::BestEffort).unwrap();
+    assert_eq!(batch.diagnostics().commits(), 1);
+}

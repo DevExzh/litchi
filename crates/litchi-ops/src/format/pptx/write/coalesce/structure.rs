@@ -31,6 +31,34 @@ fn slide(op: &BatchOp<'_>) -> Option<usize> {
 }
 
 impl Pptx {
+    // Appends cannot change slide ordinals. Other parents and existing
+    // shape targets can depend on the preceding commands in the group.
+    pub(crate) fn independent_shape_refusal(
+        &self,
+        op: &BatchOp<'_>,
+        limits: &SemanticLimits,
+    ) -> Option<crate::Error> {
+        let missing = |pos| self.slides_in_catalog().is_ok_and(|count| pos >= count);
+        let path = match op {
+            BatchOp::Add { parent, node } => {
+                if !missing(slide(op)?) {
+                    return Addition::parse(node, limits).err();
+                }
+                parent
+            },
+            BatchOp::Set { target, .. } => {
+                let path = target.path()?;
+                if !missing(direct_path(path.path())?.0) {
+                    return None;
+                }
+                path
+            },
+            _ => return None,
+        };
+        // Preserve the exact missing-child diagnostic without opening a shape edit.
+        crate::path::resolve::get(&crate::format::pptx::Nav::new(self), path).err()
+    }
+
     /// Decline an invalid first item before buffering the rest of a group.
     /// The ordinary command supplies its precise refusal or warning.
     pub(crate) fn starts_shape_group(&self, item: &BatchItem<'_>, limits: &SemanticLimits) -> bool {
