@@ -669,3 +669,23 @@ fn only_the_active_shading_colours_count_as_style_losses() {
         }
     }
 }
+
+#[test]
+fn an_implicit_table_style_repeating_left_alignment_is_not_a_loss() {
+    let source = docx(
+        &default_table(),
+        "/word/styles.xml",
+        "</w:style>",
+        r#"<w:trPr><w:jc w:val="left"/></w:trPr></w:style>"#,
+    );
+    for target in [FileFormat::Rtf, FileFormat::Odt] {
+        let result = convert(&source, target, &Options::new()).unwrap();
+        assert!(!result.report.findings().iter().any(|f| matches!(
+            f.reason,
+            Reason::FormattingProperty {
+                name: "table style cell and row formatting",
+                ..
+            }
+        )));
+    }
+}

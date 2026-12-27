@@ -191,7 +191,7 @@ impl Defaults {
 
 impl Reader<'_, '_> {
     pub(super) fn check_table_style(&mut self, node: Node<'_>, table: &TableProps, rows: &[Row]) {
-        let mut style = table.style.or(self.default_table_style);
+        let style = table.style.or(self.default_table_style);
         if style.is_none() || self.conditional_styles.is_empty() && self.default_cells.is_none() {
             return;
         }
@@ -211,6 +211,9 @@ impl Reader<'_, '_> {
             }
             compared = defaults.compared;
         }
+        // Only a named style and its parents had unconditional findings.
+        // For an implicit default, rely on the effects checked above.
+        let mut style = table.style;
         for _ in 0..64 {
             let Some(index) = style else { break };
             parts |= self.conditional_styles.get(index).copied().unwrap_or(0) & !compared;
