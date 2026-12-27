@@ -780,3 +780,20 @@ fn a_blank_line_before_a_link_counts_its_empty_shape_run() {
     );
     assert_eq!(prop(&out, &format!("{path}/run[2]"), "link"), None);
 }
+
+#[test]
+fn omitted_accessibility_titles_have_their_own_count() {
+    let file = edit_xml(&group(pair()), |xml| {
+        xml.replace("name=\"First\"", "name=\"First\" title=\"A\"")
+            .replace("name=\"Second\"", "name=\"Second\" title=\"B\"")
+    });
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.message().contains("2 shapes")
+                && e.message().contains("title")
+                && e.message().contains("/group[1]/shape[1]"))
+    );
+    assert!(replay(&file).get(GROUP).is_ok());
+}

@@ -295,21 +295,20 @@ pub(super) struct Loss {
     count: usize,
 }
 
-// The hidden flag belongs to the drawing's own cNvPr. A descendant's
-// flag does not hide an enclosing group.
-fn hidden(node: &Node<'_>) -> bool {
-    node.as_pptx().and_then(|n| n.shape()).is_some_and(|h| {
-        let view = h.view();
-        view.xml()
-            .is_ok_and(|xml| memchr::memmem::find(xml, b"hidden").is_some())
-            && !matches!(view.hidden(), Ok(None | Some(false)))
-    })
-}
-
 impl Omissions {
+    // Read only the indexed cNvPr tag. A hidden descendant does not hide
+    // its enclosing group, and a title is distinct from a description.
     pub(super) fn visible<'f>(&mut self, mut node: Node<'f>) -> Result<Option<Node<'f>>> {
         loop {
-            if hidden(&node) {
+            let Some(shape) = node.as_pptx().and_then(|n| n.shape()) else {
+                return Ok(Some(node));
+            };
+            let view = shape.view();
+            let identity = view.non_visual().ok();
+            if identity
+                .as_ref()
+                .is_none_or(|info| info.hidden() == Some(true))
+            {
                 self.note(
                     &node,
                     if node.kind() == ElementKind::Picture {
@@ -320,20 +319,27 @@ impl Omissions {
                 );
                 return Ok(None);
             }
-            // A group requires two drawings. A sole visible member of an
-            // identity group can stay in the same place without its wrapper.
+            if identity
+                .as_ref()
+                .and_then(|v| v.title())
+                .is_some_and(|s| !s.is_empty())
+                && node.kind() != ElementKind::Table
+            {
+                self.note(&node, "accessibility title");
+            }
+            drop(identity);
+            // A sole visible member of an identity group can stay in place
+            // without its wrapper. Other groups still need two drawings.
             if node.kind() != ElementKind::Group
-                || !node.as_pptx().and_then(|n| n.shape()).is_some_and(|h| {
-                    let view = h.view();
-                    view.xml()
-                        .is_ok_and(|xml| memchr::memmem::find(xml, b"hidden").is_some())
-                        && view.transform().ok().flatten().is_some_and(|t| {
-                            t.rotation().value() == 0
-                                && !t.flip_horizontal()
-                                && !t.flip_vertical()
-                                && t.offset() == t.child_offset()
-                                && t.extent() == t.child_extent()
-                        })
+                || !view
+                    .xml()
+                    .is_ok_and(|xml| xml.windows(6).any(|s| s == b"hidden"))
+                || !view.transform().ok().flatten().is_some_and(|t| {
+                    t.rotation().value() == 0
+                        && !t.flip_horizontal()
+                        && !t.flip_vertical()
+                        && t.offset() == t.child_offset()
+                        && t.extent() == t.child_extent()
                 })
             {
                 return Ok(Some(node));
@@ -342,7 +348,11 @@ impl Omissions {
             let mut removed = Vec::new();
             for member in children(&node) {
                 let member = member?;
-                if hidden(&member) {
+                if member
+                    .as_pptx()
+                    .and_then(|n| n.shape())
+                    .is_some_and(|h| matches!(h.view().hidden(), Ok(Some(true))))
+                {
                     removed.push(member);
                 } else if kept.replace(member).is_some() {
                     return Ok(Some(node));
