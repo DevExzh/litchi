@@ -3230,7 +3230,11 @@ impl Edit {
         }
         #[cfg(feature = "pptx")]
         if matches!(self.current, File::Pptx(_)) {
-            return self.stage_pptx(_target, _props, _index);
+            let plan = self.plan_pptx(_target, _props);
+            let Some(plan) = self.admit_argument(plan)? else {
+                return Ok(None);
+            };
+            return self.stage_pptx(plan, _target, _props, _index);
         }
         #[cfg(feature = "ppt")]
         if let File::Ppt(handle) = &self.current {

@@ -1,6 +1,8 @@
 //! Keep structural commands in wire order until the native splice succeeds.
 use super::buffer::fits;
-use super::{Applied, BatchItem, Edit, ItemResult, Result, Unsupported, Verb, apply_item};
+use super::{
+    Applied, BatchItem, BatchMode, Edit, ItemResult, Options, Result, Verb, apply_item, best_effort,
+};
 use litchi_core::FileFormat;
 
 #[cfg(feature = "xlsx")]
@@ -54,9 +56,10 @@ impl<'i> Appends<'i> {
         &mut self,
         source: &mut Input<'_, 'i>,
         edit: &mut Edit,
-        limits: crate::transaction::SemanticLimits,
+        options: &Options,
         results: &mut Vec<ItemResult>,
     ) -> Result<Option<Indexed<'i>>> {
+        let limits = options.edit.semantic_limits_value();
         let limit = limits.max_operations();
         loop {
             if let Some(item) = self.retry.next() {
@@ -82,7 +85,9 @@ impl<'i> Appends<'i> {
                 }) {
                     group.push(next);
                 }
-                if group.len() == 1 || publish(edit, &group, results)? == 0 {
+                if options.mode == BatchMode::BestEffort {
+                    best_effort::shapes(edit, &group, options, results)?;
+                } else if group.len() == 1 || publish(edit, &group, results)? == 0 {
                     self.first = first;
                     self.retry = group.into_iter();
                 }
@@ -111,7 +116,10 @@ impl<'i> Appends<'i> {
             }
             // An unpaired final add can still start an ordinary append group.
             let paired = group.len() / 2 * 2;
-            let count = if paired >= 4 {
+            let count = if paired >= 4 && options.mode == BatchMode::BestEffort {
+                best_effort::shapes(edit, &group[..paired], options, results)?;
+                paired
+            } else if paired >= 4 {
                 publish(edit, &group[..paired], results)?
             } else {
                 0
@@ -155,7 +163,7 @@ pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> bool {
         }
 }
 
-fn publish(
+pub(super) fn publish(
     edit: &mut Edit,
     group: &[BatchItem<'_>],
     results: &mut Vec<ItemResult>,
@@ -179,10 +187,14 @@ pub(super) fn apply(
     edit: &mut Edit,
     verb: Verb,
     group: &[BatchItem<'_>],
-    unsupported: Unsupported,
+    options: &Options,
     first: usize,
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
+    if options.mode == BatchMode::BestEffort {
+        return best_effort::shapes(edit, group, options, results);
+    }
+    let unsupported = options.unsupported;
     let mut rest = &group[publish(edit, group, results)?..];
     if rest.is_empty() {
         return Ok(());
@@ -200,8 +212,8 @@ pub(super) fn apply(
         rest = tail;
         if rest.len() > litchi_pptx::MAX_SOURCE_BACKED_SLIDE_BATCH {
             let (left, right) = rest.split_at(rest.len() / 2);
-            apply(edit, verb, left, unsupported, index, results)?;
-            return apply(edit, verb, right, unsupported, index + left.len(), results);
+            apply(edit, verb, left, options, index, results)?;
+            return apply(edit, verb, right, options, index + left.len(), results);
         }
     }
     Ok(())

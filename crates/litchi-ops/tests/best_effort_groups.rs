@@ -1,0 +1,170 @@
+//! Best-effort publication must preserve the results of individual commands.
+#![cfg(all(feature = "doc", feature = "pptx"))]
+
+use litchi_core::FileFormat;
+use litchi_ops::batch::{Options, SourceLimits, Unsupported, from_bytes};
+use litchi_ops::{BatchItem, BatchMode, Error, File, ItemResult, Props, create, open_bytes};
+
+fn items(json: &str) -> Vec<BatchItem<'static>> {
+    from_bytes(json.as_bytes(), &SourceLimits::default())
+        .unwrap()
+        .into_iter()
+        .map(BatchItem::into_owned)
+        .collect()
+}
+
+fn same_error(actual: &Error, expected: &Error, index: usize) {
+    assert_eq!(actual.item(), Some(index));
+    assert_eq!(actual.code(), expected.code());
+    assert_eq!(actual.message(), expected.message());
+    assert_eq!(actual.property_wire(), expected.property_wire());
+    same_warnings(actual.warnings(), expected.warnings(), index);
+}
+
+fn same_warnings(actual: &[Error], expected: &[Error], index: usize) {
+    assert_eq!(actual.len(), expected.len());
+    for (a, b) in actual.iter().zip(expected) {
+        same_error(a, b, index);
+    }
+}
+
+fn compare(source: &File, commands: &[BatchItem<'_>], policy: Unsupported) {
+    let options = Options::new()
+        .mode(BatchMode::BestEffort)
+        .unsupported(policy);
+    let batch = source.batch_with(commands, &options).unwrap();
+    let mut file = source.clone();
+    assert_eq!(batch.value().len(), commands.len());
+    for (i, (result, command)) in batch.value().iter().zip(commands).enumerate() {
+        match (result, file.apply_with(command, &options)) {
+            (ItemResult::Applied(actual), Ok(single)) => {
+                let expected = single.value();
+                assert_eq!(actual.path, expected.path, "item {i}");
+                assert_eq!(actual.changed, expected.changed, "item {i}");
+                assert_eq!(actual.matched(), expected.matched(), "item {i}");
+                same_warnings(&actual.warnings, &expected.warnings, i);
+                file = single.into_file();
+            },
+            (ItemResult::Failed(actual), Err(expected)) => same_error(actual, &expected, i),
+            _ => panic!("different result at item {i}"),
+        }
+    }
+    assert!(
+        batch.file().to_bytes().unwrap() == file.to_bytes().unwrap(),
+        "output bytes"
+    );
+    let undo = batch.patch().inverse().apply(batch.file()).unwrap();
+    assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
+}
+
+fn check_orders(file: &File, pool: &str) {
+    let pool = items(pool);
+    let mut state = 17_u32;
+    for i in 0..8 {
+        let mut commands: Vec<_> = (0..8)
+            .map(|_| {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                pool[(state >> 16) as usize % pool.len()].clone()
+            })
+            .collect();
+        commands[i].path2 = Some("/".into());
+        for policy in [Unsupported::Refuse, Unsupported::Warn] {
+            compare(file, &commands, policy);
+        }
+    }
+}
+
+#[test]
+fn paragraph_appends_keep_their_paths_after_failures() {
+    let file = create(FileFormat::Doc).unwrap();
+    check_orders(
+        &file,
+        r#"[
+        {"command":"add","parent":"/body","type":"p","props":{"text":"first"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"second"}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"third","Other":"bad"}},
+        {"command":"set","path":"/body/p[last()]","props":{"text":"last"}},
+        {"command":"set","path":"/body/p[2]/r[1]","props":{"bold":true}},
+        {"command":"set","path":"/body/p[1]","props":{"text":"changed"}},
+        {"command":"set","path":"/body/p[2]","props":{"align":"invalid"}}
+    ]"#,
+    );
+}
+
+fn deck() -> File {
+    let mut builder = litchi_pptx::builder::Builder::new().unwrap();
+    let slide = builder.presentation().unwrap().add_slide().unwrap();
+    for _ in 0..5 {
+        slide.add_text_box("original", 0, 0, 914_400, 914_400);
+    }
+    open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn shapes_keep_their_ordinals_and_changes_after_failures() {
+    check_orders(
+        &deck(),
+        r#"[
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"width":"1cm","height":"1cm","text":"hello"}},
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"width":"-1cm"}},
+        {"command":"set","path":"/slide[1]/shape[1]","props":{"text":"original"}},
+        {"command":"set","path":"/slide[1]/shape[2]","props":{"text":"new","Mystery":"abc"}},
+        {"command":"set","path":"/slide[1]/shape[1]","props":{"text":"changed"}},
+        {"command":"set","path":"/slide[1]/shape[3]","props":{"width":"bogus"}},
+        {"command":"remove","path":"/slide[1]/shape[1]"},
+        {"command":"set","path":"/slide[1]/shape[last()]","props":{"text":"last"}}
+    ]"#,
+    );
+}
+
+#[test]
+fn invalid_items_do_not_split_a_good_run() {
+    let mut items = items(
+        r#"[
+        {"command":"set","path":"/slide[1]/shape[1]","props":{"text":"one"}},
+        {"command":"set","path":"/slide[1]/shape[2]","props":{"width":"bad"}},
+        {"command":"set","path":"/slide[1]/shape[3]","props":{"text":"three"}},
+        {"command":"set","path":"/slide[1]/shape[4]"},
+        {"command":"set","path":"/slide[1]/shape[5]","props":{"text":"original"}}
+    ]"#,
+    );
+    let source = deck();
+    compare(&source, &items, Unsupported::Refuse);
+    let done = source.batch(&items, BatchMode::BestEffort).unwrap();
+    assert_eq!(done.diagnostics().commits(), 1);
+    assert_eq!(done.diagnostics().operations(), 3);
+    items.remove(3);
+    items.remove(1);
+    assert_eq!(
+        done.diagnostics().snapshot_bytes(),
+        source
+            .batch(&items, BatchMode::Atomic)
+            .unwrap()
+            .diagnostics()
+            .snapshot_bytes()
+    );
+}
+
+#[test]
+fn long_paragraph_run_fits_one_snapshot() {
+    let source = create(FileFormat::Doc).unwrap();
+    let mut add = BatchItem::new("add");
+    add.parent = Some("/body".into());
+    add.kind = Some("p".into());
+    add.props = Some(Props::from_wire([("text", "line")]));
+    let commands = vec![add; 1_000];
+    let atomic = source.batch(&commands, BatchMode::Atomic).unwrap();
+    let best = source.batch(&commands, BatchMode::BestEffort).unwrap();
+    assert_eq!(best.diagnostics(), atomic.diagnostics());
+    assert_eq!(best.diagnostics().commits(), 1);
+    assert!(best.file().to_bytes().unwrap() == atomic.file().to_bytes().unwrap());
+    assert!(
+        best.patch()
+            .inverse()
+            .apply(best.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == source.to_bytes().unwrap()
+    );
+}

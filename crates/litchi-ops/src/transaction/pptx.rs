@@ -3,6 +3,7 @@ use super::{
     Edit, Error, File, LimitKind, Path, Result, RunState, SemanticLimits, pending, wrap_pptx,
 };
 use crate::batch::BatchItem;
+use crate::format::pptx::write::coalesce::Plan;
 
 impl Edit {
     pub(crate) fn starts_pptx_shapes(&self, item: &BatchItem<'_>) -> bool {
@@ -41,26 +42,27 @@ impl Edit {
         Ok(Some(paths))
     }
 
-    pub(super) fn stage_pptx(
+    pub(crate) fn plan_pptx(
         &mut self,
-        _target: &crate::TargetArg<'_>,
-        _props: &crate::Props<'_>,
-        _index: usize,
-    ) -> Result<Option<bool>> {
+        target: &crate::TargetArg<'_>,
+        props: &crate::Props<'_>,
+    ) -> Result<Option<Plan>> {
         let File::Pptx(handle) = &self.current else {
             return Err(pending());
         };
-        let planned = match &mut self.pending {
-            RunState::PptxShapes(run) => run.shape_plan(_target, _props, &self.limits),
-            _ => handle.shape_plan(_target, _props, &self.limits),
-        };
-        if planned.is_err() {
-            // Preserve an earlier deferred native failure's wire index.
-            self.flush_pending()?;
+        match &mut self.pending {
+            RunState::PptxShapes(run) => run.shape_plan(target, props, &self.limits),
+            _ => handle.shape_plan(target, props, &self.limits),
         }
-        let Some(mut plan) = planned? else {
-            return Ok(None);
-        };
+    }
+
+    pub(crate) fn stage_pptx(
+        &mut self,
+        mut plan: Plan,
+        target: &crate::TargetArg<'_>,
+        props: &crate::Props<'_>,
+        index: usize,
+    ) -> Result<Option<bool>> {
         if self.operations >= self.limits.max_operations() {
             return Err(Error::Limit {
                 kind: LimitKind::Operations,
@@ -79,13 +81,13 @@ impl Edit {
             let File::Pptx(handle) = &self.current else {
                 return Err(pending());
             };
-            let Some(replanned) = handle.shape_plan(_target, _props, &self.limits)? else {
+            let Some(replanned) = handle.shape_plan(target, props, &self.limits)? else {
                 return Ok(None);
             };
             plan = replanned;
         }
         let changed = match &mut self.pending {
-            RunState::PptxShapes(run) => run.stage(plan, _index)?,
+            RunState::PptxShapes(run) => run.stage(plan, index)?,
             _ => {
                 let File::Pptx(handle) = &self.current else {
                     return Err(pending());
@@ -97,7 +99,7 @@ impl Edit {
                         .max_snapshot_bytes()
                         .saturating_sub(self.snapshot_bytes),
                 )?;
-                let staged = run.stage(plan, _index);
+                let staged = run.stage(plan, index);
                 self.begin(RunState::PptxShapes(run))?;
                 staged?
             },

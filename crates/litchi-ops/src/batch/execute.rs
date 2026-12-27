@@ -1,5 +1,7 @@
 //! Strict command admission over the shared immutable coordinator.
-#[cfg(feature = "pptx")]
+#[cfg(any(feature = "doc", feature = "pptx"))]
+mod best_effort;
+#[cfg(any(feature = "doc", feature = "pptx"))]
 mod buffer;
 #[cfg(feature = "ods")]
 mod ods;
@@ -419,7 +421,7 @@ impl File {
                     #[cfg(feature = "xlsb")]
                     File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
                     #[cfg(feature = "pptx")]
-                    File::Pptx(_) if coalesce => appends.next(&mut items, edit, limits, results)?,
+                    File::Pptx(_) => appends.next(&mut items, edit, options, results)?,
                     _ => items.next(),
                 };
                 #[cfg(not(any(feature = "xlsb", feature = "pptx")))]
@@ -584,9 +586,29 @@ impl File {
                     group.apply(edit, options, index, results)?;
                     continue;
                 }
+                #[cfg(any(feature = "doc", feature = "pptx"))]
+                if mode == BatchMode::BestEffort
+                    && best_effort::candidate(self, &item)
+                    && items.peek().is_some_and(|(n, next)| {
+                        *n < limits.max_operations() && best_effort::candidate(self, next)
+                    })
+                {
+                    let mut budget = limits.max_staged_bytes();
+                    let mut group = vec![item];
+                    if buffer::fits(&group[0], &mut budget) {
+                        while let Some((_, next)) = items.next_if(|(n, next)| {
+                            *n < limits.max_operations()
+                                && best_effort::candidate(self, next)
+                                && buffer::fits(next, &mut budget)
+                        }) {
+                            group.push(next);
+                        }
+                    }
+                    best_effort::direct(self, edit, &group, options, results)?;
+                    continue;
+                }
                 #[cfg(feature = "pptx")]
-                if coalesce
-                    && matches!(self, File::Pptx(_))
+                if matches!(self, File::Pptx(_))
                     && !appends.buffered()
                     && pptx::candidate(&item, verb)
                     && items
@@ -600,7 +622,7 @@ impl File {
                     }) {
                         group.push(next);
                     }
-                    pptx::apply(edit, verb, &group, unsupported, index, results)?;
+                    pptx::apply(edit, verb, &group, options, index, results)?;
                     continue;
                 }
                 if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
@@ -781,11 +803,7 @@ impl File {
             }
             // A coalesced run reports some items' changes at its commit.
             edit.flush_pending()?;
-            for (index, changed) in edit.take_reported() {
-                if let Some(ItemResult::Applied(applied)) = results.get_mut(index) {
-                    applied.changed = changed;
-                }
-            }
+            report_changes(edit, results);
             Ok(())
         });
         let commit = commit.map_err(|error| warnings::skipped_before(error, &mut results))?;
@@ -797,6 +815,14 @@ impl File {
             diagnostics,
             results,
         })
+    }
+}
+
+fn report_changes(edit: &mut Edit, results: &mut [ItemResult]) {
+    for (index, changed) in edit.take_reported() {
+        if let Some(ItemResult::Applied(applied)) = results.get_mut(index) {
+            applied.changed = changed;
+        }
     }
 }
 
