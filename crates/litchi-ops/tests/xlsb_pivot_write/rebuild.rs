@@ -109,3 +109,50 @@ fn removal_and_replacement_take_only_the_reports_merged_labels() {
     assert_eq!(err.code(), Code::UnsupportedProperty);
     assert!(err.message().contains("merge"));
 }
+
+#[test]
+fn equal_layout_and_subtotals_keep_mixed_excel_fields() {
+    use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+    let mut pkg =
+        litchi_opc::OpcPackage::from_bytes(&reports().to_bytes().unwrap(), Default::default())
+            .unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/pivotTables/pivotTable1.bin").unwrap();
+    let part = pkg.get_part_mut(&uri).unwrap();
+    let mut out = Encoder::new(Vec::new(), Limits::DEFAULT);
+    for record in Records::new(part.blob(), Limits::DEFAULT) {
+        let r = record.unwrap();
+        let mut b = r.payload().to_vec();
+        if r.kind() == kind::BEGIN_SX_VIEW {
+            b[8] &= !16;
+        }
+        if r.kind() == kind::BEGIN_SXVD && b[0] == 2 {
+            b[1] = 0;
+        }
+        out.write_record(r.kind(), &b).unwrap();
+    }
+    part.set_blob(out.finish());
+    let bytes = litchi_opc::PackageWriter::to_bytes(&pkg).unwrap();
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    for (key, val) in [("subtotals", "on"), ("layout", "classic")] {
+        assert_eq!(prop(&file, FIRST, key), val);
+        assert!(
+            file.set(FIRST, props! {Key::wire(key)=>val})
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == bytes,
+            "{key}"
+        );
+        let style = file
+            .set(FIRST, props! {Key::wire("style")=>"PivotStyleMedium9"})
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        for props in [
+            props! {Key::wire(key)=>val,Key::wire("style")=>"PivotStyleMedium9"},
+            props! {Key::wire("style")=>"PivotStyleMedium9",Key::wire(key)=>val},
+        ] {
+            assert!(file.set(FIRST, props).unwrap().to_bytes().unwrap() == style);
+        }
+    }
+}

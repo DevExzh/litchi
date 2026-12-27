@@ -55,11 +55,15 @@ impl Package {
         let mut stage = Staged::of_package(self)?;
         let book = stage.workbook()?;
         let mut old = Existing::load(&stage, &book, sheet, index)?;
+        let rebuild = fields && old.changed(&request);
+        if !rebuild {
+            settings::omit_equal(&mut request.settings, &old.report);
+        }
         settings::validate(&book, &old, &request.settings)?;
         if old.report.settings.layout.is_none() {
             return Err(unsupported("incomplete pivot report"));
         }
-        if fields && old.changed(&request) {
+        if rebuild {
             let (grid, ordinal) = target(&book, sheet)?;
             let control = old.dependencies(&stage, &book)?;
             let areas = old.areas(&book, sheet)?;

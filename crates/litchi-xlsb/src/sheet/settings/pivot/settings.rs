@@ -17,6 +17,65 @@ pub(super) fn refused(key: &'static str, reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedProperty, key, reason)
 }
 
+// The reported layout and outer subtotal do not describe every field.
+// Only an actual change authorizes normalizing those per-field flags.
+pub(super) fn omit_equal(change: &mut Settings, report: &litchi_sheet::pivot::Report) {
+    fn omit<T: PartialEq>(key: &mut Option<T>, old: Option<&T>) {
+        if key.as_ref() == old {
+            *key = None;
+        }
+    }
+    let old = &report.settings;
+    omit(&mut change.name, Some(&report.table.name));
+    omit(&mut change.layout, old.layout.as_ref());
+    omit(&mut change.subtotals, old.subtotals.as_ref());
+    omit(
+        &mut change.blank_rows,
+        Some(&old.blank_rows.unwrap_or(false)),
+    );
+    omit(&mut change.repeat_labels, Some(&report.repeat_labels));
+    omit(
+        &mut change.row_grand_totals,
+        Some(&old.row_grand_totals.unwrap_or(true)),
+    );
+    omit(
+        &mut change.col_grand_totals,
+        Some(&old.col_grand_totals.unwrap_or(true)),
+    );
+    if change.grand_total_caption.as_deref()
+        == Some(old.grand_total_caption.as_deref().unwrap_or("Grand Total"))
+    {
+        change.grand_total_caption = None;
+    }
+    let style = &mut change.style;
+    let s = &old.style;
+    omit(&mut style.name, s.name.as_ref());
+    for (key, value) in [
+        (
+            &mut style.show_last_column,
+            s.show_last_column.unwrap_or(false),
+        ),
+        (
+            &mut style.show_row_stripes,
+            s.show_row_stripes.unwrap_or(false),
+        ),
+        (
+            &mut style.show_col_stripes,
+            s.show_col_stripes.unwrap_or(false),
+        ),
+        (
+            &mut style.show_row_headers,
+            s.show_row_headers.unwrap_or(true),
+        ),
+        (
+            &mut style.show_col_headers,
+            s.show_col_headers.unwrap_or(true),
+        ),
+    ] {
+        omit(key, Some(&value));
+    }
+}
+
 pub(super) fn validate(book: &Workbook, old: &Existing, change: &Settings) -> Result<()> {
     for (key, text) in [
         ("name", &change.name),
@@ -62,7 +121,7 @@ impl Existing {
         change: &Settings,
     ) -> Result<()> {
         let table = &self.report.table;
-        let name = change.name.as_deref().filter(|n| *n != table.name);
+        let name = change.name.as_deref();
         if name.is_some() {
             self.dependencies(stage, book).map_err(|e| {
                 if let Error::Refused(r) = e {
