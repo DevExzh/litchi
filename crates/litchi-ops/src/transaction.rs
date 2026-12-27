@@ -3384,20 +3384,19 @@ impl Edit {
                 };
                 plan = replanned;
             }
-            let changed = match &mut self.pending {
-                RunState::Odp(run) => run.stage(plan, _index)?,
+            match &mut self.pending {
+                RunState::Odp(run) => run.stage(plan, _index),
                 _ => {
                     let File::Odp(handle) = &self.current else {
                         return Err(pending());
                     };
                     let mut run = crate::format::odp::write::coalesce::Run::new(handle);
-                    let changed = run.stage(plan, _index)?;
+                    run.stage(plan, _index);
                     self.begin(RunState::Odp(run))?;
-                    changed
                 },
-            };
+            }
             self.operations += 1;
-            return Ok(Some(changed));
+            return Ok(Some(true));
         }
         #[cfg(odf_objects)]
         if let Some(handle) = self.current.odf_tree() {
