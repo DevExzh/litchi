@@ -33,6 +33,8 @@ mod scan;
 #[cfg(test)]
 mod tests;
 
+mod compact;
+
 use crate::Block;
 use crate::document::OpaqueBlock;
 use crate::error::{Error, Result};
@@ -309,10 +311,18 @@ fn range_bytes(source: &[u8], start: u32, length: u32) -> &[u8] {
 /// A retained range with every inherited declaration in `namespaces` written
 /// onto its root, so it parses standalone. Uses the bindings captured by the
 /// index instead of rescanning the part.
-fn self_contained(fragment: &[u8], namespaces: &NamespaceBindings) -> Result<Vec<u8>> {
+fn self_contained(
+    fragment: &[u8],
+    namespaces: &NamespaceBindings,
+    keep: &dyn Fn(&[u8]) -> bool,
+) -> Result<Vec<u8>> {
     let mut declarations: Vec<(Box<[u8]>, Box<[u8]>)> = Vec::new();
     for (prefix, namespace) in namespaces.iter() {
-        let prefix: Box<[u8]> = prefix.as_deref().unwrap_or_default().into();
+        let prefix = prefix.as_deref().unwrap_or_default();
+        if !keep(prefix) {
+            continue;
+        }
+        let prefix: Box<[u8]> = prefix.into();
         let namespace: Box<[u8]> = namespace.as_slice().into();
         match declarations
             .iter()
@@ -730,7 +740,7 @@ impl IndexedBlock {
     ///
     /// Returns an error when a bound on the namespace rewrite is reached.
     pub fn self_contained_xml(&self) -> Result<Vec<u8>> {
-        self_contained(self.xml_bytes(), &self.entry.namespaces)
+        self_contained(self.xml_bytes(), &self.entry.namespaces, &|_| true)
     }
 
     /// The block as a paragraph, for a paragraph and for an equation held in
@@ -969,7 +979,7 @@ impl BlockContentControl {
     ///
     /// Returns an error when a bound on the namespace rewrite is reached.
     pub fn self_contained_xml(&self) -> Result<Vec<u8>> {
-        self_contained(self.xml_bytes(), &self.namespaces)
+        self_contained(self.xml_bytes(), &self.namespaces, &|_| true)
     }
 }
 

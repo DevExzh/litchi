@@ -1,12 +1,14 @@
 //! Creation and editing vocabulary for worksheet pivot reports.
-use super::{PROPS, aggregate, value};
+use super::{ORDERS, PROPS, aggregate, display_name, value};
 use crate::{
     Props,
     error::{Code, Error, Result},
     node::Value,
     value::Scalar,
 };
-use litchi_sheet::pivot::{Create, Layout, PivotFieldRole, Report, fields::Subtotal};
+use litchi_sheet::pivot::{
+    Create, Display, Layout, Order, PivotFieldRole, Report, fields::Subtotal,
+};
 fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message)
 }
@@ -17,6 +19,14 @@ fn missing(key: &'static str, message: &'static str) -> Error {
     error(Code::MissingProperty, message).with_property_wire(key)
 }
 static ALIASES: &[(&str, usize)] = &[
+    ("insertBlankRow", 12),
+    ("insertBlankRows", 12),
+    ("blankRow", 12),
+    ("blankLine", 12),
+    ("blankLines", 12),
+    ("repeatItemLabels", 27),
+    ("repeatAllLabels", 27),
+    ("fillDownLabels", 27),
     ("src", 17),
     ("pos", 33),
     ("row", 18),
@@ -76,34 +86,60 @@ fn function(text: &str, key: &'static str) -> Result<Subtotal> {
         .ok_or_else(|| invalid(key, "unknown pivot aggregate"))
 }
 
+fn display(part: &str) -> Option<Display> {
+    use Display::*;
+    static MODES: &[Display] = &[
+        Normal,
+        PercentOfTotal,
+        PercentOfCol,
+        PercentOfRow,
+        RunningTotal,
+        Index,
+        Difference,
+        PercentDifference,
+    ];
+    let part = part.trim().replace('_', "");
+    if part.eq_ignore_ascii_case("percentOfColumn") {
+        return Some(PercentOfCol);
+    }
+    MODES.iter().copied().find(|mode| {
+        display_name(*mode).eq_ignore_ascii_case(&part) || mode.xml().eq_ignore_ascii_case(&part)
+    })
+}
+
+fn unavailable_mode(value: &str) -> bool {
+    let value = value.trim().replace('_', "");
+    [
+        "percentOfParent",
+        "rankAscending",
+        "rankDescending",
+        "percent",
+    ]
+    .iter()
+    .any(|s| s.eq_ignore_ascii_case(&value))
+}
+
 /// Split `Field:function:display` from the right, since a heading may hold
 /// colons. Anything unknown stays in the name, which then matches no heading.
-fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
-    static DISPLAYS: &[&str] = &[
-        "normal",
-        "percent",
-        "percentOfTotal",
-        "percentOfRow",
-        "percentOfCol",
-        "percentOfColumn",
-        "runningTotal",
-        "runTotal",
-    ];
-    let display = |part: &str| {
-        let part = part.trim().replace('_', "");
-        DISPLAYS.iter().position(|d| d.eq_ignore_ascii_case(&part))
-    };
+fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>, Option<Display>)> {
+    let mut calculation = None;
     let mut name = tuple;
     let mut subtotal = None;
     let mut unavailable = false;
+    if tuple
+        .rsplit_once(':')
+        .is_some_and(|(_, last)| unavailable_mode(last))
+    {
+        unavailable = true;
+    }
     // A display mode, then an aggregate, each of them optional.
     if let Some((rest, last)) = name.rsplit_once(':') {
         if let Some(mode) = display(last) {
-            unavailable = mode > 0;
+            calculation = Some(mode);
             name = rest;
         } else if let Some((rest, mode)) = rest.rsplit_once(':') {
             // A caption follows both or is marked by `name=`.
-            unavailable = display(mode).is_some()
+            unavailable |= display(mode).is_some()
                 && function(last, "values").is_err()
                 && (rest.rsplit(':').next()).is_some_and(|f| function(f, "values").is_ok());
         }
@@ -114,7 +150,7 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
     if unavailable {
         return Err(error(
             Code::UnsupportedProperty,
-            "pivot display modes and custom captions are unavailable",
+            "unsupported pivot calculation or custom caption",
         )
         .with_property_wire("values"));
     }
@@ -124,13 +160,13 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
             name = rest;
         }
     }
-    Ok((name, subtotal))
+    Ok((name, subtotal, calculation))
 }
 
 /// Whether a key needs the report to be written again.
 #[cfg(feature = "xlsx")]
 pub(crate) const fn rebuilds(i: usize) -> bool {
-    matches!(i, 17..=21 | 33 | 34)
+    matches!(i, 17..=21 | 33 | 34 | 36..=40)
 }
 
 /// The fields and measures of a report as a request.
@@ -166,6 +202,7 @@ fn read(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Create
     };
     let change = &mut request.settings;
     let mut values = None;
+    let mut mode = None;
     let mut defaults = vec![Subtotal::Sum];
     let mut seen = [false; PROPS.len()];
     for (key, prop) in props.iter() {
@@ -238,7 +275,39 @@ fn read(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Create
                         });
                     }
                 },
+                (36, Some(Text(v))) => {
+                    request.selection.order = Some(if v.trim().is_empty() {
+                        Order::Manual
+                    } else {
+                        ORDERS
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case(v.trim()))
+                            .ok_or_else(|| invalid("sort", "unknown pivot sort order"))?
+                            .1
+                    });
+                },
+                (37, Some(Text(""))) if !add => request.selection.clear_top = true,
+                (37, Some(Text(v))) => {
+                    request.selection.top_n = Some(
+                        v.trim()
+                            .parse()
+                            .ok()
+                            .filter(|&n| n > 0)
+                            .ok_or_else(|| invalid("topN", "expected a positive integer"))?,
+                    )
+                },
+                (38, Some(Text(v))) => request.selection.label_filter = Some(v.to_owned()),
+                (39, Some(Text(v))) => {
+                    mode = Some(display(v).ok_or_else(|| {
+                        if unavailable_mode(v) {
+                            error(Code::UnsupportedProperty, "unsupported pivot display mode")
+                        } else {
+                            invalid("showDataAs", "unknown pivot display mode")
+                        }
+                    })?);
+                },
                 (35, Some(Bool(v))) => request.show_drill = Some(v),
+                (40, Some(Bool(v))) => change.merge_labels = Some(v),
                 (27, Some(Bool(v))) => change.repeat_labels = Some(v),
                 (32, Some(Bool(v))) => change.default_subtotal = Some(v),
                 _ => return Err(invalid(spec.name, "the property cannot be cleared")),
@@ -246,6 +315,25 @@ fn read(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Create
             Ok(())
         })
         .map_err(|e| e.with_property_wire(key.as_str()))?;
+    }
+    let merging = change
+        .merge_labels
+        .or_else(|| present?.settings.merge_labels)
+        == Some(true);
+    let repeating = change
+        .repeat_labels
+        .or_else(|| Some(present?.repeat_labels))
+        == Some(true);
+    if merging && repeating && (change.merge_labels.is_some() || change.repeat_labels.is_some()) {
+        return Err(
+            error(Code::UnsupportedProperty, "use merged or repeated labels").with_property_wire(
+                if change.merge_labels.is_some() {
+                    "mergeLabels"
+                } else {
+                    "repeatLabels"
+                },
+            ),
+        );
     }
     if seen[13] && (seen[7] || seen[8]) {
         return Err(invalid(
@@ -274,7 +362,10 @@ fn read(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Create
             if tuple.trim().is_empty() {
                 continue;
             }
-            let (name, subtotal) = measure(tuple)?;
+            let (name, subtotal, calculation) = measure(tuple)?;
+            request
+                .displays
+                .push(calculation.or(mode).unwrap_or_default());
             let subtotal = subtotal.unwrap_or_else(|| default(i));
             request.values.push((name.to_owned(), subtotal));
         }
@@ -283,14 +374,48 @@ fn read(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Create
             *subtotal = default(i);
         }
     }
+    if !add {
+        for (key, missing, reason) in [
+            (
+                "blankRows",
+                change.blank_rows == Some(true) && request.rows.is_empty(),
+                "blank rows need a row field",
+            ),
+            (
+                "repeatLabels",
+                change.repeat_labels == Some(true)
+                    && request.rows.is_empty()
+                    && request.cols.is_empty(),
+                "repeated labels need an axis field",
+            ),
+            (
+                "showDataAs",
+                mode.is_some() && request.values.is_empty(),
+                "display calculations need a value field",
+            ),
+        ] {
+            if missing {
+                return Err(error(Code::UnsupportedProperty, reason).with_property_wire(key));
+            }
+        }
+    }
+    if let Some(mode) = mode
+        && request.displays.is_empty()
+    {
+        request.displays.resize(request.values.len(), mode);
+    }
     Ok(request)
 }
 
-/// The key in the call that names a property.
+/// The key in the call that names a property. A display mode can also come
+/// with a value.
 pub(crate) fn spelled<'p>(name: &str, props: &'p Props<'_>) -> Option<&'p str> {
-    let i = index(name, true)?;
-    let mut keys = props.iter().map(|(key, _)| key.as_str());
-    keys.find(|key| index(key, true) == Some(i))
+    let find = |name| {
+        let i = index(name, true)?;
+        let mut keys = props.iter().map(|(key, _)| key.as_str());
+        keys.find(|key| index(key, true) == Some(i))
+    };
+    find(name).or_else(|| find("values").filter(|_| name == "showDataAs"))
 }
 
 fn named(e: Error, props: &Props<'_>) -> Error {

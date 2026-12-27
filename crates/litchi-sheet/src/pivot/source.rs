@@ -1,6 +1,6 @@
 //! Intern each column of a local worksheet source independently.
 use super::{
-    Result, bad,
+    Order, Result, bad,
     cache::{CacheRecord, Definition, Field, Item, Records},
     fields::Subtotal,
     unsupported,
@@ -21,6 +21,8 @@ pub struct Source {
     // and labels, while its cached member uses the ISO representation
     // required by SpreadsheetML.
     pub(super) serials: Vec<Vec<Option<(f64, u32)>>>,
+    // A subtotal caption uses the field format across numeric and date members.
+    date_formats: Vec<Option<u32>>,
     // The date-formatted number of each record. Numbers within one second
     // share a member but not their value. A cell without one holds NaN.
     pub(super) numbers: Vec<Vec<f64>>,
@@ -119,16 +121,16 @@ impl Source {
         ] = versions;
     }
 
-    /// The members of a field in the order in which Excel lists them:
-    /// numbers and dates, text without regard to case, false, true, errors
-    /// and blanks.
-    pub(super) fn sorted(&self, field: usize) -> Vec<u32> {
+    /// Automatic sorting puts calendar items after errors. Manual pivot
+    /// items still compare numeric dates with other worksheet numbers.
+    pub(super) fn sorted(&self, field: usize, sort: Order, scores: &[f64]) -> Vec<u32> {
         // The bits of a float in the order of `f64::total_cmp`.
         let bits = |n: f64| {
             let bits = n.to_bits().cast_signed();
             bits ^ ((bits >> 63) & i64::MAX)
         };
         // A heap yields the order with far less code than another sort.
+        let automatic = sort != Order::Manual;
         let mut order = BinaryHeap::new();
         for (item, index) in self.cache.cache_fields[field]
             .shared_items
@@ -137,19 +139,31 @@ impl Source {
         {
             let (rank, number, text) = match item {
                 Item::Number(n) => (0, bits(*n), None),
+                Item::DateTime(d) if automatic => (5, 0, Some(d)),
                 Item::DateTime(d) => match self.serials[field].get(index as usize) {
                     Some(Some((n, _))) => (0, bits(*n), None),
                     _ => (1, 0, Some(d)),
                 },
                 Item::String(s) => (2, 0, Some(s)),
                 Item::Boolean(b) => (3, i64::from(*b), None),
-                Item::Missing => (5, 0, None),
+                Item::Missing => (6, 0, None),
+                // Excel compares the built-in errors by descending error code.
+                Item::Error(e) if automatic => {
+                    let code = crate::formula::ErrorValue::from_text(e)
+                        .map_or(0, crate::formula::ErrorValue::code);
+                    (4, -i64::from(code), None)
+                },
                 _ => (4, 0, None),
             };
+            let number = match item {
+                Item::String(s) if automatic && sort.custom() => super::selection::calendar(s),
+                _ => number,
+            };
+            let score = scores.get(index as usize).map_or(0, |n| bits(*n));
             let text = text.map_or_else(Box::default, |text| (self.key)(text));
-            order.push(Reverse((rank, number, text, index)));
+            order.push(Reverse((score, rank, number, text, index)));
         }
-        std::iter::from_fn(|| order.pop().map(|item| item.0.3)).collect()
+        std::iter::from_fn(|| order.pop().map(|item| item.0.4)).collect()
     }
 
     /// The column of a field named by its heading, with or without the blanks
@@ -171,8 +185,23 @@ impl Source {
         crate::number_format::display(&litchi_core::sheet::CellValue::Float(n), code, date_1904)
             .to_string()
     }
-    pub(super) fn shown(&self, style: u32, n: f64) -> String {
+    fn shown(&self, style: u32, n: f64) -> String {
         Self::display(n, &self.formats[&style], self.date_1904)
+    }
+    /// A numeric member as a subtotal caption shows it, if the field holds dates.
+    pub(super) fn date_caption(&self, field: usize, index: usize) -> Option<String> {
+        let column = &self.cache.cache_fields[field];
+        if let Some(Some((serial, style))) = self.serials[field].get(index) {
+            return Some(if column.num_fmt_id == Some(0) {
+                Self::display(*serial, "m/d/yyyy", self.date_1904)
+            } else {
+                self.shown(*style, *serial)
+            });
+        }
+        match (&column.shared_items[index], self.date_formats[field]) {
+            (Item::Number(n), Some(style)) => Some(self.shown(style, *n)),
+            _ => None,
+        }
     }
     /// Keep sub-second values as numbers where they are measured.
     pub fn plain(&self, values: &[(String, Subtotal)]) -> Vec<usize> {
@@ -243,6 +272,7 @@ impl Input {
                 cache,
                 records,
                 serials,
+                date_formats: vec![None; width],
                 numbers,
                 fractional,
                 unusable,
@@ -285,7 +315,12 @@ impl Input {
             )));
         }
         let i = self.record.values.len();
-        s.cache.cache_fields[i].num_fmt_id.get_or_insert(id);
+        let format = &mut s.cache.cache_fields[i].num_fmt_id;
+        if date && format.is_none() {
+            s.date_formats[i] = Some(style);
+            s.formats.entry(style).or_insert_with(|| code.to_owned());
+        }
+        format.get_or_insert(id);
         if date && let Some(text) = date_text(n, s.date_1904) {
             s.formats.entry(style).or_insert_with(|| code.to_owned());
             let seconds = n * 86400.0;

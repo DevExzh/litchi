@@ -32,7 +32,7 @@ impl Lists {
         }
     }
 
-    fn place(&mut self, num: u32) -> i64 {
+    pub(super) fn place(&mut self, num: u32) -> i64 {
         let next = self.nums.len();
         let place = *self.places.entry(num).or_insert(next);
         if place == next {

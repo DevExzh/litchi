@@ -71,9 +71,14 @@ impl<'a, 'i> Input<'a, 'i> {
         let Some((run, sheet)) = candidate(first) else {
             return Ok(false);
         };
-        if run == Run::Cell {
-            return Ok(false);
-        }
+        // An atomic batch streams plain cells. Best effort would keep a
+        // snapshot for each of them.
+        let cells = options.mode == BatchMode::BestEffort;
+        let run = match run {
+            Run::Cell if !cells => return Ok(false),
+            Run::Cell => Run::Rows,
+            run => run,
+        };
         let limits = options.edit.semantic_limits_value();
         let mut remaining = limits.max_staged_bytes().saturating_sub(input_bytes(first));
         let mut group = Vec::new();
@@ -97,7 +102,7 @@ impl<'a, 'i> Input<'a, 'i> {
             };
             remaining = left;
             let next = self.source.next().expect("peeked command");
-            if kind == Run::Cell {
+            if kind == Run::Cell && !cells {
                 self.cells.push_back(next);
             } else {
                 group
@@ -161,6 +166,13 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
                 }
             }
         }
+        if verb == Verb::Set
+            && last
+                .split_once(':')
+                .is_some_and(|(a, b)| a.parse::<u32>().is_ok() && b.parse::<u32>().is_ok())
+        {
+            return Some((Run::Rows, sheet));
+        }
         let Some((name, ordinal)) = last.split_once('[') else {
             if verb == Verb::Set
                 && item.props.as_ref().is_some_and(|p| {
@@ -217,11 +229,16 @@ fn apply(
         Run::Drawing => xlsx::drawing_batch,
         Run::Cell => unreachable!("cells only join row runs"),
     };
+    // How many items to try at once. After a refusal that names no item, the
+    // file is probably full: search once, then feel the way with single items.
+    let mut most = usize::MAX;
     while !items.is_empty() {
-        let mut count = items.len();
+        let mut count = items.len().min(most);
+        let mut refused = false;
         while count >= 2 {
             match edit.xlsx_group(&items[..count], stage) {
                 Ok(outcomes) => {
+                    most = most.saturating_mul(2);
                     items = &items[outcomes.len()..];
                     results.extend(outcomes.into_iter().map(|(changed, path)| {
                         ItemResult::Applied(Applied {
@@ -233,7 +250,13 @@ fn apply(
                     }));
                     break;
                 },
-                Err(at) => count = at,
+                Err((at, certain)) => {
+                    count = at;
+                    refused = true;
+                    if !certain {
+                        most = 1;
+                    }
+                },
             }
         }
         // A singleton prefix must commit before reporting the later
@@ -241,8 +264,11 @@ fn apply(
         if count == 1 {
             single(&items[0], edit, options, results)?;
             items = &items[1..];
+            if matches!(results.last(), Some(ItemResult::Applied(_))) {
+                most = most.saturating_mul(2);
+            }
         }
-        if let Some((item, rest)) = items.split_first() {
+        if refused && let Some((item, rest)) = items.split_first() {
             single(item, edit, options, results)?;
             items = rest;
         }

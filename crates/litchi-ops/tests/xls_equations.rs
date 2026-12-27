@@ -118,6 +118,14 @@ fn equations_are_added_read_set_and_removed() {
             .unwrap();
         assert_eq!(second.path.to_string(), "/sheet[1]/equation[2]");
         let file = second.file;
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|warning| warning.message().contains("equations on /sheet[1]"))
+                .count(),
+            1
+        );
         assert_eq!(
             prop(&file, "/Sheet1/equation[2]", "progId").as_deref(),
             Some("Equation.3")

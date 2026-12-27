@@ -10,12 +10,17 @@ use crate::format::chart::defaults::Notices;
 // A transaction keeps its original failure until the isolated attempt
 // rolls back. Restore the wire spelling after that rollback, before retry.
 fn wire_error(item: &BatchItem<'_>, error: Error) -> Error {
-    if error.property_wire() == Some("latex")
+    if let Some(name @ ("latex" | "omml" | "mtef" | "progId")) = error.property_wire()
         && let Some(props) = &item.props
-        && props.get(crate::Key::wire("latex")).is_none()
         && let Some((key, _)) = props
             .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("formula"))
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .or_else(|| {
+                props
+                    .iter()
+                    .find(|(k, _)| name == "latex" && k.eq_ignore_ascii_case("formula"))
+            })
+        && key.as_str() != name
     {
         return error.with_property_wire(key.as_str());
     }
@@ -271,6 +276,18 @@ fn apply_skipping(
             Error::new(Code::UnsupportedProperty, error.message().to_owned())
                 .with_format(litchi_core::FileFormat::Pptx)
                 .with_property_wire(key)
+        } else {
+            error
+        };
+        // Row and column layout names the key that a protected sheet refuses.
+        // The rest of the batch does not depend on it.
+        #[cfg(feature = "xlsx")]
+        let error = if verb == Verb::Set
+            && format == Some(litchi_core::FileFormat::Xlsx)
+            && error.code() == Code::DocumentProtected
+            && error.property_wire().is_some()
+        {
+            error.caused_by_argument(Code::UnsupportedProperty)
         } else {
             error
         };

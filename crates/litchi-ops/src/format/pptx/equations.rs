@@ -5,9 +5,9 @@
 //! slide: its Office Math equations in document order, then its OLE
 //! equation objects (MathType `Equation.DSMT4`, Equation Editor 3.0
 //! `Equation.3`) in document order, so every Office Math path stays the
-//! same whatever OLE objects a slide holds. Each reads `latex`, its OMML or
-//! MTEF converted to LaTeX (absent without the `equation` feature or when
-//! the source does not convert); an Office Math equation also reads its raw
+//! same whatever OLE objects a slide holds. The `latex` property needs
+//! `pptx-math` for OMML or `equation` for MTEF, and is absent if conversion
+//! fails. An Office Math equation also reads its raw
 //! `omml` and its text, and an OLE object its `mtef` (the `Equation Native`
 //! stream, base64), its `progId` and `error`, why its embedding cannot be
 //! read. An OLE object's frame is also listed as `/slide[N]/ole[K]`, as PPT
@@ -15,15 +15,15 @@
 //! slide's own XML (PowerPoint writes them in a markup-compatibility choice
 //! whose fallback, a picture, is what the shape scene reads).
 //!
-//! With the `equation` feature, `add(/slide[N], equation, {latex | omml,
+//! With `pptx-math` (included in `equation`), `add(/slide[N], equation, {latex | omml,
 //! x, y, size})` adds an equation text box in PowerPoint's form (the OMML
 //! with a PNG picture fallback), `add(/slide[N]/shape[M], equation, {latex |
-//! omml})` adds one at the end of a shape's text, and
+//! omml})` adds one at the end of a shape's text. With `equation`,
 //! `add(/slide[N], equation, {mtef | progId: "Equation.DSMT4", latex | omml,
 //! x, y, size})` adds a MathType OLE object with a PNG preview. `set`
 //! replaces an equation's `latex` or `omml`, or an OLE object's `latex`,
 //! `omml` or `mtef` keeping its kind, and `remove` deletes it (an Office
-//! Math equation with its shape when it was the shape's whole text; an OLE
+//! Math equation with its dedicated frame, preserving other shapes, or an OLE
 //! object with its embedding, preview and legacy VML shape), through
 //! `opened::Edit`'s equation verbs. A shape whose text mixes equations with
 //! other text gets a text fallback with each equation in linear form. A
@@ -33,10 +33,10 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 use litchi_core::Position;
 use litchi_core::selector::Path;
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 use litchi_core::selector::{Predicate, Step};
 use litchi_pptx::shape::math::{Equation, OleEquation};
 
@@ -148,14 +148,14 @@ pub(super) fn value(item: &EquationItem, index: usize) -> Option<Value<'_>> {
     }
 }
 
-/// The LaTeX of an equation; `None` without the `equation` feature and for
+/// The LaTeX of an equation; `None` without the `pptx-math` feature and for
 /// OMML that does not convert.
 fn latex(equation: &Equation) -> Option<String> {
-    #[cfg(feature = "equation")]
+    #[cfg(feature = "pptx-math")]
     {
         equation.latex().ok()
     }
-    #[cfg(not(feature = "equation"))]
+    #[cfg(not(feature = "pptx-math"))]
     {
         let _ = equation;
         None
@@ -206,6 +206,18 @@ fn unreadable(object: &OleEquation) -> Option<String> {
     {
         let _ = object;
         None
+    }
+}
+
+impl super::Node<'_> {
+    /// A replay can reproduce a fallback shape but loses its Office Math.
+    pub(crate) fn has_equation_markup(&self) -> bool {
+        let Item::Slide(slide) = self.item() else {
+            return false;
+        };
+        slide
+            .scene(self.file())
+            .is_ok_and(|scene| scene.has_equation_markup())
     }
 }
 
@@ -367,18 +379,22 @@ fn target(file: &Pptx, target: &TargetArg<'_>) -> Result<Option<EquationItem>> {
 
 /// What an equation is written from.
 #[cfg_attr(
-    not(feature = "equation"),
+    not(feature = "pptx-math"),
     allow(dead_code, reason = "the content is written with the equation feature")
 )]
 enum Source {
     Latex(String),
     Omml(String),
+    #[cfg_attr(
+        not(feature = "equation"),
+        allow(dead_code, reason = "only OLE objects store MTEF")
+    )]
     Mtef(Vec<u8>),
 }
 
 impl Source {
     #[cfg_attr(
-        not(feature = "equation"),
+        not(feature = "pptx-math"),
         allow(dead_code, reason = "the content is written with the equation feature")
     )]
     const fn key(&self) -> &'static str {
@@ -482,7 +498,7 @@ fn input(props: &crate::Props<'_>, operation: Operation, limits: &SemanticLimits
 }
 
 /// The leaf source of admitted content.
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 fn source(content: &Source) -> Result<litchi_pptx::shape::math::EquationSource<'_>> {
     use litchi_pptx::shape::math::EquationSource;
     match content {
@@ -505,7 +521,7 @@ fn ole_source(content: &Source) -> litchi_pptx::shape::math::OleEquationSource<'
 
 /// Refuse a LaTeX conversion that lost formatting: the caller decides
 /// whether to write OMML (or MTEF, for an OLE object) instead.
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 fn refuse_losses(losses: &[String], content: &Source, ole: bool) -> Result<()> {
     match losses.first() {
         None => Ok(()),
@@ -593,7 +609,7 @@ impl Pptx {
         };
         bound(LimitKind::StagedBytes, geometry, limits.max_staged_bytes())?;
         let available = limits.with_staged_budget(limits.max_staged_bytes() - geometry);
-        let props = crate::format::equation::inputs(node.props(), cfg!(feature = "equation"))?;
+        let props = crate::format::equation::inputs(node.props(), litchi_core::FileFormat::Pptx)?;
         let request = Request::for_add(super::spec::Kind::Equation, &props, &available)?;
         let input = input(
             &props,
@@ -608,36 +624,28 @@ impl Pptx {
             )
             .with_property_wire("latex"));
         };
-        if input.ole && shape.is_some() {
+        if shape.is_some()
+            && let Some((key, _)) = props.iter().find(|(key, _)| {
+                ["x", "y", "width", "height", "size", "progId", "mtef"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+            })
+        {
             return Err(error(
-                Code::UnsupportedType,
-                "an OLE equation object is added to a slide, not to a shape's text",
+                Code::UnsupportedProperty,
+                "position, size and OLE objects require a slide as the equation parent",
             )
+            .with_property_wire(key.as_str())
             .with_suggestion("add the equation to /slide[N]"));
         }
-        if shape.is_some()
-            && let Some(name) = PLACE
-                .into_iter()
-                .zip(input.axes.map(|axis| axis.is_some()))
-                .chain([("size", input.size.is_some())])
-                .find_map(|(name, assigned)| assigned.then_some(name))
-        {
-            return Err(spelled(
-                &props,
-                error(
-                    Code::UnsupportedProperty,
-                    "an equation added to a shape's text takes no position or size",
-                )
-                .with_property_wire(name),
-            ));
-        }
-        #[cfg(not(feature = "equation"))]
+        #[cfg(not(feature = "pptx-math"))]
         {
             let _ = (content, slide, shape);
             Err(unavailable())
         }
-        #[cfg(feature = "equation")]
+        #[cfg(feature = "pptx-math")]
         {
+            #[cfg(feature = "equation")]
             if input.ole
                 && let Source::Mtef(bytes) = content
                 && litchi_equation::read_mtef(bytes, &litchi_equation::Limits::DEFAULT)
@@ -656,14 +664,25 @@ impl Pptx {
                 .with_property_wire("mtef")
                 .with_suggestion("omit progId to add an Equation Editor 3.0 object"));
             }
+            let authored = |e| {
+                spelled(
+                    &props,
+                    crate::Error::from(e).with_property_wire(content.key()),
+                )
+            };
             let source = self.editable_owner()?;
             let mut edit = self.native_edit(&source, limits)?;
             let origin = (input.axes[0].unwrap_or(0), input.axes[1].unwrap_or(0));
             let (written, offset) = if input.ole {
-                let written = edit
-                    .add_ole_equation(slide, ole_source(content), origin, input.size)
-                    .map_err(|e| crate::Error::from(e).with_property_wire(content.key()))?;
-                (written, self.slide_equations(slide)?.len())
+                #[cfg(not(feature = "equation"))]
+                return Err(unavailable());
+                #[cfg(feature = "equation")]
+                {
+                    let written = edit
+                        .add_ole_equation(slide, ole_source(content), origin, input.size)
+                        .map_err(authored)?;
+                    (written, self.slide_equations(slide)?.len())
+                }
             } else {
                 if matches!(content, Source::Mtef(_)) {
                     return Err(mtef_on_omml());
@@ -672,10 +691,10 @@ impl Pptx {
                     None => edit.add_equation(slide, self::source(content)?, origin, input.size),
                     Some(id) => edit.add_equation_to_shape(slide, id, self::source(content)?),
                 }
-                .map_err(|e| crate::Error::from(e).with_property_wire(content.key()))?;
+                .map_err(authored)?;
                 (written, 0)
             };
-            refuse_losses(&written.losses, content, input.ole)?;
+            refuse_losses(&written.losses, content, input.ole).map_err(|e| spelled(&props, e))?;
             if input.axes[2..] != [None; 2] {
                 edit.place_drawing(slide, written.shape_id, input.axes)?;
             }
@@ -703,8 +722,7 @@ impl Pptx {
             return Ok(None);
         };
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
-        let input = input(&props, Operation::Set, limits).map_err(|e| spelled(&props, e))?;
+        let input = input(props, Operation::Set, limits)?;
         let ole = matches!(item.content, Content::Ole(_));
         if !ole && matches!(input.content, Some(Source::Mtef(_))) {
             return Err(mtef_on_omml());
@@ -715,7 +733,7 @@ impl Pptx {
             let axis = input.axes.iter().position(Option::is_some).unwrap_or(0);
             let (handle, bounds) = item.frame.as_ref().zip(item.bounds()).ok_or_else(|| {
                 spelled(
-                    &props,
+                    props,
                     error(
                         Code::UnsupportedProperty,
                         "the text box of the equation takes its position from the layout",
@@ -726,9 +744,13 @@ impl Pptx {
             let id = handle.view().id().ok_or_else(|| {
                 error(Code::UnsupportedCapability, "the equation has no frame ID")
             })?;
-            let (x, y, width, height) = super::node::local_geometry(handle, bounds, &input.axes)
-                .map_err(|e| spelled(&props, e))?;
-            Some((id, [x, y, width, height].map(Some)))
+            let (x, y, width, height) = super::node::local_geometry(handle, bounds, &input.axes)?;
+            let local = [x, y, width, height];
+            Some((
+                id,
+                std::array::from_fn(|i| input.axes[i].map(|_| local[i])),
+                PLACE[axis],
+            ))
         };
         if input.content.is_none() && place.is_none() {
             return Err(error(
@@ -736,17 +758,20 @@ impl Pptx {
                 "no equation property was assigned",
             ));
         }
-        #[cfg(not(feature = "equation"))]
+        #[cfg(not(feature = "pptx-math"))]
         if input.content.is_some() {
             return Err(unavailable());
         }
         let source = self.editable_owner_for_write()?;
         let mut edit = self.native_edit(&source, limits)?;
         let slide = item.slide as usize;
-        #[cfg(feature = "equation")]
+        #[cfg(feature = "pptx-math")]
         if let Some(content) = input.content.as_ref() {
             let ordinal = item.ordinal as usize;
             let written = if ole {
+                #[cfg(not(feature = "equation"))]
+                return Err(crate::format::equation::unavailable(content.key()));
+                #[cfg(feature = "equation")]
                 edit.set_ole_equation(slide, ordinal, ole_source(content))
             } else {
                 edit.set_equation(slide, ordinal, self::source(content)?)
@@ -756,8 +781,17 @@ impl Pptx {
                 refuse_losses(&written.losses, content, ole)?;
             }
         }
-        if let Some((id, axes)) = place {
-            edit.place_drawing(slide, id, axes)?;
+        if let Some((id, axes, key)) = place {
+            edit.place_drawing(slide, id, axes).map_err(|e| {
+                let error = crate::Error::from(e);
+                if error.code() == Code::UnsupportedCapability {
+                    error
+                        .caused_by_argument(Code::UnsupportedProperty)
+                        .with_property_wire(key)
+                } else {
+                    error
+                }
+            })?;
         }
         self.commit_native(source, edit).map(Some)
     }
@@ -773,19 +807,22 @@ impl Pptx {
             return Ok(None);
         };
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        #[cfg(not(feature = "equation"))]
+        #[cfg(not(feature = "pptx-math"))]
         {
             let _ = (item.slide, item.ordinal);
             Err(unavailable())
         }
-        #[cfg(feature = "equation")]
+        #[cfg(feature = "pptx-math")]
         {
             let source = self.editable_owner()?;
             let mut edit = self.native_edit(&source, limits)?;
             let (slide, ordinal) = (item.slide as usize, item.ordinal as usize);
             match item.content {
                 Content::Omml(_) => edit.remove_equation(slide, ordinal)?,
+                #[cfg(feature = "equation")]
                 Content::Ole(_) => edit.remove_ole_equation(slide, ordinal)?,
+                #[cfg(not(feature = "equation"))]
+                Content::Ole(_) => return Err(unavailable()),
             };
             let commit = self.commit_native(source, edit)?;
             Ok(Some(commit))

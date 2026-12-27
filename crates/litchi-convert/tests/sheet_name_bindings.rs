@@ -648,6 +648,7 @@ fn group_formulas_resolve_the_original_brtname_ordinal() {
             kind,
             range: Range::new(0, 1, 0, 0).unwrap(),
             always_calculate: true,
+            unused_flags: 0,
             formula: ParsedFormula {
                 rgce: vec![0x43, 1, 0, 0, 0],
                 rgcb: vec![],

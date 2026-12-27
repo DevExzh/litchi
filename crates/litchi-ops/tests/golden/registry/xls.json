@@ -326,7 +326,7 @@
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -498,7 +498,7 @@
             "Date",
             "Unknown"
           ],
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -509,6 +509,24 @@
           "get": true
         },
         "cachedValue": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "evaluated": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "arrayformula": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "arrayref": {
           "type": "string",
           "add": false,
           "set": false,
@@ -917,21 +935,22 @@
         },
         "display": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "link": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1055,23 +1074,6 @@
           "get": false
         }
       },
-      "propertyGaps": {
-        "evaluated": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLS adapter has no formula evaluator or stable cached-result admission flag"
-        },
-        "arrayformula": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "array-formula metadata is not projected by the Package read bridge"
-        },
-        "arrayref": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "array-formula ranges are not projected by the Package read bridge"
-        }
-      },
       "predicates": {
         "keys": [
           "style",
@@ -1182,13 +1184,13 @@
         "height": {
           "type": "length",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1230,6 +1232,16 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "cols": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 256
+          },
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -1266,13 +1278,13 @@
       "properties": {
         "width": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1333,6 +1345,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -1457,7 +1475,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -1484,13 +1502,14 @@
         "scope": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "comment": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "volatile": {
@@ -2703,6 +2722,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "showDropDown": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         },
         "choices": {
           "type": "list",
@@ -3994,6 +4019,9 @@
       "properties": {
         "latex": {
           "type": "string",
+          "aliases": [
+            "formula"
+          ],
           "add": true,
           "set": true,
           "get": true
@@ -4234,7 +4262,7 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "XLS formula and name rewriting for axis shifts",
-      "reason": "row and column insertion requires an explicit position and takes no properties; workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns"
+      "reason": "workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns"
     },
     {
       "subject": "view",
