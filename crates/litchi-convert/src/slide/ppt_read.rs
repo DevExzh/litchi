@@ -1442,7 +1442,7 @@ impl Reader<'_, '_, '_> {
                     (odraw::FrameKind::Object, image) => self.object(shape, image, location)?,
                     (odraw::FrameKind::Media, image) => {
                         let id = shape.external_object_id().ok().flatten();
-                        let payload = id.and_then(|id| self.media_payload(id));
+                        let payload = self.media_payload(id, location)?;
                         if payload.is_none() {
                             let sound = id
                                 .and_then(|id| self.objects_by_id.as_ref()?.get(id))
@@ -1682,27 +1682,43 @@ impl Reader<'_, '_, '_> {
         Ok(())
     }
 
-    fn wave_part(&mut self, id: u32) -> Option<String> {
+    fn wave_part(&mut self, id: u32, location: Location) -> Result<Option<String>> {
         let target = format!("/ppt/media/sound{id}.wav");
         if !self.media.parts.contains_key(&target) {
             if self.sounds.is_none() {
-                self.sounds = self.presentation.embedded_sounds().ok()?;
+                self.sounds = self.presentation.embedded_sounds().ok().flatten();
             }
-            let sound = self.sounds.as_ref()?.get(id)?;
-            super::wave::duration(sound.data)?;
+            let Some(sound) = self.sounds.as_ref().and_then(|sounds| sounds.get(id)) else {
+                return Ok(None);
+            };
+            let Some(wave) = super::wave::inspect(sound.data) else {
+                return Ok(None);
+            };
+            wave.report(&sound.name, location, self.recorder)?;
             self.media
                 .parts
                 .insert(target.clone(), sound.data.to_vec().into());
         }
-        Some(target)
+        Ok(Some(target))
     }
 
-    fn media_payload(&mut self, id: u32) -> Option<OpaquePayload> {
+    fn media_payload(
+        &mut self,
+        id: Option<u32>,
+        location: Location,
+    ) -> Result<Option<OpaquePayload>> {
+        let Some(id) = id else { return Ok(None) };
         if self.objects_by_id.is_none() {
-            self.objects_by_id = self.presentation.external_media().ok()?;
+            self.objects_by_id = self.presentation.external_media().ok().flatten();
         }
-        let object = self.objects_by_id.as_ref()?.get(id)?;
-        match object {
+        let Some(object) = self
+            .objects_by_id
+            .as_ref()
+            .and_then(|objects| objects.get(id))
+        else {
+            return Ok(None);
+        };
+        Ok(match object {
             litchi_ppt::external_media::Object::LinkedAudio(value) => Some(OpaquePayload {
                 content_type: match value.kind {
                     litchi_ppt::external_media::LinkedAudioKind::Midi => "audio/midi",
@@ -1724,8 +1740,12 @@ impl Reader<'_, '_, '_> {
                 target: value.video.path.clone(),
             }),
             litchi_ppt::external_media::Object::EmbeddedWav(value) => {
-                let sound_id = value.sound_id?;
-                let target = self.wave_part(sound_id)?;
+                let Some(sound_id) = value.sound_id else {
+                    return Ok(None);
+                };
+                let Some(target) = self.wave_part(sound_id, location)? else {
+                    return Ok(None);
+                };
                 Some(OpaquePayload {
                     content_type: "audio/wav".into(),
                     bytes: Vec::new(),
@@ -1734,7 +1754,7 @@ impl Reader<'_, '_, '_> {
                 })
             },
             litchi_ppt::external_media::Object::CdAudio(_) => None,
-        }
+        })
     }
 
     fn click(&mut self, interactions: &[litchi_ppt::Interaction]) -> Option<Link> {

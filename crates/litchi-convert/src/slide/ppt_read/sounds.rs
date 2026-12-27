@@ -31,7 +31,7 @@ impl Reader<'_, '_, '_> {
         if trigger == SoundTrigger::Unsupported {
             return self.unsupported_sound(id, location);
         }
-        let target = self.wave_part(id);
+        let target = self.wave_part(id, location)?;
         let name = self.sound_name(id);
         if target.is_none() {
             return self.recorder.unmapped(Category::Media, location, &name);

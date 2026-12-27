@@ -23,7 +23,7 @@ struct Resource<'a> {
     data: &'a [u8],
     name: String,
     location: Location,
-    duration: Option<u32>,
+    wave: Option<super::super::wave::Wave>,
     frames: usize,
     id: u32,
 }
@@ -69,7 +69,7 @@ impl<'a> Sounds<'a> {
             data,
             name: name.into(),
             location,
-            duration: super::super::wave::duration(data),
+            wave: super::super::wave::inspect(data),
             frames: 0,
             id: 0,
         });
@@ -134,19 +134,22 @@ impl<'a> Sounds<'a> {
         }
         let mut sizes = Vec::new();
         for entry in &self.resources {
-            if entry.duration.is_some() && entry.data.len() <= MAX_SOUND_BYTES {
+            if entry.wave.is_some() && entry.data.len() <= MAX_SOUND_BYTES {
                 sizes.push((entry.data.len(), entry.frames));
             }
         }
         let mut slots = builder.fitting_waves(&sizes).map_err(write_error)?;
         for entry in &mut self.resources {
-            let loss = if entry.duration.is_none() {
+            let loss = if entry.wave.is_none() {
                 "invalid WAV"
             } else if entry.data.len() > MAX_SOUND_BYTES {
                 "WAV exceeds 64 MiB"
             } else if slots == 0 {
                 "PPT sound collection or document limit"
             } else {
+                if let Some(wave) = &entry.wave {
+                    wave.report(&entry.name, entry.location, recorder)?;
+                }
                 slots -= 1;
                 entry.id = builder
                     .add_embedded_sound("media.wav", entry.data.to_vec())
@@ -183,7 +186,7 @@ impl<'a> Sounds<'a> {
                     unused: [0, 0],
                 },
                 sound_id: Some(sound.id),
-                duration_ms: sound.duration.unwrap_or_default(),
+                duration_ms: sound.wave.as_ref().map_or(0, |w| w.duration_ms),
             });
             let rect = frame.rect;
             builder
