@@ -91,11 +91,10 @@ pub(super) fn prepare<'a>(
             _ => return Err(invalid()),
         }
     } else if let Some(text) = props.cell_decimal() {
-        let literal = match props.get(Key::wire("numberFormat")) {
-            Some(code) => code.as_text().map(str::trim) == Some("@"),
-            None => stored.is_some() && text_format(package, address),
-        };
-        if literal {
+        if stored.is_some()
+            && props.get(Key::wire("numberFormat")).is_none()
+            && text_format(package, address)
+        {
             return Ok(None);
         }
         number(text, "value")?
@@ -115,43 +114,9 @@ pub(super) fn prepare<'a>(
     Ok(Some(out))
 }
 
-pub(super) fn text_format(package: &Package, address: Address) -> bool {
+fn text_format(package: &Package, address: Address) -> bool {
     matches!(
         package.table_cell_text_format(address.sheet, address.table, address.position()),
         Ok(Some(_))
     )
-}
-
-pub(super) fn set_text(
-    chain: &mut super::Chain<Package>,
-    address: Address,
-    key: Option<&str>,
-) -> Result<()> {
-    use litchi_numbers::cell::data_format::text::transaction::Error;
-    let error = |e| {
-        let code = match e {
-            Error::Refused(_) | Error::InvalidSource { .. } => Code::UnsupportedProperty,
-            Error::Limit { .. } => Code::LimitExceeded,
-            _ => Code::InternalError,
-        };
-        refusal(code, "cannot edit the Text format of this Numbers cell")
-            .with_property_wire(key.unwrap_or("numberFormat"))
-    };
-    let edit = chain
-        .package
-        .edit_table_cell_text_format(address.sheet, address.table, address.position())
-        .map_err(error)?;
-    let edit = if key.is_some() {
-        edit.set(litchi_numbers::cell::data_format::Text)
-    } else {
-        edit.clear()
-    };
-    let commit = edit.commit().map_err(error)?;
-    let patch = commit.patch().clone();
-    super::push(
-        chain,
-        commit.into_package(),
-        super::Patch::TextFormat(patch),
-    );
-    Ok(())
 }

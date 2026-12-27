@@ -258,9 +258,9 @@ The CLI uses the decimal syntax of `import`, including signs, fractions,
 exponents and leading zeros. Spaces, grouping separators, currency signs,
 percent signs, dates and words such as `true` keep the value as text.
 The text number format (`@`) also keeps an untyped value as text.
-An explicit type takes precedence. In Numbers workbooks that cannot
-store an explicit Text format, use `type=string` with the value. In JSON
-batches, `{"value":"3"}` is text and `{"value":3}` is numeric.
+An explicit type takes precedence. In Numbers, the CLI respects an existing
+Text format. To write text, use `type=string` with the value. In JSON batches,
+`{"value":"3"}` is text and `{"value":3}` is numeric.
 
 Cell types include `string`, `number` and `boolean`. XLSX, XLS and ODS
 accept ISO dates with `type=date`. XLS writes the corresponding serial

@@ -70,3 +70,33 @@ fn numbers_long_identifier_suggests_explicit_text() {
     assert_eq!(err.code(), litchi_ops::Code::InvalidValue);
     assert!(err.suggestion().unwrap_or_default().contains("type=string"));
 }
+
+#[cfg(feature = "numbers")]
+#[test]
+fn numbers_honors_native_text_without_offering_a_text_format_write() {
+    use litchi_numbers::{At, Package, cell::data_format::Text};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/iwork/numbers/basic.numbers");
+    let file = litchi_ops::open_bytes(std::fs::read(path).unwrap()).unwrap();
+    let at = "/sheet[1]/table[1]/B2";
+    let file = file.set(at, Props::from_wire([("value", "seed")])).unwrap();
+    let err = file
+        .set(at, Props::from_wire([("numberFormat", "@")]))
+        .unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::InvalidValue);
+    let body = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let styled = body
+        .edit_table_cell_text_format(0usize, 0usize, At::new(1, 1))
+        .unwrap()
+        .set(Text)
+        .commit()
+        .unwrap()
+        .into_package();
+    let mut bytes = Vec::new();
+    styled.write_to(&mut bytes).unwrap();
+    let file = litchi_ops::open_bytes(bytes).unwrap();
+    let args = ["value=007".to_string()];
+    let after = file.set(at, Props::from_cli(&args).unwrap()).unwrap();
+    let cell = serde_json::to_value(after.get(at).unwrap().view()).unwrap();
+    assert_eq!(cell["format"]["value"], "007");
+}

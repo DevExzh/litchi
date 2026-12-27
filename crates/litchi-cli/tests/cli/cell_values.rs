@@ -156,7 +156,7 @@ fn cell_types_are_order_independent_and_convert_each_stored_value() {
 }
 
 #[test]
-fn numbers_respects_an_explicit_native_text_format() {
+fn numbers_accepts_type_string_but_does_not_write_the_text_format() {
     let dir = tempfile::tempdir().unwrap();
     let path = scratch(
         dir.path(),
@@ -164,9 +164,21 @@ fn numbers_respects_an_explicit_native_text_format() {
         Some("iwork/numbers/basic.numbers"),
     );
     let cell = "/sheet[1]/table[1]/B2";
-    for prop in ["value=seed", "numberFormat=@", "value=007"] {
-        expect(0, ["set", arg(&path), cell, "--prop", prop]);
-    }
+    expect(
+        0,
+        [
+            "set",
+            arg(&path),
+            cell,
+            "--prop",
+            "type=string",
+            "--prop",
+            "value=007",
+        ],
+    );
+    let before = std::fs::read(&path).unwrap();
+    expect(4, ["set", arg(&path), cell, "--prop", "numberFormat=@"]);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     let view = expect(0, ["get", arg(&path), cell, "--json"]).json();
     assert_eq!(view["format"]["value"], "007");
 }

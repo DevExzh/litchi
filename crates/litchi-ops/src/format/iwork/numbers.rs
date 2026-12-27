@@ -492,7 +492,6 @@ pub(crate) enum Patch {
     Merges(litchi_numbers::table::merge::transaction::Patch),
     /// A decimal display format.
     NumberFormat(litchi_numbers::cell::data_format::number::transaction::Patch),
-    TextFormat(litchi_numbers::cell::data_format::text::transaction::Patch),
     /// A percentage display format.
     PercentageFormat(litchi_numbers::cell::data_format::percentage::transaction::Patch),
     /// A sheet addition or removal.
@@ -519,7 +518,6 @@ impl Patch {
             Self::Relocation(patch) => patch.is_noop(),
             Self::Merges(patch) => patch.is_noop(),
             Self::NumberFormat(patch) => patch.is_noop(),
-            Self::TextFormat(patch) => patch.is_noop(),
             Self::PercentageFormat(patch) => patch.is_noop(),
             Self::SheetLifecycle(patch) => patch.is_noop(),
             Self::TableLifecycle(patch) => patch.is_noop(),
@@ -1265,29 +1263,25 @@ pub(crate) fn cell_write(key: &str, value: &PropValue<'_>) -> Result<Option<Cell
 
 /// A decimal or percentage display format parsed from a format code.
 enum DisplayFormat {
-    Text(String),
     Number(Number),
     Percentage(Percentage),
     /// `null`, `General`: back to the inherited/automatic format.
     Reset,
 }
 
-/// Parse `@`, `0`, `0.00`, `#,##0.0`, `0%`, `0.0%`, `General`.
-fn display_format(key: &str, value: &PropValue<'_>) -> Result<DisplayFormat> {
+/// Parse `0`, `0.00`, `#,##0.0`, `0%`, `0.0%`, `General`.
+fn display_format(value: &PropValue<'_>) -> Result<DisplayFormat> {
     let Some(code) = super::write::text(value, "numberFormat")? else {
         return Ok(DisplayFormat::Reset);
     };
     let invalid = || {
         refusal(
             Code::InvalidValue,
-            "`numberFormat` takes `General`, `@`, a decimal code (`0`, `0.00`, `#,##0.00`) or a percentage code (`0%`, `0.0%`)",
+            "`numberFormat` takes `General`, a decimal code (`0`, `0.00`, `#,##0.00`) or a percentage code (`0%`, `0.0%`)",
         )
         .with_property_wire("numberFormat".to_owned())
     };
     let code = code.trim();
-    if code == "@" {
-        return Ok(DisplayFormat::Text(key.to_owned()));
-    }
     if code.eq_ignore_ascii_case("general") {
         return Ok(DisplayFormat::Reset);
     }
@@ -1416,7 +1410,7 @@ pub(crate) fn set(
                     .or_default()
                     .push(write.change(address.position()));
             } else if key.eq_ignore_ascii_case("numberformat") {
-                staged.formats.push((address, display_format(key, value)?));
+                staged.formats.push((address, display_format(value)?));
             } else if key.eq_ignore_ascii_case("comment") {
                 staged
                     .comments
@@ -1592,10 +1586,6 @@ fn commit_staged(chain: &mut Chain<Package>, staged: Staged) -> Result<()> {
         let sheet = SheetSelector::index(address.sheet);
         let table = TableSelector::index(address.table);
         match format {
-            DisplayFormat::Text(key) => typed::set_text(chain, address, Some(&key))?,
-            DisplayFormat::Reset if typed::text_format(&chain.package, address) => {
-                typed::set_text(chain, address, None)?
-            },
             DisplayFormat::Percentage(value) => {
                 let error = |error| edit_error(EditError::PercentageFormat(error));
                 let commit = chain
