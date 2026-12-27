@@ -205,9 +205,14 @@ fn doc_round_trip_separates_citations_numbers_and_paragraph_marks() {
             })],
         });
     }
-    let source = compose::write(&doc).unwrap().package.to_bytes().unwrap();
+    let source = compose::write(&doc).unwrap().package;
     let strict = Options::new().on_loss(litchi_convert::OnLoss::Fail);
-    let binary = convert(&source, FileFormat::Doc, &strict).unwrap().output;
+    let written = litchi_convert::word::docx_to_doc(&source, &strict)
+        .unwrap()
+        .output;
+    // Checking note text should not build a second tree of formatted paragraphs.
+    assert_eq!(written.document().story_index_diagnostics().builds, 0);
+    let binary = written.to_bytes().unwrap();
     let output = convert(&binary, FileFormat::Docx, &strict).unwrap().output;
     let back = compose::read(&litchi_docx::Package::from_bytes(&output).unwrap())
         .unwrap()

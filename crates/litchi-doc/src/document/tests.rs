@@ -326,6 +326,16 @@ fn note_references_stop_before_the_host_paragraph_break() {
     );
     writer.add_endnote(FootnoteEntry::new(4, "two", 1));
     let doc = writer.build().unwrap().document();
+    use crate::body_text::Story;
+    for (story, notes) in [
+        (Story::Footnote, doc.footnotes().unwrap()),
+        (Story::Endnote, doc.endnotes().unwrap()),
+    ] {
+        assert!(
+            doc.note_texts_for_conversion(story)
+                .eq(notes.iter().map(|note| note.text()))
+        );
+    }
     let runs = doc.0.chp_bin_table.as_ref().unwrap().runs();
     for cp in [1, 4] {
         let reference = runs.iter().find(|r| r.start_cp == cp).unwrap();

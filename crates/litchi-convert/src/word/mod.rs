@@ -471,12 +471,28 @@ fn audit_doc_shape(
             Story::Comment => litchi_doc::body_text::Story::Comment,
             _ => continue,
         };
-        record_text_loss(
-            story,
-            source_content,
-            doc_story_content(&document, target_story),
-            recorder,
-        )?;
+        let actual = if story == Story::Main
+            && source.notes != 0
+            && let Ok(Some(range)) = document.story_range(target_story)
+            && let text = document.text_in_range(range)
+            && !text.contains(to_doc::SYMBOL_PLACEHOLDER)
+        {
+            // Note references are control characters in the stored text.
+            // Only symbols need run properties to exclude placeholders.
+            let mut content = String::new();
+            append_doc_text(text, &mut Vec::new(), &mut content);
+            content
+        } else if matches!(story, Story::Footnote | Story::Endnote) {
+            let mut content = String::new();
+            // Each written note has its own field scope and text range.
+            for text in document.note_texts_for_conversion(target_story) {
+                append_doc_text(text, &mut Vec::new(), &mut content);
+            }
+            content
+        } else {
+            doc_story_content(&document, target_story)
+        };
+        record_text_loss(story, source_content, actual, recorder)?;
     }
     for (section, kind, expected) in source.headers_footers {
         let mut actual = String::new();
@@ -662,23 +678,17 @@ fn compose_story_content(document: &model::Document, story: Story) -> String {
 fn compose_story_content_as(document: &model::Document, story: Story, form: Form) -> String {
     let blocks = match story {
         Story::Main => &document.body,
-        Story::Footnote => {
-            return document
-                .footnotes
-                .iter()
-                .fold(String::new(), |mut content, note| {
-                    content.push_str(&compose_blocks_content(&note.blocks, false, form));
-                    content
-                });
-        },
-        Story::Endnote => {
-            return document
-                .endnotes
-                .iter()
-                .fold(String::new(), |mut content, note| {
-                    content.push_str(&compose_blocks_content(&note.blocks, false, form));
-                    content
-                });
+        Story::Footnote | Story::Endnote => {
+            let notes = if story == Story::Footnote {
+                &document.footnotes
+            } else {
+                &document.endnotes
+            };
+            let mut content = String::new();
+            for note in notes {
+                append_model_blocks(&note.blocks, false, form, &mut Vec::new(), &mut content);
+            }
+            return content;
         },
         Story::Comment => {
             return document
