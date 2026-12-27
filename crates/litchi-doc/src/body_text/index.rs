@@ -52,7 +52,15 @@ impl Edit {
         }
     }
 
+    /// The text of a formatting target. A section break at its start keeps
+    /// its own formatting, as the separate paragraph that Word shows.
     pub(super) fn format_span(&mut self, target: TextTarget) -> Result<SourceSpan> {
+        let mut span = self.addressed_span(target)?;
+        self.skip_section_breaks(&mut span)?;
+        Ok(span)
+    }
+
+    fn addressed_span(&mut self, target: TextTarget) -> Result<SourceSpan> {
         let missing = Error::Refused(Refusal::TargetNotFound);
         let position = match target {
             TextTarget::BodySpan {

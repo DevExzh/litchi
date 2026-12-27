@@ -587,13 +587,12 @@ fn table_dump_keeps_merges_on_existing_cell_edits() {
 pub(super) fn prepare(
     out: &mut Out,
     doc: &crate::format::docx::Docx,
-    enabled: bool,
-    extra: bool,
+    blocks: Option<usize>,
 ) -> Result<()> {
-    let mut selection = match (enabled, extra) {
-        (false, _) => Selection::None,
-        (true, false) => Selection::Anchors,
-        (true, true) => Selection::All,
+    let mut selection = match blocks {
+        None => Selection::None,
+        Some(0) => Selection::Anchors,
+        Some(_) => Selection::All,
     };
     let mut losses = loop {
         let mut losses = Losses::default();
