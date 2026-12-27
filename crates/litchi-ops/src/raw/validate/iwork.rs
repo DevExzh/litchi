@@ -77,12 +77,9 @@ fn pages_tables(package: &litchi_pages::Package) -> Result<()> {
 
 pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
     let format = owner.format();
-    // Apple also lists assets with no stored file. Only a declared
-    // materialized length commits the package to supplying a member.
-    let missing = match owner {
+    let data = match owner {
         #[cfg(feature = "pages")]
         Owner::Pages(package) => {
-            use litchi_pages::drawable::lifecycle::Error as MediaError;
             if let Err(error) = package.validate() {
                 return Validation::from_iwork_open_error(error.into()).map(|v| v.report);
             }
@@ -94,16 +91,7 @@ pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
                     _ => Err(error),
                 };
             }
-            match package.media_assets() {
-                Ok(assets) => assets
-                    .iter()
-                    .any(|a| a.declared_size().is_some() && !a.is_materialized()),
-                Err(MediaError::Limit { .. }) => return Err(resource(format, Code::LimitExceeded)),
-                Err(MediaError::Allocation { .. }) => {
-                    return Err(resource(format, Code::InternalError));
-                },
-                Err(_) => return report(Some(INVALID_MEDIA)),
-            }
+            package.validate_data_files()
         },
         #[cfg(feature = "keynote")]
         Owner::Keynote(package) => {
@@ -115,40 +103,20 @@ pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
                 ))
                 .map(|v| v.report);
             }
-            let Ok(assets) = package.media_assets() else {
-                return report(Some(INVALID_MEDIA));
-            };
-            assets
-                .iter()
-                .any(|a| a.declared_size().is_some() && !a.is_materialized())
+            package.validate_data_files()
         },
+        // Numbers validates the full workbook at open under the caller's limits.
         #[cfg(feature = "numbers")]
-        Owner::Numbers(package) => {
-            // Numbers already validated the full workbook at open under
-            // the caller's limits. Only media are loaded separately.
-            use litchi_numbers::sheet::drawable::media::Error as MediaError;
-            match package.media_assets() {
-                Ok(assets) => assets
-                    .iter()
-                    .any(|a| a.declared_size().is_some() && !a.is_materialized()),
-                Err(MediaError::Limit { .. }) => return Err(resource(format, Code::LimitExceeded)),
-                Err(MediaError::Allocation { .. }) => {
-                    return Err(resource(format, Code::InternalError));
-                },
-                Err(_) => return report(Some(INVALID_MEDIA)),
-            }
-        },
+        Owner::Numbers(package) => package.validate_data_files(),
     };
-    report(missing.then_some("A referenced iWork data file is missing."))
-}
-
-const INVALID_MEDIA: &str = "The iWork media inventory is invalid.";
-
-#[cfg(any(feature = "pages", feature = "numbers"))]
-fn resource(format: FileFormat, code: Code) -> crate::Error {
-    crate::Error::new(
-        code,
-        "The iWork media inventory exceeded the available resources",
-    )
-    .with_format(format)
+    match data {
+        Ok(()) => report(None),
+        Err(litchi_core::Error::ComponentNotFound(_)) => {
+            report(Some("A declared iWork data file is missing."))
+        },
+        Err(litchi_core::Error::InvalidFormat(_)) => {
+            report(Some("The iWork media inventory is invalid."))
+        },
+        Err(error) => Err(crate::Error::from(error).with_format(format)),
+    }
 }
