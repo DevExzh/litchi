@@ -1,0 +1,78 @@
+use super::{BatchItem, BatchMode, File, ItemResult, Props, changes, fixture, item, open};
+use litchi_ops::Key;
+
+fn boxes(count: usize) -> Vec<BatchItem<'static>> {
+    let mut items = Vec::new();
+    for i in 1..=count {
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/slide[1]".into());
+        add.kind = Some("shape".into());
+        add.props = Some(
+            Props::new()
+                .with(Key::wire("name"), format!("Box {i}"))
+                .with(Key::wire("width"), "24pt")
+                .with(Key::wire("height"), "42pt")
+                .with(Key::wire("bold"), true)
+                .with(Key::wire("color"), "003322"),
+        );
+        items.push(add);
+        items.push(item(
+            format!("/slide[1]/shape[{}]", i + 1),
+            Props::new().with(Key::wire("text"), format!("& <{i}>\nsecond\u{b}line")),
+        ));
+    }
+    items
+}
+
+fn check(file: &File, items: &[BatchItem<'_>]) -> usize {
+    let before = file.to_bytes().unwrap();
+    let batch = file.batch(items, BatchMode::Atomic).unwrap();
+    let sequential = file.batch(items, BatchMode::BestEffort).unwrap();
+    let after = batch.file().to_bytes().unwrap();
+    assert_eq!(after, sequential.file().to_bytes().unwrap());
+    assert_eq!(batch.diagnostics().operations(), items.len());
+    assert_eq!(changes(batch.value()), changes(sequential.value()));
+    for (one, other) in batch.value().iter().zip(sequential.value()) {
+        let (ItemResult::Applied(one), ItemResult::Applied(other)) = (one, other) else {
+            panic!("expected two successful edits")
+        };
+        assert_eq!(one.path, other.path);
+    }
+    let restored = batch.patch().inverse().apply(&open(&after, false)).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), before);
+    assert_eq!(
+        batch.patch().apply(&restored).unwrap().to_bytes().unwrap(),
+        after
+    );
+    batch.diagnostics().commits()
+}
+
+#[test]
+fn replay_preserves_paragraphs_and_charges_one_patch() {
+    let bytes = fixture(1);
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        assert_eq!(check(&file, &boxes(4)), 1);
+        let batch = file.batch(boxes(500), BatchMode::Atomic).unwrap();
+        assert_eq!(batch.diagnostics().commits(), 1);
+        assert!(batch.diagnostics().snapshot_bytes() < 4 * 1024 * 1024);
+        assert!(changes(batch.value()).into_iter().all(|v| v));
+    }
+}
+
+#[test]
+fn replay_retries_in_wire_order_and_keeps_an_unpaired_add() {
+    let bytes = fixture(1);
+    let file = open(&bytes, false);
+    let mut items = boxes(4);
+    items[3].path = items[1].path.clone();
+    items[3].props = items[1].props.clone();
+    items.pop();
+    items.push(items[0].clone());
+    check(&file, &items);
+    items[3].path = Some("/slide[1]/shape[4]".into());
+    items[4].props = None;
+    let err = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(err.item(), Some(3));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+}

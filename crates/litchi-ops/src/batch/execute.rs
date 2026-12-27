@@ -405,16 +405,22 @@ impl File {
             let mut items = source.peekable();
             #[cfg(feature = "xlsb")]
             let mut groups = xlsb::Groups::default();
+            #[cfg(feature = "pptx")]
+            let mut pairs = pptx::Pairs::default();
             #[cfg(feature = "docx")]
             let mut lists = None;
             loop {
-                #[cfg(feature = "xlsb")]
-                let next = if matches!(self, File::Xlsb(_)) {
-                    groups.next(&mut items, edit, options, results)?
-                } else {
-                    items.next()
+                #[cfg(any(feature = "xlsb", feature = "pptx"))]
+                let next = match self {
+                    #[cfg(feature = "xlsb")]
+                    File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
+                    #[cfg(feature = "pptx")]
+                    File::Pptx(_) if coalesce => {
+                        pairs.next(&mut items, edit, limits.max_operations(), results)?
+                    },
+                    _ => items.next(),
                 };
-                #[cfg(not(feature = "xlsb"))]
+                #[cfg(not(any(feature = "xlsb", feature = "pptx")))]
                 let next = items.next();
                 let Some((index, item)) = next else { break };
                 #[cfg(any(feature = "docx", feature = "xlsx"))]
@@ -527,6 +533,7 @@ impl File {
                 #[cfg(feature = "pptx")]
                 if coalesce
                     && matches!(self, File::Pptx(_))
+                    && !pairs.buffered()
                     && pptx::candidate(&item, verb)
                     && items
                         .peek()
