@@ -604,17 +604,28 @@ unreadable, unsupported or exceeds 4 MiB, 128 package parts or the replay
 budget, the dump warns and uses ordinary text and formatting commands
 for those blocks. Charts and SmartArt diagrams are omitted.
 
-## DOCX section breaks
+## DOC and DOCX section breaks
 
 Adding a `section` under `/body` or `/` appends a break after the existing
 content. The new break copies the final section’s layout, headers and footers.
 Properties supplied with the break apply to the content **before** it.
 The final section keeps its original settings for content added later.
 
-The default `nextPage` break can leave a blank last page until you add more
-content. Use `type=continuous` to continue on the same page when the layout
-allows it. To change the existing layout without adding a break, set properties
-on `/section[N]`, where `N` is the one-based section number.
+Breaks can only be appended. The default `nextPage` break can leave a blank
+last page until you add more content. To change the existing layout without
+adding a break, set properties on `/section[N]`, where `N` is the one-based
+section number. For example, after adding the first break, set
+`type=continuous` on `/section[2]` to let the following content continue on
+the same page when the layout allows it.
+
+Selectors visit each section once, in document order. Only the final section
+is a child of `body`, so `body > section` selects it. DOC accepts
+`/body/section[1]` for that section and returns its `/section[N]` path.
+Wildcards such as `/body/*` include it too, and a section takes no paragraph
+properties or text. To edit paragraphs, select them by type, for example with
+`/body/p:contains(Total)`.
+
+## DOCX final section settings
 
 You can also edit the **final section** by setting these properties on
 the document root `/`.

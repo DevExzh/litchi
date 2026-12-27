@@ -506,3 +506,16 @@ fn an_edit_repairs_the_paragraphs_of_an_older_file() {
     assert_eq!(faults(&new), [""; 0]);
     assert_eq!(text(&new), text(&old));
 }
+
+#[test]
+fn section_marks_end_their_own_paragraphs_in_word() {
+    let commands = [
+        add("/body", "section", "", r#""columns":"2,1cm""#),
+        add("/body", "p", "", r#""text":"Next""#),
+        add("/", "section", "", r#""type":"continuous""#),
+    ];
+    for source in [paragraphs(), stories()] {
+        let file = apply(&source, &commands, BatchMode::Atomic);
+        assert_eq!(faults(&file), [""; 0]);
+    }
+}

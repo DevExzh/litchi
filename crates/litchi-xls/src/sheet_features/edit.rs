@@ -45,6 +45,7 @@ pub use merges::{MergeChange, MergeIndex};
 mod names;
 mod page;
 pub use page::{PageChange, PrintSettings};
+mod pivot;
 mod priority;
 mod settings;
 mod workbook;
@@ -289,6 +290,7 @@ pub struct Edit {
     /// Embedded-object storages published with the Workbook stream, by
     /// storage name.
     storages: Vec<(String, StagedStorage)>,
+    removed_cache: Option<u16>,
 }
 
 impl fmt::Debug for Edit {
@@ -318,6 +320,7 @@ impl Edit {
             stream: Vec::new(),
             operations: 0,
             storages: Vec::new(),
+            removed_cache: None,
         })
     }
 
@@ -1346,6 +1349,12 @@ impl Edit {
                     },
                     StagedStorage::Native(_) => {},
                 }
+            }
+            if let Some(id) = this.removed_cache {
+                editor
+                    .remove_stream(&["_SX_DB_CUR".into(), format!("{id:04X}")])
+                    .map_err(records)?
+                    .ok_or(Error::PatchConflict)?;
             }
             let committed = editor
                 .commit()
