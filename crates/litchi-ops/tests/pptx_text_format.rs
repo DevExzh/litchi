@@ -612,26 +612,15 @@ fn list_categories_preserve_numbering_punctuation_and_character_glyphs_on_reappl
 }
 
 #[test]
-fn cell_text_and_border_report_a_combination_conflict() {
-    use litchi_ops::batch::{Options, Unsupported};
+fn cell_text_and_border_share_one_edit() {
     let border = "Border.Left=2pt dash FF0000";
     let file = open(&fixture(), false);
     for fields in [[border, "text=New"], ["text=New", border]] {
-        let err = file.set(CELL, props::wire_entries(fields)).unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedProperty);
-        assert_eq!(err.property_wire(), Some("Border.Left"));
-        assert!(err.message().contains("separately from replacement text"));
-        let mut item = litchi_ops::BatchItem::new("set");
-        item.path = Some(CELL.into());
-        item.props = Some(litchi_ops::Props::from_wire(
-            fields.map(|s| s.split_once('=').unwrap()),
-        ));
-        let warn = Options::new().unsupported(Unsupported::Warn);
-        let changed = file.apply_with(item, &warn).unwrap();
-        assert_eq!(text(changed.file(), CELL), "New");
+        let changed = file.set(CELL, props::wire_entries(fields)).unwrap();
+        assert_eq!(text(&changed, CELL), "New");
         assert_eq!(
-            changed.value().warnings[0].property_wire(),
-            Some("Border.Left")
+            prop(&changed, CELL, "border.left").as_deref(),
+            Some("2pt dash #FF0000")
         );
     }
 }

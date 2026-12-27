@@ -1217,23 +1217,25 @@ const fn shape_position(target: TextTarget) -> Position {
     }
 }
 
-/// Replacement text in existing markup discards the target's runs and moves
-/// a run or paragraph template. Character, paragraph, text frame, drawing
-/// and cell border formatting beyond the original properties would then be
-/// applied to content whose original markup cannot be checked, so they are
-/// assigned separately. New runs and paragraphs have no original markup and
-/// take both at once.
+/// Cells format the generated paragraphs and keep the frame and border
+/// owners outside the replaced range. Other text targets require separate
+/// edits for those properties.
 fn validate_replacement(edit: &TextAssignment<'_>) -> Result<()> {
     let properties = &edit.properties;
+    let cell = matches!(
+        edit.target,
+        TextTarget::Cell { .. } | TextTarget::CellMerge { .. }
+    );
     if properties.text.is_some()
         && (properties.character != CharacterFormat::default()
-            || properties.paragraph != ParagraphFormat::default()
             || properties.tabs.is_some()
             || properties.paragraph_language.is_some()
-            || properties.frame != TextFrameFormat::default()
             || properties.style.is_some()
             || properties.drawing != DrawingFormat::default()
-            || !properties.borders.is_empty())
+            || (!cell
+                && (properties.paragraph != ParagraphFormat::default()
+                    || properties.frame != TextFrameFormat::default()
+                    || !properties.borders.is_empty())))
     {
         return Err(unsupported_property(
             "replacement text cannot be combined with character, paragraph, text frame, \
