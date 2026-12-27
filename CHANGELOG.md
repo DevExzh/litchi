@@ -911,7 +911,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Converting between PPTX and PPT keeps shared WAV sounds, hidden audio frames, click and hover sounds, and looping transition sounds. The conversion report names sounds and playback settings it cannot keep.
+- PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports identify lost playback settings and sounds by name.
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
 - DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.
