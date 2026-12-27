@@ -355,7 +355,7 @@ fn empty_text_caches_are_distinct_from_missing_caches() {
 fn block_target_warnings_preserve_the_qualified_key_and_valid_neighbours() {
     use litchi_ops::{BatchItem, Props};
     let xml = format!(
-        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="3"><c r="A3"><f t="array" ref="A3:A4">ROW(A3:A4)</f><v>3</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells></worksheet>"#
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="3"><c r="A3"><f t="array" ref="A3:A4">ROW(A3:A4)</f><v>3</v></c><c r="B3"><f>2*A1</f><v>2</v></c><c r="C3" t="str"><v>word</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells></worksheet>"#
     );
     let file = open_bytes_owner(package_with(false, &xml), false);
     for (key, value) in [
@@ -363,6 +363,8 @@ fn block_target_warnings_preserve_the_qualified_key_and_valid_neighbours() {
         ("A2.BoRdEr.Left.CoLoR", "#FF0000"),
         ("B1.VaLuE", "1"),
         ("A3.VaLuE", "2"),
+        ("B3.TyPe", "string"),
+        ("C3.tYPE", "number"),
     ] {
         for mut pairs in [
             vec![(key, value), ("C2.value", "GOOD")],
@@ -402,6 +404,24 @@ fn block_target_warnings_preserve_the_qualified_key_and_valid_neighbours() {
             let err = file.apply_with(&item, &options).unwrap_err();
             assert_eq!(err.code(), Code::InvalidValue);
             assert_eq!(err.property_wire(), Some("D1.font.size"));
+        }
+    }
+    for (bad, code) in [
+        (("B3.type", "garbage"), Code::InvalidValue),
+        (("B3.formula", "A1"), Code::InvalidArgument),
+    ] {
+        let mut props = vec![bad, ("C2.value", "GOOD")];
+        if code == Code::InvalidArgument {
+            props.push(("B3.type", "string"));
+        }
+        for _ in 0..2 {
+            let mut item = BatchItem::new("import");
+            item.path = Some("/sheet[1]".into());
+            item.kind = Some("cells".into());
+            item.props = Some(Props::from_wire(props.clone()));
+            let options = batch::Options::default().unsupported(batch::Unsupported::Warn);
+            assert_eq!(file.apply_with(&item, &options).unwrap_err().code(), code);
+            props.reverse();
         }
     }
 }
