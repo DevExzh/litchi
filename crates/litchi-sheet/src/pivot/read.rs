@@ -102,3 +102,54 @@ impl<E, T> Iterator for Reports<'_, E, T> {
 }
 
 impl<E, T> ExactSizeIterator for Reports<'_, E, T> {}
+
+/// The workbook, the sheet and the rest of a reference such as
+/// `'[Book.xlsx]My sheet'!Name`. The quotes may also start after the workbook.
+pub fn split_source(text: &str) -> (Option<&str>, Option<String>, &str) {
+    let Some((owner, rest)) = text.rsplit_once('!') else {
+        return (None, None, text);
+    };
+    let owner = owner.trim();
+    // A sheet name has no brackets.
+    let (book, sheet) = match owner.rsplit_once(']') {
+        Some((book, sheet)) => (book.rsplit_once('[').map(|(_, book)| book), sheet),
+        None => (None, owner),
+    };
+    let sheet = match sheet.strip_suffix('\'') {
+        Some(sheet) => sheet.strip_prefix('\'').unwrap_or(sheet).replace("''", "'"),
+        None => sheet.to_owned(),
+    };
+    (book, Some(sheet), rest)
+}
+
+/// The second argument in the text after an opening parenthesis.
+pub fn second_argument(text: &str) -> Option<&str> {
+    let mut quote = None;
+    let mut depth = 0u32;
+    let mut start = None;
+    for (at, c) in text.char_indices() {
+        if quote.is_some() {
+            if quote == Some(c) {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '(' | '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.checked_sub(1)?,
+            ')' if depth > 0 => depth -= 1,
+            ',' | ')' if depth == 0 => {
+                if let Some(start) = start {
+                    return Some(text[start..at].trim());
+                }
+                if c == ')' {
+                    return None;
+                }
+                start = Some(at + 1);
+            },
+            _ => {},
+        }
+    }
+    None
+}
