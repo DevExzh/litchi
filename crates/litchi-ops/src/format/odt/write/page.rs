@@ -65,7 +65,7 @@ impl<'a> Page<'a> {
             return Ok(());
         };
         let geometry = file.page_geometry()?.ok_or_else(|| unsupported(first))?;
-        let mut current = PAGE_KEYS.map(|k| document::page_value(&geometry, k));
+        let mut current = document::page_values(&geometry);
         if let Some(Value::Token(orientation)) = self.requested[2]
             && current[2] != self.requested[2]
             && (self.requested[0].is_none() || self.requested[1].is_none())
@@ -107,7 +107,8 @@ impl<'a> Page<'a> {
             }
         }
         let mut changes = Vec::new();
-        for (i, requested) in self.requested.into_iter().enumerate() {
+        for (i, slot) in self.requested.iter_mut().enumerate() {
+            let requested = slot.take();
             if requested == current[i] {
                 continue;
             }
@@ -117,6 +118,9 @@ impl<'a> Page<'a> {
                 Some(Value::Length(v)) => format!("{:.6}pt", v.points()),
                 Some(Value::Token(token)) => document::odf_token(i, token).to_owned(),
                 Some(Value::Int(n)) => n.to_string(),
+                Some(Value::Bool(b)) if PAGE_KEYS[i] == P::Mirrored => {
+                    if b { "mirrored" } else { "all" }.to_owned()
+                },
                 Some(Value::Bool(b)) => b.to_string(),
                 _ => return Err(wrong(PAGE_PROPS[i].name)),
             };

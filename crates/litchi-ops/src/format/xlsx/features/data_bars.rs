@@ -178,7 +178,7 @@ fn classic(cf: &CfData, skip: &mut bool) -> Option<Props<'static>> {
         };
         props.push(Key::wire(field.name), value);
     }
-    let (projected, style) = super::super::feature_write::rules::classic(&props, 1)?;
+    let (projected, style) = super::super::feature_write::rules::classic(&props, 1, 0)?;
     let new = &projected.rules[0];
     *skip |= new.payload != rule.payload
         || new.formulas != rule.formulas
@@ -241,6 +241,12 @@ fn replay(cf: &CfData) -> Option<Props<'static>> {
             ) || value.trim() != value
                 || value.len() > 1024
                 || super::super::write::dump::external(value)
+                || (v.kind == ValueKind::Formula
+                    && litchi_sheet::formula::rule::text_refusal(
+                        litchi_core::FileFormat::Xlsx,
+                        value,
+                    )
+                    .is_some())
             {
                 return None;
             }

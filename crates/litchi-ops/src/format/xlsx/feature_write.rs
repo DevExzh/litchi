@@ -50,6 +50,7 @@ use super::spec::Kind;
 use super::write::{Commit, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::rule_formula;
 use crate::new_node::NewNode;
 use crate::placement::Placement as NodePlacement;
 use crate::props::Props;
@@ -1848,9 +1849,34 @@ struct CfRequest {
     style: DifferentialStyle,
 }
 
-fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
+fn cf_request(
+    edit: rule_formula::Edit<'_>,
+    props: &Props<'_>,
+    previous: Option<&Feature>,
+    external_books: usize,
+) -> Result<CfRequest> {
     let mut request = CfRequest::default();
-    for (key, name, arg) in admit(&features::CF_TABLE, operation, props)? {
+    let operation = edit.operation();
+    let admitted = admit(&features::CF_TABLE, operation, props)?;
+    for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
+        if let Arg::Text(value) = &arg
+            && rule_formula::conditional(
+                FileFormat::Xlsx,
+                edit,
+                wire.as_str(),
+                name,
+                value,
+                Some(external_books),
+                &|| {
+                    previous.and_then(|feature| match &feature.data {
+                        Data::Cf(cf) => features::cf_value(cf, key),
+                        _ => None,
+                    })
+                },
+            )?
+        {
+            continue;
+        }
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color(name, &arg, ColorContext::Spreadsheet);
         match key {
@@ -2234,6 +2260,10 @@ fn apply_cf(rule: &mut Rule, request: &CfRequest, ranges: &[CfRange], fresh: boo
 }
 
 impl Xlsx {
+    fn rule_sheet(&self, sheet: usize) -> String {
+        super::node::sheet_name(self, sheet).to_owned()
+    }
+
     fn add_cf(
         &self,
         parent: &Parent,
@@ -2249,7 +2279,13 @@ impl Xlsx {
             let path = run.add(parent.sheet, parent.reference.as_deref(), props)?;
             return Ok((run.commit()?.1, path));
         }
-        let mut request = cf_request(Operation::Add, props)?;
+        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        let mut request = cf_request(
+            rule_formula::Edit::Add(&|| self.rule_sheet(parent.sheet)),
+            props,
+            None,
+            source.workbook_ref().external_reference_ids().len(),
+        )?;
         let kind = match (
             request.kind.take(),
             implied.filter(|implied| !implied.is_empty()),
@@ -2266,7 +2302,6 @@ impl Xlsx {
             Some(ranges) => ranges,
             None => cf_ranges("ref", parent.reference.as_deref().unwrap_or("A1:A10"))?,
         };
-        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
             &source,
             limits.max_snapshot_bytes(),
@@ -2401,8 +2436,13 @@ impl Xlsx {
                 limits.max_snapshot_bytes(),
             );
         }
-        let request = cf_request(Operation::Set, props)?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        let request = cf_request(
+            rule_formula::Edit::Set(&|| self.rule_sheet(sheet), feature.index),
+            props,
+            Some(feature),
+            source.workbook_ref().external_reference_ids().len(),
+        )?;
         let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
             &source,
             limits.max_snapshot_bytes(),
@@ -2575,8 +2615,10 @@ fn check_dropdown(source: &xlsx::Package, sheet: usize, props: &Props<'_>) -> Re
 pub(super) fn apply_validation(
     validation: &mut xlsx::data_validation::Validation,
     props: &Props<'_>,
-    operation: Operation,
+    edit: rule_formula::Edit<'_>,
+    external_books: usize,
 ) -> Result<()> {
+    let operation = edit.operation();
     use xlsx::data_validation::{
         ListSource, Sqref, ValidationErrorStyle, ValidationOperator, ValidationType,
     };
@@ -2623,7 +2665,36 @@ pub(super) fn apply_validation(
         }
     }
     let list = validation.validation_type() == ValidationType::List;
-    for (key, name, arg) in admitted {
+    for ((key, name, mut arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
+        if matches!(key, ValidationKey::Formula1 | ValidationKey::Formula2)
+            && let Arg::Text(text) = &mut arg
+            && !(list && key == ValidationKey::Formula1 && !text.trim().starts_with('='))
+        {
+            let current = if key == ValidationKey::Formula1 {
+                match validation.formula1() {
+                    Some(ListSource::Formula(f)) => Some(f.as_str()),
+                    _ => None,
+                }
+            } else {
+                validation.formula2().map(|f| f.as_str())
+            };
+            let value = text.trim();
+            if current == Some(value.strip_prefix('=').unwrap_or(value)) {
+                continue;
+            }
+            if validation.validation_type() == ValidationType::Time {
+                rule_formula::time_bound(text, wire.as_str(), edit)?;
+            }
+            rule_formula::check(
+                FileFormat::Xlsx,
+                edit,
+                operation,
+                wire.as_str(),
+                text,
+                Some(validation.validation_type() == ValidationType::Time),
+                Some(external_books),
+            )?;
+        }
         let text = || arg.text().unwrap_or_default();
         let wrap = |result: xlsx::Result<()>| {
             result.map_err(|error| authored(error).with_property_wire(name))
@@ -2729,8 +2800,13 @@ impl Xlsx {
         validation.set_allow_blank(true);
         validation.set_show_error_message(true);
         validation.set_show_input_message(true);
-        apply_validation(&mut validation, props, Operation::Add)?;
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        apply_validation(
+            &mut validation,
+            props,
+            rule_formula::Edit::Add(&|| self.rule_sheet(parent.sheet)),
+            source.workbook_ref().external_reference_ids().len(),
+        )?;
         check_dropdown(&source, parent.sheet, props)?;
         let mut edit = source.edit_data_validations_with_options(part_edit_options(
             &source,
@@ -2800,7 +2876,12 @@ impl Xlsx {
         let mut collections = edit.validations(sheet)?;
         let (collection, item) = locate(&collections, feature.index)?;
         let mut validations = collections[collection].validations().to_vec();
-        apply_validation(&mut validations[item], props, Operation::Set)?;
+        apply_validation(
+            &mut validations[item],
+            props,
+            rule_formula::Edit::Set(&|| self.rule_sheet(sheet), feature.index),
+            source.workbook_ref().external_reference_ids().len(),
+        )?;
         if validations[item].show_drop_down()
             != collections[collection].validations()[item].show_drop_down()
         {

@@ -781,6 +781,28 @@ mod tests {
     }
 
     #[test]
+    fn new_extended_bars_check_the_classic_threshold_too() {
+        use crate::conditional_formatting::parse_conditional_formattings;
+        let source = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+            <sheetData/><conditionalFormatting sqref="D1:D5"><cfRule type="dataBar" priority="1">
+            <dataBar><cfvo type="formula" val="SUM((A1,B1))"/><cfvo type="max"/><color rgb="FF123456"/></dataBar>
+            </cfRule></conditionalFormatting></worksheet>"#;
+        let mut groups = parse_conditional_formattings(source, 0).unwrap();
+        let mut bars = Package::new()
+            .unwrap()
+            .edit_conditional_formats()
+            .unwrap()
+            .data_bars();
+        let style = super::DataBarStyle {
+            negative: Some(Rgb::from_hex("FF0000").unwrap()),
+            ..Default::default()
+        };
+        let err = bars.append(0, groups.remove(0), style).unwrap_err();
+        assert!(err.to_string().contains("union"), "{err}");
+        assert_eq!(bars.len(0).unwrap(), 0);
+    }
+
+    #[test]
     fn empty_rules_keep_their_priority_and_differential_format() {
         let package = Package::new().unwrap();
         let mut edit = package.edit_conditional_formats().unwrap();

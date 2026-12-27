@@ -12,6 +12,8 @@ use super::{
     Commit, Target, finish, formatting, leaf, limit, no_op, odf_leaf, refusal, stage_cells,
 };
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::cell_type::{self, CellType};
+mod typed;
 use crate::format::workbook::merge::{MergeWord, merge_word};
 use crate::node::Value;
 use crate::props::{PropValue, Props};
@@ -23,9 +25,11 @@ use crate::value::Scalar;
 const CELL_CHARGE: usize = 64;
 
 /// The cell assignments of one `set` call, in key order.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(super) struct CellAssignments {
     value: Option<Option<(CellValue, String)>>,
+    kind: Option<CellType>,
+    number: Option<(CellValue, String)>,
     clear: bool,
     formula: Option<Option<String>>,
     style: Option<Option<String>>,
@@ -218,7 +222,23 @@ impl CellAssignments {
                             }
                         },
                         CellSetter::Value => {
+                            if out.value.is_some() && props.types_cell_value() {
+                                return Err(refusal(Code::InvalidArgument, "duplicate cell value"));
+                            }
                             out.value = Some(scalar.map(cell_value).transpose()?);
+                        },
+                        CellSetter::Type => {
+                            let kind = CellType::of(scalar)
+                                .ok_or_else(|| refusal(Code::InvalidValue, cell_type::UNKNOWN))?;
+                            if matches!(kind, CellType::Error | CellType::RichText) {
+                                return Err(refusal(
+                                    Code::UnsupportedProperty,
+                                    "ODS cell types are string, number, boolean or date",
+                                ));
+                            }
+                            if out.kind.replace(kind).is_some() {
+                                return Err(refusal(Code::InvalidArgument, "duplicate cell type"));
+                            }
                         },
                         CellSetter::Clear => {
                             if !matches!(scalar, Some(Scalar::Bool(true))) {
@@ -253,6 +273,12 @@ impl CellAssignments {
                             })?;
                             let value = Value::from(scalar).into_owned();
                             if let Some(previous) = out.format.iter_mut().find(|p| p.0 == key) {
+                                if key == FormatKey::NumberFormat && props.types_cell_value() {
+                                    return Err(refusal(
+                                        Code::InvalidArgument,
+                                        "duplicate number format",
+                                    ));
+                                }
                                 previous.2 = value;
                             } else {
                                 out.format.push((key, entry.spec.name, value));
@@ -280,6 +306,31 @@ impl CellAssignments {
                         .with_property_wire(name.to_owned())
                 })?;
         }
+        if let Some(kind) = out.kind {
+            if out.clear || matches!(out.value, Some(None)) {
+                return Err(
+                    refusal(Code::InvalidArgument, cell_type::NOT_CLEAR).with_property_wire("type")
+                );
+            }
+            if out.formula.is_some() {
+                return Err(refusal(Code::InvalidArgument, cell_type::NOT_FORMULA)
+                    .with_property_wire("type"));
+            }
+            if let Some(Some((value, _))) = &out.value {
+                out.value = Some(Some(
+                    typed::convert(value, kind)
+                        .map_err(|error| cell_type::spelled(props, error))?,
+                ));
+            }
+        }
+        if let Some((number, token)) = props.cell_number() {
+            let text = if crate::import::canonical_number(token) {
+                token.to_owned()
+            } else {
+                number.to_string()
+            };
+            out.number = Some((CellValue::Number(number), text));
+        }
         if out.clear && out.extras.as_ref().is_some_and(|e| e.edits_link()) {
             return Err(refusal(
                 Code::InvalidArgument,
@@ -298,6 +349,8 @@ impl CellAssignments {
     /// Whether only content keys (no merge, no style) are assigned.
     pub(super) fn is_content_only(&self) -> bool {
         self.extras.is_none()
+            && self.number.is_none()
+            && (self.kind.is_none() || self.value.is_some())
             && self.merge.is_none()
             && self.style.is_none()
             && self.format.is_empty()
@@ -309,7 +362,12 @@ impl CellAssignments {
     }
 
     /// The cell `existing` becomes; `None` when nothing changes.
-    pub(super) fn apply(&self, existing: Option<&Cell>, sheet: &str) -> Result<Option<Cell>> {
+    pub(super) fn apply(
+        &self,
+        existing: Option<&Cell>,
+        sheet: &str,
+        inferred: Option<&(CellValue, String)>,
+    ) -> Result<Option<Cell>> {
         let mut cell = existing.cloned().unwrap_or_else(Cell::empty);
         cell.repeat = NonZeroUsize::MIN;
         if let Some(extras) = &self.extras {
@@ -334,11 +392,44 @@ impl CellAssignments {
         if self.clear {
             clear_content(&mut cell);
         }
-        if let Some(value) = &self.value {
-            let (new_value, new_text) = match value {
-                Some((value, text)) => (value.clone(), text.clone()),
-                None => (CellValue::Empty, String::new()),
-            };
+        let replacement = if let Some(number) = inferred {
+            Some(number.clone())
+        } else if let Some(kind) = self.kind
+            && self.value.is_none()
+        {
+            if cell.formula.is_some() {
+                return Err(
+                    refusal(Code::UnsupportedProperty, cell_type::STORED_FORMULA)
+                        .with_property_wire("type"),
+                );
+            }
+            if matches!(cell.value, CellValue::Empty) {
+                None
+            } else {
+                Some(typed::convert(&cell.value, kind)?)
+            }
+        } else {
+            self.value
+                .as_ref()
+                .map(|value| value.clone().unwrap_or((CellValue::Empty, String::new())))
+        };
+        if let Some((mut new_value, mut new_text)) = replacement {
+            // Preserve the stored currency code or percentage and its display
+            // when a plain value assignment repeats the underlying amount.
+            if self.kind.is_none()
+                && let CellValue::Number(n) = &new_value
+                && let CellValue::Percentage(old) | CellValue::Currency { value: old, .. } =
+                    &cell.value
+                && old == n
+            {
+                new_value.clone_from(&cell.value);
+                new_text.clone_from(&cell.text);
+            } else if cell.value == new_value
+                && matches!(new_value, CellValue::Number(_))
+                && crate::import::same_decimal(&cell.text, &new_text)
+            {
+                new_text.clone_from(&cell.text);
+            }
             // A value change would detach a text:a anchor unless the
             // assignment explicitly replaces or removes the link.
             let same = cell.value == new_value && cell.text == new_text;
@@ -373,7 +464,11 @@ impl CellAssignments {
             }
         }
         if let Some(extras) = &self.extras {
-            extras.edit_link(&mut cell, sheet, self.value.is_some())?;
+            extras.edit_link(
+                &mut cell,
+                sheet,
+                self.value.is_some() || self.kind.is_some(),
+            )?;
         }
         let unchanged = existing.is_some_and(|existing| {
             let mut same = existing.clone();
@@ -510,7 +605,14 @@ fn cell_changes(
                 ));
             }
             let existing = data.cell(row as usize, column as usize);
-            if let Some(cell) = assignments.apply(existing, &data.name)? {
+            let number = if assignments.number.is_some()
+                && !typed::is_text(file, assignments, existing, sheet, row, column)?
+            {
+                assignments.number.as_ref()
+            } else {
+                None
+            };
+            if let Some(cell) = assignments.apply(existing, &data.name, number)? {
                 entry.insert((row, column), cell);
             }
         }
@@ -643,6 +745,12 @@ pub(super) fn set_cells(
         }
         let base = base.flatten();
         let current = base.and_then(|name| file.cell_formats(name)?.resolve(name));
+        if let Some(number) = assignments.number.take()
+            && !typed::requested_text(&assignments)
+                .unwrap_or_else(|| current.and_then(|style| style.number_format()) == Some("@"))
+        {
+            assignments.value = Some(Some(number));
+        }
         // With the direct style assignment and the common base known, omit
         // unchanged properties before attempting to reproduce producer XML.
         if let Some(format) = formatting::Format::prepare(&assignments.format, current)? {
@@ -661,7 +769,8 @@ pub(super) fn set_cells(
             staged = Some(edit);
         }
     }
-    let changes = cell_changes(file, targets, &assignments, limits)?;
+    let changes = cell_changes(file, targets, &assignments, limits)
+        .map_err(|error| cell_type::spelled(props, error))?;
     // An explicit merge list may name rectangles away from the added cell.
     // Only publish the add if its own address also acquired content.
     if matches!(operation, Operation::Add)
@@ -687,6 +796,7 @@ pub(super) fn set_cells(
     };
     if splice
         && assignments.extras.is_none()
+        && assignments.kind.is_none()
         && assignments.value.is_none()
         && assignments.formula.is_none()
         && !assignments.clear

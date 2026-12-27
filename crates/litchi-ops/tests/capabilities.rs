@@ -3,6 +3,10 @@
 #[path = "capabilities/docx.rs"]
 mod docx;
 
+#[cfg(not(feature = "equation"))]
+#[path = "support/equations.rs"]
+mod equations;
+
 use litchi_core::FileFormat;
 #[cfg(any(feature = "docx", feature = "ppt", feature = "pptx"))]
 use litchi_ops::Code;
@@ -98,6 +102,8 @@ fn capability_goldens_follow_enabled_formats() {
                 .unwrap()
                 .remove("export");
         }
+        #[cfg(not(feature = "equation"))]
+        equations::project(&mut expected_value, format);
         assert_eq!(actual_value, expected_value, "{golden_name}");
     }
 }
@@ -546,19 +552,19 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name()
                 );
             } else if element.name() == "equation" {
-                // An equation's content is read, set and seeded as
-                // LaTeX, OMML or (for an equation object) MTEF, and
-                // `formula` is another name for its LaTeX; an object's
-                // ProgID chooses what a new one is; why an object cannot
-                // be read is read only.
-                let name = property.name();
-                assert_eq!(property.get(), name != "formula", "equation {name}");
-                assert_eq!(property.add(), name != "error", "equation {name}");
-                assert_eq!(
-                    property.set(),
-                    !matches!(name, "progId" | "error"),
-                    "equation {name}"
-                );
+                let object = cfg!(feature = "equation");
+                let latex = cfg!(feature = "markdown-equations");
+                let expected = match property.name() {
+                    "mode" => (true, true, true),
+                    "omml" => (true, true, true),
+                    "latex" => (object, latex, latex),
+                    "formula" => (false, latex, latex),
+                    "mtef" => (object, object, object),
+                    "progId" => (true, object, false),
+                    "error" => (object, false, false),
+                    other => panic!("unexpected equation key {other}"),
+                };
+                assert_eq!((property.get(), property.add(), property.set()), expected);
             } else if element.name() == "ole" {
                 // Its file is never reported, and the hints about a new
                 // file count only when the object is added.
@@ -2297,8 +2303,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "modernComment"
                     | "reply"
                     | "animation"
-                    | "equation"
-            ),
+            ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()
         );
@@ -2357,8 +2362,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "modernComment"
                     | "reply"
                     | "animation"
-                    | "equation"
-            ),
+            ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()
         );

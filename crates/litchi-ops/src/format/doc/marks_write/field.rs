@@ -159,10 +159,11 @@ impl Doc {
                 story_text::run_place(self, parent, node.placement())?
             },
             Kind::Body => {
-                let (view, slot) = self.new_paragraph_slot(node.placement())?;
-                edit.insert_paragraph(slot, "")?;
-                path = Some(view);
-                edit.body_paragraph_range(slot)?.start()
+                // A field shows text, so it takes the place of one.
+                let place = self.new_paragraph(node.placement(), " ")?;
+                edit.insert_paragraph(place, "")?;
+                path = Some(place.view);
+                edit.body_paragraph_range(place.slot)?.end()
             },
             _ => {
                 return Err(error(
@@ -195,7 +196,7 @@ impl Doc {
 /// an underline or a style it also has the usual look of a link, as in DOCX.
 pub(super) fn insert_link(
     doc: &Doc,
-    edit: &mut litchi_doc::Edit<'static>,
+    edit: &mut crate::format::doc::edit::slot::BodyEdit,
     at: u32,
     instruction: &str,
     text: &str,

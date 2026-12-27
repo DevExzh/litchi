@@ -1,7 +1,7 @@
 //! Classic conditional-format additions on a single worksheet share the
 //! worksheet and stylesheet splice. Linked bars have their own writer.
 use super::{
-    DifferentialRef, DifferentialStyle, Formatting, Nav, NodePlacement, Operation, Props, Rule,
+    DifferentialRef, DifferentialStyle, Formatting, Nav, NodePlacement, Props, Rule,
     SemanticLimits, Xlsx, apply_cf, cf_request, data_bars, feature_path, parent, part_edit_options,
     split,
 };
@@ -12,11 +12,18 @@ use crate::batch::BatchOp;
 pub(in crate::format::xlsx) fn classic(
     props: &Props<'_>,
     priority: i32,
+    external_books: usize,
 ) -> Option<(Formatting, DifferentialStyle)> {
     if data_bars::requested(props) {
         return None;
     }
-    let mut request = cf_request(Operation::Add, props).ok()?;
+    let mut request = cf_request(
+        super::rule_formula::Edit::Add(&String::new),
+        props,
+        None,
+        external_books,
+    )
+    .ok()?;
     let kind = request.kind.take()?;
     let ranges = request.ranges.take()?;
     let mut rule = Rule::new(kind.kind, priority).ok()?;
@@ -40,6 +47,7 @@ pub(crate) fn rules_batch(
     if target.reference.is_some() {
         return None;
     }
+    let external_books = source.workbook_ref().external_reference_ids().len();
     let mut edit = source
         .edit_conditional_formats_with_options(part_edit_options(&source, budget))
         .ok()?;
@@ -101,7 +109,7 @@ pub(crate) fn rules_batch(
             return None;
         }
         priority = priority.checked_add(1)?;
-        let (format, style) = classic(node.props(), priority)?;
+        let (format, style) = classic(node.props(), priority, external_books)?;
         if !style.is_empty() {
             styles.push(style);
             styled.push(formats.len());
@@ -130,4 +138,16 @@ pub(crate) fn rules_batch(
         .publish_with_limit(source, after, changed, charge, budget)
         .ok()?;
     Some((commit, results, Vec::new()))
+}
+
+#[cfg(test)]
+#[test]
+fn classic_operands_require_links_in_the_destination() {
+    let props = Props::from_wire([
+        ("type", "formula"),
+        ("ref", "A1"),
+        ("formula", "[1]Sheet1!A1>0"),
+    ]);
+    assert!(classic(&props, 1, 0).is_none());
+    assert!(classic(&props, 1, 1).is_some());
 }

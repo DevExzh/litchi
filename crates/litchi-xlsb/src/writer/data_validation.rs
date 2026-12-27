@@ -69,7 +69,10 @@ pub(crate) fn write_data_validations<W: Write>(
                 if let Some(formula) = &rule.list_formula {
                     write_list_override(writer, formula, limits)?;
                 }
-                writer.write_record(kind::D_VAL, &serialize_classic(rule, limits, &ranges)?)?;
+                writer.write_record(
+                    kind::D_VAL,
+                    &serialize_classic(rule, limits, &ranges, [false; 2])?,
+                )?;
             },
             RecordKind::Extension14 => {
                 writer.write_record(
@@ -124,7 +127,7 @@ pub(crate) fn prepare_classic(rule: &Validation) -> Result<Vec<u8>> {
         return Err(invalid("a compiled classic rule is required"));
     }
     let ranges = validate_rule(rule)?;
-    serialize_classic(rule, crate::raw::Limits::DEFAULT, &ranges)
+    serialize_classic(rule, crate::raw::Limits::DEFAULT, &ranges, [false; 2])
 }
 
 pub(crate) fn write_prepared<W: Write>(
@@ -146,14 +149,18 @@ pub(crate) fn write_prepared<W: Write>(
 pub(crate) fn encode_classic_records(
     dv: &Validation,
     limits: crate::raw::Limits,
+    retained: [bool; 2],
 ) -> Result<Vec<u8>> {
-    validate_rule(dv)?;
+    let ranges = validate_rule(dv)?;
     let mut out = Vec::new();
     let mut writer = Encoder::new(&mut out, limits);
     if let Some(list_formula) = &dv.list_formula {
         write_list_override(&mut writer, list_formula, limits)?;
     }
-    writer.write_record(kind::D_VAL, &serialize_data_validation(dv, limits)?)?;
+    writer.write_record(
+        kind::D_VAL,
+        &serialize_classic(dv, limits, &ranges, retained)?,
+    )?;
     Ok(out)
 }
 
@@ -212,15 +219,17 @@ thread_local! {
     pub(crate) static SERIALIZED_RULES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
 }
 
+#[cfg(test)]
 fn serialize_data_validation(dv: &Validation, limits: crate::raw::Limits) -> Result<Vec<u8>> {
     let ranges = parse_range_list(&dv.cell_ranges)?;
-    serialize_classic(dv, limits, &ranges)
+    serialize_classic(dv, limits, &ranges, [false; 2])
 }
 
 fn serialize_classic(
     dv: &Validation,
     limits: crate::raw::Limits,
     ranges: &[CellRange],
+    retained: [bool; 2],
 ) -> Result<Vec<u8>> {
     #[cfg(test)]
     SERIALIZED_RULES.set(SERIALIZED_RULES.get() + 1);
@@ -247,6 +256,8 @@ fn serialize_classic(
         dv.formula1_binary.as_ref(),
         formula1_text,
         dv.string_list,
+        dv.validation_type == 3,
+        retained[0],
     )?;
 
     // --- formula2 ---
@@ -256,6 +267,8 @@ fn serialize_classic(
         dv.formula2_binary.as_ref(),
         dv.formula2.as_deref(),
         false,
+        false,
+        retained[1],
     )?;
 
     finish_payload(buf, limits)
@@ -328,8 +341,13 @@ fn write_biff12_formula(
     binary: Option<&ParsedFormula>,
     formula: Option<&str>,
     string_list: bool,
+    list_source: bool,
+    retained: bool,
 ) -> Result<()> {
-    if let Some(binary) = compile_formula(base, binary, formula, string_list)? {
+    if let Some(binary) = compile_formula(base, binary, formula, string_list, list_source)? {
+        if !retained {
+            crate::rule_formula::check(&binary).map_err(Error::InvalidFormula)?;
+        }
         buf.extend_from_slice(&(binary.rgce.len() as u32).to_le_bytes());
         buf.extend_from_slice(&binary.rgce);
         buf.extend_from_slice(&(binary.rgcb.len() as u32).to_le_bytes());
@@ -351,11 +369,13 @@ fn serialize_extension14_validation(
         dv.formula1_binary.as_ref(),
         dv.formula1.as_deref(),
         dv.string_list,
+        dv.validation_type == 3,
     )?;
     let formula2 = compile_formula(
         ranges[0],
         dv.formula2_binary.as_ref(),
         dv.formula2.as_deref(),
+        false,
         false,
     )?;
     let formula_count = usize::from(formula1.is_some()) + usize::from(formula2.is_some());
@@ -396,6 +416,7 @@ fn compile_formula<'a>(
     binary: Option<&'a ParsedFormula>,
     formula: Option<&str>,
     string_list: bool,
+    list_source: bool,
 ) -> Result<Option<std::borrow::Cow<'a, ParsedFormula>>> {
     if let Some(binary) = binary {
         return Ok(Some(std::borrow::Cow::Borrowed(binary)));
@@ -406,11 +427,12 @@ fn compile_formula<'a>(
     let compiled = if string_list {
         compile_string_list(text)?
     } else {
-        crate::package::formula::text::Compiler::compile_validation(
+        crate::package::formula::text::Compiler::compile_rule(
             text,
             base.row_first,
             base.col_first,
             None,
+            litchi_sheet::formula::classes::Slot::root(list_source, false),
         )?
     };
     Ok(Some(std::borrow::Cow::Owned(compiled)))
