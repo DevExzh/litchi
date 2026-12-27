@@ -208,8 +208,14 @@ pub(super) static PROPS: &[PropSpec] = &{
 };
 
 impl Node<'_> {
+    /// The text view supplies the same cell separators and list handling
+    /// that readers see after replay. The new paragraph adds the last newline.
+    #[inline(never)]
     pub(crate) fn dump_body_text(&self) -> Result<String> {
-        self.odt.text()
+        let mut text = String::new();
+        super::views::view_to(self.odt, crate::view::Mode::Text, &mut text)?;
+        text.pop();
+        Ok(text)
     }
 
     /// Whether there is a page assignment to replay and whether the
