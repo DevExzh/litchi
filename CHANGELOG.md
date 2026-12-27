@@ -907,6 +907,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Resizing or hiding a row in a repeated ODS range keeps each drawing and comment in its original cell without duplicating it. Picture edits preserve crops with long image headers and respect alternate XML prefixes.
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
 - DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.
