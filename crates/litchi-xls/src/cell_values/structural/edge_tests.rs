@@ -176,17 +176,17 @@ fn stored_inverse_restores_merges_and_formula_ranges() {
 #[test]
 fn only_the_stored_inverse_can_put_back_lines_inside_an_edge_merge() {
     for (rows, end) in [(true, u16::MAX), (false, 255)] {
-        let make = |merged: bool| {
+        let make = |width: u16| {
             let mut b = Builder::new();
             let sheet = b.add_worksheet("Data").unwrap();
-            if merged {
+            if width != 0 {
                 if rows {
-                    b.merge_cells(sheet, 65533, 65535, 1, 2).unwrap();
+                    b.merge_cells(sheet, 65533, 65535, 1, width).unwrap();
                 } else {
-                    b.merge_cells(sheet, 1, 2, 253, 255).unwrap();
+                    b.merge_cells(sheet, 1, u32::from(width), 253, 255).unwrap();
                 }
             }
-            let line = if merged { end } else { end - 1 };
+            let line = if width != 0 { end } else { end - 1 };
             if rows {
                 b.write_number(sheet, u32::from(line), 4, 1.).unwrap();
             } else {
@@ -196,7 +196,7 @@ fn only_the_stored_inverse_can_put_back_lines_inside_an_edge_merge() {
             b.build().unwrap().write_to(&mut bytes).unwrap();
             Package::from_bytes(bytes.get_ref()).unwrap()
         };
-        let book = make(true);
+        let book = make(2);
         let mut edit = book.edit().unwrap();
         let at = end - 1;
         let insert = |book: &Package| {
@@ -210,7 +210,7 @@ fn only_the_stored_inverse_can_put_back_lines_inside_an_edge_merge() {
         };
         let err = insert(&book).unwrap_err();
         assert!(err.to_string().contains("merged range"), "{err}");
-        let forward = insert(&make(false)).unwrap();
+        let forward = insert(&make(0)).unwrap();
         let err = book.apply_semantic(forward.patch().semantic()).unwrap_err();
         assert!(err.to_string().contains("merged range"), "{err}");
         if rows {
@@ -227,6 +227,9 @@ fn only_the_stored_inverse_can_put_back_lines_inside_an_edge_merge() {
             .to_deterministic_json()
             .unwrap();
         let patch = SemanticPatch::from_deterministic_json(&wire).unwrap();
+        let other = make(3);
+        let err = other.apply_semantic(&patch).unwrap_err();
+        assert!(err.to_string().contains("merged range"), "{err}");
         let undone = commit.package().apply_semantic(&patch).unwrap();
         assert!(
             undone.package().cell_values().unwrap().workbook_stream()

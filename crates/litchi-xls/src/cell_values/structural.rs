@@ -247,7 +247,7 @@ pub(super) fn update_shared_strings(
 mod edge_tests;
 mod pivots;
 mod ranges;
-pub(super) use ranges::ShiftPurpose;
+
 use ranges::patch_ref8;
 mod runs;
 pub(crate) use runs::write_run_strings;
@@ -1111,8 +1111,8 @@ pub(super) fn certify_shift(
     source: &super::Snapshot,
     sheet: usize,
     shift: AxisShift,
-    purpose: ShiftPurpose,
-) -> Result<()> {
+    restore: Option<&str>,
+) -> Result<Option<super::DiagnosticFingerprint>> {
     let workbook = &source.inner.workbook_stream;
     let workbook_index = source
         .inner
@@ -1147,7 +1147,14 @@ pub(super) fn certify_shift(
     let worksheet = workbook.get(start..end).ok_or_else(|| {
         Error::InvalidData("worksheet dependency range is outside Workbook".into())
     })?;
-    certify_coordinate_shift(worksheet, &raw_records(worksheet)?, shift, purpose)
+    let mut merges = Vec::new();
+    certify_coordinate_shift(
+        worksheet,
+        &raw_records(worksheet)?,
+        shift,
+        Some(&mut merges),
+    )?;
+    ranges::check_restore(shift, &merges, restore)
 }
 
 fn resource_insert(resource: &super::ResourceChange) -> bool {
@@ -2605,7 +2612,7 @@ fn rebuild_sheet(
     if shifting {
         for operation in operations {
             if let Some(shift) = axis_shift(operation) {
-                certify_coordinate_shift(worksheet, &records, shift, ShiftPurpose::Restore)?;
+                certify_coordinate_shift(worksheet, &records, shift, None)?;
             }
         }
     }
@@ -5193,7 +5200,7 @@ fn certify_coordinate_shift(
     worksheet: &[u8],
     records: &[RawRecord],
     shift: AxisShift,
-    purpose: ShiftPurpose,
+    mut edge_merges: Option<&mut Vec<u8>>,
 ) -> Result<()> {
     const DEPENDENT: &[u16] = &[0x009e, 0x0041, 0x0090];
     if records
@@ -5229,10 +5236,8 @@ fn certify_coordinate_shift(
             SELECTION => certify_mutation(payload, shift, patch_selection_shift)?,
             MERGED_CELLS => {
                 certify_mutation(payload, shift, patch_merged_cells)?;
-                // An inverse may put back empty lines inside an unchanged
-                // edge merge. Excel blocks a fresh insertion there.
-                if purpose == ShiftPurpose::Edit {
-                    ranges::check_insertion(&payload[2..], shift)?;
+                if let Some(merges) = edge_merges.as_deref_mut() {
+                    ranges::collect_edge_merges(&payload[2..], shift, merges)?;
                 }
             },
             HLINK => certify_mutation(payload, shift, patch_hyperlink)?,
@@ -6736,6 +6741,7 @@ mod tests {
         let mut payload = vec![3, 3, 0, 2, 0, 0, 0, 1, 0, 3, 0, 4, 0, 2, 5];
         let insert = StructuralChange::Rows {
             sheet: 0,
+            edge_merges: None,
             start: 2,
             count: 2,
             insert: true,
@@ -6747,6 +6753,7 @@ mod tests {
 
         let delete = StructuralChange::Rows {
             sheet: 0,
+            edge_merges: None,
             start: 2,
             count: 2,
             insert: false,
@@ -6788,6 +6795,7 @@ mod tests {
         };
         let rows = StructuralChange::Rows {
             sheet: 0,
+            edge_merges: None,
             start: 2,
             count: 2,
             insert: true,

@@ -1,21 +1,6 @@
 //! BIFF8 ranges at the edge of a worksheet.
 use super::{AxisShift, Error, RefusalKind, Result, binary, rules, shift_axis_point};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::cell_values) enum ShiftPurpose {
-    Edit,
-    Restore,
-}
-
-impl ShiftPurpose {
-    pub(in crate::cell_values) fn from_patch(value: &serde_json::Value) -> Self {
-        if value.get("restore").and_then(serde_json::Value::as_bool) == Some(true) {
-            Self::Restore
-        } else {
-            Self::Edit
-        }
-    }
-}
+use litchi_core::patch::DiagnosticFingerprint;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -116,23 +101,47 @@ fn patch_area(range: &mut [u8], shift: AxisShift, kind: Kind) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check_insertion(merges: &[u8], shift: AxisShift) -> Result<()> {
-    let (_, _, insert, limit) = rules::axis(shift);
-    if insert {
-        let offset = if matches!(shift, AxisShift::Rows { .. }) {
-            2
-        } else {
-            6
-        };
-        for range in merges.as_chunks::<8>().0 {
-            if u32::from(binary::read_u16_le_at(range, offset)?) + 1 == limit {
-                return Err(Error::refused(
-                    RefusalKind::UnsupportedOperation,
-                    "edit cells",
-                    "insertion would push a merged range outside the worksheet",
-                ));
-            }
+/// An inverse can put back a deleted line inside a merge only if the
+/// original set of anchored merges is still there.
+pub(super) fn collect_edge_merges(
+    merges: &[u8],
+    shift: AxisShift,
+    out: &mut Vec<u8>,
+) -> Result<()> {
+    let (start, _, _, limit) = rules::axis(shift);
+    let offset = if matches!(shift, AxisShift::Rows { .. }) {
+        0
+    } else {
+        4
+    };
+    for range in merges.as_chunks::<8>().0 {
+        if u32::from(binary::read_u16_le_at(range, offset + 2)?) + 1 == limit
+            && start > binary::read_u16_le_at(range, offset)?
+        {
+            out.extend_from_slice(range);
         }
     }
     Ok(())
+}
+
+pub(super) fn check_restore(
+    shift: AxisShift,
+    merges: &[u8],
+    expected: Option<&str>,
+) -> Result<Option<DiagnosticFingerprint>> {
+    let fingerprint = (!merges.is_empty()).then(|| DiagnosticFingerprint::of(merges));
+    if rules::axis(shift).2
+        && expected
+            != fingerprint
+                .as_ref()
+                .map(DiagnosticFingerprint::as_hex)
+                .as_deref()
+    {
+        return Err(Error::refused(
+            RefusalKind::UnsupportedOperation,
+            "edit cells",
+            "insertion would push a merged range outside the worksheet",
+        ));
+    }
+    Ok(fingerprint)
 }
