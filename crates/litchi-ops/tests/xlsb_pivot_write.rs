@@ -533,6 +533,8 @@ fn cache_bound_controls_keep_their_last_report() {
 
 #[path = "xlsb_pivot_write/rebuild.rs"]
 mod rebuild;
+#[path = "xlsb_pivot_write/saved.rs"]
+mod saved;
 
 #[test]
 fn options_without_a_binary_form_are_named_and_skippable() {
