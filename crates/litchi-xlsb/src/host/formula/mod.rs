@@ -247,13 +247,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(&*sheet_ranges.borrow(), &[(0, 2)]);
-        assert_eq!(
-            span.rgce
-                .windows(3)
-                .filter(|window| *window == [0x5A, 5, 0])
-                .count(),
-            2
-        );
+        // SUM consumes a reference, while addition consumes a value.
+        assert_eq!(&span.rgce[..3], &[0x3a, 5, 0]);
+        assert_eq!(&span.rgce[13..16], &[0x5a, 5, 0]);
         assert!(text::Compiler::compile_with_context("Summary:Data!A1", &context).is_err());
     }
 
