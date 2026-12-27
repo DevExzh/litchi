@@ -253,7 +253,7 @@ also sets the opacity.
 Named paints need an `office:styles` section. A dump includes solid
 colors, two-color gradients and hatches. It warns about omitted picture fills.
 
-## Shape and picture outlines in ODP and FODP
+## Outlines and connectors in ODP and FODP
 
 Use `line` (also accepted as `lineColor`) for an RGB color or `none`.
 For example, add a shape with `width=6cm`, `height=2cm`, `line=#2468AC`,
@@ -269,12 +269,38 @@ and `sysDashDotDot`. Use `headEnd` and `tailEnd` for `triangle`,
 on open paths. It stores the settings on closed shapes and picture
 frames without drawing arrowheads.
 
-As in PPTX, a new line color is opaque unless you also set `lineOpacity` or
-give the color an alpha. Arrowheads are three times as wide as the line and
-follow a new `lineWidth`. An arrowhead size chosen in Impress stays.
+A new shape or picture line color is opaque unless you also set
+`lineOpacity` or give the color an alpha. Connectors use `color` for the
+stroke and retain its opacity when recolored. Shapes and connectors accept
+a combined color, width and dash, for example `color=#2468AC:2pt:dash`
+on a connector.
+
+On a shape or connector, set `headEndWidth` and `tailEndWidth` to lengths
+such as `8pt` to size the markers. The default width is three times the
+line width. For a custom dash use `lineDashPattern=600%,150%,100%,150%`.
+Each pair specifies a dash and a gap as whole percentages of the line
+width. Use up to 32 pairs with a common gap and up to two consecutive
+runs of equal dashes. Set `lineDash=solid` to clear the pattern.
+
+To join shapes, set `from` and `to` to their paths on the same slide.
+Use `shape=straight`, `elbow` or `curve`. Choose an edge with `fromSide`
+or `toSide` using `top`, `left`, `bottom` or `right`, or supply its index
+with `fromIdx` or `toIdx` (0 through 3 in that order).
 
 Named dashes and markers need an `office:styles` section. A document
 without it can still use `lineDash=solid` or clear a marker with `none`.
+
+## Grouping and stacking in ODP and FODP
+
+Add a `group` under a slide with `shapes=1,3` to group the first and third
+drawings. You can also give a comma-separated list of drawing paths.
+The group replaces the last member in drawing order. Address a member
+with a path such as `/slide[1]/group[1]/shape[1]`. Set `ungroup=true`
+on its own to dissolve a plain group. A dump can recreate plain groups
+of text boxes.
+
+Use `zorder` on shapes and connectors or move a drawing before or after
+another drawing on the slide. The first position is at the back.
 
 ## Rotation and mirroring in ODP and FODP
 
