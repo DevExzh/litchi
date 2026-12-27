@@ -86,13 +86,6 @@ pub(super) fn encode(prefix: &str, text: &str) -> Result<Encoded> {
                 markup.push_str(&format!("<{prefix}:line-break/>"));
                 after_space = true;
             },
-            character if character.is_whitespace() => {
-                // Other white space (no-break space and the like) is kept
-                // as written; the projection treats it as a collapsible
-                // space, as the slide parser does.
-                markup.push(character);
-                after_space = true;
-            },
             '&' => {
                 markup.push_str("&amp;");
                 after_space = false;

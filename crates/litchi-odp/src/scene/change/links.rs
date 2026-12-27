@@ -360,8 +360,11 @@ impl Pieces<'_> {
                     self.emit(out, value, prefix, None, &scope, target)?;
                 } else if !replacing {
                     let chunk = &body[cursor..start];
-                    if chunk.trim().is_empty()
-                        || (chunk.contains('&') && unescape(chunk.as_bytes()).trim().is_empty())
+                    if chunk.trim_matches(crate::scene::scan::xml_space).is_empty()
+                        || (chunk.contains('&')
+                            && unescape(chunk.as_bytes())
+                                .trim_matches(crate::scene::scan::xml_space)
+                                .is_empty())
                     {
                         // Keep collapsible whitespace outside the anchor. A
                         // text:s here would force indentation to be visible.

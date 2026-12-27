@@ -84,24 +84,24 @@ enum Frame {
     AutomaticStyles,
 }
 
+pub(super) fn xml_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n')
+}
+
 /// The slide parser's paragraph text rules.
 #[derive(Default)]
-pub(super) struct Projection {
-    pub(super) value: String,
+pub(crate) struct Projection {
+    pub(crate) value: String,
     trailing_collapsible_space: bool,
 }
 
 impl Projection {
-    pub(super) fn push_text(&mut self, text: &str) {
+    pub(crate) fn push_text(&mut self, text: &str) {
         for character in text.chars() {
-            if character.is_whitespace() {
-                if !self.value.is_empty()
-                    && !self
-                        .value
-                        .chars()
-                        .next_back()
-                        .is_some_and(char::is_whitespace)
-                {
+            if xml_space(character) {
+                // Only a literal space collapses against another literal.
+                // ODF controls always end a sequence of XML whitespace.
+                if !self.value.is_empty() && !self.trailing_collapsible_space {
                     self.value.push(' ');
                     self.trailing_collapsible_space = true;
                 }
@@ -112,12 +112,12 @@ impl Projection {
         }
     }
 
-    pub(super) fn push_explicit(&mut self, character: char, count: usize) {
+    pub(crate) fn push_explicit(&mut self, character: char, count: usize) {
         self.value.extend(std::iter::repeat_n(character, count));
         self.trailing_collapsible_space = false;
     }
 
-    pub(super) fn finish(mut self) -> String {
+    pub(crate) fn finish(mut self) -> String {
         if self.trailing_collapsible_space {
             self.value.pop();
         }
@@ -1090,7 +1090,8 @@ impl Scanner<'_> {
                     if let Some(run) = &mut paragraph.run {
                         paragraph.text.push_pair(&mut run.text, text);
                         run.direct_text |= frame == Frame::Run;
-                        run.outside |= run.link_depth == 0 && !text.trim().is_empty();
+                        run.outside |=
+                            run.link_depth == 0 && !text.trim_matches(xml_space).is_empty();
                     } else {
                         paragraph.text.push_text(text);
                     }

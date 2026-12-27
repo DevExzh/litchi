@@ -45,6 +45,7 @@ pub(crate) use change::links::linked_text;
 use markup::WrappedInline;
 pub mod parts;
 mod scan;
+pub(crate) use scan::Projection;
 mod source_tags;
 mod styles;
 #[cfg(test)]
