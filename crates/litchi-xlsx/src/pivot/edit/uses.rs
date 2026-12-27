@@ -7,6 +7,7 @@ use crate::Rect;
 use crate::merge::overlaps;
 use crate::sheet::equivalent;
 use litchi_opc::{OpcPackage, PackURI};
+use litchi_sheet::pivot::read::{second_argument as second, split_source as split};
 use quick_xml::escape::unescape;
 
 /// The consumers that a removal or a rebuild cannot follow.
@@ -150,57 +151,6 @@ pub(super) fn formula(book: &crate::Workbook, package: &OpcPackage, pivot: &Exis
             same && pivot.areas().any(|area| overlaps(area, cell))
         })
     })
-}
-
-/// The workbook, the sheet and the rest of a reference such as
-/// `'[Book.xlsx]My sheet'!Name`. The quotes may also start after the workbook.
-fn split(text: &str) -> (Option<&str>, Option<String>, &str) {
-    let Some((owner, rest)) = text.rsplit_once('!') else {
-        return (None, None, text);
-    };
-    let owner = owner.trim();
-    // A sheet name has no brackets.
-    let (book, sheet) = match owner.rsplit_once(']') {
-        Some((book, sheet)) => (book.rsplit_once('[').map(|(_, book)| book), sheet),
-        None => (None, owner),
-    };
-    let sheet = match sheet.strip_suffix('\'') {
-        Some(sheet) => sheet.strip_prefix('\'').unwrap_or(sheet).replace("''", "'"),
-        None => sheet.to_owned(),
-    };
-    (book, Some(sheet), rest)
-}
-
-/// The second argument in the text after an opening parenthesis.
-fn second(text: &str) -> Option<&str> {
-    let mut quote = None;
-    let mut depth = 0u32;
-    let mut start = None;
-    for (at, c) in text.char_indices() {
-        if quote.is_some() {
-            if quote == Some(c) {
-                quote = None;
-            }
-            continue;
-        }
-        match c {
-            '"' | '\'' => quote = Some(c),
-            '(' | '{' | '[' => depth += 1,
-            '}' | ']' => depth = depth.checked_sub(1)?,
-            ')' if depth > 0 => depth -= 1,
-            ',' | ')' if depth == 0 => {
-                if let Some(start) = start {
-                    return Some(text[start..at].trim());
-                }
-                if c == ')' {
-                    return None;
-                }
-                start = Some(at + 1);
-            },
-            _ => {},
-        }
-    }
-    None
 }
 
 #[cfg(test)]
