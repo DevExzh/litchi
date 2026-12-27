@@ -103,40 +103,36 @@ pub(super) fn source_names(
     Ok(names)
 }
 
-/// Check the definition of a pivot source after its references have moved.
-/// `touched` says whether it can reach the changed sheet.
+/// Move the definition of a pivot source like a direct source. `touched` says
+/// whether it can reach the changed sheet, `before` and `after` are its tokens
+/// before and after the references of all names have moved.
 #[inline(never)]
-pub(super) fn check_name(
+pub(super) fn move_name(
     names: &BTreeSet<String>,
     lbl: &[u8],
     before: &[u8],
-    after: &[u8],
+    after: &mut [u8],
     touched: bool,
     shift: AxisShift,
 ) -> Result<()> {
     let name = crate::sheet_features::edit::defined_name(lbl).unwrap_or_default();
     // A name that cannot be read may be the source.
-    if !name.is_empty() && !names.contains(&name.to_lowercase()) {
+    if !touched || !name.is_empty() && !names.contains(&name.to_lowercase()) {
         return Ok(());
     }
-    let kept = if before.len() == 11 && matches!(before[0], 0x3b | 0x5b | 0x7b) {
-        // One range. The other references of the workbook keep an end at the
-        // last row or column, which would add a row or a field here.
-        let (at, max) = match shift {
-            AxisShift::Rows { .. } => (3, u16::MAX),
-            AxisShift::Columns { .. } => (7, 255),
-        };
-        let end = |tokens: &[u8], at| u16::from_le_bytes([tokens[at], tokens[at + 1]]);
-        let [first, last] = [at, at + 2].map(|at| end(after, at).wrapping_sub(end(before, at)));
-        before == after
-            || end(before, at + 2) != max && end(after, at + 2) != max && (at == 3 || first == last)
-    } else {
-        !touched
-    };
-    if kept {
-        return Ok(());
+    let refusal = || blocked("the pivot source", &name);
+    if before.len() != 11 || !matches!(before[0], 0x3b | 0x5b | 0x7b) {
+        return Err(refusal());
     }
-    Err(blocked("the pivot source", &name))
+    // One range. Other names keep an end at the last row or column in place,
+    // which would add a row or a field here.
+    let area = [3, 5, 7, 9].map(|at| u16::from_le_bytes([before[at], before[at + 1]]));
+    let columns = matches!(shift, AxisShift::Columns { .. });
+    let area = moved(area, shift, columns).1.ok_or_else(refusal)?;
+    for (field, value) in after[3..].as_chunks_mut::<2>().0.iter_mut().zip(area) {
+        *field = value.to_le_bytes();
+    }
+    Ok(())
 }
 
 /// Move a view or a cache source with the cells of the sheet `tab`. `on_tab`

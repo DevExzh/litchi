@@ -2289,7 +2289,7 @@ fn patch_workbook_dependencies(
                 };
                 let touched = patch_3d_references(tokens, &sheets, tab, shift, true)?;
                 if !names.is_empty() {
-                    pivots::check_name(&names, name, &before, tokens, touched, shift)?;
+                    pivots::move_name(&names, name, &before, tokens, touched, shift)?;
                 }
             },
             BRAI => {

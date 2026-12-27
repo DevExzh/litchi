@@ -75,13 +75,24 @@ fn stored_inverses_are_exact_at_the_last_row_and_column() {
     for gap in 0..3_u16 {
         let near = placed((65530 - gap, 4), (65521 - gap, 1));
         let side = placed((7, 254 - gap), (3, 254 - gap as u8));
-        for (file, rows) in [(near, true), (side, false)] {
+        let (last, column) = (
+            65536 - u32::from(gap),
+            ["$IU$1:$IV$4", "$IT$1:$IU$4", "$IS$1:$IT$4"],
+        );
+        let named_near = named(&format!("Sheet1!$C${}:$D${last}", last - 3));
+        let named_side = named(&format!("Sheet1!{}", column[usize::from(gap)]));
+        for (file, sheet, rows) in [
+            (near, 0, true),
+            (side, 0, false),
+            (named_near, 1, true),
+            (named_side, 1, false),
+        ] {
             let source = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
             let mut edit = source.edit().unwrap();
             let added = if rows {
-                edit.insert_rows(0, 0, 1)
+                edit.insert_rows(sheet, 0, 1)
             } else {
-                edit.insert_columns(0, 0, 1)
+                edit.insert_columns(sheet, 0, 1)
             };
             let result = added.and_then(|()| edit.commit());
             if gap == 0 {
@@ -96,7 +107,7 @@ fn stored_inverses_are_exact_at_the_last_row_and_column() {
             assert!(
                 undone.package().cell_values().unwrap().workbook_stream()
                     == source.cell_values().unwrap().workbook_stream(),
-                "{gap} {rows}"
+                "{gap} {sheet} {rows}"
             );
         }
     }
@@ -146,25 +157,47 @@ fn a_named_source_keeps_its_fields() {
         (1, "column", 0, "'Sheet1'!$C$1:$D$4"),
     ] {
         let after = insert_on(&file, sheet, axis, index).unwrap();
-        let node = after.get("/namedrange[1]").unwrap();
-        let text = node.view().text().unwrap().unwrap().into_owned();
-        assert_eq!(text, expected, "{sheet} {axis} {index}");
+        assert_eq!(definition(&after), expected, "{sheet} {axis} {index}");
+    }
+}
+
+fn definition(file: &File) -> String {
+    let node = file.get("/namedrange[1]").unwrap();
+    node.view().text().unwrap().unwrap().into_owned()
+}
+
+#[test]
+fn a_named_source_moves_with_both_ends_at_the_edge_of_the_grid() {
+    for (low, high, axis, line) in [
+        ("$C$65532:$D$65535", "$C$65533:$D$65536", "row", "row[100]"),
+        ("$IT$1:$IU$4", "$IU$1:$IV$4", "column", "col[100]"),
+    ] {
+        let line = format!("/sheet[2]/{line}");
+        let [low_text, high_text] = [low, high].map(|range| format!("'Sheet1'!{range}"));
+        let file = named(&format!("Sheet1!{low}"));
+        let after = insert_on(&file, 2, axis, 0).unwrap();
+        assert_eq!(definition(&after), high_text);
+        let back = after.remove(line.as_str()).unwrap();
+        assert_eq!(definition(&back), low_text);
+
+        let file = named(&format!("Sheet1!{high}"));
+        assert_refused(insert_on(&file, 2, axis, 0), "SourceTable");
+        let after = file.remove(line.as_str()).unwrap();
+        assert_eq!(definition(&after), low_text);
+        let back = insert_on(&after, 2, axis, 0).unwrap();
+        assert_eq!(definition(&back), high_text);
     }
 }
 
 #[test]
-fn a_name_at_the_edge_of_the_grid_cannot_move_with_its_pivot() {
-    let file = named("Sheet1!$C$65533:$D$65536");
-    assert_refused(file.remove("/sheet[2]/row[100]"), "SourceTable");
-    insert_on(&file, 2, "column", 0).unwrap();
-    // The opposite edit could not restore a range that ends at the edge.
-    let file = named("Sheet1!$C$65532:$D$65535");
-    assert_refused(insert_on(&file, 2, "row", 0), "SourceTable");
-    let file = named("Sheet1!$IU$1:$IV$4");
-    assert_refused(file.remove("/sheet[2]/col[100]"), "SourceTable");
-    // Whole columns keep their ends.
+fn a_named_source_of_whole_columns_keeps_its_rows() {
     let file = named("Sheet1!$C$1:$D$65536");
-    insert_on(&file, 2, "row", 2).unwrap();
+    for index in [0, 2] {
+        let after = insert_on(&file, 2, "row", index).unwrap();
+        assert_eq!(definition(&after), definition(&file));
+    }
+    let after = insert_on(&file, 2, "column", 0).unwrap();
+    assert_eq!(definition(&after), "'Sheet1'!$D$1:$E$65536");
     assert_refused(insert_on(&file, 2, "column", 3), "SourceTable");
 }
 
