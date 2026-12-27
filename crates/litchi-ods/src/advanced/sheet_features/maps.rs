@@ -469,6 +469,57 @@ pub(crate) enum Update<'a> {
     Reconcile(&'a str),
 }
 
+// The staged Calc catalog is the requested edit. Projection may only
+// change the grid and automatic styles. Check its actual output, including
+// the fallback path, before the caller can publish either representation.
+struct Request<'a> {
+    position: usize,
+    sheet: String,
+    catalog: &'a str,
+    rules: Rules,
+    cutoff: usize,
+}
+
+fn catalog<'a>(xml: &'a str, spans: &[Span], container: Option<usize>) -> &'a str {
+    container.map_or("", |i| &xml[spans[i].start..spans[i].end])
+}
+
+#[cold]
+fn verify(
+    package: &Archive,
+    requests: &[Request<'_>],
+    names: &BTreeMap<String, String>,
+) -> Result<()> {
+    let xml = package.content_xml();
+    let spans = scan(xml)?;
+    let mut styles = styles::Styles::read(xml, &spans, names)?;
+    let tables = children(&spans, spreadsheet(&spans)?, TABLE, "table");
+    for request in requests {
+        let sheet = &request.sheet;
+        let Some(&table) = tables.get(request.position) else {
+            return super::invalid(format!("ODS conditional formatting lost sheet {sheet}"));
+        };
+        let containers = super::drawing::direct(&spans, table, CALCEXT, "conditional-formats");
+        if attribute(xml, &spans[table], b"table:name")?.as_ref() != Some(sheet)
+            || containers.len() > 1
+            || catalog(xml, &spans, containers.first().copied()) != request.catalog
+        {
+            return super::invalid(format!(
+                "ODS conditional rules on {sheet} changed during projection"
+            ));
+        }
+        let grid = super::layout::shift::Grid {
+            package,
+            xml,
+            spans: &spans,
+            table,
+            sheet,
+        };
+        grid::check(&grid, &request.rules, &mut styles, request.cutoff)?;
+    }
+    Ok(())
+}
+
 #[cold]
 pub(crate) fn refresh(
     package: &Archive,
@@ -504,6 +555,7 @@ pub(crate) fn refresh(
     if let Update::Sheet(sheet, _) = &update {
         styles.prepare_sheet(xml, &spans, &tables, sheet, &names)?;
     }
+    let mut requests = Vec::new();
     let mut originals = BTreeMap::new();
     let previous = if matches!(update, Update::Changed(_))
         && (tables.len() > 1 || old.contains(":map") && !old.contains(":conditional-format "))
@@ -518,7 +570,7 @@ pub(crate) fn refresh(
     } else {
         None
     };
-    for table in tables {
+    for (position, table) in tables.into_iter().enumerate() {
         let Some(sheet) = attribute(xml, &spans[table], b"table:name")? else {
             continue;
         };
@@ -607,19 +659,34 @@ pub(crate) fn refresh(
         if cutoff < rules.maps.len() && xml.contains(":map") {
             notice.lost(&grid, &rules, cutoff, &names)?;
         }
+        if affected.is_some() || matches!(update, Update::Reconcile(_)) {
+            requests.push(Request {
+                position,
+                sheet,
+                catalog: catalog(xml, &spans, containers.first().copied()),
+                rules,
+                cutoff,
+            });
+        }
     }
     if matches!(update, Update::Reconcile(_)) && !styles.inconsistent {
         return Ok(None);
     }
     styles.finish(xml, old, package.styles_xml(), &spans, &mut edits)?;
-    if edits.is_empty() {
-        return Ok(None);
+    let result = if edits.is_empty() {
+        None
+    } else {
+        let result = super::content::project(package, edits, max)?;
+        if result.is_none() {
+            notice.skipped = true;
+            notice.displaced.clear();
+        }
+        result
+    };
+    if requests.is_empty() {
+        return Ok(result);
     }
-    let result = super::content::project(package, edits, max)?;
-    if result.is_none() {
-        // The compact writer could not reproduce the producer markup.
-        notice.skipped = true;
-        notice.displaced.clear();
-    }
-    Ok(result)
+    let candidate = result.map(Archive::from_bytes).transpose()?;
+    verify(candidate.as_ref().unwrap_or(package), &requests, &names)?;
+    Ok(candidate.map(Archive::into_bytes))
 }

@@ -160,6 +160,11 @@ pub(super) fn project(
     for &((a, b, c, d), _) in &rules.ranges {
         upper = upper.saturating_add(u64::from(c - a + 1) * u64::from(d - b + 1));
     }
+    let mode = if reconcile {
+        Mode::Reconcile
+    } else {
+        Mode::Write
+    };
     if cutoff > 0 && (upper >= limit || xml.contains("-spanned=") || xml.contains("-repeated=")) {
         let mut costs = vec![0; rules.maps.len() + 1];
         walk(
@@ -167,7 +172,7 @@ pub(super) fn project(
             rules,
             styles,
             &mut Vec::new(),
-            reconcile,
+            mode,
             &mut costs,
             cutoff,
         )?;
@@ -180,8 +185,32 @@ pub(super) fn project(
             }
         }
     }
-    walk(grid, rules, styles, edits, reconcile, &mut [], cutoff)?;
+    walk(grid, rules, styles, edits, mode, &mut [], cutoff)?;
     Ok(cutoff)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Write,
+    Reconcile,
+    Check,
+}
+
+pub(super) fn check(
+    grid: &Grid<'_>,
+    rules: &Rules,
+    styles: &mut Styles,
+    cutoff: usize,
+) -> Result<()> {
+    walk(
+        grid,
+        rules,
+        styles,
+        &mut Vec::new(),
+        Mode::Check,
+        &mut [],
+        cutoff,
+    )
 }
 
 #[cold]
@@ -190,7 +219,7 @@ fn walk(
     rules: &Rules,
     styles: &mut Styles,
     edits: &mut Vec<Splice>,
-    reconcile: bool,
+    mode: Mode,
     costs: &mut [u64],
     cutoff: usize,
 ) -> Result<()> {
@@ -199,7 +228,7 @@ fn walk(
         xml, spans, table, ..
     } = *grid;
     let mut rows = row_runs(xml, spans, table)?;
-    while !reconcile
+    while mode == Mode::Write
         && let Some(last) = rows.last()
         && padding(grid, last, styles, true)?
     {
@@ -227,7 +256,7 @@ fn walk(
     for c in column_runs(xml, spans, table)? {
         let span = &spans[c.span];
         if let Some(name) = attribute(xml, span, DEFAULT)? {
-            if !measure && styles.mapped(&name) {
+            if !measure && mode != Mode::Check && styles.mapped(&name) {
                 let mut tag = styles.default_tag(&xml[span.start..span.tag_end], &name)?;
                 tag.push_str(&xml[span.tag_end..span.end]);
                 edits.push((span.start..span.end, compact(tag)?));
@@ -247,7 +276,7 @@ fn walk(
             None => Vec::new(),
         };
         let mut trimmed = None;
-        while !reconcile
+        while mode == Mode::Write
             && let Some(last) = cells.last()
             && padding(grid, last, styles, false)?
         {
@@ -364,6 +393,20 @@ fn walk(
             }
             let maps = covering(rules, &active, col);
             styles.check(&current, default, &maps);
+            if mode == Mode::Check {
+                if styles.inconsistent || (cell.is_none() && !maps.is_empty()) {
+                    return super::super::invalid(format!(
+                        "ODS conditional maps at {}.{}{} do not match the requested rules",
+                        grid.sheet,
+                        super::super::column_letters(col),
+                        first + 1
+                    ));
+                }
+                if cell.is_some_and(|c| c.first.saturating_add(c.repeat) == next) {
+                    ci += 1;
+                }
+                continue;
+            }
             let name = styles.select(&current, default, &maps)?;
             let mut tag = s.map_or_else(blank_cell, |s| xml[s.start..s.tag_end].to_owned());
             if let Some(s) = s
@@ -399,7 +442,7 @@ fn walk(
                 body.push_str(&tag);
             }
         }
-        if measure {
+        if measure || mode == Mode::Check {
             if run.is_some_and(|r| end == r.first.saturating_add(r.repeat)) {
                 idx += 1;
             }

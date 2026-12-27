@@ -104,14 +104,26 @@ impl Styles {
             let opening = base.len();
             let mut end = s.tag_end;
             let mut maps = String::new();
-            for i in drawing::direct(spans, index, STYLE, "map") {
-                let map = &spans[i];
-                let Some(test) = rule(xml, map)?.and_then(|r| super::render(&r, names)) else {
+            for (_, child) in drawing::descendants(spans, index) {
+                if child.parent != Some(index) {
                     continue;
-                };
-                maps.push_str(&test);
-                base.push_str(&xml[end..map.start]);
-                end = map.end;
+                }
+                base.push_str(&xml[end..child.start]);
+                end = child.end;
+                if is_element(child, STYLE, "map")
+                    && let Some(test) = rule(xml, child)?.and_then(|r| super::render(&r, names))
+                {
+                    maps.push_str(&test);
+                } else if child.namespace.as_deref() == Some(STYLE)
+                    && child.local.ends_with("-properties")
+                {
+                    let (tag, attrs, empty) =
+                        super::super::tag_parts(&xml[child.start..child.tag_end])?;
+                    base.push_str(&super::super::render_tag(&tag, &attrs, empty));
+                    base.push_str(&xml[child.tag_end..end]);
+                } else {
+                    base.push_str(&xml[child.start..end]);
+                }
             }
             if end < s.close_start {
                 base.push_str(&xml[end..s.close_start]);
