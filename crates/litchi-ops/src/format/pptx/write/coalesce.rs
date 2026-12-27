@@ -63,8 +63,8 @@ pub(crate) struct Plan {
 /// When a plan's change is known.
 ///
 /// ```text
-/// shape text, geometry and formatting plans --planned--> Known(changed)
-/// table-cell and notes plans -----------------planned--> AtCommit
+/// shape text and geometry plans -----------planned--> Known(changed)
+/// formatting, table-cell and notes plans --planned--> AtCommit
 /// ```
 ///
 /// A plan keeps its report for its whole life. `AtCommit` plans are not read
@@ -87,13 +87,6 @@ impl ChangeReport {
         match self {
             Self::Known(changed) => changed,
             Self::AtCommit | Self::Reapplied(_) => false,
-        }
-    }
-
-    const fn is_at_commit(self) -> bool {
-        match self {
-            Self::Known(_) | Self::Reapplied(_) => false,
-            Self::AtCommit => true,
         }
     }
 }
@@ -1273,15 +1266,8 @@ fn format_plan(
     };
     let body = &*parsed.insert(Arc::new(body));
     let shape = handle.position();
-    let (target, scope, changed, original_text) = match scope {
-        Scope::Shape => (
-            TextTarget::Shape { shape },
-            Scope::Shape,
-            body.paragraphs
-                .iter()
-                .any(|paragraph| values.paragraph_changed(paragraph)),
-            None,
-        ),
+    let (target, scope, original_text) = match scope {
+        Scope::Shape => (TextTarget::Shape { shape }, Scope::Shape, None),
         Scope::Paragraph(index) => {
             let Some(paragraph) = body.paragraphs.get(index) else {
                 return Ok(None);
@@ -1292,7 +1278,6 @@ fn format_plan(
                     paragraph: Position::new(index),
                 },
                 Scope::Paragraph(index),
-                paragraph_changed(&values, paragraph),
                 (file.signature() == crate::format::signature::Signature::Signed
                     && values.text().is_some())
                 .then(|| paragraph.text()),
@@ -1318,7 +1303,6 @@ fn format_plan(
                     run: Position::new(index),
                 },
                 Scope::Run(paragraph_index, index),
-                values.run_changed(run),
                 (file.signature() == crate::format::signature::Signature::Signed
                     && values.text().is_some())
                 .then(|| run.text.clone()),
@@ -1327,13 +1311,8 @@ fn format_plan(
         // Cell scopes are planned by `story_plan`.
         Scope::Cell(..) | Scope::CellParagraph(..) | Scope::CellRun(..) => return Ok(None),
     };
-    // The local character comparison does not cover tab stops, list
-    // markers, language or glyph paint. Use the actual per-assignment splice result.
-    let change = if values.changes_at_commit() {
-        ChangeReport::AtCommit
-    } else {
-        ChangeReport::Known(changed)
-    };
+    // The reader exposes inherited formatting and empty paragraph marks.
+    // Only the native splice knows which assignments actually changed bytes.
     Ok(Some(Plan {
         target: Target {
             slot: true,
@@ -1347,20 +1326,11 @@ fn format_plan(
             scope,
             values,
         })),
-        change,
+        change: ChangeReport::AtCommit,
         staged_bytes,
         original_text,
         notes: false,
     }))
-}
-
-/// Whether `values` change a paragraph, its text included.
-fn paragraph_changed(
-    values: &TextValues,
-    paragraph: &litchi_drawingml::text::body::Paragraph,
-) -> bool {
-    values.paragraph_changed(paragraph)
-        || values.text().is_some_and(|text| text != paragraph.text())
 }
 
 /// A cell or notes path: zero-based ordinals.
@@ -2123,16 +2093,6 @@ fn stage_batch(
             )
             .map_err(allocation)?;
         chunks.extend(edits.chunks(litchi_pptx::opened::MAX_SHAPE_PROPERTIES_REPLACEMENTS));
-        if !items.iter().any(|item| item.plan.change.is_at_commit()) {
-            return match edit {
-                NativeEdit::Source(edit) => edit
-                    .set_text_property_chunks(Position::new(slide), &chunks)
-                    .map_err(native_error),
-                NativeEdit::Eager(edit) => edit
-                    .set_text_property_chunks(slide, &chunks)
-                    .map_err(native_error),
-            };
-        }
         // The leaf reports each edit's change.
         let flags = match edit {
             NativeEdit::Source(edit) => edit
@@ -2149,19 +2109,11 @@ fn stage_batch(
             )
             .with_format(FileFormat::Pptx));
         }
-        changes
-            .try_reserve(
-                items
-                    .iter()
-                    .filter(|item| item.plan.change.is_at_commit())
-                    .count(),
-            )
-            .map_err(allocation)?;
+        changes.try_reserve(items.len()).map_err(allocation)?;
         changes.extend(
             items
                 .iter()
                 .zip(&flags)
-                .filter(|(item, _)| item.plan.change.is_at_commit())
                 .map(|(item, changed)| (item.index, *changed)),
         );
         return Ok(flags.iter().filter(|changed| **changed).count());
@@ -2280,7 +2232,6 @@ fn stage_notes(
         items
             .iter()
             .zip(&flags)
-            .filter(|(item, _)| item.plan.change.is_at_commit())
             .map(|(item, changed)| (item.index, *changed)),
     );
     Ok(flags.iter().filter(|changed| **changed).count())
