@@ -471,19 +471,16 @@ pub(super) fn add(
         .count();
     let commit = if let Some(z) = z {
         let pos = file.scene()?.pages()[page].objects().len();
-        super::commit_scene(file, &[change], &[stack(page, pos, z)], limits)?
+        super::commit_scene(
+            file,
+            &[change],
+            &[super::stack::index(page, pos, Some(z))],
+            limits,
+        )?
     } else {
         commit_changes(file, &[change], limits)?
     };
     Ok((commit, drawing_path(parent, Kind::Connector, ordinal)))
-}
-
-pub(super) fn stack(page: usize, position: usize, z: u32) -> Change {
-    Change::SetAttribute {
-        object: ObjectRef::new(page, position),
-        attribute: super::Attribute::ZIndex,
-        value: Some(z.to_string()),
-    }
 }
 
 #[inline(never)]

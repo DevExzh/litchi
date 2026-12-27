@@ -465,13 +465,14 @@ fn commit_scene(
         .iter()
         .any(|c| matches!(c, Change::SetTextProperties { .. }));
     for group in changes.split_inclusive(|c| {
-        formatting
-            && matches!(
-                c,
-                Change::InsertParagraph { .. }
-                    | Change::SetStoryText { .. }
-                    | Change::SetParagraphText { .. }
-            )
+        matches!(c, Change::Reorder { .. })
+            || formatting
+                && matches!(
+                    c,
+                    Change::InsertParagraph { .. }
+                        | Change::SetStoryText { .. }
+                        | Change::SetParagraphText { .. }
+                )
     }) {
         edit.splice_scene(group).map_err(leaf_error)?;
     }
@@ -818,10 +819,7 @@ pub(crate) fn swap_with_limits<'p, 'q>(
                 && first.page == second.page
                 && first.path.len() == second.path.len() =>
         {
-            Change::SwapObjects {
-                first: first.clone(),
-                second: second.clone(),
-            }
+            return stack::swap(file, first, second, limits);
         },
         _ => {
             return Err(unsupported_target(

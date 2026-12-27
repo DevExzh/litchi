@@ -599,3 +599,41 @@ fn ungroup_checks_every_direct_child_and_enclosing_link() {
         }
     }
 }
+
+#[test]
+fn moving_in_a_shuffled_stack_uses_the_visible_positions_and_anchor_identities() {
+    use litchi_ops::Placement;
+    let frames = [2, 0, 1]
+        .iter()
+        .enumerate()
+        .map(|(i, z)| format!(r#"<d:rect d:name="Box{i}" d:z-index="{z}"/>"#))
+        .collect::<String>();
+    let source = FLAT.replace(
+        "<d:page d:name=\"Two\" d:style-name=\"dp\" d:master-page-name=\"Default\"/>",
+        &format!("<d:page d:name=\"Two\">{frames}</d:page>"),
+    );
+    for file in presentations(&source) {
+        for (who, placement, order) in [
+            (1, Placement::Start, [0, 1, 2]),
+            (2, Placement::End, [2, 0, 1]),
+            (
+                3,
+                Placement::before("/slide[2]/shape[2]").unwrap(),
+                [2, 1, 0],
+            ),
+            (
+                2,
+                Placement::after("/slide[2]/shape[3]").unwrap(),
+                [2, 1, 0],
+            ),
+        ] {
+            let path = format!("/slide[2]/shape[{who}]");
+            let moved = file.move_to(path.as_str(), placement).unwrap();
+            for (pos, id) in order.into_iter().enumerate() {
+                let path = format!("/slide[2]/shape[{}]", pos + 1);
+                check(&moved, &path, "name", &format!("Box{id}"));
+                check(&moved, &path, "zorder", &pos.to_string());
+            }
+        }
+    }
+}

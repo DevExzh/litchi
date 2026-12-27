@@ -3,6 +3,30 @@ use super::{
     Fragment, Object, ObjectRef, Planner, Result, Scope, invalid, missing, referenced, unsupported,
 };
 impl<'a> Planner<'a> {
+    pub(super) fn reorder(&mut self, page: usize, order: &[usize]) -> Result<()> {
+        let source = self.page(page)?.objects();
+        let mut used = vec![false; source.len()];
+        if source.len() != order.len() {
+            return Err(invalid("incomplete slide stacking order"));
+        }
+        let range = |object: &Object| {
+            object
+                .drawing_range(self.xml)
+                .ok_or_else(|| unsupported("cannot move part of a drawing link"))
+        };
+        let mut edits = Vec::new();
+        for (i, &j) in order.iter().enumerate() {
+            if j >= source.len() || std::mem::replace(&mut used[j], true) {
+                return Err(invalid("invalid slide stacking order"));
+            }
+            if i != j {
+                edits.push((range(&source[i])?, Fragment::Relocated(range(&source[j])?)));
+            }
+        }
+        self.edits.extend(edits);
+        Ok(())
+    }
+
     fn objects(&self, reference: &ObjectRef) -> Result<&'a [Object]> {
         let page = self.page(reference.page)?;
         let mut objects = match reference.scope {
@@ -51,13 +75,15 @@ impl<'a> Planner<'a> {
         if to == from {
             return Ok(());
         }
-        let at = if to > from {
-            objects[to].range.end
-        } else {
-            objects[to].range.start
-        };
-        self.push(object.range.clone(), Fragment::Delete);
-        self.push(at..at, Fragment::Relocated(object.range.clone()));
+        let moved = object
+            .drawing_range(self.xml)
+            .ok_or_else(|| unsupported("cannot move part of a drawing link"))?;
+        let anchor = objects[to]
+            .drawing_range(self.xml)
+            .ok_or_else(|| unsupported("cannot move inside a drawing link"))?;
+        let at = if to > from { anchor.end } else { anchor.start };
+        self.push(moved.clone(), Fragment::Delete);
+        self.push(at..at, Fragment::Relocated(moved));
         Ok(())
     }
 
@@ -74,8 +100,14 @@ impl<'a> Planner<'a> {
         if first == second {
             return Ok(());
         }
-        let left = self.object(first)?.range.clone();
-        let right = self.object(second)?.range.clone();
+        let left = self
+            .object(first)?
+            .drawing_range(self.xml)
+            .ok_or_else(|| unsupported("cannot swap part of a drawing link"))?;
+        let right = self
+            .object(second)?
+            .drawing_range(self.xml)
+            .ok_or_else(|| unsupported("cannot swap part of a drawing link"))?;
         self.push(left.clone(), Fragment::Relocated(right.clone()));
         self.push(right, Fragment::Relocated(left));
         Ok(())

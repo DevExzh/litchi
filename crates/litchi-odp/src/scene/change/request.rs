@@ -245,6 +245,9 @@ pub enum Change {
         /// The object.
         object: ObjectRef,
     },
+    /// Reorder a whole page by its original object positions.
+    #[doc(hidden)]
+    Reorder { page: usize, order: Vec<usize> },
     /// Move a top-level object to a final z-order position.
     MoveObject {
         /// The object.
@@ -486,6 +489,7 @@ impl<'a> Planner<'a> {
             } => self.group(*page, members, name.as_deref()),
             Change::Ungroup { object } => self.ungroup(object),
             Change::RemoveObject { object } => self.remove_object(object),
+            Change::Reorder { page, order } => self.reorder(*page, order),
             Change::MoveObject { object, to } => self.move_object(object, *to),
             Change::SwapObjects { first, second } => self.swap_objects(first, second),
             Change::InsertPage { index, page } => self.insert_page(*index, page),

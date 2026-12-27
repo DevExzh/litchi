@@ -417,7 +417,7 @@ impl Run {
         self.staged = staged;
         if let Some(z) = z_index {
             let pos = slide.scene().page(page)?.objects().len() + self.changes.len();
-            self.stacking.push(super::connector::stack(page, pos, z));
+            self.stacking.push(super::stack::index(page, pos, Some(z)));
         }
         if let Some(definition) = area {
             self.changes.push(*definition);

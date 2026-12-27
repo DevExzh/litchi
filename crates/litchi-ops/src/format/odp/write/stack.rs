@@ -4,6 +4,90 @@ use super::{
     SemanticLimits, WriteCommit, commit_changes, out_of_range, unsupported_target,
 };
 
+use litchi_odp::scene::{Object, ObjectRef};
+
+/// XML position breaks ties and supplies the default for an unindexed drawing.
+pub(super) fn effective(objects: &[Object], added: Option<u32>) -> Vec<usize> {
+    let mut order: Vec<_> = (0..objects.len() + usize::from(added.is_some())).collect();
+    order.sort_unstable_by_key(|&i| {
+        let index = match objects.get(i) {
+            Some(object) => object
+                .z_index()
+                .and_then(|z| z.trim().parse::<usize>().ok()),
+            None => added.map(|n| n as usize),
+        };
+        (index.unwrap_or(i), i)
+    });
+    order
+}
+
+pub(super) fn index(page: usize, position: usize, z: Option<u32>) -> Change {
+    Change::SetAttribute {
+        object: ObjectRef::new(page, position),
+        attribute: super::Attribute::ZIndex,
+        value: z.map(|v| v.to_string()),
+    }
+}
+
+// Reorder whole source ranges independently from start-tag edits. Group
+// membership changes the number of slots, so use XML order alone there.
+pub(super) fn write(
+    file: &Odp,
+    page: usize,
+    order: Vec<usize>,
+    insert: &[Change],
+    mut edits: Vec<Change>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let mut first = Vec::new();
+    if !order.iter().copied().eq(0..order.len()) {
+        first.push(Change::Reorder { page, order });
+    }
+    first.append(&mut edits);
+    super::commit_scene(file, insert, &first, limits)
+}
+
+fn move_drawings(
+    file: &Odp,
+    page: usize,
+    order: Vec<usize>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let edits = (0..order.len())
+        .map(|slot| index(page, slot, Some(slot as u32)))
+        .collect();
+    write(file, page, order, &[], edits, limits)
+}
+
+pub(super) fn swap(
+    file: &Odp,
+    first: &ObjectRef,
+    second: &ObjectRef,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    let objects = file.scene()?.pages()[first.page].objects();
+    if first.path.len() == 1 && objects.iter().any(|o| o.z_index().is_some()) {
+        let mut order = effective(objects, None);
+        let locate = |i| {
+            order
+                .iter()
+                .position(|&n| n == i)
+                .expect("resolved drawing")
+        };
+        let (a, b) = (locate(first.path[0]), locate(second.path[0]));
+        order.swap(a, b);
+        return move_drawings(file, first.page, order, limits);
+    }
+    commit_changes(
+        file,
+        &[Change::SwapObjects {
+            first: first.clone(),
+            second: second.clone(),
+        }],
+        limits,
+    )
+}
+
 /// Move a slide, or a top-level object within its slide's z-order.
 pub(crate) fn move_to_with_limits<'p, 'q>(
     file: &Odp,
@@ -18,38 +102,41 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     let change = match node.item() {
         Item::Slide(page) => {
             let count = scene.pages().len();
-            let to = destination(file, *page, count, &placement, None)?;
+            let to = destination(file, *page, count, &placement, None, &[])?;
             Change::MovePage { page: *page, to }
         },
         Item::Object(object, _) if object.scope == Scope::Page && object.path.len() == 1 => {
             let objects = scene.pages()[object.page].objects();
-            let from = object.path[0];
-            let to = destination(file, from, objects.len(), &placement, Some(object.page))?;
-            let movement = Change::MoveObject {
+            if objects.iter().any(|o| o.z_index().is_some()) {
+                let mut order = effective(objects, None);
+                let from = order
+                    .iter()
+                    .position(|&i| i == object.path[0])
+                    .expect("resolved drawing");
+                let to = destination(
+                    file,
+                    from,
+                    order.len(),
+                    &placement,
+                    Some(object.page),
+                    &order,
+                )?;
+                let moved = order.remove(from);
+                order.insert(to, moved);
+                return move_drawings(file, object.page, order, limits);
+            }
+            let to = destination(
+                file,
+                object.path[0],
+                objects.len(),
+                &placement,
+                Some(object.page),
+                &[],
+            )?;
+            Change::MoveObject {
                 object: object.clone(),
                 to,
-            };
-            // Impress honors explicit z-indices ahead of XML order. Apply the
-            // new indices after relocation so both representations agree.
-            if from != to && objects.iter().any(|o| o.z_index().is_some()) {
-                let mut indices = Vec::new();
-                for (i, item) in objects.iter().enumerate() {
-                    let slot = if i == from {
-                        to
-                    } else if (from..=to).contains(&i) {
-                        i - 1
-                    } else if (to..from).contains(&i) {
-                        i + 1
-                    } else {
-                        i
-                    };
-                    if item.z_index().and_then(|s| s.parse::<usize>().ok()) != Some(slot) {
-                        indices.push(super::connector::stack(object.page, slot, slot as u32));
-                    }
-                }
-                return super::commit_scene(file, &[movement], &indices, limits);
             }
-            movement
         },
         _ => {
             return Err(unsupported_target(
@@ -66,6 +153,7 @@ fn destination(
     count: usize,
     placement: &Placement<'_>,
     page: Option<usize>,
+    order: &[usize],
 ) -> Result<usize> {
     let last = count.saturating_sub(1);
     let anchor = |path: &PathArg<'_>| -> Result<usize> {
@@ -75,7 +163,10 @@ fn destination(
             (Item::Object(object, _), Some(page))
                 if object.page == page && object.scope == Scope::Page && object.path.len() == 1 =>
             {
-                Ok(object.path[0])
+                Ok(order
+                    .iter()
+                    .position(|&i| i == object.path[0])
+                    .unwrap_or(object.path[0]))
             },
             _ => Err(Error::new(
                 Code::UnsupportedType,
