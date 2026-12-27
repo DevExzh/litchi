@@ -169,7 +169,7 @@ fn warning_mode_keeps_the_old_operand_and_applies_the_other_key() {
             assert_eq!(single.value().warnings[0].property_wire(), Some(bad.0));
             for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
                 let result = file
-                    .batch_with(&[first.clone(), edit.clone()], &warn.clone().mode(mode))
+                    .batch_with(&[first.clone(), edit.clone()], &warn.mode(mode))
                     .unwrap();
                 let ItemResult::Applied(applied) = &result.value()[1] else {
                     panic!("second edit failed")
