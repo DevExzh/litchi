@@ -73,17 +73,17 @@ impl Layout {
             .saturating_sub(bytes.saturating_mul(snapshots).saturating_mul(2));
         let slots = limits.max_operations().saturating_sub(out.items.len() + 1);
         self.pictures
-            .emit(slots, remaining, bytes, &mut |sheet, props, offset| match props {
-                Some(props) => out.add(
+            .emit(slots, remaining, bytes, &mut |sheet, props, loss| match (props, loss) {
+                (Some(props), _) => out.add(
                     &format!("/sheet[{sheet}]"),
                     crate::ElementKind::Picture,
                     props,
                 ),
-                None if offset.is_some() => out.warnings.push(crate::Error::new(
+                (None, Some((i, reason))) => out.warnings.push(crate::Error::new(
                     crate::Code::UnsupportedProperty,
-                    format!("dump skipped intra-cell offsets or unsupported ODS pictures on /sheet[{sheet}]/picture[{}]",offset.unwrap_or_default()),
+                    format!("dump skipped {reason} or unsupported ODS pictures on /sheet[{sheet}]/picture[{i}]"),
                 )),
-                None => out.skip_sheet_format(
+                (None, None) => out.skip_sheet_format(
                     sheet,
                     "unreplayable ODS pictures or pictures beyond replay limits",
                 ),

@@ -92,10 +92,14 @@ impl Image {
             let raw = &attrs.iter().find(|p| p.0 == A::Clip)?.1;
             let edges = odf_picture::rectangle(raw)?;
             let size = (*cache.size.get_or_init(|| source_extent(file, drawing)))?;
-            Some(std::array::from_fn(|i| {
-                let emu = odf_picture::emu(edges[i]).unwrap_or_default();
-                (emu * 100_000. / size[i % 2] as f64).round() / 1000.
-            }))
+            let mut crop = [0.; 4];
+            for (i, edge) in edges.iter().enumerate() {
+                if *edge != "auto" {
+                    let emu = odf_picture::emu(edge)?;
+                    crop[i] = (emu * 100_000. / size[i % 2] as f64).round() / 1000.;
+                }
+            }
+            Some(crop)
         })
     }
 }
@@ -103,13 +107,37 @@ impl Image {
 fn source_extent(file: &Ods, drawing: &Drawing) -> Option<[i64; 2]> {
     use crate::format::ods::OdsOwner;
     let path = drawing.image.as_deref()?;
-    let mut header = vec![0; 96 * 1024];
-    extent(match file.owner() {
-        OdsOwner::Eager { package, .. } => package.picture_prefix(path, &mut header)?,
-        #[cfg(any(unix, windows))]
-        OdsOwner::Source { spreadsheet, .. } => spreadsheet.picture_prefix(path, &mut header)?,
-        OdsOwner::Flat(_) => return None,
-    })
+    let size = usize::try_from(super::picture_size(file, path)?).ok()?;
+    let mut header = vec![0; size.min(96 * 1024)];
+    loop {
+        let data = match file.owner() {
+            OdsOwner::Eager { package, .. } => package.picture_prefix(path, &mut header)?,
+            #[cfg(any(unix, windows))]
+            OdsOwner::Source { spreadsheet, .. } => {
+                spreadsheet.picture_prefix(path, &mut header)?
+            },
+            OdsOwner::Flat(_) => return None,
+        };
+        if data.len() == size {
+            return extent(data);
+        }
+        // A long comment can precede the PNG density or JPEG frame.
+        // Only a complete member can establish missing resolution.
+        if let Some(dimensions) = litchi_imgconv::frame::dimensions(data)
+            && (data.starts_with(b"GIF")
+                || litchi_imgconv::density::png_dpi(data)
+                    .or_else(|| litchi_imgconv::density::jpeg_dpi(data))
+                    .is_some())
+        {
+            return Some(odf_picture::natural(data, dimensions));
+        }
+        if size > litchi_ods::document::Limits::default().max_resource_bytes()
+            || header.len() >= size
+        {
+            return None;
+        }
+        header.resize(size, 0);
+    }
 }
 
 impl PictureKey {
@@ -274,6 +302,21 @@ impl Effects {
         } else {
             None
         };
+        if old.is_none()
+            && attrs.iter().any(|p| p.0 == A::Clip)
+            && (replacement.is_some() || self.crop_key.is_some())
+        {
+            let key = if replacement.is_some() {
+                "src"
+            } else {
+                self.crop_key.unwrap_or("crop")
+            };
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "cannot preserve the existing picture crop",
+            )
+            .with_property_wire(key));
+        }
         let size = if let Some(new) = replacement {
             if let Some(old) = old {
                 self.crop_key.get_or_insert("src");

@@ -36,6 +36,7 @@ pub mod shapes;
 pub mod sheet;
 pub mod simd;
 pub use litchi_simd::{hex_fmt, hex_fmt_lower};
+mod sort;
 pub mod source;
 pub mod style;
 /// Bounded semantic plain-text output to sequential sinks.
@@ -99,3 +100,9 @@ pub use validation::{
 // crate boundary. `#[doc(hidden)]` suppresses public docs surface.
 #[doc(hidden)]
 pub use xml_slice::{XmlArenaBuilder, XmlSlice};
+
+/// Implementation shared by the format crates, outside the public facade.
+#[doc(hidden)]
+pub mod private {
+    pub use super::sort::by_key as sort_by_key;
+}

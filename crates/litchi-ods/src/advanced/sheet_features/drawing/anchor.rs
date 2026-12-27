@@ -29,7 +29,7 @@ pub(in crate::advanced::sheet_features) fn objects(
     })
 }
 
-fn within(
+pub(in crate::advanced::sheet_features) fn within(
     xml: &str,
     spans: &[Span],
     run: &RowRun,
@@ -46,6 +46,8 @@ fn within(
     } else {
         "table:number-columns-repeated"
     };
+    let repeat = super::fields::name(xml, spans, run.span, repeat)?
+        .ok_or_else(|| super::invalid_error("missing repeat count"))?;
     let tag = &xml[span.start..span.tag_end];
     let body = &xml[span.tag_end..span.end];
     let mut plain = String::new();
@@ -101,10 +103,19 @@ fn within(
         raw
     };
     let split = tag.len() - usize::from(tag.ends_with("/>"));
-    let rest = raw.split_off(split);
+    let rest = if range.start == span.start && range.end == span.tag_end && !body.is_empty() {
+        // A row layout edit replaces just the opening tag.
+        if n == first {
+            body.to_owned()
+        } else {
+            plain.clone()
+        }
+    } else {
+        raw.split_off(split)
+    };
     add(n, 1, &raw, &rest);
     add(n + 1, run.repeat - (n - first) - 1, tag, &plain);
-    let markup = run_markup(xml, span, run.first, run.repeat, repeat, &parts)?;
+    let markup = run_markup(xml, span, run.first, run.repeat, &repeat, &parts)?;
     Ok((span.start..span.end, runs::split_markup(markup)?))
 }
 
@@ -125,12 +136,13 @@ pub(in crate::advanced::sheet_features) fn insert(
         .transpose()?
         .unwrap_or_default();
     let after = |runs: &[RowRun]| runs.last().map_or(0, |r| r.first.saturating_add(r.repeat));
+    let bind = |markup| super::bind(markup, xml, "table", super::TABLE);
     let mut markup = String::new();
     if col > after(&cells) {
-        markup = format!(
+        markup = bind(format!(
             r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
             col - after(&cells)
-        );
+        ));
     }
     if let Some(r) = r {
         let s = &spans[r.span];
@@ -149,19 +161,20 @@ pub(in crate::advanced::sheet_features) fn insert(
                 xml,
                 s,
                 at,
-                format!("{markup}<table:table-cell>{element}</table:table-cell>"),
+                markup + &bind(format!("<table:table-cell>{element}</table:table-cell>")),
             )?
         };
         return within(xml, spans, r, row, true, edit);
     }
     let gap = if row > after(&rows) {
-        row_markup(row - after(&rows), &[], "", None)
+        bind(row_markup(row - after(&rows), &[], "", None))
     } else {
         String::new()
     };
-    let row = format!(
-        "{gap}<table:table-row>{markup}<table:table-cell>{element}</table:table-cell></table:table-row>"
-    );
+    let row = gap
+        + &bind(format!(
+            "<table:table-row>{markup}<table:table-cell>{element}</table:table-cell></table:table-row>"
+        ));
     super::insert(xml, &spans[table], after_rows(spans, table), row)
 }
 
@@ -192,7 +205,29 @@ pub(crate) fn relocate(
             "cannot detach a grouped picture".into(),
         ));
     }
-    let markup = xml[span.start..span.end].to_owned();
+    // A binding on a source cell or row disappears on relocation. Carry
+    // these declarations with the frame, respecting nearer declarations.
+    let mut inherited = std::collections::BTreeMap::new();
+    let mut parent = span.parent;
+    while let Some(i) = parent.filter(|&i| i != table) {
+        let owner = &spans[i];
+        if xml[owner.start..owner.tag_end].contains("xmlns") {
+            for (prefix, uri) in crate::advanced::root_namespace_bindings(&xml, &spans, i)? {
+                inherited.entry(prefix).or_insert(uri);
+            }
+        }
+        parent = owner.parent;
+    }
+    let raw = &xml[span.start..span.end];
+    let markup = if inherited.is_empty() {
+        raw.to_owned()
+    } else {
+        let declared = crate::advanced::root_namespace_bindings(&xml, &spans, at)?
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
+        crate::advanced::bind_fragment_namespaces(raw, &inherited, &declared)?
+    };
     let insertion = insert(&xml, &spans, table, cell, markup.clone())?;
     if insertion.0.contains(&span.start) {
         // Both changes occupy a single repeated cell or row. Split its
