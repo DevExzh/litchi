@@ -2420,7 +2420,7 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
             spec,
             access: crate::registry::Access::Set(TextSetter::Span(i as u8)),
             constraint: crate::registry::Constraint::Int {
-                min: 1,
+                min: if i == 2 { 0 } else { 1 },
                 max: if i == 2 { 65534 } else { 65535 },
             },
             clear: false,
@@ -2431,13 +2431,14 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
 }
 /// OfficeCLI's table-cell aliases of writable properties
 /// (`table-cell.json`).
-const CELL_WRITE_ALIASES: [crate::registry::Alias; 23] = {
+const CELL_WRITE_ALIASES: [crate::registry::Alias; 24] = {
     use crate::registry::Alias;
     const BASE: usize = CELL_PROPS.len();
     const fn alias(name: &'static str, entry: usize) -> Alias {
         Alias { name, entry }
     }
     [
+        alias("gridspan", CellKey::Colspan as usize),
         alias("border", CellKey::BorderAll as usize),
         alias("background", CellKey::Fill as usize),
         alias("shd", CellKey::Fill as usize),
@@ -2463,7 +2464,7 @@ const CELL_WRITE_ALIASES: [crate::registry::Alias; 23] = {
         alias("imageFill", CellKey::Image as usize),
     ]
 };
-pub(super) static CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 23> =
+pub(super) static CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 24> =
     crate::registry::Table::new(cell_write_entries(), CELL_WRITE_ALIASES);
 pub(crate) static CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 pub(super) static CELL_READ_PROPS: &[PropSpec] = CELL_CAPABILITY_PROPS.split_at(CELL_PROPS.len()).0;

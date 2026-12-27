@@ -3855,6 +3855,9 @@
         },
         "colspan": {
           "type": "int",
+          "aliases": [
+            "gridspan"
+          ],
           "constraint": {
             "min": 1,
             "max": 65535
@@ -4212,7 +4215,7 @@
         "merge.right": {
           "type": "int",
           "constraint": {
-            "min": 1,
+            "min": 0,
             "max": 65534
           },
           "add": false,

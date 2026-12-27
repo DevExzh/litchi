@@ -63,6 +63,8 @@ pub(super) const REPLACEMENT_RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Cell],
         rules: &[
+            Rule::Covers("colspan", &["merge.right"], Code::InvalidArgument),
+            Rule::Covers("rowspan", &["merge.down"], Code::InvalidArgument),
             Rule::Paint("image", "fill"),
             Rule::Retain("fill", "opacity"),
         ],
