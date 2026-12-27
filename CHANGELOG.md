@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Excel now displays ODS conditional formatting for comparisons and formulas, including overlapping and disjoint ranges. Litchi preserves rule priority after an Excel save and warns when a rule can only be shown in LibreOffice Calc.
+- Excel now displays ODS comparison and formula rules, including overlapping and disjoint ranges. Litchi warns when it cannot update Excel’s copy of a rule.
 - ODS users can anchor pictures and shapes to cells, rotate them, replace or crop images and adjust brightness and contrast. Row and column edits keep drawings with their cells. Dumps store each shared image once and identify the first picture whose offset within a cell cannot be replayed.
 - XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.
 - XLS cell formulas can use `TEXT`, `COUNTIF`, `SUMIF`, `INDEX`, `MATCH` and the other built-in functions of Excel 97.
@@ -908,6 +908,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Saved ODS patches for conditional formatting, validation, sheet and drawing edits can be loaded, applied and undone.
 - Resizing or hiding a row in a repeated ODS range keeps each drawing and comment in its original cell without duplicating it. Picture edits preserve crops with long image headers and respect alternate XML prefixes.
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
