@@ -311,17 +311,44 @@ fn node_output<'a, W: Write>(
     std::io::BufWriter::with_capacity(if buffered { 8192 } else { 0 }, out)
 }
 
+// A lazy iWork read may fail late in a view. Keep JSON private until it
+// is complete, spilling large results to disk instead of retaining them.
+fn node_json(
+    out: &mut dyn Write,
+    file: &File,
+    render: impl FnOnce(&mut dyn Write) -> Result<()>,
+) -> Result<()> {
+    if !matches!(file, File::Pages(_) | File::Keynote(_) | File::Numbers(_)) {
+        return render(out);
+    }
+    use std::io::Seek as _;
+    let mut buffer = tempfile::spooled_tempfile(64 * 1024);
+    render(&mut buffer)?;
+    buffer.rewind().map_err(|err| render::io(&err))?;
+    std::io::copy(&mut buffer, out).map_err(|err| render::io(&err))?;
+    Ok(())
+}
+
+fn view_warning(file: &File) {
+    if let File::Pages(owner) | File::Keynote(owner) | File::Numbers(owner) = file
+        && let Some(warning) = owner.view_warning()
+    {
+        render::warnings(std::slice::from_ref(warning));
+    }
+}
+
 fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.file)?;
     let node = file.get(args.path.as_str())?;
     let mut out = node_output(out, Some(&node));
     let view = node.view_with(ViewOptions::default().depth(args.depth));
     if json {
-        render::view_json(&mut out, &view)?;
+        node_json(&mut out, &file, |sink| render::view_json(sink, &view))?;
     } else {
         render::node_text(&mut out, &view, 0)?;
     }
     out.flush().map_err(|error| render::io(&error))?;
+    view_warning(&file);
     Ok(exit::OK)
 }
 
@@ -335,7 +362,9 @@ fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
     let nodes = matches.collect::<Result<Vec<_>>>()?;
     let mut out = node_output(out, nodes.first());
     if json {
-        render::nodes_json(&mut out, &nodes, options)?;
+        node_json(&mut out, &file, |sink| {
+            render::nodes_json(sink, &nodes, options)
+        })?;
     } else {
         for node in &nodes {
             render::node_text(&mut out, &node.view_with(options), 0)?;
@@ -343,6 +372,7 @@ fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
         writeln!(out, "{} matches", nodes.len()).map_err(|error| render::io(&error))?;
     }
     out.flush().map_err(|error| render::io(&error))?;
+    view_warning(&file);
     Ok(exit::OK)
 }
 

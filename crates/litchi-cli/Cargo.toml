@@ -33,8 +33,6 @@ litchi-ops  = { workspace = true, features = ["conversion", "doc", "docx", "ppt"
 serde       = { workspace = true }
 serde_json  = { workspace = true }
 soapberry-zip = { workspace = true }
-
-[dev-dependencies]
 tempfile = { workspace = true }
 
 [lints]
