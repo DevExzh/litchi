@@ -208,6 +208,10 @@ pub(super) static PROPS: &[PropSpec] = &{
 };
 
 impl Node<'_> {
+    pub(crate) fn dump_body_text(&self) -> Result<String> {
+        self.odt.text()
+    }
+
     /// Whether there is a page assignment to replay and whether the
     /// document uses additional layouts or unrepresentable values.
     pub(crate) fn page_dump(&self) -> Result<(bool, bool)> {

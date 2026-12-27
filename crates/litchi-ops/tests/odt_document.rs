@@ -441,13 +441,22 @@ fn replay_body_with_more_plain_pairs_than_operation_slots() {
         .unwrap();
     assert_eq!(replay.file().text().unwrap(), file.text().unwrap());
     assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
+}
 
-    let overflow = with_body("", &"<t:p/>".repeat(10_000)).dump().unwrap();
-    assert_eq!(overflow.items().len(), 10_000);
-    create(FileFormat::Odt)
+#[test]
+fn over_budget_replay_keeps_all_visible_text_and_warns_about_structure() {
+    let file = with_body(
+        METADATA,
+        &"<t:p>One<t:span> two</t:span></t:p>".repeat(10_000),
+    );
+    let overflow = file.dump().unwrap();
+    assert!(overflow.items().len() <= 10_000);
+    let replay = create(FileFormat::Odt)
         .unwrap()
         .batch(overflow.items(), BatchMode::Atomic)
         .unwrap();
+    assert!(replay.file().text().unwrap() == file.text().unwrap());
+    assert_eq!(property(replay.file(), "title").as_deref(), Some("Report"));
     assert!(
         overflow
             .warnings()
