@@ -393,7 +393,14 @@ fn invalid_object_writes_are_refused_with_typed_errors() {
                 NewNode::wire("equation").prop(litchi_ops::Key::wire("mtef"), "AAAA"),
             )
             .expect_err("an object goes under a paragraph");
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(
+            error.code(),
+            if cfg!(feature = "equation") {
+                Code::UnsupportedCapability
+            } else {
+                Code::UnsupportedProperty
+            }
+        );
         let error = file
             .add(
                 "/body/p[1]",
@@ -441,7 +448,14 @@ fn invalid_object_writes_are_refused_with_typed_errors() {
                 props! { litchi_ops::Key::wire("mtef") => "AAAA" },
             )
             .expect_err("mtef on Office Math");
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(
+            error.code(),
+            if cfg!(feature = "equation") {
+                Code::UnsupportedCapability
+            } else {
+                Code::UnsupportedProperty
+            }
+        );
         assert_eq!(error.property_wire(), Some("mtef"));
     }
 }

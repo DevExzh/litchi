@@ -1,4 +1,4 @@
-use super::super::{Kind, encode_any_length, same_sheet, same_sheet::SameSheet};
+use super::{Kind, encode_any_length, same_sheet, same_sheet::SameSheet};
 use litchi_sheet::formula::text;
 
 /// The classes of the tokens in their order: `R`, `V` or `A` for a reference,
@@ -89,6 +89,7 @@ fn cell_formulas_have_the_classes_of_excel() {
             ("IF({TRUE,FALSE},1,2)", "AV"),
             ("VLOOKUP({1;2;3},A1:A5,A1:A5,1)", "VRRV"),
             ("DSUM(A1:A5,{1;2;3},A1:A5)", "RVRV"),
+            ("GETPIVOTDATA(A1,A2,B1,B2)", "RRVVV"),
             ("MATCH(1,A1:A5,{1;2;3})", "RVV"),
             ("SUM(IF(A1:A5>2,B1:B5))", "VRRV"),
             ("CHOOSE(1,ABS(A1:A5),2)", "VVV"),

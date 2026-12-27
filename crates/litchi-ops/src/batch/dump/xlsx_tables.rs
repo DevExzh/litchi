@@ -16,14 +16,7 @@ impl Tables {
     #[inline(never)]
     pub(super) fn collect(&mut self, sheet: &Node<'_>, index: usize, out: &mut Out) {
         let Some(node) = sheet.as_xlsx() else { return };
-        let (tables, columns) = node.dump_omissions();
-        if columns {
-            out.warnings.push(Error::new(
-                Code::UnsupportedElement,
-                format!("dump skipped XLSX column layout on /sheet[{index}]"),
-            ));
-        }
-        if !tables {
+        if !node.dump_has_tables() {
             return;
         }
         let mut skipped = false;
