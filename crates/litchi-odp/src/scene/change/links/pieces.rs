@@ -1,9 +1,17 @@
 //! Split a hyperlink into the same replaceable units as ordinary text runs.
 //! Only an edit needs this index. Keep the literal spaces at span boundaries.
-use super::{Event, Reader, Result, Run, encode, unescape};
+use super::{Cursor, Event, Reader, Result, Run, TEXTNS, encode, unescape};
 use std::ops::Range;
 
-fn pieces(body: &str) -> Result<Vec<(Range<usize>, String)>> {
+enum Piece {
+    Text,
+    Data,
+    Space,
+    Tab,
+    Break,
+}
+
+fn pieces(body: &str) -> Result<Vec<(Range<usize>, Piece)>> {
     let mut reader = Reader::from_str(body);
     let mut parts = Vec::new();
     let mut cursor = 0;
@@ -16,48 +24,81 @@ fn pieces(body: &str) -> Result<Vec<(Range<usize>, String)>> {
             continue;
         }
         if start > cursor {
-            parts.push((cursor..start, unescape(&body.as_bytes()[cursor..start])));
+            parts.push((cursor..start, Piece::Text));
         }
         cursor = reader.buffer_position() as usize;
-        let text = match event {
-            Event::CData(data) => String::from_utf8_lossy(&data).into_owned(),
-            Event::Empty(tag) | Event::Start(tag) => match tag.local_name().as_ref() {
-                b"s" => {
-                    let count = crate::scene::parts::attribute(&tag, b"c")
-                        .and_then(|s| s.trim().parse::<usize>().ok())
-                        .unwrap_or(1);
-                    if count > 1_000_000 {
-                        return Err(super::super::invalid(
-                            "ODP space count exceeds the supported limit",
-                        ));
-                    }
-                    " ".repeat(count)
-                },
-                b"tab" => "\t".into(),
-                b"line-break" => "\n".into(),
-                _ => continue,
+        let kind = match event {
+            Event::CData(_) => Piece::Data,
+            Event::Empty(ref tag) | Event::Start(ref tag) => {
+                let kind = match tag.local_name().as_ref() {
+                    b"s" => Piece::Space,
+                    b"tab" => Piece::Tab,
+                    b"line-break" => Piece::Break,
+                    _ => continue,
+                };
+                if matches!(event, Event::Start(_)) {
+                    reader
+                        .read_to_end(tag.name())
+                        .map_err(|e| super::super::invalid(e.to_string()))?;
+                    cursor = reader.buffer_position() as usize;
+                }
+                kind
             },
             Event::Eof => break,
             _ => continue,
         };
-        parts.push((start..cursor, text));
+        parts.push((start..cursor, kind));
     }
     Ok(parts)
 }
 
-impl Run {
-    /// Text segments and whitespace controls in source order, retaining edge spaces.
-    /// The markup must be the document indexed by this scene.
+/// Source text for find and replace, including literal spaces at run boundaries.
+pub struct InlineText<'a> {
+    xml: &'a str,
+    scope: Cursor<'a>,
+}
+
+impl<'a> InlineText<'a> {
+    /// Use the XML indexed by the scene. Visit its runs in document order.
     #[must_use]
-    pub fn inline_pieces(&self, xml: &str) -> Option<Vec<String>> {
-        let body = xml.get(self.content.clone())?;
-        Some(
-            pieces(body)
-                .ok()?
-                .into_iter()
-                .map(|(_, text)| text)
-                .collect(),
-        )
+    pub fn new(xml: &'a str) -> Self {
+        Self {
+            xml,
+            scope: Cursor::new(xml),
+        }
+    }
+
+    /// Return the same text segments the link writer will splice.
+    pub fn pieces(&mut self, run: &Run) -> Option<Vec<String>> {
+        let body = self.xml.get(run.content.clone())?;
+        let mut result = Vec::new();
+        for (at, kind) in pieces(body).ok()? {
+            let start = run.content.start + at.start;
+            let raw = &body[at];
+            let text = match kind {
+                Piece::Data => raw
+                    .strip_prefix("<![CDATA[")?
+                    .strip_suffix("]]>")?
+                    .to_owned(),
+                Piece::Text => unescape(raw.as_bytes()),
+                Piece::Tab => "\t".into(),
+                Piece::Break => "\n".into(),
+                Piece::Space => {
+                    let mut scope = self.scope.before(start).ok()?;
+                    scope.enter(raw);
+                    let count = scope
+                        .attribute(raw, TEXTNS, "c")
+                        .and_then(|(_, v)| unescape(v.as_bytes()).trim().parse().ok())
+                        .unwrap_or(1);
+                    if count > crate::scene::scan::MAX_SPACES {
+                        return None;
+                    }
+                    " ".repeat(count)
+                },
+            };
+            result.push(text);
+        }
+        Some(result)
     }
 }
 

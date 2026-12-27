@@ -19,7 +19,9 @@
 use std::ops::Range;
 
 use litchi_core::FileFormat;
-use litchi_odp::scene::{Change, Object, ObjectRef, RunKind, Scene, Scope, Story, StoryRef};
+use litchi_odp::scene::{
+    Change, InlineText, Object, ObjectRef, RunKind, Scene, Scope, Story, StoryRef,
+};
 
 use super::super::node::{Item, Node};
 use super::super::{Nav, Odp};
@@ -203,6 +205,7 @@ fn surface_of<'s>(
     ranges: Option<&[Range<usize>]>,
 ) -> (Vec<Run<'s>>, Vec<Key>) {
     let mut out = Surface {
+        inline: InlineText::new(content),
         content,
         ranges,
         runs: Vec::new(),
@@ -231,6 +234,7 @@ fn surface_of<'s>(
 
 struct Surface<'s, 'c, 'r> {
     content: &'c str,
+    inline: InlineText<'c>,
     ranges: Option<&'r [Range<usize>]>,
     runs: Vec<Run<'s>>,
     keys: Vec<Key>,
@@ -333,7 +337,7 @@ impl<'s> Surface<'s, '_, '_> {
                 };
                 if alone
                     && editable
-                    && let Some(parts) = run.inline_pieces(self.content)
+                    && let Some(parts) = self.inline.pieces(run)
                 {
                     for (piece, text) in parts.into_iter().enumerate() {
                         self.runs.push(Run::new(text, self.group).scoped(scoped));
@@ -344,7 +348,7 @@ impl<'s> Surface<'s, '_, '_> {
                     // the paragraph retains them between two styled spans.
                     let text = if editable
                         && !alone
-                        && let Some(mut parts) = run.inline_pieces(self.content)
+                        && let Some(mut parts) = self.inline.pieces(run)
                     {
                         std::borrow::Cow::Owned(if parts.len() == 1 {
                             parts.pop().unwrap()

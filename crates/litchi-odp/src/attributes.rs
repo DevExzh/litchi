@@ -115,23 +115,26 @@ impl<'a> Bindings<'a> {
 pub(crate) struct Cursor<'a> {
     xml: &'a str,
     reader: Reader<&'a [u8]>,
+    base: usize,
     marks: Vec<usize>,
     bindings: Bindings<'a>,
 }
 
 impl<'a> Cursor<'a> {
     pub(crate) fn new(xml: &'a str) -> Self {
+        let original_len = xml.len();
         let xml = xml.strip_prefix('\u{feff}').unwrap_or(xml);
         Self {
             xml,
             reader: Reader::from_str(xml),
+            base: original_len - xml.len(),
             marks: Vec::new(),
             bindings: Bindings::default(),
         }
     }
 
     pub(crate) fn before(&mut self, offset: usize) -> litchi_core::Result<Bindings<'a>> {
-        while (self.reader.buffer_position() as usize) < offset {
+        while self.base + (self.reader.buffer_position() as usize) < offset {
             let start = self.reader.buffer_position() as usize;
             match self
                 .reader

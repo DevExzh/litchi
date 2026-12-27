@@ -35,7 +35,7 @@ const MAX_DEPTH: usize = 1024;
 /// Most pages, and most objects per container, the scanner records.
 const MAX_ITEMS: usize = 1 << 20;
 /// Largest `text:s` count the projection expands, as the slide parser.
-const MAX_SPACES: usize = 1_000_000;
+pub(super) const MAX_SPACES: usize = 1_000_000;
 
 /// What the element at one depth is to the scanner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

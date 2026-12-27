@@ -11,6 +11,7 @@ use crate::scene::{
 use litchi_odf_common::namespace::{OFFICENS, TEXTNS, XLINKNS};
 use quick_xml::{Reader, events::Event};
 mod pieces;
+pub use pieces::InlineText;
 use pieces::rewrite_pieces;
 
 impl Run {

@@ -582,3 +582,14 @@ fn retarget_and_replace_keep_styles_applied_to_each_anchor() {
         }
     }
 }
+
+#[test]
+fn find_matches_projected_space_counts_and_consumes_whole_controls() {
+    for control in [r#"<t:s z:c="7" t:c="2"/>"#, r#"<t:s t:c="2"></t:s>"#] {
+        let body = format!(
+            r#"<text:span xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:z="urn:private"><text:a xlink:href="{URL}">Read</text:a>{control}<text:a xlink:href="{URL}">docs</text:a></text:span>"#
+        );
+        let saved = replace(&deck(&body), "Read  docs", "New");
+        visible(&saved, "New", URL);
+    }
+}

@@ -40,6 +40,7 @@
 
 mod change;
 mod markup;
+pub use change::links::InlineText;
 pub(crate) use change::links::linked_text;
 use markup::WrappedInline;
 pub mod parts;
