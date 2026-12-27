@@ -477,3 +477,24 @@ fn a_trailing_mark_alone_cannot_keep_an_erased_word_alive() {
         );
     }
 }
+
+#[test]
+fn long_edits_keep_ranges_in_both_effect_orders() {
+    let a = format!("A{}开心{}B", "x".repeat(400), "y".repeat(400));
+    let b = format!("C{}שלום{}D", "y".repeat(400), "z".repeat(400));
+    let from = units(&[&a, &b, "terminal"]);
+    let to = units(&[
+        &a.replace('A', "Z").replace('B', "W"),
+        &b.replace('C', "V").replace('D', "K"),
+        "terminal",
+    ]);
+    let mut targets = [(401, 403), (1206, 1210), (1612, 1620)];
+    for _ in 0..2 {
+        assert_eq!(follow(&from, &to, &targets), targets.map(Some));
+        targets.swap(0, 1);
+    }
+    let middle = "好".repeat(1042);
+    let from = units(&[&format!("A{middle}B")]);
+    let to = units(&[&format!("X{middle}Y")]);
+    assert_eq!(follow(&from, &to, &[(200, 207)]), [Some((200, 207))]);
+}

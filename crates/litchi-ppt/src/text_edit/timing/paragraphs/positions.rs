@@ -74,6 +74,39 @@ impl Positions {
     fn align_parts(&mut self, old: Part<'_>, new: Part<'_>, budget: &mut usize, words: bool) {
         let before = tokens(old.text, words);
         let after = tokens(new.text, words);
+        let prefix = before
+            .iter()
+            .zip(&after)
+            .take_while(|(a, b)| a.text == b.text)
+            .count();
+        let suffix = before[prefix..]
+            .iter()
+            .rev()
+            .zip(after[prefix..].iter().rev())
+            .take_while(|(a, b)| a.text == b.text)
+            .count();
+        let left = &before[prefix..before.len() - suffix];
+        let right = &after[prefix..after.len() - suffix];
+        if !left.is_empty()
+            && !right.is_empty()
+            && (left.len() + 1).saturating_mul(right.len() + 1) > *budget
+        {
+            let start = left[0].start;
+            let (end, to) = (old.text.len(), new.text.len());
+            let tail = before
+                .get(before.len() - suffix)
+                .map_or(0, |p| end - p.start);
+            self.copy(old.start..old.start + start, new.start);
+            self.0.push(Span {
+                old: old.start + start..old.start + end - tail,
+                new: new.start + start..new.start + to - tail,
+            });
+            self.copy(
+                old.start + end - tail..old.start + end,
+                new.start + to - tail,
+            );
+            return;
+        }
         let matches = Matches::align(&before, &after, budget, words);
         let (mut x, mut next) = (0, 0);
         for (i, dest) in matches
@@ -117,8 +150,14 @@ impl Positions {
         let end = self.0.partition_point(|span| span.old.start < b);
         let spans = self.0.get(first..end)?;
         let (left, right) = (spans.first()?, spans.last()?);
-        let start = left.new.start + a.saturating_sub(left.old.start);
-        let stop = right.new.end - right.old.end.saturating_sub(b);
+        // For an unaligned middle, preserve offsets from the start and
+        // clamp them inside the replacement. Exhaustion is not deletion.
+        let start = (left.new.start + a.saturating_sub(left.old.start)).min(left.new.end - 1);
+        let stop = if b >= right.old.end {
+            right.new.end
+        } else {
+            (right.new.start + (b - right.old.start)).min(right.new.end)
+        };
         (start < stop).then_some((start, stop))
     }
 }
