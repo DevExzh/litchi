@@ -184,3 +184,24 @@ fn raw_parts(content: &str, styles: &str) -> super::File {
     }
     litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).must()
 }
+
+#[test]
+fn conventional_formula_declarations_with_spaces_are_not_duplicated() {
+    let source = input(&mapped("a", MAP), "", ROWS, EXT, "");
+    let decl = r#"xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2""#;
+    let content = xml(&source).replace(&format!(" {decl}"), "");
+    for separator in [" =", "= ", " = ", "\n= "] {
+        let spaced = decl.replace('=', separator);
+        for owner in ["<style:style ", "<office:document-content "] {
+            let xml_text = content.replacen(owner, &format!("{owner}{spaced} "), 1);
+            let file = raw_parts(&xml_text, &part(&source, "styles.xml"));
+            let next = file
+                .set("/S/cf[1]", props! {Key::wire("value")=>"10"})
+                .must();
+            let text = xml(&next);
+            assert_eq!(text.matches("xmlns:of").count(), 1, "{text}");
+            assert_eq!(text.matches("&gt;10").count(), 2);
+            assert_eq!(next.query("cf").must().count(), 1);
+        }
+    }
+}

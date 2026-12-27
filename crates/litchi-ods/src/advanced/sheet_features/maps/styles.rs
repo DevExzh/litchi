@@ -1,7 +1,7 @@
 //! Intern each combination of an ordinary cell style and ordered rules.
 //! Copy the source style's properties, including attributes we don't model.
 
-use super::super::{append_automatic_styles, drawing};
+use super::super::{append_automatic_styles, drawing, root_namespace_declared, set_attr};
 use super::{BTreeMap, OFFICE, Result, STYLE, Span, Splice, attribute, is_element, lookup, rule};
 use crate::advanced::{replace_attribute_value, write_style_open};
 
@@ -64,7 +64,7 @@ impl Styles {
         names: &BTreeMap<String, String>,
     ) -> Result<Self> {
         let mut styles = Self {
-            bind_formula: !super::super::root_namespace_declared(xml, "of"),
+            bind_formula: !root_namespace_declared(xml, "of"),
             ..Self::default()
         };
         for (index, s) in spans.iter().enumerate() {
@@ -77,7 +77,9 @@ impl Styles {
             let Some(name) = super::cell_style(xml, spans, index)? else {
                 continue;
             };
-            let mut base = replace_attribute_value(&xml[s.start..s.tag_end], "style:name", "")?;
+            // A derived opening tag must satisfy the compact writer even
+            // when its source uses single quotes or spaces around '='.
+            let mut base = set_attr(&xml[s.start..s.tag_end], "style:name", Some(""))?;
             if base.ends_with("/>") {
                 base.truncate(base.len() - 2);
                 base.push('>');
@@ -196,7 +198,7 @@ impl Styles {
                 }
             };
             let markup = replace_attribute_value(&base, "style:name", &name)?;
-            if self.bind_formula && !markup.contains("xmlns:of=") {
+            if self.bind_formula && !root_namespace_declared(&markup, "of") {
                 self.added.push_str(&super::super::bind(
                     markup,
                     "",
