@@ -20,11 +20,32 @@ fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     let mut bytes = 4096usize;
     let mut retained = 0usize;
     let mut previous = None;
+    let mut first_member = usize::MAX;
     for item in items {
         let run = match item.kind.as_deref() {
             Some(kind @ ("shape" | "connector" | "group")) => Some((kind, item.parent.as_deref())),
             _ => None,
         };
+        // Overlapping member ranges start a new depth. The preceding
+        // groups must be visible before these positions can resolve.
+        if matches!(run, Some(("group", _)))
+            && let Some(members) = item
+                .props
+                .as_ref()
+                .and_then(|p| p.get(crate::Key::wire("shapes")))
+                .and_then(|v| v.as_text())
+        {
+            let mut parts = members.split(',');
+            let first = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            let last = parts
+                .next_back()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(first);
+            if previous == run && last >= first_member {
+                retained = retained.saturating_add(bytes.saturating_mul(4));
+            }
+            first_member = first;
+        }
         if previous.is_some() && previous != run {
             retained = retained.saturating_add(bytes.saturating_mul(2));
         }

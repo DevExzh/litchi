@@ -104,6 +104,8 @@ struct Index {
     formats: HashMap<StoryRef, StoryWrites>,
     /// Positions of replaceable text and derived graphic styles.
     positions: HashMap<Footprint, usize>,
+    // Number of existing groups strictly before a drawing in this run.
+    group_prefix: Vec<usize>,
 }
 
 fn turns(attribute: Attribute) -> bool {
@@ -344,10 +346,12 @@ impl Run {
                     return None;
                 }
                 if kind == Kind::Group {
-                    objects
-                        .iter()
-                        .position(|o| object_kind(o) == kind)
-                        .unwrap_or(objects.len())
+                    let mut groups = 0;
+                    for object in objects {
+                        self.index.group_prefix.push(groups);
+                        groups += usize::from(object_kind(object) == kind);
+                    }
+                    objects.len()
                 } else {
                     objects.iter().filter(|o| object_kind(o) == kind).count()
                 }
@@ -369,13 +373,20 @@ impl Run {
             let Change::Group { members, .. } = &group else {
                 return None;
             };
-            if *members.last()? >= ordinal {
+            let (&last, rest) = members.split_last()?;
+            if last >= ordinal {
                 return None;
             }
+            let objects = slide.scene().page(page)?.objects();
+            let ordinal = self.index.group_prefix[last]
+                - rest
+                    .iter()
+                    .filter(|&&i| object_kind(&objects[i]) == kind)
+                    .count();
             self.first_index.get_or_insert(index);
             self.append = Some((page, kind, *members.first()?));
             self.changes.push(group);
-            return Some(super::drawing_path(&slide, kind, 0));
+            return Some(super::drawing_path(&slide, kind, ordinal));
         }
         let mut z_index = None;
         let mut area = None;

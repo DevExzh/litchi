@@ -96,3 +96,25 @@ fn required_drawings_at_the_operation_limit_get_an_explicit_omission_warning() {
             .any(|w| w.message().contains("remaining drawings"))
     );
 }
+
+#[test]
+fn nested_group_replay_shares_disjoint_runs_at_each_depth() {
+    let frame = r#"<d:frame svg:width="3cm" svg:height="1cm"><d:text-box><text:p>box</text:p></d:text-box></d:frame>"#;
+    let body = format!("<d:g><d:g>{frame}{frame}</d:g>{frame}</d:g>").repeat(24);
+    let source = FLAT.replace("<p:notes>", &format!("{body}<p:notes>"));
+    let deck = litchi_ops::open_bytes(source.into_bytes()).unwrap();
+    let dump = deck.dump().unwrap();
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(replay.file().query("group").unwrap().count(), 48);
+        let size = replay.file().to_bytes().unwrap().len();
+        // The slide, the first drawing, the rest of the drawings, the
+        // two group levels and a possible boundary item each retain a pair.
+        assert!(
+            replay.diagnostics().snapshot_bytes() < 18 * size,
+            "{mode:?} {} vs {size}",
+            replay.diagnostics().snapshot_bytes()
+        );
+    }
+}
