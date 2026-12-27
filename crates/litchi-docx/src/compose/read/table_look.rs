@@ -81,10 +81,22 @@ const BANDS: u16 = NO_ROW_BANDS | NO_COLUMN_BANDS;
 const WHOLE: u16 = 1;
 /// The cells or rows of the whole table, whatever its look.
 pub(super) const CELLS: u16 = 2;
+/// A cell line set to nil can suppress a visible table border.
+pub(super) const CLEAR_BORDER: u16 = 4;
 
 /// The parts of a table that `style` formats apart.
 pub(super) fn parts(style: Node<'_>) -> u16 {
-    let whole = if formats_cells(style) { CELLS } else { 0 };
+    let whole = if formats_cells(style) {
+        CELLS
+    } else if style
+        .child("tcPr")
+        .and_then(|p| p.child("tcBorders"))
+        .is_some_and(|lines| lines.elements().any(|line| line.attr("val") == Some("nil")))
+    {
+        CLEAR_BORDER
+    } else {
+        0
+    };
     style
         .children_named("tblStylePr")
         .fold(whole, |parts, part| {
@@ -114,7 +126,15 @@ fn formats_cells(style: Node<'_>) -> bool {
     let cells = style.child("tcPr").is_some_and(|cells| {
         cells.elements().any(|element| match element.name() {
             "tcW" => false,
-            "tcBorders" | "tcMar" => element.elements().next().is_some(),
+            "tcBorders" => element.elements().any(|line| {
+                !matches!(line.attr("val"), Some("nil" | "none"))
+                    || style.child("basedOn").is_some()
+                    || style
+                        .child("tblPr")
+                        .and_then(|p| p.child("tblBorders"))
+                        .is_some()
+            }),
+            "tcMar" => element.elements().next().is_some(),
             "vAlign" => element.attr("val") != Some("top"),
             "shd" => {
                 !matches!(element.attr("val"), Some("clear" | "nil"))

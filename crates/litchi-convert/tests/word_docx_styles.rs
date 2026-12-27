@@ -313,15 +313,30 @@ fn table_properties_outside_the_cells_report_their_loss() {
             &format!("<w:tr>{properties}"),
         )
     };
+    let styled = |content: &str| {
+        docx(
+            &document,
+            "/word/styles.xml",
+            "</w:style>",
+            &format!("{content}</w:style>"),
+        )
+    };
     for (source, name, count) in [
         (
-            docx(
-                &document,
-                "/word/styles.xml",
-                "</w:style>",
-                r#"<w:tcPr><w:shd w:val="clear" w:fill="FFF2CC"/></w:tcPr></w:style>"#,
-            ),
+            styled(r#"<w:tcPr><w:shd w:val="clear" w:fill="FFF2CC"/></w:tcPr>"#),
             "table style cell and row formatting",
+            1,
+        ),
+        (
+            styled(r#"<w:tcPr><w:tcBorders><w:top w:val="nil"/></w:tcBorders></w:tcPr>"#),
+            "table style cell and row formatting",
+            0,
+        ),
+        (
+            styled(
+                r#"<w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="FFF2CC"/></w:tcPr></w:tblStylePr>"#,
+            ),
+            "table style row and column formatting",
             1,
         ),
         (

@@ -887,12 +887,17 @@ impl<'p> Reader<'p, '_> {
 
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let props = props::table(node.child("tblPr"), &self.ids);
+        let style = props.style.or(self.default_table_style);
         if !self.conditional_styles.is_empty()
-            && self.conditional(props.style, table_look::shown(node.child("tblPr")))
+            && self.conditional(style, table_look::shown(node.child("tblPr")))
         {
             self.conditional_tables = self.conditional_tables.saturating_add(1);
         }
-        if self.conditional(props.style.or(self.default_table_style), table_look::CELLS) {
+        let mut cells = table_look::CELLS;
+        if !props.borders.is_empty() {
+            cells |= table_look::CLEAR_BORDER;
+        }
+        if self.conditional(style, cells) {
             self.ids
                 .unread
                 .note(Aspect::Tables, "table style cell and row formatting");
