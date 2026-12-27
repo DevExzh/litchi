@@ -536,6 +536,11 @@ fn holds_canvas(block: &litchi_docx::document::IndexedBlock, skip: bool) -> Resu
     if super::canvas::find(&xml).is_none_or(|(n, _)| n == 0) {
         return Ok(false);
     }
+    // The import also needs literal namespace declarations.
+    let source = super::part("document.xml")?;
+    if litchi_opc::validate_source_xml_bytes(&source, &xml, Default::default()).is_err() {
+        return Ok(false);
+    }
     let mut alone = Stories::default();
     let admitted = std::str::from_utf8(&xml).is_ok_and(|xml| {
         super::admission::capture("block/1", xml, &mut alone, &mut |n| n.into()).is_some()

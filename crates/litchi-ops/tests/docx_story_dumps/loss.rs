@@ -264,17 +264,24 @@ fn an_empty_canvas_costs_no_commands_of_its_own() {
 
 #[test]
 fn a_canvas_that_is_not_admitted_leaves_the_others_alone() {
+    let expected = ["dump skipped 1 DOCX drawing canvases starting at /body/p[1]"];
+    let imports =
+        |file: &litchi_ops::File| file.dump().unwrap().items().last().unwrap().command == "import";
     let vendor = canvas("wpc", CANVAS, r#"<x:data xmlns:x="urn:example:vendor"/>"#);
     let mark = r#"<w:p><w:bookmarkStart w:id="1" w:name="Here"/><w:bookmarkEnd w:id="1"/></w:p>"#;
     let file = with_body(&format!("<w:p><w:r>{vendor}</w:r></w:p>{mark}"));
-    assert_eq!(
-        warned(&file, "canvas"),
-        ["dump skipped 1 DOCX drawing canvases starting at /body/p[1]"]
-    );
-    assert_eq!(
-        file.dump().unwrap().items().last().unwrap().command,
-        "import"
-    );
+    assert_eq!(warned(&file, "canvas"), expected);
+    assert!(imports(&file));
+    // Without compatibility markup the source keeps its spelling, and the
+    // import refuses a character reference in a namespace declaration.
+    let spelled = canvas("wpc", CANVAS, "").replace("Canvas\">", "Canv&#97;s\">");
+    let file = modify(&blank(), "word/document.xml", |_| {
+        format!(
+            "<w:document {NS}><w:body><w:p><w:r>{spelled}</w:r></w:p>{mark}<w:sectPr/></w:body></w:document>"
+        )
+    });
+    assert_eq!(warned(&file, "canvas"), expected);
+    assert!(imports(&file));
 }
 
 #[test]
