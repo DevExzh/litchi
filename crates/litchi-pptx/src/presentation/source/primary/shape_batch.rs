@@ -8,6 +8,18 @@ enum Change<'a> {
     Move(Position, Position),
 }
 
+impl super::Package {
+    /// Whether another distinct slide would exceed this revision's overlay budget.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn slide_batch_full(&self) -> bool {
+        self.topology
+            .as_ref()
+            .map_or(self.overlays.len(), |revision| revision.data.changes.len())
+            >= super::MAX_SOURCE_BACKED_SLIDE_BATCH
+    }
+}
+
 impl Edit {
     /// Insert adjacent runs with one splice and return the first run's ordinal.
     #[doc(hidden)]
