@@ -1544,7 +1544,7 @@ pub(crate) fn set_format(
     let bytes = if *skipped {
         bytes
     } else {
-        maps::edited(bytes, sheet, max_output, skipped)?
+        maps::edited(bytes, sheet, max_output, index..index + 1, skipped)?
     };
     drop_unused_styles(&bytes, &previous, max_output)
 }
@@ -1573,7 +1573,7 @@ pub(crate) fn remove_format(
     let bytes = if *skipped {
         bytes
     } else {
-        maps::edited(bytes, sheet, max_output, skipped)?
+        maps::edited(bytes, sheet, max_output, 0..0, skipped)?
     };
     drop_unused_styles(&bytes, &styles_used, max_output)
 }

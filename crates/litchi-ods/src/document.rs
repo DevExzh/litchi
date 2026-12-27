@@ -1025,6 +1025,7 @@ impl Package {
             steps: Vec::new(),
             calc_only: false,
             map_names: OnceLock::new(),
+            added_rules: Vec::new(),
             same_assignments: false,
             spliced_parts: BTreeSet::new(),
         })
@@ -1230,6 +1231,8 @@ pub struct Edit {
     steps: Vec<Step>,
     calc_only: bool,
     map_names: OnceLock<bool>,
+    // Staging step and first newly added position on its sheet.
+    added_rules: Vec<(usize, usize)>,
     same_assignments: bool,
     spliced_parts: BTreeSet<String>,
 }

@@ -143,9 +143,8 @@ pub(super) fn project(
     styles: &mut Styles,
     edits: &mut Vec<Splice>,
     reconcile: bool,
-) -> Result<bool> {
+) -> Result<()> {
     use crate::worksheet::validation::{MAX_LOGICAL_CELLS, MAX_PHYSICAL_RUNS};
-    let mut skipped = false;
     let xml = grid.xml;
     let limit = MAX_LOGICAL_CELLS as u64 - u64::from(super::super::MAX_COLUMNS);
     let mut upper = grid.spans.len() as u64;
@@ -155,7 +154,7 @@ pub(super) fn project(
             .saturating_add(rules.ranges.len().saturating_mul(2))
             > MAX_PHYSICAL_RUNS
     {
-        skipped = !rules.ranges.is_empty();
+        rules.maps.clear();
         rules.ranges.clear();
     }
     for &((a, b, c, d), _) in &rules.ranges {
@@ -171,13 +170,12 @@ pub(super) fn project(
             total = total.saturating_add(charge);
             if total > limit && charge != 0 {
                 rules.ranges.retain(|&(_, j)| j < i);
-                skipped = true;
+                rules.maps.truncate(i);
                 break;
             }
         }
     }
-    walk(grid, rules, styles, edits, reconcile, &mut [])?;
-    Ok(skipped)
+    walk(grid, rules, styles, edits, reconcile, &mut [])
 }
 
 #[cold]

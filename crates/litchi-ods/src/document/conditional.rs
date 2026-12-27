@@ -49,7 +49,9 @@ impl Edit {
             self.maps_allowed(),
             self.before.limits.package_bytes,
         )?;
+        let step = self.steps.len();
         self.stage_feature("conditional-format.add", sheet, bytes)?;
+        self.added_rules.push((step, position));
         Ok(position)
     }
 
@@ -110,9 +112,17 @@ impl Edit {
             return Ok(());
         }
         let explicit = |sheet: &str| {
+            if let Some(&(_, first)) = self
+                .added_rules
+                .iter()
+                .find(|&&(i, _)| self.steps.get(i).is_some_and(|step| step.target == sheet))
+            {
+                return Some(first..usize::MAX);
+            }
             self.steps
                 .iter()
                 .any(|s| s.target == sheet && s.op.starts_with("conditional-format."))
+                .then_some(0..0)
         };
         let mut skipped = false;
         if let Some(bytes) = maps::refresh(
@@ -120,14 +130,14 @@ impl Edit {
             &self.before.package,
             self.before.limits.package_bytes,
             match self.steps.as_slice() {
-                [step] if step.op == "sheet.remove" => maps::Update::Sheet(&step.target),
+                [step] if step.op == "sheet.remove" => maps::Update::Sheet(&step.target, 0..0),
                 [step]
                     if matches!(
                         step.op.as_str(),
                         "conditional-format.add" | "conditional-format.edit"
                     ) =>
                 {
-                    maps::Update::Sheet(&step.target)
+                    maps::Update::Sheet(&step.target, explicit(&step.target).unwrap_or(0..0))
                 },
                 _ => maps::Update::Changed(&explicit),
             },
@@ -135,7 +145,7 @@ impl Edit {
         )? {
             self.stage_spliced("conditional-format.edit", "cells", bytes)?;
         }
-        self.calc_only |= skipped && self.steps.iter().any(|s| s.op == "conditional-format.add");
+        self.calc_only |= skipped;
         Ok(())
     }
 }

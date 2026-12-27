@@ -890,3 +890,6 @@ mod projection;
 
 #[path = "maps/namespaces.rs"]
 mod namespaces;
+
+#[path = "maps/warnings.rs"]
+mod warnings;

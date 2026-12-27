@@ -14,6 +14,7 @@ use super::{
 };
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 // The catalog and the grid use the same lookup for producer names,
 // aliases, semantic map keys and the ordinary style behind each map.
@@ -373,19 +374,23 @@ pub(super) fn edited(
     bytes: Vec<u8>,
     sheet: &str,
     max: usize,
+    affected: Range<usize>,
     skipped: &mut bool,
 ) -> Result<Vec<u8>> {
     let package = Archive::from_bytes(bytes)?;
-    Ok(
-        refresh(&package, &package, max, Update::Sheet(sheet), skipped)?
-            .unwrap_or_else(|| package.into_bytes()),
-    )
+    Ok(refresh(
+        &package,
+        &package,
+        max,
+        Update::Sheet(sheet, affected),
+        skipped,
+    )?
+    .unwrap_or_else(|| package.into_bytes()))
 }
 
-#[derive(Clone, Copy)]
 pub(crate) enum Update<'a> {
-    Changed(&'a dyn Fn(&str) -> bool),
-    Sheet(&'a str),
+    Changed(&'a dyn Fn(&str) -> Option<Range<usize>>),
+    Sheet(&'a str, Range<usize>),
     Reconcile(&'a str),
 }
 
@@ -444,7 +449,7 @@ pub(crate) fn refresh(
             Some((prev, index))
         });
         let ignore = match update {
-            Update::Sheet(name) | Update::Reconcile(name) => name != sheet,
+            Update::Sheet(name, _) | Update::Reconcile(name) => name != sheet,
             Update::Changed(_) => existing.is_some_and(|(prev, i)| {
                 old[prev[i].start..prev[i].end] == xml[spans[table].start..spans[table].end]
             }),
@@ -455,19 +460,28 @@ pub(crate) fn refresh(
         }
         let mut rules = Rules::default();
         let containers = super::drawing::direct(&spans, table, CALCEXT, "conditional-formats");
-        let mut declared = false;
+        // Rule positions and map positions differ when a Calc-only rule
+        // precedes a supported comparison. Track the last map needed by
+        // this request before the grid applies its sheet-wide cutoff.
+        let affected = match &update {
+            Update::Sheet(_, range) => Some(range.clone()),
+            Update::Reconcile(_) => None,
+            Update::Changed(explicit) => explicit(&sheet),
+        };
+        let mut needed = 0;
+        let mut declared = 0;
         for &container in &containers {
             for i in super::drawing::direct(&spans, container, CALCEXT, "conditional-format") {
-                declared = true;
                 let before = rules.maps.len();
                 rules.push(&parse_format(xml, &spans, i)?, &names);
-                *skipped |= before == rules.maps.len();
+                if affected.as_ref().is_some_and(|r| r.contains(&declared)) {
+                    needed = rules.maps.len();
+                    *skipped |= before == needed;
+                }
+                declared += 1;
             }
         }
-        if !declared
-            && !matches!(update, Update::Sheet(_))
-            && !matches!(update, Update::Changed(explicit) if explicit(&sheet))
-        {
+        if declared == 0 && affected.is_none() {
             let Some((prev, index)) = existing else {
                 styles.retain(xml, &spans, table)?;
                 continue;
@@ -501,13 +515,14 @@ pub(crate) fn refresh(
             table,
             sheet: &sheet,
         };
-        *skipped |= grid::project(
+        grid::project(
             &grid,
             &mut rules,
             &mut styles,
             &mut edits,
             matches!(update, Update::Reconcile(_)),
         )?;
+        *skipped |= needed > rules.maps.len();
     }
     if matches!(update, Update::Reconcile(_)) && !styles.inconsistent {
         return Ok(None);
