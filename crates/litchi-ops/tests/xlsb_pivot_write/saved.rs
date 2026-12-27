@@ -492,3 +492,34 @@ fn times_keep_the_order_of_the_user() {
         .collect();
     assert_eq!(amounts, ["20", "10", "40"]);
 }
+
+#[test]
+fn a_control_can_name_the_cache_by_its_own_number() {
+    use litchi_opc::{BlobPart, OpcPackage, PackURI, PackageWriter};
+    let file = rewrite(&saved().remove(SECOND).unwrap(), CACHE, |kind, b| {
+        let mut b = b.to_vec();
+        if kind == kind::BEGIN_PCD14 {
+            b[5..].copy_from_slice(&1_234_567u32.to_le_bytes());
+        }
+        vec![(kind, b)]
+    });
+    // The number of a control that is gone prevents nothing.
+    file.set(FIRST, props! {Key::wire("source")=>"A1:D3"})
+        .unwrap();
+    let mut package =
+        OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    package.add_part(Box::new(BlobPart::new(
+        PackURI::new("/xl/timelineCaches/timelineCache1.xml").unwrap(),
+        "application/vnd.ms-excel.timelineCache+xml".into(),
+        br#"<timelineCacheDefinition><state pivotCacheId="1234567"/></timelineCacheDefinition>"#
+            .to_vec(),
+    )));
+    let file = litchi_ops::open_bytes(PackageWriter::to_bytes(&package).unwrap()).unwrap();
+    for result in [
+        file.remove(FIRST),
+        file.set(FIRST, props! {Key::wire("source")=>"A1:D3"}),
+    ] {
+        let error = result.err().unwrap();
+        assert!(error.message().contains("timeline"), "{error}");
+    }
+}

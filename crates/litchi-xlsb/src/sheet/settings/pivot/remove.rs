@@ -79,7 +79,8 @@ impl Existing {
 
     pub(super) fn controls(&self, stage: &Staged, book: &Workbook) -> Result<Option<&'static str>> {
         let t = &self.report.table;
-        controls(stage, book, &t.sheet_name, &t.name, t.cache_id)
+        let id = control_number(stage, &self.cache)?.unwrap_or(t.cache_id);
+        controls(stage, book, &t.sheet_name, &t.name, id)
     }
 
     pub(super) fn areas(&self, book: &Workbook, sheet: usize) -> Result<Vec<Rect>> {
@@ -291,6 +292,21 @@ fn drop_cache(stage: &mut Staged, cache: &PackURI, id: u32) -> Result<()> {
     Ok(())
 }
 
+/// The number by which slicers and timelines name a cache, if it is not that
+/// of the workbook.
+#[inline(never)]
+fn control_number(stage: &Staged, cache: &PackURI) -> Result<Option<u32>> {
+    let mut records = Records::new(stage.blob(cache)?, stage.raw_limits());
+    while let Some(record) = records.step() {
+        let r = record?;
+        if r.kind() == kind::BEGIN_PCD14 {
+            let id = litchi_core::binary::read_u32_le_at(r.payload(), 5)?;
+            return Ok((id != 0).then_some(id));
+        }
+    }
+    Ok(None)
+}
+
 // A slicer, timeline or pivot chart can bind by name without a relationship
 // to the view. An unattached control can still own the cache by number.
 #[inline(never)]
@@ -301,12 +317,6 @@ fn controls(
     name: &str,
     id: u32,
 ) -> Result<Option<&'static str>> {
-    // Slicers and timelines name a cache by a number of their own, if it has one.
-    let own = book
-        .pivot_cache_definition(id)
-        .and_then(|cache| cache.ext14.as_ref())
-        .map_or(0, |ext| ext.cache_id.cast_unsigned());
-    let id = if own == 0 { id } else { own };
     let mut control = None;
     let wanted = super::excel_key(name);
     let tab = uses::tab(stage, book, sheet)?;

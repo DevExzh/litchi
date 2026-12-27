@@ -58,15 +58,15 @@ pub(super) fn check(stage: &Staged, old: &Existing, def: &PivotCacheDefinition) 
             | PCDIA_ERROR
             | PCDIA_MISSING => {},
             BEGIN_PCD_FIELD if ends_in_text(r.payload(), 20) => {},
-            // The definition has the settings of this extension. A slicer or
-            // a timeline that uses its number prevents a new cache.
+            // A slicer or a timeline that uses the number in this extension
+            // prevents a new cache. The flags are for data cubes.
             FRT_BEGIN if r.payload() == [2, 14, 0, 0] => {
                 for (kind, len) in [(BEGIN_PCD14, 9), (END_PCD14, 0), (FRT_END, 0)] {
-                    if !records
-                        .step()
-                        .transpose()?
-                        .is_some_and(|r| r.kind() == kind && r.len() == len)
-                    {
+                    if !records.step().transpose()?.is_some_and(|r| {
+                        r.kind() == kind
+                            && r.len() == len
+                            && r.payload().get(4).is_none_or(|flags| *flags == 0)
+                    }) {
                         return Err(lost("an unknown extension of the pivot cache"));
                     }
                 }
@@ -116,7 +116,6 @@ pub(super) fn check(stage: &Staged, old: &Existing, def: &PivotCacheDefinition) 
 /// The first setting of a cache that a new one would not have.
 #[inline(never)]
 fn setting(def: &PivotCacheDefinition) -> Option<&'static str> {
-    let ext = def.ext14.as_ref();
     let range = def.source.as_ref().and_then(|s| s.worksheet.as_ref());
     [
         (
@@ -138,15 +137,7 @@ fn setting(def: &PivotCacheDefinition) -> Option<&'static str> {
             "the number of deleted items to retain",
         ),
         (
-            def.cube_functions
-                || def.support_subquery
-                || def.support_attrib_drill
-                || ext.is_some_and(|e| {
-                    e.slicer_data
-                        || e.server_support_subquery_calc_mem
-                        || e.server_support_subquery_non_visual
-                        || e.server_support_add_calc_mems
-                }),
+            def.cube_functions || def.support_subquery || def.support_attrib_drill,
             "settings of a data cube",
         ),
     ]

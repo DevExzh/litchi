@@ -66,10 +66,10 @@ impl<'a> Looks<'a> {
     fn text(&self, row: u32, column: u32) -> Option<String> {
         let start = self.area.start();
         let at = (start.row().get() + row, start.column().get() + column);
-        match self.grid.cell_at(at).ok()??.value() {
-            CellValue::String(text) => Some(text.clone()),
-            _ => None,
-        }
+        let CellValue::String(text) = self.grid.cell_at(at).ok()??.value() else {
+            return None;
+        };
+        Some(text.clone())
     }
 
     pub(super) fn location(&mut self, b: &[u8]) -> Result<()> {
