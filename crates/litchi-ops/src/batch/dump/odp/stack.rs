@@ -31,7 +31,7 @@ impl<'a> Stack<'a> {
         depth: usize,
         layer: Layer,
     ) {
-        for i in effective(&mut siblings.iter(), None) {
+        for i in effective(&mut siblings.iter(), &[]) {
             let object = &siblings[i];
             if layer == Layer::Groups
                 && object.kind() == ObjectKind::Group
@@ -68,7 +68,7 @@ impl<'a> Stack<'a> {
             .iter()
             .enumerate()
             .filter_map(|(i, &(object, _))| (prefix[i] != prefix[i + 1]).then_some(object));
-        effective(&mut emitted, None).into_iter().eq(0..count)
+        effective(&mut emitted, &[]).into_iter().eq(0..count)
     }
 
     pub(super) fn close(self, path: &str, prefix: &[usize], out: &mut Out, limit: usize) -> bool {

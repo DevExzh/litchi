@@ -503,3 +503,19 @@ fn an_unindexed_sibling_group_keeps_its_original_tag() {
         .unwrap();
     assert!(xml(&appended.file).contains(tag));
 }
+
+#[test]
+fn appending_to_an_ordered_slide_needs_no_renumbering() {
+    let body = format!("{}{}", drawing("A", Some(0)), drawing("B", Some(1)))
+        .replace("d:z-index=\"1\"", "d:z-index = '001'");
+    let file = page(&body);
+    let result = file
+        .add(
+            "/slide[2]",
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "2cm")
+                .prop(Key::wire("height"), "2cm"),
+        )
+        .unwrap();
+    assert!(xml(&result.file).contains(&body));
+}

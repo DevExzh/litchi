@@ -14,19 +14,17 @@ use litchi_odp::scene::{Object, ObjectRef};
 /// children in XML order. Ties keep their original order.
 pub(crate) fn effective(
     objects: &mut dyn Iterator<Item = &Object>,
-    added: Option<u32>,
+    added: &[Option<u32>],
 ) -> Vec<usize> {
     let mut free = Vec::new();
     let mut indexed = Vec::new();
-    for (i, o) in objects.enumerate() {
-        if let Some(z) = o.z_index().and_then(|v| v.trim().parse::<u32>().ok()) {
+    let indices = objects.map(|o| o.z_index().and_then(|v| v.trim().parse::<u32>().ok()));
+    for (i, z) in indices.chain(added.iter().copied()).enumerate() {
+        if let Some(z) = z {
             indexed.push((z as usize, i));
         } else {
             free.push(i);
         }
-    }
-    if let Some(z) = added {
-        indexed.push((z as usize, free.len() + indexed.len()));
     }
     let len = indexed.len() + free.len();
     if indexed.is_empty() {
@@ -83,7 +81,7 @@ pub(super) fn normalize(scene: &super::Scene, xml: &str, plan: &mut super::Plan)
     use std::collections::HashMap;
     let mut requested = std::mem::take(&mut plan.cell_text);
     let mut positions = HashMap::new();
-    let mut levels = std::collections::BTreeMap::new();
+    let mut levels = Vec::new();
     for change in &requested {
         let object = match change {
             Change::Ungroup { object } | Change::RemoveObject { object } => object,
@@ -102,7 +100,7 @@ pub(super) fn normalize(scene: &super::Scene, xml: &str, plan: &mut super::Plan)
             if objects.iter().any(|o| o.z_index().is_some())
                 && (inner.is_some() || scene.can_reorder(xml, objects))
             {
-                let order = effective(&mut objects.iter(), None);
+                let order = effective(&mut objects.iter(), &[]);
                 inverse.resize(objects.len(), 0);
                 for (slot, &i) in order.iter().enumerate() {
                     inverse[i] = slot;
@@ -117,10 +115,11 @@ pub(super) fn normalize(scene: &super::Scene, xml: &str, plan: &mut super::Plan)
                     }
                 }
                 if !order.iter().copied().eq(0..order.len()) {
-                    levels
-                        .entry(list.path.len())
-                        .or_insert_with(Vec::new)
-                        .push((list.clone(), order));
+                    let depth = list.path.len();
+                    if levels.len() <= depth {
+                        levels.resize_with(depth + 1, Vec::new);
+                    }
+                    levels[depth].push((list.clone(), order));
                 }
             }
             positions.insert(list.clone(), inverse);
@@ -144,8 +143,10 @@ pub(super) fn normalize(scene: &super::Scene, xml: &str, plan: &mut super::Plan)
             _ => {},
         }
     }
-    for lists in levels.into_values().rev() {
-        plan.changes.push(Change::ReorderLists(lists));
+    for lists in levels.into_iter().rev() {
+        if !lists.is_empty() {
+            plan.changes.push(Change::ReorderLists(lists));
+        }
     }
     plan.changes.extend(requested);
 }
@@ -218,7 +219,7 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
             if objects.iter().any(|o| o.z_index().is_some())
                 && scene.can_reorder(file.content_xml()?, objects)
             {
-                let mut order = effective(&mut objects.iter(), None);
+                let mut order = effective(&mut objects.iter(), &[]);
                 let from = order
                     .iter()
                     .position(|&i| i == object.path[0])
@@ -325,9 +326,13 @@ pub(super) fn insertion(
         }
         return (Vec::new(), edits, n);
     }
-    let mut order = effective(&mut objects.iter(), None);
+    let mut order = effective(&mut objects.iter(), &[]);
+    let after = effective(&mut objects.iter(), &[z]);
+    if z.is_none() && order.iter().copied().eq(0..n) && after.iter().copied().eq(0..=n) {
+        return (Vec::new(), Vec::new(), n);
+    }
     let position = if z.is_some() {
-        effective(&mut objects.iter(), z)
+        after
             .iter()
             .position(|&i| i == n)
             .expect("inserted drawing")
