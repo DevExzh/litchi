@@ -472,3 +472,32 @@ fn missing_override_ordinals_cannot_show_a_different_lists_marker_in_word() {
         );
     }
 }
+
+#[test]
+fn a_dump_with_more_runs_than_commands_still_replays() {
+    let mut src = three_items();
+    let at = src.find(r"{\pard").unwrap();
+    src.truncate(at);
+    src.push_str(&r"{\pard\plain\ls1\ilvl0 Item\par}".repeat(5_001));
+    src.push('}');
+    let file = open_bytes(src.into_bytes()).unwrap();
+    let dump = file.dump().unwrap();
+    assert!(dump.items().len() <= 10_000);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("limit"))
+    );
+    let replay = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let bytes = replay.file().to_bytes().unwrap();
+    let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+    assert_eq!(doc.paragraph_count(), 5001);
+    assert!(
+        doc.body()
+            .paragraphs()
+            .all(|p| p.to_text() == "Item" && p.format().list_override() == Some(1))
+    );
+}

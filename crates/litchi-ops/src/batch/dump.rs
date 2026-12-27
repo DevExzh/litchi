@@ -1135,8 +1135,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             #[cfg(feature = "rtf")]
             if let Node::Rtf(node) = &child {
                 let file = node.file();
-                rtf::objects::append(out, file, "/body");
-                rtf::stories::append(out, file, &doc)?;
+                if !rtf::compact(out, file) {
+                    rtf::objects::append(out, file, "/body");
+                    rtf::stories::append(out, file, &doc)?;
+                }
             }
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)

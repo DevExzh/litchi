@@ -298,3 +298,75 @@ pub(super) fn number(out: &mut Out, node: &Node<'_>, props: &mut Props<'static>)
         );
     }
 }
+
+/// One command per paragraph for bodies whose ordinary run script would
+/// exceed the batch limit or emit too many Unicode controls on replay.
+/// Keep the replayable prefix so later references never outlive their list.
+pub(super) fn compact(out: &mut Out, file: &crate::format::rtf::Rtf) -> bool {
+    let limits = SemanticLimits::default();
+    let body = file.package().body();
+    let max = limits.max_operations();
+    let mut events = litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS;
+    if out.items.len() <= max
+        && (!out.limit_rtf_scripts
+            || file
+                .package()
+                .text()
+                .encode_utf16()
+                .count()
+                .saturating_add(out.items.len().saturating_mul(32))
+                < events)
+    {
+        return false;
+    }
+    let mut budget = limits.max_staged_bytes();
+    let mut paragraphs = body.paragraphs();
+    let mut count = 1;
+    out.items.retain_mut(|item| {
+        if item.command.as_str() == "meta" {
+            return true;
+        }
+        if count >= max
+            || item.kind.as_deref() != Some("paragraph")
+            || item.parent.as_deref() != Some("/body")
+        {
+            return false;
+        }
+        let Some(p) = paragraphs.next() else {
+            return false;
+        };
+        let props = item.props.get_or_insert_with(Props::new);
+        props.retain(&mut |key, _| {
+            matches!(key, "align" | "numId" | "listStyle" | "numLevel" | "start")
+        });
+        let definition = props.get(Key::wire("listStyle")).is_some();
+        let text = p.to_text().replace(char::is_control, " ");
+        let charge = text.len()
+            + size_of::<litchi_rtf::edit::ParagraphAppearance>()
+            + size_of::<String>()
+            + if definition { 2048 } else { 0 };
+        // The text writer emits plain ASCII spans directly. Escaped bytes
+        // and UTF-16 units each need a control and possibly a fallback.
+        let controls = 32
+            + if definition { 256 } else { 0 }
+            + 2 * text
+                .bytes()
+                .filter(|b| !b.is_ascii() || matches!(*b, b'{' | b'}' | b'\\'))
+                .count();
+        if charge > budget || controls > events {
+            count = max;
+            return false;
+        }
+        budget -= charge;
+        events -= controls;
+        if props.get(Key::wire("numId")).is_none() {
+            props.push(Key::wire("listStyle"), "none");
+        }
+        props.push(Key::wire("text"), text);
+        count += 1;
+        true
+    });
+    out.warnings.push(Error::new(Code::UnsupportedElement,
+        "dump kept RTF body text and supported list settings within replay limits, flattening inline controls and omitting other formatting, objects, tables, stories and any remaining paragraphs"));
+    true
+}
