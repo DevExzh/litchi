@@ -54,9 +54,11 @@ fn padding(grid: &Grid<'_>, run: &RowRun, styles: &mut Styles, row: bool) -> Res
     Ok(cursor == s.close_start)
 }
 
+#[inline(never)]
 fn blank_cell() -> String {
     format!(r#"<table:table-cell xmlns:cfpad="{TABLE}"/>"#)
 }
+#[inline(never)]
 fn blank_row() -> String {
     format!(r#"<table:table-row xmlns:cfpad="{TABLE}">"#)
 }
@@ -419,17 +421,13 @@ fn walk(
                 replacement.push_str(&tag);
                 replacement.push_str(&body);
                 replacement.push_str("</table:table-row>");
-            } else if count != run.repeat {
+            } else {
                 let parts = [
-                    (s.start..s.tag_end, tag.as_bytes().to_vec()),
+                    (s.start..s.tag_end, tag.into_bytes()),
                     (s.tag_end..s.close_start, body.into_bytes()),
                 ];
                 // The individual cell fragments already omitted every later anchor.
                 replacement.push_str(&grid.fragment(run, count, ROWS, &parts, true)?);
-            } else {
-                replacement.push_str(&tag);
-                replacement.push_str(&body);
-                replacement.push_str(&xml[s.close_start..s.end]);
             }
             if end == run.first.saturating_add(run.repeat) {
                 edits.push((s.start..s.end, compact(std::mem::take(&mut replacement))?));

@@ -1031,7 +1031,7 @@ fn write_date_is(out: &mut String, date_is: &DateIs, style: &str) {
 }
 
 #[inline(never)]
-fn write_attribute(out: &mut String, name: &str, value: &str) {
+pub(crate) fn write_attribute(out: &mut String, name: &str, value: &str) {
     out.push(' ');
     out.push_str(name);
     out.push_str("=\"");

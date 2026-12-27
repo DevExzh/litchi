@@ -2,7 +2,7 @@
 //! Copy the source style's properties, including attributes we don't model.
 
 use super::super::{append_automatic_styles, drawing};
-use super::{BTreeMap, OFFICE, Result, STYLE, Span, Splice, attribute, is_element, rule};
+use super::{BTreeMap, OFFICE, Result, STYLE, Span, Splice, attribute, is_element, lookup, rule};
 use crate::advanced::{replace_attribute_value, write_style_open};
 
 struct Binding {
@@ -25,6 +25,7 @@ pub(super) struct Styles {
     next: usize,
 }
 
+#[inline(never)]
 fn plain(parent: &str) -> Result<String> {
     let mut tag = String::new();
     write_style_open(
@@ -49,19 +50,15 @@ impl Styles {
             ..Self::default()
         };
         for (index, s) in spans.iter().enumerate() {
-            if !is_element(s, STYLE, "style")
-                || !s
-                    .parent
-                    .is_some_and(|p| is_element(&spans[p], OFFICE, "automatic-styles"))
+            if !s
+                .parent
+                .is_some_and(|p| is_element(&spans[p], OFFICE, "automatic-styles"))
             {
                 continue;
             }
-            let Some(name) = super::style_attr(xml, spans, index, "name")? else {
+            let Some(name) = super::cell_style(xml, spans, index)? else {
                 continue;
             };
-            if super::style_attr(xml, spans, index, "family")?.as_deref() != Some("table-cell") {
-                continue;
-            }
             let mut base = xml[s.start..s.tag_end].to_owned();
             if !base.starts_with("<style:style ") || !base.contains(" style:name=") {
                 let (_, mut attrs, empty) = super::super::tag_parts(&base)?;
@@ -106,15 +103,17 @@ impl Styles {
                     used: false,
                 });
             }
-            if let Some(alias) = super::style_attr(xml, spans, index, "display-name")? {
-                styles.bases.entry(alias).or_insert_with(|| base.clone());
+            if let Some(alias) = super::style_attr(xml, spans, index, "display-name")?
+                && lookup(&styles.bases, &alias).is_none()
+            {
+                styles.bases.insert(alias, base.clone());
             }
             styles.bases.insert(name.clone(), base.clone());
             base.push_str(&maps);
             styles.names.insert(base, name);
         }
         for (alias, name) in names {
-            if !styles.bases.contains_key(alias) {
+            if lookup(&styles.bases, alias).is_none() {
                 styles.bases.insert(alias.clone(), plain(name)?);
             }
             styles.names.insert(plain(name)?, name.clone());
@@ -123,8 +122,8 @@ impl Styles {
     }
 
     pub(super) fn plain_map(&mut self, name: &str) -> Result<bool> {
-        if let Some(&i) = self.mapped.get(name)
-            && self.bases.get(name) == Some(&plain("")?)
+        if let Some(&i) = lookup(&self.mapped, name)
+            && lookup(&self.bases, name) == Some(&plain("")?)
         {
             self.bindings[i].touched = true;
             return Ok(true);
@@ -133,17 +132,14 @@ impl Styles {
     }
 
     pub(super) fn mapped(&self, name: &str) -> bool {
-        self.mapped.contains_key(name)
+        lookup(&self.mapped, name).is_some()
     }
 
     // Compare the actual assignment, not the style chosen by interning.
     // Defaults participate only where the cell has no direct style.
     pub(super) fn check(&mut self, current: &str, default: &str, maps: &str) {
         let name = if current.is_empty() { default } else { current };
-        let actual = self
-            .mapped
-            .get(name)
-            .map_or("", |&i| self.bindings[i].maps.as_str());
+        let actual = lookup(&self.mapped, name).map_or("", |&i| self.bindings[i].maps.as_str());
         self.inconsistent |= actual != maps;
     }
 
@@ -166,11 +162,11 @@ impl Styles {
         if maps.is_empty() && !self.mapped(current) {
             return Ok(current.to_owned());
         }
-        if let Some(&i) = self.mapped.get(current) {
+        if let Some(&i) = lookup(&self.mapped, current) {
             self.bindings[i].touched = true;
         }
         let name = if current.is_empty() { default } else { current };
-        let mut base = match self.bases.get(name) {
+        let mut base = match lookup(&self.bases, name) {
             Some(b) => b.clone(),
             None => plain(name)?,
         };
@@ -178,13 +174,13 @@ impl Styles {
             return Ok(String::new());
         }
         base.push_str(maps);
-        let selected = if let Some(name) = self.names.get(&base) {
+        let selected = if let Some(name) = lookup(&self.names, &base) {
             name.clone()
         } else {
             let name = loop {
                 self.next += 1;
                 let name = format!("LitchiMap{}", self.next);
-                if !self.bases.contains_key(&name) {
+                if lookup(&self.bases, &name).is_none() {
                     break name;
                 }
             };
@@ -203,7 +199,7 @@ impl Styles {
             self.names.insert(base, name.clone());
             name
         };
-        if let Some(&i) = self.mapped.get(&selected) {
+        if let Some(&i) = lookup(&self.mapped, &selected) {
             self.bindings[i].used = true;
         }
         Ok(selected)
@@ -225,7 +221,7 @@ impl Styles {
                 _ => continue,
             };
             if let Some(name) = attribute(xml, s, key)?
-                && let Some(&i) = self.mapped.get(&name)
+                && let Some(&i) = lookup(&self.mapped, &name)
             {
                 self.bindings[i].used = true;
             }

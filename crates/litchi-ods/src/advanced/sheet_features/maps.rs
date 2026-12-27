@@ -13,6 +13,24 @@ use super::{
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+// The catalog and the grid use the same lookup for producer names,
+// aliases, semantic map keys and the ordinary style behind each map.
+#[inline(never)]
+fn lookup<'a, T>(entries: &'a BTreeMap<String, T>, key: &str) -> Option<&'a T> {
+    entries.get(key)
+}
+
+#[inline(never)]
+fn cell_style(xml: &str, spans: &[Span], i: usize) -> Result<Option<String>> {
+    if is_element(&spans[i], STYLE, "style")
+        && style_attr(xml, spans, i, "family")?.as_deref() == Some("table-cell")
+    {
+        style_attr(xml, spans, i, "name")
+    } else {
+        Ok(None)
+    }
+}
+
 pub(in crate::advanced) fn condition(
     value: &str,
     formula: &dyn Fn(&str) -> bool,
@@ -79,6 +97,7 @@ fn rule(xml: &str, spans: &[Span], i: usize) -> Result<Option<cf::Condition>> {
     }))
 }
 
+#[inline(never)]
 fn merge_rect(rects: &mut Vec<Rect>, r: Rect) {
     if let Some(last) = rects.last_mut() {
         if last.0 == r.0 && last.2 == r.2 && last.3 + 1 == r.1 {
@@ -106,13 +125,8 @@ pub(super) fn imported(
     let mut assignments = Vec::new();
     let mut keys = BTreeMap::new();
     let mut rules = Vec::new();
-    for (i, s) in spans.iter().enumerate().take(table) {
-        if !is_element(s, STYLE, "style")
-            || style_attr(xml, spans, i, "family")?.as_deref() != Some("table-cell")
-        {
-            continue;
-        }
-        let Some(name) = style_attr(xml, spans, i, "name")? else {
+    for i in 0..table {
+        let Some(name) = cell_style(xml, spans, i)? else {
             continue;
         };
         let mut list = Vec::new();
@@ -131,10 +145,10 @@ pub(super) fn imported(
                 rule.apply_style_name,
                 rule.base_cell_address.as_deref().unwrap_or("")
             );
-            while keys.get(&key).is_some_and(|i| list.contains(i)) {
+            while lookup(&keys, &key).is_some_and(|i| list.contains(i)) {
                 key.push('\0');
             }
-            let index = if let Some(&index) = keys.get(&key) {
+            let index = if let Some(&index) = lookup(&keys, &key) {
                 index
             } else {
                 let index = rules.len();
@@ -156,7 +170,7 @@ pub(super) fn imported(
     let mut columns = Vec::new();
     for c in super::column_runs(xml, spans, table)? {
         if let Some(name) = attribute(xml, &spans[c.span], b"table:default-cell-style-name")?
-            && by_name.contains_key(&name)
+            && lookup(&by_name, &name).is_some()
         {
             columns.push((c.first, c.first.saturating_add(c.repeat), name));
         }
@@ -165,7 +179,7 @@ pub(super) fn imported(
     for row in row_runs(xml, spans, table)? {
         let default = attribute(xml, &spans[row.span], b"table:default-cell-style-name")?;
         let mut record = |name: &str, first: u32, end: u32| {
-            let Some(&slot) = by_name.get(name) else {
+            let Some(&slot) = lookup(&by_name, name) else {
                 return;
             };
             let rects = &mut assignments[slot].1;
@@ -334,20 +348,17 @@ struct Rules {
 #[cold]
 fn render(rule: &cf::Condition, names: &BTreeMap<String, String>) -> Option<String> {
     let test = expression(&rule.condition)?;
-    let name = names
-        .get(&rule.apply_style_name)
-        .unwrap_or(&rule.apply_style_name);
-    let mut map = format!(
-        r#"<style:map style:condition="of:{}" style:apply-style-name="{}""#,
-        escape_xml(&test),
-        escape_xml(name)
-    );
+    let name = lookup(names, &rule.apply_style_name).unwrap_or(&rule.apply_style_name);
+    let mut map = String::from("<style:map");
+    cf::write_attribute(&mut map, "style:condition", &format!("of:{test}"));
+    cf::write_attribute(&mut map, "style:apply-style-name", name);
     if let Some(base) = &rule.base_cell_address {
         let normalized = parse_address(base).and_then(|(sheet, rect)| Some(address(&sheet?, rect)));
-        map.push_str(&format!(
-            r#" style:base-cell-address="{}""#,
-            escape_xml(normalized.as_deref().unwrap_or(base))
-        ));
+        cf::write_attribute(
+            &mut map,
+            "style:base-cell-address",
+            normalized.as_deref().unwrap_or(base),
+        );
     }
     map.push_str("/>");
     Some(map)
@@ -359,7 +370,7 @@ impl Rules {
             let cf::Rule::Condition(rule) = rule else {
                 continue;
             };
-            if !names.contains_key(&rule.apply_style_name) {
+            if lookup(names, &rule.apply_style_name).is_none() {
                 continue;
             }
             let Some(map) = render(rule, names) else {
@@ -418,11 +429,8 @@ pub(crate) fn refresh(
     let mut names = BTreeMap::new();
     if let Some(styles) = package.styles_xml() {
         let common = scan(styles)?;
-        for (i, s) in common.iter().enumerate() {
-            if is_element(s, STYLE, "style")
-                && style_attr(styles, &common, i, "family")?.as_deref() == Some("table-cell")
-                && let Some(name) = style_attr(styles, &common, i, "name")?
-            {
+        for i in 0..common.len() {
+            if let Some(name) = cell_style(styles, &common, i)? {
                 if let Some(display) = style_attr(styles, &common, i, "display-name")? {
                     names.insert(display, name.clone());
                 }
@@ -452,7 +460,7 @@ pub(crate) fn refresh(
             continue;
         };
         let existing = previous.as_deref().and_then(|prev| {
-            let index = *originals.get(&sheet)?;
+            let index = *lookup(&originals, &sheet)?;
             Some((prev, index))
         });
         let ignore = match update {

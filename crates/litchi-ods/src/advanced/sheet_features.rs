@@ -820,8 +820,32 @@ fn drawing(
     })
 }
 
-fn bool_attr(xml: &str, span: &Span, name: &[u8]) -> Result<Option<bool>> {
-    Ok(attribute(xml, span, name)?.map(|value| value == "true"))
+// Conditional styles and thresholds read several attributes of each tag.
+// Decode it once and move each requested value into the rule.
+struct RuleFields(Vec<(String, String)>);
+
+impl RuleFields {
+    #[inline(never)]
+    fn read(xml: &str, span: &Span) -> Result<Self> {
+        Ok(Self(tag_parts(&xml[span.start..span.tag_end])?.1))
+    }
+
+    #[inline(never)]
+    fn take(&mut self, key: &str) -> Option<String> {
+        let at = self.0.iter().position(|(name, _)| name == key)?;
+        Some(self.0.swap_remove(at).1)
+    }
+
+    #[inline(never)]
+    fn flag(&mut self, key: &str) -> Option<bool> {
+        self.take(key).map(|value| value == "true")
+    }
+
+    #[inline(never)]
+    fn threshold(&mut self) -> Result<(cf::EntryType, String)> {
+        let kind = cf::EntryType::parse(&self.take("calcext:type").unwrap_or_default())?;
+        Ok((kind, self.take("calcext:value").unwrap_or_default()))
+    }
 }
 
 /// Parse one `calcext:conditional-format`.
@@ -843,27 +867,22 @@ fn parse_format(xml: &str, spans: &[Span], index: usize) -> Result<Format> {
         if rule.parent != Some(index) || rule.namespace.as_deref() != Some(CALCEXT) {
             continue;
         }
-        let entry_type = |entry: &Span| -> Result<cf::EntryType> {
-            cf::EntryType::parse(&attribute(xml, entry, b"calcext:type")?.unwrap_or_default())
-        };
-        let value = |entry: &Span| -> Result<String> {
-            Ok(attribute(xml, entry, b"calcext:value")?.unwrap_or_default())
-        };
+        let mut fields = RuleFields::read(xml, rule)?;
         let parsed = match rule.local.as_str() {
             "condition" => cf::Rule::Condition(cf::Condition {
-                condition: value(rule)?,
-                apply_style_name: attribute(xml, rule, b"calcext:apply-style-name")?
-                    .unwrap_or_default(),
-                base_cell_address: attribute(xml, rule, b"calcext:base-cell-address")?,
+                condition: fields.take("calcext:value").unwrap_or_default(),
+                apply_style_name: fields.take("calcext:apply-style-name").unwrap_or_default(),
+                base_cell_address: fields.take("calcext:base-cell-address"),
             }),
             "color-scale" => {
                 let mut entries = Vec::new();
                 for entry in children(spans, child, CALCEXT, "color-scale-entry") {
-                    let entry = &spans[entry];
+                    let mut entry = RuleFields::read(xml, &spans[entry])?;
+                    let (entry_type, value) = entry.threshold()?;
                     entries.push(cf::ColorScaleEntry {
-                        entry_type: entry_type(entry)?,
-                        value: value(entry)?,
-                        color: attribute(xml, entry, b"calcext:color")?.unwrap_or_default(),
+                        entry_type,
+                        value,
+                        color: entry.take("calcext:color").unwrap_or_default(),
                     });
                 }
                 cf::Rule::ColorScale(cf::ColorScale { entries })
@@ -871,51 +890,49 @@ fn parse_format(xml: &str, spans: &[Span], index: usize) -> Result<Format> {
             "data-bar" => {
                 let mut entries = Vec::new();
                 for entry in children(spans, child, CALCEXT, "formatting-entry") {
-                    let entry = &spans[entry];
-                    entries.push(cf::DataBarEntry {
-                        entry_type: entry_type(entry)?,
-                        value: value(entry)?,
-                    });
+                    let mut entry = RuleFields::read(xml, &spans[entry])?;
+                    let (entry_type, value) = entry.threshold()?;
+                    entries.push(cf::DataBarEntry { entry_type, value });
                 }
                 cf::Rule::DataBar(cf::DataBar {
-                    positive_color: attribute(xml, rule, b"calcext:positive-color")?,
-                    negative_color: attribute(xml, rule, b"calcext:negative-color")?,
-                    gradient: bool_attr(xml, rule, b"calcext:gradient")?,
-                    axis_position: attribute(xml, rule, b"calcext:axis-position")?
+                    positive_color: fields.take("calcext:positive-color"),
+                    negative_color: fields.take("calcext:negative-color"),
+                    gradient: fields.flag("calcext:gradient"),
+                    axis_position: fields
+                        .take("calcext:axis-position")
                         .map(|position| cf::DataBarAxisPosition::parse(&position))
                         .transpose()?,
-                    show_value: bool_attr(xml, rule, b"calcext:show-value")?,
-                    axis_color: attribute(xml, rule, b"calcext:axis-color")?,
-                    min_length: attribute(xml, rule, b"calcext:min-length")?,
-                    max_length: attribute(xml, rule, b"calcext:max-length")?,
+                    show_value: fields.flag("calcext:show-value"),
+                    axis_color: fields.take("calcext:axis-color"),
+                    min_length: fields.take("calcext:min-length"),
+                    max_length: fields.take("calcext:max-length"),
                     entries,
                 })
             },
             "icon-set" => {
                 let mut entries = Vec::new();
                 for entry in children(spans, child, CALCEXT, "formatting-entry") {
-                    let entry = &spans[entry];
+                    let mut entry = RuleFields::read(xml, &spans[entry])?;
+                    let (entry_type, value) = entry.threshold()?;
                     entries.push(cf::IconSetEntry {
-                        entry_type: entry_type(entry)?,
-                        value: value(entry)?,
-                        greater_equal: bool_attr(xml, entry, b"calcext:greater-equal")?,
+                        entry_type,
+                        value,
+                        greater_equal: entry.flag("calcext:greater-equal"),
                     });
                 }
                 cf::Rule::IconSet(cf::IconSet {
                     icon_set_type: cf::IconSetType::parse(
-                        &attribute(xml, rule, b"calcext:icon-set-type")?.unwrap_or_default(),
+                        &fields.take("calcext:icon-set-type").unwrap_or_default(),
                     )?,
-                    show_value: bool_attr(xml, rule, b"calcext:show-value")?,
-                    custom: bool_attr(xml, rule, b"calcext:custom")?,
+                    show_value: fields.flag("calcext:show-value"),
+                    custom: fields.flag("calcext:custom"),
                     custom_icons: Vec::new(),
                     entries,
                 })
             },
             "date-is" => cf::Rule::DateIs(cf::DateIs {
-                date: cf::DateType::parse(
-                    &attribute(xml, rule, b"calcext:date")?.unwrap_or_default(),
-                )?,
-                style: attribute(xml, rule, b"calcext:style")?.unwrap_or_default(),
+                date: cf::DateType::parse(&fields.take("calcext:date").unwrap_or_default())?,
+                style: fields.take("calcext:style").unwrap_or_default(),
             }),
             _ => continue,
         };
@@ -1147,58 +1164,48 @@ fn put_format_style(
     let office_styles = spans.iter().position(|s| is_element(s, OFFICE, "styles"));
     let mut properties = String::new();
     if let Some(color) = &style.background {
-        properties.push_str(&format!(
-            "<style:table-cell-properties fo:background-color=\"{}\"/>",
-            escape_xml(color)
-        ));
+        properties.push_str("<style:table-cell-properties");
+        cf::write_attribute(&mut properties, "fo:background-color", color);
+        properties.push_str("/>");
     }
     let mut text = String::new();
     if let Some(color) = &style.color {
-        text.push_str(&format!(" fo:color=\"{}\"", escape_xml(color)));
+        cf::write_attribute(&mut text, "fo:color", color);
     }
-    if let Some(bold) = style.bold {
-        text.push_str(if bold {
-            " fo:font-weight=\"bold\""
-        } else {
-            " fo:font-weight=\"normal\""
-        });
-    }
-    if let Some(italic) = style.italic {
-        text.push_str(if italic {
-            " fo:font-style=\"italic\""
-        } else {
-            " fo:font-style=\"normal\""
-        });
-    }
-    if let Some(underline) = style.underline {
-        text.push_str(if underline {
-            " style:text-underline-style=\"solid\""
-        } else {
-            " style:text-underline-style=\"none\""
-        });
-    }
-    if let Some(strike) = style.strike {
-        text.push_str(if strike {
-            " style:text-line-through-style=\"solid\""
-        } else {
-            " style:text-line-through-style=\"none\""
-        });
+    for (flag, key, on, off) in [
+        (style.bold, "fo:font-weight", "bold", "normal"),
+        (style.italic, "fo:font-style", "italic", "normal"),
+        (
+            style.underline,
+            "style:text-underline-style",
+            "solid",
+            "none",
+        ),
+        (
+            style.strike,
+            "style:text-line-through-style",
+            "solid",
+            "none",
+        ),
+    ] {
+        if let Some(value) = flag {
+            cf::write_attribute(&mut text, key, if value { on } else { off });
+        }
     }
     if let Some(size) = style.size_pt {
         if !size.is_finite() || size <= 0.0 || size > 1_638.0 {
             return invalid("ODS conditional font size is out of range");
         }
-        text.push_str(&format!(" fo:font-size=\"{size}pt\""));
+        cf::write_attribute(&mut text, "fo:font-size", &format!("{size}pt"));
     }
     if let Some(font) = &style.font {
-        text.push_str(&format!(
-            " style:font-name=\"{}\" fo:font-family=\"{}\"",
-            escape_xml(font),
-            escape_xml(font)
-        ));
+        cf::write_attribute(&mut text, "style:font-name", font);
+        cf::write_attribute(&mut text, "fo:font-family", font);
     }
     if !text.is_empty() {
-        properties.push_str(&format!("<style:text-properties{text}/>"));
+        properties.push_str("<style:text-properties");
+        properties.push_str(&text);
+        properties.push_str("/>");
     }
     // Reuse an equal style this editor wrote.
     let mut highest = 0u32;
@@ -1235,9 +1242,10 @@ fn put_format_style(
         }
     }
     let name = format!("{LITCHI_CF_STYLE}{}", u64::from(highest) + 1);
-    let markup = format!(
-        "<style:style xmlns:style=\"{STYLE}\" xmlns:fo=\"{FO}\" style:name=\"{name}\" style:family=\"table-cell\" style:parent-style-name=\"Default\">{properties}</style:style>"
-    );
+    let mut markup = String::new();
+    super::write_style_open(&mut markup, &name, "table-cell", Some("Default"), None)?;
+    markup.push_str(&properties);
+    markup.push_str("</style:style>");
     if source_styles.is_none() {
         use litchi_odf_common::package::{Addition, rebuild_package};
         let package = Archive::from_bytes(source.to_vec())?;
@@ -1299,20 +1307,27 @@ pub fn format_styles(package: &[u8]) -> Result<BTreeMap<String, FormatStyle>> {
         }
         for child in children(&spans, index, STYLE, "text-properties") {
             let child = &spans[child];
-            let value = |name: &[u8]| attribute(&styles, child, name);
-            style.color = value(b"fo:color")?;
-            style.bold = value(b"fo:font-weight")?.map(|weight| {
+            let mut fields = RuleFields::read(&styles, child)?;
+            style.color = fields.take("fo:color");
+            style.bold = fields.take("fo:font-weight").map(|weight| {
                 weight == "bold" || weight.parse::<u32>().is_ok_and(|weight| weight >= 600)
             });
-            style.italic =
-                value(b"fo:font-style")?.map(|font| font == "italic" || font == "oblique");
-            style.underline = value(b"style:text-underline-style")?.map(|line| line != "none");
-            style.strike = value(b"style:text-line-through-style")?.map(|line| line != "none");
-            style.size_pt = value(b"fo:font-size")?.and_then(|size| {
+            style.italic = fields
+                .take("fo:font-style")
+                .map(|font| font == "italic" || font == "oblique");
+            style.underline = fields
+                .take("style:text-underline-style")
+                .map(|line| line != "none");
+            style.strike = fields
+                .take("style:text-line-through-style")
+                .map(|line| line != "none");
+            style.size_pt = fields.take("fo:font-size").and_then(|size| {
                 size.strip_suffix("pt")
                     .and_then(|size| size.trim().parse().ok())
             });
-            style.font = value(b"style:font-name")?.or(value(b"fo:font-family")?);
+            style.font = fields
+                .take("style:font-name")
+                .or(fields.take("fo:font-family"));
         }
         for color in [&mut style.background, &mut style.color]
             .into_iter()

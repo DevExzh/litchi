@@ -122,6 +122,7 @@ pub(super) enum Arg {
 }
 
 impl Arg {
+    #[inline(never)]
     fn of(scalar: Option<Scalar<'_>>) -> Self {
         match scalar {
             None => Self::Null,
@@ -135,6 +136,7 @@ impl Arg {
         }
     }
 
+    #[inline(never)]
     pub(super) fn text(&self) -> Option<String> {
         match self {
             Self::Null => None,
@@ -856,14 +858,20 @@ fn cf_type(value: &str) -> Option<CfType> {
 }
 
 /// The CF element words OfficeCLI adds directly.
+#[cold]
 pub(super) fn cf_element(name: &str) -> Option<&'static str> {
     if accepts("cf conditionalFormatting cfExtended", name) {
         return Some("");
     }
-    RULE_TYPES[..11]
+    element_word(&RULE_TYPES[..11], name)
+}
+
+#[inline(never)]
+fn element_word(kinds: &[(&'static str, CfKind)], name: &str) -> Option<&'static str> {
+    kinds
         .iter()
-        .map(|(names, _)| names.split_once(' ').map_or(*names, |n| n.0))
-        .find(|s| s.eq_ignore_ascii_case(name))
+        .map(|(names, _)| names.split_once(' ').map_or(*names, |p| p.0))
+        .find(|word| word.eq_ignore_ascii_case(name))
 }
 
 fn cf_operator(key: &'static str, value: &str) -> Result<usize> {
@@ -1173,7 +1181,7 @@ impl CfState {
             self.operator = operator;
         }
         if request.value.is_some() || request.value2.is_some() {
-            let mut values = self.values.clone();
+            let values = &mut self.values;
             values.resize(2, String::new());
             if let Some(value) = &request.value {
                 values[0].clone_from(value);
@@ -1181,10 +1189,7 @@ impl CfState {
             if let Some(value) = &request.value2 {
                 values[1].clone_from(value);
             }
-            self.values = values
-                .into_iter()
-                .filter(|value| !value.is_empty())
-                .collect();
+            values.retain(|value| !value.is_empty());
         }
         if request.formula.is_some() {
             self.formula.clone_from(&request.formula);
@@ -1219,8 +1224,8 @@ impl CfState {
     }
 
     fn apply_scale(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
-        let mut entries = match (&self.graphic, fresh) {
-            (Some(cf::Rule::ColorScale(scale)), false) => scale.entries.clone(),
+        let mut entries = match (self.graphic.take(), fresh) {
+            (Some(cf::Rule::ColorScale(scale)), false) => scale.entries,
             _ => vec![
                 cf::ColorScaleEntry::new(EntryType::Minimum, "0", "#f8696b"),
                 cf::ColorScaleEntry::new(EntryType::Maximum, "0", "#63be7b"),
@@ -1273,8 +1278,8 @@ impl CfState {
     }
 
     fn apply_bar(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
-        let mut bar = match (&self.graphic, fresh) {
-            (Some(cf::Rule::DataBar(bar)), false) => bar.clone(),
+        let mut bar = match (self.graphic.take(), fresh) {
+            (Some(cf::Rule::DataBar(bar)), false) => bar,
             _ => cf::DataBar::new(vec![
                 cf::DataBarEntry::new(EntryType::AutomaticMinimum, "0"),
                 cf::DataBarEntry::new(EntryType::AutomaticMaximum, "0"),
@@ -1323,8 +1328,8 @@ impl CfState {
     }
 
     fn apply_icons(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
-        let mut icons = match (&self.graphic, fresh) {
-            (Some(cf::Rule::IconSet(icons)), false) => icons.clone(),
+        let mut icons = match (self.graphic.take(), fresh) {
+            (Some(cf::Rule::IconSet(icons)), false) => icons,
             _ => icon_set(cf::IconSetType::ThreeTrafficLights1),
         };
         if let Some(kind) = request.iconset {
@@ -1341,7 +1346,7 @@ impl CfState {
 
     /// The leaf format over `ranges` of `sheet`.
     #[cold]
-    fn format(&self, sheet: &str, ranges: &[Rect]) -> Result<cf::Format> {
+    fn format(self, sheet: &str, ranges: &[Rect]) -> Result<cf::Format> {
         let addresses: Vec<String> = ranges.iter().map(|rect| address(sheet, *rect)).collect();
         let cells = || ranges.iter().map(|rect| (rect.0, rect.1));
         let base = litchi_sheet::formula::rule_origin(cells())
@@ -1438,7 +1443,6 @@ impl CfState {
             },
             CfKind::ColorScale | CfKind::DataBar | CfKind::IconSet => self
                 .graphic
-                .clone()
                 .ok_or_else(|| error(Code::InternalError, "the graphic rule is missing"))?,
         };
         cf::Format::new(addresses, vec![rule]).map_err(|error| leaf(error, Code::InvalidValue))
