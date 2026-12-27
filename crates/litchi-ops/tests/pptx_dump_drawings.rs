@@ -722,3 +722,42 @@ fn a_run_override_follows_the_authored_shape_click() {
         assert_eq!(prop(&output, path, "link"), prop(&file, path, "link"));
     }
 }
+
+#[test]
+fn identical_run_links_do_not_become_a_shape_click() {
+    let shape = "/slide[1]/group[1]/shape[1]";
+    let para = format!("{shape}/paragraph[1]");
+    let mut file = group(pair())
+        .add(&para, NewNode::wire("run").prop(Key::wire("text"), "more"))
+        .unwrap()
+        .file;
+    for n in 1..=2 {
+        file = file
+            .set(
+                &format!("{para}/run[{n}]"),
+                props! {Key::wire("link")=>"https://example.org/"},
+            )
+            .unwrap();
+    }
+    let output = replay(&file);
+    for n in 1..=2 {
+        assert_eq!(
+            prop(&output, &format!("{para}/run[{n}]"), "link").as_deref(),
+            Some("https://example.org/")
+        );
+    }
+    assert!(
+        litchi_pptx::hyperlinks::Click::of_shape(
+            output
+                .get(shape)
+                .unwrap()
+                .as_pptx()
+                .unwrap()
+                .shape()
+                .unwrap()
+                .view()
+        )
+        .unwrap()
+        .is_none()
+    );
+}

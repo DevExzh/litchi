@@ -86,6 +86,10 @@ pub(super) fn shape(
         mixed |= *first.get_or_insert(mark) != mark;
         clicks |= mark.hyperlink.is_some();
     }
+    if !(mixed || clicks) || text.is_empty() {
+        loss.frame(node, props, text, address);
+        return;
+    }
     if mixed {
         props.retain(&mut |key, _| {
             key != "font"
@@ -102,8 +106,16 @@ pub(super) fn shape(
         }
     }
     loss.frame(node, props, text, address);
-    if !(mixed || clicks) || text.is_empty() {
-        return;
+    if !mixed && !wide.is_empty() {
+        // A shape action already writes all identical run clicks.
+        if let Some(run) = paragraphs
+            .iter()
+            .flat_map(|p| &p.runs)
+            .find(|r| r.is_text())
+            && owner.run_click(run).is_some_and(|v| v == wide)
+        {
+            return;
+        }
     }
     if !loss.extras {
         loss.note(node, "individual runs");
@@ -152,11 +164,6 @@ pub(super) fn shape(
     if partial {
         loss.note(node, "run formatting or clicks");
     }
-    if mixed {
-        *text = seed;
-        loss.rich = true;
-    } else {
-        // The whole box already has this formatting and line structure.
-        out.items.truncate(start);
-    }
+    *text = seed;
+    loss.rich |= out.items.len() != start;
 }
