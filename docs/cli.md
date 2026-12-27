@@ -274,6 +274,8 @@ The text number format (`@`) also keeps an untyped value as text.
 An explicit type takes precedence. In Numbers, the CLI respects an existing
 Text format. To write text, use `type=string` with the value. In JSON batches,
 `{"value":"3"}` is text and `{"value":3}` is numeric.
+In Numbers, writing the same numeric value back in JSON preserves a date,
+while `type=number` turns a date into a number of seconds.
 
 Cell types include `string`, `number` and `boolean`. XLSX, XLS and ODS
 accept ISO dates with `type=date`. XLS writes the corresponding serial
