@@ -619,13 +619,32 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
     planner.finish_formats(changes)?;
     planner.finish_links()?;
     let mut edits = planner.edits;
+    let mut cursor = crate::attributes::Cursor::new(xml);
     for (_, (range, attributes)) in planner.tags {
         let raw = planner
             .style_tags
             .get(range.start)
             .unwrap_or(&xml[range.clone()]);
-        let tag = StartTag::parse(raw)?;
-        let rewritten = tag.write(&attributes, raw.ends_with("/>"), false);
+        let rewritten = if let [(key, Some(name))] = attributes.as_slice()
+            && let Some(prefix) = key.strip_suffix(":style-name")
+            && scene.prefixes.text.as_deref() == Some(prefix)
+        {
+            // The original paragraph or span can spell its text style
+            // with a locally bound alias, just like a formatted link.
+            let mut scope = cursor.before(range.start)?;
+            scope.enter(raw);
+            let mut tag = raw.to_owned();
+            scope.set(
+                &mut tag,
+                litchi_odf_common::namespace::TEXTNS,
+                prefix,
+                "style-name",
+                Some(name),
+            );
+            tag
+        } else {
+            StartTag::parse(raw)?.write(&attributes, raw.ends_with("/>"), false)
+        };
         if rewritten != raw {
             // Self-closing shapes and presentation settings are complete elements.
             let fragment = if raw.ends_with("/>") {

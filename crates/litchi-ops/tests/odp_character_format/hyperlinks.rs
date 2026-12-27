@@ -759,3 +759,27 @@ fn source_attribute_layout_survives_link_and_run_edits() {
         }
     }
 }
+
+#[test]
+fn ordinary_span_keeps_its_lexemes_and_inherited_style_prefix() {
+    let attrs = "  xmlns:z = 'urn:private'\t z:flag = 'unchanged'  z:style-name='keep'";
+    for name in ["t", "text"] {
+        let source = format!(
+            r#"<text:span xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"{attrs}  {name}:style-name = 'T1' >Read docs</text:span>"#
+        );
+        let f = deck(&source);
+        let changed = f.set(FIRST, props! {Key::wire("size")=>"19pt"}).unwrap();
+        assert_eq!(
+            prop(&reopen(&changed), FIRST, "size").as_deref(),
+            Some("19pt")
+        );
+        let raw = markup(&changed);
+        assert!(raw.contains(attrs), "{raw}");
+        assert!(raw.contains(&format!("  {name}:style-name = '")));
+        let edited = f
+            .set(FIRST, props! {Key::wire("text")=>"One  two"})
+            .unwrap();
+        assert!(markup(&edited).contains(attrs));
+        assert_eq!(displayed(&edited), "One  two");
+    }
+}
