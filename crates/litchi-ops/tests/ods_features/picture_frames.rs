@@ -956,3 +956,26 @@ fn foreign_bindings_do_not_capture_new_drawing_fields() {
     assert_drawing_namespaces(&changed);
     assert_eq!(prop(&changed, PIC, "cropLeft").as_deref(), Some("40"));
 }
+
+#[test]
+fn shape_alt_precedes_text_and_geometry_as_in_excel() {
+    let book = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("text"), "Hello")
+                .prop(Key::wire("anchor"), "C3:E6"),
+        )
+        .must()
+        .file;
+    let changed = book
+        .set(
+            SHAPE,
+            props! {Key::wire("alt")=>"Review",Key::wire("rotation")=>45},
+        )
+        .must();
+    let xml = part(&changed, "content.xml");
+    let shape = xml.split_once("<draw:custom-shape").unwrap().1;
+    assert!(shape.find("</svg:desc>").unwrap() < shape.find("<text:p").unwrap());
+    assert!(shape.find("</svg:desc>").unwrap() < shape.find("<draw:enhanced-geometry").unwrap());
+}

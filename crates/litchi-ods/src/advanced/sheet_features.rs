@@ -2990,7 +2990,16 @@ pub(crate) fn set_drawing(
         }
     }
     if !append.is_empty() {
-        edits.push((span.close_start..span.close_start, append.into_bytes()));
+        // Excel reads a shape's description before the text and geometry.
+        // Frame descriptions follow the image instead.
+        let position = if kind == DrawingKind::Shape {
+            drawing::direct(&spans, at, SVG, "title")
+                .first()
+                .map_or(span.tag_end, |&index| spans[index].end)
+        } else {
+            span.close_start
+        };
+        edits.push((position..position, append.into_bytes()));
     }
     if let Some(resource) = &picture.resource {
         return drawing::replace(source, &xml, &spans, at, resource.path(), edits, max_output);
