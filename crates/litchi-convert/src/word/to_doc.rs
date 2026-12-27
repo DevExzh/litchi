@@ -817,7 +817,7 @@ impl Writer<'_, '_, '_> {
                     }
                     continue;
                 },
-                Inline::NoteReference { kind, index, .. } => {
+                Inline::NoteReference { kind, index, props } => {
                     if !main {
                         self.loss_once(
                             Category::FootnotesEndnotes,
@@ -838,7 +838,9 @@ impl Writer<'_, '_, '_> {
                         }
                         let reference_cp = paragraph_reference_start + reference_ordinal;
                         reference_ordinal += 1;
-                        self.note(*kind, *index, location, at_end, reference_cp)?;
+                        let reference =
+                            self.character_formatting(paragraph.props.style, props, location)?;
+                        self.note(*kind, *index, location, at_end, reference_cp, reference)?;
                     }
                     continue;
                 },

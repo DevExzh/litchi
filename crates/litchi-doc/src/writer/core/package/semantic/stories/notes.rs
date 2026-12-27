@@ -1,3 +1,4 @@
+use crate::writer::core::model::FormattedNote;
 use crate::writer::core::{
     codec,
     model::{
@@ -6,7 +7,6 @@ use crate::writer::core::{
     },
 };
 use crate::writer::font_table::FontTableBuilder;
-use crate::writer::footnotes::FootnoteEntry;
 use crate::writer::piece_table::Piece;
 impl Builder {
     /// Build footnote or endnote subdocument text and PLCFs.
@@ -19,7 +19,7 @@ impl Builder {
     /// `actual_ref_cps`: actual CPs in main doc where U+0002 refs were injected (entry order).
     /// `ccp_text`: FibRgLw97.ccpText — needed for the mandatory final CP in `PlcffndRef`.
     pub(in crate::writer::core::package) fn build_note_story(
-        entries: &[FootnoteEntry],
+        entries: &[FormattedNote],
         actual_ref_cps: &[u32],
         ccp_text: u32,
         text_fc_start: u32,
@@ -59,7 +59,8 @@ impl Builder {
         // PlcffndTxt: n story starts, one story terminator, and one ignored final CP.
         let mut txt_cps: Vec<u32> = vec![0];
 
-        for (entry, _) in &ordered {
+        for (note, _) in &ordered {
+            let entry = &note.entry;
             let fc_para_start = text_fc_start + text_stream.text_len() as u32;
 
             // 1) Auto-numbered reference mark U+0002 with fSpec=1 CHPX
@@ -67,13 +68,7 @@ impl Builder {
             let fc_ref = fc_para_start;
             text_stream.extend_from_slice(&0x0002u16.to_le_bytes());
             let fc_ref_end = fc_ref + 2;
-            let ref_grpprl = codec::build_chpx_grpprl(
-                &CharacterFormatting {
-                    special: Some(true),
-                    ..Default::default()
-                },
-                font_builder,
-            )?;
+            let ref_grpprl = codec::build_chpx_grpprl(&note.mark, font_builder)?;
             chpx_entries.push((fc_ref, fc_ref_end, ref_grpprl));
 
             // 2) Note body runs. A legacy plain entry remains one default run.
@@ -168,7 +163,8 @@ impl Builder {
             plcf_ref.extend_from_slice(&cp.to_le_bytes());
         }
         // FRD nAuto is nonzero for an automatically numbered note.
-        for (entry, _) in &ordered {
+        for (note, _) in &ordered {
+            let entry = &note.entry;
             plcf_ref.extend_from_slice(&entry.number.max(1).to_le_bytes());
         }
 

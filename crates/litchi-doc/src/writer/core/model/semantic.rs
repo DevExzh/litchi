@@ -1268,12 +1268,12 @@ impl Builder {
     /// The `ref_position` in `FootnoteEntry` is the character position
     /// in the main document where the footnote reference marker appears.
     pub fn add_footnote(&mut self, entry: FootnoteEntry) {
-        self.footnotes.push(entry);
+        self.footnotes.push(entry.into());
     }
 
     /// Add an endnote to the document.
     pub fn add_endnote(&mut self, entry: FootnoteEntry) {
-        self.endnotes.push(entry);
+        self.endnotes.push(entry.into());
     }
 
     /// Add a point or ranged comment to the document.

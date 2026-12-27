@@ -254,7 +254,7 @@ impl Builder {
             .footnotes
             .iter()
             .chain(&self.endnotes)
-            .map(|note| note.text.as_str())
+            .map(|note| note.entry.text.as_str())
             .chain(self.comments.iter().map(|comment| comment.text.as_str()))
             .chain(
                 self.shapes
@@ -349,11 +349,11 @@ impl Builder {
 
         // Build one sorted list for all main-story reference characters.
         let mut main_refs: Vec<(u32, MainReferenceKind, usize)> = Vec::new();
-        for (idx, entry) in self.footnotes.iter().enumerate() {
-            main_refs.push((entry.ref_position, MainReferenceKind::Footnote, idx));
+        for (idx, note) in self.footnotes.iter().enumerate() {
+            main_refs.push((note.entry.ref_position, MainReferenceKind::Footnote, idx));
         }
-        for (idx, entry) in self.endnotes.iter().enumerate() {
-            main_refs.push((entry.ref_position, MainReferenceKind::Endnote, idx));
+        for (idx, note) in self.endnotes.iter().enumerate() {
+            main_refs.push((note.entry.ref_position, MainReferenceKind::Endnote, idx));
         }
         for (idx, entry) in self.comments.iter().enumerate() {
             main_refs.push((entry.ref_position, MainReferenceKind::Comment, idx));
@@ -481,13 +481,15 @@ impl Builder {
                     };
                     text_stream.extend_from_slice(&marker.to_le_bytes());
                     let fc_ref_end = fc_ref + 2;
-                    let ref_grpprl = codec::build_chpx_grpprl(
-                        &CharacterFormatting {
+                    let format = match kind {
+                        MainReferenceKind::Footnote => &self.footnotes[entry_idx].reference,
+                        MainReferenceKind::Endnote => &self.endnotes[entry_idx].reference,
+                        MainReferenceKind::Comment => &CharacterFormatting {
                             special: Some(true),
                             ..Default::default()
                         },
-                        &mut font_builder,
-                    )?;
+                    };
+                    let ref_grpprl = codec::build_chpx_grpprl(format, &mut font_builder)?;
                     chpx_entries.push((fc_ref, fc_ref_end, ref_grpprl));
                     para_chars += 1;
                     last_run_index_for_para = Some(chpx_entries.len() - 1);

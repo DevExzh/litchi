@@ -33,6 +33,7 @@ pub(super) const VBA_PROJECT_STORAGE_NAME: &str = "Macros";
 mod codec;
 mod error;
 mod formatting;
+mod notes;
 mod semantic;
 mod state;
 mod story;
@@ -40,6 +41,7 @@ mod validation;
 
 pub use error::WriteError;
 pub use formatting::{CharacterFormatting, LineSpacing, ParagraphFormatting};
+pub(super) use notes::FormattedNote;
 pub use semantic::{NestedTable, TablePath};
 pub use state::Builder;
 pub use story::{
