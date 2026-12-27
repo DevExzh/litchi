@@ -120,8 +120,9 @@ impl Edit {
 }
 
 // Value-only worksheet edits already have both semantic grids in memory.
-// If every assignment and coordinate is unchanged, the projected map lists
-// are invariant. Even one new cell or changed default invalidates this test.
+// Changing only values preserves even a pre-existing disagreement between
+// the two representations, just as an ordinary worksheet edit does. A rule
+// or style edit, a changed default or a new coordinate requires projection.
 pub(super) fn same_assignments(before: &[crate::Sheet], after: &[crate::Sheet]) -> bool {
     before.len() == after.len()
         && before.iter().zip(after).all(|(a, b)| {

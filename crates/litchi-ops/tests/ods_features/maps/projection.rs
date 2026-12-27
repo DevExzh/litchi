@@ -1,6 +1,7 @@
 //! Projection after a cell, structure or style edit.
 use super::{
-    EXT, MAP, Must, NewNode, comparison, input, mapped, part, position, with_parts, workbook, xml,
+    EXT, Key, MAP, Must, NewNode, comparison, input, mapped, part, position, props, with_parts,
+    workbook, xml,
 };
 
 #[test]
@@ -40,4 +41,18 @@ fn deleting_a_sheet_releases_only_its_last_default_style_reference() {
         assert!(xml(&shared.remove("/S").must()).contains(&rule));
         assert!(!xml(&file.remove("/S").must()).contains(&rule));
     }
+}
+
+#[test]
+fn value_only_preserves_a_preexisting_conflict_until_a_style_or_rule_edit() {
+    let cell = r#"<table:table-row><table:table-cell table:style-name="a" office:value-type="float" office:value="5"/></table:table-row>"#;
+    let stale = MAP.replace("&gt;1", "&gt;9");
+    let file = input(&mapped("a", &stale), "", cell, EXT, "");
+    let changed = file.set("/S/A1", props! {Key::wire("value")=>6}).must();
+    assert!(xml(&changed).contains(&stale));
+    let fixed = changed
+        .set("/S/cf[1]", props! {Key::wire("value")=>"1"})
+        .must();
+    assert!(!xml(&fixed).contains(&stale));
+    assert!(xml(&fixed).contains(MAP));
 }
