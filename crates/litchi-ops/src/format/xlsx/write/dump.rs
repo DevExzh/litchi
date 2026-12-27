@@ -9,7 +9,24 @@ use std::ops::Range;
 mod budget;
 mod cells;
 
-pub(crate) const CELL_OVERHEAD: usize = super::WRITE_ENTRY_OVERHEAD;
+/// Use the block writer's native staging charge plus the wire fields
+/// qualified by their address. An unadmitted cell gets a block of its own.
+pub(crate) fn block_charge(at: &str, props: &Props<'_>, limits: &SemanticLimits) -> usize {
+    let Ok(charge) =
+        admit_properties_with_limits(props, limits).and_then(|op| per_target_charge(&op, limits))
+    else {
+        return usize::MAX;
+    };
+    props.iter().fold(charge, |size, (key, v)| {
+        size.saturating_add(
+            at.len()
+                + 1
+                + key.as_str().len()
+                + size_of_val(&(key, v))
+                + v.as_text().map_or(0, str::len),
+        )
+    })
+}
 
 pub(crate) fn unknown_cell_key(key: &str) -> Option<Error> {
     let (at, field) = key.split_once('.')?;

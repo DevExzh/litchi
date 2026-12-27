@@ -66,7 +66,6 @@ fn prefix(out: &mut Out, limit: usize) -> usize {
         .map(count)
         .sum::<usize>();
     let mut kept = 0;
-
     let mut end = 0;
     for item in std::mem::take(&mut out.items) {
         if item.kind.as_deref() != Some("cells") {
@@ -100,7 +99,6 @@ fn prefix(out: &mut Out, limit: usize) -> usize {
             if previous != Some(at) {
                 if n > 0 && (kept == limit || n == step) {
                     flush(out, &mut fields);
-
                     n = 0;
                 }
                 if kept == limit {
@@ -141,31 +139,6 @@ pub(super) fn empty(item: &BatchItem<'_>) -> bool {
         == Some("")
 }
 
-/// Table names can be implicit arguments or the root of a structured reference.
-pub(super) fn tables(items: &[BatchItem<'_>], used: &mut std::collections::HashSet<String>) {
-    use litchi_sheet::formula::{Expr, text};
-    for item in items {
-        let Some(props) = &item.props else { continue };
-        for (k, v) in props.iter() {
-            if (k.as_str() == "formula" || k.as_str().ends_with(".formula"))
-                && let Some(Ok(expr)) = v.as_text().map(text::parse)
-            {
-                expr.walk(&mut |node| match node {
-                    Expr::Structured(s) => {
-                        if let Some((name, _)) = s.split_once('[') {
-                            used.insert(name.to_uppercase());
-                        }
-                    },
-                    Expr::Name(n) => {
-                        used.insert(n.name.to_uppercase());
-                    },
-                    _ => {},
-                });
-            }
-        }
-    }
-}
-
 // Keep row settings adjacent so they share the row writer. Never split
 // one cell across blocks or move it past a non-row command.
 #[cold]
@@ -186,16 +159,7 @@ fn pack(out: &mut Out) {
         if props.is_empty() {
             continue;
         }
-        // Reserve the native action, fill and border, plus the qualified
-        // key and both the wire and native payload for each assignment.
-        let base = if matches!(props.as_slice(),[(k,_)] if matches!(k.as_str(),"formula"|"value")) {
-            crate::format::xlsx::write::dump::CELL_OVERHEAD + 32
-        } else {
-            1024
-        };
-        let cost = props.iter().fold(base, |sum, (k, v)| {
-            sum.saturating_add(64 + k.as_str().len() + 2 * v.as_text().map_or(0, str::len))
-        });
+        let cost = crate::format::xlsx::write::dump::block_charge(at, &props, &limits);
         if cost > remaining
             || targets == limits.max_expanded_targets()
             || blocks
@@ -218,4 +182,43 @@ fn pack(out: &mut Out) {
         remaining = remaining.saturating_sub(cost);
     }
     out.items.append(&mut blocks);
+}
+
+#[cfg(test)]
+#[test]
+fn dependency_ranks_precede_unreferenced_items_and_rule_updates() {
+    use super::{AREA, CACHES, Label, NAMES, RULES, TABLES, TITLES, rank};
+    let label = |what, name| Label {
+        sheet: 1,
+        what,
+        name,
+    };
+    let mut labels = vec![
+        label(AREA, Some(0)),
+        label(TITLES, Some(1)),
+        label(NAMES, Some(2)),
+        label(TABLES, None),
+        label(TABLES, None),
+        label(RULES, None),
+        label(RULES, None),
+    ];
+    let mut items = vec![BatchItem::default(); labels.len() + 1];
+    for (idx, name) in [(3, "Unused"), (4, "Sales")] {
+        items[idx].kind = Some("table".into());
+        items[idx].props = Some(Props::new().with(Key::wire("name"), name));
+    }
+    items[7].path = Some("/sheet[1]/A1".into());
+    items[7].props = Some(Props::new().with(Key::wire("value"), ""));
+    let (ranks, by_rank) = rank(
+        &items,
+        vec![1, 2, 3, 4, 5, 6, 7, 0],
+        &mut labels,
+        &[false, true, true],
+        &["SALES".to_owned()].into(),
+        None,
+    );
+    assert!(ranks[1] < ranks[2] && ranks[2] < ranks[0]);
+    assert!(ranks[4] < ranks[3] && ranks[3] < ranks[5] && ranks[5] < ranks[6]);
+    assert_eq!(labels[by_rank[ranks[7] as usize - 1]].what, CACHES);
+    assert!(ranks[2] < ranks[7] && ranks[7] < ranks[5]);
 }

@@ -516,15 +516,23 @@ fn grouped_rule_priorities_do_not_take_a_snapshot_per_gap() {
     let file = open_bytes_owner(package_with(false, &xml), false);
     let dump = file.dump().unwrap();
     let blank = create(FileFormat::Xlsx).unwrap();
-    let commit = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
-    let sheet = String::from_utf8(member(
-        &commit.file().to_bytes().unwrap(),
-        "xl/worksheets/sheet1.xml",
-    ))
-    .unwrap();
-    assert_eq!(sheet.matches("<cfRule ").count(), 11);
-    assert!(sheet.contains(r#"priority="12""#));
-    assert_eq!(sheet.matches(&text).count(), 174);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = blank.batch(dump.items(), mode).unwrap();
+        assert!(
+            commit
+                .value()
+                .iter()
+                .all(|r| !matches!(r, batch::ItemResult::Failed(_)))
+        );
+        let sheet = String::from_utf8(member(
+            &commit.file().to_bytes().unwrap(),
+            "xl/worksheets/sheet1.xml",
+        ))
+        .unwrap();
+        assert_eq!(sheet.matches("<cfRule ").count(), 11);
+        assert!(sheet.contains(r#"priority="12""#));
+        assert_eq!(sheet.matches(&text).count(), 174);
+    }
 }
 
 #[test]

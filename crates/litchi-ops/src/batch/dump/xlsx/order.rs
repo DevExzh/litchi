@@ -127,12 +127,23 @@ pub(super) fn near_limit(items: &[BatchItem<'static>]) -> bool {
             text += v.as_text().map_or(0, str::len);
         }
     }
+    // Text with many entity references can reach a reader limit
+    // well before the byte limit.
+    let escaped = || {
+        items
+            .iter()
+            .filter_map(|i| i.props.as_ref())
+            .flat_map(|p| p.iter())
+            .filter_map(|(_, v)| v.as_text())
+            .any(|s| {
+                memchr::memchr3(b'&', b'<', b'>', s.as_bytes()).is_some()
+                    || memchr::memchr2(b'\'', b'"', s.as_bytes()).is_some()
+            })
+    };
     block_cells > MANY_ROWS
         || rows.map(extent).sum::<usize>() > MANY_ROWS
         || text > LONG_TEXT
-        // Entity-heavy text can run out of reader events well before bytes.
-        || (text > LONG_TEXT/8 && items.iter().filter_map(|i|i.props.as_ref()).flat_map(|p|p.iter())
-            .any(|(_,v)|v.as_text().is_some_and(|s|memchr::memchr3(b'&',b'<',b'>',s.as_bytes()).is_some()||s.contains(['\'','"']))))
+        || (text > LONG_TEXT / 8 && escaped())
         || history(&mut items.iter()) > SemanticLimits::default().max_snapshot_bytes() / 4
 }
 
@@ -176,6 +187,13 @@ pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> u
                 128 + 16 * props.len()
             },
             Some("hyperlink") => 128 + 16 * props.len(),
+            Some("table") => {
+                let area = props
+                    .get(Key::wire("ref"))
+                    .and_then(crate::PropValue::as_text)
+                    .and_then(|s| litchi_sheet::Rect::from_a1(s).ok());
+                1024 + area.map_or(0, |r| 128 * r.columns() as usize)
+            },
             // The cell has a shape too.
             Some("comment") => 1024,
             _ => 512 + 32 * props.len(),

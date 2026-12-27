@@ -405,22 +405,33 @@ impl Sheets {
 
     #[cold]
     pub(super) fn names(&mut self, out: &mut Out, node: &crate::format::xlsx::Node<'_>) {
-        let mut managed = std::collections::HashSet::new();
+        let mut managed = std::collections::HashMap::new();
         for item in &self.items {
             if let Some(area) = print_name(&item.props) {
-                managed.insert((item.index, area));
+                managed.insert((item.index, area), None);
             }
         }
         let items = &mut self.items;
-        self.unnamed = node.dump_names(&mut out.warnings, &managed, &mut |index, name, props| {
-            items.push(Pending {
-                index,
-                what: NAMES,
-                kind: Some(ElementKind::NamedRange),
-                props,
-                name: Some(name),
-            });
-        });
+        self.unnamed = node.dump_names(
+            &mut out.warnings,
+            &mut managed,
+            &mut |index, name, props| {
+                items.push(Pending {
+                    index,
+                    what: NAMES,
+                    kind: Some(ElementKind::NamedRange),
+                    props,
+                    name: Some(name),
+                });
+            },
+        );
+        // The worksheet is the sole writer of print names. Give each
+        // setting the same dependency rank as the name it restores.
+        for item in items {
+            if let Some(area) = print_name(&item.props) {
+                item.name = managed.get(&(item.index, area)).copied().flatten();
+            }
+        }
     }
 
     #[cold]
@@ -578,8 +589,10 @@ impl Sheets {
         let rows = labels.len() - (out.items.len() - required);
         let near = grid.is_some() || order::near_limit(&out.items);
         let reduce = near || out.items.len() > SemanticLimits::default().max_operations();
+        let mut referenced_tables = std::collections::HashSet::new();
         let used = if reduce {
-            book.dump_name_uses(&out.items)
+            let collect = labels.iter().any(|l| l.what == TABLES);
+            book.dump_name_uses(&out.items, collect.then_some(&mut referenced_tables))
         } else {
             Vec::new()
         };
@@ -587,7 +600,14 @@ impl Sheets {
         let skipped = &mut self.skipped;
         let unnamed = &mut self.unnamed;
         if reduce {
-            let (mut ranks, by_rank) = rank(&out.items, tags, &mut labels, &used, grid);
+            let (mut ranks, by_rank) = rank(
+                &out.items,
+                tags,
+                &mut labels,
+                &used,
+                &referenced_tables,
+                grid,
+            );
             trial::settle(
                 out.format,
                 &mut out.items,
@@ -608,7 +628,12 @@ impl Sheets {
                         } else {
                             extent(&item)
                         };
-                        skipped.count(label.sheet, label.what, count, &|| place(&item));
+                        let what = if label.what == USED_TABLES {
+                            TABLES
+                        } else {
+                            label.what
+                        };
+                        skipped.count(label.sheet, what, count, &|| place(&item));
                     }
                 },
             );
@@ -693,6 +718,7 @@ fn rank(
     mut tags: Vec<u32>,
     labels: &mut Vec<Label>,
     used: &[bool],
+    tables: &std::collections::HashSet<String>,
     grid: Option<usize>,
 ) -> (Vec<u32>, Vec<usize>) {
     let mut block = 0;
@@ -720,10 +746,6 @@ fn rank(
         });
         *tag = labels.len() as u32;
     }
-    let mut tables = std::collections::HashSet::new();
-    if labels.iter().any(|l| l.what == TABLES) {
-        blocks::tables(items, &mut tables);
-    }
     for (item, tag) in items.iter().zip(&tags) {
         if item.kind.as_deref() == Some("table")
             && *tag != 0
@@ -739,12 +761,12 @@ fn rank(
     }
     let class = |label: &Label| match label.what {
         "sheets" => 0,
-        USED_TABLES | AREA | TITLES => 1,
-        NAMES if label.name.is_some_and(|name| used[name]) => 1,
+        USED_TABLES => 1,
+        NAMES | AREA | TITLES if label.name.is_some_and(|name| used[name]) => 1,
         CELLS => 2,
         CACHES => 3,
         TABLES | "merged ranges" => 4,
-        "print settings" | PROTECTION => 5,
+        AREA | TITLES | "print settings" | PROTECTION => 5,
         NAMES => 6,
         "data validations" => 7,
         COLUMNS => 8,

@@ -23,7 +23,12 @@ impl Bindings<'_> {
 
     /// Visit the names in the cell formulas of `items`, with the sheet
     /// number and the path of each cell.
-    fn each_use(&self, items: &[crate::BatchItem<'_>], visit: &mut dyn FnMut(usize, &str, usize)) {
+    fn each_use(
+        &self,
+        items: &[crate::BatchItem<'_>],
+        mut tables: Option<&mut std::collections::HashSet<String>>,
+        visit: &mut dyn FnMut(usize, &str, usize),
+    ) {
         for item in items {
             let Some(path) = item.path.as_deref() else {
                 continue;
@@ -41,6 +46,17 @@ impl Bindings<'_> {
                 }
                 if let Some(Ok(expr)) = value.as_text().map(text::parse) {
                     expr.walk(&mut |node| {
+                        // SUM(Table[Column]) and ROWS(Table) both use the table.
+                        if let Some(used) = tables.as_deref_mut() {
+                            let name = match node {
+                                Expr::Structured(s) => s.split_once('[').map(|(n, _)| n),
+                                Expr::Name(n) => Some(n.name.as_str()),
+                                _ => None,
+                            };
+                            if let Some(name) = name {
+                                used.insert(name.to_uppercase());
+                            }
+                        }
                         if let Some(name) = self.of(node, NameScope::Sheet(sheet - 1)) {
                             if let Some((at, _)) = key.as_str().split_once('.') {
                                 visit(sheet, &format!("{path}/{at}"), name);
@@ -431,7 +447,7 @@ impl super::Node<'_> {
     pub(crate) fn dump_names(
         &self,
         warnings: &mut Vec<crate::Error>,
-        managed: &std::collections::HashSet<(usize, bool)>,
+        managed: &mut std::collections::HashMap<(usize, bool), Option<usize>>,
         add: &mut dyn FnMut(usize, usize, crate::Props<'static>),
     ) -> Vec<usize> {
         use crate::{Code, Error, Key, Props};
@@ -454,8 +470,11 @@ impl super::Node<'_> {
                 && let Some(builtin @ (BuiltinName::PrintArea | BuiltinName::PrintTitles)) =
                     entry.builtin
             {
-                done[i] =
-                    Some(managed.contains(&(id as usize + 1, builtin == BuiltinName::PrintArea)));
+                let key = (id as usize + 1, builtin == BuiltinName::PrintArea);
+                done[i] = Some(managed.get_mut(&key).is_some_and(|x| {
+                    *x = Some(i);
+                    true
+                }));
             }
         }
         for mut i in 0..names.len() {
@@ -549,14 +568,18 @@ impl super::Node<'_> {
 
     /// Which defined names the formulas of `items` need, also through others.
     #[cold]
-    pub(crate) fn dump_name_uses(&self, items: &[crate::BatchItem<'_>]) -> Vec<bool> {
+    pub(crate) fn dump_name_uses(
+        &self,
+        items: &[crate::BatchItem<'_>],
+        tables: Option<&mut std::collections::HashSet<String>>,
+    ) -> Vec<bool> {
         let names = super::defined_names(self.file());
         let mut used = vec![false; names.len()];
-        if names.is_empty() {
+        if names.is_empty() && tables.is_none() {
             return used;
         }
         let bindings = self.name_bindings();
-        bindings.each_use(items, &mut |_, _, mut name| {
+        bindings.each_use(items, tables, &mut |_, _, mut name| {
             // A name that a dump writes refers to at most one other.
             while !std::mem::replace(&mut used[name], true) {
                 let scope = bindings.table.entries()[name].scope.formula_sheet();
@@ -593,7 +616,7 @@ impl super::Node<'_> {
                 ));
             }
         };
-        self.name_bindings().each_use(items, &mut warn);
+        self.name_bindings().each_use(items, None, &mut warn);
     }
 
     pub(crate) fn dump_titles(
