@@ -196,3 +196,22 @@ fn a_missing_part_does_not_hide_a_separate_field_and_bookmark() {
         assert!(!s.contains("commentReference"));
     });
 }
+
+#[test]
+fn a_failed_extra_block_keeps_both_ends_of_a_bookmarked_move() {
+    let file = modify(
+        &sample("microsoft-office/word/word-tracked-moves.docx"),
+        MAIN,
+        |s| {
+            s.replace("<w:moveFromRangeStart ",r#"<w:bookmarkStart w:id="20" w:name="Here"/><w:bookmarkEnd w:id="20"/><w:moveFromRangeStart "#)
+            .replace("<w:body>",r#"<w:body><w:p><w:smartTag><w:r><w:entryMacro w:val="bad"/></w:r></w:smartTag></w:p>"#)
+        },
+    );
+    both(&file, |s| {
+        assert!(s.contains("bookmarkStart"));
+        assert!(s.contains("moveFromRangeStart"));
+        assert!(s.contains("moveFromRangeEnd"));
+        assert!(s.contains("moveToRangeEnd"));
+        assert!(!s.contains("entryMacro"));
+    });
+}

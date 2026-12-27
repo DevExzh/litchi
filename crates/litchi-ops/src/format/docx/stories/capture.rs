@@ -52,12 +52,7 @@ impl Stories {
         // else is final, and what replay would refuse stays out before the
         // ordinary commands are written.
         if let Some(stories) = &stories {
-            super::admission::check(
-                &stories.props,
-                None,
-                &super::part("document.xml")?,
-                super::admission::Source::Dump(stories.selection),
-            )?;
+            super::admission::check(&stories.props, None, &super::part("document.xml")?, None)?;
         }
         Ok(stories)
     }
@@ -99,7 +94,14 @@ impl Stories {
             losses.independent |= independent;
             let selected_block = match selection {
                 Selection::All => present != 0,
-                Selection::Anchors => flags != 0,
+                // The other end of a range in a retained paragraph can be
+                // in an otherwise ordinary paragraph or between blocks.
+                Selection::Anchors => {
+                    flags != 0
+                        || (extra & REVISION != 0
+                            && (memchr::memmem::find(xml, b"moveFromRange").is_some()
+                                || memchr::memmem::find(xml, b"moveToRange").is_some()))
+                },
                 Selection::Independent => independent,
                 Selection::None => false,
             } && (section

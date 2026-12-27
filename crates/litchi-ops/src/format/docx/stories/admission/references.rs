@@ -69,20 +69,19 @@ const USED: u8 = 2;
 /// The number of a separator, which nothing in the body may name.
 const TAKEN: u8 = 4;
 #[derive(Default)]
-pub(super) struct Graph<'a> {
-    references: HashMap<String, (&'a str, u8)>,
-    pub(super) complete_moves: bool,
-}
+pub(super) struct Graph<'a>(HashMap<String, (&'a str, u8)>);
 
 enum Mode<'a> {
     Capture(&'a mut Stories, &'a mut dyn FnMut(u32) -> i64),
+    // A dump is checked before the replay assigns list numbers. Replay
+    // always has the mapping, even when no list was added.
     Check(Option<&'a HashMap<i64, i64>>),
 }
 
 impl<'a> Graph<'a> {
     #[inline(never)]
     fn mark(&mut self, key: &'a str, name: String, flag: u8) -> Option<()> {
-        let state = self.references.entry(name).or_insert((key, 0));
+        let state = self.0.entry(name).or_insert((key, 0));
         const OWNED: u8 = DEFINED | TAKEN;
         if flag & OWNED != 0 && state.1 & OWNED != 0 {
             return None;
@@ -113,7 +112,7 @@ impl<'a> Graph<'a> {
     pub(super) fn finish(self) -> Result<()> {
         // The map has no fixed order, so of several faults the first key counts.
         let first = |fault: fn(u8) -> bool| {
-            let faults = self.references.values().filter(|(_, state)| fault(*state));
+            let faults = self.0.values().filter(|(_, state)| fault(*state));
             faults.map(|(key, _)| *key).min()
         };
         if let Some(key) = first(|state| state & (USED | DEFINED) == USED) {
@@ -311,9 +310,9 @@ impl<'a> Graph<'a> {
                 return None;
             }
             if !capture && uri == WORD {
-                // Older dumps could retain just one end inside a bookmarked
-                // paragraph. Standalone boundaries and newly captured moves
-                // always require their partner, in either key order.
+                // Capture checks the pair before handing out any dump.
+                // Older batches could carry just one end in a paragraph.
+                // Only they lack standalone markers and a complete pair.
                 if kind == "block"
                     && let Some(id) = record
                     && name.starts_with("move")
@@ -327,7 +326,7 @@ impl<'a> Graph<'a> {
                     };
                     if let Some(partner) = partner {
                         let unique = self.mark(key, format!("move/{name}/{id}"), DEFINED | USED);
-                        if move_marker || self.complete_moves {
+                        if move_marker || matches!(mode, Mode::Check(None)) {
                             unique?;
                             self.mark(key, format!("move/{partner}/{id}"), USED)?;
                         }

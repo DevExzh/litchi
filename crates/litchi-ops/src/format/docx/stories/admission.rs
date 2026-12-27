@@ -15,11 +15,6 @@ pub(super) struct Admitted<'a> {
     pub section: Option<Cow<'a, str>>,
 }
 
-pub(super) enum Source<'a> {
-    Dump(super::Selection),
-    Replay(&'a std::collections::HashMap<i64, i64>),
-}
-
 #[cold]
 #[inline(never)]
 pub(super) fn error(key: &str, reason: &'static str) -> Error {
@@ -34,7 +29,7 @@ pub(super) fn check<'a>(
     props: &'a Props<'_>,
     mut opc: Option<&mut OpcPackage>,
     document: &PackURI,
-    source: Source<'_>,
+    lists: Option<&std::collections::HashMap<i64, i64>>,
 ) -> Result<Admitted<'a>> {
     let mut seen = HashSet::new();
     let mut label = None;
@@ -71,13 +66,6 @@ pub(super) fn check<'a>(
         }
     }
     let mut graph = references::Graph::default();
-    let lists = match source {
-        Source::Replay(lists) => Some(lists),
-        Source::Dump(selection) => {
-            graph.complete_moves = selection != super::Selection::Anchors;
-            None
-        },
-    };
     let mut names = Vec::new();
     let mut section = None;
     let mut blocks = Vec::new();

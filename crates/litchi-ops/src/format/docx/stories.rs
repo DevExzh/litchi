@@ -108,12 +108,7 @@ impl Docx {
         let main = opc.main_document_part()?;
         let before = main.blob_arc();
         let document = main.partname().clone();
-        let admitted = admission::check(
-            props,
-            Some(opc),
-            &document,
-            admission::Source::Replay(lists),
-        )?;
+        let admitted = admission::check(props, Some(opc), &document, Some(lists))?;
         let after = Arc::new(insert(
             &before,
             &admitted.blocks,
