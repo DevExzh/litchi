@@ -126,8 +126,18 @@ fn standalone_move_boundaries_need_unique_matching_ids() {
     let end = format!(r#"<w:moveFromRangeEnd {NS} w:id="1"/>"#);
     for boundary in [&start, &end] {
         refuses(json!({"block/1": boundary}), "block/1", "reference");
+        // Old dumps could carry just the paragraph at one end.
         let wrapped = format!("<w:p {NS}>{boundary}</w:p>");
-        refuses(json!({"block/1":wrapped}), "block/1", "reference");
+        let legacy = super::import(json!({"block/1":wrapped}));
+        blank().batch(legacy, BatchMode::Atomic).unwrap();
+        let source = body(&wrapped);
+        let dump = source.dump().unwrap();
+        assert!(!dump.items().iter().any(|i| i.command == "import"));
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("tracked changes"))
+        );
     }
     refuses(json!({"block/1":start, "block/2":start}), "block/2", "XML");
     let other = end.replace("moveFrom", "moveTo");

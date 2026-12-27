@@ -52,7 +52,12 @@ impl Stories {
         // else is final, and what replay would refuse stays out before the
         // ordinary commands are written.
         if let Some(stories) = &stories {
-            super::admission::check(&stories.props, None, &super::part("document.xml")?, None)?;
+            super::admission::check(
+                &stories.props,
+                None,
+                &super::part("document.xml")?,
+                super::admission::Source::Dump(stories.selection),
+            )?;
         }
         Ok(stories)
     }
