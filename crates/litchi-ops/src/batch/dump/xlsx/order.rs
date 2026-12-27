@@ -14,20 +14,9 @@ pub(super) fn arrange(
 ) -> Vec<u32> {
     const LONG_BAND: usize = 500;
     let optional = &labels[rows..];
-    let sheets = items.iter().filter(|i| i.kind.as_deref() == Some("sheet"));
-    let sheets = sheets.count();
-    // A name added after a formula can rebind it, and a reference needs its
-    // sheet. Declare all sheets and names first in that case.
-    let first = optional.iter().any(|label| label.what == NAMES)
-        || (sheets > 0 && items[..required].iter().any(refers_to_sheet));
-    let mut slots = vec![0; sheets + 2];
-    // The new workbook has the first sheet already, which takes its name.
-    let named = |item: &BatchItem<'_>| {
-        let props = item.props.as_ref();
-        item.path.as_deref() == Some("/sheet[1]")
-            && props.is_some_and(|props| props.get(Key::wire("name")).is_some())
-    };
-    slots[1] = items.iter().position(named).unwrap_or(0);
+    let (slots, ready) = slots(items, required, optional);
+    let has_names = optional.iter().any(|l| l.what == NAMES);
+    let tab_count = slots.len();
     let mut tab = 1;
     let mut row = 0;
     let mut tags = vec![0_u32; items.len()];
@@ -41,9 +30,10 @@ pub(super) fn arrange(
         let mut part = 2;
         if sheet {
             tab += 1;
-            slots[tab] = i;
+            keys.push((part, slots[tab], tab));
+            continue;
         }
-        if i <= slots[1] || (sheet && first) {
+        if i <= slots[1] {
             part = 0;
         } else if path == Some("/") && has("workbook.lockStructure") {
             // A print area changes the names, which a locked workbook
@@ -59,19 +49,31 @@ pub(super) fn arrange(
                 part = 3;
             }
         }
-        keys.push((part, i, 0));
+        keys.push((part, i, usize::MAX));
     }
     for (i, label) in optional.iter().enumerate() {
         tags[required + i] = (rows + i + 1) as u32;
         keys.push(match label.what {
-            NAMES => (
-                1,
-                usize::from(label.name.is_none_or(|n| used.get(n) != Some(&true))),
-                i,
+            NAMES => {
+                let sheet = ready.get(i).copied().unwrap_or(1);
+                let unused = label.name.is_none_or(|n| used.get(n) != Some(&true));
+                (
+                    2,
+                    slots[sheet],
+                    tab_count + (1 + usize::from(unused)) * optional.len() + i,
+                )
+            },
+            super::AREA | super::TITLES if has_names => (
+                2,
+                slots.get(label.sheet).copied().unwrap_or(0),
+                tab_count + i,
             ),
-            super::AREA | super::TITLES if first => (1, 0, i),
             // Columns are cheaper before the grid has grown.
-            COLUMNS => (2, slots.get(label.sheet).copied().unwrap_or(0), i + 1),
+            COLUMNS => (
+                2,
+                slots.get(label.sheet).copied().unwrap_or(0),
+                tab_count + i,
+            ),
             // Protection follows every edit of its sheet.
             PROTECTION => (4, i, 0),
             _ => (2, required + i, 0),
@@ -94,17 +96,110 @@ pub(super) fn arrange(
     tags
 }
 
-fn refers_to_sheet(item: &BatchItem<'_>) -> bool {
-    if item.kind.as_deref() == Some("cells") {
-        return true;
+/// The original slots of the tabs and the earliest tab on which each
+/// declaration is legal. A declaration can wait for its sheet. Only a use
+/// before then needs to move that sheet (and its predecessors) forward.
+fn slots(items: &[BatchItem<'_>], required: usize, labels: &[Label]) -> (Vec<usize>, Vec<usize>) {
+    use litchi_sheet::formula::{Expr, SheetScope, text};
+    use std::collections::HashMap;
+
+    let mut tabs = vec![0, 0];
+    let mut sheets = HashMap::new();
+    for (i, item) in items[..required].iter().enumerate() {
+        let number = if item.kind.as_deref() == Some("sheet") {
+            tabs.push(i);
+            tabs.len() - 1
+        } else if item.path.as_deref() == Some("/sheet[1]") {
+            1
+        } else {
+            continue;
+        };
+        if let Some(name) = item
+            .props
+            .as_ref()
+            .and_then(|p| p.get(Key::wire("name")))
+            .and_then(crate::PropValue::as_text)
+        {
+            tabs[number] = i;
+            sheets.insert(name.to_uppercase(), number);
+        }
     }
-    item.props
-        .as_ref()
-        .and_then(|props| props.get(Key::wire("formula")))
-        .and_then(crate::PropValue::as_text)
-        .is_some_and(|formula| {
-            formula.contains('!') && formula.split('"').step_by(2).any(|part| part.contains('!'))
-        })
+    if tabs.len() == 2 {
+        return (tabs, Vec::new());
+    }
+    sheets.entry("SHEET1".to_owned()).or_insert(1);
+    let tab = |s: &str| sheets.get(&s.to_uppercase()).copied().unwrap_or(1);
+    let mut names = HashMap::new();
+    let mut ready = vec![1; labels.len()];
+    let need = |scope: usize, formula: &str, names: &HashMap<(usize, String), usize>| {
+        let mut last = 1;
+        if (!names.is_empty() || formula.contains('!'))
+            && let Ok(expr) = text::parse(formula)
+        {
+            expr.walk(&mut |expr| {
+                let target = match expr {
+                    Expr::Reference(r) => &r.scope,
+                    Expr::Name(n) => {
+                        let local = match &n.scope {
+                            SheetScope::Sheet(s) => tab(s),
+                            _ => scope,
+                        };
+                        let key = n.name.to_uppercase();
+                        if let Some(&n) = names
+                            .get(&(local, key.clone()))
+                            .or_else(|| names.get(&(0, key)))
+                        {
+                            last = last.max(n);
+                        }
+                        &n.scope
+                    },
+                    _ => return,
+                };
+                last = last.max(match target {
+                    SheetScope::Sheet(s) => tab(s),
+                    SheetScope::Span(a, b) => tab(a).max(tab(b)),
+                    _ => 1,
+                });
+            });
+        }
+        last
+    };
+    // The name reader has already put aliases after their targets.
+    for (i, label) in labels.iter().enumerate().filter(|(_, l)| l.what == NAMES) {
+        let Some(props) = &items[required + i].props else {
+            continue;
+        };
+        let field = |k| {
+            props
+                .get(Key::wire(k))
+                .and_then(crate::PropValue::as_text)
+                .unwrap_or_default()
+        };
+        ready[i] = label
+            .sheet
+            .max(need(label.sheet.max(1), field("ref"), &names))
+            .min(tabs.len() - 1);
+        names.insert((label.sheet, field("name").to_uppercase()), ready[i]);
+    }
+    // Rules and validations follow the grid, when every tab already exists.
+    for (i, item) in items[..required].iter().enumerate() {
+        let Some(sheet) = item.path.as_deref().and_then(sheet_number) else {
+            continue;
+        };
+        let Some(props) = &item.props else { continue };
+        for (key, value) in props.iter() {
+            if (key.as_str() == "formula" || key.as_str().ends_with(".formula"))
+                && let Some(formula) = value.as_text()
+            {
+                let target = need(sheet, formula, &names);
+                tabs[target] = tabs[target].min(i);
+            }
+        }
+    }
+    for i in (2..tabs.len()).rev() {
+        tabs[i - 1] = tabs[i - 1].min(tabs[i]);
+    }
+    (tabs, ready)
 }
 
 /// Whether a replay can come near a limit. A quarter of the history leaves

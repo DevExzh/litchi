@@ -643,3 +643,68 @@ fn formula_alias_chain_precedes_unreferenced_names_at_the_history_limit() {
         1
     );
 }
+
+#[test]
+fn only_forward_references_move_the_needed_sheets_ahead_of_cells() {
+    use litchi_ops::{Key, NewNode};
+    let mut source = create(FileFormat::Xlsx).unwrap();
+    for tab in ["Next Tab", "Last"] {
+        source = source
+            .add("/", NewNode::wire("sheet").prop(Key::wire("name"), tab))
+            .unwrap()
+            .file;
+    }
+    for (reference, formula, block, ahead) in [
+        ("", "1", true, 0),
+        ("1", "1", false, 0),
+        ("Sheet1!A1", "Extra", false, 0),
+        ("'Next Tab'!A1", "1", false, 0),
+        ("'Next Tab'!A1", "Extra", false, 1),
+        ("", r#"LEN("Last!A1")"#, true, 0),
+        ("", "'Next Tab'!A1", true, 1),
+        ("", "Last!A1", false, 2),
+    ] {
+        let bytes = settings::modify(&source.to_bytes().unwrap(), |parts| {
+            if !reference.is_empty() {
+                let xml = parts.get_mut("xl/workbook.xml").unwrap();
+                xml.insert_str(xml.find("</workbook>").unwrap(), &format!(r#"<definedNames><definedName name="Extra" hidden="1">{reference}</definedName></definedNames>"#));
+            }
+            let sheet = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+            let mut data = format!(
+                r#"<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>{formula}</f></c></row>"#
+            );
+            if block {
+                for i in 2..=10_000 {
+                    data.push_str(&format!(r#"<row r="{i}"><c r="A{i}"><v>1</v></c></row>"#));
+                }
+            }
+            data.push_str("</sheetData>");
+            *sheet = sheet.replace("<sheetData/>", &data);
+        });
+        let file = open_bytes_owner(bytes, false);
+        let dump = file.dump().unwrap();
+        let cell = dump
+            .items()
+            .iter()
+            .position(|i| {
+                i.path.as_deref() == Some("/sheet[1]/B1") || i.kind.as_deref() == Some("cells")
+            })
+            .unwrap();
+        let before = &dump.items()[..cell];
+        assert_eq!(
+            before
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("sheet"))
+                .count(),
+            ahead,
+            "{reference} {formula}"
+        );
+        if formula == "Extra" {
+            assert!(
+                before
+                    .iter()
+                    .any(|i| i.kind.as_deref() == Some("namedrange"))
+            );
+        }
+    }
+}
