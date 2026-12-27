@@ -132,6 +132,7 @@ pub fn write_to_with_parts<W: Write>(
         let number = index + 1;
         let mut sheet_rels = Vec::new();
         let extra = objects.sheets.remove(&index).unwrap_or_default();
+        extra.check_rule_formulas(sheet)?;
         if extra
             .visuals
             .last_key_value()

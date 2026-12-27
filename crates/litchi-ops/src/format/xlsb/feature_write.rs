@@ -49,6 +49,7 @@ use super::spec::Kind;
 use super::write::{Commit, snapshot_limit};
 use super::{Nav, Xlsb};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::rule_formula;
 use crate::new_node::NewNode;
 use crate::placement::Placement as NodePlacement;
 use crate::props::Props;
@@ -1934,9 +1935,33 @@ fn style_is_empty(style: &DifferentialStyle) -> bool {
     *style == DifferentialStyle::default()
 }
 
-fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
+fn cf_request(
+    edit: rule_formula::Edit<'_>,
+    props: &Props<'_>,
+    previous: Option<&Feature>,
+) -> Result<CfRequest> {
     let mut request = CfRequest::default();
-    for (key, name, arg) in admit(&features::CF_TABLE, operation, props)? {
+    let operation = edit.operation();
+    let admitted = admit(&features::CF_TABLE, operation, props)?;
+    for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
+        if let Arg::Text(value) = &arg
+            && rule_formula::conditional(
+                FileFormat::Xlsb,
+                edit,
+                wire.as_str(),
+                name,
+                value,
+                None,
+                &|| {
+                    previous.and_then(|feature| match &feature.data {
+                        Data::Cf(cf) => features::cf_value(cf, key),
+                        _ => None,
+                    })
+                },
+            )?
+        {
+            continue;
+        }
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color_u32(name, &arg, ColorContext::Spreadsheet);
         match key {
@@ -2362,6 +2387,13 @@ const fn takes_style(rule: &Rule) -> bool {
 }
 
 impl Xlsb {
+    fn rule_sheet(&self, sheet: usize) -> String {
+        super::node::SheetHandle::at(self, sheet)
+            .ok()
+            .flatten()
+            .map_or_else(|| format!("sheet[{}]", sheet + 1), |h| h.name().to_owned())
+    }
+
     fn add_cf(
         &self,
         parent: &Parent,
@@ -2369,7 +2401,11 @@ impl Xlsb {
         props: &Props<'_>,
         max_snapshot_bytes: usize,
     ) -> Result<(Commit, Path<'static>)> {
-        let mut request = cf_request(Operation::Add, props)?;
+        let mut request = cf_request(
+            rule_formula::Edit::Add(&|| self.rule_sheet(parent.sheet)),
+            props,
+            None,
+        )?;
         let kind = match (
             request.kind.take(),
             implied.filter(|implied| !implied.is_empty()),
@@ -2514,7 +2550,11 @@ impl Xlsb {
                 },
             );
         }
-        let request = cf_request(Operation::Set, props)?;
+        let request = cf_request(
+            rule_formula::Edit::Set(&|| self.rule_sheet(sheet), feature.index),
+            props,
+            Some(feature),
+        )?;
         if request.bar != BarStyle::default() {
             return self.set_bar_style(sheet, feature, props, request.bar, limits);
         }
@@ -2623,8 +2663,9 @@ fn validation_ranges(key: &'static str, value: &str) -> Result<String> {
 fn apply_validation(
     validation: &mut xlsb::package::data_validation::Validation,
     props: &Props<'_>,
-    operation: Operation,
+    edit: rule_formula::Edit<'_>,
 ) -> Result<()> {
+    let operation = edit.operation();
     let admitted = dropdown::admit(operation, props)?;
     let original_type = validation.validation_type;
     // The type first: a list's formula is quoted by type.
@@ -2644,6 +2685,16 @@ fn apply_validation(
         }
     }
     let list = validation.validation_type == 3;
+    rule_formula::validation(
+        FileFormat::Xlsb,
+        edit,
+        props,
+        validation.validation_type,
+        [
+            validation.formula1.as_deref(),
+            validation.formula2.as_deref(),
+        ],
+    )?;
     let mut formula1_set = false;
     for (key, name, arg) in admitted {
         let text = || arg.text().unwrap_or_default();
@@ -2759,7 +2810,11 @@ impl Xlsb {
         validation.allow_blank = true;
         validation.show_error_message = true;
         validation.show_input_message = true;
-        apply_validation(&mut validation, props, Operation::Add)?;
+        apply_validation(
+            &mut validation,
+            props,
+            rule_formula::Edit::Add(&|| self.rule_sheet(parent.sheet)),
+        )?;
         let editor = self.editor_for_write()?;
         dropdown::check(&editor, parent.sheet, props)?;
         let mut edit = xlsb::data_validation::edit::Edit::open(&editor, max_snapshot_bytes)?;
@@ -2797,7 +2852,11 @@ impl Xlsb {
             ));
         };
         let mut validation = (**current).clone();
-        apply_validation(&mut validation, props, Operation::Set)?;
+        apply_validation(
+            &mut validation,
+            props,
+            rule_formula::Edit::Set(&|| self.rule_sheet(sheet), feature.index),
+        )?;
         let editor = self.editor_for_write()?;
         if validation.show_dropdown != current.show_dropdown {
             dropdown::check(&editor, sheet, props)?;
