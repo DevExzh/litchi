@@ -271,7 +271,7 @@ impl Charge {
                         cost.strings = cost.strings.saturating_add(added.strings);
                     }
                     added.bytes
-                }
+                },
             };
             if let Some(target) = link
                 && targets.insert(target)
