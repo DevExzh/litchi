@@ -160,3 +160,32 @@ fn large_inline_dumps_budget_for_individual_snapshots() {
         assert!(n > 3 && n * n * group.len() < 256 * 1024 * 1024, "{n}");
     }
 }
+
+fn matches_separate(file: &File, commands: &[String]) {
+    let together = apply(file, commands, 2);
+    let mut separate = open_bytes(file.to_bytes().unwrap()).unwrap();
+    for command in commands {
+        separate = apply(&separate, std::slice::from_ref(command), 1);
+    }
+    assert!(together.to_bytes().unwrap() == separate.to_bytes().unwrap());
+}
+#[test]
+fn mixed_paragraph_encoding_matches_separate_additions() {
+    for base in [create(FileFormat::Rtf).unwrap(), numbered()] {
+        for first in [0, 1] {
+            let items: Vec<_> = (first..6)
+                .map(|i| {
+                    add(
+                        i,
+                        if i % 2 == 0 {
+                            ""
+                        } else {
+                            r#","listStyle":"ordered""#
+                        },
+                    )
+                })
+                .collect();
+            matches_separate(&base, &items);
+        }
+    }
+}
