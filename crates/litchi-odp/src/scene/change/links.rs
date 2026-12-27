@@ -11,8 +11,6 @@ use crate::scene::{
 use litchi_odf_common::namespace::{OFFICENS, TEXTNS, XLINKNS};
 use quick_xml::{Reader, events::Event};
 mod pieces;
-pub use pieces::InlineText;
-use pieces::rewrite_pieces;
 
 impl Run {
     /// Whether this run can be linked or its link rewritten without dropping inline objects.
@@ -92,7 +90,16 @@ impl<'a> Planner<'a> {
             // A match addresses the paragraph projection. In particular a
             // whitespace-only run can contribute a visible space even when
             // its own trimmed text equals the requested empty replacement.
-            if !edit.pieces.is_empty() && run.kind != RunKind::Link {
+            if !edit.pieces.is_empty()
+                && (run.kind != RunKind::Link
+                    || (!self.xml[run.content.clone()].contains('<')
+                        && edit.pieces.iter().all(|(_, s)| {
+                            !s.starts_with(' ')
+                                && !s.ends_with(' ')
+                                && !s.contains(['\t', '\n', '\r'])
+                                && !s.contains("  ")
+                        })))
+            {
                 let scope = cursor.before(run.content.start)?;
                 let prefix = scope.prefix_for(TEXTNS).unwrap_or(text);
                 self.replace_pieces(run, prefix, &edit.pieces)?;
@@ -199,7 +206,7 @@ impl<'a> Planner<'a> {
             }
             let rewritten;
             if !edit.pieces.is_empty() {
-                rewritten = rewrite_pieces(body, text, &edit.pieces)?;
+                rewritten = self.rewrite_pieces(run, body, text, &edit.pieces)?;
                 body = &rewritten;
             }
             writer.emit(

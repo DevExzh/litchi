@@ -40,7 +40,6 @@
 
 mod change;
 mod markup;
-pub use change::links::InlineText;
 pub(crate) use change::links::linked_text;
 use markup::WrappedInline;
 pub mod parts;
@@ -79,7 +78,14 @@ pub(crate) fn apply_changes(
     let content = std::str::from_utf8(part.bytes()).map_err(|error| {
         litchi_core::Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {error}"))
     })?;
-    let scene = Scene::parse(content)?;
+    let scene = if changes
+        .iter()
+        .any(|c| matches!(c, Change::SetLinkPiece { .. }))
+    {
+        Scene::parse_for_find(content)?
+    } else {
+        Scene::parse(content)?
+    };
     let mut plan = change::plan(content, &scene, changes)?;
     if plan.is_empty() {
         return Ok(None);
@@ -190,6 +196,7 @@ litchi_odf_common::odf_keyword_enum! {
 /// element binds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scene {
+    inline: Vec<scan::Piece>,
     pub(crate) pages: Vec<Page>,
     pub(crate) prefixes: Prefixes,
     /// Where an inserted page goes when the body has no page yet: just

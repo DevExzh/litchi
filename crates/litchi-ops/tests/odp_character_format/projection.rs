@@ -23,6 +23,7 @@ fn xml_whitespace_and_unicode_spaces_are_distinct() {
             assert_eq!(displayed(&f), before);
             let next = replace(&f, "docs", "help");
             assert_eq!(displayed(&next), format!("Read{gap}help"));
+            assert!(markup(&next).contains(raw));
             assert_eq!(displayed(&replace(&f, &before, "done")), "done");
         }
     }
@@ -79,6 +80,118 @@ fn impress_whitespace_pairs_between_words() {
                     "{text}"
                 );
             }
+        }
+    }
+}
+#[test]
+fn opaque_text_never_uses_offsets_from_the_next_run() {
+    for (element, shown) in [
+        (
+            "<text:ruby><text:ruby-base>A</text:ruby-base><text:ruby-text>echo</text:ruby-text></text:ruby>",
+            "A",
+        ),
+        (
+            "<text:note><text:note-citation>echo</text:note-citation></text:note>",
+            "",
+        ),
+        (
+            "<office:annotation><dc:creator xmlns:dc=\"http://purl.org/dc/elements/1.1/\">echo</dc:creator></office:annotation>",
+            "",
+        ),
+    ] {
+        let prefix = format!("<text:span>{element}</text:span>");
+        for suffix in forms("Read docs") {
+            let f = deck(&format!("{prefix}{suffix}"));
+            for old in ["Read", "docs"] {
+                let next = replace(&f, old, "Use");
+                assert_eq!(
+                    displayed(&next),
+                    format!("{shown}{}", "Read docs".replace(old, "Use"))
+                );
+                assert!(markup(&next).contains(&prefix));
+            }
+        }
+    }
+}
+
+#[test]
+fn replacing_a_word_keeps_the_rest_of_its_source_spelling() {
+    let raw = "Read&#x20; \t&#32;do&#99;s &amp; &#x41;\n  again";
+    for body in forms(raw) {
+        let f = deck(&body);
+        for word in ["Read", "docs", "again"] {
+            let next = replace(&f, word, "help");
+            let before = if word == "docs" { "do&#99;s" } else { word };
+            assert!(
+                markup(&next).contains(&body.replace(before, "help")),
+                "{word}: {}",
+                markup(&next)
+            );
+        }
+    }
+}
+
+#[test]
+fn random_replacements_follow_the_visible_text_model() {
+    let prefixes = [
+        ("", ""),
+        (
+            "<text:span><text:ruby><text:ruby-base>漢</text:ruby-base><text:ruby-text>Alpha echo</text:ruby-text></text:ruby></text:span>",
+            "漢",
+        ),
+        (
+            "<text:span><text:note><text:note-citation>Alpha</text:note-citation></text:note></text:span>",
+            "",
+        ),
+        ("<text:page-number>9</text:page-number>", "9"),
+        (
+            "<office:annotation><dc:creator xmlns:dc=\"http://purl.org/dc/elements/1.1/\">Alpha</dc:creator></office:annotation>",
+            "",
+        ),
+    ];
+    let gaps = [
+        (" ", " "),
+        (" \r\n ", " "),
+        ("&#32;", " "),
+        ("<text:s/> ", "  "),
+        ("<text:s text:c='2'/>", "  "),
+        ("<text:tab/> ", "\t "),
+        ("<text:line-break/> ", "\n "),
+        ("&#160;", "\u{a0}"),
+        ("\u{202f}", "\u{202f}"),
+        ("\u{3000}", "\u{3000}"),
+        ("&#8195;", "\u{2003}"),
+    ];
+    let mut state = 78231u32;
+    let mut choose = |n: usize| {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state as usize >> 8) % n
+    };
+    for _ in 0..96 {
+        let (prefix, shown) = prefixes[choose(prefixes.len())];
+        let (raw, gap) = gaps[choose(gaps.len())];
+        let shape = choose(3);
+        let left = &forms("Alpha")[shape];
+        let right = &forms("Beta")[shape];
+        let body = format!("{prefix}{left}{raw}{right}!");
+        let mut f = deck(&body);
+        let mut text = format!("{shown}Alpha{gap}Beta!");
+        assert_eq!(displayed(&f), text, "{body}");
+        for (old, values) in [
+            ("Alpha", ["Go ", "Go", "Go  now", ""]),
+            ("Beta", ["New", " New", "New  word", ""]),
+            ("!", ["!", ".", " end", "?"]),
+        ] {
+            let value = values[choose(values.len())];
+            f = replace(&f, old, value);
+            text = text.replace(old, value);
+            assert_eq!(
+                displayed(&f),
+                text,
+                "{body} {old} -> {value:?} {}",
+                markup(&f)
+            );
+            assert!(markup(&f).contains(prefix));
         }
     }
 }

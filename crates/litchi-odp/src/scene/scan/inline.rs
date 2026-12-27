@@ -26,10 +26,10 @@ impl Projection {
             self.push_text(text);
             run.push_text(text);
         } else {
+            self.flush();
+            run.flush();
             self.value.push_str(text);
             run.value.push_str(text);
-            self.trailing_collapsible_space = false;
-            run.trailing_collapsible_space = false;
         }
     }
 }
@@ -204,6 +204,17 @@ impl Scanner<'_> {
         let Some(paragraph) = &mut self.paragraph else {
             return Ok(());
         };
+        if let Some(index) = &mut self.inline {
+            if count > 0 {
+                index.flush(&mut paragraph.text);
+            }
+            let from = paragraph.text.value.len();
+            index.pieces.push(super::Piece {
+                source: start..end,
+                display: from..from + count,
+                literal: false,
+            });
+        }
         paragraph.text.push_explicit(character, count);
         if direct {
             let plain = paragraph
