@@ -961,6 +961,19 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     Recipe {
+        format: "doc",
+        element: "table",
+        fixture: "create()",
+        parent: "/body",
+        props: &[
+            ("rows", "2"),
+            ("cols", "2"),
+            ("data", "a,b;c,d"),
+            ("layout", "autofit"),
+        ],
+        start: false,
+    },
+    Recipe {
         format: "docx",
         element: "table",
         fixture: "seed",
