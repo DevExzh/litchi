@@ -186,6 +186,57 @@ impl Layout {
 }
 
 impl Docx {
+    pub(in super::super) fn remove_sections(
+        &self,
+        editor: DocxEditor,
+        nodes: &[Node<'_>],
+        budget: usize,
+    ) -> Result<Commit> {
+        use super::super::{marks::MarkValue, node::Value};
+        use litchi_docx::section::layout;
+
+        let final_section = || {
+            element::refusal("the final section of a Word document cannot be removed")
+                .with_suggestion("set its page layout instead, or remove an earlier /section[N] to join it to the following section")
+        };
+        let mut breaks = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            match &node.value {
+                Value::Section(_) => return Err(final_section()),
+                Value::Mark(mark) if let MarkValue::Section(all, index) = mark.as_ref() => {
+                    if *index + 1 == all.sections().len() {
+                        return Err(final_section());
+                    }
+                    breaks.push(*index);
+                },
+                _ => return Err(element::refusal("select only section breaks to remove")),
+            }
+        }
+        self.change_main(
+            editor,
+            budget,
+            breaks.len(),
+            |before, limits, document, _| {
+                let limits = limits.sections_value();
+                let snapshot = layout::Snapshot::from_document(document, limits)?;
+                let mut cuts = Vec::with_capacity(breaks.len());
+                // Deleting a break joins both sections under the following layout.
+                for index in breaks {
+                    let span = snapshot.section_break_range(index).ok_or_else(|| {
+                        element::refusal("the section break has no editable source range")
+                    })?;
+                    cuts.push((span, Vec::new()));
+                }
+                let count = snapshot.inventory().sections().len();
+                let xml = main_part::splice(before, cuts, budget)?;
+                if Inventory::parse(&xml, limits)?.sections().len() + nodes.len() != count {
+                    return Err(element::refusal("the section break could not be removed"));
+                }
+                Ok(xml)
+            },
+        )
+    }
+
     pub(in super::super) fn set_sections(
         &self,
         editor: DocxEditor,
