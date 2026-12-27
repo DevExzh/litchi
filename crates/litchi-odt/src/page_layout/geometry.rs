@@ -189,6 +189,14 @@ impl Index {
         let tag = |at| xml.get(at..xml::tag_end(xml.as_bytes(), at)?);
         let automatic = tag(self.automatic?)?;
         let masters = tag(self.masters?)?;
+        // Record how the layout was resolved while its tags are in hand.
+        // Only simple root bindings can be replayed as basic page geometry.
+        let scoped_tag = |tag: &str| tag.contains("xmlns:") || !xml::tag_name(tag).contains(':');
+        let mut scoped = p.page_aliases()
+            || [automatic, masters].iter().any(|tag| {
+                scoped_tag(tag)
+                    || xml::tag_name(tag).split_once(':').map(|v| v.0) != Some(p.prefix(Ns::Office))
+            });
         let mut master_style = None;
         let name = {
             let scope = p.scoped(masters)?;
@@ -197,6 +205,7 @@ impl Index {
             }
             if let Some(at) = self.first {
                 let master = tag(at)?;
+                scoped |= scoped_tag(master);
                 let names = scope.scoped(master)?;
                 if !names.element(master, Ns::Style, "master-page") {
                     return None;
@@ -239,7 +248,9 @@ impl Index {
                 }
                 let candidate = tag(start)?;
                 let names = p.scoped(candidate)?;
-                if names.element(candidate, Ns::Style, "page-layout")
+                let is_layout = names.element(candidate, Ns::Style, "page-layout");
+                scoped |= !is_layout || scoped_tag(candidate);
+                if is_layout
                     && attribute(candidate, &names, Ns::Style, "name").as_deref() == Some(&name)
                 {
                     if layout.replace(candidate).is_some() {
@@ -274,6 +285,7 @@ impl Index {
         .zip(&mut scopes)
         {
             let Some(current) = current else { break };
+            scoped |= scoped_tag(current);
             if current.contains("xmlns") {
                 let mut inner = Box::new(names.clone());
                 inner.style_bindings(current)?;
@@ -317,6 +329,7 @@ impl Index {
             }
         }
         Some(Geometry {
+            scoped,
             scopes,
             region_geometry,
             gutter_supported,
@@ -342,6 +355,7 @@ impl Index {
 pub struct Geometry<'a> {
     values: [Option<&'a str>; 9],
     pub(crate) prefixes: Prefixes,
+    scoped: bool,
     scopes: [Option<Box<Prefixes>>; 3],
     pub(crate) automatic: &'a str,
     pub(crate) masters: &'a str,
@@ -370,6 +384,13 @@ impl<'a> Geometry<'a> {
             .rev()
             .find_map(Option::as_deref)
             .unwrap_or(&self.prefixes)
+    }
+
+    /// Whether reading the layout involved local declarations, default
+    /// namespaces or aliases beyond a single explicit prefix at the root.
+    #[must_use]
+    pub fn uses_scoped_names(&self) -> bool {
+        self.scoped
     }
 
     /// Whether a dump of the first layout would omit another layout.

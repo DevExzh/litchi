@@ -48,8 +48,7 @@ fn check(file: File, base: usize, keep: bool) {
     );
 }
 
-#[test]
-fn a_picture_is_retained_in_every_following_snapshot() {
+fn illustrated() -> File {
     let source = std::fs::File::open(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../test-data/microsoft-office/powerpoint/powerpoint-master-motion.pptx"
@@ -81,7 +80,63 @@ fn a_picture_is_retained_in_every_following_snapshot() {
             body.push_str("</text:p>");
         }
     }
-    check(document(&body, &image), 538, false);
+    document(&body, &image)
+}
+
+#[test]
+fn a_picture_is_retained_in_every_following_snapshot() {
+    check(illustrated(), 538, false);
+}
+
+#[test]
+fn local_gutter_does_not_force_an_extra_width_command() {
+    let file = illustrated()
+        .set(
+            "/",
+            Props::from_wire([("pageWidth", "21cm"), ("marginGutter", "12pt")]),
+        )
+        .unwrap();
+    assert_eq!(super::property(&file, "pageWidth").as_deref(), Some("21cm"));
+    check(file, 538, false);
+}
+
+fn local_layout_at_limit(empty: usize, stories: &str) -> Vec<litchi_ops::BatchItem<'static>> {
+    let body = format!(
+        r#"{}<t:list t:style-name="N"><t:list-item><t:p>Last</t:p></t:list-item></t:list>"#,
+        "<t:p/>".repeat(empty)
+    );
+    let styles = format!(
+        r#"<o:styles>
+      <t:list-style s:name="N"><t:list-level-style-number t:level="1" s:num-format="1" s:num-suffix="."/></t:list-style>
+      <s:default-style s:family="paragraph"><s:text-properties f:font-size="14pt"/></s:default-style>
+    </o:styles>
+    <o:automatic-styles><s:page-layout s:name="P" s:page-usage="mirrored"><s:page-layout-properties xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" loext:margin-gutter="12pt" f:page-width="21cm"/></s:page-layout></o:automatic-styles>
+    <o:master-styles><s:master-page s:name="M" s:page-layout-name="P">{stories}</s:master-page></o:master-styles>"#
+    );
+    let xml = format!(
+        r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" o:mimetype="application/vnd.oasis.opendocument.text" o:version="1.3">{styles}<o:body><o:text>{body}</o:text></o:body></o:document>"#
+    );
+    let file = open_bytes(xml.into_bytes()).unwrap();
+    assert_eq!(super::property(&file, "pageWidth").as_deref(), Some("21cm"));
+    file.dump().unwrap().items().to_vec()
+}
+
+#[test]
+fn local_geometry_preserves_both_page_regions_at_the_limit() {
+    let items = local_layout_at_limit(
+        9996,
+        "<s:header><t:p>Top</t:p></s:header><s:footer><t:p>Bottom</t:p></s:footer>",
+    );
+    assert_eq!(items.len(), 10000);
+    for (item, kind) in items[9998..].iter().zip(["header", "footer"]) {
+        assert_eq!(item.kind.as_deref(), Some(kind));
+    }
+}
+
+#[test]
+fn local_geometry_preserves_numbering_at_the_limit() {
+    let items = local_layout_at_limit(9995, "");
+    assert_eq!(items[1].kind.as_deref(), Some("abstractNum"));
 }
 
 #[test]

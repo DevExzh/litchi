@@ -291,6 +291,19 @@ impl Prefixes {
         Some(())
     }
 
+    /// A layout using more than one explicit style or formatting prefix
+    /// requires alias resolution, even when both are declared at the root.
+    pub(crate) fn page_aliases(&self) -> bool {
+        self.scope.as_ref().is_some_and(|scope| {
+            scope.0.iter().any(|(prefix, &slot)| {
+                !prefix.is_empty()
+                    && [Ns::Style, Ns::Fo]
+                        .into_iter()
+                        .any(|ns| slot == ns.slot() && prefix != self.prefix(ns))
+            })
+        })
+    }
+
     pub(crate) fn shadowed(&self, ns: Ns) -> bool {
         self.scope
             .as_ref()
@@ -505,7 +518,7 @@ impl Bindings {
             if let Some(bound) = preferred.as_deref_mut()
                 && !prefix.is_empty()
                 && let Some(n) = ns
-                && bound[n.slot()].is_none()
+                && (n == Ns::Office || bound[n.slot()].is_none())
             {
                 bound[n.slot()] = Some(prefix.into());
             }

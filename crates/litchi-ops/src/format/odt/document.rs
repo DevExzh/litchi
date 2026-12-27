@@ -118,6 +118,7 @@ pub(super) fn page_value(page: &Geometry<'_>, key: P) -> Option<Value<'static>> 
 
 pub(super) struct Page {
     pub(super) values: [Option<Value<'static>>; PAGE_KEYS.len()],
+    required: usize,
     omitted: bool,
 }
 
@@ -154,7 +155,16 @@ impl Page {
                 break;
             }
         }
-        Self { values, omitted }
+        let required = if page.uses_scoped_names() {
+            0
+        } else {
+            P::Mirrored as usize
+        };
+        Self {
+            values,
+            required,
+            omitted,
+        }
     }
 }
 
@@ -208,21 +218,20 @@ pub(super) static PROPS: &[PropSpec] = &{
 };
 
 impl Node<'_> {
-    /// Budget facing margins and defaults after the body and its numbering.
-    pub(crate) fn take_settings(props: &mut crate::Props<'static>) -> crate::Props<'static> {
-        let mut settings = crate::Props::new();
-        let fields = &PROPS[INDICES.len() + P::Mirrored as usize..];
-        props.retain(&mut |key, value| {
-            if let Some(field) = fields.iter().find(|field| field.name == key) {
-                settings.push(
-                    crate::Key::wire(field.name),
-                    std::mem::replace(value, crate::PropValue::Null),
-                );
-                return false;
-            }
-            true
-        });
-        settings
+    /// Project the two ranges independently. Core geometry and metadata
+    /// reserve space before numbering, while scoped layouts and defaults
+    /// can only use what remains after the required commands.
+    pub(crate) fn document_dump_format(&self, optional: bool) -> Result<crate::node::Format<'_>> {
+        use super::props::Props;
+        use crate::node::{Format, Source};
+        let count = self.odt.page()?.map_or(0, |page| page.required);
+        let (core, settings) = PROPS.split_at(INDICES.len() + count);
+        let (spec, source) = if optional {
+            (settings, Props::Settings(self.odt, count))
+        } else {
+            (core, Props::of(self)?)
+        };
+        Ok(Format::new(spec, Source::Odt(source)))
     }
 
     /// Whether the dump has page geometry, optional settings or omissions.
@@ -230,13 +239,8 @@ impl Node<'_> {
         let defaults = self.odt.default_values()?.is_some();
         if let Some(page) = self.odt.page()? {
             return Ok((
-                page.values[..P::Mirrored as usize]
-                    .iter()
-                    .any(Option::is_some),
-                defaults
-                    || page.values[P::Mirrored as usize..]
-                        .iter()
-                        .any(Option::is_some),
+                page.values[..page.required].iter().any(Option::is_some),
+                defaults || page.values[page.required..].iter().any(Option::is_some),
                 page.omitted,
             ));
         }

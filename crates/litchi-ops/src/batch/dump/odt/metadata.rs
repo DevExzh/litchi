@@ -43,23 +43,36 @@ pub(in crate::batch::dump) fn document_properties(
         if xml.len() > 1024 * 1024 {
             warning = Some("dump skipped ODT metadata above the 1 MiB replay limit");
         } else {
-            let mut props = out.props(root, ElementKind::Document, Command::Set, &[])?;
-            if odt.dump_default_scripts(&mut props)? {
+            let mut project = |extra| {
+                out.props_from(
+                    root,
+                    ElementKind::Document,
+                    Command::Set,
+                    &[],
+                    Some(odt.document_dump_format(extra)?),
+                )
+            };
+            let mut props = if writable || page {
+                project(false)?
+            } else {
+                Props::new()
+            };
+            if optional {
+                settings = project(true)?;
+            }
+            if odt.dump_default_scripts(&mut settings)? {
                 warn(
                     out,
                     "dump skipped unsupported ODT defaults for script languages, relative sizes or font formatting",
                     Some("docDefaults"),
                 );
-            } else if props.is_empty() {
+            } else if props.is_empty() && settings.is_empty() {
                 warning = Some("dump skipped unreadable ODT document properties");
             }
             if matches!(props.get(crate::keys::KEYWORDS), Some(PropValue::List(words)) if words.iter().any(String::is_empty))
             {
                 warning = Some("dump skipped ODT keywords containing an empty entry");
                 props.retain(&mut |key, _| key != "keywords");
-            }
-            if optional {
-                settings = crate::format::odt::Node::take_settings(&mut props);
             }
             if !props.is_empty() {
                 if out.items.len() >= limits.max_operations() {
@@ -159,7 +172,7 @@ fn append_settings(out: &mut Out, settings: Props<'static>, root_set: bool) {
     if out.items.len() < count {
         warn(
             out,
-            "dump skipped ODT defaults or facing margins to keep the batch within the replay limits",
+            "dump skipped ODT defaults or page settings to keep the batch within the replay limits",
             Some("docDefaults"),
         );
     }
