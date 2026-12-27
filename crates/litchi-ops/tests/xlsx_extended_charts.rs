@@ -137,3 +137,33 @@ fn conflicting_aliases_are_refused_in_either_order() {
         }
     }
 }
+
+#[test]
+fn warning_distinguishes_a_translucent_paint_from_a_bad_stroke() {
+    use litchi_ops::batch::{Options, Unsupported};
+
+    let file = create(FileFormat::Xlsx).unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let add = |border| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/Sheet1".into());
+        item.kind = Some("chart".into());
+        item.props = Some(Props::from_wire([
+            ("ChartFill", "123456"),
+            ("PlotArea.Border", border),
+            ("chartType", "funnel"),
+            ("data", "A:3,2,1"),
+        ]));
+        file.apply_with(item, &options)
+    };
+    for border in ["#22334480:1", "80223344:1"] {
+        let saved = add(border).unwrap();
+        assert_eq!(read(saved.file(), "chartFill"), "#123456");
+        assert_eq!(saved.value().warnings.len(), 1);
+        assert_eq!(
+            saved.value().warnings[0].property_wire(),
+            Some("PlotArea.Border")
+        );
+    }
+    assert_eq!(add("#22334480:-2").unwrap_err().code(), Code::InvalidValue);
+}

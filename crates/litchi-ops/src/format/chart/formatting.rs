@@ -317,10 +317,45 @@ impl Changes {
     }
 }
 
-pub(crate) fn assign(change: &mut Changes, key: Field, value: Option<Scalar<'_>>) -> Result<()> {
+// Preserve the distinction between an invalid token and a well-formed
+// color that cannot be represented by the chart paint model.
+fn unsupported_color(key: Field, value: Option<Scalar<'_>>) -> bool {
+    let color = match (key, value) {
+        (Field::TitleColor, Some(Scalar::Color(c))) => return paint(c).is_none(),
+        (Field::ChartFill | Field::ChartAreaFill | Field::PlotFill, Some(Scalar::Text(s))) => s,
+        (Field::ChartBorder | Field::PlotBorder, Some(Scalar::Text(s))) => {
+            if let Some((c, stroke)) = s.trim().split_once(':') {
+                if border(&format!("000000:{stroke}"), key).is_none() {
+                    return false;
+                }
+                c
+            } else {
+                s
+            }
+        },
+        _ => return false,
+    };
+    Color::parse(color.trim(), ColorContext::Drawing).is_ok_and(|c| paint(c).is_none())
+}
+
+pub(crate) fn assign(
+    change: &mut Changes,
+    key: Field,
+    value: Option<Scalar<'_>>,
+    extended: bool,
+) -> Result<()> {
     change.assigned |= 1 << key as u8;
     let f = &mut change.format;
-    let bad = || invalid("invalid chart formatting value", key.name());
+    let bad = || {
+        if extended && unsupported_color(key, value) {
+            super::admission::unsupported(
+                key.name(),
+                "extended chart formatting requires an opaque color without transformations",
+            )
+        } else {
+            invalid("invalid chart formatting value", key.name())
+        }
+    };
     let text = match value {
         Some(Scalar::Text(s)) => super::bounded(s, key.name())?.trim(),
         _ => "",

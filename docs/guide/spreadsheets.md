@@ -573,7 +573,7 @@ later does not change that copy; a spreadsheet program refreshes it. Add a
 
 For `waterfall`, `funnel`, `boxWhisker`, `histogram`, `pareto`, `treemap`
 and `sunburst`, use `chartFill` or `chartareafill` for the whole chart and
-`plotFill` or `plotareafill` for its plot. Both accept a colour such as
+`plotFill` or `plotareafill` for its plot. Both accept an opaque colour such as
 `FAFAFA`, a gradient such as `FFFFFF-CCDDFF:45`, or `none`. Use
 `chartArea.border=4472C4:2` and `plotArea.border=A5A5A5:1:dash` for borders.
 The width is in points. Read them as `chartborder` and `plotborder` and

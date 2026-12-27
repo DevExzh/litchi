@@ -1228,7 +1228,12 @@ impl AddProps {
         let appearance = &mut self.appearance;
         match key {
             FormatKey::Formatting(field) => {
-                return formatting::assign(self.formatting.get_or_insert_default(), field, value);
+                return formatting::assign(
+                    self.formatting.get_or_insert_default(),
+                    field,
+                    value,
+                    self.variant.is_some_and(|v| v.kind.is_extended()),
+                );
             },
             FormatKey::Axis(i) => axis::chart_changes(&mut self.axis_changes, None, i, value)?,
             FormatKey::Series(i) => self
@@ -2337,7 +2342,12 @@ impl ChartEdit {
             if summary.extended {
                 self.rebuild(summary, property)?;
             }
-            return formatting::assign(self.formatting.get_or_insert_default(), index, value);
+            return formatting::assign(
+                self.formatting.get_or_insert_default(),
+                index,
+                value,
+                summary.extended,
+            );
         }
         if let FormatKey::Axis(i) = key {
             if summary.extended {
