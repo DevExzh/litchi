@@ -670,3 +670,10 @@ fn legacy_lookup_modes_and_referenced_text_indexes() {
         ],
     );
 }
+
+#[test]
+fn ztest_reports_overflow_in_the_sample_deviation() {
+    let book = mixed();
+    book.add_range("Data", 1, 3, 2, 1, vec![Float(1e300), Float(-1e300)]);
+    check(&book, &[("ZTEST(C1:C2,3)", error("#NUM!"))]);
+}

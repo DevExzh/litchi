@@ -1509,6 +1509,9 @@ pub(crate) fn eval_z_test(
         (sum_sq_diff / (n - 1.0)).sqrt()
     };
 
+    if !sigma.is_finite() || !mean.is_finite() {
+        return Ok(CellValue::Error("#NUM!".into()));
+    }
     if sigma == 0.0 {
         return Ok(CellValue::Error("#DIV/0!".to_string()));
     }
