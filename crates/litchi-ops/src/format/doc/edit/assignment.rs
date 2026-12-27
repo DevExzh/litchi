@@ -10,6 +10,22 @@ use crate::value::ValueType;
 use litchi_core::{FileFormat, VerticalPosition};
 use litchi_doc::body_text::{CharacterValue, ParagraphValue, ScriptFont};
 
+impl crate::NewNode<'_> {
+    /// Check only values independent of a body append's final position.
+    pub(crate) fn check_doc_append(&self) -> Result<()> {
+        if !matches!(self.placement(), None | Some(crate::Placement::End)) {
+            return Ok(());
+        }
+        let props = self.props();
+        if props.iter().any(|(k, _)| !k.eq_ignore_ascii_case("text")) {
+            Assignment::for_add(props).map(drop)
+        } else {
+            super::add_text(props).map(|_| ())
+        }
+        .map_err(|error| run::target_error(props, error))
+    }
+}
+
 impl Assignment {
     pub(super) fn for_add(props: &Props<'_>) -> Result<Self> {
         for (key, _) in props.iter() {

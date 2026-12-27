@@ -11,21 +11,26 @@ pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
         #[cfg(feature = "pptx")]
         File::Pptx(_) => {
             Verb::of(item) == Verb::Set
-                && item.path.as_deref().is_some_and(|path| {
-                    path.starts_with("/slide[") && !path.contains("/animation[")
+                && item.path.as_deref().is_none_or(|path| {
+                    path.trim().is_empty()
+                        || path.starts_with("/slide[") && !path.contains("/animation[")
                 })
         },
         #[cfg(feature = "doc")]
         File::Doc(_) => match Verb::of(item) {
             Verb::Add => {
-                item.kind.as_deref().is_some_and(|k| {
+                item.kind.as_deref().is_none_or(|k| {
                     k.eq_ignore_ascii_case("paragraph") || k.eq_ignore_ascii_case("p")
-                }) && item.parent.as_deref().or(item.path.as_deref()) == Some("/body")
+                }) && item
+                    .parent
+                    .as_deref()
+                    .or(item.path.as_deref())
+                    .is_none_or(|p| p.trim().is_empty() || p == "/body")
             },
             Verb::Set => item
                 .path
                 .as_deref()
-                .is_some_and(|p| p.starts_with("/body/p[")),
+                .is_none_or(|p| p.trim().is_empty() || p.starts_with("/body/p[")),
             _ => false,
         },
         _ => false,
@@ -167,9 +172,20 @@ fn stage(
             .coalesce_set(item.path.as_deref().expect("admitted set"), &props, index)?
             .map(|changed| (changed, None)),
         #[cfg(feature = "doc")]
-        Ok(BatchOp::Add { parent, node }) => edit
-            .coalesce_add(parent, node, index)?
-            .map(|path| (true, Some(Box::new(path)))),
+        Ok(BatchOp::Add { parent, node }) => {
+            if let Err(error) = node.check_doc_append()
+                && !fatal(&error)
+                && (options.unsupported == super::Unsupported::Refuse
+                    || error.code() != crate::Code::UnsupportedProperty)
+            {
+                results.push(ItemResult::Failed(
+                    super::warnings::wire_error(item, error).with_item(index),
+                ));
+                return Ok(());
+            }
+            edit.coalesce_add(parent, node, index)?
+                .map(|path| (true, Some(Box::new(path))))
+        },
         _ => None,
     };
     if let Some((changed, path)) = joined {

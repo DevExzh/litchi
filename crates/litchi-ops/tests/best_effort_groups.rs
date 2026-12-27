@@ -124,7 +124,7 @@ fn invalid_items_do_not_split_a_good_run() {
         {"command":"set","path":"/slide[1]/shape[1]","props":{"text":"one"}},
         {"command":"set","path":"/slide[1]/shape[2]","props":{"width":"bad"}},
         {"command":"set","path":"/slide[1]/shape[3]","props":{"text":"three"}},
-        {"command":"set","path":"/slide[1]/shape[4]"},
+        {"command":"set","props":{"text":"missing"}},
         {"command":"set","path":"/slide[1]/shape[5]","props":{"text":"original"}}
     ]"#,
     );
@@ -204,4 +204,38 @@ fn direct_paragraph_saves_retain_their_physical_layout() {
     let done = file.batch(&commands, BatchMode::BestEffort).unwrap();
     assert_eq!(done.diagnostics().commits(), 1);
     assert_eq!(done.diagnostics().operations(), commands.len());
+}
+
+#[test]
+fn rejected_appends_do_not_exhaust_the_history_of_their_neighbours() {
+    let file = create(FileFormat::Doc).unwrap();
+    let group = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"ok"}},
+        {"command":"add","type":"paragraph","props":{"text":"missing"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"bad"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"Extra":"bad"}}
+    ]"#,
+    );
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(120_000)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = Options::new()
+        .mode(BatchMode::BestEffort)
+        .edit_options(litchi_ops::EditOptions::new().semantic_limits(limits));
+    let result = file
+        .batch_with(group.iter().cycle().take(64), &options)
+        .unwrap();
+    assert_eq!(result.diagnostics().commits(), 1);
+    assert_eq!(result.diagnostics().operations(), 16);
+    for (i, item) in result.value().iter().enumerate() {
+        if i % 4 != 0 {
+            let ItemResult::Failed(e) = item else {
+                panic!("item {i}")
+            };
+            same_error(e, &file.apply(&group[i % 4]).unwrap_err(), i);
+        }
+    }
 }
