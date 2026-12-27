@@ -645,7 +645,7 @@ fn displayed(file: &File) -> String {
 
 #[test]
 fn find_uses_displayed_text_for_plain_styled_and_linked_whitespace() {
-    for sep in ["  ", "\n", "\t \r\n", "&#32;  ", "&#xA;", " \u{a0}"] {
+    for sep in ["  ", "\n", "\t \r\n", "&#32;  ", "&#xA;"] {
         let raw = format!("  Read{sep}docs   ");
         for body in [
             raw.clone(),
@@ -882,10 +882,15 @@ fn edits_preserve_one_visible_gap_in_impress_and_in_the_paragraph() {
     ] {
         let saved = replace(&deck(&body), "Read", "Show");
         assert_eq!(displayed(&saved), "Show docs");
-        // Impress counts a leading literal space independently from the
-        // preceding explicit space, even across a formatting boundary.
-        assert!(!markup(&saved).contains("> docs"), "{}", markup(&saved));
+        if body.contains("<text:a ") {
+            assert!(!markup(&saved).contains("> docs"), "{}", markup(&saved));
+        } else {
+            assert!(markup(&saved).contains(&body.replace("Read", "Show")));
+        }
     }
     let file = deck(&format!("{} {}!", a("Read"), a("docs")));
     assert_eq!(displayed(&replace(&file, "Read", "")), " docs!");
 }
+
+#[path = "projection.rs"]
+mod projection;

@@ -764,3 +764,19 @@ fn repeated_link_targets_share_storage_and_titles_stay_local() {
         runs[2].href().unwrap()
     ));
 }
+
+#[test]
+fn plain_text_maps_contiguous_words_without_a_piece_per_space() {
+    let text = "word ".repeat(30_000) + "end";
+    let xml = elements().replace(" and b</text:p>", &format!("{text}</text:p>"));
+    let scene = Scene::parse_for_find(&xml).unwrap();
+    let para = &scene.pages()[0].objects()[0].story().unwrap().paragraphs()[0];
+    let run = para.runs().last().unwrap();
+    assert_eq!(run.text(), text);
+    let pieces = scene.sources(run);
+    assert_eq!(pieces.len(), 1);
+    assert_eq!(
+        &xml[pieces[0].source.clone()],
+        &para.text()[pieces[0].display.clone()]
+    );
+}

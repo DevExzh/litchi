@@ -11,8 +11,6 @@ use crate::scene::{
 use litchi_odf_common::namespace::{OFFICENS, TEXTNS, XLINKNS};
 use quick_xml::{Reader, events::Event};
 mod pieces;
-pub use pieces::InlineText;
-use pieces::rewrite_pieces;
 
 impl Run {
     /// Whether this run can be linked or its link rewritten without dropping inline objects.
@@ -27,7 +25,7 @@ pub(super) struct Edit<'a> {
     pub(super) inner_styles: Vec<String>,
     href: Option<&'a str>,
     title: Option<Option<&'a str>>,
-    pub(super) pieces: Vec<(usize, &'a str)>,
+    pub(super) pieces: Vec<(std::ops::Range<usize>, Fragment)>,
     pub(super) replacement: Option<&'a str>,
     pub(super) style: Option<String>,
 }
@@ -89,13 +87,17 @@ impl<'a> Planner<'a> {
         for edit in edits {
             let run = edit.run;
             let text = self.text_prefix()?;
-            // A match addresses the paragraph projection. In particular a
-            // whitespace-only run can contribute a visible space even when
-            // its own trimmed text equals the requested empty replacement.
-            if !edit.pieces.is_empty() && run.kind != RunKind::Link {
-                let scope = cursor.before(run.content.start)?;
-                let prefix = scope.prefix_for(TEXTNS).unwrap_or(text);
-                self.replace_pieces(run, prefix, &edit.pieces)?;
+            // A plain splice keeps the producer's anchor spelling, even
+            // when it contains whitespace or character references.
+            if !edit.pieces.is_empty()
+                && (run.kind != RunKind::Link
+                    || (!self.xml[run.content.clone()].contains('<')
+                        && edit
+                            .pieces
+                            .iter()
+                            .all(|(_, f)| !matches!(f, Fragment::Markup(_)))))
+            {
+                self.edits.extend(edit.pieces);
                 continue;
             }
             let mut scope = cursor.before(run.range.start)?;
@@ -172,6 +174,7 @@ impl<'a> Planner<'a> {
             let replacement = edit.replacement.map(|s| encode(text, s)).transpose()?;
             let mut out = String::new();
             let wrap = !span_raw.is_empty()
+                || !edit.pieces.is_empty()
                 || style.is_some()
                 || body.contains('<')
                 || replacement.as_ref().is_some_and(|r| !r.plain);
@@ -199,7 +202,7 @@ impl<'a> Planner<'a> {
             }
             let rewritten;
             if !edit.pieces.is_empty() {
-                rewritten = rewrite_pieces(body, text, &edit.pieces)?;
+                rewritten = pieces::rewrite(body, self.xml, edit.pieces)?;
                 body = &rewritten;
             }
             writer.emit(
@@ -360,8 +363,11 @@ impl Pieces<'_> {
                     self.emit(out, value, prefix, None, &scope, target)?;
                 } else if !replacing {
                     let chunk = &body[cursor..start];
-                    if chunk.trim().is_empty()
-                        || (chunk.contains('&') && unescape(chunk.as_bytes()).trim().is_empty())
+                    if chunk.trim_matches(crate::scene::scan::xml_space).is_empty()
+                        || (chunk.contains('&')
+                            && unescape(chunk.as_bytes())
+                                .trim_matches(crate::scene::scan::xml_space)
+                                .is_empty())
                     {
                         // Keep collapsible whitespace outside the anchor. A
                         // text:s here would force indentation to be visible.
