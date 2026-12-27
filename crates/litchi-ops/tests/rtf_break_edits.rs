@@ -184,3 +184,30 @@ fn replay_does_not_attach_a_cell_comment_to_following_text() {
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
 }
+
+#[test]
+fn later_objects_keep_their_order_after_inserted_line_breaks() {
+    let file = open_bytes(PLAIN.to_vec()).unwrap();
+    for kind in ["footnote", "comment", "pagebreak"] {
+        let props = if kind == "pagebreak" {
+            r#""type":"page""#
+        } else {
+            r#""text":"New""#
+        };
+        let json = format!(
+            r#"[
+          {{"command":"add","parent":"/body/p[1]/r[1]","type":"linebreak"}},
+          {{"command":"add","parent":"/body/p[1]/r[1]","type":"{kind}","props":{{{props}}}}}
+        ]"#
+        );
+        let commands = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let replay = |mode| {
+            file.batch(&commands, mode)
+                .unwrap()
+                .file()
+                .to_bytes()
+                .unwrap()
+        };
+        assert_eq!(replay(BatchMode::Atomic), replay(BatchMode::BestEffort));
+    }
+}

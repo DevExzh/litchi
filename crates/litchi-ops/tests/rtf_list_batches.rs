@@ -171,6 +171,14 @@ fn matches_separate(file: &File, commands: &[String]) {
 }
 #[test]
 fn mixed_paragraph_encoding_matches_separate_additions() {
+    for initial in ["語😀א", "a語😀א"] {
+        let items = [
+            add(0, "").replace("Item", initial),
+            add(1, "").replace("Item", "α"),
+            add(2, r#","listStyle":"ordered""#),
+        ];
+        matches_separate(&create(FileFormat::Rtf).unwrap(), &items);
+    }
     for base in [create(FileFormat::Rtf).unwrap(), numbered()] {
         for first in [0, 1] {
             let items: Vec<_> = (first..6)

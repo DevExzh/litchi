@@ -36,7 +36,7 @@ pub struct InlinePlaces {
     /// Where the switch for footnotes goes, if the document has none.
     pub(super) switch: Option<usize>,
     /// Existing closing marks and earlier insertions at a run boundary.
-    peers: Vec<Range<usize>>,
+    peers: Vec<(Range<usize>, bool)>,
     /// Source boundaries following each run, located only when needed.
     runs: Option<Vec<((usize, usize), InlinePlace)>>,
 }
@@ -124,9 +124,22 @@ impl InlinePlaces {
                 let child = match g.word.as_slice() {
                     // Leave a range ending on this run closed. Opening marks
                     // and following fields still belong to the next position.
-                    b"bkmkend" | b"atrfend" => return Some(g.range.clone()),
+                    b"bkmkend" | b"atrfend" => {
+                        // A physical line ending is trivia, even when Word
+                        // wraps the source between the text and its end mark.
+                        let start = g.range.start
+                            - source
+                                .bytes()
+                                .get(..g.range.start)?
+                                .iter()
+                                .rev()
+                                .take_while(|b| matches!(b, b'\r' | b'\n'))
+                                .count();
+                        return Some((start..g.range.end, false));
+                    },
+                    b"line" if raw == br"{\line}" => return Some((g.range.clone(), true)),
                     b"page" | b"column" if matches!(raw, br"{\page}" | br"{\column}") => {
-                        return Some(g.range.clone());
+                        return Some((g.range.clone(), false));
                     },
                     b"cs"
                         if source
@@ -144,7 +157,7 @@ impl InlinePlaces {
                 let last = source.groups.get(child)?;
                 (last.close + 1 == g.close
                     && matches!(last.word.as_slice(), b"footnote" | b"annotation"))
-                .then_some(g.range.clone())
+                .then_some((g.range.clone(), false))
             })
             .collect();
         Ok(Self {
@@ -226,8 +239,12 @@ impl InlinePlaces {
                     let closed = bytes.get(end..)?.iter().take_while(|&&b| b == b'}').count();
                     let limit = self.paragraphs.get(i)?.end;
                     let mut at = (end + extra + closed).min(limit);
-                    while let Ok(n) = self.peers.binary_search_by_key(&at, |g| g.start) {
-                        at = self.peers.get(n)?.end;
+                    let mut position = position;
+                    while let Ok(n) = self.peers.binary_search_by_key(&at, |g| g.0.start) {
+                        let (peer, line) = self.peers.get(n)?;
+                        at = peer.end;
+                        // Only a line break occupies a byte in the body text.
+                        position += usize::from(*line);
                     }
                     if at <= limit && end + extra <= limit {
                         places.push(((i, j + 1), InlinePlace { at, position }));

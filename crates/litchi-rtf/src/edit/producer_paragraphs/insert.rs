@@ -176,6 +176,9 @@ impl edit::Edit {
             group.append(&edit::encoded_run_format_controls(run, source.limits())?)?;
         }
         write_item(&mut group, text, prefix)?;
+        // A leading Unicode control prevents the ordinary source scanner
+        // from treating subsequent insertions as a literal body extension.
+        prefix &= text.as_bytes().first().is_none_or(u8::is_ascii);
         let mut encoded = Vec::new();
         for (i, (text, patch)) in rest.iter().enumerate() {
             if !patch.has_appearance() && patch.alignment.is_none() {
