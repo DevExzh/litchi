@@ -29,6 +29,12 @@ use super::text::extract_run_text;
 use super::xml::{is_fragment_word_name, is_on, word_attribute_value};
 
 impl Run {
+    /// Whether this run was read inside a tracked deletion or the source of a move.
+    #[must_use]
+    pub const fn is_removed(&self) -> bool {
+        self.removed
+    }
+
     /// Get the text content of this run.
     ///
     /// Extracts text from `<w:t>` elements and converts special characters:
