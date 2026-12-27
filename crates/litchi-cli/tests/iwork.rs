@@ -46,9 +46,13 @@ fn chart_views_keep_siblings_and_warn_once() {
 }
 
 #[test]
-fn validate_reports_missing_tiles_at_open_or_on_lazy_read() {
+fn validate_reports_missing_tiles_and_media_at_open_or_on_lazy_read() {
     let dir = tempfile::tempdir().unwrap();
-    for (name, tile) in [
+    for (name, member) in [
+        (
+            "numbers/audio-playback-native.numbers",
+            "Data/ringin-16.wav",
+        ),
         (
             "keynote/slide-table-read-native.key",
             "Index/Tables/Tile.iwa",
@@ -72,14 +76,14 @@ fn validate_reports_missing_tiles_at_open_or_on_lazy_read() {
         assert_eq!(valid["issues"], serde_json::json!([]));
         let broken = dir.path().join(file.file_name().unwrap());
         let mut bytes = std::fs::read(&file).unwrap();
-        // Rename the tile in the local and central ZIP headers, keeping
-        // the package intact and the table's reference unresolved.
+        // Rename the member in the local and central ZIP headers, keeping
+        // the package intact and its reference unresolved.
         for _ in 0..2 {
             let at = bytes
-                .windows(tile.len())
-                .position(|name| name == tile.as_bytes())
+                .windows(member.len())
+                .position(|name| name == member.as_bytes())
                 .unwrap();
-            bytes[at + tile.len() - 1] = b'x';
+            bytes[at + member.len() - 1] = b'x';
         }
         std::fs::write(&broken, bytes).unwrap();
         let finding = report(&broken, 1);

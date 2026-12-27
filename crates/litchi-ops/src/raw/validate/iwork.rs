@@ -83,7 +83,9 @@ pub(super) fn validate(owner: &Owner) -> Result<ValidateReport> {
         #[cfg(feature = "pages")]
         Owner::Pages(package) => {
             use litchi_pages::drawable::lifecycle::Error as MediaError;
-            package.validate().map_err(crate::Error::from)?;
+            if let Err(error) = package.validate() {
+                return Validation::from_iwork_open_error(error.into()).map(|v| v.report);
+            }
             if let Err(error) = pages_tables(package) {
                 return match error.code() {
                     Code::CorruptFile | Code::InvalidValue => report(Some(

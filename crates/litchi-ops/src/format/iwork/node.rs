@@ -260,12 +260,13 @@ impl<'f> Project<'f> for Node<'f> {
             Err(error)
                 if matches!(
                     error.code(),
-                    crate::Code::LimitExceeded | crate::Code::InternalError
+                    crate::Code::InvalidInput
+                        | crate::Code::UnsupportedCapability
+                        | crate::Code::UnsupportedProperty
+                        | crate::Code::UnsupportedType
+                        | crate::Code::NotFound
                 ) =>
             {
-                return Err(error);
-            },
-            Err(_) => {
                 self.file.0.view_warning.get_or_init(|| {
                     crate::Error::new(
                         crate::Code::UnsupportedProperty,
@@ -276,6 +277,7 @@ impl<'f> Project<'f> for Node<'f> {
                 });
                 item.values()
             },
+            Err(error) => return Err(error),
         };
         Ok(Format::new(item.props(), Source::Tree(values)))
     }
