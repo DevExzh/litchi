@@ -505,3 +505,19 @@ fn a_dump_with_more_runs_than_commands_still_replays() {
             .all(|p| p.to_text() == "Item" && p.format().list_override() == Some(1))
     );
 }
+
+#[test]
+fn large_run_keeps_its_text_and_font_at_the_event_limit() {
+    let text = "a".repeat(litchi_rtf::SourceLimits::DEFAULT_MAX_EVENTS);
+    let input = format!(r"{{\rtf1{{\fonttbl{{\f0 Arial;}}}}\pard\f0 {text}\par}}");
+    let file = open_bytes(input.into_bytes()).unwrap();
+    let dump = file.dump().unwrap();
+    let restored = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let bytes = restored.file().to_bytes().unwrap();
+    let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+    assert!(doc.text().trim_end() == text);
+    assert!(String::from_utf8_lossy(&bytes).contains("Arial"));
+}

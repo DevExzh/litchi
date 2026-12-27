@@ -309,11 +309,20 @@ pub(super) fn compact(out: &mut Out, file: &crate::format::rtf::Rtf) -> bool {
     let mut events = litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS;
     if out.items.len() <= max
         && (!out.limit_rtf_scripts
-            || file
-                .package()
-                .text()
-                .encode_utf16()
-                .count()
+            || body
+                .runs()
+                .map(|r| {
+                    // Long printable ASCII runs use the ordinary span writer.
+                    let text = r.text();
+                    if text.len() >= events / 2 && text.is_ascii() {
+                        text.bytes()
+                            .filter(|b| matches!(*b, b'{' | b'}' | b'\\' | 0..=31))
+                            .count()
+                    } else {
+                        text.encode_utf16().count()
+                    }
+                })
+                .sum::<usize>()
                 .saturating_add(out.items.len().saturating_mul(32))
                 < events)
     {
