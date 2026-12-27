@@ -40,6 +40,15 @@ fn thresholds_to_binary(values: &[xml::Value]) -> Option<Vec<bin::Value>> {
 
 fn threshold_to_xml(value: &bin::Value, inclusive: bool) -> Option<xml::Value> {
     let (kind, code) = *KINDS.iter().find(|(_, code)| *code == value.cfvo_type)?;
+    if code == 7
+        && litchi_sheet::formula::rule::text_refusal(
+            litchi_core::FileFormat::Xlsx,
+            value.value.as_deref()?,
+        )
+        .is_some()
+    {
+        return None;
+    }
     if !matches!(code, 2 | 3) && value.value.is_none() {
         return None;
     }

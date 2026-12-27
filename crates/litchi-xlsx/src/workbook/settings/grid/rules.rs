@@ -1,7 +1,10 @@
 //! Conditional formats and validations share an anchor across all of their
 //! formulas. Extension rules put the range *after* the formulas.
 
-use super::{Change, GridResult, INVALID, Shift, body::Edits};
+use super::{
+    Change, GridResult, INVALID, Shift,
+    body::{Edits, RangeKind},
+};
 use std::ops::Range;
 
 type Cell = (i32, i32);
@@ -62,7 +65,7 @@ impl Rule {
         if area.trim().is_empty() {
             return Err("missing rule range");
         }
-        let (new, delta) = shift.ranges(area, false)?;
+        let (new, delta) = shift.ranges(area, RangeKind::Reference)?;
         let mut steps = Vec::new();
         // A previous cut may remove a reference before the anchor moves.
         // Check intermediate validation origins even if the last cut drops
@@ -80,7 +83,7 @@ impl Rule {
                     live: &[],
                     ..shift
                 };
-                let (next, offset) = step.ranges(&current, false)?;
+                let (next, offset) = step.ranges(&current, RangeKind::Reference)?;
                 if next.is_empty() {
                     break;
                 }

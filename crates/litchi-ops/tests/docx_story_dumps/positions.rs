@@ -41,6 +41,32 @@ fn skipped_empty_table_does_not_shift_later_blocks() {
     }
 }
 
+/// Every item of a group of insertions counts, not only the first one.
+#[test]
+fn grouped_short_names_refuse_a_later_import_as_single_ones_do() {
+    for (kinds, works) in [
+        (["paragraph", "paragraph"], true),
+        (["p", "paragraph"], false),
+        (["paragraph", "p"], false),
+    ] {
+        // The dump header, the additions, then the import.
+        let mut items = import(json!({"block/1":paragraph("Start")}));
+        let stories = items.pop().unwrap();
+        for (at, kind) in ["paragraph"].iter().chain(&kinds).enumerate() {
+            let mut add = litchi_ops::BatchItem::new("add");
+            add.parent = Some("/body".into());
+            add.kind = Some((*kind).into());
+            // Consecutive insertions before a place are published together.
+            add.before = (at != 0).then(|| "/body/p[1]".into());
+            add.props = Some(litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "Line"));
+            items.push(add);
+        }
+        items.push(stories);
+        let done = blank().batch(items, BatchMode::Atomic);
+        assert_eq!(done.is_ok(), works, "{kinds:?}: {:?}", done.err());
+    }
+}
+
 const MATH: &str = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>y</m:t></m:r></m:oMath>"#;
 
 fn warns_of_math(file: &litchi_ops::File) -> bool {

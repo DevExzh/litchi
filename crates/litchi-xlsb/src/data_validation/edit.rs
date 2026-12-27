@@ -328,7 +328,7 @@ impl Edit {
     /// Office 2013 record kind, an invalid range list or formula), more
     /// than [`MAX_VALIDATIONS`], or a changed edit of a signed workbook.
     pub fn add(&mut self, sheet: usize, validation: Validation) -> Result<usize> {
-        let encoded = encode(&validation, self.staged.raw_limits())?;
+        let encoded = encode(&validation, self.staged.raw_limits(), [false; 2])?;
         let index = self.validations(sheet)?.len();
         self.publish(sheet, Change::Add(encoded))?;
         Ok(index)
@@ -370,6 +370,7 @@ impl Edit {
                 );
             }
         }
+        let retained = retained_operands(previous, &validation);
         // Excel stores relative references as offsets from the origin. A rule
         // that only moves keeps the displayed text, so its offsets change.
         if let (Some(from), Some(to)) = (
@@ -378,14 +379,12 @@ impl Edit {
         ) && from != to
         {
             let limits = self.staged.raw_limits();
-            if validation.formula1 == previous.formula1
-                && validation.formula1_binary == previous.formula1_binary
+            if retained[0]
                 && let Some(formula) = &mut validation.formula1_binary
             {
                 rebase(formula, from, to, limits);
             }
-            if validation.formula2 == previous.formula2
-                && validation.formula2_binary == previous.formula2_binary
+            if retained[1]
                 && let Some(formula) = &mut validation.formula2_binary
             {
                 rebase(formula, from, to, limits);
@@ -395,7 +394,7 @@ impl Edit {
             return Ok(false);
         }
         let keep_list = previous.list_formula == validation.list_formula;
-        let encoded = encode(&validation, self.staged.raw_limits())?;
+        let encoded = encode(&validation, self.staged.raw_limits(), retained)?;
         self.publish(sheet, Change::Set(index, encoded, keep_list))
     }
 
@@ -513,13 +512,30 @@ fn reusable(
     Some(formula.clone())
 }
 
-fn encode(validation: &Validation, limits: crate::raw::Limits) -> Result<Vec<u8>> {
+/// Compare before rebase changes the offsets. For text-only assignments
+/// the compiler may add grouping parentheses to a retained expression.
+pub(crate) fn retained_operands(previous: &Validation, next: &Validation) -> [bool; 2] {
+    [
+        previous.formula1 == next.formula1
+            && previous.string_list == next.string_list
+            && previous.list_formula == next.list_formula
+            && (next.formula1_binary.is_none() || next.formula1_binary == previous.formula1_binary),
+        previous.formula2 == next.formula2
+            && (next.formula2_binary.is_none() || next.formula2_binary == previous.formula2_binary),
+    ]
+}
+
+fn encode(
+    validation: &Validation,
+    limits: crate::raw::Limits,
+    retained: [bool; 2],
+) -> Result<Vec<u8>> {
     if validation.record_kind != RecordKind::Classic {
         return Err(invalid(
             "only classic validations are authored; BrtDVal14 records are kept as they are",
         ));
     }
-    crate::writer::data_validation::encode_classic_records(validation, limits)
+    crate::writer::data_validation::encode_classic_records(validation, limits, retained)
 }
 
 #[cfg(test)]

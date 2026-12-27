@@ -559,3 +559,103 @@ fn an_unclosed_quote_cannot_swallow_a_new_switch_or_if_text() {
         assert_eq!(err.property_wire(), Some(key));
     }
 }
+
+#[test]
+fn consecutive_field_edits_match_separate_writes_and_reindex_a_repeated_target() {
+    let field = r#"<w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple>"#;
+    let xml = XML.replace(
+        "<w:sectPr/>",
+        &format!("<w:p>{field}{field}</w:p><w:p>{field}</w:p><w:sectPr/>"),
+    );
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let input = items(
+        r#"[
+        {"command":"set","path":"/field[1]","props":{"code":"NUMPAGES","text":"4"}},
+        {"command":"set","path":"/field[3]","props":{"text":"1"}},
+        {"command":"set","path":"/field[2]","props":{"text":"3","code":"NUMPAGES"}},
+        {"command":"set","path":"/field[1]","props":{"text":"1","code":"PAGE"}}
+    ]"#,
+    );
+    for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+        let grouped = file.batch(&input[..3], mode).unwrap();
+        assert_eq!(grouped.diagnostics().commits(), 1);
+        let done = file.batch(&input, mode).unwrap();
+        let mut expected = file.clone();
+        for (item, result) in input.iter().zip(done.value()) {
+            let single = expected.apply(item).unwrap();
+            assert_eq!(single.value().changed, super::applied(result).changed);
+            expected = single.into_file();
+        }
+        assert_eq!(main_document_xml(&expected), main_document_xml(done.file()));
+        assert_eq!(
+            done.patch()
+                .inverse()
+                .apply(done.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+    let mut bad = input;
+    bad[2].path = Some("/field[5]".into());
+    assert_eq!(
+        file.batch(&bad, BatchMode::Atomic).unwrap_err().item(),
+        Some(2)
+    );
+    let done = file.batch(&bad, BatchMode::BestEffort).unwrap();
+    assert!(super::applied(&done.value()[3]).changed);
+}
+
+#[test]
+fn remove_only_runs_emptied_by_a_field_cut() {
+    let field = r#"<w:fldChar w:fldCharType="begin"/> <w:instrText>PAGE</w:instrText><w:fldChar w:fldCharType="end"/>"#;
+    for suffix in ["", field, "<w:t>keep</w:t>", "<!--keep-->"] {
+        let props = " <w:rPr><w:b/></w:rPr> ";
+        let run = format!("<w:r>{props}{field}{suffix} </w:r>");
+        let xml = XML.replace("<w:sectPr/>", &format!("<w:p>{run}</w:p>"));
+        let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let expected = if suffix.is_empty() {
+            String::new()
+        } else {
+            format!("<w:r>{props} {suffix} </w:r>")
+        };
+        assert_eq!(
+            main_document_xml(&file.remove("/field[1]").unwrap()),
+            xml.replace(&run, &expected)
+        );
+    }
+}
+
+#[test]
+fn a_second_pass_can_release_the_first_group_before_collecting_more_fields() {
+    let xml = XML.replace(
+        "<w:sectPr/>",
+        &format!(
+            "<w:p>{}</w:p>",
+            r#"<w:fldSimple w:instr="PAGE"/>"#.repeat(5)
+        ),
+    );
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let commands = items(
+        r#"[
+        {"command":"set","path":"/field[1]","props":{"instruction":"NUMPAGES"}},
+        {"command":"set","path":"/field[2]","props":{"instruction":"NUMPAGES"}},
+        {"command":"set","path":"/field[1]","props":{"instruction":"PAGE"}},
+        {"command":"set","path":"/field[2]","props":{"instruction":"PAGE"}},
+        {"command":"set","path":"/field[3]","props":{"instruction":"SECTIONPAGES"}},
+        {"command":"set","path":"/field[4]","props":{"instruction":"SECTIONPAGES"}},
+        {"command":"set","path":"/field[5]","props":{"instruction":"SECTIONPAGES"}}
+    ]"#,
+    );
+    let done = file.batch(&commands, BatchMode::Atomic).unwrap();
+    assert_eq!(done.diagnostics().commits(), 2);
+    assert_eq!(
+        layout_value(done.file(), "/field[1]", "instruction").as_deref(),
+        Some("PAGE")
+    );
+    assert_eq!(
+        layout_value(done.file(), "/field[5]", "instruction").as_deref(),
+        Some("SECTIONPAGES")
+    );
+}
