@@ -512,8 +512,14 @@ pub(crate) struct ParagraphTail {
 }
 
 impl ParagraphTail {
-    pub(crate) fn new(edit: &Edit, at: BodyAnchor) -> Result<Self> {
+    pub(crate) fn new(edit: &mut Edit, at: BodyAnchor, count: usize) -> Result<Self> {
         edit.ensure_unmanaged("insert_formatted_paragraph")?;
+        edit.operations
+            .try_reserve(count)
+            .map_err(|source| crate::Error::Allocation {
+                resource: "document operation metadata",
+                source,
+            })?;
         let body = body(edit)?;
         let child = body.resolve(at)?;
         let offset = body

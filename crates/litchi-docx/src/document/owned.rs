@@ -351,7 +351,7 @@ impl<P: Clone> Edit<P> {
     /// # Errors
     /// Returns the source, XML or managed-owner refusals of a formatted insertion.
     pub fn append_paragraphs(mut self) -> Result<ParagraphAppends<P>> {
-        let tail = transaction::ParagraphTail::new(self.inner_mut()?, super::BodyAnchor::End)?;
+        let tail = transaction::ParagraphTail::new(self.inner_mut()?, super::BodyAnchor::End, 0)?;
         Ok(ParagraphAppends {
             edit: self,
             tail,

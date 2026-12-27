@@ -3,21 +3,30 @@ use super::{Edit, Result, transaction};
 use crate::document::{BodyAnchor, NewParagraph};
 
 impl<P: Clone> Edit<P> {
-    /// Insert the paragraphs in slice order at the same anchor. Returns
-    /// `None` when a publication limit needs checking after each insertion.
+    /// Insert `count` paragraphs at the same anchor. The callback supplies
+    /// one paragraph at a time in document order, by zero-based index.
+    /// A missing paragraph or a limit requiring individual publication
+    /// returns `None` and discards the entire edit.
     ///
     /// # Errors
     /// Returns the anchor, content and budget errors of a paragraph insertion.
     pub fn try_insert_paragraphs(
         mut self,
         at: BodyAnchor,
-        paragraphs: &[NewParagraph],
+        count: usize,
+        paragraph: &mut dyn FnMut(usize) -> Option<NewParagraph>,
     ) -> Result<Option<Self>> {
         let edit = self.inner_mut()?;
-        let mut tail = transaction::ParagraphTail::new(edit, at)?;
+        if count > edit.remaining_operations() {
+            return Ok(None);
+        }
+        let mut tail = transaction::ParagraphTail::new(edit, at, count)?;
         let mut bound = transaction::AppendBound::new(edit, &tail);
-        for paragraph in paragraphs {
-            if tail.push(edit, paragraph, Some(&mut bound))?.is_none() {
+        for i in 0..count {
+            let Some(p) = paragraph(i) else {
+                return Ok(None);
+            };
+            if tail.push(edit, &p, Some(&mut bound))?.is_none() {
                 return Ok(None);
             }
         }

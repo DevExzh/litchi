@@ -130,13 +130,12 @@ pub(super) fn apply(
         });
     } else if let Some(done) = edit.docx_group(items.len(), verb == Verb::Add, |file, budget| {
         if verb == Verb::Add {
-            let paragraphs = items.iter().map(|item| {
+            let (commit, paths) = file.insert_before_group(items, budget, &mut |item| {
                 let BatchOp::Add { parent, node } = admit(verb, item, format).ok()? else {
                     return None;
                 };
                 Some((parent, node))
-            });
-            let (commit, paths) = file.insert_before_group(paragraphs, budget)?;
+            })?;
             let done: Vec<_> = paths
                 .into_iter()
                 .map(|path| {
