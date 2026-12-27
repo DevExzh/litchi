@@ -435,13 +435,12 @@ fn table_style_and_root_theme_use_named_properties() {
             prop(&f, "/slide[1]/table[1]", "x").as_deref(),
             Some("2.54cm")
         );
-        // The grid sets a table's size, so its frame extent is not writable.
+        let resized = f
+            .set("/slide[1]/table[1]", wire_entries(&["width=4in"][..]))
+            .unwrap();
         assert_eq!(
-            f.set("/slide[1]/table[1]", wire_entries(&["width=4in"][..]))
-                .err()
-                .unwrap()
-                .code(),
-            Code::UnsupportedProperty
+            prop(&resized, "/slide[1]/table[1]", "width").as_deref(),
+            Some("10.16cm")
         );
         for (path, bad) in [
             ("/", "theme.color.lt1=accent2"),
