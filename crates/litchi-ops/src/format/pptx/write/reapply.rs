@@ -25,6 +25,11 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     if wanted.is_null() {
         return false;
     }
+    let name = if name.eq_ignore_ascii_case("gridspan") && matches!(node.item(), Item::Cell(_)) {
+        "colspan"
+    } else {
+        name
+    };
     let kind = node.element().spec();
     let capabilities = super::super::capability_props(kind.name()).unwrap_or(kind.props);
     let Some(spec) = capabilities

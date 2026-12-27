@@ -1639,9 +1639,14 @@ impl Pptx {
                     // A refused opacity, bevel or picture names its key.
                     refused => {
                         let key = props.iter().map(|(key, _)| key.as_str()).find(|key| {
-                            CELL_WRITE_TABLE
-                                .lookup(key)
-                                .is_some_and(|(_, entry)| entry.spec.name == refused)
+                            CELL_WRITE_TABLE.lookup(key).is_some_and(|(_, entry)| {
+                                entry.spec.name == refused
+                                    || (refused == "merged_cell_border"
+                                        && matches!(
+                                            entry.access,
+                                            crate::registry::Access::Set(TextSetter::Border(_))
+                                        ))
+                            })
                         });
                         return match key {
                             Some(key) => err.with_property_wire(key),

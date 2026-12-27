@@ -107,10 +107,7 @@ pub(in crate::format::pptx) fn grid_matches(
     } else {
         let index = table.table_index()?;
         for i in 0..index.row_count()? {
-            let Some(h) = index.row_height(i)? else {
-                return Ok(false);
-            };
-            total += i128::from(h);
+            total += i128::from(index.row_height(i)?.unwrap_or(super::TABLE_ROW_HEIGHT));
         }
     }
     Ok(total == i128::from(extent))

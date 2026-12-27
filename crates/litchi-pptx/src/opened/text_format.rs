@@ -3905,12 +3905,18 @@ fn cell_merge(cell: &[u8], spans: bool) -> Result<crate::table::Merge> {
 
 fn check_cell_target(cell: &[u8], borders: bool) -> Result<()> {
     let merge = cell_merge(cell, borders)?;
-    if merge.h_merge || merge.v_merge || (borders && (merge.grid_span != 1 || merge.row_span != 1))
-    {
+    if merge.h_merge || merge.v_merge {
         return Err(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedTarget,
             "set_text_properties",
-            "covered cell content and borders of merged cells cannot be edited individually",
+            "covered cell content cannot be edited individually",
+        ));
+    }
+    if borders && (merge.grid_span != 1 || merge.row_span != 1) {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedProperty,
+            "merged_cell_border",
+            "set borders on the table or split the merged cell first",
         ));
     }
     Ok(())

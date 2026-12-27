@@ -443,6 +443,17 @@ fn cell_spans_cover_a_rectangle_without_dropping_cell_text() {
                 .is_err()
         );
         let original = merged.to_bytes().unwrap();
+        assert!(
+            merged
+                .set(
+                    "/slide[1]/table[1]/tr[2]/tc[1]",
+                    props! {Key::wire("gridSpan")=>2}
+                )
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == original
+        );
         assert_eq!(
             merged.set(path, span()).unwrap().to_bytes().unwrap(),
             original
@@ -733,6 +744,21 @@ fn overlaps_name_the_requested_axis_and_warning_mode_keeps_the_rest() {
     let err = file.apply(&item).unwrap_err();
     assert_eq!(err.code(), Code::UnsupportedProperty);
     assert_eq!(err.property_wire(), Some("GridSpan"));
+    let mut edge = item.clone();
+    edge.path = Some("/slide[1]/table[1]/tr[1]/tc[2]".into());
+    edge.props = Some(Props::from_wire([
+        ("Border.Left", "1pt solid 223344"),
+        ("text", "visible"),
+    ]));
+    let edited = file.apply_with(&edge, &warn).unwrap();
+    assert_eq!(
+        edited.value().warnings[0].property_wire(),
+        Some("Border.Left")
+    );
+    assert_eq!(
+        text(edited.file(), "/slide[1]/table[1]/tr[1]/tc[2]"),
+        "visible"
+    );
     let saved = file.apply_with(&item, &warn).unwrap();
     assert_eq!(text(saved.file(), path), "kept");
     assert_eq!(saved.value().warnings[0].property_wire(), Some("GridSpan"));

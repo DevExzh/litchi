@@ -623,8 +623,11 @@ top-left cell. For example, `colspan=3` and `rowspan=2` cover six cells.
 The same rectangle can be set with `merge.right=2` and `merge.down=2`.
 The first counts neighbors to the right and the second counts rows including
 the first. Setting one span preserves the other. Set both spans to 1 to
-split the rectangle. Inserting a row or column inside a merge expands it,
-and removing one shrinks it. A merge cannot overlap another merge.
+split the rectangle. PowerPoint displays the anchor text. Each covered cell
+keeps its own text, which is visible again after a split. Inserting a row or
+column inside a merge expands it, and removing one shrinks it. Merges
+cannot overlap. To change a merged border, set it on the table or split
+the merged cell first.
 
 A cell can take replacement text together with its borders, wrapping,
 text direction and paragraph spacing. A cell border
