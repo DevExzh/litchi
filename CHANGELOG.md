@@ -915,7 +915,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Resizing or hiding a repeated ODS row no longer duplicates drawings or comments. Picture edits preserve crops with long image headers and respect alternate XML prefixes. Dumps warn when the grid exceeds the replay limit and identify the first omitted command.
+- Resizing or hiding a repeated ODS row no longer duplicates drawings or comments. Picture edits preserve crops with long image headers and respect alternate XML prefixes. Dumps identify the first omitted command or cell format when the grid exceeds replay limits.
 - Removing a DOCX section break preserves inherited headers and footers. Batches edit fields and insert paragraphs faster, keep list numbering on replay and retain valid edits when the final section cannot be removed. Warnings identify blocked text boxes and distinct watermarks.
 - Excel opens XLSB files with `IFERROR` and `CHOOSE` and recalculates `COLUMN`, `CELL` and `SUMPRODUCT` correctly. Litchi reads nested choices and Excel array formulas, and setting the same formula again repairs older files while preserving valid references.
 
