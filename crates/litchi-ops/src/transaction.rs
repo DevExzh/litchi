@@ -614,6 +614,8 @@ struct Savepoint {
 /// closure; no partial commit can escape. Dropping or unwinding discards it.
 /// Reads observe successful changes staged so far.
 pub struct Edit {
+    #[cfg(feature = "ppt")]
+    ppt_removals: Option<Box<litchi_ppt::package::edit::SlideRemovals>>,
     identity: Arc<()>,
     /// A v2 batch starting from the canonical blank DOC can register fonts.
     #[cfg(feature = "doc")]
@@ -754,6 +756,8 @@ impl File {
                 // keeps the same signed disposition on that leaf, while the
                 // outer wrapper remains the immutable transaction endpoint.
                 current: transaction_owner(self),
+                #[cfg(feature = "ppt")]
+                ppt_removals: None,
                 #[cfg(feature = "docx")]
                 story_first: None,
                 #[cfg(feature = "docx")]
@@ -988,7 +992,9 @@ impl Edit {
             let doc_replay = self.doc_replay;
             #[cfg(feature = "odt")]
             let odt_replay = self.odt_replay;
-            self.execute(|file| match file {
+            #[cfg(feature = "ppt")]
+            let removals = self.ppt_removals.take();
+            let result = self.execute(|file| match file {
                 #[cfg(feature = "doc")]
                 File::Doc(handle) => wrap_doc(
                     handle,
@@ -1036,6 +1042,7 @@ impl Edit {
                         props,
                         &operation_limits,
                         remaining_snapshot,
+                        removals.as_deref(),
                     )?,
                     (),
                 ),
@@ -1082,7 +1089,12 @@ impl Edit {
                 ),
                 #[allow(unreachable_patterns)]
                 _ => Err(pending()),
-            })
+            });
+            #[cfg(feature = "ppt")]
+            {
+                self.ppt_removals = removals;
+            }
+            result
         })();
         result.map_err(|error| self.poison(error, index))
     }
