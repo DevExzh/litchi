@@ -90,7 +90,7 @@ pub(crate) fn eval_arraytotext(
 }
 
 /// Translate a byte boundary of a case-insensitive match back to the
-/// source. A lowercase conversion can shrink or expand a UTF-8 character.
+/// source. A uppercase conversion can shrink or expand a UTF-8 character.
 fn source_offset(text: &str, offset: usize, mode: i32) -> Result<usize> {
     if mode != 1 || text.is_ascii() {
         return Ok(offset);
@@ -100,7 +100,7 @@ fn source_offset(text: &str, offset: usize, mode: i32) -> Result<usize> {
         if folded == offset {
             return Ok(start);
         }
-        folded += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        folded += ch.to_uppercase().map(char::len_utf8).sum::<usize>();
     }
     (folded == offset)
         .then_some(text.len())
@@ -151,12 +151,12 @@ pub(crate) fn eval_textbefore(
     };
 
     let haystack = if match_mode == 1 {
-        text.to_lowercase()
+        text.to_uppercase()
     } else {
         text.clone()
     };
     let needle = if match_mode == 1 {
-        delimiter.to_lowercase()
+        delimiter.to_uppercase()
     } else {
         delimiter.clone()
     };
@@ -222,12 +222,12 @@ pub(crate) fn eval_textafter(
     };
 
     let haystack = if match_mode == 1 {
-        text.to_lowercase()
+        text.to_uppercase()
     } else {
         text.clone()
     };
     let needle = if match_mode == 1 {
-        delimiter.to_lowercase()
+        delimiter.to_uppercase()
     } else {
         delimiter.clone()
     };

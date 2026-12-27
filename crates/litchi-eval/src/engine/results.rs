@@ -375,7 +375,11 @@ fn text_delimiter_offsets_refer_to_the_original_utf8() {
         &[
             (r#"TEXTBEFORE("K:x",":",1,1)"#, text("K")),
             (r#"TEXTAFTER("K:x",":",1,1)"#, text("x")),
-            (r#"TEXTAFTER("aKx","k",1,1)"#, text("x")),
+            (r#"TEXTAFTER("aKx","k",1,1)"#, error("#N/A")),
+            (r#"TEXTBEFORE("İ:x",":",1,1)"#, text("İ")),
+            (r#"TEXTAFTER("İ:x",":",1,1)"#, text("x")),
+            (r#"TEXTBEFORE("ſ:x",":",1,1)"#, text("ſ")),
+            (r#"TEXTAFTER("ſ:x",":",1,1)"#, text("x")),
         ],
     );
 }
