@@ -803,7 +803,6 @@ pub enum RunKind {
 pub struct Run {
     pub(crate) kind: RunKind,
     pub(crate) protected: bool,
-    pub(crate) link_keys: Option<Box<[Option<String>; 3]>>,
     pub(crate) range: Range<usize>,
     pub(crate) content: Range<usize>,
     /// The start tag of the run's element; empty for a plain-text run.

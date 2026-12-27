@@ -458,3 +458,66 @@ fn find_keeps_impress_link_edge_spaces_and_piece_styles() {
         );
     }
 }
+
+#[test]
+fn split_links_keep_each_identity_tooltip_prefix_and_target() {
+    let file = deck(
+        r#"<text:span xmlns:j="urn:private"><text:a xml:id="one" j:id='A' xlink:href="https://example.org" office:title="First">Read</text:a><text:s/><text:a xmlns:l="http://www.w3.org/1999/xlink" xml:id="two" j:id='B' l:href="https://example.org" office:title="Second">docs</text:a></text:span>"#,
+    );
+    let next = file.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap();
+    visible(&next, "Read docs", TARGET);
+    let xml = markup(&next);
+    assert!(!xml.contains(URL));
+    for part in [
+        r#"xml:id="one""#,
+        r#"xml:id="two""#,
+        "j:id='A'",
+        "j:id='B'",
+        r#"office:title="First""#,
+        r#"office:title="Second""#,
+        r#"l:href="https://example.net/a?x=2&amp;b=4""#,
+    ] {
+        assert_eq!(xml.matches(part).count(), 1, "{part}");
+    }
+    let saved = next
+        .set(LINK, props! {Key::wire("tooltip")=>"First"})
+        .unwrap();
+    assert_eq!(markup(&saved).matches(r#"office:title="First""#).count(), 2);
+    let again = saved
+        .set(LINK, props! {Key::wire("tooltip")=>"First"})
+        .unwrap();
+    assert_eq!(again.to_bytes().unwrap(), saved.to_bytes().unwrap());
+    let changed = replace(&saved, "docs", "guide");
+    assert!(markup(&changed).contains(r#"xml:id="two""#));
+    visible(&changed, "Read guide", TARGET);
+}
+
+#[test]
+fn style_lookup_obeys_inherited_prefixes_and_ignores_extension_attributes() {
+    let bindings =
+        r#"xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:z="urn:custom""#;
+    for body in [
+        r#"<t:span t:style-name="T1" z:style-name="retain">Read docs</t:span>"#,
+        r#"<text:span z:style-name="retain">Read </text:span><t:span t:style-name="T1">docs</t:span>"#,
+    ] {
+        let f = deck(&format!(
+            r#"<text:a {bindings} xlink:href="{URL}">{body}</text:a>"#
+        ));
+        let next = f.set(FIRST, props! {Key::wire("size")=>"20pt"}).unwrap();
+        let xml = markup(&next);
+        assert!(xml.contains(r#"z:style-name="retain""#));
+        assert!(!xml.contains(r#" t:style-name="T1""#));
+        assert_eq!(prop(&next, FIRST, "size").as_deref(), Some("20pt"));
+    }
+}
+
+#[test]
+fn setting_tooltip_cannot_rebind_a_private_office_prefix() {
+    let f = deck(
+        r#"<text:a xlink:href="https://example.org" xmlns:office="urn:other" office:title="private">Read docs</text:a>"#,
+    );
+    let changed = f.set(LINK, props! {Key::wire("tooltip")=>"Visit"}).unwrap();
+    assert_eq!(prop(&changed, LINK, "tooltip").as_deref(), Some("Visit"));
+    let xml = markup(&changed);
+    assert!(xml.contains(r#"xmlns:office="urn:other" office:title="private""#));
+}
