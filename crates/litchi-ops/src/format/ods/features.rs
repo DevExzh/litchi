@@ -212,7 +212,7 @@ impl Feature {
                 AutofilterKey::Criteria => None,
             },
             Data::Chart(chart, _) => chart.values.get(index)?.clone(),
-            Data::Break(item) => match *BREAK_KEYS.get(index)? {
+            Data::Break(item) => match *ROW_BREAK_KEYS.get(index)? {
                 BreakKey::Index => Some(int(*item)),
                 BreakKey::Manual => Some(Value::Bool(true)),
                 BreakKey::Min | BreakKey::Max => None,
@@ -930,9 +930,25 @@ static SHAPE_GLOW_GAP: GapSpec = drawing_gap("shape", "glow");
 static SHAPE_REFLECTION_GAP: GapSpec = drawing_gap("shape", "reflection");
 static SHAPE_SOFT_EDGE_GAP: GapSpec = drawing_gap("shape", "softEdge");
 
+// The reader and writer address the same ordered set of properties.
+// Keep only the index and typed key alongside the published descriptors.
+pub(super) struct Fields<K: 'static> {
+    pub(super) specs: &'static [PropSpec],
+    pub(super) keys: &'static [K],
+    pub(super) resolve: fn(&str) -> Result<usize>,
+}
+
 macro_rules! keyed {
-    ($key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, $entries:tt, $aliases:tt) => {
-        keyed!(const $key, $setter, $table, $props, $keys, $entries, $aliases);
+    ($key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
+        static $keys: &[$key] = &[$($key::$variant),+];
+        pub(crate) static $props: &[PropSpec] = &Table::new([$($entry),+], [$($alias),*]).readable();
+        pub(super) static $table: Fields<$setter> = {
+            static INDEX: crate::registry::PropertyIndex<
+                { <[&str]>::len(&[$(stringify!($variant)),+]) },
+                { <[&str]>::len(&[$(stringify!($alias)),*]) },
+            > = Table::new([$($entry),+], [$($alias),*]).index;
+            Fields {specs:$props,keys:$keys,resolve:|key|INDEX.resolve(key,&|i|$props[i].name)}
+        };
     };
     ($storage:ident $key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
         pub(crate) $storage $table: Table<
@@ -1565,23 +1581,19 @@ pub(crate) enum BreakKey {
     Max,
 }
 
-keyed!(BreakKey, BreakKey, ROW_BREAK_TABLE, ROW_BREAK_PROPS, BREAK_KEYS, [
+keyed!(BreakKey, BreakKey, ROW_BREAK_TABLE, ROW_BREAK_PROPS, ROW_BREAK_KEYS, [
     entry(read("row", INT), Access::SetAndAdd(BreakKey::Index)) => Index,
     entry(read("manual", BOOL), Access::SetAndAdd(BreakKey::Manual)) => Manual,
     entry(write_only("min", INT), Access::Gap(&BREAK_SPAN_GAP)) => Min,
     entry(write_only("max", INT), Access::Gap(&BREAK_SPAN_MAX_GAP)) => Max,
 ], [alias("index", 0)]);
 
-pub(crate) const COL_BREAK_TABLE: Table<BreakKey, 4, 2> = Table::new(
-    [
-        entry(read("col", SCALAR), Access::SetAndAdd(BreakKey::Index)),
-        entry(read("manual", BOOL), Access::SetAndAdd(BreakKey::Manual)),
-        entry(write_only("min", INT), Access::Gap(&COL_BREAK_SPAN_GAP)),
-        entry(write_only("max", INT), Access::Gap(&COL_BREAK_SPAN_MAX_GAP)),
-    ],
-    [alias("column", 0), alias("index", 0)],
-);
-pub(crate) const COL_BREAK_PROPS: &[PropSpec] = &COL_BREAK_TABLE.readable();
+keyed!(BreakKey, BreakKey, COL_BREAK_TABLE, COL_BREAK_PROPS, COL_BREAK_KEYS, [
+    entry(read("col", SCALAR), Access::SetAndAdd(BreakKey::Index)) => Index,
+    entry(read("manual", BOOL), Access::SetAndAdd(BreakKey::Manual)) => Manual,
+    entry(write_only("min", INT), Access::Gap(&COL_BREAK_SPAN_GAP)) => Min,
+    entry(write_only("max", INT), Access::Gap(&COL_BREAK_SPAN_MAX_GAP)) => Max,
+], [alias("column", 0),alias("index",0)]);
 
 /// The `Code` of a missing feature, for the write module.
 pub(super) fn missing(message: &'static str) -> Error {

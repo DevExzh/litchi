@@ -13,6 +13,8 @@
 //! (`[.A1]`). Drawings are placed on the sheet in lengths (`2cm`,
 //! `914400emu`) or anchored to cells.
 
+mod admission;
+use admission::indexed;
 mod drawings;
 mod placement;
 pub(super) use drawings::drawing_plan;
@@ -553,7 +555,7 @@ fn link_request(
     let mut href = None;
     let mut display = None;
     let mut tooltip = None;
-    for (key, key_name, arg) in admit(&features::HYPERLINK_TABLE, operation, props)? {
+    for (key, key_name, arg) in indexed(&features::HYPERLINK_TABLE, operation, props)? {
         match key {
             HyperlinkKey::Ref => {
                 let value = arg.text().unwrap_or_default();
@@ -994,7 +996,7 @@ fn merge_style(target: &mut FormatStyle, change: &FormatStyle) {
 #[cold]
 fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
     let mut request = CfRequest::default();
-    for (key, name, arg) in admit(&features::CF_TABLE, operation, props)? {
+    for (key, name, arg) in indexed(&features::CF_TABLE, operation, props)? {
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color(name, &arg, ColorContext::Spreadsheet);
         match key {
@@ -1656,7 +1658,7 @@ impl DvState {
     }
 
     fn apply(&mut self, props: &Props<'_>, operation: Operation) -> Result<()> {
-        for (key, name, arg) in admit(&features::VALIDATION_TABLE, operation, props)? {
+        for (key, name, arg) in indexed(&features::VALIDATION_TABLE, operation, props)? {
             let text = || arg.text().unwrap_or_default();
             match key {
                 ValidationKey::Type => {
@@ -1940,7 +1942,7 @@ fn add_autofilter(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let mut range = parent.reference;
-    for (key, name, arg) in admit(&features::AUTOFILTER_TABLE, Operation::Add, props)? {
+    for (key, name, arg) in indexed(&features::AUTOFILTER_TABLE, Operation::Add, props)? {
         if key == AutofilterKey::Range {
             range = Some(filter_range(name, &arg.text().unwrap_or_default())?);
         }
@@ -1968,7 +1970,7 @@ fn set_autofilter(
         ));
     };
     let mut range = current.range;
-    for (key, name, arg) in admit(&features::AUTOFILTER_TABLE, Operation::Set, props)? {
+    for (key, name, arg) in indexed(&features::AUTOFILTER_TABLE, Operation::Set, props)? {
         if key == AutofilterKey::Range {
             range = filter_range(name, &arg.text().unwrap_or_default())?;
         }
@@ -2042,9 +2044,9 @@ fn break_spec(
 ) -> Result<u32> {
     let mut index = current;
     let admitted = if kind == Kind::RowBreak {
-        admit(&features::ROW_BREAK_TABLE, operation, props)?
+        indexed(&features::ROW_BREAK_TABLE, operation, props)?
     } else {
-        admit(&features::COL_BREAK_TABLE, operation, props)?
+        indexed(&features::COL_BREAK_TABLE, operation, props)?
     };
     for (key, name, arg) in admitted {
         match key {
