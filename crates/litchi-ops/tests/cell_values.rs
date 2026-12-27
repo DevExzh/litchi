@@ -24,3 +24,19 @@ fn libreoffice_text_section_does_not_force_string_storage() {
     let changed = book.set(at, Props::from_cli(&args).unwrap()).unwrap();
     assert_eq!(cell(&changed, at)["format"]["type"], "Number");
 }
+
+#[cfg(feature = "ods")]
+#[test]
+fn retyping_percentage_and_currency_uses_the_raw_number() {
+    let book = formats();
+    for (kind, expected) in [("number", "Number"), ("string", "String")] {
+        let changed = book
+            .set("/sheet[1]/A2:A3", Props::from_wire([("type", kind)]))
+            .unwrap();
+        for (at, text) in [("/sheet[1]/A2", "0.401"), ("/sheet[1]/A3", "12345")] {
+            let view = cell(&changed, at);
+            assert_eq!(view["format"]["type"], expected);
+            assert_eq!(view["text"], text);
+        }
+    }
+}

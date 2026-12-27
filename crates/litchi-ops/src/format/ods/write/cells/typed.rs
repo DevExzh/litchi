@@ -35,9 +35,18 @@ pub(super) fn is_text(
 }
 
 pub(super) fn convert(value: &CellValue, kind: CellType) -> Result<(CellValue, String)> {
-    use CellValue::{Boolean, Date, Number, Text};
+    use CellValue::{Boolean, Currency, Date, Number, Percentage, Text};
     let invalid =
         |message: &'static str| refusal(Code::InvalidValue, message).with_property_wire("type");
+    // Currency and percentage cells store the amount separately from the display text.
+    let amount;
+    let value = match value {
+        Currency { value, .. } | Percentage(value) => {
+            amount = Number(*value);
+            &amount
+        },
+        _ => value,
+    };
     let scalar = match (kind, value) {
         (CellType::String, Text(s) | Date(s) | CellValue::Time(s)) => Scalar::Text(s),
         (CellType::String, Boolean(on)) => Scalar::Text(if *on { "TRUE" } else { "FALSE" }),
