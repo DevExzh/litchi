@@ -333,3 +333,90 @@ fn a_name_inside_a_named_source_blocks_every_sheet() {
         assert_refused(insert_on(&file, 2, "column", 5), "SourceTable");
     }
 }
+
+/// `named` with `SUM(SourceTable)` and its stored result `sum` in `Sheet2!K1`.
+fn summed(definition: &str, sum: f64) -> File {
+    let cell = |file: &File, cell: &'static str, key: &'static str, value: &'static str| {
+        let node = NewNode::wire("cell")
+            .prop(Key::wire("ref"), cell)
+            .prop(Key::wire(key), value);
+        file.add("/sheet[1]", node).unwrap().file
+    };
+    let file = cell(&named(definition), "K1", "formula", "SUM($K$20:$L$30)");
+    // The formula writer takes no names. Five bytes of a name and four
+    // parentheses replace the nine bytes of the range.
+    let end = b"\x01\x00\x00\x00\x00\x00\x0d\x00";
+    let old = [&[3, 0, 0, 0, 0, 0, 0xff, 0xff], &end[..]].concat();
+    let new = [&sum.to_le_bytes(), &end[..]].concat();
+    let range = b"\x25\x13\x00\x1d\x00\x0a\x00\x0b\x00";
+    let name = b"\x23\x01\x00\x00\x00\x15\x15\x15\x15";
+    patched(
+        &file,
+        &[&old[..], range].concat(),
+        &[&new[..], name].concat(),
+    )
+}
+
+#[test]
+fn lines_inserted_first_above_a_whole_named_source_can_be_removed() {
+    // The sum of the numbers in `Sheet1!C:D` and in the first four rows.
+    let columns = summed("Sheet1!$C$1:$D$65536", 13126.0);
+    let rows = summed("Sheet1!$A$1:$IV$4", 140_260.0);
+    for (file, by_rows) in [(&columns, true), (&rows, false)] {
+        let source = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+        let stream = |package: &Package| {
+            let cells = package.cell_values().unwrap();
+            cells.workbook_stream().to_vec()
+        };
+        let check = |package: &Package| {
+            let after = litchi_ops::open_bytes(package.to_bytes().unwrap()).unwrap();
+            assert_eq!(definition(&after), definition(file));
+            let [old, new] = [file, &after].map(|file| {
+                let node = file.get("/sheet[1]/K1").unwrap();
+                let view = node.view();
+                let formula = view.format().unwrap().find(|p| p.key() == "formula");
+                (
+                    view.text().unwrap().unwrap().into_owned(),
+                    formula.unwrap().value().to_string(),
+                )
+            });
+            assert!(new.1.contains("SourceTable"), "{}", new.1);
+            assert_eq!(new, old);
+        };
+        check(&source);
+        for count in [1_u8, 2] {
+            let mut edit = source.edit().unwrap();
+            if by_rows {
+                edit.insert_rows(1, 0, count.into()).unwrap();
+            } else {
+                edit.insert_columns(1, 0, count).unwrap();
+            }
+            let result = edit.commit().unwrap();
+            let inserted = Package::from_bytes(&result.package().to_bytes().unwrap()).unwrap();
+            check(&inserted);
+
+            let stored = result.patch().inverse().semantic().to_deterministic_json();
+            let stored = SemanticPatch::from_deterministic_json(&stored.unwrap()).unwrap();
+            let undone = inserted.apply_semantic(&stored).unwrap();
+            assert!(stream(undone.package()) == stream(&source));
+
+            let mut edit = inserted.edit().unwrap();
+            if by_rows {
+                edit.delete_rows(1, 0, count.into()).unwrap();
+            } else {
+                edit.delete_columns(1, 0, count).unwrap();
+            }
+            let result = edit.commit().unwrap();
+            check(result.package());
+            assert!(stream(result.package()) == stream(&source));
+        }
+        let (axis, line) = if by_rows {
+            ("row", "row[1]")
+        } else {
+            ("column", "col[1]")
+        };
+        let after = insert_on(file, 2, axis, 0).unwrap();
+        let back = after.remove(format!("/sheet[2]/{line}").as_str()).unwrap();
+        assert_eq!(definition(&back), definition(file));
+    }
+}

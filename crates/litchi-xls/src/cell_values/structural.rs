@@ -2282,14 +2282,22 @@ fn patch_workbook_dependencies(
                     .get_mut(..start + formula_length)
                     .and_then(|payload| payload.split_at_mut_checked(start))
                     .ok_or_else(|| Error::InvalidData("Lbl formula is truncated".into()))?;
-                let before = if names.is_empty() {
-                    Vec::new()
+                let source = pivots::source_name(&names, name);
+                // A pivot source is only checked here and moves by its own rule.
+                let general = if source.is_some() {
+                    AxisShift::Rows {
+                        start: 0,
+                        count: 0,
+                        insert: true,
+                    }
                 } else {
-                    tokens.to_vec()
+                    shift
                 };
-                let touched = patch_3d_references(tokens, &sheets, tab, shift, true)?;
-                if !names.is_empty() {
-                    pivots::move_name(&names, name, &before, tokens, touched, shift)?;
+                let touched = patch_3d_references(tokens, &sheets, tab, general, true)?;
+                if let Some(source) = source
+                    && touched
+                {
+                    pivots::move_name(&source, tokens, shift)?;
                 }
             },
             BRAI => {

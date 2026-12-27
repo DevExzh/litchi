@@ -103,33 +103,32 @@ pub(super) fn source_names(
     Ok(names)
 }
 
-/// Move the definition of a pivot source like a direct source. `touched` says
-/// whether it can reach the changed sheet, `before` and `after` are its tokens
-/// before and after the references of all names have moved.
+/// The defined name of the `Lbl` start `lbl`, if it can be a pivot source.
 #[inline(never)]
-pub(super) fn move_name(
-    names: &BTreeSet<String>,
-    lbl: &[u8],
-    before: &[u8],
-    after: &mut [u8],
-    touched: bool,
-    shift: AxisShift,
-) -> Result<()> {
+pub(super) fn source_name(names: &BTreeSet<String>, lbl: &[u8]) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
     let name = crate::sheet_features::edit::defined_name(lbl).unwrap_or_default();
     // A name that cannot be read may be the source.
-    if !touched || !name.is_empty() && !names.contains(&name.to_lowercase()) {
-        return Ok(());
-    }
-    let refusal = || blocked("the pivot source", &name);
-    if before.len() != 11 || !matches!(before[0], 0x3b | 0x5b | 0x7b) {
+    (name.is_empty() || names.contains(&name.to_lowercase())).then_some(name)
+}
+
+/// Move the definition `tokens` of the pivot source `name`, which can reach the
+/// changed sheet, like a direct source. The rule for other names keeps an end
+/// at the last row or column in place, which would add a row or a field here,
+/// and cannot delete the first line of whole rows or columns.
+#[inline(never)]
+pub(super) fn move_name(name: &str, tokens: &mut [u8], shift: AxisShift) -> Result<()> {
+    let refusal = || blocked("the pivot source", name);
+    if tokens.len() != 11 || !matches!(tokens[0], 0x3b | 0x5b | 0x7b) {
         return Err(refusal());
     }
-    // One range. Other names keep an end at the last row or column in place,
-    // which would add a row or a field here.
-    let area = [3, 5, 7, 9].map(|at| u16::from_le_bytes([before[at], before[at + 1]]));
+    let fields = tokens[3..].as_chunks_mut::<2>().0;
+    let area = [0, 1, 2, 3].map(|field| u16::from_le_bytes(fields[field]));
     let columns = matches!(shift, AxisShift::Columns { .. });
     let area = moved(area, shift, columns).1.ok_or_else(refusal)?;
-    for (field, value) in after[3..].as_chunks_mut::<2>().0.iter_mut().zip(area) {
+    for (field, value) in fields.iter_mut().zip(area) {
         *field = value.to_le_bytes();
     }
     Ok(())
