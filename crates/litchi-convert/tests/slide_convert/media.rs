@@ -68,7 +68,7 @@ fn round_trip(source: &[u8], frames: usize) {
             .iter()
             .filter(|object| {
                 matches!(object, litchi_ppt::external_media::Object::EmbeddedWav(value)
-            if value.sound_id == Some(1))
+                    if value.sound_id == Some(1))
             })
             .count(),
         frames
@@ -127,12 +127,39 @@ fn shared_wave_has_two_frames_and_one_resource() {
         .unwrap();
     let mut output = Vec::new();
     package.write_to(&mut output).unwrap();
+    let source = litchi_pptx::Package::from_bytes(&output).unwrap();
+    let (deck, media) = authoring::read_slide_content_with_media(&source).unwrap();
+    assert_eq!(
+        media
+            .values()
+            .filter(|part| part.starts_with(b"RIFF"))
+            .count(),
+        1
+    );
+    let mut references = 0;
+    for shape in &deck.slides[2].shapes {
+        if let ShapeKind::Opaque {
+            what: Opaque::Media,
+            payload: Some(payload),
+            ..
+        } = &shape.kind
+        {
+            assert!(payload.bytes.is_empty());
+            assert!(media[payload.target.as_ref().unwrap()].starts_with(b"RIFF"));
+            references += 1;
+        }
+    }
+    assert_eq!(references, 2);
     round_trip(&output, 2);
 }
 
 #[test]
 fn invalid_and_external_audio_are_individual_media_losses() {
+    let mut empty = WAV[..44].to_vec();
+    empty[4] = 36;
+    empty[40] = 0;
     for bad in [
+        audio(2, &empty, None),
         audio(2, &[], Some("https://example.invalid/sound.wav")),
         audio(2, &[], None),
         audio(2, b"FORM\0\0\0\x04AIFF", None),
@@ -175,7 +202,7 @@ fn invalid_and_external_audio_are_individual_media_losses() {
                 FileFormat::Ppt,
                 &Options::new().on_loss(OnLoss::Fail)
             ),
-            Err(Error::LossRefused { .. })
+            Err(Error::LossRefused { finding }) if finding.category == Category::Media
         ));
     }
 }
