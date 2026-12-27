@@ -174,6 +174,7 @@ impl Package {
         stage.touch(&old.owner);
         stage.remove_part(&old.uri)?;
         old.release_cache(&mut stage, &book)?;
+        stage = recalculate(stage, &book, options)?;
         Ok(Commit::new(stage.commit_with_snapshot_limit(
             options.max_snapshot_bytes_value(),
         )?))
@@ -355,4 +356,15 @@ fn controls(
         }
     }
     Ok(control)
+}
+
+// Formula results elsewhere in the workbook may refer to the old report.
+pub(super) fn recalculate(staged: Staged, book: &Workbook, options: EditOptions) -> Result<Staged> {
+    let calc = book
+        .calc()
+        .clone()
+        .with_opt(crate::calc::Opts::FULL_ON_LOAD, true)?;
+    let mut edit = super::super::Edit { staged, options };
+    edit.set_workbook_settings(None, Some(&calc))?;
+    Ok(edit.staged)
 }

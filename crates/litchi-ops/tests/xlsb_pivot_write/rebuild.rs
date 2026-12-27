@@ -201,3 +201,23 @@ fn pivot_chart_uses_the_exact_sheet_and_report() {
         }
     }
 }
+
+#[test]
+fn moving_or_removing_a_report_requests_full_calculation() {
+    let file = reports()
+        .set("/Sheet1/M1", props! {Key::wire("formula")=>"G12+1"})
+        .unwrap();
+    for after in [
+        file.remove(SECOND),
+        file.set(SECOND, props! {Key::wire("pos")=>"K12"}),
+    ] {
+        let pkg = litchi_xlsb::Package::from_bytes(&after.unwrap().to_bytes().unwrap()).unwrap();
+        assert!(
+            pkg.workbook()
+                .unwrap()
+                .calc()
+                .opts()
+                .contains(litchi_xlsb::calc::Opts::FULL_ON_LOAD)
+        );
+    }
+}

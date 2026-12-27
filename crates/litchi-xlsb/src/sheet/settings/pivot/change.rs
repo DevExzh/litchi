@@ -155,6 +155,7 @@ impl Package {
                 old.cache = cache;
             }
             old.settings(&mut stage, &book, &presentation)?;
+            stage = super::remove::recalculate(stage, &book, options)?;
         } else {
             old.settings(&mut stage, &book, &request.settings)?;
             if stage.blob(&old.uri)? != self.opc_package().get_part(&old.uri)?.blob() {
