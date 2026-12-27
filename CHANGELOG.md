@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Pages, Numbers and Keynote support `validate` and `view issues`. Unchanged edits preserve package bytes, cell comments clear independently, and views warn once when omitting unreadable chart font sizes.
+- Pages, Numbers and Keynote report damaged package members through `validate` and `view issues`. Matching typed assignments preserve package bytes, cell comments clear independently, and JSON views warn once when omitting unreadable chart font sizes.
 - XLSX users can sort and filter PivotTables, display percentages and running totals, repeat or merge labels, and separate row groups with blank lines.
 - Subtotal captions of XLSX and XLSB PivotTables now show dates as Excel does when a column mixes dates with other values.
 - XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.
