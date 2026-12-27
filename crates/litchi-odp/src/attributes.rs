@@ -8,6 +8,10 @@ use quick_xml::{Reader, events::Event};
 pub(crate) struct Bindings<'a>(pub(crate) Vec<(&'a str, &'a str)>);
 
 impl<'a> Bindings<'a> {
+    pub(crate) fn from_map(map: &'a std::collections::BTreeMap<String, String>) -> Self {
+        Self(map.iter().map(|(p, u)| (p.as_str(), u.as_str())).collect())
+    }
+
     pub(crate) fn enter(&mut self, raw: &'a str) -> usize {
         let mark = self.0.len();
         if raw.contains("xmlns") {
