@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX dumps keep available array formula results and replay supported conditional formats, hidden names, pictures and preset shapes. Near replay limits, they prioritize the tables and names used by formulas and warn about omissions.
+- XLSX dumps keep available array formula results and replay supported conditional formats, hidden names, pictures and preset shapes. Near replay limits, they check both batch modes, prioritize tables and names used by formulas, and warn about omissions.
 - XLSX dumps replay row and column bands, merges, notes, frozen panes, margins, print titles, page breaks, sheet protection, and supported filters, named ranges and validations. For external formulas, dumps warn and keep cached values when available. Best-effort batches accept long runs of plain cells.
 - XLSX users can sort and filter PivotTables, display percentages and running totals, repeat or merge labels, and separate row groups with blank lines.
 - Subtotal captions of XLSX and XLSB PivotTables now show dates as Excel does when a column mixes dates with other values.
