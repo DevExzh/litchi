@@ -399,6 +399,7 @@ impl<'f> Node<'f> {
             CellItem::Eager(c) => Ok(CellState::Stored(CellFields {
                 value: c.value(),
                 formula: c.is_formula(),
+                array: c.is_array_formula(),
                 formula_text: c.display_formula(),
                 xf: c.xf_index(),
                 sst: c.shared_string_index().unwrap_or(u32::MAX),
@@ -406,6 +407,7 @@ impl<'f> Node<'f> {
             CellItem::Packed(blank) | CellItem::Blank(blank) => Ok(CellState::Stored(CellFields {
                 value: CellValue::EMPTY,
                 formula: false,
+                array: false,
                 formula_text: None,
                 xf: blank.xf,
                 sst: u32::MAX,
@@ -541,8 +543,10 @@ impl<'f> Node<'f> {
                 let scope = match name.scope {
                     litchi_xls::NameScope::Workbook => None,
                     litchi_xls::NameScope::Worksheet(position) => {
-                        SheetHandle::at(self.file, position)?
-                            .map(|handle| Cow::Owned(handle.name().to_owned()))
+                        SheetHandle::at(self.file, position)?.map(|handle| match handle.name() {
+                            "workbook" => Cow::Borrowed("'workbook'"),
+                            other => Cow::Owned(other.to_owned()),
+                        })
                     },
                 };
                 (NAMED_RANGE_PROPS, Props::NamedRange { name, scope })
@@ -579,6 +583,7 @@ pub(super) enum CellState<'a> {
 pub(super) struct CellFields<'a> {
     pub(super) value: &'a CellValue,
     pub(super) formula: bool,
+    pub(super) array: bool,
     pub(super) formula_text: Option<&'a str>,
     pub(super) xf: u16,
     pub(super) sst: u32,
@@ -589,6 +594,7 @@ impl<'a> CellState<'a> {
         Self::Stored(CellFields {
             value: &cell.value,
             formula: cell.formula,
+            array: cell.array,
             formula_text: cell.formula_text.as_deref(),
             xf: cell.xf,
             sst: cell.sst,

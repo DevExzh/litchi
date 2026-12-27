@@ -2,6 +2,147 @@
 use super::{Applied, BatchItem, Edit, ItemResult, Result, Unsupported, Verb, apply_item};
 use litchi_core::FileFormat;
 
+#[cfg(feature = "xlsx")]
+use super::xlsx::Input;
+#[cfg(not(feature = "xlsx"))]
+type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = Indexed<'i>>>;
+type Indexed<'i> = (usize, BatchItem<'i>);
+
+/// Group run appends or a dump's alternating box and text commands.
+/// A declined group goes back through the normal dispatcher exactly once,
+/// including its warning policy and its original wire indices.
+#[derive(Default)]
+pub(super) struct Appends<'i> {
+    first: usize,
+    retry: std::vec::IntoIter<BatchItem<'i>>,
+}
+
+fn run(item: &BatchItem<'_>) -> bool {
+    Verb::of(item) == Verb::Add
+        && item.parent.is_some()
+        && item
+            .kind
+            .as_deref()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("run"))
+}
+
+fn shape(item: &BatchItem<'_>) -> bool {
+    candidate(item, Verb::Add)
+        && item.kind.as_deref().is_some_and(|kind| {
+            kind.eq_ignore_ascii_case("shape") || kind.eq_ignore_ascii_case("textbox")
+        })
+}
+
+fn text(item: &BatchItem<'_>) -> bool {
+    Verb::of(item) == Verb::Set
+        && item.props.as_ref().is_some_and(|props| {
+            props.len() == 1
+                && props.iter().any(|(key, value)| {
+                    key.eq_ignore_ascii_case("text")
+                        && value.as_text().is_some_and(|s| !s.is_empty())
+                })
+        })
+}
+
+// The command stream can be a lazy iterator. Stop buffering before the
+// staged byte budget runs out and let the next command start a new group.
+fn fits(item: &BatchItem<'_>, remaining: &mut usize) -> bool {
+    let bytes = size_of::<BatchItem<'_>>()
+        + item.path.as_deref().map_or(0, str::len)
+        + item.parent.as_deref().map_or(0, str::len);
+    let bytes = item.props.as_ref().map_or(bytes, |props| {
+        props.iter().fold(bytes, |size, (key, value)| {
+            size.saturating_add(key.as_str().len())
+                .saturating_add(value.as_text().map_or(0, str::len))
+        })
+    });
+    let Some(left) = remaining.checked_sub(bytes) else {
+        return false;
+    };
+    *remaining = left;
+    true
+}
+
+impl<'i> Appends<'i> {
+    pub(super) fn buffered(&self) -> bool {
+        self.retry.len() != 0
+    }
+
+    pub(super) fn next(
+        &mut self,
+        source: &mut Input<'_, 'i>,
+        edit: &mut Edit,
+        limits: crate::transaction::SemanticLimits,
+        results: &mut Vec<ItemResult>,
+    ) -> Result<Option<Indexed<'i>>> {
+        let limit = limits.max_operations();
+        loop {
+            if let Some(item) = self.retry.next() {
+                self.first += 1;
+                return Ok(Some((self.first - 1, item)));
+            }
+            let Some((first, item)) = source.next() else {
+                return Ok(None);
+            };
+            let mut remaining = limits.max_staged_bytes();
+            if run(&item)
+                && source
+                    .peek()
+                    .is_some_and(|(i, next)| *i < limit && run(next) && next.parent == item.parent)
+                && fits(&item, &mut remaining)
+            {
+                let mut group = vec![item];
+                while let Some((_, next)) = source.next_if(|(i, next)| {
+                    *i < limit
+                        && run(next)
+                        && next.parent == group[0].parent
+                        && fits(next, &mut remaining)
+                }) {
+                    group.push(next);
+                }
+                if group.len() == 1 || publish(edit, &group, results)? == 0 {
+                    self.first = first;
+                    self.retry = group.into_iter();
+                }
+                continue;
+            }
+            if !shape(&item)
+                || !source
+                    .peek()
+                    .is_some_and(|(i, next)| *i < limit && text(next))
+                || !edit.starts_pptx_shapes(&item)
+                || !fits(&item, &mut remaining)
+            {
+                return Ok(Some((first, item)));
+            }
+            let mut group = vec![item];
+            while let Some((_, set)) =
+                source.next_if(|(i, next)| *i < limit && text(next) && fits(next, &mut remaining))
+            {
+                group.push(set);
+                let Some((_, add)) = source
+                    .next_if(|(i, next)| *i < limit && shape(next) && fits(next, &mut remaining))
+                else {
+                    break;
+                };
+                group.push(add);
+            }
+            // An unpaired final add can still start an ordinary append group.
+            let paired = group.len() / 2 * 2;
+            let count = if paired >= 4 {
+                publish(edit, &group[..paired], results)?
+            } else {
+                0
+            };
+            if count < group.len() {
+                self.first = first + count;
+                group.drain(..count);
+                self.retry = group.into_iter();
+            }
+        }
+    }
+}
+
 pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> bool {
     Verb::of(item) == verb
         && match verb {
@@ -25,6 +166,26 @@ pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> bool {
         }
 }
 
+fn publish(
+    edit: &mut Edit,
+    group: &[BatchItem<'_>],
+    results: &mut Vec<ItemResult>,
+) -> Result<usize> {
+    let Some(paths) = edit.pptx_shapes(group)? else {
+        return Ok(0);
+    };
+    let count = paths.len();
+    results.extend(paths.into_iter().map(|path| {
+        ItemResult::Applied(Applied {
+            path,
+            changed: true,
+            warnings: Box::default(),
+            found: 0,
+        })
+    }));
+    Ok(count)
+}
+
 pub(super) fn apply(
     edit: &mut Edit,
     verb: Verb,
@@ -33,18 +194,7 @@ pub(super) fn apply(
     first: usize,
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
-    let mut rest = group;
-    if let Some(paths) = edit.pptx_shapes(group)? {
-        rest = &group[paths.len()..];
-        results.extend(paths.into_iter().map(|path| {
-            ItemResult::Applied(Applied {
-                path,
-                changed: true,
-                warnings: Box::default(),
-                found: 0,
-            })
-        }));
-    }
+    let mut rest = &group[publish(edit, group, results)?..];
     if rest.is_empty() {
         return Ok(());
     }

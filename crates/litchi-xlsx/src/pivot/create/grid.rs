@@ -4,6 +4,7 @@ use crate::raw::worksheet::edit::Action;
 use crate::{Address, Result};
 pub(in crate::pivot) use litchi_sheet::pivot::Grid;
 use litchi_sheet::pivot::{OutputCell, Value as ResultValue};
+use std::collections::BTreeMap;
 fn action((at, value, style): OutputCell) -> Result<(Address, Action)> {
     let value = match value {
         ResultValue::Text(s) => Value::text(s),
@@ -18,19 +19,14 @@ fn action((at, value, style): OutputCell) -> Result<(Address, Action)> {
     Ok((at, action))
 }
 
-/// Insert each result once, retaining any cells vacated by a moved report.
+/// The worksheet edits of a report. The last result for a cell counts.
 #[inline(never)]
-pub(in crate::pivot) fn apply(
-    cells: &mut std::collections::BTreeMap<Address, Action>,
-    output: Vec<OutputCell>,
-) -> Result<()> {
+pub(in crate::pivot) fn actions(output: Vec<OutputCell>) -> Result<BTreeMap<Address, Action>> {
+    // Collecting would add another sort to the program, which is larger.
+    let mut cells = BTreeMap::new();
     for cell in output {
-        let (at, mut action) = action(cell)?;
-        // A cell of the old report must not pass its format on.
-        if matches!(cells.get(&at), Some(Action::Remove)) {
-            action.merge(Action::reset_style());
-        }
+        let (at, action) = action(cell)?;
         cells.insert(at, action);
     }
-    Ok(())
+    Ok(cells)
 }
