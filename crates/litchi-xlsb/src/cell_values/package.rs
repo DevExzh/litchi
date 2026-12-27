@@ -619,7 +619,7 @@ impl Edit {
         };
         if let Some(stored) = current.formula() {
             if stored == &formula
-                || formula::matches_display(stored, expression, self.base.raw_limits_value())
+                || formula::matches_display(stored, &formula, expression, self.base.raw_limits_value())
             {
                 return Ok(false);
             }
