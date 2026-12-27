@@ -33,6 +33,7 @@
 
 pub(crate) mod coalesce;
 mod commit;
+mod typed;
 pub(crate) use commit::commit_cells;
 pub(crate) mod import;
 
@@ -134,7 +135,7 @@ pub(crate) const TABLE_PROPS: &[PropSpec] = &[
 ];
 
 pub(crate) const CELL_PROPS: &[PropSpec] = &[
-    PropSpec::new("type", ValueType::Text),
+    writable("type", ValueType::Text),
     writable("value", ValueType::Scalar),
     writable("formula", ValueType::Text),
     writable("cachedValue", ValueType::Scalar),
@@ -344,6 +345,8 @@ pub enum EditError {
     Relocation(litchi_numbers::table::relocation::Error),
     /// A merge or unmerge.
     Merges(litchi_numbers::table::merge::transaction::Error),
+    /// A literal text display format.
+    TextFormat(litchi_numbers::cell::data_format::text::transaction::Error),
     /// A decimal display format.
     NumberFormat(litchi_numbers::cell::data_format::number::transaction::Error),
     /// A percentage display format.
@@ -376,6 +379,7 @@ impl fmt::Display for EditError {
             Self::Relocation(error) => error.fmt(formatter),
             Self::Merges(error) => error.fmt(formatter),
             Self::NumberFormat(error) => error.fmt(formatter),
+            Self::TextFormat(error) => error.fmt(formatter),
             Self::PercentageFormat(error) => error.fmt(formatter),
             Self::Formula(error) => error.fmt(formatter),
             Self::Create(error) => error.fmt(formatter),
@@ -398,6 +402,7 @@ impl EditError {
             Self::Relocation(error) => error,
             Self::Merges(error) => error,
             Self::NumberFormat(error) => error,
+            Self::TextFormat(error) => error,
             Self::PercentageFormat(error) => error,
             Self::Formula(error) => error,
             Self::Create(error) => error,
@@ -431,6 +436,10 @@ impl EditError {
             Self::Order(error) => family!(error, litchi_numbers::sheet::order::Error),
             Self::Relocation(error) => family!(error, litchi_numbers::table::relocation::Error),
             Self::Merges(error) => family!(error, litchi_numbers::table::merge::transaction::Error),
+            Self::TextFormat(error) => family!(
+                error,
+                litchi_numbers::cell::data_format::text::transaction::Error
+            ),
             Self::NumberFormat(error) => {
                 family!(
                     error,
@@ -491,6 +500,7 @@ pub(crate) enum Patch {
     Merges(litchi_numbers::table::merge::transaction::Patch),
     /// A decimal display format.
     NumberFormat(litchi_numbers::cell::data_format::number::transaction::Patch),
+    TextFormat(litchi_numbers::cell::data_format::text::transaction::Patch),
     /// A percentage display format.
     PercentageFormat(litchi_numbers::cell::data_format::percentage::transaction::Patch),
     /// A sheet addition or removal.
@@ -517,6 +527,7 @@ impl Patch {
             Self::Relocation(patch) => patch.is_noop(),
             Self::Merges(patch) => patch.is_noop(),
             Self::NumberFormat(patch) => patch.is_noop(),
+            Self::TextFormat(patch) => patch.is_noop(),
             Self::PercentageFormat(patch) => patch.is_noop(),
             Self::SheetLifecycle(patch) => patch.is_noop(),
             Self::TableLifecycle(patch) => patch.is_noop(),
@@ -1262,6 +1273,7 @@ pub(crate) fn cell_write(key: &str, value: &PropValue<'_>) -> Result<Option<Cell
 
 /// A decimal or percentage display format parsed from a format code.
 enum DisplayFormat {
+    Text,
     Number(Number),
     Percentage(Percentage),
     /// `null`, `General`: back to the inherited/automatic format.
@@ -1281,6 +1293,9 @@ fn display_format(value: &PropValue<'_>) -> Result<DisplayFormat> {
         .with_property_wire("numberFormat".to_owned())
     };
     let code = code.trim();
+    if code == "@" {
+        return Ok(DisplayFormat::Text);
+    }
     if code.eq_ignore_ascii_case("general") {
         return Ok(DisplayFormat::Reset);
     }
@@ -1441,6 +1456,8 @@ pub(crate) fn set(
         };
     match targets {
         Targets::EmptyCell(address) => {
+            let prepared = typed::prepare(package, address, props, None)?;
+            let props = prepared.as_ref().unwrap_or(props);
             for (index, (key, value)) in props.iter().enumerate() {
                 operations += 1;
                 bound(LimitKind::Operations, operations, limits.max_operations())?;
@@ -1449,6 +1466,17 @@ pub(crate) fn set(
         },
         Targets::Nodes(nodes) => {
             for node in &nodes {
+                let prepared = if node.item().type_name() == "cell" {
+                    typed::prepare(
+                        package,
+                        cell_address(node),
+                        props,
+                        node.item().value("value"),
+                    )?
+                } else {
+                    None
+                };
+                let props = prepared.as_ref().unwrap_or(props);
                 for (index, (key, value)) in props.iter().enumerate() {
                     operations += 1;
                     bound(LimitKind::Operations, operations, limits.max_operations())?;
@@ -1572,6 +1600,10 @@ fn commit_staged(chain: &mut Chain<Package>, staged: Staged) -> Result<()> {
         let sheet = SheetSelector::index(address.sheet);
         let table = TableSelector::index(address.table);
         match format {
+            DisplayFormat::Text => typed::set_text(chain, address, true)?,
+            DisplayFormat::Reset if typed::text_format(&chain.package, address) => {
+                typed::set_text(chain, address, false)?
+            },
             DisplayFormat::Percentage(value) => {
                 let error = |error| edit_error(EditError::PercentageFormat(error));
                 let commit = chain
