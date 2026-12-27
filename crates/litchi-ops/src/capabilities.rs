@@ -1291,11 +1291,6 @@ impl Capabilities {
             follow_up: "follow-up: raw ODF part writes through the ODF package publisher",
             reason: "raw part writes cover OOXML (DOCX, XLSX, PPTX, XLSB)",
         };
-        const IWORK_VALIDATION: Refusal = Refusal {
-            code: Code::UnsupportedCapability,
-            follow_up: "follow-up: an iWork package validator from the iWork owners",
-            reason: "iWork packages are validated by their owners on open; no report-producing validator exists",
-        };
         if self.flat_file
             && matches!(
                 verb,
@@ -1322,10 +1317,6 @@ impl Capabilities {
                 | FileFormat::Oth
                 | FileFormat::Odm
         );
-        let iwork = matches!(
-            format,
-            FileFormat::Pages | FileFormat::Keynote | FileFormat::Numbers
-        );
         Some(match verb {
             Verb::Dump => crate::batch::dump_support(format),
             Verb::Raw if ooxml || odf => Support::Supported,
@@ -1333,7 +1324,6 @@ impl Capabilities {
             Verb::AddPart | Verb::RawSet if ooxml => Support::Supported,
             Verb::AddPart | Verb::RawSet if odf => ODF_WRITES.support(),
             Verb::AddPart | Verb::RawSet => NO_PARTS.support(),
-            Verb::Validate if iwork => IWORK_VALIDATION.support(),
             Verb::Validate => Support::Supported,
             _ => return None,
         })
@@ -1720,11 +1710,6 @@ fn pptx_shape_remove(file: &File) -> Option<bool> {
 }
 
 /// The view modes no adapter renders, with their follow-ups.
-static ISSUES_GAP: GapSpec = view_gap_spec(
-    "issues",
-    "validate",
-    "iWork packages have no structural validator for the issues view to render",
-);
 static FORMS_GAP: GapSpec = view_gap_spec(
     "forms",
     "form-fields",
@@ -2724,14 +2709,7 @@ const fn view_gap_spec(
 }
 
 const _: () = {
-    let gaps = [
-        &ISSUES_GAP,
-        &FORMS_GAP,
-        &HTML_GAP,
-        &SVG_GAP,
-        &SCREENSHOT_GAP,
-        &PDF_GAP,
-    ];
+    let gaps = [&FORMS_GAP, &HTML_GAP, &SVG_GAP, &SCREENSHOT_GAP, &PDF_GAP];
     let mut index = 0;
     while index < gaps.len() {
         assert!(
@@ -2785,21 +2763,11 @@ const fn view_gap(adapter: Adapter, mode: Mode) -> Option<&'static GapSpec> {
         #[cfg(feature = "odf-formula")]
         Adapter::OdfFormula => shared_view_gap(mode),
         #[cfg(feature = "pages")]
-        Adapter::Pages => iwork_view_gap(mode),
+        Adapter::Pages => shared_view_gap(mode),
         #[cfg(feature = "keynote")]
-        Adapter::Keynote => iwork_view_gap(mode),
+        Adapter::Keynote => shared_view_gap(mode),
         #[cfg(feature = "numbers")]
-        Adapter::Numbers => iwork_view_gap(mode),
-    }
-}
-
-/// The rule of the iWork adapters: the shared rule, and the `issues` view
-/// refused, since iWork packages have no structural validator.
-#[cfg(iwork_adapter)]
-const fn iwork_view_gap(mode: Mode) -> Option<&'static GapSpec> {
-    match mode {
-        Mode::Issues => Some(&ISSUES_GAP),
-        _ => shared_view_gap(mode),
+        Adapter::Numbers => shared_view_gap(mode),
     }
 }
 

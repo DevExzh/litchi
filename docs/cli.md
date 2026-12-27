@@ -82,6 +82,17 @@ have a snake_case `kind` and the fields for that kind. For example,
 `biff_records` locations give the first source offset and the occurrence count.
 The `converted` object uses the same category names for its counts.
 
+## iWork packages
+
+For Pages, Numbers and Keynote, `validate` reports structural errors found by
+the package readers, including broken object references, duplicate identifiers,
+invalid table grids and missing embedded files. Use `--json` for the report
+or `view FILE issues` to list findings in a package that opens.
+
+When a chart has no readable uniform font size, `get` and `query` omit
+`font.size` from its properties and warn once on standard error. The other
+properties and nodes remain in the output.
+
 ## Markdown
 
 `litchi markdown report.docx` writes Markdown to standard output with embedded

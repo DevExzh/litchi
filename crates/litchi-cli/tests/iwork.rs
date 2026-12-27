@@ -44,3 +44,47 @@ fn chart_views_keep_siblings_and_warn_once() {
             .is_empty()
     );
 }
+
+#[test]
+fn validate_reports_missing_tiles_at_open_or_on_lazy_read() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, tile) in [
+        (
+            "keynote/slide-table-read-native.key",
+            "Index/Tables/Tile.iwa",
+        ),
+        (
+            "numbers/cell-value-native.numbers",
+            "Index/Tables/Tile-905023.iwa",
+        ),
+        (
+            "pages/body-table-cells-native.pages",
+            "Index/Tables/Tile.iwa",
+        ),
+    ] {
+        let file = fixture(name);
+        let report = |path: &Path, status| {
+            let output = cli("validate", path, &["--json"], status);
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+        };
+        let valid = report(&file, 0);
+        assert_eq!(valid["valid"], true);
+        assert_eq!(valid["issues"], serde_json::json!([]));
+        let broken = dir.path().join(file.file_name().unwrap());
+        let mut bytes = std::fs::read(&file).unwrap();
+        // Rename the tile in the local and central ZIP headers, keeping
+        // the package intact and the table's reference unresolved.
+        for _ in 0..2 {
+            let at = bytes
+                .windows(tile.len())
+                .position(|name| name == tile.as_bytes())
+                .unwrap();
+            bytes[at + tile.len() - 1] = b'x';
+        }
+        std::fs::write(&broken, bytes).unwrap();
+        let finding = report(&broken, 1);
+        assert_eq!(finding["valid"], false);
+        assert_eq!(finding["format"], valid["format"]);
+        assert_eq!(finding["issues"][0]["severity"], "error");
+    }
+}

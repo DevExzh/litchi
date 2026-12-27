@@ -258,19 +258,16 @@ fn the_issues_view_renders_the_validation_report() {
 
 #[cfg(feature = "pages")]
 #[test]
-fn the_issues_view_is_a_gap_for_iwork() {
+fn the_issues_view_renders_iwork_validation() {
     use litchi_ops::capabilities::Capabilities;
 
     let file = create(FileFormat::Pages).unwrap();
-    assert_eq!(
-        file.view(Mode::Issues).unwrap_err().code(),
-        Code::UnsupportedCapability
-    );
-    assert_eq!(
+    assert!(file.validate().unwrap().is_valid());
+    assert!(file.view(Mode::Issues).is_ok());
+    assert!(
         Capabilities::of(FileFormat::Pages)
             .view(Mode::Issues)
-            .code(),
-        Some(Code::UnsupportedCapability)
+            .is_supported()
     );
 }
 
