@@ -577,10 +577,20 @@ const TOKEN: usize = 4 * 1024 * 1024;
 
 /// Whether a run needs a character-by-character size check.
 fn check_run_size(text: &str) -> bool {
-    !(text.len() <= TOKEN / 6
-        || text.len() <= TOKEN
-            && memchr::memchr3(b'&', b'<', b'>', text.as_bytes()).is_none()
-            && memchr::memchr2(b'"', b'\'', text.as_bytes()).is_none())
+    if text.len() <= TOKEN / 6 || text.len() > TOKEN {
+        return text.len() > TOKEN;
+    }
+    // Count the five ASCII escapes in bulk. Only a run that really
+    // needs splitting requires individual Unicode boundaries.
+    let bytes = text.as_bytes();
+    let count = |value| memchr::memchr_iter(value, bytes).count();
+    let quotes = count(b'"') + count(b'\'');
+    let markup = if memchr::memchr3(b'&', b'<', b'>', bytes).is_some() {
+        4 * count(b'&') + 3 * (count(b'<') + count(b'>'))
+    } else {
+        0
+    };
+    bytes.len() + 5 * quotes + markup > TOKEN
 }
 
 /// XML publication limits a token to 4 MiB. Split a long run on character
@@ -625,4 +635,21 @@ pub(super) fn split_run(
     *runs += 1;
     out.set(&format!("{path}/r[{runs}]"), rest.clone());
     true
+}
+
+#[test]
+fn long_quoted_runs_need_no_character_walk_until_the_xml_token_is_full() {
+    let mut text = "x".repeat(TOKEN - 6);
+    text.push('\'');
+    assert!(!check_run_size(&text));
+    text.push('x');
+    assert!(check_run_size(&text));
+    let prose = "Jane's little box of \"paper\" books is in a lovely quiet nook. ".repeat(50_000);
+    assert!(!check_run_size(&prose));
+    for (c, bytes) in [('&', 5), ('<', 4), ('>', 4), ('"', 6), ('\'', 6)] {
+        let mut run = c.to_string().repeat(TOKEN / bytes);
+        assert!(!check_run_size(&run));
+        run.push(c);
+        assert!(check_run_size(&run));
+    }
 }
