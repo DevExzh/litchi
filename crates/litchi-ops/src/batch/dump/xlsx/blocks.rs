@@ -36,12 +36,23 @@ pub(in crate::batch::dump) fn compact(out: &mut Out, sheets: usize, reserve: usi
             }
         }
         let limit = super::history::part_limit();
-        if edits.saturating_mul(bytes).saturating_mul(4) < limits.max_snapshot_bytes()
+        // The worksheet grows over the run. Its mean size is half the
+        // final size, with two endpoints and two patch images per edit.
+        if edits.saturating_mul(bytes).saturating_mul(2) < limits.max_snapshot_bytes()
             && bytes.saturating_mul(7) < limit.bytes
-            && bytes < limit.events
             && rows.saturating_mul(8) < limit.attributes
         {
-            return Vec::new();
+            if bytes < limit.events {
+                return Vec::new();
+            }
+            // Check the actual XML when entity references could exhaust
+            // the event limit. Leave a fitting calculation plan intact.
+            let before = out.items.len();
+            let grid = fit_grid(out, sheets);
+            if out.items.len() != before {
+                pack(out);
+            }
+            return grid;
         }
     }
     let grid = fit_grid(out, sheets);
@@ -256,4 +267,20 @@ fn references_in_a_shared_string_each_consume_an_xml_event() {
     compact(&mut out, 1, 0);
     assert_eq!(out.warnings.len(), 1);
     assert_eq!(out.items.last().unwrap().props.as_ref().unwrap().len(), 31);
+}
+
+#[cfg(test)]
+#[test]
+fn plain_text_bytes_are_not_xml_events() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    for row in 1..=32 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new().with(Key::wire("value"), "x".repeat(32_000)),
+        );
+    }
+    compact(&mut out, 1, 0);
+    assert!(out.warnings.is_empty());
+    assert_eq!(out.items.len(), 32);
+    assert_eq!(out.items[31].path.as_deref(), Some("/sheet[1]/A32"));
 }
