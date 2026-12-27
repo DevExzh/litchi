@@ -424,3 +424,76 @@ fn truncated_view_tail_does_not_hide_the_reserved_area() {
             .is_err()
     );
 }
+
+#[test]
+fn warning_skips_only_the_unsupported_field_setting() {
+    let file = source()
+        .add(
+            "/Sheet1",
+            NewNode::wire("pivot")
+                .prop(Key::wire("src"), "A1:D4")
+                .prop(Key::wire("values"), "Amount"),
+        )
+        .unwrap()
+        .file;
+    for key in ["bLankRows", "RepEatlabels", "defaultSubtotal"] {
+        for pair in [
+            format!(r#""showRowStripes":true,"{key}":true"#),
+            format!(r#""{key}":true,"showRowStripes":true"#),
+        ] {
+            let commands = format!(r#"[{{"command":"set","path":"{FIRST}","props":{{{pair}}}}}]"#);
+            let items =
+                batch::from_bytes(commands.as_bytes(), &batch::SourceLimits::default()).unwrap();
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let options = batch::Options::new()
+                    .mode(mode)
+                    .unsupported(batch::Unsupported::Warn);
+                let edit = file.batch_with(&items, &options).unwrap();
+                let litchi_ops::ItemResult::Applied(result) = &edit.value()[0] else {
+                    panic!("edit failed")
+                };
+                assert_eq!(result.warnings.len(), 1);
+                assert_eq!(result.warnings[0].property_wire(), Some(key));
+                assert_eq!(prop(edit.file(), FIRST, "showRowStripes"), "true");
+            }
+        }
+    }
+}
+
+#[test]
+fn presentation_does_not_normalize_a_custom_measure_or_a_partial_view() {
+    use litchi_xlsb::raw::{Encoder, Limits, Records, kind};
+    let bytes = reports().to_bytes().unwrap();
+    for partial in [false, true] {
+        let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let uri = litchi_opc::PackURI::new("/xl/pivotTables/pivotTable1.bin").unwrap();
+        let part = package.get_part_mut(&uri).unwrap();
+        let mut out = Encoder::new(Vec::new(), Limits::DEFAULT);
+        for record in Records::new(part.blob(), Limits::DEFAULT) {
+            let r = record.unwrap();
+            let mut b = r.payload().to_vec();
+            if partial && r.kind() == kind::BEGIN_SXVD {
+                b.clear();
+            }
+            if !partial && r.kind() == kind::BEGIN_SXDI {
+                b[4..8].copy_from_slice(&99u32.to_le_bytes());
+            }
+            out.write_record(r.kind(), &b).unwrap();
+        }
+        part.set_blob(out.finish());
+        let bytes = litchi_opc::PackageWriter::to_bytes(&package).unwrap();
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let name = prop(&file, FIRST, "name");
+        let same = file
+            .set(FIRST, props! {Key::wire("name")=>name.as_str()})
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == bytes);
+        if !partial {
+            let next = file
+                .set(FIRST, props! {Key::wire("style")=>"PivotStyleMedium3"})
+                .unwrap();
+            assert_eq!(prop(&next, FIRST, "style"), "PivotStyleMedium3");
+            assert_eq!(prop(&next, FIRST, "values"), "Amount:custom");
+        }
+    }
+}

@@ -4,7 +4,10 @@ use super::{
 };
 use crate::format::workbook::objects::{
     Object,
-    pivot::request::{index, parse, spelled},
+    pivot::{
+        request::{index, parse, spelled},
+        value,
+    },
 };
 use litchi_core::edit::RefusalKind;
 use litchi_sheet::pivot::Error as PivotError;
@@ -29,11 +32,23 @@ fn refusal(e: PackageError, props: &Props<'_>, first: Option<&str>) -> crate::Er
         },
         _ => return authored(e),
     };
-    let direct = spelled(key, props).or_else(|| {
-        matches!(key, "colGrandTotals" | "rowGrandTotals")
-            .then(|| spelled("grandTotals", props))
-            .flatten()
-    });
+    // Creation does not accept blankRows or repeatLabels. Resolve edit
+    // refusals in the set vocabulary, including compound assignments.
+    let direct = if first.is_some() {
+        let wanted = index(key, false);
+        let names = props.iter().map(|(k, _)| k.as_str());
+        let find = |i| names.clone().find(|k| index(k, false) == Some(i));
+        wanted.and_then(find).or_else(|| match key {
+            "colGrandTotals" | "rowGrandTotals" => find(13),
+            "subtotals" => find(32),
+            "style" => names
+                .clone()
+                .find(|k| matches!(index(k, false), Some(2..=6))),
+            _ => None,
+        })
+    } else {
+        spelled(key, props)
+    };
     let code = if first.is_some() && direct.is_none() {
         Code::UnsupportedProperty
     } else {
@@ -83,20 +98,29 @@ impl Xlsb {
         let super::Data::Object(Object::Pivot(report)) = &feature.data else {
             unreachable!("pivot path resolved to a different feature")
         };
+        let fields = props.iter().find_map(|(key, prop)| {
+            let i = index(key.as_str(), false)?;
+            if matches!(i, 17..=21)
+                && let Some(crate::node::Value::Text(old)) = value(report, i)
+                && prop.as_text() == Some(old.as_ref())
+            {
+                return None;
+            }
+            matches!(i, 17..=21 | 33..=34).then_some(key.as_str())
+        });
         let request = parse(FileFormat::Xlsb, props, false, Some(report))?;
-        let mut keys = props.iter().map(|(key, _)| key.as_str());
-        let first = keys
-            .clone()
-            .find(|k| matches!(index(k, false), Some(11 | 17..=21 | 32..=34)))
-            .or_else(|| keys.next());
-        let commit = self
-            .editor_for_write()?
-            .change_pivot(
-                sheet,
-                feature.index as usize,
-                request,
-                xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum),
-            )
+        let first = fields.or_else(|| props.iter().next().map(|(k, _)| k.as_str()));
+        let base = self.editor_for_write()?;
+        let options = xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum);
+        let index = feature.index as usize;
+        let commit =
+            if props.len() == 1 && request.settings.name.as_ref() == Some(&report.table.name) {
+                base.edit_worksheet_settings_with_options(options)?.commit()
+            } else if fields.is_some() {
+                base.change_pivot(sheet, index, request, options)
+            } else {
+                base.set_pivot_settings(sheet, index, request.settings, options)
+            }
             .map_err(|e| refusal(e, props, first))?;
         self.publish_pivot(commit, maximum)
     }

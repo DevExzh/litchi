@@ -20,7 +20,35 @@ impl Package {
         &self,
         sheet: usize,
         index: usize,
+        request: Create,
+        options: EditOptions,
+    ) -> Result<Commit> {
+        self.edit_pivot(sheet, index, request, true, options)
+    }
+
+    /// Update the presentation of a report without replacing its field lists.
+    ///
+    /// # Errors
+    ///
+    /// Refuses dependent renames and changes requiring an unavailable refresh.
+    pub fn set_pivot_settings(
+        &self,
+        sheet: usize,
+        index: usize,
+        settings: Settings,
+        options: EditOptions,
+    ) -> Result<Commit> {
+        let mut request = Create::default();
+        request.settings = settings;
+        self.edit_pivot(sheet, index, request, false, options)
+    }
+
+    fn edit_pivot(
+        &self,
+        sheet: usize,
+        index: usize,
         mut request: Create,
+        fields: bool,
         options: EditOptions,
     ) -> Result<Commit> {
         let mut stage = Staged::of_package(self)?;
@@ -30,8 +58,8 @@ impl Package {
         if old.report.settings.layout.is_none() {
             return Err(unsupported("incomplete pivot report"));
         }
-        let (grid, ordinal) = target(&book, sheet)?;
-        if old.changed(&request) {
+        if fields && old.changed(&request) {
+            let (grid, ordinal) = target(&book, sheet)?;
             let keep = old.dependencies(&stage, &book)?;
             let areas = old.areas(&stage, &book, sheet)?;
             let anchor = areas
@@ -120,6 +148,9 @@ impl Package {
             stage.replace_worksheet(&old.owner, data)?;
             let (id, cache) = parts::cache(&mut stage, &source)?;
             if cache != old.cache {
+                if let Some(reason) = keep {
+                    return Err(unsupported(reason));
+                }
                 let rels = stage.opc_mut()?.get_part_mut(&old.uri)?.rels_mut();
                 let rid = rels
                     .iter()
@@ -134,7 +165,7 @@ impl Package {
                     .to_owned();
                 rels.retarget(&rid, cache.relative_ref(old.uri.base_uri()))?;
                 stage.touch(&old.uri);
-                old.release_cache(&mut stage, keep)?;
+                old.release_cache(&mut stage, &book)?;
             }
             let encoded = view::encode(&table.name, id, &new.view, &request, new.areas[0], limits)?;
             stage.replace_blob(&old.uri, encoded)?;
@@ -158,6 +189,9 @@ impl Package {
             old.settings(&mut stage, &book, &presentation)?;
         } else {
             old.settings(&mut stage, &book, &request.settings)?;
+            if stage.blob(&old.uri)? != self.opc_package().get_part(&old.uri)?.blob() {
+                target(&book, sheet)?;
+            }
         }
         Ok(Commit::new(stage.commit_with_snapshot_limit(
             options.max_snapshot_bytes_value(),

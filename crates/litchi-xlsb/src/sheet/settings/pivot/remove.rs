@@ -60,7 +60,11 @@ impl Existing {
         })
     }
 
-    pub(super) fn dependencies(&self, stage: &Staged, book: &Workbook) -> Result<bool> {
+    pub(super) fn dependencies(
+        &self,
+        stage: &Staged,
+        book: &Workbook,
+    ) -> Result<Option<&'static str>> {
         let t = &self.report.table;
         dependencies(stage, book, &t.name, t.cache_id)
     }
@@ -129,8 +133,16 @@ impl Existing {
         Ok(areas)
     }
 
-    pub(super) fn release_cache(&self, stage: &mut Staged, keep: bool) -> Result<()> {
-        if keep || stage.opc().inbound(&self.cache).try_count()? != 1 {
+    pub(super) fn release_cache(&self, stage: &mut Staged, book: &Workbook) -> Result<()> {
+        // Some producers link only through the workbook cache id.
+        if stage.opc().inbound(&self.cache).try_count()? != 1
+            || book
+                .pivot_views()
+                .iter()
+                .filter(|v| v.cache_id() == self.report.table.cache_id)
+                .nth(1)
+                .is_some()
+        {
             return Ok(());
         }
         drop_cache(stage, &self.cache, self.report.table.cache_id)
@@ -161,7 +173,9 @@ impl Package {
             .remove(&old.rid);
         stage.touch(&old.owner);
         stage.remove_part(&old.uri)?;
-        old.release_cache(&mut stage, keep)?;
+        if keep.is_none() {
+            old.release_cache(&mut stage, &book)?;
+        }
         Ok(Commit::new(stage.commit_with_snapshot_limit(
             options.max_snapshot_bytes_value(),
         )?))
@@ -253,14 +267,13 @@ fn drop_cache(stage: &mut Staged, cache: &PackURI, id: u32) -> Result<()> {
 // A slicer, timeline or pivot chart can bind by name without a relationship
 // to the view. An unattached control can still own the cache by number.
 #[inline(never)]
-fn dependencies(stage: &Staged, book: &Workbook, name: &str, id: u32) -> Result<bool> {
-    // Some producers link only through the workbook cache id.
-    let mut keep = book
-        .pivot_views()
-        .iter()
-        .filter(|v| v.cache_id() == id)
-        .nth(1)
-        .is_some();
+fn dependencies(
+    stage: &Staged,
+    book: &Workbook,
+    name: &str,
+    id: u32,
+) -> Result<Option<&'static str>> {
+    let mut control = None;
     let wanted = super::excel_key(name);
     let limits = stage.raw_limits();
     for part in stage.opc().iter_parts() {
@@ -276,8 +289,10 @@ fn dependencies(stage: &Staged, book: &Workbook, name: &str, id: u32) -> Result<
                 {
                     return Err(unsupported("a slicer filters this pivot table"));
                 }
-                if r.kind() == kind::BEGIN_SLICER_CACHE_NATIVE {
-                    keep |= r.payload().get(4..8) == Some(&id.to_le_bytes());
+                if r.kind() == kind::BEGIN_SLICER_CACHE_NATIVE
+                    && r.payload().get(4..8) == Some(&id.to_le_bytes())
+                {
+                    control = Some("a slicer uses this pivot cache");
                 }
             }
         } else if ty.eq_ignore_ascii_case("application/vnd.ms-excel.timelineCache+xml") {
@@ -288,7 +303,7 @@ fn dependencies(stage: &Staged, book: &Workbook, name: &str, id: u32) -> Result<
             let mut xml = quick_xml::Reader::from_reader(stage.blob(part.partname())?);
             let unknown = || unsupported("cannot determine which reports the timeline filters");
             loop {
-                match xml.read_event().map_err(|_| unknown())? {
+                match xml.read_event().map_err(|_xml| unknown())? {
                     Event::Start(e) | Event::Empty(e) => {
                         let attr = |key| {
                             unqualified_attribute_value(&e, key, e.decoder())
@@ -300,14 +315,21 @@ fn dependencies(stage: &Staged, book: &Workbook, name: &str, id: u32) -> Result<
                             b"pivotTable" if super::excel_key(&attr(b"name")?) == wanted => {
                                 return Err(unsupported("a timeline filters this pivot table"));
                             },
-                            b"state" => {
-                                keep |= attr(b"pivotCacheId")?.parse::<u32>().ok() == Some(id)
+                            b"state" if attr(b"pivotCacheId")?.parse::<u32>().ok() == Some(id) => {
+                                control = Some("a timeline uses this pivot cache");
                             },
                             _ => {},
                         }
                     },
                     Event::Eof => break,
-                    _ => {},
+                    Event::End(_)
+                    | Event::Text(_)
+                    | Event::CData(_)
+                    | Event::Comment(_)
+                    | Event::Decl(_)
+                    | Event::PI(_)
+                    | Event::DocType(_)
+                    | Event::GeneralRef(_) => {},
                 }
             }
         } else if ty.ends_with("chart+xml") {
@@ -359,5 +381,5 @@ fn dependencies(stage: &Staged, book: &Workbook, name: &str, id: u32) -> Result<
     }) {
         return Err(used());
     }
-    Ok(keep)
+    Ok(control)
 }

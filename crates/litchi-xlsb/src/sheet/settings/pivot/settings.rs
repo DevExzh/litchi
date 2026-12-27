@@ -64,9 +64,12 @@ impl Existing {
         let table = &self.report.table;
         let name = change.name.as_deref().filter(|n| *n != table.name);
         if name.is_some() {
-            self.dependencies(stage, book).map_err(|e| match e {
-                Error::Refused(r) => refused("name", r.reason()),
-                other => other,
+            self.dependencies(stage, book).map_err(|e| {
+                if let Error::Refused(r) = e {
+                    refused("name", r.reason())
+                } else {
+                    e
+                }
             })?;
         }
         let limits = stage.raw_limits();
