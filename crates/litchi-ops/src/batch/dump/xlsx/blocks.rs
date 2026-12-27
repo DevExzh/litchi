@@ -14,6 +14,8 @@ pub(in crate::batch::dump) fn compact(out: &mut Out, sheets: usize, reserve: usi
     let limits = SemanticLimits::default();
     if out.items.len() + reserve <= limits.max_operations() {
         let mut edits = 0usize;
+        let mut scalar_bytes = 0usize;
+        let mut scalar_history = 0usize;
         let mut rows = 0usize;
         let mut bytes = 0usize;
         for item in &out.items {
@@ -24,21 +26,27 @@ pub(in crate::batch::dump) fn compact(out: &mut Out, sheets: usize, reserve: usi
             if let Some(p) = &item.props
                 && cell(item.path.as_deref()).is_some()
             {
-                edits += usize::from(
-                    !matches!(p.as_slice(), [(k,_)] if matches!(k.as_str(), "value" | "formula")),
-                );
-                bytes = bytes.saturating_add(
-                    128 + p
-                        .iter()
-                        .map(|(_, v)| v.as_text().map_or(0, str::len))
-                        .sum::<usize>(),
-                );
+                let size = 128 + 32 * p.len() + super::history::payload(p);
+                bytes = bytes.saturating_add(size);
+                if matches!(p.as_slice(), [(k,_)] if matches!(k.as_str(), "value" | "formula")) {
+                    scalar_bytes = scalar_bytes.saturating_add(size);
+                    scalar_history = scalar_history.saturating_add(2 * size);
+                } else {
+                    // Earlier scalar runs are retained in full in both
+                    // endpoints and both patch images of this edit.
+                    scalar_history = scalar_history.saturating_add(scalar_bytes.saturating_mul(4));
+                    edits += 1;
+                }
             }
         }
         let limit = super::history::part_limit();
-        // The worksheet grows over the run. Its mean size is half the
-        // final size, with two endpoints and two patch images per edit.
-        if edits.saturating_mul(bytes).saturating_mul(2) < limits.max_snapshot_bytes()
+        // The formatted part grows over the run, with a mean size of
+        // half its final size. Scalar history was counted in command order.
+        let history = edits
+            .saturating_mul(bytes - scalar_bytes)
+            .saturating_mul(2)
+            .saturating_add(scalar_history);
+        if history < limits.max_snapshot_bytes()
             && bytes.saturating_mul(7) < limit.bytes
             && rows.saturating_mul(8) < limit.attributes
         {
@@ -283,4 +291,41 @@ fn plain_text_bytes_are_not_xml_events() {
     assert!(out.warnings.is_empty());
     assert_eq!(out.items.len(), 32);
     assert_eq!(out.items[31].path.as_deref(), Some("/sheet[1]/A32"));
+}
+
+#[cfg(test)]
+#[test]
+fn number_formats_count_towards_the_block_threshold() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    for row in 1..=115 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new()
+                .with(Key::wire("numberformat"), "#,##0.00")
+                .with(Key::wire("value"), "x".repeat(10_000)),
+        );
+    }
+    compact(&mut out, 1, 0);
+    assert!(out.warnings.is_empty());
+    assert_eq!(out.items.len(), 1);
+    assert_eq!(out.items[0].kind.as_deref(), Some("cells"));
+}
+
+#[cfg(test)]
+#[test]
+fn a_large_scalar_prefix_is_retained_in_each_later_formatted_edit() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    for row in 1..=98 {
+        let p = if row <= 63 {
+            Props::new().with(Key::wire("value"), "x".repeat(30_000))
+        } else {
+            Props::new()
+                .with(Key::wire("numberformat"), "#,##0.00")
+                .with(Key::wire("value"), 1)
+        };
+        out.set(&format!("/sheet[1]/A{row}"), p);
+    }
+    compact(&mut out, 1, 0);
+    assert_eq!(out.items.len(), 1);
+    assert_eq!(out.items[0].kind.as_deref(), Some("cells"));
 }
