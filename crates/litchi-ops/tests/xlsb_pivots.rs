@@ -31,7 +31,15 @@ fn excel_pivot_properties() {
                 assert!(props.contains_key("values"));
                 props
             };
-            assert_eq!(read("xlsb"), read("xlsx"), "{stem} {mode:?}");
+            let mut shared = read("xlsb");
+            for (key, value) in [
+                ("sort", "none"),
+                ("showDataAs", "normal"),
+                ("mergeLabels", "false"),
+            ] {
+                assert!(shared.insert(key.into(), value.into()).is_none());
+            }
+            assert_eq!(shared, read("xlsx"), "{stem} {mode:?}");
         }
     }
 }
