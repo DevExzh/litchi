@@ -153,6 +153,7 @@ static CODES: &[&str] = &[
     "0.00%",
     "yyyy-mm-dd",
     "hh:mm:ss",
+    "@",
 ];
 
 fn data_markup(name: &str, code: &str) -> litchi_core::Result<String> {
@@ -161,6 +162,9 @@ fn data_markup(name: &str, code: &str) -> litchi_core::Result<String> {
     let decimal_places =
         u8::try_from(code.matches('0').count().saturating_sub(1)).unwrap_or_default();
     match code {
+        "@" => Ok(format!(
+            r#"<number:text-style style:name="{name}"><number:text-content/></number:text-style>"#
+        )),
         "yyyy-mm-dd" => super::data_style_markup(&DataStyleNode::Date { name }),
         "hh:mm:ss" => super::data_style_markup(&DataStyleNode::Time {
             name,
@@ -439,20 +443,24 @@ impl CellFormats {
                         && resolver.resolve_element(tag.name()).0
                             == ResolveResult::Bound(Namespace(super::NUMBER.as_bytes()))
                         && let Some(name) = get(STYLE, b"name")?
-                        && name.starts_with("LitchiNumber")
+                        && (local == b"text-style" || name.starts_with("LitchiNumber"))
                     {
-                        // The name narrows the candidate. Verify the definition before reporting a code.
-                        let start = offset(at)?;
-                        let code = name
-                            .strip_prefix("LitchiNumber")
-                            .and_then(|v| v.split_once('_'))
-                            .and_then(|(n, _)| CODES.get(n.parse::<usize>().ok()?))
-                            .copied()
-                            .filter(|code| {
-                                data_markup(&name, code)
-                                    .is_ok_and(|markup| xml[start..].starts_with(&markup))
-                            });
-                        self.numbers.insert(name, code);
+                        if local == b"text-style" {
+                            self.numbers.insert(name, Some("@"));
+                        } else {
+                            // The name narrows the candidate. Verify the definition before reporting a code.
+                            let start = offset(at)?;
+                            let code = name
+                                .strip_prefix("LitchiNumber")
+                                .and_then(|v| v.split_once('_'))
+                                .and_then(|(n, _)| CODES.get(n.parse::<usize>().ok()?))
+                                .copied()
+                                .filter(|code| {
+                                    data_markup(&name, code)
+                                        .is_ok_and(|markup| xml[start..].starts_with(&markup))
+                                });
+                            self.numbers.insert(name, code);
+                        }
                     } else if depth == 2
                         && style
                         && local == b"style"
