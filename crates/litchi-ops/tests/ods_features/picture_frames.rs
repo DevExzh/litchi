@@ -586,3 +586,94 @@ fn resizing_a_repeated_row_keeps_one_copy_of_the_objects() {
         }
     }
 }
+
+fn large_header_images() -> [String; 2] {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mut png = STANDARD.decode(PNG.split_once(',').unwrap().1).unwrap();
+    // A valid tEXt chunk, followed by a 300 dpi pHYs before the first IDAT.
+    let mut chunks = 100005u32.to_be_bytes().to_vec();
+    chunks.extend_from_slice(b"tEXtNote\0");
+    chunks.extend(std::iter::repeat_n(b'.', 100000));
+    chunks.extend_from_slice(&0x4233b598u32.to_be_bytes());
+    chunks.extend_from_slice(b"\0\0\0\tpHYs\0\0\x2e\x23\0\0\x2e\x23\x01\x78\xa5\x3f\x76");
+    png.splice(33..33, chunks);
+    let mut jpeg = std::fs::read(format!(
+        "{}/../../test-data/images/jpg/abstract1.jpg",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut comment = vec![0xff, 0xfe, 0xd6, 0xda];
+    comment.resize(55004, b'.');
+    jpeg.splice(2..2, comment.repeat(2));
+    [
+        format!("data:image/png;base64,{}", STANDARD.encode(png)),
+        format!("data:image/jpeg;base64,{}", STANDARD.encode(jpeg)),
+    ]
+}
+
+#[test]
+fn long_headers_preserve_crop_on_both_owners_replacement_and_replay() {
+    for image in large_header_images() {
+        let book = workbook()
+            .add(
+                "/Sheet1",
+                NewNode::wire("picture")
+                    .prop(Key::wire("src"), image.as_str())
+                    .prop(Key::wire("cropLeft"), 25),
+            )
+            .must()
+            .file;
+        let disk = tempfile::Builder::new().suffix(".ods").tempfile().unwrap();
+        std::fs::write(disk.path(), book.to_bytes().must()).unwrap();
+        let check = |book: &File| {
+            let crop = prop(book, PIC, "cropLeft").unwrap().parse::<f64>().unwrap();
+            assert!((crop - 25.).abs() < 0.01, "{crop}");
+        };
+        for file in [
+            super::reopen(&book, true),
+            litchi_ops::open(disk.path()).must(),
+        ] {
+            check(&file);
+            let dump = file.dump().must();
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let replay = workbook().batch(dump.items(), mode).must().into_file();
+                check(&replay);
+                assert_eq!(replay.dump().must().items(), dump.items());
+            }
+            check(&file.set(PIC, props! {Key::wire("Image")=>PNG}).must());
+        }
+    }
+}
+
+#[test]
+fn unknown_clip_refuses_replacement_and_warns_at_its_path() {
+    let file = modify(
+        &anchored()
+            .set(PIC, props! {Key::wire("cropLeft")=>20})
+            .must(),
+        |s| s.replace("rect(", "unknown("),
+    );
+    let gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    for (key, value) in [("ImAge", gif), ("crop.r", "10")] {
+        let err = file
+            .set(
+                PIC,
+                props! {Key::wire(key)=>value,Key::wire("name")=>"After"},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(key));
+    }
+    let dump = file.dump().must();
+    assert!(
+        dump.items()
+            .iter()
+            .all(|item| item.kind.as_deref() != Some("picture"))
+    );
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.to_string().contains("/sheet[1]/picture[1]")
+                && e.to_string().contains("crop"))
+    );
+}

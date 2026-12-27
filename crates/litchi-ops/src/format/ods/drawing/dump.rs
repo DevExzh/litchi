@@ -12,6 +12,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_odf_common::media::authoring::Format;
 use litchi_ods::document::Resource;
 
+type Sink<'a> = dyn FnMut(usize, Option<Props<'static>>, Option<(u32, &'static str)>) + 'a;
+
 #[derive(Default)]
 pub(crate) struct Pictures {
     sheets: Vec<(Ods, usize, usize)>,
@@ -38,7 +40,7 @@ impl Pictures {
         mut slots: usize,
         mut remaining: usize,
         mut bytes: usize,
-        send: &mut dyn FnMut(usize, Option<Props<'static>>, Option<u32>),
+        send: &mut Sink<'_>,
     ) {
         for (file, sheet, count) in std::mem::take(&mut self.sheets) {
             // Bound all repeated parsing and publication by the same replay budget.
@@ -55,14 +57,24 @@ impl Pictures {
             };
             let mut skip = frames.len() != count;
             let mut offset = None;
+            let mut crop_warning = false;
             let mut names = std::collections::HashSet::new();
             for feature in &frames {
                 let Data::Drawing(frame) = &feature.data else {
                     continue;
                 };
                 let d = &frame.drawing;
+                if frame.format.iter().any(|(k, _)| *k == super::A::Clip)
+                    && frame.image.crop(&file, d, &frame.format).is_none()
+                {
+                    if !crop_warning {
+                        send(sheet, None, Some((feature.index + 1, "unreadable crop")));
+                        crop_warning = true;
+                    }
+                    continue;
+                }
                 if offset.is_none() && frame.has_offsets() {
-                    offset = Some(feature.index + 1);
+                    offset = Some((feature.index + 1, "intra-cell offsets"));
                 }
                 let Some(name) = d
                     .name
@@ -135,7 +147,7 @@ impl Pictures {
                 bytes += growth;
                 send(sheet, Some(props), None);
             }
-            if skip || offset.is_some() {
+            if (skip && !crop_warning) || offset.is_some() {
                 send(sheet, None, offset);
             }
         }
