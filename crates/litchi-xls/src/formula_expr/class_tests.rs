@@ -1,4 +1,4 @@
-use super::super::{Kind, encode_any_length, same_sheet, same_sheet::SameSheet};
+use super::{Kind, encode_any_length, same_sheet, same_sheet::SameSheet};
 use litchi_sheet::formula::text;
 
 /// The classes of the tokens in their order: `R`, `V` or `A` for a reference,
