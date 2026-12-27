@@ -35,6 +35,7 @@ mod compatibility_tests;
 pub(crate) mod defaults;
 pub(super) mod formatting;
 mod plot;
+mod preset;
 mod series;
 #[cfg(all(test, feature = "docx", feature = "pptx", feature = "xlsx"))]
 mod type_changes;
@@ -344,6 +345,7 @@ pub(crate) enum FormatKey {
     UnderflowBin,
     QuartileMethod,
     ParentLabelLayout,
+    Preset,
     Series(u8),
     SecondaryAxis,
 }
@@ -579,6 +581,7 @@ pub(crate) struct ChartTable<S, const N: usize, const A: usize> {
 use formatting::extra_alias;
 
 fn format_index(key: &str) -> Option<usize> {
+    let key = if preset::is_key(key) { "preset" } else { key };
     const ORDER: [usize; FORMAT_PROPS.len()] = {
         let mut names = [""; FORMAT_PROPS.len()];
         let mut i = 0;
@@ -764,6 +767,7 @@ const CORE_FORMATS: &[(FormatKey, PropSpec)] = &[
         FormatKey::ParentLabelLayout,
         read_write("parentLabelLayout", ValueType::Text),
     ),
+    (FormatKey::Preset, write_only("preset", ValueType::Text)),
 ];
 
 /// Keep the published formatting indices. New axis shortcuts follow the
@@ -1226,6 +1230,7 @@ impl AddProps {
         self.requested.push(key);
         let appearance = &mut self.appearance;
         match key {
+            FormatKey::Preset => return self.preset(value),
             FormatKey::Formatting(field) => {
                 return formatting::assign(self.formatting.get_or_insert_default(), field, value);
             },
@@ -1529,6 +1534,12 @@ impl AddProps {
             }
             let values = data.iter().map(|series| series.values[0]).collect();
             data = vec![Series::new("Series 1", values)];
+        }
+        // Preset colors are per series, even on single-series pies and ChartEx.
+        if self.requested.contains(&FormatKey::Preset)
+            && !self.requested.contains(&FormatKey::Colors)
+        {
+            self.appearance.colors.truncate(data.len());
         }
         let mut spec = Spec::new(variant);
         if let Some(title) = self.title {
@@ -1993,7 +2004,7 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
     let int = |value: u32| Value::Int(i64::from(value));
     let number = |value: f64| Value::number(value);
     Some(match key {
-        FormatKey::Axis(_) | FormatKey::Formatting(_) => return None,
+        FormatKey::Axis(_) | FormatKey::Formatting(_) | FormatKey::Preset => return None,
         FormatKey::Colors => {
             let colors: Vec<String> = if appearance.colors.is_empty() {
                 spec.series()
@@ -2325,6 +2336,13 @@ impl ChartEdit {
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
         let variant = self.rebuild.as_ref().map(Spec::variant).or(summary.variant);
+        if key == FormatKey::Preset {
+            if self.requested.contains(&key) {
+                return Err(Assigned::duplicate("preset", property));
+            }
+            self.requested.push(key);
+            return self.preset(summary, value);
+        }
         if defaults::skip_set(variant, key, value)? {
             return Ok(());
         }
