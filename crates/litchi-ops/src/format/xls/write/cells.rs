@@ -256,7 +256,7 @@ pub(super) fn set_cells_with_limits(
                 target.reference,
                 expression,
             )
-            .map_err(formula_error)?;
+            .map_err(|e| formula_error(e).with_property_wire(props.as_slice()[0].0.as_str()))?;
         }
         let native = edit.commit().map_err(native_edit_error)?;
         return finish_commit(file, native, 1, limits);

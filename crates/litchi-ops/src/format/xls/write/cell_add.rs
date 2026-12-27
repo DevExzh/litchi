@@ -210,9 +210,16 @@ pub(crate) fn add_cell(
             edit.insert_cell(sheet, at, NativeValue::Text(String::new()))
                 .map_err(native_edit_error)?;
         },
-        CellAssignment::Formula(expression) => edit
-            .insert_formula(sheet, at, &expression)
-            .map_err(formula_error)?,
+        CellAssignment::Formula(expression) => {
+            edit.insert_formula(sheet, at, &expression).map_err(|e| {
+                let key = node
+                    .props()
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("formula"))
+                    .map_or("formula", |(k, _)| k.as_str());
+                formula_error(e).with_property_wire(key)
+            })?
+        },
         CellAssignment::Value(value) => {
             let text = matches!(&format.assignment, CellAssignment::Format(f) if f.number_format.as_deref() == Some("@"));
             let value = inferred
