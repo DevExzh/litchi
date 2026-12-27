@@ -221,3 +221,16 @@ fn moving_or_removing_a_report_requests_full_calculation() {
         );
     }
 }
+
+#[test]
+fn a_protected_sheet_allows_pivot_style_edits_but_no_cell_changes() {
+    let file = reports()
+        .set("/Sheet1", props! {Key::wire("protect")=>true})
+        .unwrap();
+    let changed = file
+        .set(FIRST, props! {Key::wire("style")=>"PivotStyleMedium9"})
+        .unwrap();
+    assert_eq!(prop(&changed, FIRST, "style"), "PivotStyleMedium9");
+    assert!(changed.remove(FIRST).is_err());
+    assert!(changed.set(FIRST, props! {Key::wire("pos")=>"L1"}).is_err());
+}

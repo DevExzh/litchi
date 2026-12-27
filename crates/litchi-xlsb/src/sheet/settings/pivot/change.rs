@@ -158,9 +158,6 @@ impl Package {
             stage = super::remove::recalculate(stage, &book, options)?;
         } else {
             old.settings(&mut stage, &book, &request.settings)?;
-            if stage.blob(&old.uri)? != self.opc_package().get_part(&old.uri)?.blob() {
-                target(&book, sheet)?;
-            }
         }
         Ok(Commit::new(stage.commit_with_snapshot_limit(
             options.max_snapshot_bytes_value(),
