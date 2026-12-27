@@ -236,10 +236,8 @@ impl Planner {
         let n = match id {
             Some(n) => n,
             None => tables
-                .highest_list_override()
-                .map_err(|e| appearance::refusal(e, wire))?
-                .checked_add(1)
-                .ok_or_else(|| appearance::unsupported(wire, "no free RTF list ID"))?,
+                .next_list_override()
+                .map_err(|e| appearance::refusal(e, wire))?,
         };
         let start = start.unwrap_or(1);
         tables

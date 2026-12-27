@@ -91,6 +91,30 @@ impl crate::edit::Edit {
         if positions.is_empty() || !positions.is_sorted_by(|a, b| a < b) {
             return Err(Error::PatchConflict);
         }
+        let options = self.options();
+        let base = self.source.clone();
+        match self.splice_numbered_removals(positions) {
+            // A removed paragraph can have supplied the controls inherited by
+            // a survivor. The individual editor restores them at that boundary.
+            Err(Error::Refused(_)) if positions.len() > 1 => {
+                let mut current = base.clone();
+                for &position in positions.iter().rev() {
+                    let mut edit = current.edit_with_options(options);
+                    edit.remove_paragraph(litchi_core::Position::new(position))?;
+                    current = edit.commit()?.into_parts().0;
+                }
+                Ok(crate::edit::Commit::new(
+                    base,
+                    current,
+                    positions.len(),
+                    Vec::new(),
+                ))
+            },
+            result => result,
+        }
+    }
+
+    fn splice_numbered_removals(self, positions: &[usize]) -> Result<crate::edit::Commit, Error> {
         let source = self.source;
         crate::edit::ensure_changed_publication_allowed(&source)?;
         let (bytes, cut) = super::paragraph_segments(&source)?;

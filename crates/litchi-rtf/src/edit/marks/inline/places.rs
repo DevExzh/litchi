@@ -4,7 +4,7 @@ use super::{
     Bump, Error, InlineKind, Package, SCOPE, Scope, Source, control_name, field, holds_no_text,
     picture, refused, source_text,
 };
-use crate::edit::{header, mapped_run_sources};
+use crate::edit::{header, scan_run_sources};
 use crate::lexer::{ControlWord, Token};
 use crate::parser::control_symbol_text;
 use std::ops::Range;
@@ -35,7 +35,7 @@ pub struct InlinePlaces {
     head: usize,
     /// Where the switch for footnotes goes, if the document has none.
     pub(super) switch: Option<usize>,
-    /// Groups written by previous insertions at a run boundary.
+    /// Existing closing marks and earlier insertions at a run boundary.
     peers: Vec<Range<usize>>,
     /// Source boundaries following each run, located only when needed.
     runs: Option<Vec<((usize, usize), InlinePlace)>>,
@@ -122,6 +122,9 @@ impl InlinePlaces {
             .filter_map(|(i, g)| {
                 let raw = source.bytes().get(g.range.clone())?;
                 let child = match g.word.as_slice() {
+                    // Leave a range ending on this run closed. Opening marks
+                    // and following fields still belong to the next position.
+                    b"bkmkend" | b"atrfend" => return Some(g.range.clone()),
                     b"page" | b"column" if matches!(raw, br"{\page}" | br"{\column}") => {
                         return Some(g.range.clone());
                     },
@@ -181,7 +184,7 @@ impl InlinePlaces {
             return self.leading(paragraph, 0);
         }
         if self.runs.is_none() {
-            let sources = mapped_run_sources(&self.package, true).ok()?;
+            let sources = scan_run_sources(&self.package, true, true).ok()?;
             let bytes = self.package.source_bytes()?;
             let ascii = bytes.is_ascii();
             let (mut previous, mut extra) = (0, 0);
@@ -189,7 +192,18 @@ impl InlinePlaces {
             let mut sources = sources.iter();
             for (i, p) in self.package.body().paragraphs().enumerate() {
                 let mut position = p.text_range().start;
-                for (j, r) in p.runs().enumerate() {
+                let mut index = 0;
+                for inline in p.inlines() {
+                    use crate::text::{Break, Inline};
+                    let r = match inline {
+                        Inline::Text(r) => r,
+                        Inline::Break(kind) => {
+                            position += usize::from(kind == Break::Line);
+                            continue;
+                        },
+                    };
+                    let j = index;
+                    index += 1;
                     let source = sources.next()?;
                     if (source.paragraph, source.run) != (i, j) {
                         return None;

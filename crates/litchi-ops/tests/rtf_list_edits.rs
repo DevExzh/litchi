@@ -382,7 +382,7 @@ fn explicit_then_automatic_ids_match_separate_commands() {
         assert_eq!(prop(&together, 3, "numId"), prop(&separate, 3, "numId"));
         assert_eq!(
             prop(&together, 3, "numId"),
-            Some((id.max(definition + 1) + 1).to_string())
+            Some(if id == 2 { "3" } else { "2" }.to_owned())
         );
     }
 }
@@ -544,4 +544,54 @@ fn large_run_keeps_its_text_and_font_at_the_event_limit() {
     let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
     assert!(doc.text().trim_end() == text);
     assert!(String::from_utf8_lossy(&bytes).contains("Arial"));
+}
+
+#[test]
+fn compact_overrides_ignore_large_definition_numbers() {
+    for n in [1699926391, i32::MAX] {
+        let raw = three_items().replace(r"\listid1", &format!(r"\listid{n}"));
+        let file = edit(
+            &open_bytes(raw.into_bytes()).unwrap(),
+            r#"[
+          {"command":"add","parent":"/body","type":"p","props":{"text":"Bullet","listStyle":"bullet"}},
+          {"command":"add","parent":"/body","type":"p","props":{"text":"Restart","listStyle":"ordered","start":3}}
+        ]"#,
+        );
+        assert_eq!(prop(&file, 4, "numId").as_deref(), Some("2"));
+        assert_eq!(prop(&file, 5, "numId").as_deref(), Some("3"));
+        assert_eq!(prop(&file, 5, "start").as_deref(), Some("3"));
+    }
+}
+
+#[test]
+fn replayed_runs_use_their_own_list_paragraph_and_break_boundaries() {
+    let list = three_items().replace("{B}", r"{B}{\b bold}");
+    for raw in [
+        list.as_str(),
+        r"{\rtf1\ansi\pard A\line B\line C\par D\line\line E\par}",
+    ] {
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+            let result = create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert!(
+                result
+                    .value()
+                    .iter()
+                    .all(|v| !matches!(v, litchi_ops::ItemResult::Failed(_))),
+                "{:?}",
+                result.value()
+            );
+            let text = |f: &File| {
+                litchi_rtf::Package::from_bytes(&f.to_bytes().unwrap())
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            };
+            assert_eq!(text(result.file()), text(&file));
+        }
+    }
 }

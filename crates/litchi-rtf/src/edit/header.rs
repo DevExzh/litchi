@@ -109,6 +109,7 @@ pub(super) struct InfoLayout {
     pub(super) style_end: Option<usize>,
     pub(super) next_style: usize,
     pub(super) highest_list: i32,
+    pub(super) next_override: i32,
     /// Reserved \ls references, including those in other stories.
     pub(super) list_refs: std::collections::HashSet<i32>,
     pub(super) list_end: Option<usize>,
@@ -383,6 +384,7 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
         next_style,
         list_refs,
         highest_list,
+        next_override: 1,
         list_end,
         override_end,
         font_end,
