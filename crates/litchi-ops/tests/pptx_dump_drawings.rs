@@ -512,3 +512,21 @@ fn a_long_typeface_does_not_invalidate_a_group() {
     );
     assert!(replay(&file).get(GROUP).is_ok());
 }
+
+#[test]
+fn malformed_geometry_reports_the_count_and_first_member() {
+    let file = edit_xml(&group(pair()), |xml| {
+        xml.replace(r#"prst="rect""#, r#"prst="bad""#)
+    });
+    let dump = file.dump().unwrap();
+    let warning = dump
+        .warnings()
+        .iter()
+        .find(|w| w.property_wire() == Some("geometry"))
+        .unwrap();
+    assert!(
+        warning.message().contains("2 shapes")
+            && warning.message().contains("/slide[1]/group[1]/shape[1]"),
+        "{warning}"
+    );
+}

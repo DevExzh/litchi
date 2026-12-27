@@ -16,7 +16,6 @@ mod tables;
 struct Omissions {
     paint: bool,
     paragraphs: bool,
-    geometry: bool,
     #[cfg(feature = "pptx")]
     losses: Vec<drawings::Loss>,
     #[cfg(feature = "pptx")]
@@ -559,19 +558,6 @@ fn slides_by_layout(
                 );
             }
         }
-        if std::mem::take(&mut omitted.geometry) {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump omitted unsupported shape geometry on {}",
-                        child.positional_path()
-                    ),
-                )
-                .with_format(FileFormat::Pptx)
-                .with_property_wire("geometry"),
-            );
-        }
         if omitted.paint {
             out.warnings.push(
                 Error::new(
@@ -734,7 +720,7 @@ fn add_shape(
     {
         // The shape writer accepts only a preset and its adjustments.
         props.retain(&mut |k, _| !matches!(k, "geometry" | "adjustments"));
-        omitted.geometry = true;
+        omitted.note(shape, "unsupported shape geometry");
     }
     // The blanket font assignment also targets the other scripts. A
     // template may give each one a different font.

@@ -279,7 +279,11 @@ impl Loss {
                     "dump omitted content from {count} {kind}{plural} ({reason}), first at {first}"
                 ),
             )
-            .with_property_wire(kind.as_str()),
+            .with_property_wire(if *reason == "unsupported shape geometry" {
+                "geometry"
+            } else {
+                kind.as_str()
+            }),
         );
     }
 }
