@@ -50,7 +50,10 @@ fn element(tag: &BytesStart<'_>) -> Option<()> {
         let value = std::str::from_utf8(&attribute.value).ok()?;
         let value = quick_xml::escape::unescape(value).ok()?;
         let value = value.trim();
-        match name.local_name().as_ref() {
+        let local = name.local_name();
+        match local.as_ref() {
+            // An event handler is a script.
+            [b'o' | b'O', b'n' | b'N', ..] if name.prefix().is_none() => return None,
             b"href" | b"src" => target(value)?,
             b"base" => return None,
             // An animation could set a link later.
@@ -119,6 +122,15 @@ mod tests {
     }
 
     #[test]
+    fn event_handlers_are_not_admitted() {
+        for name in ["onload", "ONLOAD", "onbegin"] {
+            let root = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {name}="0"/>"#);
+            assert!(!is_contained(root.as_bytes()), "{name}");
+        }
+        assert!(svg(r#"<g xmlns:x="urn:x" x:only="0" opacity="1"/>"#));
+    }
+
+    #[test]
     fn references_out_of_the_image_are_not() {
         for inner in [
             r#"<image href="file:///example.png"/>"#,
@@ -137,6 +149,8 @@ mod tests {
             r#"<?xml-stylesheet href="a.css"?>"#,
             "<script>1</script>",
             r#"<foreignObject><img xmlns="http://www.w3.org/1999/xhtml"/></foreignObject>"#,
+            r#"<g onclick="0"/>"#,
+            r#"<rect OnLoad=""/>"#,
             r#"<g xml:base="https://example.org/"/>"#,
             r##"<use href="#a"><set attributeName="href" to="a.svg"/></use>"##,
         ] {

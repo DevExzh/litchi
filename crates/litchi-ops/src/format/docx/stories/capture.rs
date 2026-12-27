@@ -54,8 +54,6 @@ impl Stories {
         let mut index = 1;
         let mut selected = Vec::new();
         let body = nav::load_body(doc)?;
-        // Only then can the original markup hold a drawing that no block has.
-        losses.alternatives = body.may_omit_alternatives();
         for block in body.iter() {
             let section = block.kind() == BlockKind::SectionProperties;
             let xml = block.xml_bytes();
@@ -466,6 +464,11 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
             b"endnoteReference" => ENDNOTE,
             b"commentRangeStart" | b"commentRangeEnd" | b"commentReference" => COMMENT,
             b"OLEObject" => OBJECT | DRAWING,
+            b"wpc" => {
+                losses.canvases.push((unit, index));
+                flags |= DRAWING;
+                0
+            },
             b"txbxContent" | b"wsp" | b"shape" | b"blip" | b"imagedata" => DRAWING,
             b"fldChar" | b"fldSimple" | b"instrText" | b"ffData" => FIELD,
             b"bookmarkStart" | b"bookmarkEnd" => BOOKMARK,
@@ -505,7 +508,8 @@ fn begins(tag: &[u8]) -> bool {
 #[derive(Default)]
 pub(crate) struct Losses {
     kinds: [(usize, &'static str, usize); 14],
-    alternatives: bool,
+    /// The places of the canvases that the blocks hold.
+    canvases: Vec<(&'static str, usize)>,
 }
 const CANVAS: u16 = 8192;
 impl Losses {
@@ -530,22 +534,17 @@ impl Losses {
         warn: &mut dyn FnMut(String),
     ) {
         // Word stores a drawing canvas as an alternative, mostly beside VML
-        // that takes its place. The blocks hold only what was chosen.
-        if self.alternatives
-            && let Ok(xml) = main_xml(doc)
-        {
-            let mut p = 0;
-            for at in memchr::memchr_iter(b'<', &xml) {
-                let t = &xml[at + 1..];
-                if t.starts_with(b"w:p ") || t.starts_with(b"w:p>") {
-                    p += 1;
-                }
-                if t.strip_prefix(b"wpc:wpc").is_some_and(|t| {
-                    t.starts_with(b">") || t.starts_with(b" ") || t.starts_with(b"/")
-                }) {
-                    self.count(CANVAS, "p", p);
-                }
-            }
+        // that takes its place. The blocks hold only what was chosen, and the
+        // stories only what the blocks hold.
+        if let Ok(xml) = main_xml(doc) {
+            let mut kept = kept.map_or_else(Vec::new, |_| std::mem::take(&mut self.canvases));
+            super::canvas::each(&xml, &mut |unit, index| match kept
+                .iter()
+                .position(|place| *place == (unit, index))
+            {
+                Some(at) => drop(kept.swap_remove(at)),
+                None => self.count(CANVAS, unit, index),
+            });
         }
         for (flag, name) in [
             (HEADER, "headers and footers"),

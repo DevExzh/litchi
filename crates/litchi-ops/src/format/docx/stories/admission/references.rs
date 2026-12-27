@@ -66,6 +66,8 @@ static FORBIDDEN: &[&str] = &[
 
 const DEFINED: u8 = 1;
 const USED: u8 = 2;
+/// The number of a separator, which nothing in the body may name.
+const TAKEN: u8 = 4;
 #[derive(Default)]
 pub(super) struct Graph<'a>(HashMap<String, (&'a str, u8)>);
 
@@ -78,7 +80,8 @@ impl<'a> Graph<'a> {
     #[inline(never)]
     fn mark(&mut self, key: &'a str, name: String, flag: u8) -> Option<()> {
         let state = self.0.entry(name).or_insert((key, 0));
-        if flag & DEFINED != 0 && state.1 & DEFINED != 0 {
+        const OWNED: u8 = DEFINED | TAKEN;
+        if flag & OWNED != 0 && state.1 & OWNED != 0 {
             return None;
         }
         state.1 |= flag;
@@ -103,7 +106,9 @@ impl<'a> Graph<'a> {
         let mut unused = None;
         for (key, state) in self.0.into_values() {
             match state {
-                USED => return Err(error(key, "unresolved or mistyped story reference")),
+                _ if state & (USED | DEFINED) == USED => {
+                    return Err(error(key, "unresolved or mistyped story reference"));
+                },
                 DEFINED => unused = Some(key),
                 _ => {},
             }
@@ -298,11 +303,9 @@ impl<'a> Graph<'a> {
                         if depth != 1 || note != kind {
                             return None;
                         }
-                        // Nothing refers to a separator, but its number is
-                        // taken all the same.
                         let ordinary = !separator || note == "comments";
                         entries += usize::from(ordinary);
-                        let flags = if ordinary { DEFINED } else { DEFINED | USED };
+                        let flags = if ordinary { DEFINED } else { TAKEN };
                         self.mark(key, format!("{note}:{id}"), flags)?;
                     } else {
                         if owner != "body" {

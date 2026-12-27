@@ -597,8 +597,10 @@ The item targets `/`. Its `props` keys can appear in any order.
   `body` or a story ID.
 
 Review the source before opening the result in Word. Replay checks part
-types, references and payloads together. File links and macro-enabled
-objects are excluded. Invalid or unused references fail the whole item.
+types, references and payloads together. File links and Office files of a
+macro-enabled type are excluded, but an embedded file is otherwise carried
+unchanged and its contents are not checked. Invalid or unused references fail
+the whole item.
 Best effort can still apply independent commands. If related content is
 unreadable, unsupported or exceeds 4 MiB, 128 package parts or the replay
 budget, the dump warns and uses ordinary text and formatting commands

@@ -1,6 +1,5 @@
 use super::{BatchMode, NS, blank, import, modify, paragraph};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use litchi_core::FileFormat;
 use litchi_ops::File;
 use serde_json::{Value, json};
 use std::io::{Cursor, Write};
@@ -58,78 +57,23 @@ fn embedding(data: &[u8]) -> Value {
 }
 
 #[test]
-fn an_embedded_package_holds_nothing_further() {
+fn an_embedded_file_travels_as_it_is() {
     let plain = blank();
-    let bytes = plain.to_bytes().unwrap();
-    let link = |target| related(&plain, "hyperlink", target, true);
-    for (what, file) in [
-        ("plain", plain.clone()),
-        ("web link", link("https://example.org/a")),
-        ("mail link", link("mailto:someone@example.org")),
-    ] {
-        let change = blank()
-            .batch(
-                &import(embedding(&file.to_bytes().unwrap())),
-                BatchMode::Atomic,
-            )
-            .unwrap_or_else(|error| panic!("{what}: {error:?}"));
-        assert_eq!(super::parts(change.file(), "word/embeddings/").len(), 1);
-    }
     let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    let named = with_part(&plain, "word/embeddings/inner.docx", docx, &bytes);
-    let disguised = with_part(&plain, "word/other.xml", "application/xml", &bytes);
-    let sheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
-    let second = with_part(&plain, "word/book.xml", sheet, b"<workbook/>");
-    let active = "application/vnd.ms-office.activeX+xml";
-    let active = with_part(&plain, "word/activeX/a.xml", active, b"<a/>");
-    for (what, file) in [
-        (
-            "inner package",
-            related(&named, "package", "embeddings/inner.docx", false),
-        ),
-        ("inner package without a relationship", named),
-        ("package that claims to be markup", disguised),
-        ("second main part", second),
-        ("active content", active),
-        ("external image", {
-            related(&plain, "image", "https://example.org/a.png", true)
-        }),
-        ("file link", link("file:///example.docx")),
-        ("frame", link("about:blank?a")),
-        ("alternative content", {
-            related(&plain, "aFChunk", "document.xml", false)
-        }),
-    ] {
-        super::admission::refuses(
-            embedding(&file.to_bytes().unwrap()),
-            "embeddings/1.docx",
-            "payload",
-        );
-        println!("{what} is refused");
+    let bytes = plain.to_bytes().unwrap();
+    let nested = with_part(&plain, "word/embeddings/inner.docx", docx, &bytes);
+    let linked = related(&plain, "image", "https://example.org/a.png", true);
+    for file in [plain, nested, linked] {
+        let data = file.to_bytes().unwrap();
+        let change = blank()
+            .batch(&import(embedding(&data)), BatchMode::Atomic)
+            .unwrap();
+        let stored = super::parts(change.file(), "word/embeddings/");
+        assert_eq!(stored.len(), 1);
+        assert!(stored.iter().all(|part| *part == data));
     }
-    // A damaged main part does not open as a file here.
-    for text in ["not a document", "<document/>", "<w:document"] {
-        let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
-        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        for i in 0..zip.len() {
-            let part = zip.by_index(i).unwrap();
-            if part.name().unwrap() == "word/document.xml" {
-                writer
-                    .start_file(
-                        "word/document.xml",
-                        zip::write::SimpleFileOptions::default(),
-                    )
-                    .unwrap();
-                writer.write_all(text.as_bytes()).unwrap();
-            } else {
-                writer.raw_copy_file(part).unwrap();
-            }
-        }
-        super::admission::refuses(
-            embedding(&writer.finish().unwrap().into_inner()),
-            "embeddings/1.docx",
-            "payload",
-        );
+    for data in [&b"PK"[..], b"text", &bytes[..bytes.len() / 2]] {
+        super::admission::refuses(embedding(data), "embeddings/1.docx", "payload");
     }
 }
 
@@ -150,6 +94,7 @@ fn an_svg_image_names_nothing_outside_itself() {
         r#"<image href="file:///example.png"/>"#,
         r#"<image href="https://example.org/a.png"/>"#,
         "<style>@import url(https://example.org/a.css);</style>",
+        r#"<g onload="0"/>"#,
     ] {
         super::admission::refuses(picture(inner), "media/1.svg", "SVG");
     }
@@ -176,6 +121,12 @@ fn ranges_and_note_numbers_must_pair() {
         props
     };
     super::admission::refuses(notes(1), "footnotes/n", "");
+    // The number of a separator is taken, but no note.
+    let mut both = notes(-1);
+    both["block/2"] = json!(format!(
+        r#"<w:p {NS}><w:footnoteReference w:id="-1"/></w:p>"#
+    ));
+    super::admission::refuses(both, "block/2", "reference");
     let control =
         r#"<w:sdt><w:sdtPr><w:id w:val="4"/></w:sdtPr><w:sdtContent><w:r/></w:sdtContent></w:sdt>"#;
     for props in [
@@ -190,31 +141,5 @@ fn ranges_and_note_numbers_must_pair() {
         }),
     ] {
         blank().batch(&import(props), BatchMode::Atomic).unwrap();
-    }
-}
-
-#[test]
-fn a_dump_leaves_out_an_embedding_with_another_inside() {
-    let block = embedding(&[])["block/1"].as_str().unwrap().to_owned();
-    let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    let inner = blank().to_bytes().unwrap();
-    let nested = with_part(&blank(), "word/embeddings/a.docx", docx, &inner);
-    for (data, kept) in [(inner, true), (nested.to_bytes().unwrap(), false)] {
-        let file = with_part(&blank(), "word/embeddings/x.docx", docx, &data);
-        let file = related(&file, "package", "embeddings/x.docx", false);
-        let file = modify(&file, "word/document.xml", |s| {
-            let block = block.replace(r#"r:id="p""#, r#"r:id="added""#);
-            s.replace("<w:body>", &format!("<w:body>{block}"))
-        });
-        let dump = file.dump().unwrap();
-        let import = dump.items().iter().any(|item| item.command == "import");
-        assert_eq!(import, kept);
-        let warned = dump.warnings().iter().any(|w| {
-            w.message()
-                .contains("1 DOCX embedded objects starting at /body/p[1]")
-        });
-        assert_eq!(warned, !kept, "{:?}", dump.warnings());
-        blank().batch(dump.items(), BatchMode::Atomic).unwrap();
-        assert_eq!(file.format(), Some(FileFormat::Docx));
     }
 }

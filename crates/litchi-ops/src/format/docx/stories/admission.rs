@@ -5,7 +5,6 @@ use super::{
     Result, STANDARD, TargetMode, image_type, part, relate, rt,
 };
 use std::collections::HashSet;
-mod embedded;
 mod references;
 mod svg;
 pub(super) use references::capture;
@@ -118,7 +117,7 @@ pub(super) fn check<'a>(
                 };
                 let data = STANDARD.decode(data).map_err(|_| bad())?;
                 if kind == "embeddings" {
-                    if !embedded::admits(ext, ct, &data) {
+                    if !super::super::ole::content::admits(ext, ct, &data) {
                         return Err(bad());
                     }
                 } else if ext == "svg" {
@@ -270,25 +269,18 @@ pub(super) fn check<'a>(
 }
 
 fn allowed_link(link: &str) -> bool {
-    web_link(link)
-        || link
-            .get(..12)
-            .is_some_and(|start| start.eq_ignore_ascii_case("about:blank?"))
-            && !link.contains(BREAKS)
-}
-
-const BREAKS: [char; 4] = ['\\', '\r', '\n', '\0'];
-
-fn web_link(link: &str) -> bool {
     let Some((scheme, rest)) = link.split_once(':') else {
         return false;
     };
-    !link.contains(BREAKS)
+    !link.contains(['\\', '\r', '\n', '\0'])
         && match scheme.to_ascii_lowercase().as_str() {
             "https" | "http" => rest
                 .strip_prefix("//")
                 .is_some_and(|s| !s.is_empty() && !s.starts_with('/')),
             "mailto" => rest.contains('@'),
+            "about" => rest
+                .get(..6)
+                .is_some_and(|start| start.eq_ignore_ascii_case("blank?")),
             _ => false,
         }
 }

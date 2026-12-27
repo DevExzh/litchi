@@ -148,21 +148,42 @@ fn references_to_missing_notes_are_counted() {
 }
 
 #[test]
-fn a_drawing_canvas_without_an_alternative_is_counted() {
+fn skipped_drawing_canvases_are_counted() {
     let mc = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-    let wpc = "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas";
-    let file = modify(&blank(), "word/document.xml", |s| {
-        s.replace(
-            "<w:body>",
-            &format!(
-                r#"<w:body><w:p><w:r><w:t>Text</w:t></w:r></w:p><w:p><w:r><mc:AlternateContent xmlns:mc="{mc}"><mc:Choice xmlns:wpc="{wpc}" Requires="wpc"><w:drawing><wpc:wpc/></w:drawing></mc:Choice></mc:AlternateContent></w:r></w:p>"#
-            ),
-        )
-    });
-    assert_eq!(
-        warned(&file, "canvas"),
-        ["dump skipped 1 DOCX drawing canvases starting at /body/p[2]"]
-    );
+    let uri = "http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas";
+    let file = |prefix: &str, alternative: bool, more: &str| {
+        let mut canvas =
+            format!(r#"<w:drawing><{prefix}:wpc xmlns:{prefix}="{uri}"/></w:drawing>"#);
+        if alternative {
+            canvas = format!(
+                r#"<mc:AlternateContent xmlns:mc="{mc}"><mc:Choice xmlns:{prefix}="{uri}" Requires="{prefix}">{canvas}</mc:Choice></mc:AlternateContent>"#
+            );
+        }
+        modify(&blank(), "word/document.xml", |s| {
+            s.replace(
+                "<w:body>",
+                &format!(
+                    r#"<w:body><w:p/><w:p><w:r><w:t>Text</w:t></w:r></w:p><w:p><w:r>{canvas}</w:r></w:p>{more}"#
+                ),
+            )
+        })
+    };
+    let expected = ["dump skipped 1 DOCX drawing canvases starting at /body/p[3]"];
+    for prefix in ["wpc", "c"] {
+        assert_eq!(warned(&file(prefix, true, ""), "canvas"), expected);
+        // Such a link keeps every story out.
+        let link = r#"<w:p><w:fldSimple w:instr="HYPERLINK &quot;file:///a.docx&quot;"/></w:p>"#;
+        assert_eq!(warned(&file(prefix, false, link), "canvas"), expected);
+        // On its own a canvas travels with the stories.
+        let alone = file(prefix, false, "");
+        assert!(warned(&alone, "canvas").is_empty());
+        let dump = alone.dump().unwrap();
+        let replay = blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+        let body = super::parts(replay.file(), "word/document.xml");
+        assert!(body.iter().any(|xml| {
+            memchr::memmem::find(xml, format!("<{prefix}:wpc").as_bytes()).is_some()
+        }));
+    }
 }
 
 #[test]

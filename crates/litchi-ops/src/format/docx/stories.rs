@@ -14,6 +14,7 @@ use super::{Docx, DocxOwner, write::Commit};
 use crate::{Code, Error, Props, Result};
 
 mod admission;
+mod canvas;
 mod capture;
 pub(crate) use capture::{Losses, Stories};
 
