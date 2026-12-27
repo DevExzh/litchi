@@ -85,3 +85,26 @@ impl Detached {
         std::mem::take(&mut self.touched)
     }
 }
+
+/// A token of adjacent hex escapes carries one Latin-1 scalar per escape.
+/// Its decoded UTF-8 length is unrelated to the source boundary.
+pub(super) fn fallback_prefix(raw: &[u8], count: usize, decoded: usize) -> Result<usize, Error> {
+    let raw_start = raw.len() - raw.trim_ascii_start().len();
+    if raw.get(raw_start..).is_some_and(|s| s.starts_with(br"\'")) {
+        let mut end = raw_start;
+        for _ in 0..count {
+            if !raw.get(end..end + 4).is_some_and(|part| {
+                part.starts_with(br"\'") && part[2..].iter().all(u8::is_ascii_hexdigit)
+            }) {
+                return Err(Error::unsupported_source("ambiguous RTF Unicode fallback"));
+            }
+            end += 4;
+        }
+        return Ok(end);
+    }
+    let leading = raw
+        .iter()
+        .take_while(|b| matches!(b, b'\r' | b'\n'))
+        .count();
+    Ok(leading + decoded)
+}

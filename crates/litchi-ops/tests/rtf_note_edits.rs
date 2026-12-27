@@ -332,3 +332,16 @@ fn run_anchors_follow_their_closing_ranges() {
         );
     }
 }
+
+#[test]
+fn unicode_fallback_escapes_end_before_the_next_run() {
+    for fallback in [r"\'3f\'3f", r"\'cf\'f0", "??"] {
+        let raw = format!(r"{{\rtf1\ansi\pard\uc2\u937{fallback}\'41\'42\'43\par}}");
+        let next = run(
+            &open(raw.as_bytes()),
+            r#"[{"command":"add","parent":"/body/p[1]/r[1]","type":"footnote","props":{"text":"A"}}]"#,
+        );
+        assert_eq!(text(&next, "/body/p[1]"), "ΩABC");
+        assert!(source(&next).contains(&format!(r"{fallback}{{\cs")));
+    }
+}
