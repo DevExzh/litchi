@@ -67,9 +67,21 @@ impl Formatting {
         Ok(out)
     }
 
+    /// Keep the binary operands of an existing rule on a style-only edit.
+    pub(crate) fn classic_bytes(&self, limits: Limits, original: Option<&Self>) -> Result<Vec<u8>> {
+        Self::validate_collection(std::slice::from_ref(self))?;
+        let mut out = Vec::new();
+        write_single_cond_formatting(
+            &mut Encoder::new(&mut out, limits),
+            self,
+            original.filter(|old| old.ranges == self.ranges),
+        )?;
+        Ok(out)
+    }
+
     pub(crate) fn write_records<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         match self.record_kind {
-            RecordKind::Classic => write_single_cond_formatting(writer, self),
+            RecordKind::Classic => write_single_cond_formatting(writer, self, None),
             RecordKind::Extension14 => write_single_cond_formatting14(writer, self),
         }
     }
@@ -78,17 +90,21 @@ impl Formatting {
 fn write_single_cond_formatting<W: Write>(
     writer: &mut Encoder<W>,
     formatting: &Formatting,
+    original: Option<&Formatting>,
 ) -> Result<()> {
     writer.write_record(
         kind::BEGIN_COND_FORMATTING,
         &serialize_cond_formatting_header(formatting, writer.limits())?,
     )?;
-    for rule in &formatting.rules {
+    for (index, rule) in formatting.rules.iter().enumerate() {
+        let old = original
+            .and_then(|g| g.rules.get(index))
+            .filter(|r| r.rule_type == rule.rule_type);
         writer.write_record(
             kind::BEGIN_CF_RULE,
-            &serialize_cf_rule(rule, writer.limits())?,
+            &serialize_cf_rule(rule, writer.limits(), old)?,
         )?;
-        write_rule_visualization(writer, rule)?;
+        write_rule_visualization(writer, rule, old)?;
         if let Some(guid) = rule.classic_extension_guid {
             writer.write_record(kind::FRT_BEGIN, &[2, 14, 0, 0])?;
             writer.write_record(kind::CF_RULE_EXT, &serialize_rule_extension_guid(guid))?;
@@ -144,7 +160,11 @@ pub(crate) fn serialize_cond_formatting_header(
     Ok(payload)
 }
 
-pub(crate) fn serialize_cf_rule(rule: &Rule, limits: Limits) -> Result<Vec<u8>> {
+pub(crate) fn serialize_cf_rule(
+    rule: &Rule,
+    limits: Limits,
+    old: Option<&Rule>,
+) -> Result<Vec<u8>> {
     validate_rule_metadata(rule)?;
     let parameter = effective_rule_parameter(rule)?;
     let formulas = effective_rule_formulas(rule)?;
@@ -160,7 +180,12 @@ pub(crate) fn serialize_cf_rule(rule: &Rule, limits: Limits) -> Result<Vec<u8>> 
         0
     };
     for (index, formula) in formulas.iter().enumerate() {
-        crate::rule_formula::check(formula).map_err(Error::InvalidFormula)?;
+        if !old.is_some_and(|r| {
+            r.formulas.get(index) == Some(&formula.rgce)
+                && r.formula_extras.get(index).map_or(&[][..], Vec::as_slice) == formula.rgcb
+        }) {
+            crate::rule_formula::check(formula).map_err(Error::InvalidFormula)?;
+        }
         slots[start + index] = Some(formula);
     }
 
@@ -200,17 +225,27 @@ pub(crate) fn serialize_cf_rule(rule: &Rule, limits: Limits) -> Result<Vec<u8>> 
     Ok(payload)
 }
 
-fn write_rule_visualization<W: Write>(writer: &mut Encoder<W>, rule: &Rule) -> Result<()> {
+fn write_rule_visualization<W: Write>(
+    writer: &mut Encoder<W>,
+    rule: &Rule,
+    old: Option<&Rule>,
+) -> Result<()> {
     match rule.rule_type {
         RuleType::ColorScale => {
             let scale = rule.color_scale.as_ref().expect("validated color scale");
             validate_scale_thresholds(scale)?;
             writer.write_record(kind::BEGIN_COLOR_SCALE, &[])?;
-            write_cfvo(writer, &scale.min_cfvo, false)?;
+            let prior = old.and_then(|r| r.color_scale.as_ref());
+            write_cfvo(writer, &scale.min_cfvo, false, prior.map(|s| &s.min_cfvo))?;
             if let Some(midpoint) = &scale.mid_cfvo {
-                write_cfvo(writer, midpoint, false)?;
+                write_cfvo(
+                    writer,
+                    midpoint,
+                    false,
+                    prior.and_then(|s| s.mid_cfvo.as_ref()),
+                )?;
             }
-            write_cfvo(writer, &scale.max_cfvo, false)?;
+            write_cfvo(writer, &scale.max_cfvo, false, prior.map(|s| &s.max_cfvo))?;
             write_color(writer, scale.min_color_record, scale.min_color)?;
             if let (Some(record), Some(argb)) = (scale.mid_color_record, scale.mid_color) {
                 write_color(writer, record, argb)?;
@@ -228,8 +263,9 @@ fn write_rule_visualization<W: Write>(writer: &mut Encoder<W>, rule: &Rule) -> R
                 kind::BEGIN_DATABAR,
                 &[bar.min_length, bar.max_length, u8::from(bar.show_value)],
             )?;
-            write_cfvo(writer, &bar.min_cfvo, false)?;
-            write_cfvo(writer, &bar.max_cfvo, false)?;
+            let prior = old.and_then(|r| r.data_bar.as_ref());
+            write_cfvo(writer, &bar.min_cfvo, false, prior.map(|b| &b.min_cfvo))?;
+            write_cfvo(writer, &bar.max_cfvo, false, prior.map(|b| &b.max_cfvo))?;
             write_color(writer, bar.color_record, bar.color)?;
             writer.write_record(kind::END_DATABAR, &[])?;
         },
@@ -259,8 +295,9 @@ fn write_rule_visualization<W: Write>(writer: &mut Encoder<W>, rule: &Rule) -> R
             begin.extend_from_slice(&u32::from(set.icon_set_type).to_le_bytes());
             begin.extend_from_slice(&flags.to_le_bytes());
             writer.write_record(kind::BEGIN_ICON_SET, &begin)?;
-            for cfvo in &set.cfvos {
-                write_cfvo(writer, cfvo, true)?;
+            let prior = old.and_then(|r| r.icon_set.as_ref());
+            for (index, cfvo) in set.cfvos.iter().enumerate() {
+                write_cfvo(writer, cfvo, true, prior.and_then(|s| s.cfvos.get(index)))?;
             }
             writer.write_record(kind::END_ICON_SET, &[])?;
         },
@@ -424,12 +461,19 @@ fn write_color14<W: Write>(writer: &mut Encoder<W>, record: Color, legacy_argb: 
     Ok(())
 }
 
-fn write_cfvo<W: Write>(writer: &mut Encoder<W>, cfvo: &Value, icon_set: bool) -> Result<()> {
+fn write_cfvo<W: Write>(
+    writer: &mut Encoder<W>,
+    cfvo: &Value,
+    icon_set: bool,
+    previous: Option<&Value>,
+) -> Result<()> {
     if !matches!(cfvo.cfvo_type, 1 | 2 | 3 | 4 | 5 | 7) {
         return Err(invalid("BrtCFVO", "invalid type"));
     }
     let formula = effective_cfvo_formula(cfvo)?;
-    if let Some(formula) = &formula {
+    if let Some(formula) = &formula
+        && previous.and_then(|v| v.formula_binary.as_ref()) != Some(formula)
+    {
         crate::rule_formula::check_threshold(formula).map_err(Error::InvalidFormula)?;
     }
     if matches!(cfvo.cfvo_type, 2 | 3) && formula.is_some() {

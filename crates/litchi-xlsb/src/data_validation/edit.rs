@@ -328,7 +328,7 @@ impl Edit {
     /// Office 2013 record kind, an invalid range list or formula), more
     /// than [`MAX_VALIDATIONS`], or a changed edit of a signed workbook.
     pub fn add(&mut self, sheet: usize, validation: Validation) -> Result<usize> {
-        let encoded = encode(&validation, self.staged.raw_limits())?;
+        let encoded = encode(&validation, self.staged.raw_limits(), None)?;
         let index = self.validations(sheet)?.len();
         self.publish(sheet, Change::Add(encoded))?;
         Ok(index)
@@ -347,10 +347,11 @@ impl Edit {
             .ok_or_else(|| invalid("the validation is missing"))?;
         // A displayed expression can include grouping supplied by the reader.
         // Reuse its tokens only when the origin and interpretation still match.
-        if previous.cell_ranges == validation.cell_ranges
+        let original = (previous.cell_ranges == validation.cell_ranges
             && previous.validation_type == validation.validation_type
-            && previous.string_list == validation.string_list
-        {
+            && previous.string_list == validation.string_list)
+            .then_some(previous);
+        if original.is_some() {
             let limits = self.staged.raw_limits();
             if validation.formula1_binary.is_none()
                 && previous.formula1 == validation.formula1
@@ -395,7 +396,7 @@ impl Edit {
             return Ok(false);
         }
         let keep_list = previous.list_formula == validation.list_formula;
-        let encoded = encode(&validation, self.staged.raw_limits())?;
+        let encoded = encode(&validation, self.staged.raw_limits(), original)?;
         self.publish(sheet, Change::Set(index, encoded, keep_list))
     }
 
@@ -513,13 +514,17 @@ fn reusable(
     Some(formula.clone())
 }
 
-fn encode(validation: &Validation, limits: crate::raw::Limits) -> Result<Vec<u8>> {
+fn encode(
+    validation: &Validation,
+    limits: crate::raw::Limits,
+    original: Option<&Validation>,
+) -> Result<Vec<u8>> {
     if validation.record_kind != RecordKind::Classic {
         return Err(invalid(
             "only classic validations are authored; BrtDVal14 records are kept as they are",
         ));
     }
-    crate::writer::data_validation::encode_classic_records(validation, limits)
+    crate::writer::data_validation::encode_classic_records(validation, limits, original)
 }
 
 #[cfg(test)]

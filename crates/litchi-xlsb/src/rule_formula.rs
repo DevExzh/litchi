@@ -33,3 +33,39 @@ pub(crate) fn check_threshold(formula: &ParsedFormula) -> Result<(), &'static st
     }
     Ok(())
 }
+
+#[test]
+fn existing_operands_survive_flag_edits_but_cannot_be_added_or_replaced() {
+    use crate::conditional_formatting::{Formatting, Rule, RuleType};
+    use crate::data_validation::Validation;
+    use crate::package::formula::text::Compiler;
+    use crate::raw::Limits;
+    use crate::writer::data_validation::encode_classic_records;
+
+    let operand = |text| Compiler::compile_shared(text, 0, 0).unwrap();
+    let mut source = Formatting::new(vec!["C1".to_owned()]);
+    let mut rule = Rule::new(RuleType::Expression, 1);
+    rule.formulas.push(operand("(A1,B1)").rgce);
+    source.add_rule(rule);
+    let mut changed = source.clone();
+    changed.rules[0].stop_if_true = true;
+    assert!(changed.to_bytes(Limits::DEFAULT).is_err());
+    changed
+        .classic_bytes(Limits::DEFAULT, Some(&source))
+        .unwrap();
+    changed.rules[0].formulas[0] = operand("(A1,A2)").rgce;
+    assert!(
+        changed
+            .classic_bytes(Limits::DEFAULT, Some(&source))
+            .is_err()
+    );
+
+    let mut source = Validation::new(7, "C1".to_owned());
+    source.formula1_binary = Some(operand("(A1,B1)"));
+    let mut changed = source.clone();
+    changed.allow_blank = !source.allow_blank;
+    assert!(encode_classic_records(&changed, Limits::DEFAULT, None).is_err());
+    encode_classic_records(&changed, Limits::DEFAULT, Some(&source)).unwrap();
+    changed.formula1_binary = Some(operand("(A1,A2)"));
+    assert!(encode_classic_records(&changed, Limits::DEFAULT, Some(&source)).is_err());
+}

@@ -69,7 +69,10 @@ pub(crate) fn write_data_validations<W: Write>(
                 if let Some(formula) = &rule.list_formula {
                     write_list_override(writer, formula, limits)?;
                 }
-                writer.write_record(kind::D_VAL, &serialize_classic(rule, limits, &ranges)?)?;
+                writer.write_record(
+                    kind::D_VAL,
+                    &serialize_classic(rule, limits, &ranges, None)?,
+                )?;
             },
             RecordKind::Extension14 => {
                 writer.write_record(
@@ -124,7 +127,7 @@ pub(crate) fn prepare_classic(rule: &Validation) -> Result<Vec<u8>> {
         return Err(invalid("a compiled classic rule is required"));
     }
     let ranges = validate_rule(rule)?;
-    serialize_classic(rule, crate::raw::Limits::DEFAULT, &ranges)
+    serialize_classic(rule, crate::raw::Limits::DEFAULT, &ranges, None)
 }
 
 pub(crate) fn write_prepared<W: Write>(
@@ -146,14 +149,18 @@ pub(crate) fn write_prepared<W: Write>(
 pub(crate) fn encode_classic_records(
     dv: &Validation,
     limits: crate::raw::Limits,
+    original: Option<&Validation>,
 ) -> Result<Vec<u8>> {
-    validate_rule(dv)?;
+    let ranges = validate_rule(dv)?;
     let mut out = Vec::new();
     let mut writer = Encoder::new(&mut out, limits);
     if let Some(list_formula) = &dv.list_formula {
         write_list_override(&mut writer, list_formula, limits)?;
     }
-    writer.write_record(kind::D_VAL, &serialize_data_validation(dv, limits)?)?;
+    writer.write_record(
+        kind::D_VAL,
+        &serialize_classic(dv, limits, &ranges, original)?,
+    )?;
     Ok(out)
 }
 
@@ -212,15 +219,17 @@ thread_local! {
     pub(crate) static SERIALIZED_RULES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
 }
 
+#[cfg(test)]
 fn serialize_data_validation(dv: &Validation, limits: crate::raw::Limits) -> Result<Vec<u8>> {
     let ranges = parse_range_list(&dv.cell_ranges)?;
-    serialize_classic(dv, limits, &ranges)
+    serialize_classic(dv, limits, &ranges, None)
 }
 
 fn serialize_classic(
     dv: &Validation,
     limits: crate::raw::Limits,
     ranges: &[CellRange],
+    original: Option<&Validation>,
 ) -> Result<Vec<u8>> {
     #[cfg(test)]
     SERIALIZED_RULES.set(SERIALIZED_RULES.get() + 1);
@@ -247,6 +256,7 @@ fn serialize_classic(
         dv.formula1_binary.as_ref(),
         formula1_text,
         dv.string_list,
+        original.and_then(|v| v.formula1_binary.as_ref()),
     )?;
 
     // --- formula2 ---
@@ -256,6 +266,7 @@ fn serialize_classic(
         dv.formula2_binary.as_ref(),
         dv.formula2.as_deref(),
         false,
+        original.and_then(|v| v.formula2_binary.as_ref()),
     )?;
 
     finish_payload(buf, limits)
@@ -328,9 +339,12 @@ fn write_biff12_formula(
     binary: Option<&ParsedFormula>,
     formula: Option<&str>,
     string_list: bool,
+    previous: Option<&ParsedFormula>,
 ) -> Result<()> {
     if let Some(binary) = compile_formula(base, binary, formula, string_list)? {
-        crate::rule_formula::check(&binary).map_err(Error::InvalidFormula)?;
+        if previous != Some(binary.as_ref()) {
+            crate::rule_formula::check(&binary).map_err(Error::InvalidFormula)?;
+        }
         buf.extend_from_slice(&(binary.rgce.len() as u32).to_le_bytes());
         buf.extend_from_slice(&binary.rgce);
         buf.extend_from_slice(&(binary.rgcb.len() as u32).to_le_bytes());
