@@ -1,5 +1,8 @@
-use super::follow;
 use std::ops::Range;
+
+fn follow(old: &[u16], new: &[u16], ranges: &[(usize, usize)]) -> Vec<Option<(usize, usize)>> {
+    super::follow_matches(old, new, ranges, &[])
+}
 
 fn units(parts: &[&str]) -> Vec<u16> {
     parts.join("\r").encode_utf16().collect()
@@ -246,4 +249,21 @@ fn very_long_bodies_are_matched_with_bounded_work() {
     for (i, place) in timed.iter().zip(moved(&old, &new, &timed)) {
         assert_eq!(new[place.unwrap()], old[*i]);
     }
+}
+
+#[test]
+fn a_changed_word_does_not_take_an_unchanged_neighbours_position() {
+    let old = units(&["one two and two"]);
+    let new = units(&["one six and two"]);
+    assert_eq!(
+        follow(&old, &new, &[(4, 7), (12, 15)]),
+        [Some((0, 16)), Some((12, 15))]
+    );
+}
+
+#[test]
+fn surrounding_edits_keep_the_middle_copy_of_a_word() {
+    let before = units(&["xbulletx"]);
+    let after = units(&["bulletbulletbullet"]);
+    assert_eq!(follow(&before, &after, &[(1, 7)]), [Some((6, 12))]);
 }

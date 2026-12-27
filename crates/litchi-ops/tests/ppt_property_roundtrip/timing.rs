@@ -261,3 +261,15 @@ fn a_direct_paragraph_edit_keeps_an_interior_effect() {
         assert_eq!(ranges(&set(&source, FIRST, &[value]))[0], expected);
     }
 }
+
+#[test]
+fn a_replacement_can_itself_contain_the_animated_word() {
+    let source = set(&word_effect(), FIRST, &["text=xbulletx"]);
+    assert_eq!(ranges(&source)[0], (1, 7));
+    let mut item = BatchItem::new("set");
+    item.path = Some(FIRST.into());
+    item.props = Some(Props::from_wire([("find", "x"), ("replace", "bullet")]));
+    let result = source.apply(&item).unwrap();
+    assert_eq!(result.value().matched(), Some(2));
+    assert_eq!(ranges(result.file())[0], (6, 12));
+}

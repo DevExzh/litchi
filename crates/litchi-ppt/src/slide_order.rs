@@ -1516,6 +1516,7 @@ pub struct ShapeTextReplacement {
     text: String,
     // Original paragraph ordinals and the UTF-16 width of one replacement.
     pub(crate) paragraphs: Option<(Vec<usize>, usize)>,
+    pub(crate) matches: Box<[(usize, usize, usize)]>,
 }
 
 impl ShapeTextReplacement {
@@ -1527,6 +1528,7 @@ impl ShapeTextReplacement {
             target,
             text: text.into(),
             paragraphs: None,
+            matches: Box::default(),
         }
     }
 
@@ -1564,7 +1566,17 @@ impl ShapeTextReplacement {
             target,
             text,
             paragraphs: Some((indices, value.encode_utf16().count())),
+            matches: Box::default(),
         })
+    }
+
+    /// Preserve effects between separate find matches in a shape. Each
+    /// triple gives the old start, old end and new end in UTF-16 units,
+    /// in match order. Only unchanged text can keep a partial effect.
+    #[must_use]
+    pub fn with_matches(mut self, matches: Vec<(usize, usize, usize)>) -> Self {
+        self.matches = matches.into_boxed_slice();
+        self
     }
 
     /// Semantic target in the transaction's projected slide order.

@@ -43,10 +43,11 @@ fn parts(units: &[u16]) -> Vec<Part<'_>> {
 
 /// Map half-open ranges of `old` to the same paragraphs of `new`. A range
 /// whose paragraph is gone has no counterpart.
-pub(super) fn follow(
+pub(super) fn follow_matches(
     old: &[u16],
     new: &[u16],
     ranges: &[(usize, usize)],
+    edits: &[(usize, usize, usize)],
 ) -> Vec<Option<(usize, usize)>> {
     let (old, new) = (parts(old), parts(new));
     // The first and last paragraph of a range.
@@ -94,11 +95,11 @@ pub(super) fn follow(
         // An unchanged paragraph can keep a range that starts or ends
         // within it.
         if i == k {
-            return Some(inside(from, first, a, b).unwrap_or((first.start, first.end())));
+            return Some(inside(from, first, a, b, edits).unwrap_or((first.start, first.end())));
         }
         let (left, right) = (
-            inside(from, first, a, b.min(from.end())),
-            inside(to, last, a.max(to.start), b),
+            inside(from, first, a, b.min(from.end()), edits),
+            inside(to, last, a.max(to.start), b, edits),
         );
         let (left, right) = (
             left.map_or(first.start, |r| r.0),
@@ -110,10 +111,32 @@ pub(super) fn follow(
 }
 
 /// The place of `a..b` within its paragraph if that text did not change.
-fn inside(old: &Part<'_>, new: &Part<'_>, a: usize, b: usize) -> Option<(usize, usize)> {
+fn inside(
+    old: &Part<'_>,
+    new: &Part<'_>,
+    a: usize,
+    b: usize,
+    edits: &[(usize, usize, usize)],
+) -> Option<(usize, usize)> {
     let changed = old.text != new.text;
     if changed && a == old.start && b + 1 >= old.end() {
         return None;
+    }
+    if changed && !edits.is_empty() {
+        // The previous match's new end already includes every earlier
+        // width change. The next match must start beyond this word.
+        let n = edits.partition_point(|&(_, end, _)| end <= a);
+        if edits.get(n).is_none_or(|&(start, _, _)| b <= start) {
+            let (_, end, to) = n.checked_sub(1).map_or((0, 0, 0), |i| edits[i]);
+            let left = to.checked_add(a.checked_sub(end)?)?;
+            let right = left.checked_add(b - a)?;
+            if let Some(word) = old.text.get(a - old.start..b - old.start)
+                && left >= new.start
+                && new.text.get(left - new.start..right - new.start) == Some(word)
+            {
+                return Some((left, right));
+            }
+        }
     }
     let equal = |(l, r): &(&u16, &u16)| l == r;
     let (before, after) = (old.text.iter(), new.text.iter());
@@ -124,9 +147,14 @@ fn inside(old: &Part<'_>, new: &Part<'_>, a: usize, b: usize) -> Option<(usize, 
     } else if old.end() - a <= suffix + 1 {
         Some((new.end() - (old.end() - a), new.end() - (old.end() - b)))
     } else {
-        let word = old.text.get(a - old.start..b - old.start)?;
-        let at = interior(old.text, new.text, a - old.start, word)?;
-        Some((new.start + at, new.start + at + word.len()))
+        // The common ends already have owners. A duplicate there cannot
+        // stand in for a word removed from the middle.
+        let from = old.text.get(prefix..old.text.len() - suffix)?;
+        let to = new.text.get(prefix..new.text.len() - suffix)?;
+        let at = (a - old.start).checked_sub(prefix)?;
+        let word = from.get(at..at + (b - a))?;
+        let start = new.start + prefix + interior(from, to, at, word)?;
+        Some((start, start + word.len()))
     }
 }
 
@@ -138,6 +166,15 @@ fn interior(old: &[u16], new: &[u16], at: usize, word: &[u16]) -> Option<usize> 
     let last = new.len().checked_sub(word.len())?;
     if word.is_empty() {
         return None;
+    }
+    // A single occurrence needs no alignment table.
+    let mut hits = new
+        .windows(word.len())
+        .enumerate()
+        .filter(|(_, part)| *part == word);
+    let (first, _) = hits.next()?;
+    if hits.next().is_none() {
+        return Some(first);
     }
     let (left, right) = (&old[..at], &old[at + word.len()..]);
     let mut before = vec![0; last + 1];
@@ -173,7 +210,11 @@ fn interior(old: &[u16], new: &[u16], at: usize, word: &[u16]) -> Option<usize> 
         if text == word {
             let key = (
                 before[j] + after[last - j],
-                std::cmp::Reverse(at.abs_diff(j)),
+                // Equal context favours the same relative position between
+                // anchors, even if both sides have grown.
+                std::cmp::Reverse(
+                    (at as u64 * last as u64).abs_diff(j as u64 * (old.len() - word.len()) as u64),
+                ),
             );
             if best.is_none_or(|(prior, _)| key > prior) {
                 best = Some((key, j));

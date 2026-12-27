@@ -2623,6 +2623,7 @@ fn resolve_shape_target_in_presentation(
 
 #[derive(Debug)]
 struct BatchTextTarget<'a> {
+    matches: &'a [(usize, usize, usize)],
     paragraphs: Option<&'a (Vec<usize>, usize)>,
     target: Target,
     replacement: String,
@@ -2635,7 +2636,8 @@ struct BatchTextTarget<'a> {
 }
 
 #[derive(Debug)]
-struct PreparedBatchText {
+struct PreparedBatchText<'a> {
+    matches: &'a [(usize, usize, usize)],
     mapping: Option<body::TextChange>,
     resolved: Resolved,
     replacement: String,
@@ -2761,6 +2763,7 @@ pub(crate) fn replace_shape_texts_batch(
         targets.push(BatchTextTarget {
             target: *target,
             replacement: replacement.text().to_string(),
+            matches: &replacement.matches,
             paragraphs: replacement.paragraphs.as_ref(),
             slide_persist_id,
             native_shape_id,
@@ -2949,6 +2952,7 @@ pub(crate) fn replace_shape_texts_batch(
             );
             report.append(&repairs);
             prepared.push(PreparedBatchText {
+                matches: target.matches,
                 mapping,
                 resolved,
                 replacement: target.replacement,
@@ -2989,6 +2993,7 @@ pub(crate) fn replace_shape_texts_batch(
                 after_kind: prepared.after_kind,
                 after: &prepared.encoded,
                 change: prepared.change,
+                matches: prepared.matches,
                 mapping: prepared.mapping.as_ref(),
             };
             if outline
@@ -3011,6 +3016,7 @@ pub(crate) fn replace_shape_texts_batch(
                 after_kind: prepared.after_kind,
                 after: &prepared.encoded,
                 change: prepared.change,
+                matches: prepared.matches,
                 mapping: prepared.mapping.as_ref(),
             });
     }
@@ -3194,6 +3200,7 @@ pub(crate) fn differential_readback_for_test(
             .entry(*persist_id)
             .or_default()
             .push(ShapeTextRewrite {
+                matches: &[],
                 mapping: None,
                 shape_id: *shape_id,
                 kind: text.kind,
@@ -3457,6 +3464,7 @@ pub(crate) fn replace_notes_text(
     let staged = rewrite_slide_grouped(
         &original,
         &[ShapeTextRewrite {
+            matches: &[],
             mapping: None,
             shape_id,
             kind: atom.kind,
@@ -3524,6 +3532,7 @@ pub(crate) fn rewrite_shape_text_by_id(
     rewrite_slide_grouped(
         slide,
         &[ShapeTextRewrite {
+            matches: &[],
             mapping: None,
             shape_id,
             kind: atom.kind,
@@ -4323,6 +4332,7 @@ fn rewrite_slide(
             after_kind: kind,
             after,
             change: BodyChange::Replace,
+            matches: &[],
             mapping: None,
         }],
     )?;
@@ -4331,6 +4341,7 @@ fn rewrite_slide(
 
 #[derive(Debug, Clone, Copy)]
 struct ShapeTextRewrite<'a> {
+    matches: &'a [(usize, usize, usize)],
     mapping: Option<&'a body::TextChange>,
     shape_id: u32,
     /// The encoding of the source text atom (`before`).
@@ -5452,6 +5463,7 @@ mod tests {
         let grouped_plans = plans
             .iter()
             .map(|(shape_id, kind, before, after)| super::ShapeTextRewrite {
+                matches: &[],
                 mapping: None,
                 shape_id: *shape_id,
                 kind: *kind,

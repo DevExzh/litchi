@@ -50,9 +50,10 @@ fn adjust(
     staged: &mut Option<Vec<u8>>,
     targets: &[Target],
     id: u32,
+    matches: &[(usize, usize, usize)],
     units: &dyn Fn() -> (Vec<u16>, Vec<u16>),
 ) -> Result<()> {
-    for_each_change(targets, id, units, &mut |at, left, right| {
+    for_each_change(targets, id, matches, units, &mut |at, left, right| {
         let slide = staged.get_or_insert_with(|| source.to_vec());
         slide[at..at + 4].copy_from_slice(&left.to_le_bytes());
         slide[at + 4..at + 8].copy_from_slice(&right.to_le_bytes());
@@ -63,6 +64,7 @@ fn adjust(
 fn for_each_change(
     targets: &[Target],
     id: u32,
+    matches: &[(usize, usize, usize)],
     units: &dyn Fn() -> (Vec<u16>, Vec<u16>),
     write: &mut dyn FnMut(usize, u32, u32),
 ) -> Result<()> {
@@ -71,7 +73,7 @@ fn for_each_change(
         return Ok(());
     }
     let (old, new) = units();
-    let places = paragraphs::follow(&old, &new, &ranges);
+    let places = paragraphs::follow_matches(&old, &new, &ranges, matches);
     let own = targets.iter().filter(|t| t.shape == id);
     for (target, range) in own.zip(places) {
         let (left, right) = range.ok_or_else(unsafe_range)?;
@@ -111,6 +113,7 @@ impl TextEffects {
         for_each_change(
             &self.0,
             shape,
+            &[],
             &|| {
                 (
                     before.encode_utf16().collect(),
@@ -162,12 +165,19 @@ pub(super) fn grouped(
         return Ok(());
     }
     for item in updates {
-        adjust(source, staged, &targets, item.shape_id, &|| {
-            (
-                TextChange::units(item.kind, item.before),
-                TextChange::units(item.after_kind, item.after),
-            )
-        })?;
+        adjust(
+            source,
+            staged,
+            &targets,
+            item.shape_id,
+            item.matches,
+            &|| {
+                (
+                    TextChange::units(item.kind, item.before),
+                    TextChange::units(item.after_kind, item.after),
+                )
+            },
+        )?;
     }
     Ok(())
 }
@@ -180,5 +190,7 @@ pub(super) fn single(
     (old, new): &(Vec<u16>, Vec<u16>),
 ) -> Result<()> {
     let targets = targets(wire::payload(staged.as_deref().unwrap_or(source))?)?;
-    adjust(source, staged, &targets, id, &|| (old.clone(), new.clone()))
+    adjust(source, staged, &targets, id, &[], &|| {
+        (old.clone(), new.clone())
+    })
 }
