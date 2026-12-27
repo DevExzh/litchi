@@ -37,6 +37,7 @@ impl Layout {
         // The batch counts the version marker and the grid before it reaches
         // any drawing. Even omitting every picture cannot free those slots.
         let limit = limits.max_operations();
+        let overfull = out.items.len() > limit;
         if let Some(first) = out.items.get(limit) {
             let path = first
                 .path
@@ -46,11 +47,11 @@ impl Layout {
             let count = out.items.len() - limit;
             out.warnings.push(crate::Error::new(
                 crate::Code::UnsupportedElement,
-                format!("dump reached the replay limit and skipped {count} ODS commands starting at {path}"),
+                format!("dump reached the ODS replay limit at {path} ({count} commands omitted)"),
             ));
             out.items.truncate(limit);
         }
-        if self.pending.is_empty() && self.pictures.is_empty() {
+        if !overfull && self.pending.is_empty() && self.pictures.is_empty() {
             return;
         }
         // Charge the text in full, plus a per-item allowance for compressed
@@ -77,6 +78,32 @@ impl Layout {
             .saturating_add(sheets * 3)
             .saturating_add(self.pending.len());
         let skip = bytes.saturating_mul(snapshots).saturating_mul(2) > limits.max_snapshot_bytes();
+        if skip && (overfull || !self.pictures.is_empty()) {
+            // A style in each assignment forces a separate snapshot per cell.
+            // Keep the values and formulas together when even the grid alone
+            // would use the budget reserved for pictures and layout.
+            let mut first = None;
+            for item in &mut out.items {
+                if let Some(path) = item.path.as_deref()
+                    && path.starts_with("/sheet[")
+                    && path.contains("]/")
+                    && let Some(props) = &mut item.props
+                    && props.len() > 1
+                    && (props.get(Key::wire("value")).is_some()
+                        || props.get(Key::wire("formula")).is_some())
+                {
+                    first.get_or_insert(path);
+                    *props = std::mem::take(props)
+                        .into_iter()
+                        .filter(|(key, _)| matches!(key.as_str(), "value" | "formula"))
+                        .collect();
+                }
+            }
+            if let Some(path) = first {
+                out.warnings.push(crate::Error::new(crate::Code::UnsupportedProperty,
+                    format!("dump skipped ODS cell formatting starting at {path} to stay within the replay limit")));
+            }
+        }
         for (sheet, props) in self.pending {
             if skip || out.items.len() >= limits.max_operations() {
                 out.skip_sheet_format(sheet, "ODS sheet layout or auto-filter at the replay limit");

@@ -216,3 +216,46 @@ fn an_overfull_grid_and_its_pictures_share_the_replay_limit() {
         .into_file();
     assert_eq!(prop(&replay, "/S/A1", "value").as_deref(), Some("hello"));
 }
+
+#[test]
+fn expensive_styled_cells_keep_their_values_at_the_picture_history_limit() {
+    let styles = r#"<style:style xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" style:name="Fancy" style:family="table-cell"><style:text-properties fo:font-family="Arial"/></style:style>"#;
+    let row = r#"<table:table-row><table:table-cell table:style-name="Fancy" office:value-type="string"><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">hello</text:p></table:table-cell></table:table-row>"#;
+    for (count, style) in [(2, true), (2000, false)] {
+        let book = super::structure::input(styles, "", &row.repeat(count), "", "")
+            .add("/S", NewNode::wire("picture").prop(Key::wire("src"), PNG))
+            .must()
+            .file;
+        let dump = book.dump().must();
+        let first = dump
+            .items()
+            .iter()
+            .find(|i| i.path.as_deref() == Some("/sheet[1]/A1"))
+            .unwrap();
+        assert_eq!(
+            first
+                .props
+                .as_ref()
+                .unwrap()
+                .get(Key::wire("font.name"))
+                .is_some(),
+            style
+        );
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .any(|e| e.to_string().contains("cell formatting")
+                    && e.to_string().contains("replay limit")),
+            !style
+        );
+        let blank = litchi_ops::create(litchi_core::FileFormat::Ods).must();
+        let replay = blank
+            .batch(dump.items(), BatchMode::Atomic)
+            .must()
+            .into_file();
+        assert_eq!(
+            prop(&replay, &format!("/S/A{count}"), "value").as_deref(),
+            Some("hello")
+        );
+    }
+}
