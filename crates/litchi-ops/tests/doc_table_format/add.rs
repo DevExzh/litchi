@@ -220,3 +220,26 @@ fn replay_keeps_preferred_widths_when_word_apportions_the_spacing() {
         Some("2200dxa,4000dxa")
     );
 }
+
+#[test]
+fn warning_names_layout_on_an_uneditable_row_and_keeps_the_next_item() {
+    let source = include_bytes!("../../../../test-data/ole/doc/table-merged-cells.doc");
+    let mut blocked = BatchItem::new("set");
+    blocked.path = Some(TABLE.into());
+    blocked.props = Some(Props::from_wire([("LayOut", "fixed")]));
+    let add = table(Props::from_wire([("data", "left,right")]));
+    let file = open_bytes(source.to_vec()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file
+            .batch_with(
+                &[blocked.clone(), add.clone()],
+                &Options::new().mode(mode).unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        let ItemResult::Applied(applied) = &result.value()[0] else {
+            panic!("expected a warning")
+        };
+        assert_eq!(applied.warnings[0].property_wire(), Some("LayOut"));
+        assert!(result.file().get("/body/tbl[2]").is_ok());
+    }
+}

@@ -116,10 +116,10 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
     let mut values = Vec::new();
     for (name, v) in props.iter() {
         if matches!(v, PropValue::Null) {
-            if kind == Kind::Table && name.eq_ignore_ascii_case("layout") {
+            if kind == Kind::Table {
                 return Err(edit::unsupported_property(
                     name.as_str(),
-                    "DOC table layout cannot be cleared with null",
+                    "DOC table formatting cannot be cleared with null",
                 ));
             }
             return Err(
@@ -132,8 +132,11 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
             .enumerate()
             .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(name.as_str()))
             .ok_or_else(|| {
-                unsupported("unsupported DOC table property")
-                    .with_property_wire(name.as_str().to_owned())
+                if kind == Kind::Table {
+                    edit::unsupported_property(name.as_str(), "unsupported DOC table property")
+                } else {
+                    unsupported("unsupported DOC table property").with_property_wire(name.as_str())
+                }
             })?;
         let key = p.name;
         let number = || distance(v, key);
@@ -254,6 +257,22 @@ pub(in crate::format::doc) fn stage(
             V::Columns(_) => Some("colWidths"),
             _ => None,
         });
+        let refused = |reason: Refusal| {
+            if node.kind == Kind::Table {
+                let property = match reason {
+                    Refusal::ExternalTableStyle => "style",
+                    _ => "layout",
+                };
+                let key = props
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(property))
+                    .or_else(|| props.iter().next());
+                if let Some((key, _)) = key {
+                    return edit::unsupported_property(key.as_str(), &reason.to_string());
+                }
+            }
+            Error::new(Code::UnsupportedCapability, reason.to_string()).with_format(FileFormat::Doc)
+        };
         match (error, dimension) {
             (
                 Body(BodyError::Refused(
@@ -262,15 +281,11 @@ pub(in crate::format::doc) fn stage(
                     | Refusal::ExternalTableStyle),
                 )),
                 _,
-            ) => Error::new(Code::UnsupportedCapability, reason.to_string())
-                .with_format(FileFormat::Doc),
-            (Body(BodyError::Refused(reason @ Refusal::ExternalTableProperties)), _) => {
-                Error::new(Code::UnsupportedCapability, reason.to_string())
-                    .with_format(FileFormat::Doc)
-                    .with_suggestion(
-                        "save a copy as Word 97 DOC with LibreOffice and edit the copy",
-                    )
-            },
+            ) => refused(reason),
+            (Body(BodyError::Refused(reason @ Refusal::ExternalTableProperties)), _) => refused(
+                reason,
+            )
+            .with_suggestion("save a copy as Word 97 DOC with LibreOffice and edit the copy"),
             (Body(BodyError::Refused(Refusal::InvalidProperty)), Some(key)) => invalid(
                 "DOC table edges must stay between -31680 and 31680 twips, including the indent",
                 key,
