@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX dumps replay supported conditional formats, hidden names, pictures and preset shapes. They keep cached array results, including empty strings. Near replay limits, they check both batch modes, prioritize tables and names used by formulas, and warn about omissions.
+- XLSX dumps replay supported conditional formats, hidden names, pictures and preset shapes. They keep cached array results, including empty strings. Near replay limits, they check both batch modes, preserve validations and linked data bars ahead of extra rules, and identify the first omitted cell.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
 - XLSX dumps replay row and column bands, merges, notes, frozen panes, margins, print titles, page breaks, sheet protection, and supported filters, named ranges and validations. For external formulas, dumps warn and keep cached values when available. Best-effort batches accept long runs of plain cells.
 - XLS users can insert sized or hidden rows and columns, edit named range scopes and comments, add typed cells with hyperlinks, read array formula ranges, create hidden sheets and control validation dropdowns.
