@@ -839,3 +839,35 @@ fn an_existing_calc_only_rule_does_not_warn_on_an_unrelated_edit() {
         Some("6")
     );
 }
+
+#[test]
+fn conditional_maps_split_runs_without_copying_objects() {
+    let file = super::picture_frames::repeated(
+        3,
+        3,
+        r#"<office:annotation/><draw:rect draw:name="Stamp"/><draw:frame draw:name="Sales"><draw:object xlink:href="./Sales"/></draw:frame>"#,
+    );
+    for target in ["A4", "D4", "D3:D5"] {
+        let book = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("cf")
+                    .prop(Key::wire("type"), "cellIs")
+                    .prop(Key::wire("ref"), target)
+                    .prop(Key::wire("value"), "1")
+                    .prop(Key::wire("fill"), "#FF0000"),
+            )
+            .must()
+            .file;
+        assert_eq!(book.query("picture").must().count(), 1);
+        let xml = part(&book, "content.xml");
+        for tag in [
+            "<draw:rect ",
+            "<draw:object ",
+            "<office:annotation",
+            "<style:map ",
+        ] {
+            assert_eq!(xml.matches(tag).count(), 1, "{target} {tag}");
+        }
+    }
+}
