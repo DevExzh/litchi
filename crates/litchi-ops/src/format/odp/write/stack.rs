@@ -74,59 +74,73 @@ fn reorder(page: usize, order: Vec<usize>, changes: &mut Vec<Change>) {
     }
 }
 
-/// Ungrouped members take consecutive slots at the group's visible position.
-/// Resolve all groups on the original page before assigning any new positions.
+/// Put both the containing list and each group's members in XML order
+/// before removing wrappers. An inner list must be rewritten before its
+/// outer group moves. Lists at the same depth can share a splice.
 pub(super) fn promote(scene: &super::Scene, plan: &mut super::Plan) {
-    let mut selected = std::collections::HashSet::new();
-    for change in &plan.cell_text {
-        if let Change::Ungroup { object } = change
-            && object.scope == Scope::Page
-            && object.path.len() == 1
-        {
-            selected.insert((object.page, object.path[0]));
-        }
-    }
-    if selected.is_empty() {
-        return;
-    }
-    let mut clear = Vec::new();
-    for (page, slide) in scene.pages().iter().enumerate() {
-        let objects = slide.objects();
-        let expands = |i| selected.contains(&(page, i));
-        if !(0..objects.len()).any(expands)
-            || !objects.iter().enumerate().any(|(i, o)| {
-                o.z_index().is_some()
-                    || expands(i) && o.children().iter().any(|c| c.z_index().is_some())
-            })
-        {
+    use std::collections::HashMap;
+    let mut requested = std::mem::take(&mut plan.cell_text);
+    let mut positions = HashMap::new();
+    let mut levels = std::collections::BTreeMap::new();
+    for change in &requested {
+        let Change::Ungroup { object } = change else {
             continue;
+        };
+        let mut parent = object.clone();
+        parent.path.pop();
+        for list in [object, &parent] {
+            if positions.contains_key(list) {
+                continue;
+            }
+            let objects = siblings(scene, list);
+            let mut inverse = Vec::new();
+            if objects.iter().any(|o| o.z_index().is_some()) {
+                let order = effective(objects, None);
+                inverse.resize(objects.len(), 0);
+                for (slot, &i) in order.iter().enumerate() {
+                    inverse[i] = slot;
+                    if objects[i].z_index().is_some() {
+                        let mut child = list.clone();
+                        child.path.push(i);
+                        plan.cell_text.push(Change::SetAttribute {
+                            object: child,
+                            attribute: super::Attribute::ZIndex,
+                            value: None,
+                        });
+                    }
+                }
+                if !order.iter().copied().eq(0..order.len()) {
+                    levels
+                        .entry(list.path.len())
+                        .or_insert_with(Vec::new)
+                        .push((list.clone(), order));
+                }
+            }
+            positions.insert(list.clone(), inverse);
         }
-        let mut offsets = Vec::with_capacity(objects.len());
-        let mut count = 0;
-        for (i, object) in objects.iter().enumerate() {
-            offsets.push(count);
-            count += if expands(i) {
-                object.children().len()
-            } else {
-                1
-            };
-        }
-        let mut order = Vec::with_capacity(count);
-        for i in effective(objects, None) {
-            if expands(i) {
-                order.extend(
-                    effective(objects[i].children(), None)
-                        .into_iter()
-                        .map(|j| offsets[i] + j),
-                );
-            } else {
-                order.push(offsets[i]);
+    }
+    for change in &mut requested {
+        if let Change::Ungroup { object } = change {
+            let mut list = object.clone();
+            while let Some(i) = list.path.pop() {
+                if let Some(&slot) = positions.get(&list).and_then(|p| p.get(i)) {
+                    object.path[list.path.len()] = slot;
+                }
             }
         }
-        reorder(page, order, &mut plan.changes);
-        clear.extend((0..count).map(|i| index(page, i, None)));
     }
-    plan.changes.extend(clear);
+    for lists in levels.into_values().rev() {
+        plan.changes.push(Change::ReorderLists(lists));
+    }
+    plan.changes.extend(requested);
+}
+
+fn siblings<'a>(scene: &'a super::Scene, parent: &ObjectRef) -> &'a [Object] {
+    if parent.path.is_empty() {
+        scene.pages()[parent.page].objects()
+    } else {
+        scene.object(parent).expect("resolved parent").children()
+    }
 }
 
 fn move_drawings(

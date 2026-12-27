@@ -107,8 +107,12 @@ impl Scene {
         if group.kind() != ObjectKind::Group
             || group.wrapped
             || group.children().is_empty()
-            || !super::super::parts::raw_attributes(tag.as_bytes())
-                .all(|(key, _)| key.strip_prefix(draw.as_bytes()) == Some(b":name"))
+            || !super::super::parts::raw_attributes(tag.as_bytes()).all(|(key, _)| {
+                matches!(
+                    key.strip_prefix(draw.as_bytes()),
+                    Some(b":name" | b":z-index")
+                )
+            })
         {
             return false;
         }
@@ -189,7 +193,8 @@ impl Planner<'_> {
 
     pub(super) fn ungroup(&mut self, at: &ObjectRef) -> Result<()> {
         let object = self.object(at)?;
-        if !self.scene.can_ungroup(self.xml, object)
+        if object.z_index().is_some()
+            || !self.scene.can_ungroup(self.xml, object)
             || !self
                 .scene
                 .can_reparent(self.xml, &mut object.children().iter())

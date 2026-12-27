@@ -314,3 +314,59 @@ fn grouping_indexed_siblings_is_independent_of_failed_neighbors() {
         }
     }
 }
+
+#[test]
+fn nested_promotions_use_the_containing_group_and_clear_old_indices() {
+    let other = r#"<d:g d:name="keep"><d:rect d:name="K" d:z-index="007"/></d:g>"#;
+    let inner = format!(
+        r#"<d:g d:name="H">{}{}</d:g>"#,
+        drawing("A", Some(5)),
+        drawing("B", Some(6))
+    );
+    let body = format!(
+        r#"<d:g d:name="G" d:z-index="7">{}{}{} </d:g>{other}"#,
+        drawing("L", Some(0)),
+        inner,
+        drawing("R", Some(2))
+    );
+    let doc = page(&body);
+    let path = "/slide[2]/group[1]/group[1]";
+    let result = doc
+        .edit(|tx| tx.set(path, Props::from_wire([("ungroup", "true")])))
+        .unwrap();
+    assert_eq!(tree(result.file()), "G(L,A,B,R),keep(K)");
+    let raw = xml(result.file());
+    assert!(raw.contains(other));
+    assert!(raw.contains(r#"<d:g d:name="G" d:z-index="7">"#));
+    assert_eq!(raw.matches("d:z-index=").count(), 2);
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        doc.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn a_group_index_is_local_to_the_parent_that_is_dissolved() {
+    let frames = format!(
+        r#"<d:g d:name="outer"><d:g d:name="inner" d:z-index="2">{}{}</d:g>{}{}</d:g>"#,
+        drawing("A", Some(4)),
+        drawing("B", Some(3)),
+        drawing("C", Some(0)),
+        drawing("D", Some(1))
+    );
+    let file = page(&frames);
+    let loose = file
+        .set(
+            "/slide[2]/group[1]/group[1]",
+            Props::from_wire([("ungroup", "true")]),
+        )
+        .unwrap();
+    assert_eq!(tree(&loose), "outer(C,D,B,A)");
+    assert!(!xml(&loose).contains("z-index="));
+}

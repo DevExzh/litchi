@@ -457,15 +457,24 @@ fn groups_replay_in_drawing_order_and_ungroup_without_rewriting_members() {
 }
 
 #[test]
-fn ungroup_refuses_to_drop_an_explicit_stacking_order() {
+fn ungroup_promotes_at_the_explicit_group_position() {
     let input = FLAT.replace("<d:g>", r#"<d:g d:z-index="5">"#);
     for file in presentations(&input) {
         let path = "/slide[1]/group[1]";
-        let err = file
+        let loose = file
             .set(path, Props::from_wire([("UnGroup", "true")]))
-            .unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedProperty);
-        assert_eq!(err.property_wire(), Some("UnGroup"));
+            .unwrap();
+        assert!(!xml(&loose).contains("z-index="));
+        assert_eq!(
+            loose
+                .get("/slide[1]/shape[2]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("Body")
+        );
         let dump = file.dump().unwrap();
         assert!(
             dump.warnings()

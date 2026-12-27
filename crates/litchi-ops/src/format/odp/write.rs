@@ -465,7 +465,7 @@ fn commit_scene(
         .iter()
         .any(|c| matches!(c, Change::SetTextProperties { .. }));
     for group in changes.split_inclusive(|c| {
-        matches!(c, Change::Reorder { .. })
+        matches!(c, Change::Reorder { .. } | Change::ReorderLists(_))
             || formatting
                 && matches!(
                     c,

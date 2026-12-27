@@ -3,8 +3,7 @@ use super::{
     Fragment, Object, ObjectRef, Planner, Result, Scope, invalid, missing, referenced, unsupported,
 };
 impl<'a> Planner<'a> {
-    pub(super) fn reorder(&mut self, page: usize, order: &[usize]) -> Result<()> {
-        let source = self.page(page)?.objects();
+    pub(super) fn reorder(&mut self, source: &[Object], order: &[usize]) -> Result<()> {
         let mut used = vec![false; source.len()];
         if source.len() != order.len() {
             return Err(invalid("incomplete slide stacking order"));
