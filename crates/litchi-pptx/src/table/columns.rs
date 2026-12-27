@@ -209,6 +209,30 @@ struct Grid {
     prefix: Option<Vec<u8>>,
 }
 
+impl RowInfo {
+    fn assign_height(
+        &self,
+        xml: &[u8],
+        height: i64,
+        edits: &mut Vec<(Range<usize>, Vec<u8>)>,
+        measures: &mut Vec<(Range<usize>, i64)>,
+    ) -> Result<()> {
+        match &self.height {
+            Some(range) => range.assign(height, edits, measures)?,
+            None => {
+                let tag_end = self.tag.end - 1;
+                let at = if xml[..tag_end].ends_with(b"/") {
+                    tag_end - 1
+                } else {
+                    tag_end
+                };
+                edits.push((at..at, format!(" h=\"{height}\"").into_bytes()));
+            },
+        }
+        Ok(())
+    }
+}
+
 impl Grid {
     /// Whether any cell spans or continues a horizontal merge.
     fn merged(&self) -> bool {
@@ -1166,10 +1190,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             };
             grid.extent_height.as_ref().ok_or_else(missing)?;
             for (row, &h) in grid.rows.iter().zip(all) {
-                row.height
-                    .as_ref()
-                    .ok_or_else(missing)?
-                    .assign(h, &mut edits, &mut measures)?;
+                row.assign_height(xml, h, &mut edits, &mut measures)?;
             }
             next_heights = Some(all.to_vec());
         },
@@ -1214,19 +1235,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             };
             let mut heights = row_heights(grid)?;
             for row in rows {
-                let target = &grid.rows[row];
-                match &target.height {
-                    Some(range) => range.assign(height, &mut edits, &mut measures)?,
-                    None => {
-                        let tag_end = target.tag.end - 1;
-                        let at = if xml[..tag_end].ends_with(b"/") {
-                            tag_end - 1
-                        } else {
-                            tag_end
-                        };
-                        edits.push((at..at, format!(" h=\"{height}\"").into_bytes()));
-                    },
-                }
+                grid.rows[row].assign_height(xml, height, &mut edits, &mut measures)?;
                 heights[row] = height;
             }
             next_heights = Some(heights);

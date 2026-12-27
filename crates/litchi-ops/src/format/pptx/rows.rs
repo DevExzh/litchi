@@ -18,6 +18,7 @@
 //! Source owners are promoted to an eager package, as column writes are.
 
 mod scale;
+pub(super) use scale::grid_matches;
 
 use std::sync::Arc;
 

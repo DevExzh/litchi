@@ -11,7 +11,7 @@ impl TableOptions {
         shape: usize,
         limits: &SemanticLimits,
     ) -> Result<()> {
-        let mut count = 0;
+        let mut count = 0usize;
         let mut charge = |n: usize| {
             count = count.saturating_add(n);
             bound(
@@ -39,7 +39,7 @@ impl TableOptions {
             charge(n)?;
             let mut rows = Vec::with_capacity(n);
             for i in 0..n {
-                rows.push(index.row_height(i)?.unwrap_or(0));
+                rows.push(index.row_height(i)?.unwrap_or(super::TABLE_ROW_HEIGHT));
             }
             scale(&mut rows, height, "height")?;
             native
@@ -92,4 +92,26 @@ fn scale(values: &mut [i64], extent: i64, key: &str) -> Result<()> {
         start = end;
     }
     Ok(())
+}
+
+pub(in crate::format::pptx) fn grid_matches(
+    table: &TreeItem,
+    key: &str,
+    extent: i64,
+) -> Result<bool> {
+    let mut total = 0i128;
+    if key == "width" {
+        for width in table.handle.table()?.grid_columns()? {
+            total += i128::from(width);
+        }
+    } else {
+        let index = table.table_index()?;
+        for i in 0..index.row_count()? {
+            let Some(h) = index.row_height(i)? else {
+                return Ok(false);
+            };
+            total += i128::from(h);
+        }
+    }
+    Ok(total == i128::from(extent))
 }
