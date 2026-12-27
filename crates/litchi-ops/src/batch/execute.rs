@@ -417,7 +417,7 @@ impl File {
                     #[cfg(feature = "xlsb")]
                     File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
                     #[cfg(feature = "pptx")]
-                    File::Pptx(_) if coalesce => appends.next(&mut items, edit, limits, results)?,
+                    File::Pptx(_) => appends.next(&mut items, edit, limits, coalesce, results)?,
                     _ => items.next(),
                 };
                 #[cfg(not(any(feature = "xlsb", feature = "pptx")))]
@@ -1025,7 +1025,10 @@ pub(super) fn admit<'a>(
             if item.from.is_some() && item.kind.is_some() {
                 return Err(invalid("add accepts either type or from"));
             }
-            if item.from.is_some() && !(cfg!(feature = "ods") && format == Some(FileFormat::Ods)) {
+            if item.from.is_some()
+                && !(cfg!(feature = "ods") && format == Some(FileFormat::Ods)
+                    || cfg!(feature = "pptx") && format == Some(FileFormat::Pptx))
+            {
                 return Err(pending("add-from copying is not integrated"));
             }
             let parent = aliases(
@@ -1045,13 +1048,22 @@ pub(super) fn admit<'a>(
             };
             let at = placement(item, false)?;
             let node = NewNode::wire(kind);
+            #[cfg(feature = "pptx")]
+            let node = match (format, item.from.as_deref()) {
+                (Some(FileFormat::Pptx), Some(path)) => NewNode::copy_from(path),
+                _ => node,
+            };
             let node = match &props {
                 Some(std::borrow::Cow::Borrowed(props)) => node.with_props(*props)?,
                 Some(std::borrow::Cow::Owned(props)) => node.with_props(props.clone())?,
                 None => node,
             };
             #[cfg(feature = "ods")]
-            let node = node.with_copy_source(item.from.as_deref());
+            let node = node.with_copy_source(
+                item.from
+                    .as_deref()
+                    .filter(|_| format == Some(FileFormat::Ods)),
+            );
             Ok(BatchOp::Add {
                 parent: PathArg::parse(parent)?,
                 node: node.at(at),

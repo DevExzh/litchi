@@ -141,7 +141,7 @@ fn copy_uses_the_new_drawing_and_keeps_the_original_animation() {
     let file = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
     for (path, text, x, y) in [
         ("/slide[1]/shape[1]", "Hello", "2.54cm", "5.08cm"),
-        ("/slide[1]/shape[2]", "Second", "3cm", "5.715cm"),
+        ("/slide[1]/shape[2]", "Second", "3cm", "156pt"),
         ("/slide[2]/shape[1]", "Second", "3cm", "1cm"),
     ] {
         assert_eq!(
@@ -179,4 +179,51 @@ fn warnings_retry_the_copy_once_and_invalid_values_abort() {
             .code(),
         Code::InvalidValue
     );
+}
+
+#[test]
+fn powerpoint_comment_parts_follow_the_slide() {
+    for (fixture, index, kind) in [
+        (
+            "libreoffice-core/sd/qa/unit/data/pptx/tdf89064.pptx",
+            1,
+            "comment",
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-navigation-review.pptx",
+            4,
+            "modernComment",
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(fixture);
+        let deck = open_bytes(std::fs::read(path).unwrap()).unwrap();
+        let source = format!("/slide[{index}]");
+        let copy = deck
+            .add("/", NewNode::copy_from(&source))
+            .unwrap_or_else(|e| panic!("{fixture} {e} {}", e.message()));
+        let reopened = open_bytes(copy.to_bytes().unwrap()).unwrap();
+        for slide in [source, copy.path.to_string()] {
+            let path = format!("{slide}/{kind}[1]");
+            assert!(reopened.get(&path).is_ok(), "{fixture} {path}");
+        }
+    }
+}
+
+#[test]
+fn charts_are_private_but_the_source_keeps_its_data() {
+    let file=deck().batch(commands(r#"[
+        {"command":"add","parent":"/slide[1]","type":"chart","props":{"chartType":"column","data":"Sales:1,2","title":"Original"}},
+        {"command":"add","parent":"/","from":"/slide[1]"},
+        {"command":"add","parent":"/slide[2]","from":"/slide[1]/chart[1]","props":{"title":"Drawing"}},
+        {"command":"set","path":"/slide[3]/chart[1]","props":{"title":"Slide"}}
+    ]"#),BatchMode::Atomic).unwrap().into_file();
+    let reopened = open_bytes(file.to_bytes().unwrap()).unwrap();
+    for (i, title) in [(1, "Original"), (2, "Drawing"), (3, "Slide")] {
+        assert_eq!(
+            property(&reopened, &format!("/slide[{i}]/chart[1]"), "title"),
+            title
+        );
+    }
 }

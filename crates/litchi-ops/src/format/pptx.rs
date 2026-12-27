@@ -57,6 +57,7 @@ mod chart;
 mod children;
 mod columns;
 mod comments;
+mod copy;
 pub(crate) mod create;
 mod drawing;
 mod effective;

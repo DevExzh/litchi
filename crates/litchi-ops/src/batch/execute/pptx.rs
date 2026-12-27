@@ -17,8 +17,17 @@ pub(super) struct Appends<'i> {
     retry: std::vec::IntoIter<BatchItem<'i>>,
 }
 
+fn copy(item: &BatchItem<'_>) -> bool {
+    item.from.is_some()
+        && item.parent.as_deref() == Some("/")
+        && Verb::of(item) == Verb::Add
+        && item.validate().is_ok()
+        && super::fields(item, &["parent", "from"]).is_ok()
+}
+
 fn run(item: &BatchItem<'_>) -> bool {
-    Verb::of(item) == Verb::Add
+    item.from.is_none()
+        && Verb::of(item) == Verb::Add
         && item.parent.is_some()
         && item
             .kind
@@ -48,6 +57,7 @@ fn text(item: &BatchItem<'_>) -> bool {
 // staged byte budget runs out and let the next command start a new group.
 fn fits(item: &BatchItem<'_>, remaining: &mut usize) -> bool {
     let bytes = size_of::<BatchItem<'_>>()
+        + item.from.as_deref().map_or(0, str::len)
         + item.path.as_deref().map_or(0, str::len)
         + item.parent.as_deref().map_or(0, str::len);
     let bytes = item.props.as_ref().map_or(bytes, |props| {
@@ -73,6 +83,7 @@ impl<'i> Appends<'i> {
         source: &mut Input<'_, 'i>,
         edit: &mut Edit,
         limits: crate::transaction::SemanticLimits,
+        coalesce: bool,
         results: &mut Vec<ItemResult>,
     ) -> Result<Option<Indexed<'i>>> {
         let limit = limits.max_operations();
@@ -85,16 +96,21 @@ impl<'i> Appends<'i> {
                 return Ok(None);
             };
             let mut remaining = limits.max_staged_bytes();
-            if run(&item)
-                && source
-                    .peek()
-                    .is_some_and(|(i, next)| *i < limit && run(next) && next.parent == item.parent)
+            let copies = copy(&item);
+            if !coalesce && !copies {
+                return Ok(Some((first, item)));
+            }
+            let append = if copies { copy } else { run };
+            if append(&item)
+                && source.peek().is_some_and(|(i, next)| {
+                    *i < limit && append(next) && next.parent == item.parent
+                })
                 && fits(&item, &mut remaining)
             {
                 let mut group = vec![item];
                 while let Some((_, next)) = source.next_if(|(i, next)| {
                     *i < limit
-                        && run(next)
+                        && append(next)
                         && next.parent == group[0].parent
                         && fits(next, &mut remaining)
                 }) {
