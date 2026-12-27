@@ -143,7 +143,13 @@ fn fit_tables(blocks: &mut [Block], area: i64) {
             Some(Width::Percent(percent)) => area * i64::from(percent) / 5000,
             _ => area,
         };
-        let changed = distribute(table, width);
+        // Word applies a positive leading indent in addition to the grid.
+        let indent = i64::from(table.props.indent.unwrap_or(0).max(0));
+        let available = (area - indent).max(0);
+        let changed = distribute(table, width.min(available));
+        if changed && width > available && table.props.width.is_some() {
+            table.props.width = Some(Width::Twips(available.min(i64::from(i32::MAX)) as i32));
+        }
         for row in &mut table.rows {
             let mut start = 0usize;
             for cell in &mut row.cells {
@@ -182,13 +188,19 @@ fn distribute(table: &mut Table, width: i64) -> bool {
         return false;
     }
     let used: i64 = table.grid.iter().map(|&w| i64::from(w)).sum();
-    let mut left = width - used;
-    let mut count = missing as i64;
-    if left < count || width > i64::from(i32::MAX) {
-        return false;
-    }
+    // If the measurements leave less than one em for each remaining
+    // column, share the available space equally, as Writer does.
+    const EM: i64 = 240;
+    let columns = table.grid.len() as i64;
+    let width = width.clamp(columns, i64::from(i32::MAX));
+    let fit_all = width - used < EM * missing as i64;
+    let (mut left, mut count) = if fit_all {
+        (width, columns)
+    } else {
+        (width - used, missing as i64)
+    };
     for slot in &mut table.grid {
-        if *slot == 0 {
+        if fit_all || *slot == 0 {
             *slot = (left / count) as i32;
             left -= i64::from(*slot);
             count -= 1;
