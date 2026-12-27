@@ -1,8 +1,9 @@
 //! Where each paragraph of a text body goes when the text is replaced.
 //!
-//! Every edit of a text uses this one mapping, so the same resulting text
-//! gives the same targets, whether it was written as a whole or paragraph
-//! by paragraph.
+//! Find matches supply exact offsets. Other edits pair paragraphs and
+//! align their words once. Both produce spans in original UTF-16 order
+//! that all effects on the same text share.
+use std::cell::OnceCell;
 use std::ops::Range;
 mod positions;
 use positions::Positions;
@@ -96,119 +97,28 @@ pub(super) fn follow_matches(
             });
         }
     }
-    let place = |range: &(usize, usize)| {
-        let (a, b) = *range;
-        let (i, k) = ends(range)?;
-        let (first, last) = (&new[places[i]?], &new[places[k]?]);
-        let (from, to) = (&old[i], &old[k]);
-        // An unchanged paragraph can keep a range that starts or ends
-        // within it.
-        if i == k {
-            return Some(inside(from, first, a, b).unwrap_or((first.start, first.end())));
+    // Build at most one word alignment for each paragraph with effects.
+    let aligned: Vec<OnceCell<Positions>> = (0..old.len()).map(|_| OnceCell::new()).collect();
+    let inside = |i: usize, a, b| {
+        let from = &old[i];
+        let to = &new[places[i]?];
+        let whole = (to.start, to.end());
+        if from.text != to.text && a == from.start && b + 1 >= from.end() {
+            return Some(whole);
         }
-        let (left, right) = (
-            inside(from, first, a, b.min(from.end())),
-            inside(to, last, a.max(to.start), b),
-        );
-        let (left, right) = (
-            left.map_or(first.start, |r| r.0),
-            right.map_or(last.end(), |r| r.1),
-        );
+        let map = aligned[i].get_or_init(|| Positions::align(from, to));
+        Some(map.project(a, b).unwrap_or(whole))
+    };
+    let place = |&(a, b): &(usize, usize)| {
+        let (i, k) = ends(&(a, b))?;
+        let (left, right) = inside(i, a, b.min(old[i].end()))?;
+        if i == k {
+            return Some((left, right));
+        }
+        let (_, right) = inside(k, a.max(old[k].start), b)?;
         (left < right).then_some((left, right))
     };
     Some(ranges.iter().map(place).collect())
-}
-
-/// The place of `a..b` within its paragraph if that text did not change.
-fn inside(old: &Part<'_>, new: &Part<'_>, a: usize, b: usize) -> Option<(usize, usize)> {
-    let changed = old.text != new.text;
-    if changed && a == old.start && b + 1 >= old.end() {
-        return None;
-    }
-    let equal = |(l, r): &(&u16, &u16)| l == r;
-    let (before, after) = (old.text.iter(), new.text.iter());
-    let prefix = before.clone().zip(after.clone()).take_while(equal).count();
-    let suffix = before.rev().zip(after.rev()).take_while(equal).count();
-    if !changed || b - old.start <= prefix {
-        Some((new.start + (a - old.start), new.start + (b - old.start)))
-    } else if old.end() - a <= suffix + 1 {
-        Some((new.end() - (old.end() - a), new.end() - (old.end() - b)))
-    } else {
-        // The common ends already have owners. A duplicate there cannot
-        // stand in for a word removed from the middle.
-        let from = old.text.get(prefix..old.text.len() - suffix)?;
-        let to = new.text.get(prefix..new.text.len() - suffix)?;
-        let at = (a - old.start).checked_sub(prefix)?;
-        let word = from.get(at..at + (b - a))?;
-        let start = new.start + prefix + interior(from, to, at, word)?;
-        Some((start, start + word.len()))
-    }
-}
-
-/// Find the intact range with the most surviving text on either side.
-/// Each insertion and deletion advances only its own UTF-16 cursor. This
-/// also works when several replacements have already been joined into a
-/// single new paragraph, as in a stored text edit.
-fn interior(old: &[u16], new: &[u16], at: usize, word: &[u16]) -> Option<usize> {
-    let last = new.len().checked_sub(word.len())?;
-    if word.is_empty() {
-        return None;
-    }
-    // A single occurrence needs no alignment table.
-    let mut hits = new
-        .windows(word.len())
-        .enumerate()
-        .filter(|(_, part)| *part == word);
-    let (first, _) = hits.next()?;
-    if hits.next().is_none() {
-        return Some(first);
-    }
-    let (left, right) = (&old[..at], &old[at + word.len()..]);
-    let mut before = vec![0; last + 1];
-    let mut after = vec![0; last + 1];
-    // Use the same work bound as paragraph matching. Long paragraphs
-    // compare the immediate context instead of building a large table.
-    let context = MAX_CELLS / (last + 1);
-    let score = |row: &mut [usize], text: &[u16], reverse: bool| {
-        let n = text.len().min(context);
-        for i in 0..n {
-            let unit = text[if reverse {
-                n - 1 - i
-            } else {
-                text.len() - n + i
-            }];
-            let (mut diagonal, mut previous) = (0, 0);
-            for (j, cell) in row[1..].iter_mut().enumerate() {
-                let other = new[if reverse { new.len() - 1 - j } else { j }];
-                previous = if unit == other {
-                    diagonal + 1
-                } else {
-                    previous.max(*cell)
-                };
-                diagonal = *cell;
-                *cell = previous;
-            }
-        }
-    };
-    score(&mut before, left, false);
-    score(&mut after, right, true);
-    let mut best = None;
-    for (j, text) in new.windows(word.len()).enumerate() {
-        if text == word {
-            let key = (
-                before[j] + after[last - j],
-                // Equal context favours the same relative position between
-                // anchors, even if both sides have grown.
-                std::cmp::Reverse(
-                    (at as u64 * last as u64).abs_diff(j as u64 * (old.len() - word.len()) as u64),
-                ),
-            );
-            if best.is_none_or(|(prior, _)| key > prior) {
-                best = Some((key, j));
-            }
-        }
-    }
-    best.map(|(_, j)| j)
 }
 
 struct Matches<'a> {
@@ -265,6 +175,9 @@ impl Matches<'_> {
                 links[head] = j;
             }
         }
+        // Keep matching bounded even when many different words hash
+        // to the same slot.
+        let mut probes = MAX_CELLS.saturating_add(slots);
         for i in start..n {
             let text = self.old[i].text;
             if self.to[i].is_some() || text.is_empty() {
@@ -272,6 +185,10 @@ impl Matches<'_> {
             }
             let mut link = head(text);
             while let Some(part) = new.get(links[link]) {
+                if probes == 0 {
+                    return;
+                }
+                probes -= 1;
                 let j = links[link];
                 if part.text == text {
                     links[link] = links[j];

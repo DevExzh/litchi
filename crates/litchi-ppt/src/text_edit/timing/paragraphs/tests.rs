@@ -338,3 +338,81 @@ fn matched_ranges_follow_a_marked_character_model() {
         );
     }
 }
+
+#[test]
+fn shared_edges_are_cut_only_at_word_and_unicode_boundaries() {
+    for (before, after, keep) in [
+        ("First bullet: apples", "First big bullet: plum", "bullet"),
+        ("cat on mat", "candle cat on floor", "cat"),
+        ("sun and red", "today red arrived", "red"),
+        ("🦊 animal", "🦄 🦊 creature", "🦊"),
+        ("茶杯 🍏", "茶壶 茶杯 🍎", "茶杯"),
+        (
+            "left cafe\u{301} right",
+            "start cafe\u{301} end",
+            "cafe\u{301}",
+        ),
+        ("one 👩‍💻 here", "start 👩‍💻 there", "👩‍💻"),
+        ("red finish", "finish red", "red"),
+    ] {
+        let span = |s: &str| {
+            let start = s.split_once(keep).unwrap().0.encode_utf16().count();
+            (start, start + keep.encode_utf16().count())
+        };
+        assert_eq!(
+            follow(&units(&[before]), &units(&[after]), &[span(before)]),
+            [Some(span(after))],
+            "{before} -> {after}"
+        );
+    }
+}
+
+#[test]
+fn a_marked_suffix_keeps_its_paragraph_mark() {
+    let from = units(&["long suffix", "body"]);
+    let to = units(&["🦊 suffix", "body"]);
+    assert_eq!(
+        follow(&from, &to, &[(5, 12), (11, 12)]),
+        [Some((3, 10)), Some((9, 10))]
+    );
+}
+
+#[test]
+fn inserted_words_preserve_the_marks_on_every_original_word() {
+    let mut rng = Random(0x43218e45c5a);
+    let choices = ["red", "red", "字", "🦄", "cafe\u{301}", "👩‍💻", "tea"];
+    let additions = ["read", "t", "字字", "🦊", "green"];
+    for _ in 0..500 {
+        let mut old = String::from("\r");
+        let mut new = old.clone();
+        let (mut spans, mut expected) = (Vec::new(), Vec::new());
+        for _ in 0..rng.below(1..18) {
+            // A range covering all text, even without the mark, is
+            // a whole-paragraph effect. Mark only strict subranges.
+            if old.ends_with('\r') {
+                old.push_str("• ");
+                new.push_str("• ");
+            }
+            let word = choices[rng.below(0..choices.len())];
+            if rng.below(0..2) == 0 {
+                new.push_str(additions[rng.below(0..additions.len())]);
+                new.push(' ');
+            }
+            let span = |s: &str| {
+                let start = s.encode_utf16().count();
+                (start, start + word.encode_utf16().count())
+            };
+            spans.push(span(&old));
+            expected.push(Some(span(&new)));
+            let gap = [" ", "  ", "\t", "\r", "\r\r"][rng.below(0..5)];
+            for text in [&mut old, &mut new] {
+                text.push_str(word);
+                text.push_str(gap);
+            }
+        }
+        old.push_str("\t\t");
+        new.push_str("\t\t");
+        let mapped = follow(&units(&[&old]), &units(&[&new]), &spans);
+        assert_eq!(mapped, expected, "{old:?} -> {new:?}");
+    }
+}

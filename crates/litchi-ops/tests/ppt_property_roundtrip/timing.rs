@@ -302,6 +302,11 @@ fn replace_and_check(source: &File, find: &str, replace: &str, expected: &[(u32,
     item.props = Some(Props::from_wire([("find", find), ("replace", replace)]));
     let outcome = source.apply(&item).unwrap();
     assert_eq!(ranges(outcome.file()), expected);
+    let package = litchi_ppt::Package::from_bytes(&outcome.file().to_bytes().unwrap()).unwrap();
+    let view = package.presentation().unwrap();
+    let slide = view.slide_at(1).unwrap().unwrap();
+    let timing = slide.animation_extension().unwrap().unwrap();
+    assert_eq!(timing.time_node.is_some(), !expected.is_empty());
     let undo = outcome.patch().inverse().apply(outcome.file()).unwrap();
     assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
 }
@@ -326,4 +331,13 @@ fn deleting_every_timed_word_does_not_leave_empty_effects() {
     let source = targeted("left red / red tail", [(5, 8), (11, 14), (15, 19)]);
     replace_and_check(&source, "red", "", &[(9, 13)]);
     replace_and_check(&source, "red", "🦊", &[(5, 7), (10, 12), (13, 17)]);
+}
+
+#[test]
+fn shared_letters_at_both_edges_do_not_split_an_animated_word() {
+    let source = word_effect();
+    for path in [FIRST, BODY] {
+        let changed = set(&source, path, &["text=First big bullet: plum"]);
+        assert_eq!(ranges(&changed)[0], (10, 16));
+    }
 }
