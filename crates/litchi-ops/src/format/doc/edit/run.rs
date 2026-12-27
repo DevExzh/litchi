@@ -3,7 +3,6 @@
 use litchi_core::{FileFormat, VerticalPosition};
 use litchi_doc::body_text::{
     CharacterEffect, CharacterProperty, CharacterValue, CharacterValueProperty, ScriptFont,
-    TextTarget,
 };
 use litchi_doc::parts::chp::{CharacterPosition, HighlightColor, UnderlineStyle};
 
@@ -228,7 +227,7 @@ impl Format {
 
     pub(super) fn stage(
         &self,
-        edit: &mut litchi_doc::Edit<'static>,
+        edit: &mut super::BodyEdit,
         target: impl Into<Span>,
         replay: bool,
     ) -> Result<()> {
@@ -276,12 +275,12 @@ impl Format {
 /// a footer or a note by its document character positions.
 #[derive(Clone, Copy)]
 pub(super) enum Span {
-    Body(TextTarget),
+    Body(super::TextTarget),
     Story(litchi_doc::CpRange),
 }
 
-impl From<TextTarget> for Span {
-    fn from(target: TextTarget) -> Self {
+impl From<super::TextTarget> for Span {
+    fn from(target: super::TextTarget) -> Self {
         Self::Body(target)
     }
 }
@@ -642,7 +641,7 @@ impl super::Assignment {
     pub(super) fn stage_run(
         &self,
         format: &Format,
-        edit: &mut litchi_doc::Edit<'static>,
+        edit: &mut super::BodyEdit,
         span: impl Into<Span>,
         run: &litchi_doc::Run,
         props: &crate::Props<'_>,
@@ -747,31 +746,35 @@ impl super::Assignment {
     /// A paragraph shortcut covers the text of each original run, excluding the mark.
     pub(super) fn format_runs(
         &self,
-        doc: &super::Doc,
-        edit: &mut litchi_doc::Edit<'static>,
-        paragraph: litchi_core::Position,
+        view: &super::Node<'_>,
+        edit: &mut super::BodyEdit,
+        slot: super::Slot,
         runs: &[(litchi_doc::Run, Option<String>)],
         props: &crate::Props<'_>,
     ) -> Result<usize> {
         let before = edit.changes()?.len();
-        let mut offset = 0u32;
+        // The break of a preceding section has an offset, but is not a run here.
+        let first = runs.first().and_then(|(run, _)| run.cp_range());
+        let mut offset = match (first, view.native_paragraph()?) {
+            (Some(run), Some(paragraph)) => paragraph
+                .content_cp_range()
+                .and_then(|range| run.start().checked_sub(range.start()))
+                .ok_or_else(super::effect_target_error)?,
+            _ => 0,
+        };
         for (run, _) in runs {
             let len = run.cp_range().ok_or_else(super::effect_target_error)?.len();
             let end = offset
                 .checked_add(len)
                 .ok_or_else(super::effect_target_error)?;
-            let span = TextTarget::BodySpan {
-                paragraph,
-                start: offset,
-                end,
-            };
+            let span = slot.span(offset, end);
             offset = end;
             let switching = self
                 .formats
                 .first()
                 .is_some_and(|f| matches!(f, Format::Style(_)) && !f.holds(run, None, false));
             for format in &self.formats {
-                if switching || !format.matches_saved(doc.reader()?, run)? {
+                if switching || !format.matches_saved(view.doc.reader()?, run)? {
                     self.stage_run(format, edit, span, run, props, false)
                         .map_err(|error| format.shortcut_error(error, props))?;
                 }

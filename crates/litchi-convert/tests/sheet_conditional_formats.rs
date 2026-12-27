@@ -225,17 +225,28 @@ fn a_rule_that_excel_does_not_open_is_left_out_and_reported() {
         operator: x::CompareOp::Equal,
         formulas: vec![parse(formula)],
     };
-    let result = to(
-        &authored(vec![
-            (
-                x::CfRule::Expression(parse("SUM(($B$1,$C$1))>0")),
-                style.clone(),
-            ),
-            (equal("SUM(B1:C2 C1:C3)"), style.clone()),
-            (equal("$B$1:$C$1"), style),
-        ]),
-        FileFormat::Xls,
-    );
+    // The XLSX writer also refuses these operators. Inject them into
+    // the source XML to exercise conversion of an existing file.
+    let source = authored(vec![
+        (
+            x::CfRule::Expression(parse("SUM($B$1,$C$1)>0")),
+            style.clone(),
+        ),
+        (equal("SUM(B1:C2,C1:C3)"), style.clone()),
+        (equal("$B$1:$C$1"), style),
+    ]);
+    let mut package = litchi_opc::OpcPackage::from_bytes(&source, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let xml = std::str::from_utf8(package.get_part(&uri).unwrap().blob())
+        .unwrap()
+        .replace("SUM($B$1,$C$1)", "SUM(($B$1,$C$1))")
+        .replace("SUM(B1:C2,C1:C3)", "SUM(B1:C2 C1:C3)");
+    package
+        .replace_part_payloads(vec![(uri, xml.into_bytes())])
+        .unwrap();
+    let mut input = Vec::new();
+    package.write_to(&mut input).unwrap();
+    let result = to(&input, FileFormat::Xls);
     let reported = result.report.findings_in(Category::ConditionalFormatting);
     assert_eq!(reported.count(), 2);
     // Excel opens the area because of the parentheses after it.

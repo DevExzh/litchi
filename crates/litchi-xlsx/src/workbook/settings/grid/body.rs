@@ -8,6 +8,13 @@ use litchi_sheet::{Cell, formula::text};
 use std::fmt::Write;
 use std::ops::Range;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RangeKind {
+    Reference,
+    Cells,
+    Selection,
+}
+
 #[derive(Default)]
 pub(super) struct Edits(pub Vec<(Range<usize>, String)>);
 
@@ -191,7 +198,7 @@ impl Up {
 }
 
 impl Shift<'_> {
-    pub(super) fn ranges(self, value: &str, selection: bool) -> GridResult<(String, Offsets)> {
+    pub(super) fn ranges(self, value: &str, kind: RangeKind) -> GridResult<(String, Offsets)> {
         let mut before = Origins::default();
         let mut after = Origins::default();
         let mut out = String::new();
@@ -204,7 +211,12 @@ impl Shift<'_> {
             } else {
                 (&mut c, &mut right)
             };
-            if let Some((lo, hi)) = self.interval(*a, *b) {
+            let moved = if kind == RangeKind::Reference && *a < *b {
+                self.reference(*a, *b)
+            } else {
+                self.interval(*a, *b)
+            };
+            if let Some((lo, hi)) = moved {
                 if lo >= self.limit() {
                     return Err(INVALID);
                 }
@@ -220,7 +232,7 @@ impl Shift<'_> {
                 }
                 *a = lo;
                 *b = hi.min(self.limit() - 1);
-            } else if selection {
+            } else if kind == RangeKind::Selection {
                 *a = self.boundary(*a);
                 *b = *a;
             } else {

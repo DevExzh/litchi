@@ -433,16 +433,6 @@ impl Doc {
         result
     }
 
-    fn edit_position(&self, position: Position) -> Result<Position> {
-        self.reader()?.body_edit_position(position)?.ok_or_else(|| {
-            crate::Error::new(
-                crate::Code::UnsupportedCapability,
-                "the DOC paragraph has no ordinary editable text slot",
-            )
-            .with_format(FileFormat::Doc)
-        })
-    }
-
     /// The DOCX-style identifier of every style slot, by `istd`.
     pub(crate) fn style_ids(&self) -> &[Box<str>] {
         self.0
