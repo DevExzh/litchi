@@ -1,6 +1,6 @@
 //! Preserve the unassigned dimension and charge the union of both rectangles.
 use super::{Code, Position, Result, TextTarget, error};
-use crate::format::pptx::{node::TableItem, visual};
+use crate::format::pptx::node::TableItem;
 
 pub(super) fn target(cell: &TableItem, span: [Option<u16>; 2]) -> Result<(TextTarget, usize)> {
     let mut area = 1usize;
@@ -10,12 +10,7 @@ pub(super) fn target(cell: &TableItem, span: [Option<u16>; 2]) -> Result<(TextTa
     let target = match span {
         [None, None] => TextTarget::Cell { shape, row, column },
         [columns, rows] => {
-            let index = cell.table.table_index()?;
-            let current = index
-                .cell(row.get(), column.get())?
-                .map(|c| visual::cell_merge(c.xml()?))
-                .transpose()?
-                .unwrap_or_default();
+            let current = cell.merge_markers()?;
             let [old_width, old_height] = [current[0], current[1]].map(|n| n.unwrap_or(1) as usize);
             let width = columns.map_or(old_width, usize::from);
             let height = rows.map_or(old_height, usize::from);

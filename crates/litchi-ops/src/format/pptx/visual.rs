@@ -534,6 +534,17 @@ fn attribute(key: &str, a: &Attribute) -> Option<Value<'static>> {
     })
 }
 
+impl super::TableItem {
+    pub(in crate::format::pptx) fn merge_markers(&self) -> Result<[Option<i64>; 4]> {
+        self.table
+            .table_index()?
+            .cell(self.row as usize, self.column as usize)?
+            .map(|cell| cell_merge(cell.xml()?))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+}
+
 pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let tag = match reader.read_event().map_err(malformed)? {

@@ -736,6 +736,8 @@ fn overlaps_name_the_requested_axis_and_warning_mode_keeps_the_rest() {
             item
         });
         let batch = file.batch(items, mode).unwrap();
+        let undone = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert!(undone.to_bytes().unwrap() == file.to_bytes().unwrap());
         assert_eq!(prop(batch.file(), path, "rowspan"), None);
         assert_eq!(
             prop(batch.file(), "/slide[1]/table[1]/tr[2]/tc[1]", "vmerge"),
