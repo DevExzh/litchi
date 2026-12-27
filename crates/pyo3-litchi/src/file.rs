@@ -1305,9 +1305,11 @@ impl File {
     ///
     /// The leading ``meta`` item declares ``dumpVersion`` 2. For DOC it can
     /// also contain ``docFonts`` to preserve symbol and other font records.
-    /// Content the write verbs cannot rebuild (pictures, charts, fields,
-    /// comments) is skipped. With ``strict`` it raises instead. The GIL is
-    /// released while the document is walked.
+    /// A DOCX dump can end with a batch-only ``wordStories`` import for
+    /// headers, footers, notes and blocks with comments, pictures, fields
+    /// or other references. Replay the complete list once on a new DOCX.
+    /// Unreplayable content is skipped. With ``strict`` it raises instead.
+    /// The GIL is released while walking the document.
     ///
     /// Args:
     ///     strict: Raise UnsupportedError ("unsupported_element") when the

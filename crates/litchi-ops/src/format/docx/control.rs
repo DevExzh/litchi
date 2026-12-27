@@ -566,11 +566,3 @@ fn has_sdt(xml: &[u8]) -> bool {
             })
     })
 }
-
-impl Node<'_> {
-    pub(crate) fn has_inline_controls(&self) -> bool {
-        self.own_block()
-            .and_then(|b| b.indexed().ok())
-            .is_some_and(|b| has_sdt(b.xml_bytes()))
-    }
-}

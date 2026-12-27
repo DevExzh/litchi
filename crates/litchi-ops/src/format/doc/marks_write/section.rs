@@ -46,6 +46,7 @@ pub(crate) fn section_name(name: &str) -> bool {
 
 pub(super) fn add(
     doc: &super::Doc,
+    paragraph: Option<super::Position>,
     node: &super::NewNode<'_>,
     limits: &super::SemanticLimits,
 ) -> Result<(super::WriteCommit, super::Path<'static>)> {
@@ -59,13 +60,51 @@ pub(super) fn add(
     let key = props.iter().next().map_or("", |(key, _)| key.as_str());
     let values = insertion_values(doc, props)?;
     let mut edit = doc.native_edit(limits).map_err(|e| state_error(e, key))?;
-    let at = edit
-        .append_section(&values)
-        .map_err(|e| layout_error(e, props, key))?;
+    let at = match paragraph {
+        Some(view) => edit.split_section(doc.slot(view)?, &values),
+        None => edit.append_section(&values),
+    }
+    .map_err(|e| layout_error(e, props, key))?;
     Ok((
         doc.publish(edit, 1, limits)?,
         super::top_path("section", at.get()),
     ))
+}
+
+pub(in crate::format::doc) fn move_break(
+    node: &super::Node<'_>,
+    nav: &super::Nav<'_>,
+    placement: &super::Placement<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<super::WriteCommit> {
+    let doc = node.doc;
+    use super::super::edit::add_position;
+    use super::{LimitKind, Position, limit};
+    let section = super::section_index(node)?;
+    let count = doc.body_paragraph_count()?;
+    let gap = add_position(nav, count, Some(placement))?;
+    let blocks = doc.parsed().body_blocks()?;
+    let after = matches!(placement, super::Placement::After(_)) || gap == count;
+    let range = blocks
+        .get_kind(
+            litchi_doc::StoryBlockKind::Paragraph,
+            Position::new(gap.saturating_sub(usize::from(after))),
+        )
+        .ok_or_else(|| Error::new(Code::PathNotFound, "the DOC body has no paragraphs"))?
+        .cp_range();
+    limit(LimitKind::Operations, 1, limits.max_operations())?;
+    let mut edit = doc.native_edit(limits)?;
+    edit.move_section_break(
+        section,
+        if gap == 0 {
+            0
+        } else if after {
+            range.end()
+        } else {
+            range.start()
+        },
+    )?;
+    doc.publish(edit, 1, limits)
 }
 
 fn insertion_values(doc: &super::Doc, props: &Props<'_>) -> Result<Vec<V>> {
@@ -766,24 +805,27 @@ pub(in crate::format::doc) fn layout_error(
 /// A new DOC has one section. Collect representable properties even when
 /// an unrelated border or note setting needs a warning.
 #[inline(never)]
-pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
+pub(crate) fn replay_section(doc: &super::Doc, index: usize) -> (Props<'static>, bool) {
     use crate::Key;
     let reader = doc.parsed();
     let sections = reader.sections();
     let mut props = Props::new();
-    let [s] = sections else {
+    let Some(s) = sections.get(index) else {
         return (props, !sections.is_empty());
     };
-    let lines = reader.page_border_lines(0);
+    let lines = reader.page_border_lines(index);
+    let multiple = sections.len() > 1;
     let b = &s.page_borders;
     // The flat replay restores only the settings below. Check other
     // layout fields on the already parsed section without building props.
-    let mut skipped = s.page.vertical_justification != VerticalJustification::Top
-        || s.break_kind != BreakKind::NewPage
-        || s.page_numbering != Default::default()
-        || s.columns.equal() != Some((1, 720, false))
-        || s.behavior.right_to_left
-        || s.behavior.right_to_left_gutter
+    let mut skipped = !multiple
+        && (s.page.vertical_justification != VerticalJustification::Top
+            || s.break_kind != BreakKind::NewPage
+            || s.page_numbering != Default::default()
+            || s.columns.equal() != Some((1, 720, false))
+            || s.behavior.right_to_left
+            || s.behavior.right_to_left_gutter)
+        || s.columns.equal().is_none()
         || [b.top, b.left, b.bottom, b.right]
             .iter()
             .flatten()
@@ -791,9 +833,15 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     if s.behavior.different_first_page {
         props.push(Key::wire("titlePage"), true);
     }
-    for (i, spec) in SECTION_PROPS.iter().enumerate().skip(1) {
+    for (i, spec) in SECTION_PROPS.iter().enumerate() {
         let v = match i {
-            1..=10 if s.page != Default::default() => {
+            0 | 11..=13 | 15..=16 | 20..=22 if multiple => super::super::marks::section_value(s, i),
+            42 if multiple => {
+                skipped |= matches!(read(s, doc, lines, i), Some(Value::Token("docEnd")));
+                continue;
+            },
+            6 | 7 if multiple && !reader.explicit_side_margins(index)[i - 6] => continue,
+            1..=10 if s.page != Default::default() || multiple && matches!(i, 6 | 7) => {
                 // Gutter is a full unsigned word, even in files whose
                 // other page dimensions have been range checked.
                 if i == 10 && s.page.margins.gutter_twips > 31_680 {
@@ -864,6 +912,27 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
         if let Some(v) = v {
             let prop = super::super::metadata::replay_value(v);
             props.push(Key::wire(spec.name), prop);
+        }
+    }
+    if multiple {
+        // The source can carry a printer or layout value outside the
+        // writer's range. Omit just that key, while preserving other edges
+        // and settings. Each key occurs at most once in the fixed schema.
+        let page = &s.page;
+        let landscape = page.orientation == litchi_doc::section::PageOrientation::Landscape;
+        if index + 1 < sections.len()
+            && page.width_twips != page.height_twips
+            && (page.width_twips > page.height_twips) != landscape
+        {
+            props.retain(&mut |key, _| key != "orientation");
+        }
+        while let Err(error) = super::section_values(&props, Default::default(), None, Some(s)) {
+            skipped = true;
+            let before = props.len();
+            props.retain(&mut |key, _| Some(key) != error.property_wire());
+            if props.len() == before {
+                return (Props::new(), true);
+            }
         }
     }
     (props, skipped)

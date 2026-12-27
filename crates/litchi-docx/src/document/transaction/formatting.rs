@@ -46,6 +46,7 @@ mod append_bound;
 mod element;
 mod tail_runs;
 pub(crate) use append_bound::AppendBound;
+pub use append_bound::AppendSize;
 #[cfg(feature = "equation")]
 pub(crate) use element::ObjectRewrite;
 pub(crate) use element::{
@@ -512,10 +513,16 @@ pub(crate) struct ParagraphTail {
 }
 
 impl ParagraphTail {
-    pub(crate) fn new(edit: &Edit) -> Result<Self> {
+    pub(crate) fn new(edit: &mut Edit, at: BodyAnchor, count: usize) -> Result<Self> {
         edit.ensure_unmanaged("insert_formatted_paragraph")?;
+        edit.operations
+            .try_reserve(count)
+            .map_err(|source| crate::Error::Allocation {
+                resource: "document operation metadata",
+                source,
+            })?;
         let body = body(edit)?;
-        let child = body.insertion_limit();
+        let child = body.resolve(at)?;
         let offset = body
             .insertion_offset(child)
             .ok_or(Error::SemanticPrecondition)?;
@@ -546,7 +553,7 @@ impl ParagraphTail {
         let index = edit.operations.len() - self.first_operation;
         let position = Position::new(self.first_paragraph + index);
         let conformance = edit.projected.conformance;
-        let xml = paragraph_markup(
+        let mut xml = paragraph_markup(
             self.prefix.as_deref(),
             conformance,
             paragraph,
@@ -588,6 +595,11 @@ impl ParagraphTail {
                 maximum: super::MAX_DOCUMENT_NODES,
                 observed: super::MAX_DOCUMENT_NODES + 1,
             });
+        }
+        // The serializer reserves space for every run and paragraph property.
+        // Only an append can still grow a paragraph with subsequent run edits.
+        if self.first_paragraph < edit.projected.paragraph_count() {
+            xml.shrink_to_fit();
         }
         edit.operations.push(Operation::InsertParagraphFragment {
             child: Position::new(self.first_child + index),
@@ -635,10 +647,11 @@ impl ParagraphTail {
         // The same serializer wrote every fragment in the same body scope.
         // Derive the appended suffix from the first checked insertion when
         // every new paragraph inherits that scope without redeclaring it.
-        let layout = if operations.iter().all(|op| {
-            matches!(op, Operation::InsertParagraphFragment { xml, .. }
+        let layout = if self.first_paragraph == source.paragraph_count()
+            && operations.iter().all(|op| {
+                matches!(op, Operation::InsertParagraphFragment { xml, .. }
             if !super::contains_namespace_declaration_marker(xml))
-        }) {
+            }) {
             source.inserted_layout(
                 xml.len(),
                 self.offset,

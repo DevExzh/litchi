@@ -2,6 +2,7 @@
 
 use super::super::{Error, ParsedFormula, Result};
 use super::model::{CompilationContext, FormulaEncoding};
+use litchi_sheet::formula::classes::Slot;
 
 /// Compiles standards-defined Excel formula text to XLSB RPN tokens.
 ///
@@ -18,14 +19,24 @@ pub struct Compiler<'a> {
 
 impl<'a> Compiler<'a> {
     pub fn compile(formula: &'a str) -> Result<ParsedFormula> {
-        Self::compile_with_encoding(formula, FormulaEncoding::Cell, None)
+        Self::compile_with_encoding(
+            formula,
+            FormulaEncoding::Cell,
+            None,
+            Slot::root(false, false),
+        )
     }
 
     pub(crate) fn compile_with_context(
         formula: &'a str,
         context: &'a CompilationContext<'a>,
     ) -> Result<ParsedFormula> {
-        Self::compile_with_encoding(formula, FormulaEncoding::Cell, Some(context))
+        Self::compile_with_encoding(
+            formula,
+            FormulaEncoding::Cell,
+            Some(context),
+            Slot::root(false, false),
+        )
     }
 
     /// Compile a shared formula, encoding relative A1 references as
@@ -60,16 +71,30 @@ impl<'a> Compiler<'a> {
                 shared: true,
             },
             context,
+            Slot::root(false, false),
+        )
+    }
+
+    pub(crate) fn compile_array(
+        formula: &'a str,
+        context: Option<&'a CompilationContext<'a>>,
+    ) -> Result<ParsedFormula> {
+        Self::compile_with_encoding(
+            formula,
+            FormulaEncoding::Cell,
+            context,
+            Slot::root(false, true),
         )
     }
 
     /// Validation operands use offsets from the first target, but unlike
     /// shared cell formulas they can contain array constants.
-    pub(crate) fn compile_validation(
+    pub(crate) fn compile_rule(
         formula: &'a str,
         base_row: u32,
         base_col: u32,
         context: Option<&'a CompilationContext<'a>>,
+        root: Slot,
     ) -> Result<ParsedFormula> {
         Self::compile_with_encoding(
             formula,
@@ -79,13 +104,15 @@ impl<'a> Compiler<'a> {
                 shared: false,
             },
             context,
+            root,
         )
     }
 
-    fn compile_with_encoding(
+    pub(super) fn compile_with_encoding(
         formula: &'a str,
         encoding: FormulaEncoding,
         context: Option<&'a CompilationContext<'a>>,
+        root: Slot,
     ) -> Result<ParsedFormula> {
         let input = formula.strip_prefix('=').unwrap_or(formula).trim();
         if input.is_empty() {
@@ -96,14 +123,14 @@ impl<'a> Compiler<'a> {
             offset: 0,
             context,
         };
-        if let Some(formula) = compiler.compile_rpn(encoding, false)? {
+        if let Some(formula) = compiler.compile_rpn(encoding, false, root)? {
             return Ok(formula);
         }
         // The reader groups each operation for display. Near the wire limit
         // these extra PtgParen tokens alone can prevent replay.
         if input.contains('(') {
             compiler.offset = 0;
-            if let Some(formula) = compiler.compile_rpn(encoding, true)? {
+            if let Some(formula) = compiler.compile_rpn(encoding, true, root)? {
                 return Ok(formula);
             }
         }

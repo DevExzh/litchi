@@ -95,6 +95,10 @@ impl Layouts {
             .positions
             .range(slot)
             .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
+        let start = edit
+            .editor
+            .after_section_breaks(start, mark)
+            .map_err(Error::Invalid)?;
         self.spans.clear();
         if !edit
             .editor
@@ -157,6 +161,10 @@ impl Layouts {
             .positions
             .range(slot)
             .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
+        let start = edit
+            .editor
+            .after_section_breaks(start, mark)
+            .map_err(Error::Invalid)?;
         if self
             .revisions
             .iter()

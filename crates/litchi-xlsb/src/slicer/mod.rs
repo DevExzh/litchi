@@ -15,6 +15,7 @@ mod validation;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use codec::pivot_tables;
 pub use codec::{parse_cache, parse_views, write_cache, write_views};
 pub use edit::{Commit, Diagnostics, Edit, Error, LimitKind, Patch};
 pub use model::{

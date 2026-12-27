@@ -207,7 +207,7 @@ pub(crate) struct GroupFrame<'a> {
     pub(crate) kind: GroupKind,
     pub(crate) range: Range,
     pub(crate) formula: FormulaStreams<'a>,
-    always_calculate: bool,
+    flags: u8,
 }
 
 impl<'a> GroupFrame<'a> {
@@ -230,9 +230,6 @@ impl<'a> GroupFrame<'a> {
         } else {
             0
         };
-        if flags & !1 != 0 {
-            return Err(Error::InvalidFormula("BrtArrFmla has reserved flag bits"));
-        }
         let range = Range::parse_binary(data, limits)?;
         let (formula, consumed) = FormulaStreams::parse(streams, limits)?;
         if consumed != streams.len() {
@@ -245,7 +242,7 @@ impl<'a> GroupFrame<'a> {
             kind,
             range,
             formula,
-            always_calculate: flags & 1 != 0,
+            flags,
         })
     }
 
@@ -254,7 +251,8 @@ impl<'a> GroupFrame<'a> {
             kind: self.kind,
             range: self.range,
             formula: self.formula.into_owned(),
-            always_calculate: self.always_calculate,
+            always_calculate: self.flags & 1 != 0,
+            unused_flags: self.flags & !1,
         }
     }
 }
@@ -279,7 +277,7 @@ impl Group {
         let mut data = Vec::with_capacity(16 + flag_len + formula.len());
         data.extend_from_slice(&self.range.to_binary());
         if self.kind == GroupKind::Array {
-            data.push(u8::from(self.always_calculate));
+            data.push((self.unused_flags & !1) | u8::from(self.always_calculate));
         }
         data.extend_from_slice(&formula);
         Ok(data)

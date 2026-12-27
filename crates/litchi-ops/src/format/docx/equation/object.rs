@@ -48,7 +48,10 @@ impl ObjectMath {
     /// The `Equation Native` stream of the object of `node`, read once;
     /// `Err` says why it cannot be read. `None` without the `equation`
     /// feature.
-    fn native(&self, node: &Node<'_>) -> Option<&std::result::Result<Arc<Vec<u8>>, String>> {
+    pub(super) fn native(
+        &self,
+        node: &Node<'_>,
+    ) -> Option<&std::result::Result<Arc<Vec<u8>>, String>> {
         #[cfg(feature = "equation")]
         {
             Some(self.native.get_or_init(|| read_native(node, &self.object)))

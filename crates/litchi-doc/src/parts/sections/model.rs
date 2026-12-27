@@ -22,6 +22,8 @@ const MAX_VERTICAL_MARGIN_TWIPS: i16 = 31_665;
 #[derive(Debug, Clone, Default)]
 pub struct SectionsTable {
     pub(super) sections: Vec<Section>,
+    // Omitted side margins can differ from the typed defaults in Word.
+    pub(crate) side_margins: Vec<[bool; 2]>,
     // Full-colour lines are sparse. Keep the public Word 97 model intact,
     // including art borders, which have no paragraph line equivalent.
     pub(crate) lines: Vec<(usize, [Option<crate::parts::pap::Border>; 4])>,

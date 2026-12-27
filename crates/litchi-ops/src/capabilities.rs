@@ -3246,8 +3246,19 @@ impl Element {
     #[must_use]
     pub fn property<'k>(&self, key: impl Into<crate::props::Key<'k>>) -> Option<Property> {
         let key = key.into();
-        self.properties()
-            .find(|property| property.name() == key.as_str())
+        let data = self.data();
+        // Whether a key is native depends on its name alone. Compare the
+        // names first, so that only the hit takes that test.
+        let spec = data
+            .props
+            .iter()
+            .chain(data.seeds)
+            .find(|spec| spec.name == key.as_str())?;
+        Properties {
+            props: std::slice::from_ref(spec).iter().chain(&[]),
+            ..self.properties()
+        }
+        .next()
     }
 
     /// The gap when the format has the element but Litchi cannot read it
@@ -3515,7 +3526,7 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series" | "pivottable"
+                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series"
                 ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "doc")]
@@ -4502,12 +4513,22 @@ const fn format_name(format: FileFormat) -> &'static str {
 
 impl Serialize for Capabilities {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut report = serializer.serialize_struct("Capabilities", 7)?;
+        let replay = cfg!(feature = "docx")
+            && self.format == Some(FileFormat::Docx)
+            && self.verb(Verb::Batch).is_supported();
+        let mut report = serializer.serialize_struct("Capabilities", 7 + usize::from(replay))?;
         report.serialize_field("format", &self.format.map(format_name))?;
         report.serialize_field("state", self.state.as_str())?;
         match self.retains_source {
             Some(retains) => report.serialize_field("retainsSource", &retains)?,
             None => report.skip_field("retainsSource")?,
+        }
+        #[cfg(feature = "docx")]
+        if replay {
+            report.serialize_field(
+                "batchReplay",
+                &crate::format::docx::stories::Stories::descriptor(),
+            )?;
         }
         report.serialize_field("verbs", &VerbsJson(self))?;
         report.serialize_field("views", &ViewsJson(self))?;
