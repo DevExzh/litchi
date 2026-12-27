@@ -9,6 +9,38 @@ enum Change<'a> {
 }
 
 impl super::Package {
+    /// Continue from published slide XML without copying and reopening the ZIP.
+    /// A structural revision or managed source still needs ordinary publication.
+    #[doc(hidden)]
+    pub fn materialize_slide_batch(&self) -> Result<Option<crate::Package>> {
+        if self.topology.is_some()
+            || self.deferred.is_some()
+            || self.owner.package.execution_context().is_some()
+        {
+            return Ok(None);
+        }
+        let mut graph = self.owner.package.to_opc_package_preserving_source()?;
+        let mut replace = |name: &super::PackURI, bytes| {
+            let original = graph.get_part(name)?.blob_arc();
+            graph.try_replace_owned_xml_part_bytes(name, &original, bytes)
+        };
+        if let Some(bytes) = self.root.edited_bytes() {
+            replace(self.owner._presentation.source_partname(), bytes)?;
+        }
+        for slide in self.overlays.iter() {
+            if let Some(bytes) = slide.xml.edited_bytes() {
+                replace(&slide.part_uri, bytes)?;
+            }
+        }
+        self.check()?;
+        crate::Package::from_opc_package_with_provenance_and_semantic_limits(
+            graph,
+            true,
+            self.owner.semantic_limits.clone(),
+        )
+        .map(Some)
+    }
+
     /// Check a possible cancellation after exhausting the slide overlay budget.
     #[doc(hidden)]
     pub fn same_eager_content(&self, other: &crate::Package) -> Result<bool> {

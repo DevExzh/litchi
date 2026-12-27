@@ -43,14 +43,32 @@ impl Pptx {
             .is_some_and(|r| r.slide_batch_full())
     }
 
+    pub(super) fn release_slide_scenes(&self) {
+        if let super::super::PptxOwner::Source(owner) = &self.0.owner {
+            owner.trim_scene_cache();
+        }
+    }
+
     // Retry only the native slide bound. An equal assignment or another
     // edit on an existing overlay can still succeed on a full revision.
     pub(in crate::format::pptx) fn continue_eagerly(&self, error: Error) -> Result<Self> {
         if !slide_limit(&error) || !self.is_source_backed() {
             return Err(error);
         }
+        self.resume_slide_batch()
+    }
+
+    pub(super) fn resume_slide_batch(&self) -> Result<Self> {
+        self.release_slide_scenes();
         let source = self.editable_owner_for_write()?;
-        Ok(self.adopt_opened(self.eager_base(&source)?, true))
+        let package = if let super::Editable::Source(owner) = &source
+            && let Some(package) = owner.materialize_slide_batch()?
+        {
+            std::sync::Arc::new(package)
+        } else {
+            self.eager_base(&source)?
+        };
+        Ok(self.adopt_opened(package, true))
     }
 
     pub(super) fn set_across_slides(

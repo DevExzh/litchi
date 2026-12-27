@@ -34,15 +34,26 @@ pub(super) fn publish(
     } else {
         let (after, commit) = commit_native(base, source, edit, cut)?;
         *budget = budget.saturating_sub(commit.snapshot_bytes());
+        base.release_slide_scenes();
         *base = after;
         items.drain(..cut);
         Some(commit)
     };
-    *base = base.continue_eagerly(error)?;
-    let owner = base.editable_owner()?;
-    let mut edit = new_native_edit_with_snapshot_budget(base, &owner, *budget)?;
-    let n = stage_all(&mut edit, items, changes)?;
-    let (after, commit) = commit_native(base, owner, edit, n)?;
+    // The native editor owns its input. Release the extra eager handle
+    // before it copies the graph for writing. Only a failed edit needs it
+    // again for the prefix search.
+    let opened = base.resume_slide_batch()?;
+    let mut edit = new_native_edit_with_snapshot_budget(base, &opened.editable_owner()?, *budget)?;
+    drop(opened);
+    let result = stage_all(&mut edit, items, changes)
+        .and_then(|n| commit_native(base, base.editable_owner()?, edit, n));
+    let (after, commit) = match result {
+        Ok(value) => value,
+        Err(failure) => {
+            *base = base.resume_slide_batch()?;
+            return Err(failure);
+        },
+    };
     Ok((
         after,
         match prefix {

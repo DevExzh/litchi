@@ -2410,7 +2410,11 @@ fn commit_native(
             let target = Editable::Eager(Arc::new(target));
             let after = if changed {
                 match &target {
-                    Editable::Eager(package) => base.adopt_eager(package.clone()),
+                    Editable::Eager(package) => base.adopt_opened(
+                        package.clone(),
+                        base.resumed()
+                            || matches!(&source, Editable::Source(p) if p.slide_batch_full()),
+                    ),
                     Editable::Source(_) => unreachable!("eager edit produced source target"),
                 }
             } else {
