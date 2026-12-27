@@ -583,11 +583,11 @@ fn read_spans(
     let table = select_sheet(xml, spans, sheet)?;
     let mut out = Features::default();
     let positions = cell_positions(xml, spans, table)?;
-    let mut graphics = None;
+    let mut scope = drawing::fields::Scope::default();
     for (index, kind, cell) in drawing::locations(spans, table, &positions) {
         drawings.push(index);
         out.drawings
-            .push(drawing(xml, spans, index, kind, cell, &mut graphics)?);
+            .push(drawing(xml, spans, index, kind, cell, &mut scope)?);
     }
     // Conditional formats.
     for container in children(spans, table, CALCEXT, "conditional-formats") {
@@ -740,18 +740,19 @@ fn child_text(
         .filter(|text| !text.is_empty()))
 }
 
+#[inline(never)]
 fn drawing(
     xml: &str,
     spans: &[Span],
     index: usize,
     kind: DrawingKind,
     cell: Option<(u32, u32)>,
-    graphics: &mut Option<BTreeMap<String, usize>>,
+    scope: &mut drawing::fields::Scope,
 ) -> Result<Drawing> {
     let span = &spans[index];
     // Read the frame tag once. Its name, style, end cell and geometry
     // would otherwise each open another XML reader on the same bytes.
-    let attributes = drawing::fields::attributes(xml, spans, index)?;
+    let attributes = scope.attributes(xml, spans, index)?;
     let field = |key: &str| {
         attributes
             .iter()
@@ -764,9 +765,16 @@ fn drawing(
     let image = drawing::direct(spans, index, DRAW, "image")
         .first()
         .and_then(|image| {
-            drawing::fields::read(xml, spans, *image, "xlink:href")
-                .ok()
-                .flatten()
+            let child = &spans[*image];
+            if field("xmlns:xlink") == Some(XLINK)
+                && !xml[child.start..child.tag_end].contains("xmlns:")
+            {
+                attribute(xml, child, b"xlink:href")
+            } else {
+                drawing::fields::read(xml, spans, *image, "xlink:href")
+            }
+            .ok()
+            .flatten()
         });
     let geometry = match span.local.as_str() {
         "custom-shape" => drawing::direct(spans, index, DRAW, "enhanced-geometry")
@@ -794,20 +802,20 @@ fn drawing(
     let mut line = None;
     if kind == DrawingKind::Shape
         && let Some(name) = field("draw:style-name")
-        && let Some(&at) = graphics
+        && let Some(tag) = scope
+            .graphics
             .get_or_insert_with(|| drawing::fields::graphics(xml, spans))
             .get(name)
     {
-        let read = |key| drawing::fields::read(xml, spans, at, key);
-        fill = match read("draw:fill")?.as_deref() {
+        fill = match attr_in(tag, "draw:fill").as_deref() {
             Some("none") => Some(None),
-            Some("solid") => read("draw:fill-color")?.map(Some),
+            Some("solid") => attr_in(tag, "draw:fill-color").map(Some),
             _ => None,
         };
-        line = match read("draw:stroke")?.as_deref() {
+        line = match attr_in(tag, "draw:stroke").as_deref() {
             Some("none") => Some(None),
-            Some(_) => read("svg:stroke-color")?
-                .map(|color| Some((color, read("svg:stroke-width").ok().flatten()))),
+            Some(_) => attr_in(tag, "svg:stroke-color")
+                .map(|color| Some((color, attr_in(tag, "svg:stroke-width")))),
             None => None,
         };
     }
