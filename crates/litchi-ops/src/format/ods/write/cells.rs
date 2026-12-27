@@ -321,7 +321,6 @@ impl CellAssignments {
                     typed::convert(value, kind)
                         .map_err(|error| cell_type::spelled(props, error))?,
                 ));
-                out.kind = None;
             }
         }
         if let Some((number, token)) = props.cell_number() {
@@ -351,7 +350,7 @@ impl CellAssignments {
     pub(super) fn is_content_only(&self) -> bool {
         self.extras.is_none()
             && self.number.is_none()
-            && self.kind.is_none()
+            && (self.kind.is_none() || self.value.is_some())
             && self.merge.is_none()
             && self.style.is_none()
             && self.format.is_empty()
@@ -395,7 +394,9 @@ impl CellAssignments {
         }
         let replacement = if let Some(number) = inferred {
             Some(number.clone())
-        } else if let Some(kind) = self.kind {
+        } else if let Some(kind) = self.kind
+            && self.value.is_none()
+        {
             if cell.formula.is_some() {
                 return Err(
                     refusal(Code::UnsupportedProperty, cell_type::STORED_FORMULA)
@@ -412,8 +413,18 @@ impl CellAssignments {
                 .as_ref()
                 .map(|value| value.clone().unwrap_or((CellValue::Empty, String::new())))
         };
-        if let Some((new_value, mut new_text)) = replacement {
-            if cell.value == new_value
+        if let Some((mut new_value, mut new_text)) = replacement {
+            // Preserve the stored currency code or percentage and its display
+            // when a plain value assignment repeats the underlying amount.
+            if self.kind.is_none()
+                && let CellValue::Number(n) = &new_value
+                && let CellValue::Percentage(old) | CellValue::Currency { value: old, .. } =
+                    &cell.value
+                && old == n
+            {
+                new_value.clone_from(&cell.value);
+                new_text.clone_from(&cell.text);
+            } else if cell.value == new_value
                 && matches!(new_value, CellValue::Number(_))
                 && crate::import::same_decimal(&cell.text, &new_text)
             {

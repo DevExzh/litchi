@@ -40,3 +40,21 @@ fn retyping_percentage_and_currency_uses_the_raw_number() {
         }
     }
 }
+
+#[cfg(feature = "ods")]
+#[test]
+fn same_numeric_assignment_preserves_percentage_and_currency() {
+    let book = formats();
+    let before = book.to_bytes().unwrap();
+    for (at, value) in [("/sheet[1]/A2", 0.401), ("/sheet[1]/A3", 12345.0)] {
+        let args = [format!("value={value:e}")];
+        for props in [
+            Props::from_cli(&args).unwrap(),
+            Props::from_wire([("value", value)]),
+        ] {
+            let edit = book.edit(|tx| tx.set(at, props)).unwrap();
+            assert!(!edit.diagnostics().changed());
+            assert_eq!(edit.file().to_bytes().unwrap(), before);
+        }
+    }
+}
