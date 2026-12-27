@@ -564,28 +564,56 @@ fn unsupported_box_children_are_named_on_text_edits() {
                 "{error}"
             );
         }
-        // The text is the only refused property, under the caller's spelling.
-        let items = crate::batch::from_bytes(
-            br#"[{"command":"set","path":"/body/textbox[1]","props":{"Text":"new","alt":"Note"}}]"#,
-            &Default::default(),
-        )
-        .unwrap();
-        let error = file.batch(&items, crate::BatchMode::Atomic).unwrap_err();
-        assert_eq!(error.property_wire(), Some("Text"));
-        for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
-            let options = crate::batch::Options::new()
-                .mode(mode)
-                .unsupported(crate::batch::Unsupported::Warn);
-            let commit = file.batch_with(&items, &options).unwrap();
-            let crate::ItemResult::Applied(result) = &commit.value()[0] else {
-                panic!("{:?}", commit.value());
-            };
-            assert_eq!(result.warnings.len(), 1);
-            assert_eq!(result.warnings[0].property_wire(), Some("Text"));
-            assert!(
-                doc_xml(commit.file()).contains(r#"descr="Note""#),
-                "{mode:?}"
-            );
-        }
+        check_box_warning(&file);
     }
+}
+
+#[test]
+fn text_box_inline_content_survives_a_warned_text_set() {
+    for inline in [
+        r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#,
+        r#"<w:hyperlink w:anchor="Test"><w:r><w:t>x</w:t></w:r></w:hyperlink>"#,
+        r#"<w:ins w:id="1" w:author="Ann"><w:r><w:t>x</w:t></w:r></w:ins>"#,
+        "<w:sdt><w:sdtContent><w:r><w:t>x</w:t></w:r></w:sdtContent></w:sdt>",
+    ] {
+        let body = alternate_box().replace(
+            "<w:txbxContent><w:p>",
+            &format!("<w:txbxContent><w:p>{inline}"),
+        );
+        let changed = check_box_warning(&open(&body, false));
+        assert_eq!(changed.matches(inline).count(), 2);
+    }
+}
+
+fn check_box_warning(file: &crate::File) -> String {
+    let items = crate::batch::from_bytes(
+        br#"[{"command":"set","path":"/body/textbox[1]","props":{"Text":"new","alt":"Note"}}]"#,
+        &Default::default(),
+    )
+    .unwrap();
+    let error = file.batch(&items, crate::BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.property_wire(), Some("Text"));
+    for mode in [crate::BatchMode::Atomic, crate::BatchMode::BestEffort] {
+        let options = crate::batch::Options::new()
+            .mode(mode)
+            .unsupported(crate::batch::Unsupported::Warn);
+        let commit = file.batch_with(&items, &options).unwrap();
+        let crate::ItemResult::Applied(result) = &commit.value()[0] else {
+            panic!("{:?}", commit.value());
+        };
+        assert_eq!(result.warnings.len(), 1);
+        assert_eq!(result.warnings[0].property_wire(), Some("Text"));
+        assert!(
+            doc_xml(commit.file()).contains(r#"descr="Note""#),
+            "{mode:?}"
+        );
+    }
+    doc_xml(
+        file.apply_with(
+            &items[0],
+            &crate::batch::Options::new().unsupported(crate::batch::Unsupported::Warn),
+        )
+        .unwrap()
+        .file(),
+    )
 }
