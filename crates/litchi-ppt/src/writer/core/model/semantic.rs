@@ -412,6 +412,7 @@ impl Builder {
             comments: Vec::new(),
             timing: None,
             transition: None,
+            transition_sound: None,
             header_footer: None,
         });
         Ok(index)

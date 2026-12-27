@@ -64,7 +64,7 @@ pub fn read_slide_content(package: &crate::Package) -> Result<Deck> {
 fn read_deck(
     package: &crate::Package,
     used_layouts_only: bool,
-    shared: Option<&mut HashMap<String, crate::media_parts::Data>>,
+    shared: Option<&mut super::MediaAssets>,
 ) -> Result<Deck> {
     let opc = package.opc()?;
     let mut reader = Reader {
@@ -433,6 +433,14 @@ impl Reader<'_> {
                 );
                 continue;
             };
+            if let Some(shared) = &mut self.media.shared
+                && self
+                    .opc
+                    .get_part(name)
+                    .is_ok_and(|part| contains(part.blob(), b":snd"))
+            {
+                shared.read_cues(self.opc, name, index, &slide.root, 0);
+            }
             let (master, layout, mut inherited) = slide_layouts[index]
                 .as_ref()
                 .and_then(|layout| layout_index.get(layout.as_str()))

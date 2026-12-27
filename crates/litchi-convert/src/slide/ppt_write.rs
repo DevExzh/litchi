@@ -564,6 +564,13 @@ impl Writer<'_, '_, '_> {
                     .builder
                     .slide_shape_count(number)
                     .map_err(write_error)?;
+                self.sounds.actions(
+                    number,
+                    shape.id,
+                    (after == before + 1).then_some(before),
+                    location,
+                    self.recorder,
+                )?;
                 if slide.timing.is_some() {
                     super::animation::index_target(
                         &mut targets,
@@ -618,6 +625,8 @@ impl Writer<'_, '_, '_> {
                     )?;
                 }
             }
+            self.sounds
+                .actions(number, 0, None, location, self.recorder)?;
             if let Some(transition) = slide.transition {
                 self.transition(number, transition, location)?;
             }

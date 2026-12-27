@@ -23,7 +23,7 @@ impl Writer<'_> {
         }
         let shared = payload.target.as_ref().filter(|name| {
             payload.bytes.is_empty()
-                && (self.shared.contains_key(*name) || self.waves.contains_key(*name))
+                && (self.shared.parts.contains_key(*name) || self.waves.contains_key(*name))
         });
         let wave = kind == MediaKind::Audio
             && (shared.is_some() || !payload.bytes.is_empty())
@@ -52,6 +52,7 @@ impl Writer<'_> {
             }
             self.waves.insert(key.clone(), self.media_parts.len());
             self.shared
+                .parts
                 .remove(key)
                 .map(|d| d.try_into_vec().unwrap_or_else(|d| d.to_vec()))
                 .unwrap_or_default()
@@ -77,5 +78,58 @@ impl Writer<'_> {
         self.media_parts
             .push((name.clone(), payload.content_type.clone(), bytes));
         format!("../media/{}", file_name(&name))
+    }
+}
+
+impl Writer<'_> {
+    pub(super) fn write_cues(&mut self, shape: u32, xml: &mut String, part: &mut PartDraft) {
+        use crate::authoring::{OpaquePayload, SoundTrigger};
+        use std::fmt::Write as _;
+        if self.shared.cues.is_empty() {
+            return;
+        }
+        let Some(cues) = self.shared.cues.remove(&(self.current_slide, shape)) else {
+            return;
+        };
+        for cue in cues {
+            let Some(key) = cue.target else { continue };
+            let payload = OpaquePayload {
+                content_type: "audio/wav".into(),
+                bytes: Vec::new(),
+                target: None,
+                media_kind: Some(MediaKind::Audio),
+            };
+            let target = self.media_target(&payload, Some(&key));
+            let id = part.relate(rt::AUDIO, target, false);
+            let name = super::escape(&cue.name);
+            match cue.trigger {
+                SoundTrigger::Transition => {
+                    if xml.is_empty() {
+                        xml.push_str("<p:transition>");
+                    } else if xml.ends_with("</p:transition>") {
+                        xml.truncate(xml.len() - "</p:transition>".len());
+                    }
+                    let _ = write!(
+                        xml,
+                        r#"<p:sndAc><p:stSnd><p:snd r:embed="{id}" name="{name}"/></p:stSnd></p:sndAc></p:transition>"#
+                    );
+                },
+                SoundTrigger::Click | SoundTrigger::Hover => {
+                    let tag = if cue.trigger == SoundTrigger::Click {
+                        "hlinkClick"
+                    } else {
+                        "hlinkHover"
+                    };
+                    if cue.trigger == SoundTrigger::Click && xml.ends_with("/>") {
+                        xml.truncate(xml.len() - 2);
+                        xml.push('>');
+                    } else {
+                        let _ = write!(xml, r#"<a:{tag} r:id="">"#);
+                    }
+                    let _ = write!(xml, r#"<a:snd r:embed="{id}" name="{name}"/></a:{tag}>"#);
+                },
+                SoundTrigger::Unsupported => {},
+            }
+        }
     }
 }

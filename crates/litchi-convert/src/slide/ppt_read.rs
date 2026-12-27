@@ -6,6 +6,7 @@
 //! reference ([MS-PPT] 2.9.78), placeholders from the client data.
 
 mod inheritance;
+mod sounds;
 use inheritance::{BulletLosses, BulletStyle, Level, MasterText, nondefault_wrap};
 
 use std::collections::HashMap;
@@ -292,7 +293,7 @@ struct Reader<'p, 'r, 'o> {
     deck_images: Vec<Image>,
     slide_ids: Vec<u32>,
     objects: HashMap<u32, litchi_ppt::embedded::object::Definition>,
-    media: HashMap<String, litchi_pptx::media_parts::Data>,
+    media: super::model::MediaAssets,
     objects_by_id: Option<litchi_ppt::external_media::Collection>,
     sounds: Option<litchi_ppt::sound_collection::Collection<'p>>,
     retained_media_bytes: usize,
@@ -348,7 +349,7 @@ pub(crate) fn read(
         deck_images: Vec::new(),
         slide_ids,
         objects: HashMap::new(),
-        media: HashMap::new(),
+        media: Default::default(),
         objects_by_id: None,
         sounds: None,
         retained_media_bytes: 0,
@@ -923,6 +924,7 @@ impl Reader<'_, '_, '_> {
             if notes.is_some() {
                 self.recorder.converted(Category::SpeakerNotes, 1);
             }
+            self.slide_sounds(slide, index)?;
             let timing = slide.timing();
             let transition = slide
                 .transition()
@@ -1369,6 +1371,7 @@ impl Reader<'_, '_, '_> {
             })
             .map(|kind| Placeholder { kind, index: 0 });
         let actions = shape.interactions().unwrap_or_default();
+        self.shape_sounds(&actions, host, shape.id(), location)?;
         let click = self.click(&actions);
 
         // On save PowerPoint can replace a picture without a poster by a
@@ -1672,13 +1675,14 @@ impl Reader<'_, '_, '_> {
 
     fn wave_part(&mut self, id: u32) -> Option<String> {
         let target = format!("/ppt/media/sound{id}.wav");
-        if !self.media.contains_key(&target) {
+        if !self.media.parts.contains_key(&target) {
             if self.sounds.is_none() {
                 self.sounds = self.presentation.embedded_sounds().ok()?;
             }
             let sound = self.sounds.as_ref()?.get(id)?;
             super::wave::duration(sound.data)?;
             self.media
+                .parts
                 .insert(target.clone(), sound.data.to_vec().into());
         }
         Some(target)

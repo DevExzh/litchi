@@ -20,5 +20,5 @@ fn binary_sound_is_held_once_outside_the_frames() {
         })
         .unwrap();
     assert!(payload.bytes.is_empty());
-    assert!(deck.media[payload.target.as_ref().unwrap()].starts_with(b"RIFF"));
+    assert!(deck.media.parts[payload.target.as_ref().unwrap()].starts_with(b"RIFF"));
 }

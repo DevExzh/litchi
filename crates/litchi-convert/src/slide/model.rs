@@ -6,7 +6,7 @@ pub(crate) use litchi_pptx::authoring::*;
 /// A presentation together with the document properties specific to its source.
 pub(crate) struct SourceDeck {
     pub deck: Deck,
-    pub media: std::collections::HashMap<String, litchi_pptx::media_parts::Data>,
+    pub media: MediaAssets,
     pub thumbnail: Option<super::metadata::Thumbnail>,
     pub document_summary: Option<litchi_ole_common::property_set::Stream>,
 }

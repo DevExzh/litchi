@@ -1,0 +1,50 @@
+use super::*;
+
+fn with_cues() -> Vec<u8> {
+    let mut button = Shape::new(2, ShapeKind::Shape { text_box: true });
+    button.xfrm = audio(2, WAV, None).xfrm;
+    button.name = Some("Switch".into());
+    button.text = Some(authoring::TextBody::plain("Switch"));
+    let original = authored(vec![button, audio(3, WAV, None)]);
+    rewrite_slide(&original, |xml| {
+        let id = xml
+            .split_once("<a:audioFile r:link=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        xml.replace("name=\"Switch\"/>",&format!(r#"name="Switch"><a:hlinkClick r:id=""><a:snd r:embed="{id}" name="Click"/></a:hlinkClick><a:hlinkHover r:id=""><a:snd r:embed="{id}" name="Hover"/></a:hlinkHover></p:cNvPr>"#))
+           .replace("</p:sld>",&format!(r#"<p:transition><p:fade/><p:sndAc><p:stSnd><p:snd r:embed="{id}" name="Slide"/></p:stSnd></p:sndAc></p:transition></p:sld>"#))
+    })
+}
+
+#[test]
+fn a_frame_click_hover_and_transition_share_one_sound() {
+    let ppt = convert_ok(&with_cues(), FileFormat::Ppt, "actions");
+    assert_eq!(ppt.report.converted(Category::Media), 4);
+    let pres = litchi_ppt::Package::from_bytes(&ppt.output)
+        .unwrap()
+        .presentation()
+        .unwrap();
+    assert_eq!(pres.embedded_sounds().unwrap().unwrap().sounds.len(), 1);
+    let back = convert_ok(&ppt.output, FileFormat::Pptx, "read actions");
+    let xml = slide_xml(&back.output, 1);
+    assert!(xml.contains("<a:hlinkClick") && xml.contains("<a:hlinkHover"));
+    assert_eq!(xml.matches("<a:snd ").count(), 2);
+    assert!(xml.contains("<p:sndAc>"));
+    assert_eq!(wave_parts(&back.output), [WAV]);
+}
+
+#[test]
+fn unsupported_animation_sound_has_its_own_finding() {
+    let source = rewrite_slide(&authored(vec![audio(2, WAV, None)]), |xml| {
+        xml.replace("</p:sld>",r#"<p:timing><p:tnLst><p:audio><p:cMediaNode><p:tgtEl><p:sndTgt name="Chime" r:embed="rId2"/></p:tgtEl></p:cMediaNode></p:audio></p:tnLst></p:timing></p:sld>"#)
+    });
+    let ppt = convert_ok(&source, FileFormat::Ppt, "animation");
+    assert!(
+        ppt.report
+            .findings_in(Category::Media)
+            .any(|loss| loss.to_string().contains("Chime"))
+    );
+}

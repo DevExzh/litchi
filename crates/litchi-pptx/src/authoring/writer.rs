@@ -126,7 +126,7 @@ impl PartDraft {
 /// Returns an error when the assembled package cannot be serialized or
 /// reopened.
 pub fn write(deck: &Deck) -> Result<crate::Package> {
-    let opc = assemble_parts(deck, Images::Borrowed(&deck.images), HashMap::new())?;
+    let opc = assemble_parts(deck, Images::Borrowed(&deck.images), Default::default())?;
     let mut bytes = Vec::new();
     opc.write_to(&mut bytes)
         .map_err(|error| write_error(error.to_string()))?;
@@ -140,7 +140,7 @@ pub fn write(deck: &Deck) -> Result<crate::Package> {
 ///
 /// Returns an error if a part or relationship cannot be constructed.
 pub fn assemble(deck: Deck) -> Result<OpcPackage> {
-    assemble_with_media(deck, HashMap::new())
+    assemble_with_media(deck, Default::default())
 }
 
 /// Assemble a deck whose media payloads refer to shared parts by target name.
@@ -148,10 +148,7 @@ pub fn assemble(deck: Deck) -> Result<OpcPackage> {
 /// # Errors
 ///
 /// Returns an error if a part or relationship cannot be constructed.
-pub fn assemble_with_media(
-    mut deck: Deck,
-    shared: HashMap<String, crate::media_parts::Data>,
-) -> Result<OpcPackage> {
+pub fn assemble_with_media(mut deck: Deck, shared: super::MediaAssets) -> Result<OpcPackage> {
     let images = std::mem::take(&mut deck.images);
     assemble_parts(&deck, Images::Owned(images), shared)
 }
@@ -179,7 +176,7 @@ impl Images<'_> {
 fn assemble_parts<'a>(
     deck: &'a Deck,
     images: Images<'a>,
-    shared: HashMap<String, crate::media_parts::Data>,
+    shared: super::MediaAssets,
 ) -> Result<OpcPackage> {
     let mut writer = Writer {
         deck,
@@ -187,6 +184,7 @@ fn assemble_parts<'a>(
         media: HashMap::new(),
         media_parts: Vec::new(),
         shared,
+        current_slide: usize::MAX,
         waves: HashMap::new(),
         embedded_parts: Vec::new(),
         next_media: 1,
@@ -247,7 +245,8 @@ struct Writer<'d> {
     /// Model image index to media part name (`None` when dropped).
     media: HashMap<usize, Option<String>>,
     media_parts: Vec<(String, String, Vec<u8>)>,
-    shared: HashMap<String, crate::media_parts::Data>,
+    shared: super::MediaAssets,
+    current_slide: usize,
     waves: HashMap<String, usize>,
     embedded_parts: Vec<(String, String, Vec<u8>)>,
     next_media: usize,
@@ -457,9 +456,11 @@ impl Writer<'_> {
                 ),
                 false,
             );
+            self.current_slide = index;
             let mut tree = self.tree(&slide.shapes, &mut part)?;
             let background = self.background(slide.background.as_ref(), &mut part)?;
-            let transition = slide.transition.map(transition_xml).unwrap_or_default();
+            let mut transition = slide.transition.map(transition_xml).unwrap_or_default();
+            self.write_cues(0, &mut transition, &mut part);
             let timing = slide
                 .timing
                 .as_ref()
@@ -697,7 +698,7 @@ impl Writer<'_> {
     ) -> Result<()> {
         let id = ids.take(shape.id);
         let name = shape.name.clone().unwrap_or_else(|| format!("Shape {id}"));
-        let click = match &shape.click {
+        let mut click = match &shape.click {
             Some(link) => link_xml("a:hlinkClick", link, part),
             None if matches!(&shape.kind, ShapeKind::Opaque {
                 what: super::model::Opaque::Media, payload: Some(payload), ..
@@ -707,6 +708,9 @@ impl Writer<'_> {
             },
             None => String::new(),
         };
+        if shape.id != 0 {
+            self.write_cues(shape.id, &mut click, part);
+        }
         let mut c_nv_pr = format!(
             "<p:cNvPr id=\"{id}\" name=\"{}\"{}{}",
             escape(&name),

@@ -248,11 +248,21 @@ fn stream_offset(ppt_stream: &[u8]) -> Result<u32, WriteError> {
 /// A transition owns this record when set; per-slide timing is emitted only
 /// when the slide has no transition. The hidden flag from the timing model is
 /// preserved in either case.
-fn build_slide_info_atom(slide: &WritableSlide) -> Result<Option<Vec<u8>>, WriteError> {
+fn build_slide_info_atom(
+    slide: &WritableSlide,
+    ids: &std::collections::HashMap<u32, u32>,
+) -> Result<Option<Vec<u8>>, WriteError> {
     if let Some(ref transition) = slide.transition {
         // A valid transition is an 8-byte header plus a 16-byte payload.
         let mut record = crate::transition::writer::write_transition(transition)
             .map_err(|error| WriteError::InvalidData(error.to_string()))?;
+        if let Some(id) = slide.transition_sound {
+            let sound = ids
+                .get(&id)
+                .ok_or_else(|| WriteError::InvalidData("missing transition sound".into()))?;
+            record[12..16].copy_from_slice(&sound.to_le_bytes());
+            record[18] |= 1 << 4;
+        }
         if slide.timing.as_ref().is_some_and(|timing| timing.hidden) {
             // fHidden is bit 2 of effectTransitionFlags (payload offset 10)
             let flags = u16::from_le_bytes([record[18], record[19]]) | (1 << 2);
@@ -489,7 +499,7 @@ impl Builder {
                 ppt_stream.extend_from_slice(&slide_atom.build()?);
 
                 // SSSlideInfoAtom (MS-PPT 2.6.6) for the transition and/or per-slide timing
-                if let Some(record) = build_slide_info_atom(slide)? {
+                if let Some(record) = build_slide_info_atom(slide, &sound_id_mapping)? {
                     ppt_stream.extend_from_slice(&record);
                 }
 

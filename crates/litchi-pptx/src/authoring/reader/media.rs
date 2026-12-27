@@ -15,15 +15,15 @@ use crate::media_parts::{Data, Kind, Picture, package};
 /// Returns an error when the presentation part cannot be read.
 pub fn read_slide_content_with_media(
     package: &crate::Package,
-) -> crate::Result<(crate::authoring::Deck, HashMap<String, Data>)> {
-    let mut shared = HashMap::new();
+) -> crate::Result<(crate::authoring::Deck, crate::authoring::MediaAssets)> {
+    let mut shared = crate::authoring::MediaAssets::default();
     let deck = super::read_deck(package, true, Some(&mut shared))?;
     Ok((deck, shared))
 }
 
 #[derive(Default)]
 pub(super) struct SlideMedia<'a> {
-    pub(super) shared: Option<&'a mut HashMap<String, Data>>,
+    pub(super) shared: Option<&'a mut crate::authoring::MediaAssets>,
     pub(super) owner: Option<PackURI>,
     pub(super) pictures: HashMap<u32, Picture>,
 }
@@ -46,6 +46,7 @@ impl SlideMedia<'_> {
         let resource = picture.resource?;
         let bytes = if let Some(shared) = &mut self.shared {
             shared
+                .parts
                 .entry(resource.part_name.clone())
                 .or_insert(resource.data);
             Vec::new()
@@ -61,5 +62,71 @@ impl SlideMedia<'_> {
             }),
             target: Some(resource.part_name),
         })
+    }
+}
+
+impl crate::authoring::MediaAssets {
+    pub(super) fn read_cues(
+        &mut self,
+        opc: &OpcPackage,
+        owner: &PackURI,
+        slide: usize,
+        node: &super::Element,
+        shape: u32,
+    ) {
+        use crate::authoring::{SoundCue, SoundTrigger};
+        let shape = if node.name == "cNvPr" {
+            node.attr("id")
+                .and_then(|id| id.parse().ok())
+                .unwrap_or_default()
+        } else {
+            shape
+        };
+        for child in &node.children {
+            if !matches!(child.name.as_str(), "snd" | "sndTgt") {
+                self.read_cues(opc, owner, slide, child, shape);
+                continue;
+            }
+            let trigger = match node.name.as_str() {
+                "hlinkClick" if shape != 0 => SoundTrigger::Click,
+                "hlinkHover" if shape != 0 => SoundTrigger::Hover,
+                "stSnd" => SoundTrigger::Transition,
+                _ => SoundTrigger::Unsupported,
+            };
+            let name = child
+                .attr("name")
+                .or_else(|| child.attr("r:embed"))
+                .unwrap_or("sound")
+                .to_owned();
+            let target = child.attr("r:embed").and_then(|id| {
+                let slide = opc.get_part(owner).ok()?;
+                let rel = slide.rels().get(id)?;
+                if rel.is_external()
+                    || !matches!(
+                        rel.reltype(),
+                        litchi_opc::constants::relationship_type::AUDIO
+                            | crate::media_parts::STRICT_AUDIO_REL
+                    )
+                {
+                    return None;
+                }
+                let target = rel.target_partname().ok()?;
+                let part = opc.get_part(&target).ok()?;
+                if !part.rels().is_empty()
+                    || !matches!(part.content_type(), "audio/wav" | "audio/x-wav")
+                {
+                    return None;
+                }
+                self.parts
+                    .entry(target.to_string())
+                    .or_insert_with(|| Data::from_shared(part.blob_arc()));
+                Some(target.to_string())
+            });
+            self.cues.entry((slide, shape)).or_default().push(SoundCue {
+                trigger,
+                name,
+                target,
+            });
+        }
     }
 }

@@ -131,6 +131,7 @@ fn shared_wave_has_two_frames_and_one_resource() {
     let (deck, media) = authoring::read_slide_content_with_media(&source).unwrap();
     assert_eq!(
         media
+            .parts
             .values()
             .filter(|part| part.starts_with(b"RIFF"))
             .count(),
@@ -145,7 +146,7 @@ fn shared_wave_has_two_frames_and_one_resource() {
         } = &shape.kind
         {
             assert!(payload.bytes.is_empty());
-            assert!(media[payload.target.as_ref().unwrap()].starts_with(b"RIFF"));
+            assert!(media.parts[payload.target.as_ref().unwrap()].starts_with(b"RIFF"));
             references += 1;
         }
     }
@@ -259,3 +260,6 @@ mod validation;
 
 #[path = "media/placement.rs"]
 mod placement;
+
+#[path = "media/actions.rs"]
+mod actions;

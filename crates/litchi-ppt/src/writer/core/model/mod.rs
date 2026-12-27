@@ -349,6 +349,7 @@ pub(super) struct WritableSlide {
     pub(super) timing: Option<SlideTiming>,
     /// Slide transition effect; owns the `SSSlideInfoAtom` record when set.
     pub(super) transition: Option<TransitionInfo>,
+    pub(super) transition_sound: Option<u32>,
     /// Optional header/footer override attached directly to this slide.
     pub(super) header_footer: Option<HeaderFooter>,
 }

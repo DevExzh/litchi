@@ -2,14 +2,21 @@
 
 use crate::error::Result;
 use crate::report::{Category, Location, Recorder};
+use litchi_ppt::InteractionTrigger;
 use litchi_ppt::external_media::{EmbeddedWav, Media, Object};
 use litchi_ppt::sound_collection::MAX_SOUND_BYTES;
 use litchi_ppt::writer::{Builder, PictureId};
 use litchi_pptx::authoring::Xfrm;
-use litchi_pptx::media_parts::Data;
+use litchi_pptx::authoring::{MediaAssets, SoundTrigger};
 use std::collections::HashMap;
 
 use super::{emu_to_points, write_error};
+
+struct Playback {
+    index: usize,
+    slide: usize,
+    shape: Option<(usize, InteractionTrigger)>,
+}
 
 struct Resource<'a> {
     data: &'a [u8],
@@ -28,19 +35,21 @@ pub(super) struct Frame {
 }
 
 pub(super) struct Sounds<'a> {
-    media: &'a HashMap<String, Data>,
+    media: &'a MediaAssets,
     index: HashMap<String, usize>,
     resources: Vec<Resource<'a>>,
     frames: Vec<(usize, Frame)>,
+    cues: Vec<Playback>,
 }
 
 impl<'a> Sounds<'a> {
-    pub(super) fn new(media: &'a HashMap<String, Data>) -> Self {
+    pub(super) fn new(media: &'a MediaAssets) -> Self {
         Self {
             media,
             index: HashMap::new(),
             resources: Vec::new(),
             frames: Vec::new(),
+            cues: Vec::new(),
         }
     }
 
@@ -48,7 +57,11 @@ impl<'a> Sounds<'a> {
         if let Some(&index) = self.index.get(target) {
             return index;
         }
-        let data = self.media.get(target).map_or(&[][..], Data::as_slice);
+        let data = self
+            .media
+            .parts
+            .get(target)
+            .map_or(&[][..], |part| part.as_slice());
         let index = self.resources.len();
         self.index.insert(target.into(), index);
         self.resources.push(Resource {
@@ -65,6 +78,44 @@ impl<'a> Sounds<'a> {
     pub(super) fn frame(&mut self, index: usize, frame: Frame) {
         self.resources[index].frames += 1;
         self.frames.push((index, frame));
+    }
+
+    pub(super) fn actions(
+        &mut self,
+        slide: usize,
+        id: u32,
+        shape: Option<usize>,
+        location: Location,
+        recorder: &mut Recorder<'_>,
+    ) -> Result<()> {
+        if self.media.cues.is_empty() {
+            return Ok(());
+        }
+        let Some(cues) = self.media.cues.get(&(slide, id)) else {
+            return Ok(());
+        };
+        for cue in cues {
+            let owner = match (cue.trigger, shape) {
+                (SoundTrigger::Click, Some(s)) => Some((s, InteractionTrigger::Click)),
+                (SoundTrigger::Hover, Some(s)) => Some((s, InteractionTrigger::MouseOver)),
+                (SoundTrigger::Transition, _) => None,
+                _ => {
+                    recorder.unmapped(Category::Media, location, &cue.name)?;
+                    continue;
+                },
+            };
+            let Some(key) = &cue.target else {
+                recorder.unmapped(Category::Media, location, &cue.name)?;
+                continue;
+            };
+            let index = self.reference(key, &cue.name, location);
+            self.cues.push(Playback {
+                index,
+                slide,
+                shape: owner,
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn publish(
@@ -102,6 +153,15 @@ impl<'a> Sounds<'a> {
                 entry.location,
                 &format!("{} ({loss})", entry.name),
             )?;
+        }
+        for cue in &self.cues {
+            let id = self.resources[cue.index].id;
+            if id != 0 {
+                builder
+                    .attach_sound(cue.slide, cue.shape, id)
+                    .map_err(write_error)?;
+                recorder.converted(Category::Media, 1);
+            }
         }
         for (index, frame) in self.frames.drain(..) {
             let sound = &self.resources[index];
