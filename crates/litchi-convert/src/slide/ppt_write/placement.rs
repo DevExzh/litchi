@@ -3,14 +3,21 @@
 use super::{Location, Result, Shape, ShapeKind, Space, Writer, Xfrm};
 use crate::slide::model::Opaque;
 
-pub(super) fn has_media(shapes: &[Shape]) -> bool {
-    shapes.iter().any(|shape| match &shape.kind {
-        ShapeKind::Opaque {
-            what: Opaque::Media,
-            ..
-        } => true,
-        ShapeKind::Group { children, .. } => has_media(children),
-        _ => false,
+pub(super) fn has_media(
+    shapes: &[Shape],
+    sounds: &super::sounds::Sounds<'_>,
+    slide: usize,
+) -> bool {
+    shapes.iter().any(|shape| {
+        sounds.has_action(slide, shape.id)
+            || match &shape.kind {
+                ShapeKind::Opaque {
+                    what: Opaque::Media,
+                    ..
+                } => true,
+                ShapeKind::Group { children, .. } => has_media(children, sounds, slide),
+                _ => false,
+            }
     })
 }
 
@@ -76,6 +83,10 @@ impl Writer<'_, '_, '_> {
         location: Location,
     ) -> Result<()> {
         for shape in children {
+            let before = self
+                .builder
+                .slide_shape_count(slide)
+                .map_err(super::write_error)?;
             if let ShapeKind::Group { child, children } = &shape.kind {
                 let next = shape.xfrm.map_or(transform, |g| {
                     transform.compose(Transform::group(g, *child))
@@ -86,6 +97,18 @@ impl Writer<'_, '_, '_> {
                 placed.xfrm = shape.xfrm.map(|r| transform.bounds(r));
                 self.shape(slide, &placed, Space::IDENTITY, location)?;
             }
+            let after = self
+                .builder
+                .slide_shape_count(slide)
+                .map_err(super::write_error)?;
+            self.sounds.actions(
+                slide,
+                shape.id,
+                (after == before + 1 && !matches!(shape.kind, ShapeKind::Group { .. }))
+                    .then_some(before),
+                location,
+                self.recorder,
+            )?;
         }
         Ok(())
     }

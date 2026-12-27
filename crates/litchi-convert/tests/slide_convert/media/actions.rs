@@ -79,3 +79,15 @@ fn unsupported_text_click_sound_reports_its_name() {
             .any(|f| f.to_string().contains("Bell"))
     );
 }
+
+#[test]
+fn grouped_button_retains_its_click_and_hover_sounds() {
+    let input = rewrite_slide(&with_cues(), |xml| {
+        xml.replacen("<p:sp>",r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="7" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3000000" cy="3000000"/><a:chOff x="0" y="0"/><a:chExt cx="3000000" cy="3000000"/></a:xfrm></p:grpSpPr><p:sp>"#,1)
+            .replacen("</p:sp>","</p:sp></p:grpSp>",1)
+    });
+    let ppt = convert_ok(&input, FileFormat::Ppt, "grouped button");
+    let back = convert_ok(&ppt.output, FileFormat::Pptx, "read button");
+    assert_eq!(slide_xml(&back.output, 1).matches("<a:snd ").count(), 2);
+    assert_eq!(wave_parts(&back.output), [WAV]);
+}

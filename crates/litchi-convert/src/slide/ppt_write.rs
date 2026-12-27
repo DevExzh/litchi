@@ -567,7 +567,8 @@ impl Writer<'_, '_, '_> {
                 self.sounds.actions(
                     number,
                     shape.id,
-                    (after == before + 1).then_some(before),
+                    (after == before + 1 && !matches!(shape.kind, ShapeKind::Group { .. }))
+                        .then_some(before),
                     location,
                     self.recorder,
                 )?;
@@ -980,7 +981,7 @@ impl Writer<'_, '_, '_> {
         match &shape.kind {
             ShapeKind::Group { children, child } => {
                 let Some(group) = xfrm else { return Ok(()) };
-                if placement::has_media(children) {
+                if placement::has_media(children, &self.sounds, slide) {
                     self.recorder
                         .degraded(Category::Shapes, location, Reason::Approximated)?;
                     return self.flatten_media(

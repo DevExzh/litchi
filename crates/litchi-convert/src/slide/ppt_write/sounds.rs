@@ -80,6 +80,10 @@ impl<'a> Sounds<'a> {
         self.frames.push((index, frame));
     }
 
+    pub(super) fn has_action(&self, slide: usize, id: u32) -> bool {
+        self.media.cues.contains_key(&(slide, id))
+    }
+
     pub(super) fn actions(
         &mut self,
         slide: usize,
