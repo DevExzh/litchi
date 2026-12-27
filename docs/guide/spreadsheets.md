@@ -503,11 +503,16 @@ the actual snapshot limit without an advance warning.
 
 ## XLSX worksheet layout
 
-Use a separate `set` on a worksheet such as `/sheet[1]` for any combination
-of these write-only properties. A dump does not include them yet.
+Set these properties together on a worksheet such as `/sheet[1]`.
+For example, `litchi set book.xlsx /Sheet1 --prop orientation=landscape
+--prop paperSize=9 --prop fitToPage=1x0 --prop margin.left=0.5in` prints
+on landscape A4 paper, one page wide and as many pages tall as needed.
+Sheet protection restricts editing. It does not encrypt the file.
 
 | Property | Value |
 |---|---|
+| `paperSize` | Excel paper code such as 1 for Letter or 9 for A4 |
+| `fitToPage` | Width and height in pages, each from 0 to 32767. Zero leaves an axis unconstrained. Use `0x1` to fit one page tall or `none` to disable fitting. |
 | `direction` | `ltr` or `rtl` for the direction of the sheet view |
 | `gridlines`, `headings` | Booleans controlling on-screen gridlines and row and column labels |
 | `margin.left`, `margin.right`, `margin.top`, `margin.bottom`, `margin.header`, `margin.footer` | Inches, from zero up to but excluding 49 |

@@ -644,7 +644,12 @@ fn fit_to_page_defaults_are_readable_and_byte_exact() {
                 .iter()
                 .filter(|e| e.property_wire() == Some("fitToPage"))
                 .count();
-            assert_eq!(skipped, 1, "{setup}");
+            assert_eq!(skipped, 0, "{setup}");
+            assert!(dump.items().iter().any(|i| {
+                i.props
+                    .as_ref()
+                    .is_some_and(|p| p.get(fit.clone()).is_some())
+            }));
             let same = file.set(TAB, props! {fit.clone() => "1x1"}).unwrap();
             let same = same.set(TAB, props! {fit.clone() => "1x1"}).unwrap();
             assert_eq!(same.to_bytes().unwrap(), bytes);
@@ -656,7 +661,7 @@ fn fit_to_page_defaults_are_readable_and_byte_exact() {
                 check(&changed);
                 assert!(text(&changed.to_bytes().unwrap(), GRID).contains("landscape"));
             }
-            assert!(file.set(TAB, props! {fit.clone() => "2x1"}).is_err());
+            assert!(file.set(TAB, props! {fit.clone() => "2x1"}).is_ok());
             assert!(
                 file.set(TAB, props! {fit.clone() => "1x1", fit => "1x1"})
                     .is_err()
@@ -687,13 +692,27 @@ fn fit_to_page_defaults_are_checked_on_every_target() {
     assert_eq!(file.query("sheet").unwrap().count(), 2);
     let fit = || props! {Key::wire("fitToPage") => "1x1"};
     assert_eq!(file.set(TAB, fit()).unwrap().to_bytes().unwrap(), bytes);
-    assert!(file.set("sheet", fit()).is_err());
-    assert!(file.set("/Other", fit()).is_err());
+    use litchi_core::selector::{Path as SelectorPath, Query, Scope};
+    let sheets = || {
+        Query::parse("sheet")
+            .unwrap()
+            .with_scope(Scope::Path(Box::new(SelectorPath::parse("/").unwrap())))
+    };
+    let updated = file.set(sheets(), fit()).unwrap();
+    assert_eq!(updated.query("sheet[fitToPage=1x1]").unwrap().count(), 2);
+    assert_eq!(
+        member(&updated.to_bytes().unwrap(), GRID),
+        member(&bytes, GRID)
+    );
+    assert_eq!(
+        updated.set(sheets(), fit()).unwrap().to_bytes().unwrap(),
+        updated.to_bytes().unwrap()
+    );
     assert_eq!(file.to_bytes().unwrap(), bytes);
 }
 
 #[test]
-fn read_only_fit_does_not_block_other_print_changes_in_warning_mode() {
+fn setting_an_inactive_fit_enables_it_in_either_key_order() {
     use litchi_ops::batch::{Options, Unsupported};
 
     let bytes = blank_with(
@@ -712,12 +731,9 @@ fn read_only_fit_does_not_block_other_print_changes_in_warning_mode() {
             let mut item = BatchItem::new("set");
             item.path = Some(TAB.into());
             item.props = Some(Props::from_props(fields).unwrap());
-            assert!(file.apply(&item).is_err());
             let changed = file.apply_with(&item, &options).unwrap();
-            let warnings = &changed.value().warnings;
-            assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].code(), Code::UnsupportedProperty);
-            assert_eq!(warnings[0].property_wire(), Some("FiTtoPage"));
+            assert!(changed.value().warnings.is_empty());
+            assert!(text(&changed.file().to_bytes().unwrap(), GRID).contains(r#"fitToPage="1""#));
             assert!(text(&changed.file().to_bytes().unwrap(), GRID).contains("landscape"));
             let undo = changed.patch().inverse().apply(changed.file()).unwrap();
             assert_eq!(undo.to_bytes().unwrap(), bytes);
@@ -784,5 +800,119 @@ fn column_edits_order_the_effective_spans_and_preserve_interleaved_markup() {
                 .unwrap(),
             bytes
         );
+    }
+}
+
+#[test]
+fn combined_print_and_view_settings_preserve_unrelated_sheet_content() {
+    use litchi_ops::{ElementKind, NewNode};
+    let first = create(FileFormat::Xlsx).unwrap();
+    let new = NewNode::new(ElementKind::Sheet)
+        .prop(Key::wire("name"), "Print")
+        .prop(Key::wire("paperSize"), 9)
+        .prop(Key::wire("fitToPage"), "1x0");
+    let file = first.add("/", new).unwrap().file;
+    assert_eq!(file.query("sheet[paperSize=9]").unwrap().count(), 1);
+    let input = file.to_bytes().unwrap();
+    let props = || {
+        Props::from_wire([
+            ("orientation", "landscape"),
+            ("paperSize", "9"),
+            ("fitToPage", "0x1"),
+            ("printArea", "A1:D6"),
+            ("printTitleRows", "1:1"),
+            ("printTitleCols", "A:A"),
+            ("margin.top", "1.0in"),
+            ("margin.left", "0.5in"),
+        ])
+    };
+    let tx = file.edit(|e| e.set("/Print", props())).unwrap();
+    let saved = tx.file().to_bytes().unwrap();
+    assert_eq!(member(&saved, GRID), member(&input, GRID));
+    assert_eq!(
+        tx.patch()
+            .inverse()
+            .apply(tx.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        input
+    );
+    let file = open_bytes_owner(saved.clone(), false);
+    assert_eq!(
+        file.set("/Print", props()).unwrap().to_bytes().unwrap(),
+        saved
+    );
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = first.batch(dump.items(), mode).unwrap();
+        assert_eq!(
+            replay.file().query("sheet[fitToPage=0x1]").unwrap().count(),
+            1
+        );
+        let change = |paper, fit| {
+            item(
+                "/Print",
+                Props::from_wire([("paperSize", paper), ("fitToPage", fit)]),
+            )
+        };
+        let next = file
+            .batch(&[change("1", "1x0"), change("9", "0x1")], mode)
+            .unwrap();
+        assert_eq!(
+            next.file()
+                .query("sheet[paperSize=9][fitToPage=0x1]")
+                .unwrap()
+                .count(),
+            1
+        );
+    }
+    let clear = file
+        .set("/Print", props! { Key::wire("fitToPage")=>"none"})
+        .unwrap();
+    assert_eq!(clear.query("sheet[fitToPage]").unwrap().count(), 0);
+    let shown = file
+        .set(
+            "/Print",
+            Props::from_wire([
+                ("tabColor", "C0392B"),
+                ("gridlines", "false"),
+                ("headings", "false"),
+                ("zoom", "125"),
+                ("autoFilter", "A1:B5"),
+                ("direction", "rtl"),
+            ]),
+        )
+        .unwrap();
+    let sheet = text(&shown.to_bytes().unwrap(), "xl/worksheets/sheet2.xml");
+    for value in [
+        "C0392B",
+        "showGridLines=\"0\"",
+        "showRowColHeaders=\"0\"",
+        "zoomScale=\"125\"",
+        "A1:B5",
+        "rightToLeft=\"1\"",
+    ] {
+        assert!(sheet.contains(value), "{sheet}");
+    }
+}
+
+#[test]
+fn page_setup_invalid_values_do_not_partially_apply() {
+    let book = create(FileFormat::Xlsx).unwrap();
+    for (key, value) in [
+        ("paperSize", "48"),
+        ("paperSize", "-1"),
+        ("fitToPage", "32768x1"),
+        ("fitToPage", "0x"),
+    ] {
+        let err = book
+            .set(
+                TAB,
+                Props::from_wire([("orientation", "landscape"), (key, value)]),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some(key));
     }
 }

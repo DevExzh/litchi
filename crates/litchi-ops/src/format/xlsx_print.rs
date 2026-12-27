@@ -152,6 +152,12 @@ impl Settings {
     }
 }
 
+pub(crate) fn fit(text: &str) -> Option<(u32, u32)> {
+    let (w, h) = text.split_once('x')?;
+    let count = |n: &str| n.parse::<u32>().ok().filter(|&n| n <= 32767);
+    Some((count(w)?, count(h)?))
+}
+
 pub(crate) fn take<'a>(
     props: &Props<'a>,
     format: FileFormat,
@@ -202,6 +208,12 @@ pub(crate) fn take<'a>(
     }
     if print.is_empty() {
         return Ok((change, print, rest));
+    }
+    #[cfg(feature = "xlsx")]
+    if format == FileFormat::Xlsx {
+        let mut remaining = rest;
+        remaining.retain(&mut |key, _| TABLE.lookup(key).is_none());
+        return Ok((Some(change.unwrap_or_default()), print, remaining));
     }
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb

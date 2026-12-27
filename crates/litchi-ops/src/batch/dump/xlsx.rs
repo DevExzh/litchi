@@ -73,6 +73,7 @@ struct Pending {
 #[derive(Default)]
 pub(super) struct Sheets {
     freeze: Option<litchi_sheet::Cell>,
+    fitting: bool,
     protect: Vec<usize>,
     items: Vec<Pending>,
     columns: Vec<Band>,
@@ -252,6 +253,7 @@ impl Sheets {
         // topLeftCell follows scrolling. Only the splits count frozen
         // rows and columns, even when the origin is absent or far away.
         self.freeze = None;
+        self.fitting = view.active_xlsx_fit();
         self.panes = false;
         self.breaks = false;
         if let Some(filter) = view.xlsx_filter().filter(|f| !f.columns().is_empty()) {
@@ -400,7 +402,10 @@ impl Sheets {
                 {
                     self.skipped.note(index, "header or footer");
                 },
-                "orientation" | "header" | "footer" => print.push(k, v),
+                "fitToPage" if !self.fitting => {
+                    self.skipped.note(index, "inactive fitToPage dimensions")
+                },
+                "orientation" | "header" | "footer" | "paperSize" | "fitToPage" => print.push(k, v),
                 "freeze" => {
                     if let Some(at) = self.freeze.take() {
                         settings.push(k, at.a1());

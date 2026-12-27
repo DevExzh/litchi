@@ -104,7 +104,14 @@ impl Xlsx {
             .with_format(FileFormat::Xlsx));
         }
         let placement = node.placement().cloned();
-        let (tab, settings) = crate::format::workbook::settings::split_add(node.props());
+        let (mut tab, mut settings) = crate::format::workbook::settings::split_add(node.props());
+        tab.retain(&mut |key, value| {
+            if let Some((_, entry)) = super::layout::PAGE.lookup(key) {
+                settings.push(crate::Key::wire(entry.spec.name), value.clone());
+                return false;
+            }
+            true
+        });
         let properties = super::sheet_write::admit_sheet_properties(Operation::Add, &tab)?;
         let name = match properties.name {
             Some(name) => name,
