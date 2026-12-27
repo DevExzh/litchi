@@ -300,6 +300,7 @@ pub(super) fn picture(
     let mut reader = quick_xml::Reader::from_reader(shape.xml().ok()?);
     let (mut media, mut svg, mut effects) = (false, false, false);
     let mut blip = false;
+    let (mut mask, mut outline) = (false, false);
     loop {
         let event = reader.read_event().ok()?;
         let open = matches!(event, Event::Start(_));
@@ -316,6 +317,15 @@ pub(super) fn picture(
             b"audioFile" | b"videoFile" | b"wavAudioFile" | b"audioCd" | b"quickTimeFile"
             | b"media" => media = true,
             b"svgBlip" => svg = true,
+            b"prstGeom" => {
+                mask |= !tag
+                    .try_get_attribute("prst")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|v| v.value.as_ref() == b"rect")
+            },
+            b"custGeom" | b"gd" => mask = true,
+            b"ln" | b"lnRef" => outline = true,
             b"blip" => blip = open,
             b"extLst" | b"ext" | b"useLocalDpi" => {},
             b"alphaModFix" => effects |= props.get(Key::wire("opacity")).is_none(),
@@ -328,6 +338,12 @@ pub(super) fn picture(
             b"reflection" | b"softEdge" | b"blur" | b"innerShdw" | b"prstShdw" => effects = true,
             _ => effects |= blip,
         }
+    }
+    if mask {
+        loss.note(node, "picture geometry");
+    }
+    if outline {
+        loss.note(node, "picture outline");
     }
     if media {
         loss.note(node, "media");

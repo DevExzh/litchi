@@ -530,3 +530,26 @@ fn malformed_geometry_reports_the_count_and_first_member() {
         "{warning}"
     );
 }
+
+#[test]
+fn picture_masks_and_outlines_are_counted() {
+    let file = add(
+        add(deck("Blank"), "picture", &[("src", IMAGE)]),
+        "picture",
+        &[("src", IMAGE)],
+    );
+    let file = edit_xml(&file, |xml| {
+        xml.replace(r#"prst="rect""#, r#"prst="ellipse""#)
+        .replace("</p:spPr>",r#"<a:ln w="101600"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr>"#)
+    });
+    let dump = file.dump().unwrap();
+    for what in ["geometry", "outline"] {
+        assert!(
+            dump.warnings().iter().any(|e| e.message().contains(what)
+                && e.message().contains("2 pictures")
+                && e.message().contains("/slide[1]/picture[1]")),
+            "{what}"
+        );
+    }
+    assert!(replay(&file).get("/slide[1]/picture[2]").is_ok());
+}
