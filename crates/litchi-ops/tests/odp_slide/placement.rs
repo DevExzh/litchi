@@ -497,3 +497,24 @@ fn grouping_relocates_producer_markup_without_rewriting_it() {
         assert_eq!(xml(&loose), xml(&file));
     }
 }
+
+#[test]
+fn numeric_stacking_equality_preserves_spelling_and_observes_staged_changes() {
+    for z in ["003", "+3", " 3 "] {
+        let input = FLAT.replace("<p:notes>", &format!(r#"<d:line d:z-index="{z}" svg:x1="1cm" svg:y1="1cm" svg:x2="4cm" svg:y2="2cm"/><d:rect d:z-index="{z}"/><p:notes>"#));
+        for file in presentations(&input) {
+            for path in ["/slide[1]/connector[1]", "/slide[1]/shape[2]"] {
+                let same = file.set(path, Props::from_wire([("zorder", "3")])).unwrap();
+                assert_eq!(xml(&file), xml(&same), "{path} {z}");
+                let commands = ["8", "3"].map(|n| {
+                    let mut cmd = BatchItem::new("set");
+                    cmd.path = Some(path.into());
+                    cmd.props = Some(Props::from_wire([("zorder", n), ("name", "New")]));
+                    cmd
+                });
+                let back = file.batch(commands, BatchMode::Atomic).unwrap();
+                check(back.file(), path, "zorder", "3");
+            }
+        }
+    }
+}

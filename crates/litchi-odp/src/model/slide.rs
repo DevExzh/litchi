@@ -697,6 +697,7 @@ fn is_xml_local_name(value: &str) -> bool {
 }
 
 pub(crate) fn validate_z_index(value: &str) -> Result<()> {
+    let value = value.trim_ascii();
     let digits = value
         .strip_prefix('+')
         .or_else(|| value.strip_prefix('-'))

@@ -114,6 +114,15 @@ impl<'a> Planner<'a> {
             .tags
             .get(&object.start_tag.start)
             .is_some_and(|(_, changes)| changes.iter().any(|(name, _)| *name == key));
+        let value = if attribute == Attribute::ZIndex
+            && let (Some(old), Some(new)) = (current, value)
+            && let Ok(index) = old.trim().parse::<i64>()
+            && new.trim().parse() == Ok(index)
+        {
+            current
+        } else {
+            value
+        };
         if current != value || staged {
             self.tag(&object.start_tag, key, value.map(str::to_owned));
         }
