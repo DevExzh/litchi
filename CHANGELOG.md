@@ -541,6 +541,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- PPTX batches replay text boxes and append formatted runs to a paragraph faster, using less undo history.
 - In DOC files, `/body/*` and `body > *` include the final section, as in DOCX, so formatting or replacing text through them is refused. Select the paragraphs with `/body > p` instead.
 - The `name` of an XLSX, DOCX or PPTX chart series that refers to a cell is the text the file stores for that cell. It was the reference itself, which `nameRef` still gives.
 - The iWork schema generator now groups projections and checks by subject while preserving generated types and public names.
