@@ -345,12 +345,23 @@ fn decode_sup_book_url(encoded: &str) -> Option<String> {
 }
 
 pub(crate) fn render_cell(tokens: &[u8], context: Option<&FormulaContext>) -> Option<Rendered> {
+    render_cell_result(tokens, context, false)
+}
+
+/// A shift leaves an empty result pending calculation. In this case a
+/// deleted reference is the only way to show what the formula now uses.
+/// Keep the existing cached-value fallback for saved error results.
+pub(crate) fn render_cell_result(
+    tokens: &[u8],
+    context: Option<&FormulaContext>,
+    pending: bool,
+) -> Option<Rendered> {
     if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
         return None;
     }
-    FormulaDecoder::new(tokens, context, None)
-        .with_equals_sign()
-        .render_cell()
+    let mut decoder = FormulaDecoder::new(tokens, context, None).with_equals_sign();
+    decoder.pending = pending;
+    decoder.render_cell()
 }
 
 /// Render a BIFF8 formula token stream in A1 notation.
@@ -677,6 +688,7 @@ struct FormulaDecoder<'a> {
     /// Locate references without a workbook context: names and 3-D sheet
     /// prefixes render as placeholders and 3-D references are recorded.
     scan: ReferenceScan,
+    pending: bool,
     references_3d: Vec<Formula3dSpan>,
     /// A defined name or `INDIRECT` was read during the workbook scan.
     indirect: bool,
@@ -738,6 +750,7 @@ impl<'a> FormulaDecoder<'a> {
             numbers: None,
             references: Vec::new(),
             scan: ReferenceScan::Render,
+            pending: false,
             references_3d: Vec::new(),
             indirect: false,
             references_relative: Vec::new(),
@@ -991,7 +1004,7 @@ impl<'a> FormulaDecoder<'a> {
                 })?;
                 self.push_text("_")
             },
-            0x2a | 0x2b if self.scan == ReferenceScan::Render => {
+            0x2a | 0x2b if self.pending => {
                 self.skip(if base == 0x2a { 4 } else { 8 })?;
                 self.push_text("#REF!")
             },
