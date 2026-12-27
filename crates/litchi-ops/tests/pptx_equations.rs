@@ -868,3 +868,28 @@ fn inline_math_dump_keeps_the_text_box_in_one_edit_on_a_crowded_slide() {
             .is_some()
     }));
 }
+
+#[cfg(feature = "equation")]
+#[test]
+fn a_shared_fallback_that_prevents_placement_still_takes_new_math() {
+    let label = r#"<p:sp><p:nvSpPr><p:cNvPr id="42" name="Label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Keep me</a:t></a:r></a:p></p:txBody></p:sp>"#;
+    let bytes = edit_slide(&inline_math_slide(), |xml| {
+        xml.replace("</mc:Choice>", &format!("{label}</mc:Choice>"))
+            .replace("</mc:Fallback>", &format!("{label}</mc:Fallback>"))
+    });
+    let path = "/slide[1]/equation[1]";
+    for file in owners(&bytes) {
+        for axis in ["X", "Y", "Width", "Height"] {
+            let place = (axis, "7cm");
+            let math = ("formula", "q");
+            for fields in [[math, place], [place, math]] {
+                let changed = skips(&file, &step("set", path, &fields), axis);
+                assert_eq!(prop(&changed, path, "latex").as_deref(), Some("q"));
+                assert_eq!(
+                    prop(&changed, path, &axis.to_ascii_lowercase()),
+                    prop(&file, path, &axis.to_ascii_lowercase())
+                );
+            }
+        }
+    }
+}

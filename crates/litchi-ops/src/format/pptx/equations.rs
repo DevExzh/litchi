@@ -746,7 +746,11 @@ impl Pptx {
             })?;
             let (x, y, width, height) = super::node::local_geometry(handle, bounds, &input.axes)?;
             let local = [x, y, width, height];
-            Some((id, std::array::from_fn(|i| input.axes[i].map(|_| local[i]))))
+            Some((
+                id,
+                std::array::from_fn(|i| input.axes[i].map(|_| local[i])),
+                PLACE[axis],
+            ))
         };
         if input.content.is_none() && place.is_none() {
             return Err(error(
@@ -777,8 +781,17 @@ impl Pptx {
                 refuse_losses(&written.losses, content, ole)?;
             }
         }
-        if let Some((id, axes)) = place {
-            edit.place_drawing(slide, id, axes)?;
+        if let Some((id, axes, key)) = place {
+            edit.place_drawing(slide, id, axes).map_err(|e| {
+                let error = crate::Error::from(e);
+                if error.code() == Code::UnsupportedCapability {
+                    error
+                        .caused_by_argument(Code::UnsupportedProperty)
+                        .with_property_wire(key)
+                } else {
+                    error
+                }
+            })?;
         }
         self.commit_native(source, edit).map(Some)
     }
