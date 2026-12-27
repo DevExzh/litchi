@@ -68,18 +68,39 @@ pub fn text_refusal(format: FileFormat, formula: &str) -> Option<&'static str> {
         return None;
     }
     let formula = formula.trim();
-    let expr = text::parse(formula).ok()?;
-    // A function name like LOG10 can also denote a cell. Excel reads
-    // the intervening space in the stored XML as an intersection.
-    if format == FileFormat::Xlsx
-        && matches!(expr, Expr::Call(..))
-        && formula
-            .split_once('(')
-            .is_some_and(|(head, _)| head.ends_with(' '))
-    {
-        return Some("write the function name immediately before its opening parenthesis");
+    if format != FileFormat::Xlsb && spaced_call(formula) {
+        return Some("Excel does not accept a space before the opening parenthesis of a function");
     }
+    let expr = text::parse(formula).ok()?;
     refusal(format, &expr)
+}
+
+// Check before parsing. LOG10 can look like a cell, while AND followed
+// by a space parses as the intersection of a name and a group.
+fn spaced_call(text: &str) -> bool {
+    if !text.contains(" (") {
+        return false;
+    }
+    let mut quote = None;
+    for (i, c) in text.char_indices() {
+        if Some(c) == quote {
+            quote = None;
+        } else if quote.is_none() {
+            if matches!(c, '"' | '\'') {
+                quote = Some(c);
+            } else if c == '(' && text[..i].ends_with(' ') {
+                let name = text[..i]
+                    .trim_end()
+                    .rsplit(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.' | '$' | '?'))
+                    .next()
+                    .unwrap_or_default();
+                if functions::biff12_by_name(&name.to_ascii_uppercase()).is_some() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 #[test]
@@ -104,4 +125,33 @@ fn xlsx_area_and_range_operator_have_different_sheet_qualifiers() {
     ] {
         assert_eq!(text_refusal(Xlsx, text), None, "{text}");
     }
+}
+
+#[test]
+fn spaced_calls_are_distinct_from_intersections() {
+    for formula in [
+        "TRUE ()",
+        "AND (A1>1)",
+        "AND(LOG10 (A1)>1)",
+        "SUM (A1:B2)>1",
+    ] {
+        let reason = text_refusal(FileFormat::Xlsx, formula).unwrap();
+        assert!(
+            reason.contains("space") && !reason.contains("intersection"),
+            "{formula}: {reason}"
+        );
+    }
+    for formula in [
+        "AND( A1 > 1 )",
+        "A1>1\t",
+        r#"A1="AND (A1>1)""#,
+        "'SUM (x)'!A1",
+    ] {
+        assert_eq!(text_refusal(FileFormat::Xlsx, formula), None, "{formula}");
+    }
+    assert!(
+        text_refusal(FileFormat::Xlsx, "A1:B3 (A2:C3)")
+            .unwrap()
+            .contains("intersection")
+    );
 }
