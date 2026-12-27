@@ -871,3 +871,18 @@ fn conditional_maps_split_runs_without_copying_objects() {
         }
     }
 }
+
+#[test]
+fn merge_spans_consume_the_projection_budget() {
+    let rows = r#"<table:table-row><table:table-cell table:number-columns-spanned="2" table:number-rows-spanned="1048576"/></table:table-row>"#;
+    let f = input("", "", rows, "", "");
+    let result = f
+        .add(
+            "/S",
+            comparison("C1:E1048576", "greaterThan", "3", "#ff0000"),
+        )
+        .must()
+        .file;
+    assert_eq!(result.query("cf").must().count(), 1);
+    assert!(!xml(&result).contains("<style:map "));
+}

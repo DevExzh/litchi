@@ -319,8 +319,12 @@ fn walk(
                             b"table:number-columns-spanned".as_slice(),
                             b"table:number-rows-spanned",
                         ] {
-                            count = count
-                                .saturating_mul(u64::from(super::super::repeat_of(xml, s, key)?));
+                            if let Some(value) = attribute(xml, s, key)? {
+                                let span = value.trim().parse::<u32>().map_err(|_| {
+                                    super::super::invalid_error("invalid ODS merge span")
+                                })?;
+                                count = count.saturating_mul(u64::from(span));
+                            }
                         }
                     }
                     parent.is_some()
