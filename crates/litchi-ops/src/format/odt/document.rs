@@ -208,13 +208,35 @@ pub(super) static PROPS: &[PropSpec] = &{
 };
 
 impl Node<'_> {
-    /// Whether there is a page assignment to replay and whether the
-    /// document uses additional layouts or unrepresentable values.
-    pub(crate) fn page_dump(&self) -> Result<(bool, bool)> {
+    /// Budget facing margins and defaults after the body and its numbering.
+    pub(crate) fn take_settings(props: &mut crate::Props<'static>) -> crate::Props<'static> {
+        let mut settings = crate::Props::new();
+        let fields = &PROPS[INDICES.len() + P::Mirrored as usize..];
+        props.retain(&mut |key, value| {
+            if let Some(field) = fields.iter().find(|field| field.name == key) {
+                settings.push(
+                    crate::Key::wire(field.name),
+                    std::mem::replace(value, crate::PropValue::Null),
+                );
+                return false;
+            }
+            true
+        });
+        settings
+    }
+
+    /// Whether the dump has page geometry, optional settings or omissions.
+    pub(crate) fn page_dump(&self) -> Result<(bool, bool, bool)> {
         let defaults = self.odt.default_values()?.is_some();
         if let Some(page) = self.odt.page()? {
             return Ok((
-                defaults || page.values.iter().any(Option::is_some),
+                page.values[..P::Mirrored as usize]
+                    .iter()
+                    .any(Option::is_some),
+                defaults
+                    || page.values[P::Mirrored as usize..]
+                        .iter()
+                        .any(Option::is_some),
                 page.omitted,
             ));
         }
@@ -223,7 +245,7 @@ impl Node<'_> {
             #[cfg(any(unix, windows))]
             OdtOwner::Source(doc) => doc.has_page_layout(),
         };
-        Ok((defaults, skipped))
+        Ok((false, defaults, skipped))
     }
 
     /// Borrow the metadata already retained at open for dump planning.
