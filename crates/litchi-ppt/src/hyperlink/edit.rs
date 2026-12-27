@@ -155,6 +155,18 @@ impl ClickAction {
         hyperlinks: &Hyperlinks,
         slide_ids: &[u32],
     ) -> Option<Self> {
+        Self::resolve_with(interaction, hyperlinks, &|_, address| {
+            address.position(slide_ids.len(), &|id| {
+                slide_ids.iter().position(|&slide| slide == id)
+            })
+        })
+    }
+
+    pub(crate) fn resolve_with(
+        interaction: &Interaction,
+        hyperlinks: &Hyperlinks,
+        slide: &dyn Fn(u32, super::SlideAddress) -> Option<Position>,
+    ) -> Option<Self> {
         if interaction.trigger != InteractionTrigger::Click {
             return None;
         }
@@ -178,7 +190,8 @@ impl ClickAction {
                         Some(Target::Jump(InteractionJump::LastSlide))
                     },
                     InteractionLinkTarget::SlideNumber => {
-                        slide_of(definition?.slide_address()?, slide_ids).map(Target::Slide)
+                        let definition = definition?;
+                        slide(definition.id, definition.slide_address()?).map(Target::Slide)
                     },
                     InteractionLinkTarget::Url
                     | InteractionLinkTarget::OtherFile
@@ -201,15 +214,18 @@ impl ClickAction {
     }
 }
 
-/// The slide a slide link's location (`slideId,slideNumber,title`) names.
-fn slide_of(address: super::SlideAddress, slide_ids: &[u32]) -> Option<Position> {
-    use super::SlideAddress;
-    let index = match address {
-        SlideAddress::Id(id) => slide_ids.iter().position(|&slide| slide == id)?,
-        SlideAddress::Ordinal(index) if index < slide_ids.len() => index,
-        SlideAddress::Ordinal(_) => return None,
-    };
-    Some(Position::new(index))
+impl super::SlideAddress {
+    pub(crate) fn position(
+        self,
+        count: usize,
+        by_id: &dyn Fn(u32) -> Option<usize>,
+    ) -> Option<Position> {
+        match self {
+            Self::Id(id) => by_id(id),
+            Self::Ordinal(at) => (at < count).then_some(at),
+        }
+        .map(Position::new)
+    }
 }
 
 /// The click atom of `target`, naming `hyperlink_id` for a URL or slide.

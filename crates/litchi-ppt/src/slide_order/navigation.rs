@@ -8,7 +8,9 @@ use crate::{RecordType as T, document_structure, record_wire as wire};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod batch;
+mod clicks;
 pub use batch::SlideRemovals;
+use std::sync::Arc;
 
 /// Publish show membership with the slide order, including during patch replay.
 /// A named show can exist without its optional list of slide IDs.
@@ -154,6 +156,13 @@ impl Transaction {
                 reserved.insert(id);
             }
         };
+        if let Some(bindings) = &self.destinations.0 {
+            for binding in bindings.values() {
+                if let Some((_, slide_id)) = binding.identity {
+                    reserve(slide_id);
+                }
+            }
+        }
         let view = self.working_presentation()?;
         // A damaged old record must not obscure the live document.
         let (past, current) = view
@@ -222,9 +231,10 @@ impl Transaction {
                 .document
                 .slides()?
                 .iter()
-                .map(|slide| slide.slide_id())
+                .map(|slide| slide.persist_id())
                 .collect();
-            if let Some((index, _)) = selected.find(|(_, slide)| !kept.contains(&slide.slide_id()))
+            if let Some((index, _)) =
+                selected.find(|(_, slide)| !kept.contains(&slide.persist_id()))
             {
                 return Err(Error::Refused(Refusal::SlideRange {
                     destination: Position::new(index),
@@ -234,60 +244,102 @@ impl Transaction {
             }
         }
 
-        let mut links = locations(doc, &self.source.limits).peekable();
-        if links.peek().is_none() {
+        let Some(bindings) = &self.destinations.0 else {
             return Ok(plan);
-        }
-        let mut order = HashMap::new();
-        for (index, slide) in self.document.slides()?.iter().enumerate() {
-            order.insert(slide.slide_id(), index + 1);
-        }
-        let original: HashMap<_, _> = doc
-            .slides()
+        };
+        let order: HashMap<_, _> = self
+            .document
+            .slides()?
             .iter()
             .enumerate()
-            .map(|(i, s)| (s.slide_id(), Position::new(i)))
+            .map(|(i, s)| (s.persist_id(), (s.slide_id(), i)))
             .collect();
-        let mut seen = HashSet::new();
-        for (id, address) in links {
-            if !seen.insert(id) {
-                plan.links.remove(&id);
+        for (&id, binding) in bindings.iter() {
+            let at = binding.at;
+            let Some((persist, slide)) = binding.identity else {
+                if at.get() < order.len() {
+                    plan.links.insert(id, Change::Reactivated(at));
+                }
                 continue;
-            }
-            // Resolve against the input. A missing ID cannot be replaced
-            // by whatever happens to be at its former ordinal.
-            let old = match address {
-                SlideAddress::Id(id) => original.get(&id).copied(),
-                SlideAddress::Ordinal(at) if at < doc.slides().len() => Some(Position::new(at)),
-                SlideAddress::Ordinal(at) if at < order.len() => {
-                    // PowerPoint retains the ordinal even after its target
-                    // disappears. Insertion must not make it a valid jump.
-                    plan.links
-                        .insert(id, Change::Reactivated(Position::new(at)));
-                    continue;
-                },
-                SlideAddress::Ordinal(_) => None,
             };
-            let Some(old) = old else { continue };
-            let target = doc.slides()[old.get()].slide_id();
-            let change = match order.get(&target) {
-                None => Change::Removed(
-                    old,
-                    matches!(address, SlideAddress::Ordinal(_)).then_some(target),
-                ),
-                Some(&new)
-                    if matches!(address, SlideAddress::Ordinal(_)) && old.get() + 1 != new =>
-                {
-                    Change::Moved(target, new)
+            let change = match order.get(&persist) {
+                Some(&(actual, new)) if actual == slide => {
+                    if !binding.ordinal || at.get() == new {
+                        continue;
+                    }
+                    Change::Moved(slide, new + 1)
                 },
-                _ => continue,
+                _ => Change::Removed(at, binding.ordinal.then_some(slide)),
             };
             plan.links.insert(id, change);
         }
-        if !plan.links.is_empty()
-            && let Ok(tags) = doc
-                .record()
-                .versioned_binary_tag_records(9, &self.source.limits)
+        Ok(plan)
+    }
+}
+
+/// The original position is for diagnostics and for detecting a changed
+/// ordinal. Only the persist object and its slide ID identify a destination.
+#[derive(Debug, Clone, Copy)]
+struct Binding {
+    identity: Option<(u32, u32)>,
+    at: Position,
+    ordinal: bool,
+}
+
+impl Binding {
+    fn new(slide: document_structure::Slide, at: Position, ordinal: bool) -> Self {
+        Self {
+            identity: Some((slide.persist_id(), slide.slide_id())),
+            at,
+            ordinal,
+        }
+    }
+}
+
+/// Keyed by hyperlink definition, shared with the edit's rollback snapshots.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Destinations(Option<Arc<HashMap<u32, Binding>>>);
+
+impl Destinations {
+    pub(super) fn open(doc: &document_structure::Snapshot, limits: &crate::SourceLimits) -> Self {
+        let mut links = locations(doc, limits).peekable();
+        if links.peek().is_none() {
+            return Self::default();
+        }
+        let slides = doc.slides();
+        let original: HashMap<_, _> = slides
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.slide_id(), i))
+            .collect();
+        let mut bindings = HashMap::new();
+        let mut seen = HashSet::new();
+        for (id, address) in links {
+            if !seen.insert(id) {
+                bindings.remove(&id);
+                continue;
+            }
+            let binding = match address.position(slides.len(), &|id| original.get(&id).copied()) {
+                Some(at) => Binding::new(
+                    slides[at.get()],
+                    at,
+                    matches!(address, SlideAddress::Ordinal(_)),
+                ),
+                None => {
+                    let SlideAddress::Ordinal(at) = address else {
+                        continue;
+                    };
+                    Binding {
+                        identity: None,
+                        at: Position::new(at),
+                        ordinal: true,
+                    }
+                },
+            };
+            bindings.insert(id, binding);
+        }
+        if !bindings.is_empty()
+            && let Ok(tags) = doc.record().versioned_binary_tag_records(9, limits)
         {
             for tag in tags
                 .iter()
@@ -300,15 +352,15 @@ impl Transaction {
                     .iter()
                     .find(|c| c.record_type == T::ExternalHyperlinkAtom)
                     && let Ok(id) = read_payload_u32(&atom.data, 0)
-                    && plan.links.contains_key(&id)
-                    && !crate::HyperlinkExtension::parse(tag, &self.source.limits)
+                    && bindings.contains_key(&id)
+                    && !crate::HyperlinkExtension::parse(tag, limits)
                         .is_ok_and(|(_, extension)| !extension.location_is_named_show)
                 {
-                    plan.links.remove(&id);
+                    bindings.remove(&id);
                 }
             }
         }
-        Ok(plan)
+        Self(Some(Arc::new(bindings)))
     }
 }
 
