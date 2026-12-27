@@ -7,6 +7,7 @@
 
 mod formatting;
 mod lists;
+mod notes;
 mod tables;
 
 use std::collections::HashMap;
@@ -16,9 +17,9 @@ use litchi_doc::body_text::SectionValue;
 use litchi_doc::parts::document_properties::ProtectionSettings;
 use litchi_doc::parts::styles::StyleKind as DocStyleKind;
 use litchi_doc::writer::{
-    BookmarkEntry, CharacterFormatting, CommentEntry, FloatingPosition, FootnoteEntry,
-    HeaderFooterBlock, HeaderFooterParagraph, Kind as DocShapeKind, ParagraphFormatting,
-    ParagraphItem, Picture as DocPicture, Shape as DocShape, StyleDefinition,
+    BookmarkEntry, CharacterFormatting, CommentEntry, FloatingPosition, HeaderFooterBlock,
+    HeaderFooterParagraph, Kind as DocShapeKind, ParagraphFormatting, ParagraphItem,
+    Picture as DocPicture, Shape as DocShape, StyleDefinition,
 };
 
 use crate::error::{Error, Result};
@@ -29,8 +30,8 @@ use crate::word::cascade::Cascade;
 use crate::word::loss::Ledger;
 use crate::word::model::{
     Block, BreakKind, CellTextDirection, Document, DocumentGrid, HorizontalFrom, Inline,
-    LineNumberRestart, NoteKind, Paragraph, SectionProps, SectionStart, SectionVerticalAlign,
-    StyleKind, VerticalFrom, Wrap,
+    LineNumberRestart, Paragraph, SectionProps, SectionStart, SectionVerticalAlign, StyleKind,
+    VerticalFrom, Wrap,
 };
 
 fn header_paragraphs(blocks: &[HeaderFooterBlock]) -> u64 {
@@ -1051,46 +1052,6 @@ impl Writer<'_, '_, '_> {
             self.cp += 1;
         }
         Ok((items, formatting))
-    }
-
-    fn note(
-        &mut self,
-        kind: NoteKind,
-        index: usize,
-        location: Location,
-        at_end: bool,
-        reference_cp: u32,
-    ) -> Result<()> {
-        let note = match kind {
-            NoteKind::Footnote => self.model.footnotes.get(index).cloned(),
-            NoteKind::Endnote => self.model.endnotes.get(index).cloned(),
-        };
-        let Some(note) = note else {
-            return Ok(());
-        };
-        let paragraphs = self.cell_paragraphs(&note.blocks, location)?;
-        let mut runs = Vec::new();
-        let story = match kind {
-            NoteKind::Footnote => Story::Footnote,
-            NoteKind::Endnote => Story::Endnote,
-        };
-        for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {
-            let (paragraph_runs, _) = self.story_runs(paragraph, story, paragraph_index)?;
-            runs.extend(paragraph_runs);
-        }
-        let text = blocks_text(&note.blocks);
-        let number = u16::try_from(index + 1).unwrap_or(u16::MAX);
-        let entry = FootnoteEntry::new(reference_cp, text, number).with_runs(runs);
-        match kind {
-            NoteKind::Footnote => self.builder.add_footnote(entry),
-            NoteKind::Endnote => self.builder.add_endnote(entry),
-        }
-        self.cp += 1;
-        self.recorder.converted(Category::FootnotesEndnotes, 1);
-        if !at_end {
-            self.loss_once(Category::FootnotesEndnotes, location, Reason::Approximated)?;
-        }
-        Ok(())
     }
 
     fn comment(
