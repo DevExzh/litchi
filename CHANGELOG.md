@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- ODT users can add, query and edit page and column breaks at paragraph boundaries. Dumps flag page styles and numbering restarts they omit.
 - ODT users can edit comments and replies across paragraphs. Dumps keep ranges across split runs and warn when a comment is omitted or its range becomes a point.
 - ODT and FODT users can set and replay script-specific default fonts, text and paragraph formatting, tab stops, hyphenation, line breaking, mirrored margins and gutters.
 - XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.
