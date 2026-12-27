@@ -35,13 +35,18 @@ pub(in crate::batch::dump) fn document_properties(
         // Runs can follow all paragraph adds, so cutting the batch here
         // could leave thousands of empty paragraphs. Keep the visible text.
         let text = odt.dump_body_text()?;
+        let comments = super::marks::discard_comments(out);
         out.items.truncate(1);
         let plain = crate::Props::new();
         out.add("/body", ElementKind::Paragraph, crate::Props::new());
         super::split_run(out, "/body/p[1]", &text, &plain, &plain, &mut 0, 0);
         warn(
             out,
-            "dump kept ODT body text without its structure or formatting at the batch operation limit",
+            if comments {
+                "dump kept ODT text without structure, formatting or comments at the batch operation limit"
+            } else {
+                "dump kept ODT body text without its structure or formatting at the batch operation limit"
+            },
             None,
         );
     }

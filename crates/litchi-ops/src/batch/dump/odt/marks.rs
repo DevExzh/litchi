@@ -29,6 +29,13 @@ fn warn(out: &mut Out, bit: u16, message: &'static str) {
     }
 }
 
+/// A plain-text fallback replaces the entire paragraph sequence.
+pub(super) fn discard_comments(out: &mut Out) -> bool {
+    let had_comments = !out.marks.comments.is_empty();
+    out.marks.comments.clear();
+    had_comments
+}
+
 /// Give up the marks when replaying them would exceed a limit, so that the
 /// text around them still replays.
 pub(super) fn remove(out: &mut Out) {

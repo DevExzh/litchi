@@ -529,3 +529,18 @@ fn comment_dump_counts_a_link_replayed_as_plain_text() {
         &[("runStart", "1"), ("runEnd", "2")],
     );
 }
+
+#[test]
+fn plain_text_fallback_drops_comments_on_discarded_paragraphs() {
+    let mut body = "<text:p>a<text:span>b</text:span></text:p>".repeat(6000);
+    body.push_str(
+        "<text:p>last<office:annotation><text:p>note</text:p></office:annotation></text:p>",
+    );
+    let file = super::regressions::document("", &body);
+    let dump = file.dump().unwrap();
+    let copy = replay(&dump);
+    assert!(warned(&dump, "comment"));
+    assert_eq!(copy.query("comment").unwrap().count(), 0);
+    let mode = litchi_ops::view::Mode::Text;
+    assert!(copy.view(mode).unwrap() == file.view(mode).unwrap());
+}
