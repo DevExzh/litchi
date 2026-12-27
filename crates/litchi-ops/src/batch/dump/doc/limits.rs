@@ -4,9 +4,13 @@
 //! behind a break has a command of its own, and without the break it belongs
 //! to the command that adds the paragraph. So a dump with fewer sections is
 //! read from the document again, which keeps every text at its place.
+//!
+//! An upper bound of what the replay retains only shows that a dump fits.
+//! What does not fit, and in which mode, is left to trying it.
 use super::super::{BatchItem, Dump, trial};
-use super::{Code, Error, FileFormat, Props, SemanticLimits, paragraphs};
+use super::{Code, Error, FileFormat, PropValue, Props, SemanticLimits, paragraphs};
 use crate::error::Result;
+use std::cell::Cell;
 
 /// Return `dump`, or what fits of it. `again` reads the document again with
 /// the first sections only.
@@ -14,8 +18,7 @@ pub(in crate::batch::dump) fn settle(
     mut dump: Dump,
     again: &dyn Fn(usize) -> Result<Dump>,
 ) -> Result<Dump> {
-    let (near, single) = near_limit(&dump.items);
-    if !near {
+    if certainly_fits(&dump.items) {
         return Ok(dump);
     }
     let sections = breaks(&dump.items);
@@ -23,35 +26,18 @@ pub(in crate::batch::dump) fn settle(
         fit(&mut dump, false);
         return Ok(dump);
     }
-    let full = if single {
-        Vec::new()
-    } else {
-        dump.items.clone()
-    };
-    let Some(mut left) = fit(&mut dump, !single) else {
+    // The dump has to replay in each mode in which it does without the
+    // sections and the extra settings.
+    let mut plain = again(0)?;
+    let required = plain.items.iter().filter(|i| !paragraphs::is_extra(i));
+    let required: Vec<_> = required.cloned().collect();
+    let least = required.len();
+    let both = replays_in_both_modes(required);
+    let Some(left) = fit(&mut dump, both) else {
         return Ok(dump);
     };
-    let mut plain = again(0)?;
-    let mut both = false;
-    if !single {
-        // Where the dump without sections replays in one mode only, no more
-        // is asked of the sections.
-        let mut required = Dump {
-            items: plain.items.clone(),
-            warnings: Vec::new(),
-        };
-        required.items.retain(|item| !paragraphs::is_extra(item));
-        both = fit(&mut required, true).is_none();
-        if !both {
-            dump.items = full;
-            match fit(&mut dump, false) {
-                None => return Ok(dump),
-                Some(items) => left = items,
-            }
-        }
-    }
     // A section takes a command for its break and one for the text behind it.
-    let keep = left.saturating_sub(plain.items.len()) / 2;
+    let keep = left.saturating_sub(least) / 2;
     for keep in [keep, keep / 2] {
         if (1..sections).contains(&keep) {
             let mut fewer = again(keep)?;
@@ -62,6 +48,25 @@ pub(in crate::batch::dump) fn settle(
     }
     fit(&mut plain, false);
     Ok(plain)
+}
+
+/// Try the items once in each mode.
+fn replays_in_both_modes(mut items: Vec<BatchItem<'static>>) -> bool {
+    let count = items.len();
+    // Best effort counts only if the required items replay in it, and the
+    // first item alone does. A measure that rises with each call leaves
+    // nothing to try a second time.
+    let mut ranks: Vec<u32> = (0..).take(count).collect();
+    let calls = Cell::new(0);
+    trial::settle(
+        FileFormat::Doc,
+        &mut items,
+        &mut ranks,
+        true,
+        &|_| calls.replace(calls.get() + 1),
+        &mut |_, _, _| (),
+    );
+    items.len() == count
 }
 
 fn is_break(item: &BatchItem<'_>) -> bool {
@@ -108,7 +113,7 @@ fn fit(dump: &mut Dump, both: bool) -> Option<usize> {
         &mut dump.items,
         &mut ranks,
         true,
-        &|items| history(items).best_effort,
+        &retained,
         &mut |_, rank, _| {
             lost |= rank as usize <= needed;
             skipped = true;
@@ -125,111 +130,65 @@ fn fit(dump: &mut Dump, both: bool) -> Option<usize> {
     None
 }
 
-/// Whether a replay can come near a limit, and whether it can only succeed as
-/// one step. A dump that no replay in best effort takes needs no trial for
-/// that mode.
-fn near_limit(items: &[BatchItem<'static>]) -> (bool, bool) {
+/// Whether no limit of a replay can refuse the items in either mode.
+fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
     let limits = SemanticLimits::default();
-    let bytes = limits.max_snapshot_bytes();
-    let all = history(&mut items.iter());
-    let needed = |item: &&BatchItem<'_>| !is_break(item) && !paragraphs::is_extra(item);
-    // A replay is refused where the measure for best effort shows 1.05 to 1.21
-    // times the limit, and that for one step the limit itself or more.
-    let single = history(&mut items.iter().filter(needed)).best_effort > bytes / 2 * 3;
-    let near = all.atomic > bytes / 2
-        || all.operations > limits.max_operations() / 2
-        || !single && all.best_effort > bytes / 5 * 4;
-    (near, single)
+    // One command can address many paragraphs, for each of its settings.
+    let assigned = |item: &BatchItem<'_>| targets(item) * item.props.as_ref().map_or(1, Props::len);
+    retained(&mut items.iter()) <= limits.max_snapshot_bytes()
+        && items.iter().map(assigned).sum::<usize>() <= limits.max_operations()
+        && items.iter().map(text).sum::<usize>() <= limits.max_staged_bytes()
 }
 
-/// About what a replay retains in each mode, and the values it assigns.
-#[derive(Default)]
-struct History {
-    best_effort: usize,
-    atomic: usize,
-    operations: usize,
-}
-
-/// Every edit keeps the file before and after it, and makes the file larger.
-/// As one step, commands of the same kind in a row share an edit.
-fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> History {
-    let mut all = History::default();
-    let (mut single, mut joined) = (24_000, 48_000);
-    let mut last = Kind::Other;
+/// An upper bound of what a replay of the items retains.
+///
+/// Every edit keeps the file before and after it. In best effort each command
+/// is an edit, except that style commands in a row are one, and so are list
+/// commands. As one step, more commands share an edit, which retains less.
+///
+/// An edit writes the tables again that list the formatting of the text, so
+/// what it adds rises with the number of paragraphs.
+fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+    let (mut file, mut all) = (64_000_usize, 0_usize);
+    let (mut paragraphs, mut last) = (1, None);
     for item in items {
-        let props = item.props.as_ref();
-        let text = props.into_iter().flat_map(Props::iter);
-        let text = 2 * text
-            .map(|(_, v)| v.as_text().map_or(0, str::len))
-            .sum::<usize>()
-            + item.doc_fonts.as_deref().map_or(0, str::len);
-        let kind = Kind::of(item, last);
-        if kind == Kind::Definition {
-            single += text + 300;
+        let shared = if item.doc_style_change().is_some() {
+            Some("styles")
         } else {
-            single += text + 4_500;
-            all.best_effort = all.best_effort.saturating_add(2 * single);
-        }
-        joined += text;
-        let mut kept = text;
-        if !kind.joins(last) {
-            joined += 2_000;
-            kept = joined;
-        }
-        all.atomic = all.atomic.saturating_add(2 * kept);
-        last = kind;
-        // One command can address many paragraphs.
-        let path = item.path.as_deref().unwrap_or_default();
-        let targets = 1 + path.matches(", ").count();
-        all.operations += targets * props.map_or(1, |props| props.len().max(1));
+            item.doc_list_change().map(|_| "lists")
+        };
+        let grown = text(item)
+            + if shared.is_some() {
+                2_500
+            } else {
+                6_000 + 40 * paragraphs + 500 * targets(item)
+            };
+        file = file.saturating_add(grown);
+        let joins = shared.is_some() && shared == last;
+        all = all.saturating_add(2 * if joins { grown } else { file });
+        paragraphs += usize::from(matches!(
+            item.kind.as_deref(),
+            Some("paragraph" | "section")
+        ));
+        last = shared;
     }
     all
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    /// A style or a list definition. In both modes they share an edit.
-    Definition,
-    Paragraph,
-    /// The first run, written with its new paragraph.
-    FirstRun,
-    Section,
-    Layout,
-    Other,
+/// How many places a path addresses.
+fn targets(item: &BatchItem<'_>) -> usize {
+    1 + (item.path.as_deref()).map_or(0, |path| path.matches(',').count())
 }
 
-impl Kind {
-    fn of(item: &BatchItem<'_>, last: Self) -> Self {
-        let parent = item.parent.as_deref();
-        let path = item.path.as_deref().unwrap_or_default();
-        let body = parent == Some("/body");
-        match item.kind.as_deref() {
-            Some("paragraph") if body => Self::Paragraph,
-            Some("section") if body => Self::Section,
-            _ if [parent.unwrap_or_default(), path]
-                .iter()
-                .any(|place| place.starts_with("/styles") || place.starts_with("/numbering")) =>
-            {
-                Self::Definition
-            },
-            None if last == Self::Paragraph && path.ends_with("/r[1]") => Self::FirstRun,
-            // A run or several paragraphs take an edit of their own.
-            None if path.starts_with("/body/p[")
-                && !path.contains([',', '>'])
-                && !path.contains("/r[") =>
-            {
-                Self::Layout
-            },
-            _ => Self::Other,
-        }
-    }
-
-    fn joins(self, last: Self) -> bool {
-        match self {
-            Self::Other => false,
-            Self::FirstRun => true,
-            Self::Paragraph => matches!(last, Self::Paragraph | Self::FirstRun),
-            _ => self == last,
-        }
-    }
+/// The bytes that the text of a command takes in the file at most.
+fn text(item: &BatchItem<'_>) -> usize {
+    let values = item.props.iter().flat_map(Props::iter);
+    let values = values.map(|(_, value)| match value {
+        PropValue::List(values) => values.iter().map(String::len).sum(),
+        _ => value.as_text().map_or(0, str::len),
+    });
+    2 * values.sum::<usize>() + item.doc_fonts.as_deref().map_or(0, str::len)
 }
+
+#[cfg(test)]
+mod tests;

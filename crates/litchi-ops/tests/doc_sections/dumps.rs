@@ -143,3 +143,59 @@ fn list_definitions_do_not_hide_that_a_replay_comes_near_its_limit() {
     let file = run(&file, &format!("[{}]", commands.join(","))).unwrap();
     replay(&file, "lists");
 }
+
+/// The dump replays in each mode in which the text alone, with the first
+/// header and the notes, replays.
+#[test]
+fn settings_of_many_marks_leave_a_dump_that_replays_as_one_step() {
+    for sections in [0, 1] {
+        let mut commands = Vec::new();
+        commands.resize_with(sections, section);
+        let text = "a".repeat(600);
+        commands.extend((0..330).map(|i| paragraph(&format!("Item {i} {text}"))));
+        let mut file = create(FileFormat::Doc).unwrap();
+        file = run(&file, &format!("[{}]", commands.join(","))).unwrap();
+        let marks: Vec<_> = (2..=330)
+            .map(|i| {
+                format!(
+                    r#"{{"command":"set","path":"/body/p[{i}]","props":{{"markRPr.size":"{i}pt"}}}}"#
+                )
+            })
+            .collect();
+        for some in marks.chunks(50) {
+            file = run(&file, &format!("[{}]", some.join(","))).unwrap();
+        }
+        let dump = file.dump().unwrap();
+        let blank = create(FileFormat::Doc).unwrap();
+        let copy = blank.batch(dump.items(), BatchMode::Atomic);
+        let copy = copy.unwrap_or_else(|e| panic!("{sections}: {e} {:?}", e.item()));
+        assert!(shown(copy.file()) == shown(&file), "{sections}");
+        let size = prop(copy.file(), "/body/p[2]", "markRPr.size");
+        assert_eq!(size.as_deref(), Some("2pt"), "{sections}");
+        let extra = |w: &litchi_ops::Error| w.message().contains("extra DOC paragraph formatting");
+        assert!(dump.warnings().iter().any(extra), "{sections}");
+    }
+}
+
+#[test]
+fn many_sections_leave_a_dump_that_replays_command_by_command() {
+    let mut commands = vec![
+        r#"{"command":"set","path":"/body/p[1]","props":{"text":"Opening"}}"#.to_owned(),
+        r#"{"command":"add","parent":"/section[1]","type":"header","props":{"text":"First"}}"#
+            .to_owned(),
+        r#"{"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"Note"}}"#
+            .to_owned(),
+    ];
+    for i in 0..220 {
+        if i < 80 {
+            commands.push(section());
+        }
+        commands.push(paragraph(&format!("Chapter {i}")));
+    }
+    let file = create(FileFormat::Doc).unwrap();
+    let file = run(&file, &format!("[{}]", commands.join(","))).unwrap();
+    let copy = replay(&file, "chapters");
+    for kind in ["header", "footnote"] {
+        assert_eq!(copy.query(kind).unwrap().count(), 1, "{kind}");
+    }
+}

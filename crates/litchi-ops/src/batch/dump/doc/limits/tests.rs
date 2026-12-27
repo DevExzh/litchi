@@ -1,0 +1,175 @@
+//! The bound against what replays of random documents retain.
+use super::*;
+use crate::batch::{SourceLimits, from_bytes};
+use crate::{BatchMode, File, create, open_bytes};
+
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % limit as u64) as usize
+    }
+
+    fn one_in(&mut self, count: usize) -> bool {
+        self.below(count) == 0
+    }
+}
+
+fn run(file: &File, commands: &[String]) -> File {
+    let json = format!("[{}]", commands.join(","));
+    let items = from_bytes(json.as_bytes(), &SourceLimits::default()).unwrap();
+    let done = file.batch(&items, BatchMode::Atomic);
+    let done = done.unwrap_or_else(|e| panic!("{e} {:?}", e.item().map(|at| &commands[at])));
+    open_bytes(done.file().to_bytes().unwrap()).unwrap()
+}
+
+fn add(parent: &str, kind: &str, props: &str) -> String {
+    format!(r#"{{"command":"add","parent":"{parent}","type":"{kind}","props":{{{props}}}}}"#)
+}
+
+fn set(path: &str, props: &str) -> String {
+    format!(r#"{{"command":"set","path":"{path}","props":{{{props}}}}}"#)
+}
+
+/// Tables, text, sections, lists, styles and stories, and settings of
+/// paragraphs, of their marks and of their runs. Each document has more of
+/// one or the other.
+fn document(random: &mut Random) -> File {
+    let mut builder = litchi_doc::Builder::new();
+    let mut tables = random.below(4);
+    let count = 20 + random.below(70);
+    let longest = [10, 200, 3_000][random.below(3)];
+    for at in 0..count {
+        let text = "a".repeat(random.below(longest));
+        builder.add_paragraph(&format!("P{at} {text}")).unwrap();
+        if tables > 0 && random.one_in(8) {
+            tables -= 1;
+            let (rows, columns) = (1 + random.below(6), 1 + random.below(4));
+            builder.add_table_in_flow(rows, columns).unwrap();
+        }
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    builder.build().unwrap().write_to(&mut bytes).unwrap();
+    let file = open_bytes(bytes.into_inner()).unwrap();
+
+    let mut commands = Vec::new();
+    let lists = random.below(4);
+    for list in 1..=lists {
+        commands.push(add(
+            "/numbering",
+            "abstractNum",
+            r#""format":"decimal","type":"multilevel""#,
+        ));
+        let instance = format!(r#""abstractNumId":"{}""#, list - 1);
+        commands.push(add("/numbering", "num", &instance));
+        for level in 1..=random.below(10) {
+            let path = format!("/numbering/abstractNum[{list}]/level[{level}]");
+            commands.push(set(&path, &format!(r#""lvlText":"{list}.%{level}""#)));
+        }
+    }
+    for style in 0..random.below(12) {
+        let props = format!(r#""name":"Style {style}","type":"paragraph","bold":true"#);
+        commands.push(add("/styles", "style", &props));
+    }
+    let often: [usize; 4] = std::array::from_fn(|_| [1, 3, 10, 1_000][random.below(4)]);
+    // A command that turns a path aside would change the paths behind it.
+    for at in 1..=count {
+        let path = format!("/body/p[{at}]");
+        if random.one_in(often[0]) {
+            let size = 1 + random.below(600);
+            commands.push(set(&path, &format!(r#""markRPr.size":"{size}pt""#)));
+        }
+        if random.one_in(often[1]) {
+            let props = [
+                r#""align":"center""#.to_owned(),
+                format!(r#""spaceBeforeLines":{}"#, random.below(300)),
+                format!(r#""indent":"{}pt","keepNext":true"#, random.below(90)),
+            ];
+            commands.push(set(&path, &props[random.below(3)]));
+        }
+        if lists > 0 && random.one_in(often[2]) {
+            let list = 1 + random.below(lists);
+            commands.push(set(&path, &format!(r#""numId":{list},"ilvl":0"#)));
+        }
+        if random.one_in(often[3]) {
+            for size in 0..=random.below(3) {
+                let run = format!(r#""text":"run {size}","bold":true,"size":"{}pt""#, 8 + size);
+                commands.push(add(&path, "run", &run));
+            }
+        }
+        if random.one_in(12) {
+            let note = ["footnote", "endnote"][random.below(2)];
+            commands.push(add(&path, note, r#""text":"Note""#));
+        }
+    }
+    for _ in 0..[0, 3, 40][random.below(3)] {
+        commands.push(add("/body", "section", r#""columns":2"#));
+        commands.push(add("/body", "p", r#""text":"Behind a break""#));
+        if random.one_in(3) {
+            commands.push(add("/body", "p", r#""text":"More","align":"right""#));
+        }
+    }
+    let mut file = run(&file, &commands);
+    let sections = file.query("section").unwrap().count();
+    let mut commands = Vec::new();
+    for section in 1..=sections.min(20) {
+        for kind in ["header", "footer"] {
+            if random.one_in(3) {
+                let parent = format!("/section[{section}]");
+                commands.push(add(&parent, kind, r#""text":"Story""#));
+            }
+        }
+    }
+    if !commands.is_empty() {
+        file = run(&file, &commands);
+    }
+    file
+}
+
+#[test]
+fn the_bound_is_never_below_what_a_replay_retains() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let mut random = Random(0x9e37_79b9_7f4a_7c15);
+    let mut commands = 0;
+    for case in 0..10 {
+        let file = document(&mut random);
+        let dump = file.dump_with(true, Some(usize::MAX)).unwrap();
+        let all = dump.items.len();
+        commands += all;
+        // The beginning of a dump is one too.
+        for end in [all / 4, all / 2, all] {
+            let items = &dump.items[..end.max(1)];
+            let bound = retained(&mut items.iter());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let done = blank.batch(items, mode);
+                let done = done.unwrap_or_else(|e| panic!("{case}: {e} {:?}", e.item()));
+                let real = done.diagnostics().snapshot_bytes();
+                assert!(bound >= real, "{case} {mode:?} {end}: {bound} < {real}");
+            }
+        }
+    }
+    assert!(commands > 1_000, "{commands} commands");
+}
+
+/// A replay publishes the setting of each mark alone, in both modes.
+#[test]
+fn settings_of_marks_do_not_share_an_edit() {
+    let mark = |at: usize| {
+        set(
+            &format!("/body/p[{at}]"),
+            &format!(r#""markRPr.size":"{at}pt""#),
+        )
+    };
+    let mut commands = vec![add("/body", "p", r#""text":"Text""#); 30];
+    commands.extend((1..=30).map(mark));
+    let json = format!("[{}]", commands.join(","));
+    let items = from_bytes(json.as_bytes(), &SourceLimits::default()).unwrap();
+    let blank = create(FileFormat::Doc).unwrap();
+    let done = blank.batch(&items, BatchMode::Atomic).unwrap();
+    assert!(done.diagnostics().commits() > 30);
+    let items: Vec<_> = items.into_iter().map(BatchItem::into_owned).collect();
+    assert!(retained(&mut items.iter()) >= done.diagnostics().snapshot_bytes());
+}
