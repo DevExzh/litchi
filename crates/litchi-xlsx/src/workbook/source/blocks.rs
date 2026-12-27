@@ -497,6 +497,21 @@ impl SourceWorksheet {
         ))
     }
 
+    /// A single candidate for recreating the saved report during a dump.
+    #[doc(hidden)]
+    pub fn replay_pivot(&self) -> Result<Option<crate::pivot::Report>> {
+        use crate::pivot::reader::reports;
+        self.owner.execution_check()?;
+        self.finish_result((|| {
+            let pkg = &self.owner.package;
+            let names = reports::table_names(pkg.part(&self.data.part_uri)?.rels())?;
+            let [uri] = names.as_slice() else {
+                return Ok(None);
+            };
+            reports::source_report(pkg, uri, self.name(), &Default::default(), true)
+        })())
+    }
+
     /// PivotTable definitions belonging to this worksheet, in relationship order.
     pub fn pivot_tables(&self) -> Result<Vec<crate::pivot::PivotTable>> {
         use litchi_opc::constants::{content_type as ct, relationship_type as rt};
