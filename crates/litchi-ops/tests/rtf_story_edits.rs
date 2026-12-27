@@ -593,3 +593,38 @@ fn a_bad_add_never_detaches_the_runs_after_a_table() {
         }
     }
 }
+
+#[test]
+fn long_literal_runs_leave_both_body_and_header_paths_editable() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let long = "x".repeat(65537);
+    let json = r#"[
+        {"command":"meta","dumpVersion":2},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"LONG"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"Z"}},
+        {"command":"add","parent":"/","type":"header","props":{"type":"default"}},
+        {"command":"add","parent":"/header[1]","type":"paragraph","props":{"align":"left"}},
+        {"command":"add","parent":"/header[1]/p[1]","type":"run","props":{"text":"LONG"}},
+        {"command":"add","parent":"/header[1]/p[1]","type":"run","props":{"text":"Z"}}
+    ]"#
+    .replace("LONG", &long);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = blank.batch(commands(&json), mode).unwrap();
+        for i in [2, 3, 6, 7] {
+            let litchi_ops::ItemResult::Applied(add) = &result.value()[i] else {
+                panic!("missing literal run")
+            };
+            let path = add.path.as_ref().unwrap().to_string();
+            assert!(text(result.file(), &path) == if i % 2 == 0 { &long } else { "Z" });
+            let updated = result
+                .file()
+                .set(
+                    path.as_str(),
+                    litchi_ops::Props::new().with(litchi_ops::Key::wire("text"), "Q"),
+                )
+                .unwrap();
+            assert_eq!(text(&updated, &path), "Q");
+        }
+    }
+}

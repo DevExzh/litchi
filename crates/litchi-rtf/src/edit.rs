@@ -6251,7 +6251,7 @@ fn encoded_run_insertion(
     // A long ASCII run can exhaust the event budget if emitted as a
     // Unicode control per byte. The span writer escapes its delimiters.
     let encoded = if text.len() > crate::parser::STORY_UNITS && text.is_ascii() {
-        encoded_body_text(text, limits)?
+        encoded_literal_run_text(text, limits)?
     } else {
         encoded_unicode_run_text(text, limits)?
     };
@@ -6404,7 +6404,7 @@ fn encoded_run_text_replacement(
     if text.is_empty() {
         return Ok(Vec::new());
     }
-    let encoded = encoded_body_text(text, limits)?;
+    let encoded = encoded_literal_run_text(text, limits)?;
     let controls = encoded_run_format_controls(format, limits)?;
     let total = 7usize
         .saturating_add(controls.len())
@@ -12330,6 +12330,28 @@ fn encoded_body_text(text: &str, limits: crate::SourceLimits) -> Result<Vec<u8>,
     match Writer::new(&mut output).shared().write_text(text) {
         Ok(()) => Ok(output.into_inner()),
         Err(error) => Err(output.map_io_error(error)),
+    }
+}
+
+// A physical line ending splits lexer tokens without ending the run.
+// Both the source mapper and the header reader decode one token at a time.
+fn encoded_literal_run_text(mut text: &str, limits: crate::SourceLimits) -> Result<Vec<u8>, Error> {
+    let limit = crate::parser::MAX_TEXT_INTERMEDIATE_BYTES;
+    if text.len() <= limit || !text.is_ascii() {
+        return encoded_body_text(text, limits);
+    }
+    let mut output = BoundedVec::new(limits.max_input_bytes());
+    loop {
+        let (line, tail) = text.split_at(limit.min(text.len()));
+        Writer::new(&mut output)
+            .shared()
+            .write_text(line)
+            .map_err(|e| output.map_io_error(e))?;
+        if tail.is_empty() {
+            return Ok(output.into_inner());
+        }
+        output.append(b"\n")?;
+        text = tail;
     }
 }
 
