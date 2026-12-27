@@ -32,7 +32,7 @@ use run::{Format, fill};
 pub(super) use run::{color, unsupported as unsupported_property};
 pub(super) use section_start::unbroken;
 use section_start::{run_of_breaks, section_breaks};
-use slot::{BodyEdit, Slot, TextTarget};
+use slot::{Beside, BodyEdit, Slot, TextTarget};
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
@@ -1331,6 +1331,14 @@ impl Doc {
         let result = (|| {
             let nav = Nav::new(self);
             let parent = crate::path::resolve::get(&nav, &parent)?;
+            // One rule for every element: nothing goes into a break that
+            // stands alone before a table.
+            let paragraph = parent
+                .paragraph_position()
+                .or_else(|| parent.body_run().map(|(paragraph, _, _)| paragraph));
+            if let Some(paragraph) = paragraph {
+                self.slot(paragraph)?;
+            }
             if let Some(added) = self.add_equation(&parent, &node, limits)? {
                 return Ok(added);
             }
@@ -1665,13 +1673,10 @@ impl Doc {
             }
             let from = paragraph_position(&node)?;
             let count = self.body_paragraph_count()?;
-            let to = move_destination(&nav, from, count, &placement)?;
+            let to = move_destination(self, from, count, &placement)?;
             limit(LimitKind::Operations, 1, limits.max_operations())?;
             let mut edit = self.native_edit(limits)?;
-            edit.move_paragraph(
-                self.slot(Position::new(from))?,
-                self.slot(Position::new(to))?,
-            )?;
+            edit.move_paragraph(self.slot(Position::new(from))?, to)?;
             self.publish(edit, 1, limits)
         })();
         self.check_source()?;
@@ -1821,48 +1826,51 @@ pub(super) fn add_position(
     Ok(position)
 }
 
+/// The place of a move, taken from the document before it changes.
 fn move_destination(
-    nav: &Nav<'_>,
+    doc: &Doc,
     from: usize,
     count: usize,
     placement: &Placement<'_>,
-) -> Result<usize> {
+) -> Result<Beside> {
     let last = count.checked_sub(1).ok_or_else(|| {
         Error::new(Code::PathNotFound, "the DOC body has no paragraphs")
             .with_format(FileFormat::Doc)
     })?;
-    let anchor = |path: &PathArg<'_>| paragraph_position(&crate::path::resolve::get(nav, path)?);
-    let destination = match placement {
-        Placement::Start => 0,
-        Placement::End => last,
-        Placement::Position(position) => position.get(),
-        Placement::Before(path) => {
-            let anchor = anchor(path)?;
-            if from < anchor { anchor - 1 } else { anchor }
-        },
-        Placement::After(path) => {
-            let anchor = anchor(path)?;
-            if from <= anchor { anchor } else { anchor + 1 }
-        },
+    let nav = Nav::new(doc);
+    let anchor = |path: &PathArg<'_>| paragraph_position(&crate::path::resolve::get(&nav, path)?);
+    // A paragraph that moves down to a number goes behind the one that has it.
+    let numbered = |at: usize| (at, from < at);
+    let (at, behind) = match placement {
+        Placement::Start => (0, false),
+        Placement::End => (last, true),
+        Placement::Position(position) => numbered(position.get()),
+        Placement::Before(path) => (anchor(path)?, false),
+        Placement::After(path) => (anchor(path)?, true),
         Placement::Into(path, position) => {
-            if crate::path::resolve::get(nav, path)?.element_kind() != super::spec::Kind::Body {
+            if crate::path::resolve::get(&nav, path)?.element_kind() != super::spec::Kind::Body {
                 return Err(Error::new(
                     Code::UnsupportedType,
                     "DOC paragraphs can only be moved within the body",
                 )
                 .with_format(FileFormat::Doc));
             }
-            position.map_or(last, Position::get)
+            numbered(position.map_or(last, Position::get))
         },
     };
-    if destination >= count {
+    if at >= count {
         return Err(Error::new(
             Code::OutOfRange,
             "the DOC paragraph move position is outside the body",
         )
         .with_format(FileFormat::Doc));
     }
-    Ok(destination)
+    let slot = doc.slot(Position::new(at))?;
+    Ok(if behind {
+        Beside::Behind(slot)
+    } else {
+        Beside::Before(slot)
+    })
 }
 
 pub(super) fn paragraph_path(position: usize) -> Path<'static> {

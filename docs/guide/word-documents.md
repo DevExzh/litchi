@@ -586,8 +586,9 @@ A break added under a paragraph, as in `/body/p[3]`, goes to the end of its
 text. The paragraph mark then starts the new section as an empty line, and
 text added later follows below that line. Add the break under `/body` to avoid
 it. A break that stands directly before a table counts as a paragraph of its
-own, which you cannot edit. Find and replace and template merges search the
-text on each side of a break separately.
+own, which you cannot edit, move or add anything to. `move` with `--before` or
+`--after` puts a paragraph on the named side of a table. Find and replace and
+template merges search the text on each side of a break separately.
 
 New breaks can only be appended. The default `nextPage` break can leave a blank
 last page until you add more content. To change the existing layout without

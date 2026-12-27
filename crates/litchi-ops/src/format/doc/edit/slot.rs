@@ -61,6 +61,13 @@ impl TextTarget {
     }
 }
 
+/// Where a paragraph moves: beside another one that stays in its place.
+#[derive(Clone, Copy)]
+pub(in crate::format::doc) enum Beside {
+    Before(Slot),
+    Behind(Slot),
+}
+
 /// Where new body paragraphs go.
 #[derive(Clone, Copy)]
 pub(in crate::format::doc) struct NewParagraph {
@@ -82,7 +89,7 @@ impl Doc {
             .ok_or_else(|| {
                 Error::new(
                     Code::UnsupportedCapability,
-                    "the DOC paragraph has no ordinary editable text slot",
+                    "a section break directly before a table is a DOC paragraph that cannot be edited",
                 )
                 .with_format(FileFormat::Doc)
             })
@@ -195,9 +202,13 @@ impl BodyEdit {
     pub(in crate::format::doc) fn move_paragraph(
         &mut self,
         from: Slot,
-        to: Slot,
+        to: Beside,
     ) -> NativeResult<()> {
-        self.0.move_paragraph(from.0, to.0)
+        let (anchor, behind) = match to {
+            Beside::Before(anchor) => (anchor, false),
+            Beside::Behind(anchor) => (anchor, true),
+        };
+        self.0.move_paragraph_beside(from.0, anchor.0, behind)
     }
 
     pub(in crate::format::doc) fn swap_paragraphs(

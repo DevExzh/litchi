@@ -14,7 +14,7 @@ use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{CharacterProperty, ParagraphValue};
 use std::mem::size_of;
 
-use super::edit::slot::{BodyEdit, NewParagraph, ParagraphLayouts};
+use super::edit::slot::{BodyEdit, NewParagraph, ParagraphLayouts, Slot};
 use super::{Doc, WriteCommit};
 use crate::error::{Code, Error, Result};
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
@@ -66,7 +66,7 @@ pub(crate) struct Run {
     /// in descending paragraph order avoids moving later piece-table offsets
     /// for every replacement while preserving each operation's authored
     /// value and item index.
-    deferred_text: Vec<(Position, String, usize)>,
+    deferred_text: Vec<(Slot, String)>,
     defer_text: bool,
 }
 
@@ -236,10 +236,9 @@ impl Run {
             return Ok(());
         }
         self.deferred_text
-            .sort_by_key(|(position, _, _)| std::cmp::Reverse(*position));
-        for (position, text, _index) in std::mem::take(&mut self.deferred_text) {
-            self.edit
-                .replace_displayed_paragraph(self.base.slot(position)?, &text)?;
+            .sort_by_key(|(slot, _)| std::cmp::Reverse(*slot));
+        for (slot, text) in std::mem::take(&mut self.deferred_text) {
+            self.edit.replace_displayed_paragraph(slot, &text)?;
         }
         Ok(())
     }
@@ -373,12 +372,12 @@ impl Run {
                         .with_format(FileFormat::Doc)
                     })?;
                 let changed = prior != text;
+                // A place that takes no text is refused here, by its own item.
+                let slot = self.base.slot(plan.position)?;
                 if self.defer_text {
-                    self.deferred_text
-                        .push((plan.position, text.clone(), index));
+                    self.deferred_text.push((slot, text.clone()));
                 } else {
-                    self.edit
-                        .replace_displayed_paragraph(self.base.slot(plan.position)?, text)?;
+                    self.edit.replace_displayed_paragraph(slot, text)?;
                 }
                 changed
             },

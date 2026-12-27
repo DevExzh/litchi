@@ -75,3 +75,52 @@ fn a_refused_swap_stages_nothing() {
         assert_eq!(back, texts(&package));
     }
 }
+
+/// `A`, `B`, a table, `C`, `D`, and the texts of the paragraphs before and
+/// behind the table.
+fn sides(edit: impl FnOnce(&mut litchi_doc::Edit<'_>)) -> [Vec<String>; 2] {
+    let mut builder = Builder::new();
+    builder.add_paragraph("A").unwrap();
+    builder.add_paragraph("B").unwrap();
+    builder.add_table_in_flow(1, 1).unwrap();
+    builder.add_paragraph("C").unwrap();
+    builder.add_paragraph("D").unwrap();
+    // The builder puts an empty paragraph behind the table.
+    let mut blank = builder.build().unwrap().edit().unwrap();
+    blank.remove_paragraph(Position::new(2)).unwrap();
+    let package = blank.commit().unwrap().into_package();
+    let mut change = package.edit().unwrap();
+    edit(&mut change);
+    let package = change.commit().unwrap().into_package();
+    let document = package.document();
+    let text = document.text().unwrap();
+    let table = text.find('\u{7}').expect("the table");
+    let mut sides = [Vec::new(), Vec::new()];
+    for (at, letter) in text.char_indices().filter(|(_, c)| c.is_alphabetic()) {
+        sides[usize::from(at > table)].push(letter.to_string());
+    }
+    sides
+}
+
+#[test]
+fn a_table_between_two_paragraphs_keeps_its_place() {
+    let position = Position::new;
+    assert_eq!(
+        sides(|edit| edit.swap_paragraphs(position(1), position(2)).unwrap()),
+        [["A", "C"], ["B", "D"]]
+    );
+    let beside = |from, anchor, behind| {
+        sides(move |edit| {
+            edit.move_paragraph_beside(position(from), position(anchor), behind)
+                .unwrap();
+        })
+    };
+    let all = |before: &[&str], behind: &[&str]| {
+        [before, behind].map(|side| side.iter().map(ToString::to_string).collect::<Vec<_>>())
+    };
+    assert_eq!(beside(0, 1, true), all(&["B", "A"], &["C", "D"]));
+    assert_eq!(beside(3, 1, true), all(&["A", "B", "D"], &["C"]));
+    assert_eq!(beside(2, 1, true), all(&["A", "B", "C"], &["D"]));
+    assert_eq!(beside(1, 2, false), all(&["A"], &["B", "C", "D"]));
+    assert_eq!(beside(0, 0, true), all(&["A", "B"], &["C", "D"]));
+}

@@ -24,6 +24,40 @@ impl Edit {
         Ok(breaks)
     }
 
+    /// Move one paragraph to the start of `anchor`, or with `behind` directly
+    /// behind it, also when a table or a break of a section stands there.
+    pub(crate) fn move_paragraph_beside(
+        &mut self,
+        from: Position,
+        anchor: Position,
+        behind: bool,
+    ) -> Result<()> {
+        let paragraphs = source_paragraphs(&self.editor)?;
+        if from.get().max(anchor.get()) >= paragraphs.len() {
+            return Err(Error::Refused(Refusal::ParagraphNotFound));
+        }
+        if from == anchor {
+            return Ok(());
+        }
+        // The place among the others once the paragraph is gone.
+        let to = anchor.get() + usize::from(behind) - usize::from(from < anchor);
+        // The two paragraphs around the place. Numbers cannot tell the side
+        // of a table or a lone break between them.
+        let next = anchor.get() + usize::from(behind);
+        let apart = match (next.checked_sub(1), paragraphs.get(next)) {
+            (Some(before), Some(next)) => {
+                paragraphs[before].end_cp.checked_add(1) != Some(next.start_cp)
+            },
+            _ => false,
+        };
+        if !apart || (!behind && to != from.get()) {
+            return self.move_paragraph(from, Position::new(to));
+        }
+        self.relocate_paragraph(&paragraphs, from, Position::new(to), behind)?;
+        self.auxiliary_changed = true;
+        Ok(())
+    }
+
     /// Exchange two paragraphs. Each takes the section of the other. Nothing
     /// is staged when either cannot move.
     pub(crate) fn swap_paragraphs(&mut self, first: Position, second: Position) -> Result<()> {
@@ -49,9 +83,10 @@ impl Edit {
         };
         let (a_range, b_range) = (own_text(a)?, own_text(b)?);
         let both = [Some(a_range), Some(b_range)];
-        if second.get() == first.get() + 1 && b_range.start == b.start_cp {
-            // Neighbours in one section need only one of them to move, so the
-            // other can hold what no paragraph takes along.
+        if a_range.end == b_range.start {
+            // Nothing stands between them, no table and no break. Then only
+            // one needs to move, and the other can hold what no paragraph
+            // takes along.
             return self
                 .exchange([None, both[1]], a_range.start, b_range.end, [first, second])
                 .or_else(|_| {

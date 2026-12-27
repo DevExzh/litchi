@@ -2928,6 +2928,18 @@ impl Edit {
         if from == to {
             return Ok(());
         }
+        self.relocate_paragraph(&paragraphs, from, to, false)
+    }
+
+    /// Move a paragraph to the start of the one at `to`, or with `behind` to
+    /// the end of the one before that. A table can stand between the two.
+    fn relocate_paragraph(
+        &mut self,
+        paragraphs: &[SourceParagraph],
+        from: Position,
+        to: Position,
+        behind: bool,
+    ) -> Result<()> {
         self.ensure_structural_capacity()?;
         let candidate = self.editor.clone();
         let result = (|| {
@@ -2936,12 +2948,14 @@ impl Edit {
                 start: paragraph.start_cp,
                 end: paragraph.end_cp,
             });
-            let copy = self.detach_paragraph(&paragraphs, from)?;
+            let copy = self.detach_paragraph(paragraphs, from)?;
             let remaining = source_paragraphs(&self.editor)?;
             let at = match remaining.get(to.get()) {
-                Some(paragraph) => paragraph.start_cp,
-                None => remaining
-                    .last()
+                Some(paragraph) if !behind => paragraph.start_cp,
+                _ => to
+                    .get()
+                    .checked_sub(1)
+                    .and_then(|before| remaining.get(before))
                     .ok_or(Error::Refused(Refusal::ParagraphNotFound))?
                     .end_cp
                     .checked_add(1)

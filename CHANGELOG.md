@@ -911,7 +911,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
-- DOC edits change the paragraph that the path names when a section break stands directly before an earlier table. They removed, moved or formatted the paragraph behind it. Swapping two paragraphs leaves the breaks of their sections in place.
+- DOC edits change the paragraph that the path names when a section break stands directly before an earlier table. They removed, moved or formatted the paragraph behind it. Swapping two paragraphs leaves the breaks of their sections in place. Swapping or moving a paragraph next to a table puts it on the side of the table that the command names.
 - DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.
 - RTF conversions write list restarts, right-to-left text and right-to-left tables in the form that Microsoft Word reads. Word no longer refuses RTF files with restarted lists.
 - Documents with dates in nanoseconds, as LibreOffice writes them, convert to DOCX files that Microsoft Word opens.
