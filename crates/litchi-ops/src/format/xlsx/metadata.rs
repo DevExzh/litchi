@@ -68,9 +68,13 @@ impl Xlsx {
         }
         if root
             && props.iter().all(|(key, _)| {
-                super::spec::WORKBOOK_WRITE_TABLE
-                    .lookup(key.as_str())
-                    .is_some()
+                // Keep protection requests together so warning mode names
+                // the unsupported password and retains both lock switches.
+                key.eq_ignore_ascii_case("workbook.password")
+                    || key.eq_ignore_ascii_case("workbookpassword")
+                    || super::spec::WORKBOOK_WRITE_TABLE
+                        .lookup(key.as_str())
+                        .is_some()
             })
         {
             return self.set_settings(props, limits).map(Some);
@@ -105,7 +109,10 @@ impl Xlsx {
         let mut theme = Fields::default();
         let mut seen = [false; WORKBOOK_WRITE_TABLE.readable().len()];
         for (name, value) in props.iter() {
-            let (i, entry) = WORKBOOK_WRITE_TABLE.resolve(name.as_str())?;
+            let (i, entry) = WORKBOOK_WRITE_TABLE.resolve(name.as_str()).map_err(|e| {
+                e.with_property(name.clone().into_owned())
+                    .with_format(FileFormat::Xlsx)
+            })?;
             if std::mem::replace(&mut seen[i], true) {
                 return Err(Error::new(
                     Code::InvalidArgument,

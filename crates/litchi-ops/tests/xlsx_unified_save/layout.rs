@@ -440,6 +440,32 @@ fn blank_with(sheet: &str, names: &str) -> Vec<u8> {
 }
 
 #[test]
+fn warning_on_a_protection_key_keeps_the_other_workbook_settings() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file = create(FileFormat::Xlsx).unwrap();
+    let opts = Options::new().unsupported(Unsupported::Warn);
+    for key in ["workbook.password", "WorkbookPassword"] {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/".into());
+        item.props = Some(Props::from_wire([
+            ("workbook.lockStructure", "true"),
+            (key, "omitted"),
+            ("workbook.filterPrivacy", "true"),
+        ]));
+        let result = file.apply_with(&item, &opts).unwrap();
+        let warnings = &result.value().warnings;
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].property_wire(), Some(key));
+        let xml = String::from_utf8(member(
+            &result.file().to_bytes().unwrap(),
+            "xl/workbook.xml",
+        ))
+        .unwrap();
+        assert!(xml.contains("lockStructure=\"1\"") && xml.contains("filterPrivacy=\"1\""));
+    }
+}
+
+#[test]
 fn restrictions_preserve_the_sheet_switch_and_dormant_verifiers() {
     for enabled in ["", " sheet='0'", " sheet='1'"] {
         for verifier in [
