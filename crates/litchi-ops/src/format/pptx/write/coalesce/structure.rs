@@ -117,7 +117,7 @@ impl Pptx {
             let pos = Position::new(slide(first)?);
             let mut additions = Vec::new();
             let mut ordinals = Vec::new();
-            let mut texts = Vec::new();
+            let mut texts: Vec<(usize, String)> = Vec::new();
             while let Some(Ok(op)) =
                 ops.next_if(|next| next.as_ref().is_ok_and(|op| slide(op) == Some(pos.get())))
             {
@@ -149,8 +149,14 @@ impl Pptx {
                             else {
                                 return None;
                             };
-                            if slide != pos.get() || add.text.is_some() {
-                                return None;
+                            if slide != pos.get()
+                                || add.text.is_some()
+                                || texts
+                                    .last()
+                                    .is_some_and(|(last, _)| last.checked_add(1) != Some(ordinal))
+                            {
+                                refused = true;
+                                break;
                             }
                             super::super::Request::admit(super::Kind::Shape, &props, limits)
                                 .ok()?;
@@ -193,10 +199,17 @@ impl Pptx {
                 ShapeBatch::Append(&shapes)
             };
             let (scene, first) = match &mut edit {
-                NativeEdit::Source(e) => e.edit_direct_shapes(pos, batch),
-                NativeEdit::Eager(e) => e.edit_direct_shapes(pos, batch),
-            }
-            .ok()?;
+                NativeEdit::Source(e) => match e.edit_direct_shapes(pos, batch) {
+                    Ok(indices) => indices,
+                    Err(error) => {
+                        if !paths.is_empty() && super::super::capacity::slide_limit(&error.into()) {
+                            break;
+                        }
+                        return None;
+                    },
+                },
+                NativeEdit::Eager(e) => e.edit_direct_shapes(pos, batch).ok()?,
+            };
             drop(shapes);
             paths.extend(ordinals.iter().map(|_| None));
             let mut formats = Vec::new();

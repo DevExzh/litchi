@@ -85,7 +85,7 @@ fn parses_resident_and_nonresident_ptg_list() {
 }
 
 #[test]
-fn parses_ptg_sx_name_and_rejects_reserved_extended_fields() {
+fn parses_ptg_sx_name_and_rejects_invalid_selectors() {
     assert_eq!(
         Parser::new(&[0x18, 0x1D, 5, 0, 0, 0], litchi_xlsb::raw::Limits::DEFAULT)
             .parse()
@@ -105,7 +105,7 @@ fn parses_ptg_sx_name_and_rejects_reserved_extended_fields() {
     );
     for malformed in [
         vec![0x18, 0x20],
-        vec![0x18, 0x19, 0, 0, 0, 0x40, 1, 0, 0, 0, 0, 0, 0, 0],
+        vec![0x18, 0x19, 0, 0, 0, 0x0c, 1, 0, 0, 0, 0, 0, 0, 0],
         vec![0x18, 0x19, 0, 0, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0],
     ] {
         assert!(
@@ -157,4 +157,38 @@ fn public_cell_formula_metadata_reexports_are_usable() {
         FormulaResolutionStatus::Opaque(FormulaOpacityReason::Unvalidated),
         PackageFormulaResolutionStatus::Opaque(PackageFormulaOpacityReason::Unvalidated)
     );
+}
+
+#[test]
+fn ignores_unused_payload_bits_but_validates_defined_fields() {
+    use litchi_xlsb::raw::Limits;
+    let limits = Limits::DEFAULT;
+    let mut list = [0x18, 0x19, 0, 0, 0, 0x20, 0, 0, 0, 0, 0, 0, 0, 0];
+    // A nonresident table T, column X, with a single SxOs.
+    let mut extra = [
+        1, 0, 0, 1, 0, b'T', 0, 0, 0, 1, 0, 2, 0, 1, 0, 0, 0, b'X', 0,
+    ];
+    let expected = Parser::with_extra(&list, &extra, limits).parse().unwrap();
+    list[5] |= 0xc0;
+    extra[1] |= 0xe0;
+    extra[2] = 0xff;
+    extra[7..9].fill(0xff);
+    assert_eq!(
+        Parser::with_extra(&list, &extra, limits).parse().unwrap(),
+        expected
+    );
+    extra[11] = 0;
+    assert!(Parser::with_extra(&list, &extra, limits).parse().is_err());
+
+    let mut array = [0; 15];
+    array[0] = 0x60;
+    let mut values = [1, 0, 0, 0, 1, 0, 0, 0, 4, 0x17, 0, 0, 0];
+    let expected = Parser::with_extra(&array, &values, limits).parse().unwrap();
+    values[10..].fill(0xff);
+    assert_eq!(
+        Parser::with_extra(&array, &values, limits).parse().unwrap(),
+        expected
+    );
+    values[9] = 0xff;
+    assert!(Parser::with_extra(&array, &values, limits).parse().is_err());
 }
