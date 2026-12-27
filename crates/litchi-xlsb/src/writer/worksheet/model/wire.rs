@@ -142,7 +142,7 @@ impl Worksheet {
             };
             let formula = match group.kind {
                 GroupKind::Array => {
-                    crate::package::formula::text::Compiler::compile_with_context(source, context)?
+                    crate::package::formula::text::Compiler::compile_array(source, Some(context))?
                 },
                 GroupKind::Shared => {
                     crate::package::formula::text::Compiler::compile_shared_with_context(
@@ -182,9 +182,16 @@ impl Worksheet {
             if cell.formula_binary.is_none() && (!is_array || is_array_anchor) && !is_grouped {
                 compiled.push((
                     position,
-                    crate::package::formula::text::Compiler::compile_with_context(
-                        formula, context,
-                    )?,
+                    if *is_array {
+                        crate::package::formula::text::Compiler::compile_array(
+                            formula,
+                            Some(context),
+                        )?
+                    } else {
+                        crate::package::formula::text::Compiler::compile_with_context(
+                            formula, context,
+                        )?
+                    },
                 ));
             }
         }
@@ -197,11 +204,15 @@ impl Worksheet {
                     .find(|part| !part.is_empty())
                     .ok_or(Error::InvalidFormula("missing validation target"))?;
                 let base = crate::writer::bin_range::CellRange::parse(first)?;
-                crate::package::formula::text::Compiler::compile_validation(
+                crate::package::formula::text::Compiler::compile_rule(
                     formula,
                     base.row_first,
                     base.col_first,
                     Some(context),
+                    litchi_sheet::formula::classes::Slot::root(
+                        validation.validation_type == 3,
+                        false,
+                    ),
                 )
             };
             let formula1 = validation
@@ -229,12 +240,17 @@ impl Worksheet {
         for (formatting_index, formatting) in self.conditional_formattings.iter().enumerate() {
             for (rule_index, rule) in formatting.rules.iter().enumerate() {
                 if rule.formulas.is_empty() && !rule.formula_texts.is_empty() {
+                    let (row, col) = crate::conditional_formatting::edit::origin(formatting)?;
                     let formulas = rule
                         .formula_texts
                         .iter()
                         .map(|formula| {
-                            crate::package::formula::text::Compiler::compile_with_context(
-                                formula, context,
+                            crate::package::formula::text::Compiler::compile_rule(
+                                formula,
+                                row,
+                                col,
+                                Some(context),
+                                litchi_sheet::formula::classes::Slot::root(false, true),
                             )
                         })
                         .collect::<Result<Vec<_>>>()?;

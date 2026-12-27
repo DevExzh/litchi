@@ -197,6 +197,7 @@ pub(crate) const SHAPE_ADDABLE: &[&str] = &[
     "tr",
     "table",
     // Equation text boxes with their picture fallback.
+    #[cfg(feature = "pptx-math")]
     "equation",
 ];
 
@@ -229,6 +230,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "modernComment",
     "reply",
     // Equations with their shape and picture.
+    #[cfg(feature = "pptx-math")]
     "equation",
 ];
 

@@ -275,7 +275,7 @@ fn an_autofit_text_box_takes_the_new_size_in_both_branches() -> Result<()> {
 }
 
 #[test]
-fn a_powerpoint_equation_shape_is_removed_with_its_picture() -> Result<()> {
+fn removing_a_powerpoint_equation_keeps_the_placeholder_and_drops_the_picture() -> Result<()> {
     let package = Package::from_bytes(HANDOUT)?;
     let before = blob(&package, "/ppt/slides/slide3.xml");
     let mut edit = package.edit()?;
@@ -284,7 +284,10 @@ fn a_powerpoint_equation_shape_is_removed_with_its_picture() -> Result<()> {
     let xml = blob(&after, "/ppt/slides/slide3.xml");
     let start = find(&before, b"<mc:AlternateContent").unwrap();
     let end = find(&before, b"</mc:AlternateContent>").unwrap() + "</mc:AlternateContent>".len();
-    assert_eq!(root(&xml), root(&spliced(&before, start..end, b"")));
+    let after_root = root(&xml);
+    assert!(after_root.starts_with(root(&before[..start])));
+    assert!(after_root.ends_with(&before[end..]));
+    assert!(find(&xml, br#"<p:ph idx="1"/>"#).is_some());
     assert!(equations(&xml)?.is_empty());
     assert!(image_targets(&after, "/ppt/slides/slide3.xml").is_empty());
     assert!(!has_part(&after, "/ppt/media/image2.png"));
@@ -382,6 +385,8 @@ fn a_new_equation_is_added_in_powerpoints_form_and_round_trips() -> Result<()> {
     let after = reopen(&edit.commit()?.into_package());
     assert!(equations(&blob(&after, "/ppt/slides/slide1.xml"))?.is_empty());
     assert!(image_targets(&after, "/ppt/slides/slide1.xml").is_empty());
+    let xml = blob(&after, "/ppt/slides/slide1.xml");
+    assert!(find(&xml, b"TextBox ").is_none());
     let media: Vec<_> = parts(&after)
         .into_iter()
         .map(|(name, _)| name)
@@ -437,7 +442,7 @@ fn block(paragraphs: &str) -> String {
         concat!(
             r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">"#,
             r#"<mc:Choice Requires="a14"><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{}</p:txBody></p:sp></mc:Choice>"#,
-            r#"<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>"#
+            r#"<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"><a:spLocks noTextEdit="1" noMove="1" noResize="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr><p:spPr><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>"#
         ),
         paragraphs
     )
@@ -662,7 +667,7 @@ fn a_picture_follows_the_paragraph_alignment() -> Result<()> {
         concat!(
             r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">"#,
             r#"<mc:Choice Requires="a14"><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6000000" cy="3000000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr anchor="b"/><a:lstStyle/><a:p><a:pPr algn="ctr"/>{}</a:p></p:txBody></p:sp></mc:Choice>"#,
-            r#"<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6000000" cy="3000000"/></a:xfrm><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>"#
+            r#"<mc:Fallback><p:sp><p:nvSpPr><p:cNvPr id="5" name="T"/><p:cNvSpPr txBox="1"><a:spLocks noTextEdit="1" noMove="1" noResize="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="6000000" cy="3000000"/></a:xfrm><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p/></p:txBody></p:sp></mc:Fallback></mc:AlternateContent>"#
         ),
         MATH
     );
@@ -843,3 +848,103 @@ fn an_equation_is_not_added_to_a_shape_without_text() -> Result<()> {
     assert!(edit.commit()?.patch().is_noop());
     Ok(())
 }
+
+#[test]
+fn bare_omml_uses_the_requested_size_across_replacements() -> Result<()> {
+    let mut edit = Package::from_bytes(HANDOUT)?.edit()?;
+    let first = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+    edit.add_equation(0usize, EquationSource::Omml(first), (0, 0), Some(44.0))?;
+    let deck = reopen(&edit.commit()?.into_package());
+    let xml = blob(&deck, "/ppt/slides/slide1.xml");
+    assert!(equations(&xml)?[0].omml().contains(r#"sz="4400""#));
+    let mut edit = deck.edit()?;
+    let second = "<m:oMath><m:r><m:t>y</m:t></m:r></m:oMath>";
+    edit.set_equation(0usize, 0, EquationSource::Omml(second))?;
+    let deck = reopen(&edit.commit()?.into_package());
+    let xml = blob(&deck, "/ppt/slides/slide1.xml");
+    assert!(equations(&xml)?[0].omml().contains(r#"sz="4400""#));
+    let mut edit = deck.edit()?;
+    let styled = r#"<m:oMath><m:r><a:rPr sz="1200" b="1"/><m:t>z</m:t></m:r></m:oMath>"#;
+    edit.set_equation(0usize, 0, EquationSource::Omml(styled))?;
+    let xml = blob(&edit.commit()?.into_package(), "/ppt/slides/slide1.xml");
+    assert!(
+        equations(&xml)?[0]
+            .omml()
+            .contains(r#"<a:rPr sz="1200" b="1"/>"#)
+    );
+    Ok(())
+}
+
+#[test]
+fn equation_edits_preserve_sibling_drawings_in_both_branches() -> Result<()> {
+    let label = r#"<p:sp><p:nvSpPr><p:cNvPr id="8" name="Label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Keep me</a:t></a:r></a:p></p:txBody></p:sp>"#;
+    for (before, both) in [(false, false), (true, true), (false, true)] {
+        let mut body = block(&format!("<a:p>{MATH}</a:p>"));
+        if before {
+            body = body.replace(r#"Requires="a14">"#, &format!(r#"Requires="a14">{label}"#));
+        } else {
+            body = body.replace("</mc:Choice>", &format!("{label}</mc:Choice>"));
+        }
+        if both {
+            body = body.replace("<mc:Fallback>", &format!("<mc:Fallback>{label}"));
+        }
+        let pkg = with_slide(HANDOUT, "/ppt/slides/slide2.xml", &mixed_slide(&body));
+        let mut edit = pkg.edit()?;
+        assert_eq!(edit.remove_equation(1usize, 0)?, 5);
+        let removed = slide2(&edit.commit()?.into_package());
+        assert!(removed.contains(&body.split("</mc:Choice>").next().unwrap().replace(MATH, "")));
+        assert_eq!(removed.matches(label).count(), 1 + usize::from(both));
+
+        let mut edit = pkg.edit()?;
+        let write = edit
+            .set_equation(1usize, 0, EquationSource::Latex("yz"))?
+            .unwrap();
+        assert_eq!(write.shape_id, 5);
+        edit.add_equation_to_shape(1usize, 5, EquationSource::Latex("v"))?;
+        let replaced = slide2(&edit.commit()?.into_package());
+        assert_eq!(replaced.matches(label).count(), 1 + usize::from(both));
+        assert_eq!(latex_of(replaced.as_bytes()), ["yz", "v"]);
+        assert!(fallback(&replaced).contains(">yz<"));
+    }
+    Ok(())
+}
+
+#[test]
+fn picture_fills_are_not_equation_previews() -> Result<()> {
+    let fill =
+        r#"<a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#;
+    for (shared, empty) in [(true, false), (false, false), (false, true)] {
+        let mut body = block(&format!("<a:p>{MATH}</a:p>"))
+            .replace(r#"<a:spLocks noTextEdit="1" noMove="1" noResize="1"/>"#, "")
+            .replace("<a:p/>", "<a:p><a:r><a:t>x</a:t></a:r></a:p>");
+        if empty {
+            body = body.replace(
+                "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody>",
+                "",
+            );
+        }
+        if shared {
+            body = body.replace("<p:spPr/>", &format!("<p:spPr>{fill}</p:spPr>"));
+        }
+        let pkg = with_slide(HANDOUT, "/ppt/slides/slide2.xml", &mixed_slide(&body));
+        let mut edit = pkg.edit()?;
+        edit.set_equation(1usize, 0, EquationSource::Latex("yz"))?;
+        let after = edit.commit()?.into_package();
+        let xml = slide2(&after);
+        assert!(fallback(&xml).contains(">yz<"));
+        assert_eq!(xml.matches(fill).count(), 1 + usize::from(shared));
+        assert_eq!(
+            image_targets(&pkg, "/ppt/slides/slide2.xml"),
+            image_targets(&after, "/ppt/slides/slide2.xml")
+        );
+        let mut edit = after.edit()?;
+        edit.remove_equation(1usize, 0)?;
+        let removed = slide2(&edit.commit()?.into_package());
+        assert!(removed.contains(fill));
+        assert!(!removed.contains(">yz<"));
+    }
+    Ok(())
+}
+
+mod previews;
+mod run_sizes;

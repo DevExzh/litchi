@@ -66,3 +66,58 @@ fn grouped_short_names_refuse_a_later_import_as_single_ones_do() {
         assert_eq!(done.is_ok(), works, "{kinds:?}: {:?}", done.err());
     }
 }
+
+const MATH: &str = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>y</m:t></m:r></m:oMath>"#;
+
+fn warns_of_math(file: &litchi_ops::File) -> bool {
+    let dump = file.dump().unwrap();
+    dump.warnings()
+        .iter()
+        .any(|w| w.message().contains("inline math"))
+}
+
+/// The header is one more operation than a dump may have, unless plain runs
+/// join their paragraphs.
+#[test]
+fn inline_math_leaves_room_for_headers_at_the_operation_limit() {
+    use litchi_ops::{Key, NewNode};
+    let header = blank()
+        .add(
+            "/",
+            NewNode::wire("header").prop(Key::wire("text"), "On top"),
+        )
+        .unwrap()
+        .file;
+    let line = "<w:p><w:r><w:t>Line</w:t></w:r></w:p>";
+    let math = format!("<w:p><w:r><w:t>Before</w:t></w:r>{MATH}</w:p>");
+    let file = modify(&header, "word/document.xml", |s| {
+        s.replace("<w:body>", &format!("<w:body>{}{math}", line.repeat(4_999)))
+    });
+    assert!(warns_of_math(&file));
+    let copy = replay(&file);
+    assert_eq!(copy.text().unwrap(), file.text().unwrap());
+    assert_eq!(
+        super::parts(&copy, "word/header"),
+        super::parts(&file, "word/header")
+    );
+}
+
+#[test]
+fn math_that_travels_with_a_bookmark_gives_no_warning() {
+    let mark = format!(
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="Here"/><w:r><w:t>Book</w:t></w:r><w:bookmarkEnd w:id="1"/>{MATH}</w:p>"#
+    );
+    let file = modify(&blank(), "word/document.xml", |s| {
+        s.replace("<w:body>", &format!("<w:body>{mark}"))
+    });
+    let copy = replay(&file);
+    let kept = String::from_utf8(super::parts(&copy, "word/document.xml").remove(0))
+        .unwrap()
+        .contains("oMath");
+    assert!(kept);
+    assert!(!warns_of_math(&file));
+    let both = modify(&file, "word/document.xml", |s| {
+        s.replace("<w:body>", &format!("<w:body><w:p>{MATH}</w:p>"))
+    });
+    assert!(warns_of_math(&both));
+}

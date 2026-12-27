@@ -378,6 +378,16 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let kind = request::target_kind(&target).unwrap_or(Kind::Shape);
+        // Check aliases and conflicting equation sources together, before
+        // the reapplication check can filter out an unchanged source.
+        let props = if kind == Kind::Equation
+            && let std::borrow::Cow::Owned(normalized) =
+                crate::format::equation::inputs(&props, FileFormat::Pptx)?
+        {
+            normalized
+        } else {
+            props
+        };
         let mut request =
             Request::admit(kind, &props, limits).map_err(|e| request::spelled(&props, e))?;
         self.apply_request(target, props, limits, &mut request)
@@ -485,7 +495,10 @@ impl Pptx {
         if let Some(commit) = self.try_set_smartart(&target, &props, limits)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_equation(&target, &props, limits)? {
+        if let Some(commit) = self
+            .try_set_equation(&target, &props, limits)
+            .map_err(|e| request::spelled(&props, e))?
+        {
             return Ok(commit);
         }
         if notes::accepts(&target, &props) {
