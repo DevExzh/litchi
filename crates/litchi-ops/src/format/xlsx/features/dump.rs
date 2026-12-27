@@ -87,6 +87,7 @@ impl Node<'_> {
                     &mut new,
                     &props,
                     crate::format::workbook::rule_formula::Edit::Add(&String::new),
+                    0,
                 )
                 .is_err()
                 {

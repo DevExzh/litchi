@@ -6,10 +6,14 @@ use litchi_core::FileFormat;
 /// Cell formulas and defined names have different restrictions.
 #[must_use]
 pub fn refusal(format: FileFormat, expr: &Expr) -> Option<&'static str> {
-    diagnose_expr(format, expr).map(|(reason, _)| reason)
+    diagnose_expr(format, expr, None).map(|(reason, _)| reason)
 }
 
-fn diagnose_expr(format: FileFormat, expr: &Expr) -> Option<(&'static str, &'static str)> {
+fn diagnose_expr(
+    format: FileFormat,
+    expr: &Expr,
+    external_books: Option<usize>,
+) -> Option<(&'static str, &'static str)> {
     let mut root = expr;
     while let Expr::Paren(inner) = root {
         root = inner;
@@ -44,6 +48,9 @@ fn diagnose_expr(format: FileFormat, expr: &Expr) -> Option<(&'static str, &'sta
                 Expr::Array(_) => {
                     Some(("Excel does not accept an array constant in this rule formula", "Put the values in cells and refer to the range."))
                 },
+                _ if external_books.is_some_and(|n| missing_link(node, n)) => {
+                    Some(("The rule refers to a missing external workbook link", "Use an existing workbook link or a local reference."))
+                },
                 Expr::Name(name) if format == FileFormat::Xlsx && r1c1(&name.name) => {
                     Some(("Excel does not accept an R1C1 reference in an A1 rule formula", "Write the reference in A1 notation."))
                 },
@@ -61,6 +68,15 @@ fn diagnose_expr(format: FileFormat, expr: &Expr) -> Option<(&'static str, &'sta
         }
     });
     reason
+}
+
+fn missing_link(node: &Expr, count: usize) -> bool {
+    let scope = match node {
+        Expr::Reference(r) => &r.scope,
+        Expr::Name(n) | Expr::Call(Function::Custom(n), _) => &n.scope,
+        _ => return false,
+    };
+    matches!(scope, SheetScope::External { book, .. } if *book == 0 || *book as usize > count)
 }
 
 fn cell(expr: &Expr) -> bool {
@@ -91,12 +107,18 @@ fn r1c1(name: &str) -> bool {
 /// own formula parser. Simple references and numeric bounds need no tree.
 #[must_use]
 pub fn text_refusal(format: FileFormat, formula: &str) -> Option<&'static str> {
-    diagnose(format, formula).map(|(reason, _)| reason)
+    diagnose(format, formula, None).map(|(reason, _)| reason)
 }
 
 /// The reason Excel rejects a rule operand and a suggested correction.
 #[must_use]
-pub fn diagnose(format: FileFormat, formula: &str) -> Option<(&'static str, &'static str)> {
+/// Supply the number of external workbook links when the destination
+/// workbook is available to resolve a one-based link index.
+pub fn diagnose(
+    format: FileFormat,
+    formula: &str,
+    external_books: Option<usize>,
+) -> Option<(&'static str, &'static str)> {
     if !(format == FileFormat::Xlsx && formula.contains(['r', 'R', 'c', 'C']))
         && !formula.contains([',', ' ', '{', '(', '[', ':', '\t', '\n', '\r'])
     {
@@ -110,7 +132,7 @@ pub fn diagnose(format: FileFormat, formula: &str) -> Option<(&'static str, &'st
         ));
     }
     let expr = text::parse(formula).ok()?;
-    diagnose_expr(format, &expr)
+    diagnose_expr(format, &expr, external_books)
 }
 
 // Check before parsing. LOG10 can look like a cell, while AND followed

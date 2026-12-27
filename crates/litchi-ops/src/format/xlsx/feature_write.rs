@@ -1852,6 +1852,7 @@ fn cf_request(
     edit: rule_formula::Edit<'_>,
     props: &Props<'_>,
     previous: Option<&Feature>,
+    external_books: usize,
 ) -> Result<CfRequest> {
     let mut request = CfRequest::default();
     let operation = edit.operation();
@@ -1864,6 +1865,7 @@ fn cf_request(
                 wire.as_str(),
                 name,
                 value,
+                Some(external_books),
                 &|| {
                     previous.and_then(|feature| match &feature.data {
                         Data::Cf(cf) => features::cf_value(cf, key),
@@ -2276,10 +2278,12 @@ impl Xlsx {
             let path = run.add(parent.sheet, parent.reference.as_deref(), props)?;
             return Ok((run.commit()?.1, path));
         }
+        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut request = cf_request(
             rule_formula::Edit::Add(&|| self.rule_sheet(parent.sheet)),
             props,
             None,
+            source.workbook_ref().external_reference_ids().len(),
         )?;
         let kind = match (
             request.kind.take(),
@@ -2297,7 +2301,6 @@ impl Xlsx {
             Some(ranges) => ranges,
             None => cf_ranges("ref", parent.reference.as_deref().unwrap_or("A1:A10"))?,
         };
-        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
             &source,
             limits.max_snapshot_bytes(),
@@ -2432,12 +2435,13 @@ impl Xlsx {
                 limits.max_snapshot_bytes(),
             );
         }
+        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let request = cf_request(
             rule_formula::Edit::Set(&|| self.rule_sheet(sheet), feature.index),
             props,
             Some(feature),
+            source.workbook_ref().external_reference_ids().len(),
         )?;
-        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = source.edit_conditional_formats_with_options(part_edit_options(
             &source,
             limits.max_snapshot_bytes(),
@@ -2611,6 +2615,7 @@ pub(super) fn apply_validation(
     validation: &mut xlsx::data_validation::Validation,
     props: &Props<'_>,
     edit: rule_formula::Edit<'_>,
+    external_books: usize,
 ) -> Result<()> {
     let operation = edit.operation();
     use xlsx::data_validation::{
@@ -2686,6 +2691,7 @@ pub(super) fn apply_validation(
                 wire.as_str(),
                 text,
                 Some(validation.validation_type() == ValidationType::Time),
+                Some(external_books),
             )?;
         }
         let text = || arg.text().unwrap_or_default();
@@ -2793,12 +2799,13 @@ impl Xlsx {
         validation.set_allow_blank(true);
         validation.set_show_error_message(true);
         validation.set_show_input_message(true);
+        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         apply_validation(
             &mut validation,
             props,
             rule_formula::Edit::Add(&|| self.rule_sheet(parent.sheet)),
+            source.workbook_ref().external_reference_ids().len(),
         )?;
-        let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         check_dropdown(&source, parent.sheet, props)?;
         let mut edit = source.edit_data_validations_with_options(part_edit_options(
             &source,
@@ -2872,6 +2879,7 @@ impl Xlsx {
             &mut validations[item],
             props,
             rule_formula::Edit::Set(&|| self.rule_sheet(sheet), feature.index),
+            source.workbook_ref().external_reference_ids().len(),
         )?;
         if validations[item].show_drop_down()
             != collections[collection].validations()[item].show_drop_down()

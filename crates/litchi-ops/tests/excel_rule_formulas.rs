@@ -459,3 +459,46 @@ fn formula_errors_locate_the_operand_and_suggest_a_replacement() {
         }
     }
 }
+
+#[test]
+fn external_rule_references_need_the_corresponding_workbook_link() {
+    let empty = create(FileFormat::Xlsx).unwrap();
+    let linked = litchi_ops::open_bytes(
+        include_bytes!(
+            "../../../test-data/libreoffice-core/sc/qa/unit/data/xlsx/external-refs.xlsx"
+        )
+        .to_vec(),
+    )
+    .unwrap();
+    let node = |formula: &str| {
+        NewNode::wire("cf")
+            .prop(Key::wire("type"), "expression")
+            .prop(Key::wire("formula"), formula.to_owned())
+    };
+    for text in ["[1]Sheet1!A1>1", "'[1]Sheet1'!A1>1", "[1]!Goal>1"] {
+        let err = empty.add("/Sheet1/H2", node(text)).unwrap_err();
+        assert!(err.message().contains("external"), "{err}");
+        assert_eq!(err.property_wire(), Some("formula"));
+    }
+    linked.add("/Sheet1/H2", node("[1]Sheet1!A1>1")).unwrap();
+    let bar = NewNode::wire("dataBar")
+        .prop(Key::wire("min"), "formula:[999]Sheet1!A1")
+        .prop(Key::wire("negativeColor"), "00FF00");
+    assert_eq!(
+        linked.add("/Sheet1/H2", bar).unwrap_err().property_wire(),
+        Some("min")
+    );
+    let validation = NewNode::wire("dataValidation")
+        .prop(Key::wire("type"), "custom")
+        .prop(Key::wire("formula1"), "=[1]Sheet1!A1>1");
+    assert_eq!(
+        empty
+            .add("/Sheet1/H2", validation)
+            .unwrap_err()
+            .property_wire(),
+        Some("formula1")
+    );
+    empty
+        .add("/Sheet1/H2", node(r#"A1="[1]Sheet1!A1""#))
+        .unwrap();
+}

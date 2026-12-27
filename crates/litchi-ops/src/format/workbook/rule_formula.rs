@@ -51,6 +51,7 @@ pub(crate) fn conditional<'a>(
     wire: &str,
     name: &str,
     value: &str,
+    external_books: Option<usize>,
     previous: &dyn Fn() -> Option<crate::node::Value<'a>>,
 ) -> Result<bool> {
     let (operation, operand) = match name {
@@ -67,7 +68,7 @@ pub(crate) fn conditional<'a>(
         },
         _ => return Ok(false),
     };
-    if let Err(error) = check(format, edit, operation, wire, operand, None) {
+    if let Err(error) = check(format, edit, operation, wire, operand, None, external_books) {
         if previous().as_ref().and_then(|v| v.as_str()) == Some(operand) {
             return Ok(true);
         }
@@ -97,7 +98,15 @@ pub(crate) fn validation(
             let i = usize::from(name.eq_ignore_ascii_case("formula2"));
             let formula = text.trim();
             if previous[i] != Some(formula.strip_prefix('=').unwrap_or(formula)) {
-                check(format, edit, edit.operation(), name, text, Some(kind == 5))?;
+                check(
+                    format,
+                    edit,
+                    edit.operation(),
+                    name,
+                    text,
+                    Some(kind == 5),
+                    None,
+                )?;
             }
         }
     }
@@ -145,8 +154,9 @@ pub(crate) fn check(
     key: &str,
     text: &str,
     validation_time: Option<bool>,
+    external_books: Option<usize>,
 ) -> Result<()> {
-    let diagnosis = rule::diagnose(format, text);
+    let diagnosis = rule::diagnose(format, text, external_books);
     // Two positive row numbers can also denote an ordinary whole-row area.
     let issue = if validation_time == Some(true)
         && (diagnosis.is_some() || text.matches(':').count() == 2)

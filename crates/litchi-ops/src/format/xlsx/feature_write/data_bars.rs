@@ -122,6 +122,7 @@ impl Run {
             super::rule_formula::Edit::Add(&|| self.base.rule_sheet(sheet)),
             props,
             None,
+            self.source.workbook_ref().external_reference_ids().len(),
         )?;
         for (key, _) in props.iter() {
             let (_, entry) = features::CF_TABLE.resolve(key.as_str())?;

@@ -1943,6 +1943,7 @@ fn cf_request(
                 wire.as_str(),
                 name,
                 value,
+                None,
                 &|| {
                     previous.and_then(|feature| match &feature.data {
                         Data::Cf(cf) => features::cf_value(cf, key),
