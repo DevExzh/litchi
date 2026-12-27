@@ -703,3 +703,22 @@ fn a_long_formatted_placeholder_does_not_displace_a_small_table() {
     assert!(table_warnings(&file).is_empty());
     assert!(replay(&file).get(TABLE).is_ok());
 }
+
+/// A replay adds the slides in order, so a jump to a later one always fails.
+#[test]
+fn a_failing_slide_jump_only_leaves_out_the_tables_beyond_the_limit() {
+    let link = litchi_ops::Props::new().with(Key::wire("link"), "slide[2]");
+    let source = boxed("Go", &[])
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .set("/slide[1]/shape[1]", link)
+        .unwrap();
+    let dump = grids_after(source, &[300, 300, 300], true).dump().unwrap();
+    assert!(messages(dump.warnings())[0].contains("omitted 1 table,"));
+    let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
+    let commit = blank.batch(dump.items(), BatchMode::BestEffort).unwrap();
+    let failed = |r: &&litchi_ops::ItemResult| matches!(r, litchi_ops::ItemResult::Failed(_));
+    assert_eq!(commit.value().iter().filter(failed).count(), 1);
+    assert!(commit.file().get("/slide[1]/table[2]").is_ok());
+}

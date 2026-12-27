@@ -7,18 +7,32 @@
 //! replay succeeds.
 use super::{BatchItem, FileFormat};
 use crate::batch::ItemResult;
-use crate::{BatchMode, File, create, transaction::SemanticLimits};
+use crate::{BatchMode, Code, File, create, transaction::SemanticLimits};
 
 type Items = Vec<BatchItem<'static>>;
 
 /// The part of the measured room to leave free after each refused replay. The
 /// measure is coarse, so it is trusted less each time. After one more refusal
 /// only the required items are left.
-const MARGINS: [usize; 3] = [16, 4, 2];
+const MARGINS: [usize; 4] = [16, 16, 4, 2];
 
-/// A coarse measure of what the replay of some items retains, which grows with
-/// each item. Only its proportions matter here, so any unit will do.
-pub(super) type Weigh<'a> = &'a dyn Fn(&mut dyn Iterator<Item = &BatchItem<'static>>) -> usize;
+/// How many times the trials of a dump may fill the history. A trial takes
+/// time for all that it retains. What shows how the required items replay
+/// alone does not count, as it is needed once at most in each mode.
+const WORK: usize = 2;
+
+/// What a replay does with the items to weigh.
+#[derive(Clone, Copy)]
+pub(super) struct Replay {
+    pub(super) mode: BatchMode,
+    /// It was refused at the item behind them.
+    pub(super) stopped: bool,
+}
+
+/// A coarse measure of what the replay of some items retains, in bytes of the
+/// history limit. It grows with each item.
+pub(super) type Weigh<'a> =
+    &'a dyn Fn(&mut dyn Iterator<Item = &BatchItem<'static>>, Replay) -> usize;
 
 /// Leave optional items out of `items` until a new file of `format` takes
 /// the rest.
@@ -40,7 +54,8 @@ pub(super) type Weigh<'a> = &'a dyn Fn(&mut dyn Iterator<Item = &BatchItem<'stat
 /// item addresses something by a position that changes without it.
 ///
 /// Without its optional items a dump is what it is without this function, and
-/// is not tried again.
+/// is not tried again. That is also the result if the trials take too much
+/// work, so optional items are only kept after a replay took them.
 pub(super) fn settle(
     format: FileFormat,
     items: &mut Items,
@@ -49,10 +64,9 @@ pub(super) fn settle(
     weigh: Weigh<'_>,
     omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
 ) {
+    let limits = SemanticLimits::default();
     let mut kept = ranks.iter().filter(|rank| **rank != 0).count();
-    let room = SemanticLimits::default()
-        .max_operations()
-        .saturating_sub(items.len() - kept);
+    let room = limits.max_operations().saturating_sub(items.len() - kept);
     if kept > room {
         kept = room;
         cut(items, ranks, kept, omit);
@@ -61,23 +75,43 @@ pub(super) fn settle(
         return;
     }
     let Ok(blank) = create(format) else { return };
-    let mut single = None;
+    let mut trials = Trials {
+        blank,
+        weigh,
+        work: 0,
+        required: [None, None],
+    };
+    let mut first = true;
     for margin in MARGINS.into_iter().map(Some).chain([None]) {
-        let Some(refusal) = refused(&blank, items, ranks, &mut single) else {
+        let Some((mode, at)) = trials.refused(items, ranks) else {
             return;
         };
-        kept = match (margin, refusal) {
+        let spent = trials.work > WORK * limits.max_snapshot_bytes();
+        kept = match (margin, at) {
             (None, _) => 0,
+            _ if spent => 0,
             // The items before the refused one show how much fits.
             (Some(margin), Some(at)) => {
-                let fits = weigh(&mut items[..at].iter());
-                let fits = fits - fits / margin;
+                let before = |stopped| weigh(&mut items[..at].iter(), Replay { mode, stopped });
+                let mut fits = before(true);
                 let weight = |kept: usize| {
                     let items = items.iter().zip(&*ranks);
-                    weigh(&mut items.filter(|i| *i.1 as usize <= kept).map(|i| i.0))
+                    let mut items = items.filter(|i| *i.1 as usize <= kept).map(|i| i.0);
+                    let stopped = false;
+                    weigh(&mut items, Replay { mode, stopped })
                 };
                 let (mut low, mut high) = (0, kept);
-                while high - low > 1 {
+                match fits.checked_sub(weight(0)) {
+                    // The first refusal shows that the limit lies between
+                    // the last step that went well and the refused one.
+                    Some(room) if first => {
+                        fits -= (room / margin).min(fits.saturating_sub(before(false)) / 2);
+                    },
+                    Some(room) => fits -= room / margin,
+                    // The measure is wrong about the required items.
+                    None => (low, high) = (kept / 2, 0),
+                }
+                while high > low + 1 {
                     let middle = low.midpoint(high);
                     if weight(middle) <= fits {
                         low = middle;
@@ -93,6 +127,7 @@ pub(super) fn settle(
         if kept == 0 {
             return;
         }
+        first = false;
     }
 }
 
@@ -120,44 +155,86 @@ fn cut(
     }
 }
 
-/// Where a replay is refused: at an item, or as a whole when it is
-/// published. Best effort counts unless the required items fail in it alone,
-/// which `single` remembers.
-fn refused(
-    blank: &File,
-    items: &Items,
-    ranks: &[u32],
-    single: &mut Option<bool>,
-) -> Option<Option<usize>> {
-    match blank.batch(items, BatchMode::Atomic) {
-        Err(error) => return Some(error.item()),
-        Ok(commit) => {
-            if commit.file().publish(&mut std::io::sink()).is_err() {
-                return Some(None);
-            }
-        },
-    }
-    if *single == Some(false) {
-        return None;
-    }
-    let at = best_effort(blank, &mut items.iter())?;
-    let required = &mut items.iter().zip(ranks).filter(|(_, rank)| **rank == 0);
-    let single =
-        single.get_or_insert_with(|| best_effort(blank, &mut required.map(|r| r.0)).is_none());
-    single.then_some(at)
+/// The items that failed while the replay went on, or where it stopped: at an
+/// item, or as a whole when it is published.
+type Outcome = Result<Vec<usize>, Option<usize>>;
+
+struct Trials<'a> {
+    blank: File,
+    weigh: Weigh<'a>,
+    /// What the trials have retained so far.
+    work: usize,
+    /// How the required items alone replay in best effort and atomically.
+    required: [Option<Outcome>; 2],
 }
 
-fn best_effort(
-    blank: &File,
-    items: &mut dyn Iterator<Item = &BatchItem<'static>>,
-) -> Option<Option<usize>> {
-    match blank.batch(items, BatchMode::BestEffort) {
-        Err(error) => Some(error.item()),
-        Ok(commit) => commit
-            .value()
-            .iter()
-            .position(|result| matches!(result, ItemResult::Failed(_)))
-            .map(Some),
+impl Trials<'_> {
+    /// The mode that refuses the items, and where. Best effort retains the
+    /// most, so it goes first. It does not count if it stops at the required
+    /// items alone, and nor does an item that fails in the same way in them.
+    fn refused(&mut self, items: &Items, ranks: &[u32]) -> Option<(BatchMode, Option<usize>)> {
+        for (slot, mode) in [BatchMode::BestEffort, BatchMode::Atomic]
+            .into_iter()
+            .enumerate()
+        {
+            if matches!(self.required[slot], Some(Err(_))) {
+                continue;
+            }
+            let outcome = self.replay(&mut items.iter(), mode);
+            // Atomically, the end is the same if the required items stop too.
+            let doubt = match &outcome {
+                Ok(failed) => !failed.is_empty(),
+                Err(_) => mode == BatchMode::BestEffort,
+            };
+            if doubt && self.required[slot].is_none() {
+                let required = items.iter().zip(ranks).filter(|(_, rank)| **rank == 0);
+                self.required[slot] = Some(self.replay(&mut required.map(|r| r.0), mode));
+                if matches!(self.required[slot], Some(Err(_))) {
+                    continue;
+                }
+            }
+            let stopped = outcome.as_ref().err().copied().flatten();
+            let seen = &mut items[..stopped.unwrap_or(items.len())].iter();
+            let stopped = stopped.is_some();
+            // No replay retains more than the limit, whatever the measure says.
+            self.work += (self.weigh)(seen, Replay { mode, stopped })
+                .min(SemanticLimits::default().max_snapshot_bytes());
+            let failed = match (outcome, &self.required[slot]) {
+                (Err(at), _) => return Some((mode, at)),
+                (Ok(failed), required) => failed.into_iter().find(|&at| {
+                    let before = ranks[..at].iter().filter(|rank| **rank == 0).count();
+                    let known =
+                        matches!(required, Some(Ok(known)) if known.binary_search(&before).is_ok());
+                    ranks[at] != 0 || !known
+                }),
+            };
+            if failed.is_some() {
+                return Some((mode, failed));
+            }
+        }
+        None
+    }
+
+    fn replay(
+        &self,
+        items: &mut dyn Iterator<Item = &BatchItem<'static>>,
+        mode: BatchMode,
+    ) -> Outcome {
+        match self.blank.batch(items, mode) {
+            Ok(commit) if mode == BatchMode::Atomic => {
+                let published = commit.file().publish(&mut std::io::sink());
+                published.map(|_| Vec::new()).map_err(|_| None)
+            },
+            Ok(commit) => {
+                let results = commit.value().iter().enumerate();
+                let failed = results.filter(|(_, r)| matches!(r, ItemResult::Failed(_)));
+                Ok(failed.map(|(at, _)| at).collect())
+            },
+            Err(error) => match error.item() {
+                Some(at) if error.code() != Code::LimitExceeded => Ok(vec![at]),
+                at => Err(at),
+            },
+        }
     }
 }
 
@@ -187,12 +264,44 @@ mod tests {
                 &mut items,
                 &mut ranks,
                 near,
-                &|items| items.count(),
+                &|items, _| items.count(),
                 &mut |_, rank, _| omitted.push(rank),
             );
             assert_eq!((items.len(), ranks.len()), (rest, rest));
             omitted.sort_unstable();
             assert_eq!(omitted, (rest as u32..4).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn an_item_that_fails_in_any_case_costs_no_others() {
+        let mut items = vec![set("/sheet[9]/A1"), set("/sheet[1]/A1")];
+        settle(
+            FileFormat::Xlsx,
+            &mut items,
+            &mut vec![0, 1],
+            true,
+            &|items, _| items.count(),
+            &mut |_, _, _| {},
+        );
+        assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn costly_trials_end_with_the_required_items() {
+        // Each trial leaves out one of the three items that fail.
+        for (weight, rest) in [(0, 2), (usize::MAX, 1)] {
+            let mut items = vec![set("/sheet[1]/A1"), set("/sheet[1]/A2")];
+            items.extend((0..3).map(|_| set("/sheet[9]/A1")));
+            settle(
+                FileFormat::Xlsx,
+                &mut items,
+                &mut (0..5).collect(),
+                true,
+                &|_, _| weight,
+                &mut |_, _, _| {},
+            );
+            assert_eq!(items.len(), rest);
         }
     }
 }

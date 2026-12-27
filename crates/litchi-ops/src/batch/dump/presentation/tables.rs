@@ -1,10 +1,9 @@
 //! Track table omissions by source path, independent of replay ordinals.
 use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, history};
 use crate::batch::dump::{BatchItem, trial};
-use crate::{Key, Props};
+use crate::{BatchMode, Key, Props};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
-use std::cell::Cell;
 use std::cmp::Reverse;
 
 #[derive(Default)]
@@ -53,28 +52,24 @@ impl Tables {
         if self.0.is_empty() {
             return;
         }
-        let near = history::near(history::weigh(&mut out.items.iter(), false, true));
-        // Without its tables the deck can fail in best effort already. The
-        // tables have the room that all other items leave.
-        let atomic = near && history::over(history::weigh(&mut others(&out.items), false, false));
-        let rest = history::weigh(&mut others(&out.items), atomic, false);
+        let mode = BatchMode::BestEffort;
+        let stopped = true;
+        let all = history::weigh(&mut out.items.iter(), trial::Replay { mode, stopped });
+        let near = history::near(all);
         let (mut ranks, by_rank) = self.rank(out, near);
         number(&mut out.items, &self.0);
         let mut known = out.items.len();
         let mut left = 0;
-        // After a refusal, the items ahead of it are weighed first.
-        let stopped = Cell::new(true);
         trial::settle(
             FileFormat::Pptx,
             &mut out.items,
             &mut ranks,
             near,
-            &|items| history::weigh(items, atomic, stopped.replace(false)).saturating_sub(rest),
+            &history::weigh,
             &mut |items, rank, _| {
                 if left == 0 {
                     left = known - items.len();
                     known = items.len();
-                    stopped.set(true);
                 }
                 match by_rank[rank as usize - 1] {
                     (entry, false) => self.0[entry].kept = false,
@@ -217,7 +212,7 @@ fn alone(items: &mut [BatchItem<'static>], add: Option<usize>) -> bool {
         &mut both,
         &mut vec![0, 1],
         true,
-        &|items| history::weigh(items, false, true),
+        &history::weigh,
         &mut |_, _, item| refused = Some(item),
     );
     let fits = refused.is_none();

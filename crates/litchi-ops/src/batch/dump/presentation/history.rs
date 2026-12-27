@@ -6,7 +6,8 @@
 //! item of a slide is a commit of its own, while all animations share one.
 
 use super::{Out, Props, tables};
-use crate::batch::BatchItem;
+use crate::batch::dump::trial::Replay;
+use crate::batch::{BatchItem, BatchMode};
 use crate::transaction::SemanticLimits;
 
 /// A blank slide with its placeholders.
@@ -121,7 +122,16 @@ pub(super) fn size(item: &BatchItem<'_>, copied: &mut usize) -> Size {
             | "valign" | "margin" | "columns" | "autoFit" | "rotation" => once += 1,
             "fill" | "line" | "lineWidth" => once += 3,
             // Attributes of each run or paragraph, and elements in them.
-            "bold" | "italic" | "size" | "underline" | "strike" | "align" | "lang" => formats += 1,
+            "bold" | "italic" | "size" | "underline" | "strike" | "align" | "lang" | "spacing"
+            | "kern" | "cap" | "indent" | "marginLeft" | "marginRight" | "direction" => {
+                formats += 1;
+            },
+            "font.latin" | "font.ea" | "font.cs" => formats += 2,
+            "color" | "highlight" | "list" | "lineSpacing" | "spaceBefore" | "spaceAfter" => {
+                formats += 3;
+            },
+            // One element for each script.
+            "font" => formats += 6,
             "link" | "tooltip" => formats += 5 + value.len() / 20,
             // Gradients and effects have elements for each part of the value.
             _ => formats += 5 * (1 + value.len() / 4),
@@ -154,16 +164,16 @@ fn joins(item: &BatchItem<'_>) -> bool {
 
 /// How full a replay of `items` makes the history or the fullest slide, in
 /// bytes of the history limit. In best effort each item is an edit of its
-/// own. An `atomic` replay joins consecutive shapes, and the animations of a
+/// own. An atomic replay joins consecutive shapes, and the animations of a
 /// slide.
 ///
 /// Only the next drawing reads the strings of a slide. A replay that
 /// `stopped` was at such a drawing.
 pub(super) fn weigh(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
-    atomic: bool,
-    stopped: bool,
+    Replay { mode, stopped }: Replay,
 ) -> usize {
+    let atomic = mode == BatchMode::Atomic;
     let (mut history, mut fullest, mut copied) = (0usize, 0, 0);
     let mut slides: Vec<Size> = Vec::new();
     let mut joined = false;
@@ -276,5 +286,27 @@ mod tests {
         // Each text of a crowded slide retains the whole slide twice.
         assert!(dump(1, 400, 9));
         assert!(!dump(1, 1000, 9));
+    }
+
+    /// Such a slide fills about a third of the history in best effort.
+    #[test]
+    fn fonts_and_colors_of_many_boxes_do_not_look_like_a_full_history() {
+        let mut out = Out::new(FileFormat::Pptx);
+        out.add("/", ElementKind::Slide, Props::new());
+        for shape in 1..=200 {
+            let fonts = ["font", "font.latin", "font.ea", "font.cs"].iter();
+            let props = fonts.fold(Props::new(), |props, key| {
+                props.with(crate::Key::wire(*key), "Calibri")
+            });
+            let color = props.with(crate::Key::wire("color"), "336699");
+            out.add("/slide[1]", ElementKind::Shape, color);
+            let text = Props::new().with(crate::Key::wire("text"), "one\ntwo");
+            out.set(&format!("/slide[1]/shape[{shape}]"), text);
+        }
+        let (mode, stopped) = (BatchMode::BestEffort, false);
+        assert!(!over(weigh(
+            &mut out.items.iter(),
+            Replay { mode, stopped }
+        )));
     }
 }
