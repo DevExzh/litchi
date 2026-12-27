@@ -18,11 +18,14 @@ pub(super) fn validate(data: &[u8], tokens: &[(Token, Range<usize>)]) -> Result<
     let mut stack = Vec::<Branch<'_>>::new();
     let mut legacy = false;
     for (i, (token, span)) in tokens.iter().enumerate() {
-        let function = match token {
-            Token::Attribute(0x02) => 1,
-            Token::Attribute(0x04) if span.len() > 6 => 100,
-            Token::Attribute(0x80) => 480,
-            Token::Attribute(0x08) => {
+        let Token::Attribute(attribute) = token else {
+            continue;
+        };
+        let function = match *attribute {
+            0x02 => 1,
+            0x04 if span.len() > 6 => 100,
+            0x80 => 480,
+            0x08 => {
                 let Some(branch) = stack.last_mut() else {
                     continue;
                 };

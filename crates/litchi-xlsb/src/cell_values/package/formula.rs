@@ -67,15 +67,18 @@ mod tests {
     // missed repair. IF already used Excel's convention.
     fn legacy(bytes: &mut [u8]) {
         for (token, span) in Parser::new(bytes, Limits::DEFAULT).parse_spanned().unwrap() {
-            match token {
-                Token::Attribute(4) => {
+            let Token::Attribute(attribute) = token else {
+                continue;
+            };
+            match attribute {
+                4 => {
                     let table = &mut bytes[span.start + 4..span.end];
                     let size = u16::try_from(table.len()).unwrap();
                     for entry in table[2..].as_chunks_mut::<2>().0 {
                         *entry = (u16::from_le_bytes(*entry) - size).to_le_bytes();
                     }
                 },
-                Token::Attribute(0x80) => bytes[span.start + 2] += 4,
+                0x80 => bytes[span.start + 2] += 4,
                 _ => {},
             }
         }
