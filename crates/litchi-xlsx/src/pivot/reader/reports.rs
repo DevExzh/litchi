@@ -157,8 +157,7 @@ fn read(
     // Some producers omit the definition or use an unsupported cache type.
     // Keep the independently readable table in those cases.
     let mut parser = checked_view(sheet, content_type, xml, limits)?;
-    let row = parser.row_indexes.first().copied();
-    let col = parser.column_indexes.first().copied();
+    let axes = Axes::new(&parser);
     let mut cache = if let Some(bytes) = cache {
         validate_xml_limits(bytes, limits)?;
         cache_metadata(bytes).ok()
@@ -193,7 +192,7 @@ fn read(
         custom_items,
         ..Default::default()
     };
-    inspect(&mut report, xml, row, col)?;
+    inspect(&mut report, xml, &axes)?;
     Ok(report)
 }
 
@@ -421,42 +420,64 @@ fn caption(e: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> 
     optional_xstring(e, key, e.decoder()).ok().flatten()
 }
 
-// One report setting can describe no repetition or exactly the first
-// field of each axis. Field order in pivotFields need not match axis order.
-struct Repeated {
-    pending: [Option<u32>; 2],
-    any: bool,
-    extra: bool,
+/// The axis fields whose labels can repeat.
+pub(crate) struct Axes {
+    /// The first row and the first column field.
+    pub(crate) outer: [Option<u32>; 2],
+    /// Fields with another level below them, which leaves empty label cells.
+    pub(crate) parents: Vec<u32>,
+    pub(crate) fields: Vec<u32>,
 }
 
-impl Repeated {
-    fn new(pending: [Option<u32>; 2]) -> Self {
+impl Axes {
+    fn new(view: &PivotTableParser) -> Self {
+        use super::super::PivotAxis;
+        let mut parents = Vec::new();
+        for (axis, fields) in [
+            (PivotAxis::Row, &view.row_indexes),
+            (PivotAxis::Column, &view.column_indexes),
+        ] {
+            // The names of several measures are a level of their own.
+            let below = view
+                .data_layout
+                .as_ref()
+                .is_some_and(|(side, at)| *side == axis && *at >= fields.len());
+            let n = fields.len().saturating_sub(usize::from(!below));
+            parents.extend_from_slice(&fields[..n]);
+        }
         Self {
-            pending,
-            any: false,
-            extra: false,
+            outer: [
+                view.row_indexes.first().copied(),
+                view.column_indexes.first().copied(),
+            ],
+            parents,
+            fields: [view.row_indexes.as_slice(), &view.column_indexes].concat(),
         }
     }
 
-    fn mark(&mut self, index: u32) {
-        self.any = true;
-        if let Some(field) = self.pending.iter_mut().find(|field| **field == Some(index)) {
-            *field = None;
-        } else {
-            self.extra = true;
+    /// The setting that the fields with repeated labels amount to, and
+    /// whether it includes inner fields. Excel's "Repeat All Item Labels"
+    /// marks every field. Other choices of single fields have no setting.
+    fn repeated(&self, marked: &[u32]) -> (Option<bool>, bool) {
+        let outer = |field: &u32| self.outer.contains(&Some(*field));
+        if !self.fields.iter().any(|field| marked.contains(field)) {
+            return (Some(false), false);
         }
-    }
-
-    fn setting(&self) -> Option<bool> {
-        (!self.any || (!self.extra && self.pending == [None, None])).then_some(self.any)
+        let all = self.parents.iter().all(|field| marked.contains(field));
+        let first = (self.parents.iter()).all(|field| marked.contains(field) == outer(field));
+        (
+            (all || first).then_some(true),
+            all && !marked.iter().all(outer),
+        )
     }
 }
 
-fn inspect(report: &mut Report, xml: &[u8], row: Option<u32>, col: Option<u32>) -> Result<()> {
+fn inspect(report: &mut Report, xml: &[u8], axes: &Axes) -> Result<()> {
     use super::super::SortType;
     let s = &mut report.settings;
     s.name = Some(report.table.name.clone());
-    let mut repeated = Repeated::new([row, col]);
+    let [row, col] = axes.outer;
+    let mut repeated = Vec::new();
     let mut field = 0;
     let mut names = report.table.field_names.iter().enumerate();
     let mut field_name = None;
@@ -580,7 +601,7 @@ fn inspect(report: &mut Report, xml: &[u8], row: Option<u32>, col: Option<u32>) 
             },
             // [MS-XLSX] 2.6.31 places fillDownLabels on x14:pivotField.
             Tag::Labels if flag(b"fillDownLabels") == Some(true) => {
-                repeated.mark(field);
+                repeated.push(field);
                 report.repeat_labels |= axis;
             },
             Tag::DataField => {
@@ -596,7 +617,7 @@ fn inspect(report: &mut Report, xml: &[u8], row: Option<u32>, col: Option<u32>) 
         }
         Ok(())
     })?;
-    s.repeat_labels = repeated.setting();
+    (s.repeat_labels, s.repeat_inner) = axes.repeated(&repeated);
     report.custom_items |= s.repeat_labels.is_none();
     report.custom_items |= filters
         != usize::from(report.selection.top_n.is_some())

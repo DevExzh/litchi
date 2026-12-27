@@ -314,7 +314,7 @@ fn warnings_name_a_refused_key_and_apply_the_others() {
     );
     for (file, refused) in [
         (
-            repeated_fields("Region,Year,Channel", "", &[0, 1]),
+            repeated_fields("Region,Year,Channel", "", &[1]),
             r#""valueFields":"Price:max""#,
         ),
         (pivot(), r#""labelFilter":"Channel:equals:Retail""#),
@@ -732,8 +732,22 @@ fn repeated_fields(rows: &str, cols: &str, flags: &[usize]) -> File {
     let path = "/xl/pivotTables/pivotTable1.xml";
     let xml = part(&file, path);
     let mut updated = xml.clone();
+    if flags.len() > xml.matches("</pivotField>").count() {
+        // The fields on no axis have no content of their own.
+        let mut fields = xml.split("<pivotField ");
+        updated = fields.next().unwrap().to_owned();
+        for field in fields {
+            let (attributes, rest) = field.split_once('>').unwrap();
+            updated += "<pivotField ";
+            match attributes.strip_suffix('/') {
+                Some(attributes) => updated += &format!("{attributes}></pivotField>{rest}"),
+                None => updated += field,
+            }
+        }
+    }
+    let open = updated.clone();
     for &i in flags.iter().rev() {
-        let at = xml.match_indices("</pivotField>").nth(i).unwrap().0;
+        let at = open.match_indices("</pivotField>").nth(i).unwrap().0;
         updated.insert_str(at, r#"<extLst><ext uri="{2946ED86-A175-432a-8AC1-64E0C546D7DE}"><x14:pivotField xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" fillDownLabels="1"/></ext></extLst>"#);
     }
     changed(&file, path, &xml, &updated)
@@ -743,8 +757,8 @@ fn repeated_fields(rows: &str, cols: &str, flags: &[usize]) -> File {
 fn repeated_inner_fields_and_partial_axes_survive_presentation_edits() {
     let table = "/xl/pivotTables/pivotTable1.xml";
     for (rows, cols, flags) in [
-        ("Region,Year,Channel", "", &[0, 1][..]),
-        ("Region,Year,Channel", "", &[0, 1, 2]),
+        ("Region,Year,Channel", "", &[1][..]),
+        ("Region,Year,Channel", "", &[2]),
         ("Region,Channel", "Year,Units", &[0]),
         ("Region,Channel", "Year,Units", &[1]),
     ] {
@@ -794,9 +808,48 @@ fn repeated_inner_fields_and_partial_axes_survive_presentation_edits() {
             assert_eq!(prop(&on, PATH, "repeatLabels").as_deref(), Some("true"));
             assert_eq!(
                 part(&on, table).matches("fillDownLabels").count(),
-                if cols.is_empty() { 1 } else { 2 }
+                part(&on, table).matches("<pivotField ").count()
             );
         }
+    }
+}
+
+#[test]
+fn labels_repeated_on_all_fields_stay_repeated_through_rewrites() {
+    let table = "/xl/pivotTables/pivotTable1.xml";
+    let marks = |f: &File| part(f, table).matches("fillDownLabels").count();
+    for (rows, cols, flags) in [
+        // Excel marks every field, or every field on an axis.
+        ("Channel,Year,Region", "", &[0, 1, 2, 3][..]),
+        ("Channel,Year,Region", "", &[0, 1, 2]),
+        ("Region,Channel", "Year,Units", &[0, 1, 2, 3]),
+        ("Region,Channel", "Year", &[0, 1, 2]),
+        // The innermost field has nothing to repeat.
+        ("Region,Channel", "Year", &[0]),
+        ("Region,Channel", "", &[0, 1]),
+    ] {
+        let file = repeated_fields(rows, cols, flags);
+        assert_eq!(prop(&file, PATH, "repeatLabels").as_deref(), Some("true"));
+        let same = set(&file, r#""repeatLabels":true"#);
+        assert_eq!(part(&same, table), part(&file, table));
+        for props in [
+            r#""values":"Price:max""#,
+            r#""repeatLabels":true,"values":"Price:max""#,
+        ] {
+            let next = set(&file, props);
+            assert_eq!(prop(&next, PATH, "repeatLabels").as_deref(), Some("true"));
+            assert!(marks(&next) >= flags.len(), "{rows} {cols} {flags:?}");
+            if rows.len() > 14 {
+                // No level of the row labels leaves an empty cell.
+                let rows = cells(&next, "B4:D16");
+                let retail: Vec<_> = rows.iter().filter(|row| row[1] == "2020").collect();
+                assert_eq!(retail.len(), 3, "{rows:?}");
+                assert!(retail.iter().all(|row| row[0] == "Retail"), "{rows:?}");
+            }
+        }
+        let off = set(&file, r#""repeatLabels":false"#);
+        assert_eq!(prop(&off, PATH, "repeatLabels").as_deref(), Some("false"));
+        assert!(!part(&off, table).contains(r#"fillDownLabels="1""#));
     }
 }
 

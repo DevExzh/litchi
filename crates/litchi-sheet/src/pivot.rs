@@ -275,6 +275,8 @@ pub struct Settings {
     /// Repeat outer item labels, or turn off repetition on both axes.
     /// When reading, absent for field-specific repeat settings.
     pub repeat_labels: Option<bool>,
+    /// Repeated labels include those of inner fields.
+    pub repeat_inner: bool,
 }
 
 /// A pivot view with display settings and cache-backed field names.

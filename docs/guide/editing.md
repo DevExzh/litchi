@@ -176,10 +176,12 @@ Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate`, `position`,
 Unchanged fields retain their captions and number formats. This also works on
 pivots that Excel saved.
 
-Excel can repeat labels on individual fields. If these flags differ from
-the outer fields that `repeatLabels` controls, `get` omits the property.
-Settings such as `style` keep those flags. To rewrite the report, explicitly
-set `repeatLabels` to replace the field-specific choices.
+A report on which Excel repeats all item labels reads as `repeatLabels=true`,
+and a rewrite keeps the labels of its inner fields. Excel can also repeat the
+labels of single fields. If these are neither all fields nor just the outer
+ones, `get` omits the property. Settings such as `style` keep them. To rewrite
+such a report, set `repeatLabels`: `true` repeats the labels of every field and
+`false` of none.
 
 ```rust
 use litchi::{keys::pivottable, props};

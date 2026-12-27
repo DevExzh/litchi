@@ -3,7 +3,7 @@ use crate::Result;
 use crate::error::fmt_error;
 use crate::pivot::{
     Create, Settings,
-    reader::reports::rewrite,
+    reader::reports::{Axes, rewrite},
     styles::TableLayout,
     writer::{TableDefinition, write_pivot_table_with_layout, xstring},
 };
@@ -56,6 +56,7 @@ pub(in crate::pivot) fn xml(
     }
     let change = Settings {
         repeat_labels: Some(true),
+        repeat_inner: s.repeat_inner,
         ..Default::default()
     };
     // The values field can be the only one on the column axis.
@@ -66,7 +67,15 @@ pub(in crate::pivot) fn xml(
             .filter(|_| !request.cols.is_empty())
             .map(|f| f.x),
     ];
-    let (bytes, _) = rewrite(xml.as_bytes(), &change, outer)?;
+    let (bytes, _) = rewrite(
+        xml.as_bytes(),
+        &change,
+        &Axes {
+            outer,
+            parents: Vec::new(),
+            fields: Vec::new(),
+        },
+    )?;
     String::from_utf8(bytes).map_err(crate::error::malformed)
 }
 

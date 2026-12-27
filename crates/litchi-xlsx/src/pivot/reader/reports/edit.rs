@@ -1,7 +1,7 @@
 //! Checked presentation edits of a single existing worksheet pivot.
 
 use super::super::validation::{optional_bool, optional_u32};
-use super::{Layout, Settings, Style, Tag, cache_name, optional_xstring, table_names, visit};
+use super::{Axes, Layout, Settings, Style, Tag, cache_name, optional_xstring, table_names, visit};
 use crate::error::{Result, invalid, malformed};
 use crate::part_edit::{Staged, exclusively_owned};
 use crate::sheet::settings::{Commit, attrs};
@@ -55,10 +55,7 @@ pub(crate) fn apply(
     let limits = pkg.read_limits();
     validate_xml_limits(xml, limits)?;
     let parsed = super::parse(xml, "")?;
-    let outer = [
-        parsed.row_indexes.first().copied(),
-        parsed.column_indexes.first().copied(),
-    ];
+    let axes = Axes::new(&parsed);
     let table = parsed.build()?;
     if let Some(name) = &change.name
         && *name != table.name
@@ -85,7 +82,7 @@ pub(crate) fn apply(
             }
         }
     }
-    let (output, grid_changed) = rewrite(xml, change, outer)?;
+    let (output, grid_changed) = rewrite(xml, change, &axes)?;
     validate_xml_limits(&output, limits)?;
     // The saved worksheet and rowItems/colItems are refreshed together
     // by the spreadsheet application. The field items must be valid now.
@@ -333,17 +330,22 @@ fn label_extension(p: &str) -> String {
     format!(r#"<{p}ext uri="{FIELD_URI}">{LABELS}</{p}ext>"#)
 }
 
+/// Which fields get or lose repeated labels.
+#[derive(Clone, Copy)]
+enum Labels {
+    Off,
+    Outer,
+    All,
+}
+
 // Check before editing the root so an equal write preserves even an
-// older updatedVersion. A partial selection is not an equal write.
-fn label_change(
-    xml: &[u8],
-    requested: Option<bool>,
-    outer: [Option<u32>; 2],
-) -> Result<Option<bool>> {
-    let Some(value) = requested else {
+// older updatedVersion. A partial selection is not an equal write. Turning
+// it on keeps the labels that already repeat, so it marks every field.
+fn label_change(xml: &[u8], change: &Settings, axes: &Axes) -> Result<Option<Labels>> {
+    let Some(value) = change.repeat_labels else {
         return Ok(None);
     };
-    let mut repeated = super::Repeated::new(outer);
+    let mut repeated = Vec::new();
     let mut fields = 0;
     visit(xml, &mut |tag, e, _| {
         let Some(e) = e else { return Ok(()) };
@@ -353,21 +355,24 @@ fn label_change(
                 if optional_bool(e, b"fillDownLabels", e.decoder(), "fillDownLabels")?
                     == Some(true) =>
             {
-                repeated.mark(fields - 1);
+                repeated.push(fields - 1);
             },
             _ => {},
         }
         Ok(())
     })?;
-    Ok((repeated.setting() != requested).then_some(value))
+    let (present, _) = axes.repeated(&repeated);
+    Ok((present != Some(value)).then_some(match present {
+        _ if !value => Labels::Off,
+        Some(_) if !change.repeat_inner => Labels::Outer,
+        _ => Labels::All,
+    }))
 }
 
-pub(crate) fn rewrite(
-    xml: &[u8],
-    change: &Settings,
-    outer: [Option<u32>; 2],
-) -> Result<(Vec<u8>, bool)> {
-    let repeat_labels = label_change(xml, change.repeat_labels, outer)?;
+pub(crate) fn rewrite(xml: &[u8], change: &Settings, axes: &Axes) -> Result<(Vec<u8>, bool)> {
+    let outer = axes.outer;
+    let relabel = label_change(xml, change, axes)?;
+    let repeat_labels = relabel.map(|labels| !matches!(labels, Labels::Off));
     let mut compact = change.layout.map(|l| l == Layout::Compact);
     let mut outline = change
         .layout
@@ -533,18 +538,20 @@ pub(crate) fn rewrite(
                 subtotal = None;
                 repeat = None;
                 let side = unqualified_attribute_value(e, b"axis", e.decoder())?;
-                let row = match side.as_deref() {
-                    Some("axisRow") => true,
-                    Some("axisCol") => false,
-                    _ => return Ok(()),
-                };
-                let first = outer[usize::from(!row)] == index;
-                axis = true;
+                let row = side.as_deref() == Some("axisRow");
+                let placed = row || side.as_deref() == Some("axisCol");
+                let first = placed && outer[usize::from(!row)] == index;
+                axis |= placed;
                 outer_found |= first;
-                subtotal = change
-                    .default_subtotal
-                    .or(change.subtotals.filter(|_| first));
-                repeat = repeat_labels.map(|on| on && first);
+                if placed {
+                    subtotal = change
+                        .default_subtotal
+                        .or(change.subtotals.filter(|_| first));
+                }
+                repeat = match relabel {
+                    Some(Labels::Outer) if !first => None,
+                    _ => repeat_labels,
+                };
                 if subtotal.is_some() || repeat.is_some() {
                     items = Items::default();
                     field_open = span.clone();
@@ -553,6 +560,9 @@ pub(crate) fn rewrite(
                     field_extension = None;
                     seen_extension = false;
                     labels = false;
+                }
+                if !placed {
+                    return Ok(());
                 }
                 let blank = if first && row {
                     row_found = true;
@@ -663,6 +673,14 @@ pub(crate) fn rewrite(
 mod tests {
     use super::*;
 
+    fn axes(outer: [Option<u32>; 2]) -> Axes {
+        Axes {
+            outer,
+            parents: Vec::new(),
+            fields: outer.into_iter().flatten().collect(),
+        }
+    }
+
     #[test]
     fn inserts_prefixed_style_before_filters_and_preserves_extensions() {
         let xml = br#"<s:pivotTableDefinition xmlns:s="http://purl.oclc.org/ooxml/spreadsheetml/main" xmlns:x="urn:other"><s:filters/><s:extLst><x:pivotTableStyleInfo name="Other"/></s:extLst></s:pivotTableDefinition>"#;
@@ -673,13 +691,16 @@ mod tests {
             },
             ..Settings::default()
         };
-        let edited = rewrite(xml, &settings, [None; 2]).unwrap().0;
+        let edited = rewrite(xml, &settings, &axes([None; 2])).unwrap().0;
         let expected = std::str::from_utf8(xml).unwrap().replace(
             "<s:filters/>",
             r#"<s:pivotTableStyleInfo name="A &amp; B"/><s:filters/>"#,
         );
         assert_eq!(edited, expected.as_bytes());
-        assert_eq!(rewrite(&edited, &settings, [None; 2]).unwrap().0, edited);
+        assert_eq!(
+            rewrite(&edited, &settings, &axes([None; 2])).unwrap().0,
+            edited
+        );
     }
 
     #[test]
@@ -692,7 +713,7 @@ mod tests {
                     subtotals: Some(on),
                     ..Settings::default()
                 },
-                [Some(0), Some(1)],
+                &axes([Some(0), Some(1)]),
             )
             .unwrap()
             .0
@@ -722,7 +743,7 @@ mod tests {
             subtotals: Some(true),
             ..Settings::default()
         };
-        let (output, refresh) = rewrite(xml, &change, [Some(0), Some(1)]).unwrap();
+        let (output, refresh) = rewrite(xml, &change, &axes([Some(0), Some(1)])).unwrap();
         assert!(refresh);
         let text = std::str::from_utf8(&output).unwrap();
         assert!(text.contains(r#"updatedVersion="4""#));
@@ -730,7 +751,7 @@ mod tests {
         assert_eq!(text.matches("</s:items><s:extLst>").count(), 2);
         assert_eq!(text.matches(FIELD_URI).count(), 2);
         assert_eq!(
-            rewrite(&output, &change, [Some(0), Some(1)]).unwrap(),
+            rewrite(&output, &change, &axes([Some(0), Some(1)])).unwrap(),
             (output, false)
         );
     }
@@ -745,14 +766,16 @@ mod tests {
                 repeat_labels: Some(true),
                 ..Settings::default()
             };
-            let (output, refresh) = rewrite(xml.as_bytes(), &change, [Some(0), None]).unwrap();
+            let (output, refresh) =
+                rewrite(xml.as_bytes(), &change, &axes([Some(0), None])).unwrap();
             assert!(refresh);
             let text = std::str::from_utf8(&output).unwrap();
             assert!(text.contains(LABELS));
             assert_eq!(text.matches(FIELD_URI).count(), 1);
             assert!(text.contains(r#"updatedVersion="4""#));
             let older = text.replace(r#"updatedVersion="4""#, r#"updatedVersion="2""#);
-            let (unchanged, refresh) = rewrite(older.as_bytes(), &change, [Some(0), None]).unwrap();
+            let (unchanged, refresh) =
+                rewrite(older.as_bytes(), &change, &axes([Some(0), None])).unwrap();
             assert!(!refresh);
             assert_eq!(unchanged, older.as_bytes());
         }
@@ -770,7 +793,7 @@ mod tests {
             },
             ..Settings::default()
         };
-        let (result, refresh) = rewrite(xml, &change, [Some(0), None]).unwrap();
+        let (result, refresh) = rewrite(xml, &change, &axes([Some(0), None])).unwrap();
         assert!(!refresh);
         assert_eq!(result, xml);
     }

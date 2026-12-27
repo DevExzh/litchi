@@ -175,6 +175,8 @@ impl Grid {
                 .ok_or_else(|| unsupported("blankRows", "blank rows need a row field"))?;
             view.fields[row.x as usize].insert_blank_row = Some(true);
         }
+        let repeats =
+            |level: usize| s.repeat_labels == Some(true) && (level == 0 || s.repeat_inner);
         if s.repeat_labels == Some(true) && nr + nc == 0 {
             return Err(unsupported(
                 "repeatLabels",
@@ -416,6 +418,13 @@ impl Grid {
                 }
             } else if group.len() < nc {
                 let depth = group.len() - 1;
+                for i in (0..depth).filter(|&i| repeats(i)) {
+                    let field = view.cols[i].x;
+                    for offset in 0..measures {
+                        let value = label(source, field, view.member(field, group[i]));
+                        cells.put_styled(top + 1 + i, x + offset, value)?;
+                    }
+                }
                 let field = view.cols[depth].x;
                 let member = view.member(field, group[depth]);
                 // Several measures each name their total in the member's row.
@@ -426,7 +435,7 @@ impl Grid {
                 }
             } else {
                 for (i, &v) in group.iter().enumerate() {
-                    let repeat = i == 0 && s.repeat_labels == Some(true);
+                    let repeat = repeats(i);
                     if repeat || previous.get(..=i) != Some(&group[..=i]) {
                         let field = view.cols[i].x;
                         for offset in 0..if repeat { measures } else { 1 } {
@@ -500,9 +509,7 @@ impl Grid {
                 let member = view.member(field, v);
                 if !outline && group.len() < nr && d + 1 == group.len() {
                     cells.put(y, d, total_label(source, field, member, "Total"))?;
-                } else if previous.get(..=d) != Some(&group[..=d])
-                    || (d == 0 && !compact && s.repeat_labels == Some(true))
-                {
+                } else if previous.get(..=d) != Some(&group[..=d]) || (!compact && repeats(d)) {
                     let (value, style) = label(source, field, member);
                     let style = keep.label(d, &names[d], style);
                     cells.put_styled(y, if compact { 0 } else { d }, (value, style))?;
