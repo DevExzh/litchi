@@ -364,20 +364,27 @@ pub(super) struct RowRun {
 /// One cell run of a row.
 type CellRun = RowRun;
 
-fn repeat_of(xml: &str, spans: &[Span], i: usize, key: &str) -> Result<u32> {
+// Layout edits use the writer's original literal run boundaries. Only
+// picture navigation needs a position from alternate namespace bindings.
+fn repeat_of(xml: &str, spans: &[Span], i: usize, key: &str, resolved: bool) -> Result<u32> {
     let span = &spans[i];
     if !xml[span.start..span.tag_end].contains("repeated") {
         return Ok(1);
     }
-    let Some(value) = drawing::fields::read(xml, spans, i, key)? else {
-        return Ok(1);
+    let count = if resolved {
+        drawing::fields::read(xml, spans, i, key)?
+    } else {
+        attribute(xml, span, key.as_bytes())?
     };
-    value
-        .trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|v| *v > 0)
-        .ok_or_else(|| invalid_error("ODS repeat count is invalid"))
+    match count {
+        Some(value) => value
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|value| *value > 0)
+            .ok_or_else(|| invalid_error("ODS repeat count is invalid")),
+        None => Ok(1),
+    }
 }
 
 /// The row runs of a table, through row groups and header rows.
@@ -390,6 +397,16 @@ fn column_runs(xml: &str, spans: &[Span], table: usize) -> Result<Vec<RowRun>> {
 }
 
 fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<RowRun>> {
+    lines(xml, spans, table, rows, false)
+}
+
+fn lines(
+    xml: &str,
+    spans: &[Span],
+    table: usize,
+    rows: bool,
+    resolved: bool,
+) -> Result<Vec<RowRun>> {
     let mut out = Vec::new();
     let mut first = 0u32;
     let mut walk = crate::worksheet::lines::Lines::new(table, rows);
@@ -405,7 +422,7 @@ fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<
         if span.namespace.as_deref() == Some(TABLE)
             && walk.visit(span.parent, index, span.local.as_bytes())
         {
-            let repeat = repeat_of(xml, spans, index, key)?;
+            let repeat = repeat_of(xml, spans, index, key, resolved)?;
             out.push(RowRun {
                 span: index,
                 first,
@@ -455,6 +472,10 @@ pub(super) fn physical_line(
 
 /// The cell runs of a row (covered cells included).
 fn cell_runs(xml: &str, spans: &[Span], row: usize) -> Result<Vec<CellRun>> {
+    cells(xml, spans, row, false)
+}
+
+fn cells(xml: &str, spans: &[Span], row: usize, resolved: bool) -> Result<Vec<CellRun>> {
     let mut out = Vec::new();
     let mut next = 0u32;
     for (index, span) in spans.iter().enumerate().skip(row + 1) {
@@ -467,7 +488,7 @@ fn cell_runs(xml: &str, spans: &[Span], row: usize) -> Result<Vec<CellRun>> {
         {
             continue;
         }
-        let repeat = repeat_of(xml, spans, index, "table:number-columns-repeated")?;
+        let repeat = repeat_of(xml, spans, index, "table:number-columns-repeated", resolved)?;
         out.push(CellRun {
             span: index,
             first: next,
@@ -481,8 +502,8 @@ fn cell_runs(xml: &str, spans: &[Span], row: usize) -> Result<Vec<CellRun>> {
 /// The logical cell of every table-cell span of a table.
 fn cell_positions(xml: &str, spans: &[Span], table: usize) -> Result<BTreeMap<usize, (u32, u32)>> {
     let mut out = BTreeMap::new();
-    for run in row_runs(xml, spans, table)? {
-        for cell in cell_runs(xml, spans, run.span)? {
+    for run in lines(xml, spans, table, true, true)? {
+        for cell in cells(xml, spans, run.span, true)? {
             out.insert(cell.span, (run.first, cell.first));
         }
     }

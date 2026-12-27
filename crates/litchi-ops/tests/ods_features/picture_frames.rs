@@ -979,3 +979,22 @@ fn shape_alt_precedes_text_and_geometry_as_in_excel() {
     assert!(shape.find("</svg:desc>").unwrap() < shape.find("<text:p").unwrap());
     assert!(shape.find("</svg:desc>").unwrap() < shape.find("<draw:enhanced-geometry").unwrap());
 }
+
+#[test]
+fn aliased_repeats_do_not_change_the_layout_splitter() {
+    let rows = r#"<table:table-row xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" t:number-rows-repeated="3"><table:table-cell office:value-type="float" office:value="1"/></table:table-row><table:table-row table:number-rows-repeated="6"/>"#;
+    let book = super::structure::input("", "", rows, "", "");
+    for row in 1..=3 {
+        for (key, value) in [("height", "40pt"), ("hidden", "true")] {
+            let after = book
+                .set(
+                    format!("/S/row[{row}]").as_str(),
+                    props! {Key::wire(key)=>value},
+                )
+                .must();
+            let xml = part(&after, "content.xml");
+            assert_eq!(xml.matches("t:number-rows-repeated").count(), 1, "{xml}");
+            assert_eq!(xml.matches("office:value=\"1\"").count(), 1);
+        }
+    }
+}
