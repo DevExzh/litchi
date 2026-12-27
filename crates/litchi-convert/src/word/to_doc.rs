@@ -840,7 +840,19 @@ impl Writer<'_, '_, '_> {
                         reference_ordinal += 1;
                         let reference =
                             self.character_formatting(paragraph.props.style, props, location)?;
-                        self.note(*kind, *index, location, at_end, reference_cp, reference)?;
+                        let end = self.character_formatting(
+                            paragraph.props.style,
+                            &paragraph.mark,
+                            location,
+                        )?;
+                        self.note(
+                            *kind,
+                            *index,
+                            location,
+                            at_end,
+                            reference_cp,
+                            (reference, end),
+                        )?;
                     }
                     continue;
                 },

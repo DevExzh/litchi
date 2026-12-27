@@ -12,7 +12,7 @@ impl Writer<'_, '_, '_> {
         location: Location,
         at_end: bool,
         reference_cp: u32,
-        reference: CharacterFormatting,
+        (reference, end): (CharacterFormatting, CharacterFormatting),
     ) -> Result<()> {
         let note = match kind {
             NoteKind::Footnote => self.model.footnotes.get(index).cloned(),
@@ -43,8 +43,12 @@ impl Writer<'_, '_, '_> {
         let number = u16::try_from(index + 1).unwrap_or(u16::MAX);
         let entry = FootnoteEntry::new(reference_cp, text, number).with_runs(runs);
         match kind {
-            NoteKind::Footnote => self.builder.add_footnote_with_marks(entry, reference, mark),
-            NoteKind::Endnote => self.builder.add_endnote_with_marks(entry, reference, mark),
+            NoteKind::Footnote => self
+                .builder
+                .add_footnote_with_marks(entry, reference, mark, end),
+            NoteKind::Endnote => self
+                .builder
+                .add_endnote_with_marks(entry, reference, mark, end),
         }
         self.cp += 1;
         self.recorder.converted(Category::FootnotesEndnotes, 1);

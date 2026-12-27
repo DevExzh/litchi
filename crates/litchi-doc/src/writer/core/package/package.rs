@@ -470,6 +470,7 @@ impl Builder {
                 last_run_index_for_para = Some(chpx_entries.len() - 1);
             }
 
+            let mut note_end = None;
             while reference_inject_idx < main_refs.len() {
                 let (ref_cp, kind, entry_idx) = main_refs[reference_inject_idx];
                 if ref_cp <= current_cp + para_chars {
@@ -482,8 +483,14 @@ impl Builder {
                     text_stream.extend_from_slice(&marker.to_le_bytes());
                     let fc_ref_end = fc_ref + 2;
                     let format = match kind {
-                        MainReferenceKind::Footnote => &self.footnotes[entry_idx].reference,
-                        MainReferenceKind::Endnote => &self.endnotes[entry_idx].reference,
+                        MainReferenceKind::Footnote => {
+                            note_end = Some(&self.footnotes[entry_idx].paragraph_end);
+                            &self.footnotes[entry_idx].reference
+                        },
+                        MainReferenceKind::Endnote => {
+                            note_end = Some(&self.endnotes[entry_idx].paragraph_end);
+                            &self.endnotes[entry_idx].reference
+                        },
                         MainReferenceKind::Comment => &CharacterFormatting {
                             special: Some(true),
                             ..Default::default()
@@ -511,7 +518,16 @@ impl Builder {
             }
 
             text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
-            if let Some(last_idx) = last_run_index_for_para {
+            // A citation belongs to the preceding character only. Extending
+            // its CHPX would turn the paragraph mark into a special character.
+            if let Some(end) = note_end {
+                let fc_end = text_fc_start + text_stream.text_len() as u32;
+                chpx_entries.push((
+                    fc_end - 2,
+                    fc_end,
+                    codec::build_chpx_grpprl(end, &mut font_builder)?,
+                ));
+            } else if let Some(last_idx) = last_run_index_for_para {
                 chpx_entries[last_idx].1 += 2;
             }
             let fc_para_end = text_fc_start + text_stream.text_len() as u32;
