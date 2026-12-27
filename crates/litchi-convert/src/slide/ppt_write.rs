@@ -1124,22 +1124,31 @@ impl Writer<'_, '_, '_> {
             ShapeKind::Opaque { fallback, .. } => {
                 if let ShapeKind::Opaque {
                     what: super::model::Opaque::Media,
-                    payload: Some(payload),
+                    payload,
                     ..
                 } = &shape.kind
                 {
+                    let name = shape.name.as_deref().unwrap_or("audio");
+                    let Some(payload) = payload else {
+                        self.recorder.unmapped(Category::Media, location, name)?;
+                        return Ok(());
+                    };
                     let Some(frame) = xfrm.filter(sounds::fits_anchor) else {
-                        self.recorder.dropped(
+                        self.recorder.unmapped(
                             Category::Media,
                             location,
-                            Reason::NotRepresentable,
+                            &format!("{name} (invalid position)"),
                         )?;
                         return Ok(());
                     };
                     let object = match self.sounds.frame(&mut self.builder, payload) {
                         Ok(object) => object,
                         Err(reason) => {
-                            self.recorder.dropped(Category::Media, location, reason)?;
+                            self.recorder.unmapped(
+                                Category::Media,
+                                location,
+                                &format!("{name} ({reason:?})"),
+                            )?;
                             return Ok(());
                         },
                     };

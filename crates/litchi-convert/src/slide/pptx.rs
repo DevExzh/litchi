@@ -36,6 +36,19 @@ pub(super) fn read(
 
 pub(super) fn record_deck(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<()> {
     for issue in &deck.issues {
+        // A slide media frame remains in the deck even without a payload.
+        // Report it once at the same model index as a malformed payload.
+        if matches!(issue.subject, Subject::Media)
+            && matches!(
+                issue.location,
+                authoring::Location::Shape {
+                    container: Container::Slide(_),
+                    ..
+                }
+            )
+        {
+            continue;
+        }
         record(issue, recorder)?;
     }
     count(deck, recorder);

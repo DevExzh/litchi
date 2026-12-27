@@ -59,3 +59,35 @@ fn media_click_and_reference_survive_an_office_rectangle() {
     assert_eq!(wave_parts(&back.output), [WAV]);
     assert!(slide_xml(&back.output, 1).contains("ppaction://media"));
 }
+
+#[test]
+fn named_media_findings_follow_source_shape_indices() {
+    let text = Shape::new(2, ShapeKind::Shape { text_box: true });
+    let mut shapes = vec![
+        text,
+        audio(3, &[], Some("https://example.invalid/link.wav")),
+        audio(4, b"bad", None),
+        audio(5, WAV, None),
+    ];
+    for (shape, name) in shapes
+        .iter_mut()
+        .zip(["Text", "Linked", "Broken", "Working"])
+    {
+        shape.name = Some(name.into());
+    }
+    let ppt = convert_ok(&authored(shapes), FileFormat::Ppt, "named losses");
+    let losses: Vec<_> = ppt
+        .report
+        .findings_in(Category::Media)
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(losses.len(), 2);
+    for (i, name) in [(1, "Linked"), (2, "Broken")] {
+        assert!(
+            losses
+                .iter()
+                .any(|l| l.contains(name) && l.contains(&format!("index: {i}"))),
+            "{losses:?}"
+        );
+    }
+}
