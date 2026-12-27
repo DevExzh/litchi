@@ -13,6 +13,8 @@ use litchi_core::edit::RefusalKind;
 use litchi_sheet::pivot::Error as PivotError;
 use xlsb::package::PackageError;
 
+#[cold]
+#[inline(never)]
 fn refusal(e: PackageError, props: &Props<'_>, first: Option<&str>) -> crate::Error {
     let (key, code, message) = match &e {
         PackageError::Refused(r) => (
@@ -38,17 +40,15 @@ fn refusal(e: PackageError, props: &Props<'_>, first: Option<&str>) -> crate::Er
     // Creation does not accept blankRows or repeatLabels. Resolve edit
     // refusals in the set vocabulary, including compound assignments.
     let direct = if first.is_some() {
-        let wanted = index(key, false);
-        let names = props.iter().map(|(k, _)| k.as_str());
-        let find = |i| names.clone().find(|k| index(k, false) == Some(i));
-        wanted.and_then(find).or_else(|| match key {
-            "colGrandTotals" | "rowGrandTotals" => find(13),
-            "subtotals" => find(32),
-            "showDataAs" => find(21),
-            "style" => names
-                .clone()
-                .find(|k| matches!(index(k, false), Some(2..=6))),
-            _ => None,
+        // Prefer a direct match over the setting which implies it.
+        spelled(key, props).or_else(|| {
+            let wanted = index(key, false);
+            props.iter().map(|(k, _)| k.as_str()).find(|k| {
+                matches!(
+                    (wanted, index(k, false)),
+                    (Some(7 | 8), Some(13)) | (Some(11), Some(32)) | (Some(1), Some(2..=6))
+                )
+            })
         })
     } else {
         spelled(key, props)
@@ -62,6 +62,7 @@ fn refusal(e: PackageError, props: &Props<'_>, first: Option<&str>) -> crate::Er
 }
 
 impl Xlsb {
+    #[inline(never)]
     fn publish_pivot(
         &self,
         commit: xlsb::sheet::settings::Commit,
@@ -115,42 +116,43 @@ impl Xlsb {
         let super::Data::Object(Object::Pivot(report)) = &feature.data else {
             unreachable!("pivot path resolved to a different feature")
         };
-        let fields = props.iter().find_map(|(key, prop)| {
-            let i = index(key.as_str(), false)?;
+        let mut request = parse(FileFormat::Xlsb, props, false, Some(report))?;
+        let mut fields = None;
+        for (key, prop) in props.iter() {
+            let Some(i) = index(key.as_str(), false) else {
+                continue;
+            };
+            if i >= crate::format::workbook::objects::PIVOT.len() {
+                return Err(error(
+                    Code::UnsupportedProperty,
+                    "this pivot option cannot be written to an XLSB workbook",
+                )
+                .with_property_wire(key.as_str()));
+            }
             if matches!(i, 17..=21)
                 && let Some(crate::node::Value::Text(old)) = value(report, i)
                 && prop.as_text() == Some(old.as_ref())
             {
-                return None;
+                continue;
             }
-            matches!(i, 17..=21 | 33..=34).then_some(key.as_str())
-        });
-        let request = parse(FileFormat::Xlsb, props, false, Some(report))?;
-        // The shared parser also recognizes XML-only options. An edit
-        // must not acknowledge a setting that has no binary representation.
-        if let Some((key, _)) = props.iter().find(|(key, _)| {
-            index(key.as_str(), false)
-                .is_some_and(|i| i >= crate::format::workbook::objects::PIVOT.len())
-        }) {
-            return Err(error(
-                Code::UnsupportedProperty,
-                "this pivot option cannot be written to an XLSB workbook",
-            )
-            .with_property_wire(key.as_str()));
+            if matches!(i, 17..=21 | 33..=34) {
+                fields.get_or_insert(key.as_str());
+            }
         }
         let first = fields.or_else(|| props.iter().next().map(|(k, _)| k.as_str()));
         let base = self.editor_for_write()?;
         let options = xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum);
         let index = feature.index as usize;
-        let commit =
-            if props.len() == 1 && request.settings.name.as_ref() == Some(&report.table.name) {
-                base.edit_worksheet_settings_with_options(options)?.commit()
-            } else if fields.is_some() {
-                base.change_pivot(sheet, index, request, options)
-            } else {
-                base.set_pivot_settings(sheet, index, request.settings, options)
-            }
-            .map_err(|e| refusal(e, props, first))?;
+        let commit = if props.len() == 1
+            && request.settings.name.as_ref() == Some(&report.table.name)
+        {
+            base.edit_worksheet_settings_with_options(options)?.commit()
+        } else if fields.is_some() {
+            base.change_pivot(sheet, index, request, options)
+        } else {
+            base.set_pivot_settings(sheet, index, std::mem::take(&mut request.settings), options)
+        }
+        .map_err(|e| refusal(e, props, first))?;
         self.publish_pivot(commit, maximum)
     }
 
