@@ -16,6 +16,8 @@ pub(super) use crate::list_object::{
 /// First row, last row, first column and last column.
 type Area = [u16; 4];
 
+#[cold]
+#[inline(never)]
 fn blocked(what: &str, name: &str) -> Error {
     Error::UnsupportedFeature(format!(
         "inserting or deleting here would break {what} {name:?}. Make this change in Excel"

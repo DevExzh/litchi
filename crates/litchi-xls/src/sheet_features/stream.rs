@@ -700,6 +700,8 @@ pub(super) fn splice(
 }
 
 /// Collect relocations against the original stream before applying any edits.
+// Two callers share this long loop. One copy keeps the program small.
+#[inline(never)]
 pub(super) fn offset_patches(
     stream: &[u8],
     globals: &Globals,

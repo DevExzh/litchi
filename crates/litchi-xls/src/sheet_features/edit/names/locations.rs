@@ -277,6 +277,19 @@ fn moved_source(payload: &[u8], at: usize, old: &str, new: &str) -> Option<Vec<u
     Some(data)
 }
 
+/// Records in stream order, each with its replacement and the total change in
+/// length up to its end.
+type Spans = Vec<(stream::Raw, Vec<u8>, i64)>;
+
+#[inline(never)]
+fn replace_record(spans: &mut Spans, old: stream::Raw, payload: &[u8]) -> Result<()> {
+    let new = stream::record(old.kind, payload)?;
+    let before = spans.last().map_or(0, |span| span.2);
+    let delta = before + new.len() as i64 - (old.end - old.start) as i64;
+    spans.push((old, new, delta));
+    Ok(())
+}
+
 fn rewrite(
     bytes: &mut Vec<u8>,
     globals: &Globals,
@@ -286,8 +299,7 @@ fn rewrite(
 ) -> Result<()> {
     // Rebuild all matching records together so every INDEX and BoundSheet
     // pointer is relocated once. Preserve display, frame, GUID and time.
-    let mut spans = Vec::new();
-    let mut delta = 0i64;
+    let mut spans = Spans::new();
     for record in &globals.records {
         let p = record.payload(bytes);
         if record.kind == stream::LBL
@@ -323,9 +335,7 @@ fn rewrite(
                         "a pivot table uses {location:?} as its source. Make this change in Excel"
                     ))
                 })?;
-            let data = stream::record(record.kind, &data)?;
-            delta += data.len() as i64 - (record.end - record.start) as i64;
-            spans.push((*record, data, delta));
+            replace_record(&mut spans, *record, &data)?;
         }
     }
     // BoundSheet order can differ from the physical sheet order. Each key is
@@ -381,9 +391,7 @@ fn rewrite(
             let mut data = p[..start].to_vec();
             hyperlink_string(&mut data, &new)?;
             data.extend_from_slice(&p[end..]);
-            let record = stream::record(r.kind, &data)?;
-            delta += record.len() as i64 - (r.end - r.start) as i64;
-            spans.push((r, record, delta));
+            replace_record(&mut spans, r, &data)?;
         }
     }
     let Some((first, _, _)) = spans.first() else {
