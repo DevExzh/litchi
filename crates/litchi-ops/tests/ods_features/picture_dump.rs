@@ -187,3 +187,32 @@ fn chart_previews_do_not_trigger_picture_replay() {
             .any(|item| item.kind.as_deref() == Some("picture"))
     );
 }
+
+#[test]
+fn an_overfull_grid_and_its_pictures_share_the_replay_limit() {
+    let row = r#"<table:table-row><table:table-cell office:value-type="string"><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">hello</text:p></table:table-cell></table:table-row>"#;
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    let source = super::structure::input("", "", &row.repeat(limit + 1), "", "");
+    let book = source
+        .add("/S", NewNode::wire("picture").prop(Key::wire("src"), PNG))
+        .must()
+        .file;
+    let dump = book.dump().must();
+    assert_eq!(dump.items().len(), limit);
+    assert!(
+        dump.warnings().iter().any(
+            |e| e.to_string().contains("replay limit") && e.to_string().contains("/sheet[1]/A")
+        )
+    );
+    assert!(
+        dump.items()
+            .iter()
+            .all(|item| item.kind.as_deref() != Some("picture"))
+    );
+    let blank = litchi_ops::create(litchi_core::FileFormat::Ods).must();
+    let replay = blank
+        .batch(dump.items(), BatchMode::Atomic)
+        .must()
+        .into_file();
+    assert_eq!(prop(&replay, "/S/A1", "value").as_deref(), Some("hello"));
+}

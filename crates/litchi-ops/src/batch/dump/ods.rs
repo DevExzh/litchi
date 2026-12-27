@@ -30,10 +30,29 @@ impl Layout {
     }
 
     pub(super) fn finish(self, out: &mut Out, sheets: usize) {
-        if self.pending.is_empty() && self.pictures.is_empty() {
+        if out.format != litchi_core::FileFormat::Ods {
             return;
         }
         let limits = SemanticLimits::default();
+        // The batch counts the version marker and the grid before it reaches
+        // any drawing. Even omitting every picture cannot free those slots.
+        let limit = limits.max_operations();
+        if let Some(first) = out.items.get(limit) {
+            let path = first
+                .path
+                .as_deref()
+                .or(first.parent.as_deref())
+                .unwrap_or("/");
+            let count = out.items.len() - limit;
+            out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedElement,
+                format!("dump reached the replay limit and skipped {count} ODS commands starting at {path}"),
+            ));
+            out.items.truncate(limit);
+        }
+        if self.pending.is_empty() && self.pictures.is_empty() {
+            return;
+        }
         // Charge the text in full, plus a per-item allowance for compressed
         // markup. Charging the entire XML repeatedly would count styles and
         // other omitted parts in every snapshot.
