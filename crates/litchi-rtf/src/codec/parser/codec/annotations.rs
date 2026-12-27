@@ -1,7 +1,7 @@
 use super::ceiling;
 use super::{
     ControlWord, Cow, HashMap, MAX_ANNOTATIONS, ParsedBodyStoryEvent, Parser, Token,
-    control_symbol_text, parser_classification_error, require_parameterless,
+    control_symbol_text, require_parameterless,
 };
 
 impl Parser<'_> {
@@ -182,8 +182,8 @@ impl Parser<'_> {
                 )) => {
                     self.apply_control_word(control)?;
                 },
-                Some(Token::Text(value)) => {
-                    let decoded = self.decode_transport_text_for_current_font(value)?;
+                Some(Token::Text(_) | Token::Control(ControlWord::Unicode(_))) => {
+                    let decoded = self.parse_story_text_run()?;
                     let observed = text
                         .len()
                         .checked_add(decoded.len())
@@ -196,13 +196,6 @@ impl Parser<'_> {
                         }
                     })?;
                     text.push_str(&decoded);
-                },
-                Some(Token::Control(ControlWord::Unicode(_))) => {
-                    let code = match self.tokens.get(self.pos) {
-                        Some(Token::Control(ControlWord::Unicode(code))) => *code,
-                        _ => return Err(parser_classification_error()),
-                    };
-                    text.push_str(&self.parse_navigation_unicode_sequence(code)?);
                     continue;
                 },
                 Some(Token::Control(ControlWord::UnicodeSkip(count))) => {

@@ -59,6 +59,8 @@ pub mod footnotes;
 /// Hyperlinks writer
 pub mod hyperlinks;
 
+/// Label and paragraph formatting of list levels.
+mod list_levels;
 /// List numbering writer
 pub mod numbering;
 
@@ -115,6 +117,7 @@ pub use footnotes::{EndnotesWriter, FootnoteEntry, FootnotesWriter};
 pub use headers::{HeaderFooterEntry, HeaderFooterType, HeadersWriter};
 pub use hyperlinks::{HyperlinkEntry, HyperlinkType, HyperlinksWriter};
 pub use images::{FloatingPosition, Picture};
+pub use list_levels::ListLevelFormatting;
 pub use litchi_odraw::image::Kind as PictureKind;
 pub use numbering::{ListFormatOverride, ListLevel, ListStructure, NumberFormat, NumberingWriter};
 pub use piece_table::{Piece, PieceTableBuilder};

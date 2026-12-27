@@ -11,10 +11,12 @@ pub(super) struct Lists {
     definitions: ListTable<'static>,
     overrides: ListOverrideTable,
     next: i32,
+    unused: i32,
+    unresolved: std::collections::HashSet<i32>,
 }
 
 impl RunTables {
-    /// Highest list override referenced anywhere in the source, including
+    /// Highest list or override ID in the source and staged additions, including
     /// unresolved references in headers, notes and table cells.
     ///
     /// # Errors
@@ -29,6 +31,11 @@ impl RunTables {
     /// # Errors
     /// Refuses occupied IDs, invalid levels and exhausted list tables.
     pub fn add_list(&mut self, id: i32, bullet: bool, level: u8, start: i32) -> Result<(), Error> {
+        if id <= 0 || level > 8 || start < 0 || self.layout()?.list_refs.contains(&id) {
+            return Err(Error::unsupported_source(
+                "invalid or occupied RTF list number, level or start",
+            ));
+        }
         let lists = self.lists.get_or_insert_with(|| {
             let next = self
                 .source
@@ -38,25 +45,55 @@ impl RunTables {
                 .max()
                 .unwrap_or(0)
                 .max(0);
+            // Keep unbound references free in both tables. Negative IDs
+            // are reserved separately for unnumbered slots.
+            let mut unresolved = self
+                .layout
+                .as_ref()
+                .map(|l| l.list_refs.clone())
+                .unwrap_or_default();
+            for entry in self.source.list_overrides() {
+                if entry.index > 0 {
+                    unresolved.remove(&entry.index);
+                }
+            }
+            unresolved.extend(self.source.lists().iter().map(|l| l.id).filter(|&n| n < 0));
             Box::new(Lists {
                 next,
+                unresolved,
                 ..Default::default()
             })
         });
-        if id <= 0
-            || self.source.raw().list_override_table().get(id).is_some()
-            || lists.overrides.get(id).is_some()
-            || level > 8
-            || start < 0
-        {
-            return Err(Error::unsupported_source(
-                "invalid RTF list number, level or start",
-            ));
+        loop {
+            lists.next = lists
+                .next
+                .checked_add(1)
+                .ok_or(Error::unsupported_source("no free RTF list id"))?;
+            if !lists.unresolved.contains(&lists.next) {
+                break;
+            }
         }
-        lists.next = lists
-            .next
-            .checked_add(1)
-            .ok_or(Error::unsupported_source("no free RTF list id"))?;
+        // When there is no matching override Word also tries the one-based
+        // position. An empty marker at that position keeps the original
+        // paragraph unnumbered, without claiming its missing ID.
+        let mut ordinal =
+            self.source.list_overrides().len() + lists.overrides.overrides().len() + 1;
+        while lists.unresolved.contains(&(ordinal as i32)) {
+            loop {
+                lists.unused -= 1;
+                if !lists.unresolved.contains(&lists.unused) {
+                    break;
+                }
+            }
+            let mut empty = List::new(lists.unused);
+            let mut marker = ListLevel::new(0);
+            marker.level_type = ListLevelType::None;
+            marker.follow = crate::ListFollow::Nothing;
+            empty.add_level(marker);
+            lists.overrides.add(ListOverride::new(empty.id, empty.id));
+            lists.definitions.add(empty);
+            ordinal += 1;
+        }
         let mut list = List::new(lists.next);
         list.simple = false;
         list.hybrid = true;
@@ -78,6 +115,10 @@ impl RunTables {
         }
         lists.overrides.add(ListOverride::new(id, list.id));
         lists.definitions.add(list);
+        let definition = lists.next;
+        let layout = self.layout()?;
+        layout.list_refs.insert(id);
+        layout.highest_list = layout.highest_list.max(id).max(definition);
         Ok(())
     }
 }

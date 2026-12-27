@@ -495,36 +495,22 @@ fn direct_pagination_overrides_style_and_numbering_in_either_order() {
 }
 
 #[test]
-fn oversized_paragraph_dumps_replay_the_body_text_with_a_warning() {
+fn a_run_over_the_replay_event_limit_does_not_break_the_batch() {
     let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
-    for text in [
-        "a".repeat(litchi_rtf::SourceLimits::DEFAULT_MAX_EVENTS),
-        r"\pard\keepn abc\par ".repeat(SemanticLimits::default().max_operations() / 2),
+    let text = "a".repeat(litchi_rtf::SourceLimits::DEFAULT_MAX_EVENTS);
+    let story = format!(r"{}\par ", "a".repeat(65536)).repeat(64);
+    for (input, expected) in [
+        (format!(r"{{\rtf1\ansi {text}}}"), text.as_str()),
+        (format!(r"{{\rtf1\ansi{{\header {story}}}Body}}"), "Body"),
     ] {
-        let input = format!(r"{{\rtf1\ansi {text}}}");
         let original = open_bytes(input.as_bytes()).unwrap();
         let dump = original.dump().unwrap();
-        assert_eq!(dump.warnings().len(), 1);
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("limit"))
+        );
         let replay = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
-        assert_eq!(original.text().unwrap(), replay.file().text().unwrap());
+        assert_eq!(replay.file().text().unwrap().trim_end(), expected);
     }
-}
-
-#[test]
-fn oversized_plain_text_stops_on_a_character_boundary_and_warns() {
-    let budget = SemanticLimits::default().max_staged_bytes()
-        - std::mem::size_of::<litchi_rtf::edit::ParagraphTextReplacement>();
-    let input = format!(r"{{\rtf1\ansi A\par {}\u8364?}}", "b".repeat(budget - 3));
-    let original = open_bytes(input.as_bytes()).unwrap();
-    let dump = original.dump().unwrap();
-    assert!(
-        dump.warnings()
-            .iter()
-            .any(|w| w.message().contains("omitting the rest"))
-    );
-    let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
-    let replay = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
-    let text = replay.file().text().unwrap();
-    assert_eq!(text.len(), budget - 1);
-    assert!(text.starts_with("A\nb"));
 }

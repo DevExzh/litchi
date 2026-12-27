@@ -14,6 +14,8 @@ use crate::sprm_operations::{
 use litchi_core::Position;
 
 mod batch;
+mod insert;
+pub use insert::SectionBreaks;
 mod notes;
 pub(crate) use batch::SectionChanges;
 
@@ -71,6 +73,8 @@ pub enum SectionValue {
     LineInterval(u16),
     /// Distance from text in twips. Zero selects automatic placement.
     LineDistance(u16),
+    /// The first printed line number (`sprmSLnnMin`), at least one.
+    LineStart(u16),
     /// Printer paper source for the first page.
     FirstTray(u16),
     /// Printer paper source for subsequent pages.
@@ -210,6 +214,7 @@ impl SectionValue {
             Self::LineRestart(mode) => (0x3013, mode as u16),
             Self::LineInterval(n) if n <= 100 => (0x5015, n),
             Self::LineDistance(n) if n <= 31680 => (0x9016, n),
+            Self::LineStart(n @ 1..=32_767) => (0x501b, n - 1),
             Self::TextFlow(flow) => (0x5033, flow as u16),
             Self::FootnoteFormat(fmt) => (0x5040, fmt as u16),
             Self::EndnoteFormat(fmt) => (0x5042, fmt as u16),
@@ -271,6 +276,7 @@ impl SectionValue {
             | Self::EndnoteStart(_)
             | Self::LineInterval(_)
             | Self::LineDistance(_)
+            | Self::LineStart(_)
             | Self::PageBorder(..)
             | Self::EndnoteRestart(_) => return Err(Error::Refused(Refusal::InvalidProperty)),
             Self::TitlePage(value) => (SPRM_S_F_TITLE_PAGE, u16::from(value)),
@@ -291,6 +297,7 @@ impl SectionValue {
 
 fn document_values(
     dop: &[u8],
+    pointers: usize,
     values: crate::package::edit::DocumentSettings,
 ) -> Result<Option<Vec<u8>>> {
     use crate::section::LayoutField as F;
@@ -298,14 +305,53 @@ fn document_values(
     if values.default_tab_stop.is_some_and(|n| n > i16::MAX as u16) {
         return Err(Error::Refused(Refusal::InvalidProperty));
     }
+    if values.char_spacing_control.is_some_and(|n| n > 2) {
+        return Err(Error::Refused(Refusal::InvalidProperty));
+    }
     for (field, value) in [
         (F::FacingPages, values.facing_pages.map(u16::from)),
         (F::AutoHyphenation, values.auto_hyphenation.map(u16::from)),
         (F::MirrorMargins, values.mirror_margins.map(u16::from)),
         (F::TabStop, values.default_tab_stop),
+        (F::TrackRevisions, values.track_revisions.map(u16::from)),
+        (F::GutterAtTop, values.gutter_at_top.map(u16::from)),
+        (
+            F::BookFoldPrinting,
+            values.book_fold_printing.map(u16::from),
+        ),
+        (F::EmbedFonts, values.embed_fonts.map(u16::from)),
+        (
+            F::EmbedSystemFonts,
+            values.embed_system_fonts.map(u16::from),
+        ),
+        (F::SaveSubsetFonts, values.save_subset_fonts.map(u16::from)),
+        (
+            F::DisplayBackgroundShape,
+            values.display_background_shape.map(u16::from),
+        ),
+        (
+            F::RemovePersonalInformation,
+            values.remove_personal_information.map(u16::from),
+        ),
+        (
+            F::RemoveDateAndTime,
+            values.remove_date_and_time.map(u16::from),
+        ),
+        (F::PrintFormsData, values.print_forms_data.map(u16::from)),
+        (
+            F::CharSpacingControl,
+            values.char_spacing_control.map(u16::from),
+        ),
     ] {
         if let Some(value) = value
-            && !field.write(&mut updated, value)
+            && (!field.available(dop.len(), pointers)
+                // Word resets kana compression on open. Preserve an
+                // existing operand but do not promise to enable it.
+                || field==F::CharSpacingControl && value==2 && field.read(dop)!=Some(2)
+                || field == F::BookFoldPrinting
+                    && value == 0
+                    && dop.get(548).is_some_and(|b| b & 0x80 != 0)
+                || !field.write(&mut updated, value))
         {
             return Err(Error::Refused(Refusal::MissingLayoutField(field)));
         }
@@ -319,7 +365,11 @@ impl Edit {
         values: crate::package::edit::DocumentSettings,
     ) -> Result<()> {
         let dop = self.editor.dop_bytes().map_err(Error::Invalid)?;
-        if let Some(updated) = document_values(dop, values)? {
+        if let Some(updated) = document_values(
+            dop,
+            self.editor.dop_pointers().map_err(Error::Invalid)?,
+            values,
+        )? {
             self.ensure_operation_capacity()?;
             self.editor
                 .set_section_layout(None, Some(&updated))
@@ -425,6 +475,7 @@ enum Origin {
     DocumentNotes,
     Existing,
     Authored,
+    Inserted { document_notes: bool },
 }
 
 #[cfg(test)]
@@ -542,8 +593,13 @@ fn encode_layout(
         let operand = payload(*op, data);
         // Only the DOP controls these values through Word 2000. Keep an
         // existing secondary copy in sync without introducing one.
-        if matches!(origin, Origin::DocumentNotes)
-            && matches!(*op, 0x303b | 0x303c | 0x303e | 0x503f..=0x5042)
+        if matches!(
+            origin,
+            Origin::DocumentNotes
+                | Origin::Inserted {
+                    document_notes: true
+                }
+        ) && matches!(*op, 0x303b | 0x303c | 0x303e | 0x503f..=0x5042)
         {
             return last(stored, *op).is_some();
         }
@@ -558,6 +614,11 @@ fn encode_layout(
             SPRM_S_XA_PAGE => 12240,
             SPRM_S_YA_PAGE => 15840,
             SPRM_S_DYA_TOP | SPRM_S_DYA_BOTTOM => 1440,
+            // Word can use one-inch side margins when absent. Preserve an
+            // explicit request for the reader's 1.25-inch default on insert.
+            SPRM_S_DXA_LEFT | SPRM_S_DXA_RIGHT if matches!(origin, Origin::Inserted { .. }) => {
+                return true;
+            },
             SPRM_S_DXA_LEFT | SPRM_S_DXA_RIGHT => 1800,
             SPRM_S_DZA_GUTTER | 0x5032 => 0,
             0x7030 => {

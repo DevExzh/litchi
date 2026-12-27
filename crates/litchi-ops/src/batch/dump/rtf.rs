@@ -177,6 +177,9 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
                     p.alignment() == litchi_rtf::Alignment::Left
                         && !p.has_additional_formatting()
                         && p.frame().is_none()
+                        // The cell text editor writes a newline as \par. A
+                        // newline inside the paragraph came from \line.
+                        && !c.text().get(p.text_range()).is_some_and(|s| s.contains('\n'))
                 })
                 && *c.layout() == Default::default()
                 && *c.padding() == Default::default()
@@ -297,62 +300,76 @@ pub(super) fn number(out: &mut Out, node: &Node<'_>, props: &mut Props<'static>)
     }
 }
 
-/// A replayed run needs one Unicode control per UTF-16 unit. A plain
-/// body replacement can use literal spans and preserve paragraph breaks.
-pub(super) fn needs_plain_text(file: &crate::format::rtf::Rtf) -> bool {
-    let package = file.package();
-    package.paragraph_count() >= SemanticLimits::default().max_operations()
-        || file.near_replay_limit()
-            && package
-                .text()
-                .encode_utf16()
-                .count()
-                .saturating_add(package.paragraph_count().saturating_mul(160))
-                .saturating_add(package.raw().blocks().len().saturating_mul(64))
-                >= litchi_rtf::SourceLimits::DEFAULT_MAX_EVENTS
+/// One command per paragraph for bodies whose ordinary run script would
+/// exceed the batch limit or emit too many Unicode controls on replay.
+/// Keep the replayable prefix so later references never outlive their list.
+pub(super) fn compact(out: &mut Out, file: &crate::format::rtf::Rtf) -> bool {
+    let limits = SemanticLimits::default();
+    let body = file.package().body();
+    let max = limits.max_operations();
+    let mut events = litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS;
+    if out.items.len() <= max && (!out.limit_rtf_scripts || fits_events(file, out.items.len())) {
+        return false;
+    }
+    let mut budget = limits.max_staged_bytes();
+    let mut paragraphs = body.paragraphs();
+    let mut count = 1;
+    out.items.retain_mut(|item| {
+        if item.command.as_str() == "meta" {
+            return true;
+        }
+        if count >= max
+            || item.kind.as_deref() != Some("paragraph")
+            || item.parent.as_deref() != Some("/body")
+        {
+            return false;
+        }
+        let Some(p) = paragraphs.next() else {
+            return false;
+        };
+        let props = item.props.get_or_insert_with(Props::new);
+        props.retain(&mut |key, _| {
+            matches!(key, "align" | "numId" | "listStyle" | "numLevel" | "start")
+        });
+        let definition = props.get(Key::wire("listStyle")).is_some();
+        let text = p.to_text().replace(char::is_control, " ");
+        let charge = text.len()
+            + size_of::<litchi_rtf::edit::ParagraphAppearance>()
+            + size_of::<String>()
+            + if definition { 2048 } else { 0 };
+        // The text writer emits plain ASCII spans directly. Escaped bytes
+        // and UTF-16 units each need a control and possibly a fallback.
+        let controls = 32
+            + if definition { 256 } else { 0 }
+            + 2 * text
+                .bytes()
+                .filter(|b| !b.is_ascii() || matches!(*b, b'{' | b'}' | b'\\'))
+                .count();
+        if charge > budget || controls > events {
+            count = max;
+            return false;
+        }
+        budget -= charge;
+        events -= controls;
+        if props.get(Key::wire("numId")).is_none() {
+            props.push(Key::wire("listStyle"), "none");
+        }
+        props.push(Key::wire("text"), text);
+        count += 1;
+        true
+    });
+    out.warnings.push(Error::new(Code::UnsupportedElement,
+        "dump kept RTF body text and supported list settings within replay limits, flattening inline controls and omitting other formatting, objects, tables, stories and any remaining paragraphs"));
+    true
 }
 
-/// Keep only the body text when its individual paragraphs and runs
-/// would exhaust the limits before the rest of the document can replay.
-pub(super) fn plain_text(out: &mut Out, file: &crate::format::rtf::Rtf) {
-    out.items.truncate(1);
-    let text = file.package().text();
-    let mut end = 0;
-    let mut events = litchi_rtf::SourceLimits::DEFAULT_MAX_EVENTS - 64;
-    // The plain paragraph addition and replacement are separate edits.
-    // The latter charges its action and the complete replacement text.
-    let budget = SemanticLimits::default().max_staged_bytes()
-        - std::mem::size_of::<litchi_rtf::edit::ParagraphTextReplacement>();
-    for ch in text.chars() {
-        // Escapes and their fallback bytes can split a literal span.
-        let cost = match ch {
-            '\n' | '\t' | '\\' | '{' | '}' => 2,
-            ch if ch.is_control() => break,
-            ch if ch.is_ascii() => 0,
-            ch => 2 * ch.len_utf16() + 1,
-        };
-        if cost > events || end + ch.len_utf8() > budget {
-            break;
-        }
-        events -= cost;
-        end += ch.len_utf8();
-    }
-    if let Some(body) = text.get(..end).filter(|s| !s.is_empty()) {
-        let props = |s: &str| Props::new().with(Key::wire("text"), s.to_owned());
-        // Adding a paragraph rejects embedded breaks. A single literal
-        // gives the subsequent multiline replacement an editable span.
-        if body.contains(['\n', '\t']) {
-            out.add("/body", ElementKind::Paragraph, props(" "));
-            out.set("/body/p[1]", props(body));
-        } else {
-            out.add("/body", ElementKind::Paragraph, props(body));
-        }
-    }
-    let reason = if end == text.len() {
-        "RTF replay limits allow only plain body text, omitting formatting and other content"
-    } else {
-        "RTF replay limits allow only the beginning of the plain body text, omitting the rest"
-    };
-    out.warnings
-        .push(Error::new(Code::UnsupportedProperty, reason).with_format(FileFormat::Rtf));
+/// One Unicode control per UTF-16 unit, plus the surrounding groups
+/// and formatting controls for each replay item.
+fn fits_events(file: &crate::format::rtf::Rtf, items: usize) -> bool {
+    file.package()
+        .text()
+        .encode_utf16()
+        .count()
+        .saturating_add(items.saturating_mul(32))
+        < litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS
 }

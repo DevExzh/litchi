@@ -361,3 +361,167 @@ fn initial_run_direction_is_independent_of_paragraph_direction() {
         );
     }
 }
+
+#[test]
+fn explicit_then_automatic_ids_match_separate_commands() {
+    for (id, definition) in [(2, 1), (7, 1), (7, 9)] {
+        let file = edit(
+            &create(FileFormat::Rtf).unwrap(),
+            &format!(
+                r#"[{{"command":"add","parent":"/body","type":"p","props":{{"text":"First","listStyle":"ordered","numId":{id}}}}}]"#
+            ),
+        );
+        let raw = String::from_utf8(file.to_bytes().unwrap())
+            .unwrap()
+            .replace(r"\listid1", &format!(r"\listid{definition}"));
+        let file = open_bytes(raw.into_bytes()).unwrap();
+        let first = r#"{"command":"add","parent":"/body","type":"p","props":{"text":"Explicit","listStyle":"ordered","numId":1}}"#;
+        let second = r#"{"command":"add","parent":"/body","type":"p","props":{"text":"Auto","listStyle":"bullet"}}"#;
+        let together = edit(&file, &format!("[{first},{second}]"));
+        let separate = edit(&edit(&file, &format!("[{first}]")), &format!("[{second}]"));
+        assert_eq!(prop(&together, 3, "numId"), prop(&separate, 3, "numId"));
+        assert_eq!(
+            prop(&together, 3, "numId"),
+            Some((id.max(definition + 1) + 1).to_string())
+        );
+    }
+}
+
+#[test]
+fn an_explicit_id_never_resolves_someone_elses_reference() {
+    for extra in [
+        r"{\header\pard\ls2 H\par}",
+        r"\pard\ls2 X\par",
+        r"{\super\chftn{\footnote\pard\ls2 N}}",
+        r"\trowd\cellx1440\pard\intbl\ls2 X\cell\row",
+    ] {
+        let source =
+            format!(r"{{\rtf1\ansi\sectd{{\footer\pard Footer\par}}{extra}\pard Body\par}}");
+        let file = open_bytes(source.into_bytes()).unwrap();
+        for path in ["/footer[1]/p[1]", "/body/p[1]"] {
+            let json = format!(
+                r#"[{{"command":"set","path":"{path}","props":{{"listStyle":"ordered","NuMiD":2}}}}]"#
+            );
+            let items =
+                batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+            let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+            assert_eq!(
+                error.code(),
+                litchi_ops::Code::UnsupportedProperty,
+                "{path} {extra}"
+            );
+            assert_eq!(error.property_wire(), Some("NuMiD"));
+        }
+    }
+}
+
+#[test]
+fn structural_edits_invalidate_only_affected_list_counters() {
+    for marker in ["listtext", "pntext"] {
+        let mut source = three_items();
+        for (i, text) in ["A", "B", "C"].iter().enumerate() {
+            source = source.replace(
+                &format!("{{{text}}}"),
+                &format!(r"{{\{marker} {}.\tab}}{{{text}}}", i + 1),
+            );
+        }
+        let source = open_bytes(source.into_bytes()).unwrap();
+        for command in [
+            r#"{"command":"move","path":"/body/p[1]","index":2}"#,
+            r#"{"command":"remove","path":"/body/p[1]"}"#,
+            r#"{"command":"add","parent":"/body","type":"p","index":1,"props":{"text":"Inserted","numId":1}}"#,
+            r#"{"command":"swap","path":"/body/p[1]","path2":"/body/p[3]"}"#,
+        ] {
+            let result = edit(&source, &format!("[{command}]"));
+            let output = String::from_utf8(result.to_bytes().unwrap()).unwrap();
+            assert_eq!(
+                output.matches(marker).count(),
+                usize::from(command.contains("Inserted")),
+                "{output}"
+            );
+        }
+        let original = edit(
+            &source,
+            r#"[{"command":"set","path":"/body/p[1]","props":{"text":"Edited"}}]"#,
+        );
+        assert_eq!(
+            String::from_utf8(original.to_bytes().unwrap())
+                .unwrap()
+                .matches(marker)
+                .count(),
+            3
+        );
+    }
+}
+
+#[test]
+fn dangling_story_reference_is_not_used_as_a_new_definition_id() {
+    let base =
+        open_bytes(br"{\rtf1\ansi\sectd{\header\pard\ls2\ilvl0 H\par}\pard Body\par}".as_slice())
+            .unwrap();
+    let after = edit(
+        &base,
+        r#"[
+      {"command":"add","parent":"/body","type":"p","props":{"text":"Explicit","listStyle":"ordered","numId":1}},
+      {"command":"add","parent":"/body","type":"p","props":{"text":"Auto","listStyle":"bullet"}}
+    ]"#,
+    );
+    let doc = litchi_rtf::Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
+    assert!(doc.lists().iter().all(|l| l.id != 2));
+    assert!(doc.list_overrides().iter().all(|l| l.index != 2));
+    assert_eq!(prop(&after, 3, "numId").as_deref(), Some("3"));
+}
+
+#[test]
+fn missing_override_ordinals_cannot_show_a_different_lists_marker_in_word() {
+    let base=open_bytes(br"{\rtf1\ansi\sectd{\header\pard\ls2\ilvl0 H\par}{\footer\pard\ls3\ilvl0 F\par}\pard Body\par}".as_slice()).unwrap();
+    let first = r#"{"command":"add","parent":"/body","type":"p","props":{"text":"Explicit","listStyle":"ordered","numId":1}}"#;
+    let next = r#"{"command":"add","parent":"/body","type":"p","props":{"text":"Auto","listStyle":"bullet"}}"#;
+    let combined = edit(&base, &format!("[{first},{next}]"));
+    let separate = edit(&edit(&base, &format!("[{first}]")), &format!("[{next}]"));
+    for result in [combined, separate] {
+        let doc = litchi_rtf::Package::from_bytes(&result.to_bytes().unwrap()).unwrap();
+        let overrides = doc.list_overrides();
+        assert_eq!(overrides.len(), 4);
+        for entry in &overrides[1..3] {
+            let level = &doc.raw().list_table().get(entry.list_id).unwrap().levels[0];
+            assert_eq!(level.level_type, litchi_rtf::ListLevelType::None);
+            assert!(level.number_text.is_empty());
+        }
+        assert_eq!(prop(&result, 3, "numId").as_deref(), Some("4"));
+        assert!(
+            doc.list_overrides()
+                .iter()
+                .all(|x| !matches!(x.index, 2 | 3))
+        );
+    }
+}
+
+#[test]
+fn a_dump_with_more_runs_than_commands_still_replays() {
+    let mut src = three_items();
+    let at = src.find(r"{\pard").unwrap();
+    src.truncate(at);
+    src.push_str(&r"{\pard\plain\ls1\ilvl0 Item\par}".repeat(5_001));
+    src.push('}');
+    let file = open_bytes(src.into_bytes()).unwrap();
+    let dump = file.dump().unwrap();
+    assert!(dump.items().len() <= 10_000);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("limit"))
+    );
+    let replay = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let bytes = replay.file().to_bytes().unwrap();
+    let doc = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+    assert_eq!(doc.paragraph_count(), 5001);
+    assert!(
+        doc.body()
+            .paragraphs()
+            .all(|p| p.to_text() == "Item" && p.format().list_override() == Some(1))
+    );
+}

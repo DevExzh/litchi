@@ -29,6 +29,7 @@ mod index;
 mod lists;
 mod notes;
 use character::append_fill;
+pub(crate) use character::plain_fragment;
 pub use character::{CharacterValue, CharacterValueProperty, ScriptFont};
 pub use contents::{CONTENTS_INDENT, CONTENTS_TITLE, Contents, ContentsEntry};
 pub use effects::CharacterEffect;
@@ -43,7 +44,9 @@ pub use stories::{FieldInsert, StoryParagraph};
 pub use styles::{StyleEdits, StyleUpdate};
 
 use properties::MarkChange;
-pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue, TableValue};
+pub use properties::{
+    FieldPart, HyperlinkInsert, ParagraphValue, SectionBreaks, SectionValue, TableValue,
+};
 pub(crate) use properties::{Layouts, SectionChanges};
 
 use crate::DateTime;

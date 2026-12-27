@@ -125,7 +125,6 @@ pub(super) fn previous(
 #[derive(Default)]
 pub(super) struct Planner {
     added: HashMap<i32, [Option<Level>; 9]>,
-    next: i32,
 }
 
 impl Planner {
@@ -233,23 +232,19 @@ impl Planner {
             .flatten()
             .or_else(|| current.and_then(|c| at(c.0)).map(|l| l.0 == Format::Bullet))
             .unwrap_or(false);
-        let n = if let Some(n) = id {
-            n
-        } else {
-            if self.next == 0 {
-                self.next = tables
-                    .highest_list_override()
-                    .map_err(|e| appearance::refusal(e, wire))?
-                    .max(catalog.keys().copied().max().unwrap_or(0));
-            }
-            self.next = self.next.saturating_add(1);
-            self.next
+        let wire = id_key.unwrap_or(wire);
+        let n = match id {
+            Some(n) => n,
+            None => tables
+                .highest_list_override()
+                .map_err(|e| appearance::refusal(e, wire))?
+                .checked_add(1)
+                .ok_or_else(|| appearance::unsupported(wire, "no free RTF list ID"))?,
         };
         let start = start.unwrap_or(1);
         tables
             .add_list(n, bullet, level, start)
             .map_err(|e| appearance::refusal(e, wire))?;
-        self.next = self.next.max(n);
         let format = if bullet {
             Format::Bullet
         } else {
@@ -285,34 +280,104 @@ pub(super) fn set(
         positions.len(),
         limits.max_operations(),
     )?;
-    let mut tables = RunTables::new(file.package());
-    let mut patches = Vec::new();
-    let mut planner = Planner::default();
-    let mut previous = None;
-    let mut selected = positions.iter().peekable();
-    for (i, p) in file.package().body().paragraphs().enumerate() {
-        let current = binding(p.format());
-        if selected.next_if(|n| n.get() == i).is_some() {
-            let mut patch = appearance::parse(file, fields, &mut tables)?;
-            planner.plan(file, &mut tables, fields, current, previous, &mut patch)?;
-            previous = patch.numbering.flatten();
-            patches.push(patch);
-            bound(
-                LimitKind::StagedBytes,
-                patches
-                    .len()
-                    .saturating_mul(size_of::<ParagraphAppearance>())
-                    .saturating_add(tables.staged_bytes()),
-                limits.max_staged_bytes(),
-            )?;
-        } else {
-            previous = current;
+    let mut batch = Batch::new(file, 0);
+    for &pos in positions {
+        batch.add(file, pos, fields, limits)?;
+    }
+    batch.commit(file, limits)
+}
+
+/// Strictly increasing exact paragraph paths can use the same publication
+/// as a selection. A repeated or earlier target needs the published state.
+pub(super) struct Batch {
+    pub(super) first: usize,
+    bindings: Vec<Option<Binding>>,
+    planner: Planner,
+    tables: RunTables,
+    positions: Vec<Position>,
+    patches: Vec<ParagraphAppearance>,
+    key: String,
+}
+
+impl Batch {
+    pub(super) fn new(file: &Rtf, first: usize) -> Self {
+        Self {
+            first,
+            bindings: file
+                .package()
+                .body()
+                .paragraphs()
+                .map(|p| binding(p.format()))
+                .collect(),
+            planner: Planner::default(),
+            tables: RunTables::new(file.package()),
+            positions: Vec::new(),
+            patches: Vec::new(),
+            key: String::new(),
         }
     }
-    let native = tables
-        .commit(native_edit(file, limits)?, |edit| {
-            edit.commit_paragraph_appearances(positions, &patches)
-        })
-        .map_err(|e| appearance::refusal(e, wire))?;
-    publish_format(file, native, limits)
+
+    pub(super) fn accepts(&self, position: Position, limits: &SemanticLimits) -> bool {
+        self.positions.last().is_none_or(|&p| p < position)
+            && self.positions.len() < limits.max_expanded_targets()
+    }
+
+    pub(super) fn add(
+        &mut self,
+        file: &Rtf,
+        position: Position,
+        fields: &ParagraphProperties<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<bool> {
+        let index = position.get();
+        let previous = index
+            .checked_sub(1)
+            .and_then(|i| self.bindings.get(i))
+            .copied()
+            .flatten();
+        let current = self
+            .bindings
+            .get_mut(index)
+            .ok_or_else(|| Error::new(Code::PathNotFound, "RTF paragraph does not exist"))?;
+        let mut patch = appearance::parse(file, fields, &mut self.tables)?;
+        self.planner.plan(
+            file,
+            &mut self.tables,
+            fields,
+            *current,
+            previous,
+            &mut patch,
+        )?;
+        bound(
+            LimitKind::StagedBytes,
+            (self.positions.len() + 1)
+                .saturating_mul(size_of::<ParagraphAppearance>())
+                .saturating_add(self.tables.staged_bytes()),
+            limits.max_staged_bytes(),
+        )?;
+        if self.key.is_empty() {
+            self.key.push_str(
+                fields
+                    .appearance
+                    .iter()
+                    .find(|f| matches!(f.0, 11 | 12 | 31 | 32))
+                    .map_or("listStyle", |f| f.1),
+            );
+        }
+        let changed = patch.numbering.flatten() != *current;
+        *current = patch.numbering.flatten();
+        self.positions.push(position);
+        self.patches.push(patch);
+        Ok(changed)
+    }
+
+    pub(super) fn commit(self, file: &Rtf, limits: &SemanticLimits) -> Result<Commit> {
+        let native = self
+            .tables
+            .commit(native_edit(file, limits)?, |edit| {
+                edit.commit_paragraph_appearances(&self.positions, &self.patches)
+            })
+            .map_err(|e| appearance::refusal(e, &self.key))?;
+        publish_format(file, native, limits)
+    }
 }

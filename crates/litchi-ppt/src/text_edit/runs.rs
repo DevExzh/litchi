@@ -918,7 +918,6 @@ pub(crate) fn replace_run(
     let old = body.text.encode_utf16().collect::<Vec<_>>();
     let selected = old
         .get(range.clone())
-        .filter(|piece| !piece.is_empty())
         .ok_or(Error::Refused(Refusal::DependencyClosure))?;
     if selected.contains(&13)
         || selected.contains(&11)
@@ -988,6 +987,7 @@ pub(crate) fn style_body(
     records: &[&[u8]],
     range: std::ops::Range<usize>,
     style: &TextStyle,
+    insert: bool,
     limits: InteractionLimits,
     defaults: &crate::slide_order::effective::Defaults<'_>,
 ) -> Result<Option<Vec<u8>>> {
@@ -1085,7 +1085,8 @@ pub(crate) fn style_body(
     } else {
         None
     };
-    if style.character != RunFormat::default()
+    if insert
+        || style.character != RunFormat::default()
         || style.font.is_some()
         || style.east_asian_font.is_some()
         || style.baseline.is_some()
@@ -1096,6 +1097,7 @@ pub(crate) fn style_body(
             units,
             range.start,
             range.end,
+            insert,
             effective,
         )?;
         if result.is_none()

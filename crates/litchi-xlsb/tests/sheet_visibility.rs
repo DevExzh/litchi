@@ -447,12 +447,18 @@ fn unknown_workbook_records_survive_a_native_state_patch() {
 
 #[test]
 fn multi_sheet_visibility_preserves_opaque_records_and_exact_inverse() {
-    let source = with_opaque_sheet_records(
-        &worksheets(&["Active", "First", "Second"])
-            .to_bytes()
-            .expect("source bytes"),
-        &[1, 2],
-    );
+    let mut builder = Builder::new();
+    for name in ["Active", "First", "Second"] {
+        let mut sheet = builder::Worksheet::new(name);
+        // A group of all three tabs.
+        sheet.set_view(litchi_sheet::view::View {
+            tab_selected: true,
+            ..Default::default()
+        });
+        builder.add_worksheet(sheet);
+    }
+    let grouped = builder.build().expect("worksheet fixture");
+    let source = with_opaque_sheet_records(&grouped.to_bytes().expect("source bytes"), &[1, 2]);
     let package = Package::from_bytes(&source).expect("opaque-sheet source");
     let source_bytes = package.to_bytes().expect("canonical source bytes");
     let expected_opaque = [1usize, 2usize].map(|position| {

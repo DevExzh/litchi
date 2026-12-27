@@ -72,6 +72,18 @@ mod doc {
     }
 
     #[test]
+    fn document_recalculation_updates_only_sequences() {
+        let props = litchi_ops::Props::from_wire([("recalcFields", "seq"), ("title", "Results")]);
+        let changed = document().set("/", props.clone()).unwrap();
+        assert!(text(&changed, "/body/p[3]").ends_with("\u{14}0\u{15}"));
+        assert!(text(&changed, "/body/p[4]").ends_with("\u{14}1\u{15}"));
+        assert_eq!(
+            changed.set("/", props).unwrap().to_bytes().unwrap(),
+            changed.to_bytes().unwrap()
+        );
+    }
+
+    #[test]
     fn computable_fields_are_rewritten_once() {
         let file = document();
         // Without a clock, DATE needs one; the others still compute.

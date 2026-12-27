@@ -16,6 +16,127 @@ use litchi_doc::section::{
     borders::{ApplyTo, Borders, Depth, Offset},
 };
 
+static ADD_ALIASES: &[(&str, usize)] = &[
+    ("break", 0),
+    ("width", 1),
+    ("height", 2),
+    ("columns.count", 11),
+    ("columns.space", 12),
+    ("titlepg", 14),
+    ("dir", 20),
+    ("bidi", 20),
+    ("pageNumberFormat", 15),
+    ("pageNumberFmt", 15),
+    ("pageNumberStart", 16),
+    ("pageNumStart", 16),
+    ("footnotePr.format", 35),
+    ("footnotePr.restart", 36),
+    ("footnotePr.position", 37),
+    ("endnotePr.format", 38),
+    ("endnotePr.restart", 39),
+    ("endnotePr.position", 42),
+];
+
+pub(crate) fn section_name(name: &str) -> bool {
+    super::super::spec::SPEC.elements[super::Kind::Section as usize]
+        .aliases
+        .iter()
+        .any(|alias| name.eq_ignore_ascii_case(alias))
+}
+
+pub(super) fn add(
+    doc: &super::Doc,
+    node: &super::NewNode<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<(super::WriteCommit, super::Path<'static>)> {
+    if !matches!(node.placement(), None | Some(super::Placement::End)) {
+        return Err(super::unsupported(
+            "a section break is appended at the end of the body",
+        ));
+    }
+    super::limit(super::LimitKind::Operations, 1, limits.max_operations())?;
+    let props = node.props();
+    let key = props.iter().next().map_or("", |(key, _)| key.as_str());
+    let values = insertion_values(doc, props)?;
+    let mut edit = doc.native_edit(limits).map_err(|e| state_error(e, key))?;
+    let at = edit
+        .append_section(&values)
+        .map_err(|e| layout_error(e, props, key))?;
+    Ok((
+        doc.publish(edit, 1, limits)?,
+        super::top_path("section", at.get()),
+    ))
+}
+
+fn insertion_values(doc: &super::Doc, props: &Props<'_>) -> Result<Vec<V>> {
+    let reader = doc.parsed();
+    let section = reader
+        .sections()
+        .last()
+        .ok_or_else(|| super::unsupported("the DOC has no final section"))?;
+    super::section_values(
+        props,
+        section.page_borders,
+        reader.page_border_lines(reader.sections().len() - 1),
+        Some(section),
+    )
+}
+
+impl super::Doc {
+    /// Consecutive insertions inherit from the same unchanged final section.
+    pub(crate) fn section_group(
+        &self,
+        items: &[crate::BatchItem<'_>],
+        limits: &super::SemanticLimits,
+        skip: Option<crate::batch::DocSkip>,
+        report: &mut crate::transaction::DocReport<'_>,
+    ) -> Option<(Option<super::WriteCommit>, usize)> {
+        self.check_source_for_write().ok()?;
+        let mut edit = self.native_edit(limits).ok()?;
+        let mut group = edit.section_breaks().ok()?;
+        let mut count = 0;
+        let nav = super::Nav::new(self);
+        for item in items {
+            let Some((parent, node)) = item.doc_section_add() else {
+                break;
+            };
+            let Ok(target) = crate::path::resolve::get(&nav, &parent) else {
+                break;
+            };
+            if !matches!(
+                target.element_kind(),
+                super::Kind::Body | super::Kind::Document
+            ) {
+                break;
+            }
+            let mut at = None;
+            let Ok((_, warnings)) =
+                super::super::edit::skipping(node.props(), skip, true, &mut |props| {
+                    let values = insertion_values(self, props)?;
+                    let key = props.iter().next().map_or("", |(key, _)| key.as_str());
+                    at = Some(
+                        group
+                            .append(&values)
+                            .map_err(|e| layout_error(e.into(), props, key))?,
+                    );
+                    Ok(true)
+                })
+            else {
+                break;
+            };
+            report(true, Some(super::top_path("section", at?.get())), warnings);
+            count += 1;
+        }
+        if count == 0 {
+            return Some((None, 0));
+        }
+        group.finish().ok()?;
+        let commit = self.publish(edit, count, limits).ok()?;
+        self.check_source_for_write().ok()?;
+        Some((Some(commit), count))
+    }
+}
+
 static NOTE_FIELDS: [F; 8] = [
     F::FootnoteFormat,
     F::FootnoteRestart,
@@ -138,6 +259,8 @@ pub(super) fn number_format(name: &str, key: &str) -> Result<NumberFormat> {
 }
 
 pub(super) struct Layout<'a> {
+    adding: bool,
+    gap: Option<&'a str>,
     source: (ApplyTo, Depth, Offset),
     lines: Option<&'a Lines>,
     borders: Borders,
@@ -147,8 +270,10 @@ pub(super) struct Layout<'a> {
 }
 
 impl<'a> Layout<'a> {
-    pub(super) fn new(source: Borders, lines: Option<&'a Lines>) -> Self {
+    pub(super) fn new(source: Borders, lines: Option<&'a Lines>, adding: bool) -> Self {
         Self {
+            adding,
+            gap: None,
             source: (source.apply_to, source.depth, source.offset_from),
             lines,
             borders: source,
@@ -161,7 +286,7 @@ impl<'a> Layout<'a> {
     #[inline(never)]
     pub(super) fn apply(
         &mut self,
-        name: &str,
+        name: &'a str,
         value: &'a PropValue<'a>,
         out: &mut Vec<V>,
     ) -> Result<()> {
@@ -169,21 +294,51 @@ impl<'a> Layout<'a> {
             .iter()
             .enumerate()
             .find(|(_, p)| p.access.set && name.eq_ignore_ascii_case(p.name))
+            .or_else(|| {
+                if !self.adding {
+                    return None;
+                }
+                ADD_ALIASES
+                    .iter()
+                    .find(|(alias, _)| name.eq_ignore_ascii_case(alias))
+                    .map(|&(_, i)| (i, &SECTION_PROPS[i]))
+            })
         else {
             return Err(refused(name, "the DOC section property is not writable"));
         };
-        // The original page-setup setter accepts repeated assignments.
-        // Its SEPX encoder selects the last value of each property.
-        if matches!(i, 17..=19 | 23..) && repeated(&mut self.first[i], name, value, spec.ty)? {
+        let columns = if self.adding && i == 11 {
+            value.as_text().and_then(|s| s.split_once(','))
+        } else {
+            None
+        };
+        if self.adding {
+            if self.first[i].replace(value).is_some()
+                || (i == 12 || columns.is_some()) && self.gap.replace(name).is_some()
+            {
+                return Err(refused(name, "repeated DOC section property"));
+            }
+            if i == 20
+                && name.eq_ignore_ascii_case("bidi")
+                && let Ok(rtl) = boolean(value, name)
+            {
+                out.push(V::RightToLeft(rtl));
+                return Ok(());
+            }
+        } else if matches!(i, 17..=19 | 23..) && repeated(&mut self.first[i], name, value, spec.ty)?
+        {
             return Ok(());
         }
         let key = name;
-        if matches!(i, 33 | 34)
+        if matches!(i, 22 | 33 | 34)
             && (value.is_null()
                 || value.as_text().is_some_and(|s| {
-                    s.eq_ignore_ascii_case("none") || (i == 33 && s.eq_ignore_ascii_case("off"))
+                    s.eq_ignore_ascii_case("none") || (i != 34 && s.eq_ignore_ascii_case("off"))
                 }))
         {
+            if i == 22 {
+                out.push(V::VerticalAlignment(VerticalJustification::Top));
+                return Ok(());
+            }
             return Err(refused(
                 key,
                 "use an explicit DOC section value instead of clearing this setting",
@@ -194,7 +349,7 @@ impl<'a> Layout<'a> {
                 let input = value.as_text().unwrap_or_default().trim();
                 let known = match i {
                     33 => ["lrTbV", "tbRlV", "tbLrV", "tbV", "rlV", "lrV"].as_slice(),
-                    35 | 38 => &crate::format::word::NUMBER_FORMATS[60..63],
+                    15 | 35 | 38 => &crate::format::word::NUMBER_FORMATS[60..63],
                     37 => &["sectEnd"],
                     39 => &["eachPage"],
                     _ => &[],
@@ -210,6 +365,9 @@ impl<'a> Layout<'a> {
         };
         let number = if matches!(i, 18 | 19 | 31 | 32 | 40 | 41) {
             let n = int(value, key)?;
+            if self.adding && i == 18 && n == 0 {
+                return Err(invalid("lineNumberCountBy must be positive", name));
+            }
             let limit = match i {
                 18 => 100,
                 19 => 31680,
@@ -247,17 +405,26 @@ impl<'a> Layout<'a> {
             8 => V::HeaderDistance(unsigned_twips(value, key)?),
             9 => V::FooterDistance(unsigned_twips(value, key)?),
             10 => V::Gutter(unsigned_twips(value, key)?),
-            11 => V::Columns(
-                u16::try_from(int(value, key)?)
-                    .ok()
-                    .filter(|count| (1..=44).contains(count))
-                    .ok_or_else(|| invalid("a DOC section has 1 through 44 columns", key))?,
-            ),
+            11 => {
+                let count = if let Some((n, gap)) = columns {
+                    out.push(V::ColumnSpace(unsigned_twips(&gap.into(), key)?));
+                    int(&n.into(), key)?
+                } else {
+                    int(value, key)?
+                };
+                match count {
+                    1..=44 => V::Columns(count as u16),
+                    45 if self.adding => {
+                        return Err(refused(key, "a DOC section has at most 44 columns"));
+                    },
+                    _ => return Err(invalid("a DOC section has 1 through 44 columns", key)),
+                }
+            },
             12 => V::ColumnSpace(unsigned_twips(value, key)?),
             13 => V::ColumnSeparator(boolean(value, key)?),
             20 => V::RightToLeft(token == "rtl"),
             21 => V::RightToLeftGutter(boolean(value, key)?),
-            15 => V::PageNumberFormat(number_format(text(value, key)?, key)?),
+            15 => V::PageNumberFormat(number_format(token, key)?),
             16 => {
                 let clear = value.is_null()
                     || value.as_text().is_some_and(|v| {
@@ -266,8 +433,15 @@ impl<'a> Layout<'a> {
                 V::PageNumberStart(if clear {
                     None
                 } else {
+                    let number = int(value, key)?;
+                    if self.adding
+                        && (i64::from(V::MAX_PAGE_START) + 1..=i64::from(i32::MAX))
+                            .contains(&number)
+                    {
+                        return Err(refused(key, "this number exceeds the DOC section field"));
+                    }
                     Some(
-                        u32::try_from(int(value, key)?)
+                        u32::try_from(number)
                             .ok()
                             .filter(|&n| n <= V::MAX_PAGE_START)
                             .ok_or_else(|| {
@@ -385,6 +559,34 @@ impl<'a> Layout<'a> {
         Ok(())
     }
 
+    pub(super) fn complete_break(
+        &self,
+        section: &Section,
+        values: &mut Vec<V>,
+        props: &Props<'_>,
+    ) -> Result<()> {
+        if let Some(key) = self.gap
+            && section.columns.equal().is_none()
+            && !values
+                .iter()
+                .any(|v| matches!(v, V::Columns(n) if usize::from(*n) != section.columns.count()))
+        {
+            return Err(refused(key, "unequal columns have individual gaps"));
+        }
+        if self.first[0].is_none() {
+            values.push(V::Break(BreakKind::NewPage));
+        }
+        super::super::metadata::orient(
+            (
+                section.page.width_twips,
+                section.page.height_twips,
+                section.page.orientation == litchi_doc::section::PageOrientation::Landscape,
+            ),
+            values,
+            props,
+        )
+    }
+
     #[inline(never)]
     pub(super) fn finish(self, values: &mut Vec<V>, props: &Props<'_>) -> Result<()> {
         if values.iter().any(|v| matches!(v, V::LineInterval(0)))
@@ -478,7 +680,12 @@ pub(in crate::format::doc) fn spelling<'p>(
 ) -> &'p str {
     props
         .iter()
-        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(canonical))
+        .find(|(k, _)| {
+            super::super::metadata::setting_name(k.as_str()).eq_ignore_ascii_case(canonical)
+                || ADD_ALIASES.iter().any(|&(alias, index)| {
+                    SECTION_PROPS[index].name == canonical && k.eq_ignore_ascii_case(alias)
+                })
+        })
         .map_or(canonical, |(k, _)| k.as_str())
 }
 
@@ -508,6 +715,18 @@ pub(in crate::format::doc) fn layout_error(
     use litchi_doc::body_text::{Error as Body, Refusal as R};
     if let litchi_doc::package::edit::Error::Body(Body::Refused(reason)) = &err {
         let (field, message) = match reason {
+            R::MissingLayoutField(F::CharSpacingControl) => {
+                return refused(
+                    spelling(props, "charSpacingControl"),
+                    "DOC requires a Word 97 DOP and Word does not retain Japanese kana compression",
+                );
+            },
+            R::MissingLayoutField(F::BookFoldPrinting) => {
+                return refused(
+                    spelling(props, "bookFoldPrinting"),
+                    "book folding requires a Word 2002 DOP and cannot be disabled while reverse folding is enabled",
+                );
+            },
             R::MissingLayoutField(f) => {
                 (f, "the DOC document properties do not contain this field")
             },
@@ -528,6 +747,12 @@ pub(in crate::format::doc) fn layout_error(
             F::FacingPages => spelling(props, "evenAndOddHeaders"),
             F::AutoHyphenation => spelling(props, "autoHyphenation"),
             F::TabStop => spelling(props, "defaultTabStop"),
+            _ if let Some(i) = super::super::metadata::PREFERENCES
+                .iter()
+                .position(|v| v == field) =>
+            {
+                spelling(props, super::super::spec::DOCUMENT_PROPS[48 + i].name)
+            },
             _ => NOTE_FIELDS
                 .iter()
                 .position(|v| v == field)
@@ -553,7 +778,7 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     let b = &s.page_borders;
     // The flat replay restores only the settings below. Check other
     // layout fields on the already parsed section without building props.
-    let mut skipped = s.page != Default::default()
+    let mut skipped = s.page.vertical_justification != VerticalJustification::Top
         || s.break_kind != BreakKind::NewPage
         || s.page_numbering != Default::default()
         || s.columns.equal() != Some((1, 720, false))
@@ -566,8 +791,17 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
     if s.behavior.different_first_page {
         props.push(Key::wire("titlePage"), true);
     }
-    for (i, spec) in SECTION_PROPS.iter().enumerate().skip(17) {
+    for (i, spec) in SECTION_PROPS.iter().enumerate().skip(1) {
         let v = match i {
+            1..=10 if s.page != Default::default() => {
+                // Gutter is a full unsigned word, even in files whose
+                // other page dimensions have been range checked.
+                if i == 10 && s.page.margins.gutter_twips > 31_680 {
+                    skipped = true;
+                    continue;
+                }
+                super::super::marks::section_value(s, i)
+            },
             17..=19 if s.line_numbering.interval > 0 => super::super::marks::section_value(s, i),
             24..=27 => {
                 let Some(edge) = lines.and_then(|l| l[i - 24]) else {

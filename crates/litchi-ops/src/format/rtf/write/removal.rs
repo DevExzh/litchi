@@ -1,17 +1,6 @@
-//! Coalesced direct picture removals inside one transaction.
-//!
-//! `Edit::remove("/body/p[N]/picture[M]")` published one native commit per
-//! call, so 64 removals cost 52–56× the native batch. A run keeps the
-//! handle it started from and the native indices of the pictures its
-//! commands removed, and publishes them as one native removal, the commit
-//! a query `remove` of the same pictures makes.
-//!
-//! Each command's path is resolved as it would be against the candidate
-//! after the earlier removals: removing a picture changes no paragraph and
-//! no other picture's anchor, so the `M`th picture of paragraph `N` is the
-//! `M`th of the paragraph's original pictures the run has not removed. Any
-//! other target, or a path that names no remaining picture, closes the run
-//! and takes the ordinary path, which reports its canonical error.
+//! Direct removals against one RTF snapshot. Strictly descending
+//! indices keep their meaning after all prior deletions on the same axis.
+//! Pictures instead resolve against the remaining pictures of a paragraph.
 
 use litchi_core::selector::Path;
 use litchi_rtf::edit::MAX_PICTURE_REMOVAL_OPERATIONS;
@@ -21,18 +10,27 @@ use crate::error::Result;
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
 
-/// Pending direct picture removals against one handle.
-pub(crate) struct PictureRun {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Axis {
+    Picture,
+    Note(bool),
+    Comment,
+    Paragraph,
+}
+
+/// Pending direct removals against one handle.
+pub(crate) struct Removals {
     base: Rtf,
-    /// Native picture indices of `base`, in command order.
+    axis: Axis,
     removed: Vec<usize>,
     first_index: Option<usize>,
 }
 
-impl PictureRun {
+impl Removals {
     pub(crate) fn new(base: &Rtf) -> Self {
         Self {
             base: base.clone(),
+            axis: Axis::Picture,
             removed: Vec::new(),
             first_index: None,
         }
@@ -46,13 +44,16 @@ impl PictureRun {
     /// Whether the run already holds the most pictures one native removal
     /// accepts.
     pub(crate) fn is_full(&self) -> bool {
-        self.removed.len() >= MAX_PICTURE_REMOVAL_OPERATIONS
+        self.axis == Axis::Picture && self.removed.len() >= MAX_PICTURE_REMOVAL_OPERATIONS
     }
 
-    /// The native index of `base` that the exact picture path `target` names
-    /// after the staged removals, or `None` when `target` is not such a path
-    /// or names no remaining picture.
-    pub(crate) fn plan(&self, target: &TargetArg<'_>) -> Option<usize> {
+    pub(crate) fn plan(
+        &self,
+        target: &TargetArg<'_>,
+        limits: &SemanticLimits,
+    ) -> Option<(Axis, usize)> {
+        use super::destination::DirectPath;
+        use coalesce::Target;
         let path = target.path()?;
         if path.raw
             || !matches!(
@@ -60,6 +61,44 @@ impl PictureRun {
                 crate::path::arg::Origin::Typed | crate::path::arg::Origin::Text(_)
             )
         {
+            return None;
+        }
+        let doc = self.base.package();
+        let next = match coalesce::direct_target(path.path()) {
+            Some(Target::DestinationPath(DirectPath::Comment(i))) => Some((Axis::Comment, i)),
+            Some(Target::DestinationPath(DirectPath::Note { footnotes, ordinal })) => {
+                Some((Axis::Note(footnotes), ordinal))
+            },
+            Some(Target::Paragraph(i)) if !doc.list_overrides().is_empty() => {
+                Some((Axis::Paragraph, i.get()))
+            },
+            _ => None,
+        };
+        if let Some((axis, i)) = next {
+            if limits != &SemanticLimits::default() {
+                return None;
+            }
+            if let Some(&last) = self.removed.last() {
+                return (self.axis == axis && i < last).then_some((axis, i));
+            }
+            let count = match axis {
+                Axis::Note(foot) => doc.notes().iter().filter(|n| n.is_footnote == foot).count(),
+                Axis::Comment => doc.annotations().len(),
+                Axis::Paragraph
+                    if doc.fields().is_empty()
+                        && doc.tables().is_empty()
+                        && doc.pictures().is_empty()
+                        && doc.notes().is_empty()
+                        && doc.annotations().is_empty()
+                        && doc.raw().bookmarks().bookmarks().is_empty() =>
+                {
+                    doc.paragraph_count()
+                },
+                _ => return None,
+            };
+            return (i < count).then_some((axis, i));
+        }
+        if self.axis != Axis::Picture {
             return None;
         }
         let (paragraph, ordinal) = picture_path(path.path())?;
@@ -70,25 +109,53 @@ impl PictureRun {
         )
         .filter(|index| !self.removed.contains(index))
         .nth(ordinal)
+        .map(|i| (Axis::Picture, i))
     }
 
-    /// Stages the removal of the native picture `picture` for the command at
-    /// transaction index `index`.
-    pub(crate) fn stage(&mut self, picture: usize, index: usize) {
+    pub(crate) fn stage(&mut self, (axis, position): (Axis, usize), index: usize) {
+        self.axis = axis;
         self.first_index.get_or_insert(index);
-        self.removed.push(picture);
+        self.removed.push(position);
     }
 
-    /// The base handle and the one native removal of every staged picture.
-    ///
-    /// # Errors
-    ///
-    /// The native removal's error, as a direct removal reports it.
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
+        use litchi_rtf::edit::{StoryId, StoryPlaces, StoryUpdate};
         self.base.admit_edit()?;
         let mut indices = self.removed;
-        indices.sort_unstable();
-        let commit = destination::remove_pictures(&self.base, &indices, limits)?;
+        indices.reverse();
+        let doc = self.base.package();
+        let mut edit = super::native_edit(&self.base, limits)?;
+        let native = match self.axis {
+            Axis::Comment => edit.commit_comments(&indices, None)?,
+            Axis::Note(foot) => {
+                let places = StoryPlaces::new(doc)?;
+                let mut selected = indices.iter().peekable();
+                let mut updates = Vec::with_capacity(indices.len());
+                for (ordinal, (i, _)) in doc
+                    .notes()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, n)| n.is_footnote == foot)
+                    .enumerate()
+                {
+                    if selected.next_if(|&&n| n == ordinal).is_some() {
+                        updates.push(StoryUpdate::Remove(StoryId::Note(i)));
+                    }
+                }
+                edit.commit_stories(&places, &updates, None)?
+            },
+            Axis::Paragraph if indices.len() == 1 => {
+                edit.remove_paragraph(litchi_core::Position::new(indices[0]))?;
+                edit.commit()?
+            },
+            Axis::Paragraph => edit.commit_numbered_removals(&indices)?,
+            Axis::Picture => {
+                indices.sort_unstable();
+                let commit = destination::remove_pictures(&self.base, &indices, limits)?;
+                return Ok((self.base, commit));
+            },
+        };
+        let commit = super::publish_format(&self.base, native, limits)?;
         Ok((self.base, commit))
     }
 }

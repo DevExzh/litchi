@@ -60,7 +60,7 @@ pub(super) fn accepts(node: &NewNode<'_>) -> bool {
 pub(super) enum At {
     /// After this number of links and pictures that precede the text.
     Leading(usize),
-    /// Before the run with this number.
+    /// After this many ordinary runs.
     Run(usize),
     End,
 }
@@ -298,8 +298,8 @@ impl Objects {
                 At::Run(_) => {
                     return refusal(
                         Code::UnsupportedCapability,
-                        "the RTF paragraph has no run at that place, or its runs cannot be located",
-                    );
+                        "the RTF paragraph has no run at that place, or its boundary cannot be located",
+                    ).with_property_wire(if node.placement().is_some() {"index"} else {"parent"});
                 },
                 _ => {},
             }

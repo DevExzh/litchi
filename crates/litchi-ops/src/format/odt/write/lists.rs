@@ -4,7 +4,23 @@ use super::{Code, Node, Props, Result, add_int, coerce_text, find_prop, refusal,
 use crate::node::Value;
 use litchi_odt::body::Numbering;
 
-pub(in crate::format::odt) fn value(n: Numbering, index: usize) -> Option<Value<'static>> {
+pub(in crate::format::odt) fn value(
+    (n, id, token): (Numbering, Option<u32>, char),
+    index: usize,
+) -> Option<Value<'static>> {
+    if index == 46 {
+        return Some(Value::Text(id?.to_string().into()));
+    }
+    if index == 45 && id.is_some() && matches!(n, Numbering::Ordered(..)) {
+        let mut buf = [0; 4];
+        return Some(Value::Text(super::super::parts::num_format(
+            if token == '\0' {
+                ""
+            } else {
+                token.encode_utf8(&mut buf)
+            },
+        )));
+    }
     let (kind, fmt, level, start) = match n {
         Numbering::Bullet(level) => ("bullet", "bullet", level, None),
         Numbering::Ordered(level, start) => ("ordered", "decimal", level, start),
@@ -23,6 +39,8 @@ pub(super) fn request(
     props: &Props<'_>,
     node: Option<&Node<'_>>,
     supplied: &str,
+    body: litchi_odt::body::Body<'_>,
+    style: &mut Option<u32>,
 ) -> Result<Option<Numbering>> {
     let unsupported = |name: &str| {
         super::paragraph::unavailable(
@@ -34,7 +52,24 @@ pub(super) fn request(
     };
     let leaf = node.and_then(Node::leaf);
     let restricted = || leaf.is_some_and(|p| !p.can_edit_numbering());
-    let original = leaf.and_then(|p| p.numbering()).unwrap_or(Numbering::None);
+    let binding = leaf.and_then(|p| p.list_binding());
+    let original = binding.map_or(Numbering::None, |v| v.0);
+    let old = binding.and_then(|v| v.1);
+    let supplied_id = props
+        .iter()
+        .find(|(k, _)| k.as_str().eq_ignore_ascii_case("numId"));
+    let mut id = if let Some((key, _)) = supplied_id {
+        Some(
+            add_int(props, "numId")
+                .and_then(|n| {
+                    n.and_then(|v| u32::try_from(v).ok())
+                        .ok_or_else(|| wrong("numId"))
+                })
+                .map_err(|e| e.with_property_wire(key.as_str()))?,
+        )
+    } else {
+        old
+    };
     let (mut bullet, mut level, mut start) = match original {
         Numbering::None => (false, 0, None),
         Numbering::Bullet(level) => (true, level, None),
@@ -70,6 +105,9 @@ pub(super) fn request(
         let raw = coerce_text(v, "listStyle")?.unwrap_or_else(|| "none".to_owned());
         let name = raw.trim();
         if matches_any(name, "none clear remove") {
+            if supplied_id.is_some() {
+                return Err(unsupported("numId"));
+            }
             if depth.is_some() || first.is_some() {
                 return Err(unsupported(if first.is_some() {
                     "start"
@@ -98,10 +136,39 @@ pub(super) fn request(
             );
         }
     }
+    // A generic kind or depth edit may leave an inherited definition.
+    // A supplied id must support the requested level.
+    if let Some(index) = id {
+        let pinned = supplied_id.is_some();
+        let target = body.explicit_list(index, level);
+        if !pinned
+            && (kind.is_some() || depth.is_some())
+            && (leaf.is_some_and(|p| !p.has_list_wrapper())
+                || target
+                    .as_ref()
+                    .is_none_or(|(_, b)| kind.is_some() && bullet != *b))
+        {
+            id = None;
+        } else {
+            let (_, is_bullet) = target.ok_or_else(|| {
+                unsupported(
+                    if depth.is_some() && body.explicit_list(index, 0).is_some() {
+                        "numLevel"
+                    } else {
+                        "numId"
+                    },
+                )
+            })?;
+            if kind.is_some() && bullet != is_bullet {
+                return Err(unsupported("listStyle"));
+            }
+            bullet = is_bullet;
+        }
+    }
     if bullet && first.is_some() {
         return Err(unsupported("start"));
     }
-    if original == Numbering::None && kind.is_none() && start.is_none() {
+    if id.is_none() && original == Numbering::None && kind.is_none() && start.is_none() {
         return if depth.is_some_and(|v| !v.is_null()) {
             Err(unsupported("numLevel"))
         } else {
@@ -113,8 +180,12 @@ pub(super) fn request(
     } else {
         Numbering::Ordered(level, start)
     };
-    if after != original && restricted() {
+    if after == original && (id == old || supplied_id.is_none()) {
+        return Ok(None);
+    }
+    if restricted() {
         return Err(unsupported(supplied));
     }
-    Ok((after != original).then_some(after))
+    *style = id;
+    Ok(Some(after))
 }

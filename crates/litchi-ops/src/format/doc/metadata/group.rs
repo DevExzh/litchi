@@ -22,6 +22,8 @@ pub(crate) struct Settings<'a> {
     layout: Option<SectionLayouts>,
     summary: Option<Box<SummaryProperties>>,
     borders: Vec<Option<(Borders, Edges)>>,
+    // The root orientation shortcut uses the last staged size and orientation.
+    paper: (u16, u16, bool),
     operations: usize,
     pub(crate) reopen: bool,
 }
@@ -34,6 +36,13 @@ impl<'a> Settings<'a> {
             layout: None,
             summary: None,
             borders: Vec::new(),
+            paper: doc.parsed().sections().last().map_or((0, 0, false), |s| {
+                (
+                    s.page.width_twips,
+                    s.page.height_twips,
+                    s.page.orientation == litchi_doc::section::PageOrientation::Landscape,
+                )
+            }),
             operations: 0,
             reopen: false,
         }
@@ -52,6 +61,7 @@ impl<'a> Settings<'a> {
     pub(super) fn stage_document(&mut self, root: &Root<'_>, props: &Props<'_>) -> Result<bool> {
         let mut changed = false;
         if let Some(key) = root.layout_key {
+            let mut values = root.grid.clone();
             let section = if let Some(name) = root.grid_key {
                 let index = self
                     .doc
@@ -60,15 +70,43 @@ impl<'a> Settings<'a> {
                     .len()
                     .checked_sub(1)
                     .ok_or_else(|| refused(name, "the DOC has no final section"))?;
-                Some((Position::new(index), root.grid.as_slice()))
+                orient(self.paper, &mut values, props)?;
+                Some((Position::new(index), values.as_slice()))
             } else {
                 None
             };
-            changed = self
+            if let Some(key) = root
+                .defaults
+                .iter()
+                .next()
+                .map(|(k, _)| k.as_str())
+                .or(root.recalc)
+            {
+                let mut edit = self
+                    .doc
+                    .native_edit(&self.limits)
+                    .map_err(|e| state_error(e, key))?;
+                if let Some(name) = root.recalc {
+                    changed = super::super::refresh::recalculate(
+                        self.doc,
+                        &mut edit,
+                        name,
+                        &self.limits,
+                    )?;
+                }
+                if !root.defaults.is_empty() {
+                    let mut styles = edit.styles().map_err(|e| state_error(e.into(), key))?;
+                    changed |= super::defaults::stage(&mut styles, &root.defaults)?;
+                    styles.finish().map_err(|e| state_error(e.into(), key))?;
+                }
+                self.layout = Some(SectionLayouts::new(edit));
+            }
+            changed |= self
                 .layout()
                 .map_err(|e| state_error(e, key))?
                 .set(root.settings, section)
                 .map_err(|e| layout_error(e, props, root.grid_key.unwrap_or(key)))?;
+            self.paper = paper(self.paper, &values);
         }
         self.operations += props.len();
         Ok(changed)
@@ -89,7 +127,7 @@ impl<'a> Settings<'a> {
                         reader.page_border_lines(index).copied().unwrap_or_default(),
                     )
                 });
-            let values = section_values(props, borders, Some(&lines))?;
+            let values = section_values(props, borders, Some(&lines), None)?;
             let key = props.iter().next().map_or("", |(key, _)| key.as_str());
             let changed = self
                 .layout()
@@ -100,6 +138,9 @@ impl<'a> Settings<'a> {
                 )
                 .map_err(|e| layout_error(e, props, key))?;
             if changed {
+                if index + 1 == reader.sections().len() {
+                    self.paper = paper(self.paper, &values);
+                }
                 for value in values {
                     // The ordinary setter accepts some geometry outside the
                     // reader's bounds. Resolve subsequent targets afresh in
@@ -187,4 +228,49 @@ impl<'a> Settings<'a> {
             })
         }
     }
+}
+
+fn paper(mut paper: (u16, u16, bool), values: &[V]) -> (u16, u16, bool) {
+    for v in values {
+        match *v {
+            V::PageWidth(w) => paper.0 = w,
+            V::PageHeight(h) => paper.1 = h,
+            V::Landscape(flag) => paper.2 = flag,
+            _ => {},
+        }
+    }
+    paper
+}
+
+/// Apply an orientation to inherited dimensions before explicit overrides.
+pub(in crate::format::doc) fn orient(
+    source: (u16, u16, bool),
+    values: &mut Vec<V>,
+    props: &Props<'_>,
+) -> Result<()> {
+    if let Some(landscape) = values.iter().find_map(|v| match *v {
+        V::Landscape(v) => Some(v),
+        _ => None,
+    }) && paper(source, values) != source
+    {
+        let (mut w, mut h, _) = source;
+        if (w > h) != landscape {
+            std::mem::swap(&mut w, &mut h);
+        }
+        if !values.iter().any(|v| matches!(v, V::PageWidth(_))) {
+            values.push(V::PageWidth(w));
+        }
+        if !values.iter().any(|v| matches!(v, V::PageHeight(_))) {
+            values.push(V::PageHeight(h));
+        }
+        let (w, h, _) = paper((w, h, landscape), values);
+        if w != h && (w > h) != landscape {
+            let key = super::super::marks_write::section::spelling(props, "orientation");
+            return Err(super::super::marks_write::invalid(
+                "page dimensions conflict with orientation",
+                key,
+            ));
+        }
+    }
+    Ok(())
 }

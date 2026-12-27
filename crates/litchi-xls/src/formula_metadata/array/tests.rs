@@ -224,3 +224,17 @@ fn a_read_takes_unknown_or_misplaced_attributes_as_no_ops() {
     let range = Range::try_new(0, 0, 0, 0).unwrap();
     assert!(Owner::from_compiled(range, tokens.to_vec()).is_err());
 }
+
+/// `CHOOSE(1,2,3)` as Excel writes it, and with a wrong start of its third
+/// argument.
+#[test]
+fn the_choices_of_choose_count_from_the_start_of_their_offsets() {
+    let mut tokens = vec![
+        0x1e, 1, 0, 0x19, 0x04, 2, 0, 6, 0, 13, 0, 20, 0, // the index and the offsets
+        0x1e, 2, 0, 0x19, 0x08, 10, 0, 0x1e, 3, 0, 0x19, 0x08, 3, 0, // the choices
+        0x42, 3, 100, 0,
+    ];
+    assert!(parse_payload(&payload(&tokens), Limits::default()).is_ok());
+    tokens[9] = 7;
+    assert!(parse_payload(&payload(&tokens), Limits::default()).is_err());
+}

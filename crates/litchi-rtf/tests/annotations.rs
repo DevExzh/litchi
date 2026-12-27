@@ -267,3 +267,32 @@ fn comment_font_and_unicode_fallback_are_scoped() {
     assert_eq!(doc.annotations()[0].text, "שלАוםαé");
     assert_eq!(doc.text(), "Aβ");
 }
+
+#[test]
+fn unicode_and_the_rest_of_its_token_use_the_same_font_in_every_story() {
+    for (charset, encoded, expected) in [
+        (238, r"\'c8esk\'fd", "Český"),
+        (204, r"\'cf\'f0\'e8\'e2\'e5\'f2", "Привет"),
+        (128, r"\'93\'8c\'8b\'9e", "東京"),
+        (134, r"\'d6\'d0\'ce\'c4\'b2\'e2\'ca\'d4", "中文测试"),
+        (177, r"\'f9\'ec\'e5\'ed", "שלום"),
+    ] {
+        for prefix in [
+            r"\uc1\u937\'3f",
+            r"\uc1\u937?",
+            r"\uc2\u937??",
+            r"\uc0\u937",
+        ] {
+            let run = format!(r"{{\f1{prefix}{encoded}}}");
+            let src = format!(
+                r"{{\rtf1\ansi\ansicpg1252\deff0{{\fonttbl{{\f0\fcharset0 Latin;}}{{\f1\fcharset{charset} Foreign;}}}}\sectd{{\header\pard {run}\par}}\pard {run}{{\super\chftn{{\footnote\pard {run}}}}}\chatn{{\*\annotation {run}}}\par}}"
+            );
+            let doc = litchi_rtf::Package::from_bytes(src.as_bytes()).unwrap();
+            let want = format!("Ω{expected}");
+            assert_eq!(doc.annotations()[0].text, want);
+            assert_eq!(doc.text().trim_end(), want);
+            assert_eq!(doc.notes()[0].content, want);
+            assert_eq!(doc.sections()[0].headers_footers[0].text(), want);
+        }
+    }
+}

@@ -534,7 +534,14 @@ pub(crate) fn set_series_title(
     let tx = document.child(series, b"tx", NamespaceKind::Chart)?;
     match (tx, title) {
         (Some(tx), None) => remove_node(xml, &document, tx),
-        (Some(tx), Some(title)) => set_title_in_node(xml, &document, tx, title),
+        (Some(tx), Some(title)) => {
+            match (title, document.child(tx, b"strRef", NamespaceKind::Chart)?) {
+                (TitleText::Literal(value), Some(reference)) => {
+                    replace_series_reference(xml, &document, reference, index, &value.text)
+                },
+                _ => set_title_in_node(xml, &document, tx, title),
+            }
+        },
         (None, Some(title)) => {
             let prefix = document.prefix(series);
             let fragment = match title {
@@ -555,6 +562,37 @@ pub(crate) fn set_series_title(
         },
         (None, None) => Ok(xml.to_vec()),
     }
+}
+
+/// Put a typed name in the place of a series' reference to a cell, as Excel
+/// does. The name that the reference already shows changes nothing.
+fn replace_series_reference(
+    xml: &[u8],
+    document: &Document,
+    reference: usize,
+    index: u32,
+    name: &str,
+) -> Result<Vec<u8>> {
+    validation::validate_text(name, "title text")?;
+    let (_, header) = reader::read_with_header(xml, &crate::chart::Limits::DEFAULT)?;
+    let cached = header.series_names.iter().rfind(|(at, _)| *at == index);
+    let same = if let Some((_, cached)) = cached {
+        cached == name
+    } else {
+        // Without a cache the formula is all there is to show.
+        document
+            .child(reference, b"f", NamespaceKind::Chart)?
+            .map(|at| document.node(at))
+            .and_then(|node| xml.get(node.open_end..node.close_start?))
+            .and_then(|formula| std::str::from_utf8(formula).ok())
+            .is_some_and(|formula| unescape_xml(formula) == name)
+    };
+    if same {
+        return Ok(xml.to_vec());
+    }
+    let node = document.node(reference);
+    let literal = element(&document.prefix(reference), "v", "", &escape_xml(name));
+    replace_range(xml, node.start..node.end, literal.as_bytes())
 }
 
 pub(crate) fn set_series_data_label_flag(

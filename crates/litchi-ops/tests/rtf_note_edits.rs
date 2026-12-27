@@ -276,3 +276,33 @@ fn repeated_run_anchors_match_separate_commands() {
         }
     }
 }
+
+#[test]
+fn run_anchors_stay_before_following_destinations() {
+    for after in [
+        r#"{\field{\*\fldinst HYPERLINK "https://example.org"}{\fldrslt Visible}}{\*\bkmkstart B}{\i Tail}{\*\bkmkend B}"#,
+        r"{\*\bkmkstart B}{\i Tail}{\*\bkmkend B}",
+        r"{\*\atrfstart 7}{\i Tail}{\*\atrfend 7}{\*\atnid AM}\chatn{\*\annotation{\*\atnref 7}Msg}",
+        r"{\field{\*\fldinst PAGE}{\fldrslt 1}}",
+    ] {
+        let input = format!(r"{{\rtf1\ansi\pard {{\b Start}}{after}\par}}");
+        for (kind, props, marker) in [
+            ("footnote", r#""text":"Note""#, r"\chftn"),
+            ("comment", r#""text":"Here""#, r"\chatn"),
+            ("pagebreak", r#""type":"column""#, r"\column"),
+        ] {
+            let json = format!(
+                r#"[{{"command":"add","parent":"/body/p[1]/r[1]","type":"{kind}","props":{{{props}}}}}]"#
+            );
+            let first = run(&open(input.as_bytes()), &json);
+            let next = run(
+                &first,
+                r#"[{"command":"add","parent":"/body/p[1]","index":1,"type":"endnote","props":{"text":"Last"}}]"#,
+            );
+            let raw = source(&next);
+            let offset = raw.find(after).unwrap();
+            assert!(raw.find(marker).unwrap() < raw.find(r"\ftnalt").unwrap());
+            assert!(raw.find(r"\ftnalt").unwrap() < offset, "{raw}");
+        }
+    }
+}

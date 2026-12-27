@@ -138,6 +138,7 @@ pub const BUNDLE_SH: Kind = Kind(0x009C);
 pub(crate) const END_FN_GROUP: Kind = Kind(666);
 pub const CALC_PROP: Kind = Kind(0x009D);
 pub const BOOK_VIEW: Kind = Kind(0x009E);
+pub(crate) const USER_BOOK_VIEW: Kind = Kind(397);
 pub const BEGIN_SST: Kind = Kind(0x009F);
 pub const END_SST: Kind = Kind(0x00A0);
 
@@ -663,6 +664,7 @@ pub const BEGIN_SX_TUPLE_SET_DATA: Kind = Kind(1031);
 pub const END_SX_TUPLE_SET_DATA: Kind = Kind(1032);
 pub const BEGIN_SX_TUPLE_SET_ROW: Kind = Kind(1033);
 pub const END_SX_TUPLE_SET_ROW: Kind = Kind(1034);
+pub const SXVD14: Kind = Kind(1061);
 pub const BEGIN_SX_VIEW14: Kind = Kind(1062);
 pub const END_SX_VIEW14: Kind = Kind(1063);
 pub const BEGIN_SX_VIEW16: Kind = Kind(1064);

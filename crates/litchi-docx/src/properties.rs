@@ -132,6 +132,7 @@ pub(crate) use edit::{
     CellText, SpliceError, admit_paragraph, admit_run, cell_refusal, cell_scope, cell_text,
     paragraph_properties_element, paragraph_runs, prune_empty_mark, run_properties_element,
     same_paragraph, same_run, splice_cell, splice_paragraph, splice_row, splice_run, splice_table,
+    text_error,
 };
 pub(crate) use paragraph::parse as parse_paragraph;
 pub(crate) use run::parse as parse_run;

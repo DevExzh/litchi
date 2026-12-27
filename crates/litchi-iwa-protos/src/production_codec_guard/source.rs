@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 /// Focused codecs may only use owned message helpers in tests. The
 /// archive-header encoder uses caller-buffered bounded encoding.
+#[cfg(test)]
 pub(crate) const FORBIDDEN_MESSAGE_MARKERS: &[&str] = &[
     "prost::",
     "prost ::",
@@ -41,6 +42,7 @@ pub(crate) const FORBIDDEN_MESSAGE_MARKERS: &[&str] = &[
 /// markers specific to Buffa's ownership helpers instead of banning every
 /// `encode` call: `try_encode_bounded` is the archive-header codec's private,
 /// caller-buffered encoder and remains production-authorized.
+#[cfg(test)]
 pub(crate) const FORBIDDEN_BUFFA_OWNERSHIP_MARKERS: &[&str] = &[
     "OwnedView",
     "from_owned",

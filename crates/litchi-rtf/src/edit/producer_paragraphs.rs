@@ -42,6 +42,7 @@ pub(super) mod appearance;
 mod control_names;
 mod controls;
 mod insert;
+mod labels;
 mod scope;
 pub(super) mod style;
 use std::borrow::Cow;
@@ -271,6 +272,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
             Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
                 Error::unsupported_source("the spliced paragraph segments do not parse as RTF")
             })?;
+        let snapshot=labels::after_structure(&source,snapshot,&order)?;
         verify(&source, &snapshot, &order, removed)?;
         Ok((bytes, snapshot))
     };

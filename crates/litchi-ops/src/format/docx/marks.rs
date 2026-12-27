@@ -65,7 +65,8 @@ pub(crate) enum MarkValue {
     Inline(Kind, Box<litchi_docx::document::marks::Properties>),
     Field(Field),
     FormField(Box<FormField>),
-    Toc(Field),
+    /// A table of contents and the title above it.
+    Toc(Field, Option<String>),
     Watermark(WatermarkShape),
     TextBox(Arc<litchi_docx::textbox::TextBox>),
     Revision(Arc<litchi_docx::revision::Revision>),
@@ -394,7 +395,8 @@ pub(super) fn child<'f>(
                 index.map(|index| {
                     let field = all[index].clone();
                     let value = if toc {
-                        MarkValue::Toc(field)
+                        let title = write::title::titles(docx).get(index).cloned();
+                        MarkValue::Toc(field, title.flatten())
                     } else {
                         MarkValue::Field(field)
                     };
@@ -612,9 +614,10 @@ impl Children {
                     }
                     if kinds.contains(Kind::Toc) {
                         for (index, field) in all.iter().filter(|field| is_toc(field)).enumerate() {
+                            let title = write::title::titles(docx).get(index).cloned();
                             nodes.push((
                                 Kind::Toc,
-                                MarkValue::Toc(field.clone()),
+                                MarkValue::Toc(field.clone(), title.flatten()),
                                 address.with(Step::new(Kind::Toc, ordinal(index))),
                             ));
                         }
@@ -686,7 +689,7 @@ pub(crate) enum MarkSetter {
     FieldExpression,
     FieldTrueText,
     FieldFalseText,
-    /// A table of contents' levels and switches, and its title on add.
+    /// A table of contents' levels and switches, and its title.
     TocLevels,
     TocHyperlinks,
     TocPageNumbers,
@@ -799,14 +802,17 @@ crate::registry::registry! {
 pub(super) use write::field::FIELD_PROPS;
 use write::field::FIELD_REGISTRY;
 
-// A table of contents, from its `TOC` field's switches; written on add and
-// set, with a `title` heading on add.
+// A table of contents, from its `TOC` field's switches and the title
+// paragraph above it.
 crate::registry::registry! {
     pub(crate) TOC_PROPS, TOC_REGISTRY: MarkSetter {
     rsa("levels", ValueType::Text, MarkSetter::TocLevels, Constraint::NotEmpty),
     rsa("hyperlinks", ValueType::Bool, MarkSetter::TocHyperlinks, Constraint::None),
     rsa("pageNumbers", ValueType::Bool, MarkSetter::TocPageNumbers, Constraint::None),
-    add_only("title", ValueType::Text, MarkSetter::TocTitle),
+    Entry {
+        clear: true,
+        ..rsa("title", ValueType::Text, MarkSetter::TocTitle, Constraint::None)
+    },
     }
 }
 
@@ -907,12 +913,13 @@ pub(super) fn value<'a>(mark: &MarkValue, index: usize) -> Option<NodeValue<'a>>
             "evaluated" => Some(NodeValue::Bool(field.result().is_some())),
             _ => None,
         },
-        MarkValue::Toc(field) => match TOC_PROPS.get(index)?.name {
+        MarkValue::Toc(field, title) => match TOC_PROPS.get(index)?.name {
             "levels" => toc_switch(field.instruction(), 'o')
                 .1
                 .map(|levels| text_value(&levels)),
             "hyperlinks" => Some(NodeValue::Bool(toc_switch(field.instruction(), 'h').0)),
             "pageNumbers" => Some(NodeValue::Bool(!toc_switch(field.instruction(), 'n').0)),
+            "title" => title.as_deref().map(text_value),
             _ => None,
         },
         MarkValue::Watermark(mark) => super::watermark::value(mark, index),
@@ -935,7 +942,7 @@ pub(super) fn text(mark: &MarkValue) -> Option<String> {
         MarkValue::Shape(shape) => Some(shape.text().to_owned()),
         MarkValue::Ole(_) | MarkValue::Section(..) => None,
         MarkValue::FormField(form) => Some(form.text.clone()),
-        MarkValue::Field(field) | MarkValue::Toc(field) => field.result().map(str::to_owned),
+        MarkValue::Field(field) | MarkValue::Toc(field, _) => field.result().map(str::to_owned),
         MarkValue::Watermark(mark) => mark.text.clone(),
         MarkValue::TextBox(text_box) => Some(text_box.text()),
         MarkValue::Tab { .. }
