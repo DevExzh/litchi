@@ -49,6 +49,12 @@ impl SlideRemovals {
         });
     }
 
+    /// Is this click missing its destination because of a deletion in this batch?
+    #[doc(hidden)]
+    pub fn pending(&self, id: u32) -> bool {
+        self.links.contains_key(&id)
+    }
+
     /// Whether any deleted slide was a possible link target.
     pub fn is_empty(&self) -> bool {
         self.links.is_empty()

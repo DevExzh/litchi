@@ -127,6 +127,7 @@ impl Click {
 #[doc(hidden)]
 #[derive(Debug, Clone)]
 pub struct ClickAction {
+    pub hyperlink_id: u32,
     pub target: Option<Target>,
     pub tooltip: Option<String>,
 }
@@ -206,6 +207,7 @@ impl ClickAction {
             _ => return None,
         };
         Some(Self {
+            hyperlink_id: interaction.hyperlink_id,
             target,
             tooltip: definition
                 .and_then(|definition| definition.extension.as_ref())

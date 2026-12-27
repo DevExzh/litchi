@@ -852,12 +852,13 @@ pub(crate) fn shape_runs(node: &Node<'_>) -> Result<Option<Arc<litchi_ppt::text_
 pub(crate) fn run_click(
     node: &Node<'_>,
 ) -> Result<Option<((usize, usize), litchi_ppt::hyperlink::Click)>> {
-    Ok(run_action(node, false)?.and_then(|(range, action)| Some((range, action.resolved()?))))
+    Ok(run_action(node, super::nav::Links::Resolved)?
+        .and_then(|(range, action)| Some((range, action.resolved()?))))
 }
 
 pub(super) fn run_action(
     node: &Node<'_>,
-    editing: bool,
+    links: super::nav::Links<'_>,
 ) -> Result<Option<((usize, usize), ClickAction)>> {
     let Some(Element::Run { body, piece, .. }) = node.element_item() else {
         return Ok(None);
@@ -866,7 +867,7 @@ pub(super) fn run_action(
         if link.start <= piece.start
             && piece.start < link.end
             && let Some(click) = node.file().reader()?.click_action(&link.interaction)?
-            && (editing || click.target.is_some())
+            && links.includes(&click)
         {
             return Ok(Some(((link.start, link.end), click)));
         }

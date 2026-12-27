@@ -53,7 +53,6 @@ impl Edit {
     pub(crate) fn remove_ppt(
         &mut self,
         target: crate::TargetArg<'_>,
-        removals: &mut litchi_ppt::package::edit::SlideRemovals,
         index: usize,
     ) -> Result<bool> {
         let limits = self.limits.with_snapshot_budget(
@@ -61,23 +60,23 @@ impl Edit {
                 .max_snapshot_bytes()
                 .saturating_sub(self.snapshot_bytes),
         );
-        let (_, changed) = self.isolated(|edit| {
+        let mut removals = self.ppt_removals.take().unwrap_or_default();
+        let result = self.isolated(|edit| {
             edit.execute(|file| {
                 let File::Ppt(base) = file else {
                     unreachable!()
                 };
-                let commit = base.remove_in_batch(target, &limits, Some((removals, index)))?;
+                let commit = base.remove_in_batch(target, &limits, Some((&mut removals, index)))?;
                 wrap_ppt(base, commit, ())
             })
-        })?;
-        Ok(changed)
+        });
+        self.ppt_removals = Some(removals);
+        result.map(|(_, changed)| changed)
     }
 
-    pub(crate) fn advance_ppt_removals(
-        &self,
-        removals: &mut litchi_ppt::package::edit::SlideRemovals,
-    ) -> Result<()> {
-        if !removals.is_empty()
+    pub(crate) fn advance_ppt_removals(&mut self) -> Result<()> {
+        if let Some(removals) = &mut self.ppt_removals
+            && !removals.is_empty()
             && let File::Ppt(file) = &self.current
         {
             removals.advance(file.reader()?)?;
@@ -85,11 +84,9 @@ impl Edit {
         Ok(())
     }
 
-    pub(crate) fn check_ppt_removals(
-        &self,
-        removals: litchi_ppt::package::edit::SlideRemovals,
-    ) -> Result<()> {
-        if !removals.is_empty()
+    pub(crate) fn check_ppt_removals(&mut self) -> Result<()> {
+        if let Some(removals) = self.ppt_removals.take()
+            && !removals.is_empty()
             && let File::Ppt(file) = &self.current
         {
             removals

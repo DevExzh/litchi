@@ -199,18 +199,7 @@ fn remove_or_replace_a_link_and_its_destination_in_either_order() {
 fn retargeting_an_ordinal_to_the_new_slide_at_the_same_position_is_an_edit() {
     let dir = tempfile::tempdir().unwrap();
     let path = scratch(dir.path(), "ordinal.ppt", Some(NAV));
-    let mut bytes = std::fs::read(&path).unwrap();
-    // Use the legacy ordinal marker in the definition and the Office cache.
-    let prefix = "260,5,D"
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect::<Vec<_>>();
-    for at in 0..=bytes.len() - prefix.len() {
-        if bytes[at..].starts_with(&prefix) {
-            bytes[at..at + 6].copy_from_slice(&[b'0', 0, b'0', 0, b'1', 0]);
-        }
-    }
-    std::fs::write(&path, bytes).unwrap();
+    replace_slide_id(&path, *b"001");
     let commands = json!([
         {"command":"remove","path":"/slide[5]"},
         {"command":"set","path":RUN,"props":{"link":"slide[5]"}},
@@ -220,4 +209,76 @@ fn retargeting_an_ordinal_to_the_new_slide_at_the_same_position_is_an_edit() {
     expect(0, ["batch", arg(&path), "--commands", &commands, "--json"]);
     let links = expect(0, ["query", arg(&path), "hyperlink", "--json"]).json();
     assert_eq!(links["results"][1]["format"]["link"], "slide[1]");
+}
+
+// Change the internal subaddress in both the definition and the Office cache.
+fn replace_slide_id(path: &std::path::Path, id: [u8; 3]) {
+    let mut bytes = std::fs::read(path).unwrap();
+    let prefix = "260,5,"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    let mut count = 0;
+    for at in 0..=bytes.len() - prefix.len() {
+        if bytes[at..].starts_with(&prefix) {
+            bytes[at..at + 6].copy_from_slice(&[id[0], 0, id[1], 0, id[2], 0]);
+            count += 1;
+        }
+    }
+    assert!(count > 0);
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn a_write_selector_excludes_existing_dangling_links_but_can_finish_a_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = scratch(dir.path(), "deck.ppt", Some(NAV));
+    let file = arg(&path);
+    let selector = "/slide[2] hyperlink";
+    expect(
+        0,
+        [
+            "remove",
+            file,
+            "/slide[2]/shape[2]/paragraph[4]/run[1]/hyperlink",
+        ],
+    );
+    expect(
+        0,
+        ["set", file, "/slide[2]/shape[1]", "--prop", "link=slide[5]"],
+    );
+    replace_slide_id(&path, *b"999");
+    let visible = || expect(0, ["query", file, "slide[2] hyperlink", "--json"]).json();
+    assert_eq!(visible()["matches"], 2);
+    expect(0, ["set", file, selector, "--prop", "tooltip=Updated"]);
+    assert!(
+        visible()["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["format"]["tooltip"] == "Updated")
+    );
+    let before = std::fs::read(&path).unwrap();
+    for command in [
+        json!({"command":"remove","path":selector}),
+        json!({"command":"set","path":selector,"props":{"link":"slide[1]"}}),
+    ] {
+        std::fs::write(&path, &before).unwrap();
+        let steps = json!([
+            {"command":"set","path":"/slide[2]/shape[2]","props":{"link":"slide[4]"}},
+            {"command":"remove","path":"/slide[4]"},
+            command
+        ]);
+        expect(
+            0,
+            ["batch", file, "--commands", &steps.to_string(), "--json"],
+        );
+        assert_eq!(
+            visible()["matches"],
+            if command["command"] == "remove" { 0 } else { 3 }
+        );
+        for owner in [RUN, "/slide[2]/shape[1]"] {
+            expect(0, ["remove", file, &format!("{owner}/hyperlink")]);
+        }
+    }
 }

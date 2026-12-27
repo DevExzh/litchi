@@ -149,7 +149,7 @@ impl<'f> Children<'f> {
         parent: &Node<'f>,
         kinds: KindSet<Kind>,
         charts: super::chart::Domain,
-        editing: bool,
+        links: super::nav::Links<'_>,
     ) -> Self {
         let mut children = Self::of(parent, kinds);
         if parent.file().powerpoint95().is_some() {
@@ -321,7 +321,7 @@ impl<'f> Children<'f> {
             }
         }
         if kinds.contains(Kind::Hyperlink) {
-            match super::nav::hyperlink_node(parent, editing) {
+            match super::nav::hyperlink_node(parent, links) {
                 Ok(Some(node)) => extra.push(node),
                 Ok(None) => {},
                 Err(error) => failed = Some(error),

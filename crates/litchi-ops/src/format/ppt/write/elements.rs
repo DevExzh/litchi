@@ -659,7 +659,8 @@ fn plan_hyperlinks(
         let current = match node.element_item() {
             Some(Element::Hyperlink { click, .. }) => Some(click.as_ref().clone()),
             Some(Element::Run { piece, body, .. }) => {
-                if let Some(((start, end), click)) = super::super::elements::run_action(node, true)?
+                if let Some(((start, end), click)) =
+                    super::super::elements::run_action(node, super::super::nav::Links::Explicit)?
                 {
                     if !piece.owns_link(body, start, end) {
                         return Err(unsupported_target(

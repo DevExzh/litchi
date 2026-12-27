@@ -302,6 +302,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     props: impl IntoProps<'v>,
     limits: &SemanticLimits,
     snapshot_budget: usize,
+    pending: Option<&litchi_ppt::package::edit::SlideRemovals>,
 ) -> Result<WriteCommit> {
     file.admit_edit_for_write()?;
     let props = Props::from_props(props)?;
@@ -309,7 +310,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         authored_charge(&props, 1, limits)?;
         return file.set_metadata(&props, limits);
     }
-    let mut nodes = resolve_nodes(file, &target, limits)?;
+    let mut nodes = resolve_nodes(file, &target, limits, pending)?;
     let authored = authored_charge(&props, nodes.len(), limits)?;
     if nodes.iter().any(|node| node.element() == Kind::Chart) && chart::requested(&props) {
         return chart::set(file, &nodes, &props, limits, snapshot_budget);
@@ -637,7 +638,12 @@ pub(crate) fn remove_with_limits(
     removals: Option<(&mut litchi_ppt::package::edit::SlideRemovals, usize)>,
 ) -> Result<WriteCommit> {
     file.admit_edit_for_write()?;
-    let nodes = resolve_remove_nodes(file, &target, limits)?;
+    let nodes = resolve_remove_nodes(
+        file,
+        &target,
+        limits,
+        removals.as_ref().map(|(pending, _)| &**pending),
+    )?;
     if nodes.iter().all(|n| {
         matches!(
             n.element(),
@@ -1065,10 +1071,11 @@ fn resolve_nodes<'f>(
     file: &'f Ppt,
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
+    pending: Option<&'f litchi_ppt::package::edit::SlideRemovals>,
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
     let mut seen = HashSet::new();
-    let nav = Nav::for_edit(file);
+    let nav = Nav::for_edit(file, target.path().is_some(), pending);
     if let Some(path) = target.path() {
         let node = crate::path::resolve::get(&nav, path)?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
@@ -1102,9 +1109,10 @@ fn resolve_remove_nodes<'f>(
     file: &'f Ppt,
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
+    pending: Option<&'f litchi_ppt::package::edit::SlideRemovals>,
 ) -> Result<Vec<Node<'f>>> {
     let mut nodes = Vec::new();
-    let nav = Nav::for_edit(file);
+    let nav = Nav::for_edit(file, target.path().is_some(), pending);
     let mut push = |node: Node<'f>| -> Result<()> {
         let count = nodes
             .len()

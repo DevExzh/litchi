@@ -862,7 +862,7 @@ impl Ppt {
         props: impl crate::props::IntoProps<'v>,
         limits: &crate::transaction::SemanticLimits,
     ) -> Result<WriteCommit> {
-        self.set_with_snapshot_budget(target, props, limits, limits.max_snapshot_bytes())
+        self.set_with_snapshot_budget(target, props, limits, limits.max_snapshot_bytes(), None)
     }
 
     /// Set through the native writer with a caller-owned remaining snapshot
@@ -874,6 +874,7 @@ impl Ppt {
         props: impl crate::props::IntoProps<'v>,
         limits: &crate::transaction::SemanticLimits,
         snapshot_budget: usize,
+        pending: Option<&litchi_ppt::package::edit::SlideRemovals>,
     ) -> Result<WriteCommit> {
         self.check_source_for_write()?;
         let props = crate::Props::from_props(props)?;
@@ -883,7 +884,8 @@ impl Ppt {
             self.check_source_for_write()?;
             return self.enforce_signed_noop(Ok(commit));
         }
-        let result = write::set_with_snapshot_budget(self, target, props, limits, snapshot_budget);
+        let result =
+            write::set_with_snapshot_budget(self, target, props, limits, snapshot_budget, pending);
         self.check_source_for_write()?;
         self.enforce_signed_noop(result)
     }

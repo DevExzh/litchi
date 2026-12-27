@@ -34,8 +34,6 @@ use crate::transaction::{
 };
 use crate::{Code, Error, File, NewNode, Placement, Props, Result};
 use litchi_core::{FileFormat, Position};
-#[cfg(feature = "ppt")]
-use litchi_ppt::package::edit::SlideRemovals;
 use std::fmt;
 
 #[cfg(feature = "docx")]
@@ -403,7 +401,7 @@ impl File {
         let mut results = Vec::new();
         #[cfg(not(feature = "xlsx"))]
         let mut items = source.peekable();
-        let mut execute = |edit: &mut Edit, #[cfg(feature = "ppt")] links: &mut SlideRemovals| {
+        let mut execute = |edit: &mut Edit| {
             let results = &mut results;
             #[cfg(feature = "xlsx")]
             let mut items = xlsx::Input::new(source);
@@ -426,7 +424,7 @@ impl File {
                 let next = items.next();
                 let Some((index, item)) = next else { break };
                 #[cfg(feature = "ppt")]
-                edit.advance_ppt_removals(links)?;
+                edit.advance_ppt_removals()?;
                 #[cfg(any(feature = "docx", feature = "xls", feature = "xlsx"))]
                 let mut item = item;
                 if index >= limits.max_operations() {
@@ -622,7 +620,7 @@ impl File {
                             unreachable!()
                         };
                         Some(
-                            edit.remove_ppt(target, links, index)
+                            edit.remove_ppt(target, index)
                                 .map_err(|e| e.with_item(index))?,
                         )
                     },
@@ -781,17 +779,11 @@ impl File {
             Ok(())
         };
         let commit = self.edit_group(edit_options, coalesce, |edit| {
-            #[cfg(feature = "ppt")]
-            let mut links = SlideRemovals::default();
-            let outcome = execute(
-                edit,
-                #[cfg(feature = "ppt")]
-                &mut links,
-            );
+            let outcome = execute(edit);
             // A later command may itself fail because a link has just
             // lost its target. Report the earlier unresolved removal.
             #[cfg(feature = "ppt")]
-            edit.check_ppt_removals(links)?;
+            edit.check_ppt_removals()?;
             outcome
         });
         let commit = commit.map_err(|error| warnings::skipped_before(error, &mut results))?;
