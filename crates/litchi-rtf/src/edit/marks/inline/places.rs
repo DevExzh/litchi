@@ -4,7 +4,7 @@ use super::{
     Bump, Error, InlineKind, Package, SCOPE, Scope, Source, control_name, field, holds_no_text,
     picture, refused, source_text,
 };
-use crate::edit::{header, mapped_run_sources};
+use crate::edit::{header, scan_run_sources};
 use crate::lexer::{ControlWord, Token};
 use crate::parser::control_symbol_text;
 use std::ops::Range;
@@ -181,7 +181,7 @@ impl InlinePlaces {
             return self.leading(paragraph, 0);
         }
         if self.runs.is_none() {
-            let sources = mapped_run_sources(&self.package, true).ok()?;
+            let sources = scan_run_sources(&self.package, true, true).ok()?;
             let bytes = self.package.source_bytes()?;
             let ascii = bytes.is_ascii();
             let (mut previous, mut extra) = (0, 0);
@@ -189,7 +189,18 @@ impl InlinePlaces {
             let mut sources = sources.iter();
             for (i, p) in self.package.body().paragraphs().enumerate() {
                 let mut position = p.text_range().start;
-                for (j, r) in p.runs().enumerate() {
+                let mut index = 0;
+                for inline in p.inlines() {
+                    use crate::text::{Break, Inline};
+                    let r = match inline {
+                        Inline::Text(r) => r,
+                        Inline::Break(kind) => {
+                            position += usize::from(kind == Break::Line);
+                            continue;
+                        },
+                    };
+                    let j = index;
+                    index += 1;
                     let source = sources.next()?;
                     if (source.paragraph, source.run) != (i, j) {
                         return None;

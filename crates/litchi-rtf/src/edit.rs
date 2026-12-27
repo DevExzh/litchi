@@ -5929,19 +5929,30 @@ fn ordinary_run_insertion_source_offsets(
     source: &Package,
     operations: &[Operation],
 ) -> Result<Vec<usize>, Error> {
-    // A fresh list paragraph has no runs yet. The paragraph marker
-    // anchors insertion, and validation below checks its full formatting.
-    let source_runs =
-        if !source.list_overrides().is_empty() && source.body().runs().next().is_none() {
-            mapped_run_sources(source, true)?
-        } else {
-            ordinary_run_source_map(source)?
-        };
-    let paragraph_run_counts = source
-        .body()
-        .paragraphs()
-        .map(|paragraph| paragraph.runs().count())
-        .collect::<Vec<_>>();
+    // Replay appends runs one paragraph at a time. Content already
+    // written elsewhere does not change this paragraph's insertion point.
+    let mut paragraph_run_counts = Vec::with_capacity(source.paragraph_count());
+    let mut targets = operations.iter().peekable();
+    let mut append = !source.list_overrides().is_empty();
+    for (i, p) in source.body().paragraphs().enumerate() {
+        let count = p.runs().count();
+        paragraph_run_counts.push(count);
+        while let Some(Operation::RunInsert { paragraph, run, .. }) = targets.peek() {
+            if *paragraph != i {
+                break;
+            }
+            let raw = p.format().raw();
+            append &= *run == count
+                && (count == 0
+                    || (raw.paragraph_style.is_none() && raw.legacy_numbering.is_none()));
+            targets.next();
+        }
+    }
+    let source_runs = if append && targets.peek().is_none() {
+        mapped_run_sources(source, true)?
+    } else {
+        ordinary_run_source_map(source)?
+    };
     let paragraph_boundaries = ordinary_run_paragraph_source_boundaries(source)?;
     let mut offsets = Vec::new();
     offsets
@@ -8369,6 +8380,14 @@ fn mapped_run_sources(
     source: &Package,
     paragraph_style: bool,
 ) -> Result<Vec<OrdinaryRunSource>, Error> {
+    scan_run_sources(source, paragraph_style, false)
+}
+
+fn scan_run_sources(
+    source: &Package,
+    paragraph_style: bool,
+    inline_anchor: bool,
+) -> Result<Vec<OrdinaryRunSource>, Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
     ))?;
@@ -8392,10 +8411,11 @@ fn mapped_run_sources(
             "run-format editing refuses dependent body destinations or review content",
         ));
     }
-    if source
-        .body()
-        .inlines()
-        .any(|inline| matches!(inline, crate::text::Inline::Break(crate::text::Break::Line)))
+    if !inline_anchor
+        && source
+            .body()
+            .inlines()
+            .any(|inline| matches!(inline, crate::text::Inline::Break(crate::text::Break::Line)))
     {
         return Err(Error::unsupported_source(
             "run-format editing refuses inline line breaks",
@@ -8727,6 +8747,8 @@ fn mapped_run_sources(
             crate::lexer::Token::Control(crate::lexer::ControlWord::UnicodeSkip(value)) => {
                 unicode_skip = (*value).max(0) as usize;
             },
+            crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
+                if inline_anchor && run_offset == 0 => {},
             crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineBreak(_))
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineHeight(_)) => {

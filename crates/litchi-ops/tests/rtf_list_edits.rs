@@ -538,3 +538,36 @@ fn compact_overrides_ignore_large_definition_numbers() {
         assert_eq!(prop(&file, 5, "start").as_deref(), Some("3"));
     }
 }
+
+#[test]
+fn replayed_runs_use_their_own_list_paragraph_and_break_boundaries() {
+    let list = three_items().replace("{B}", r"{B}{\b bold}");
+    for raw in [
+        list.as_str(),
+        r"{\rtf1\ansi\pard A\line B\line C\par D\line\line E\par}",
+    ] {
+        let file = open_bytes(raw.as_bytes()).unwrap();
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+            let result = create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert!(
+                result
+                    .value()
+                    .iter()
+                    .all(|v| !matches!(v, litchi_ops::ItemResult::Failed(_))),
+                "{:?}",
+                result.value()
+            );
+            let text = |f: &File| {
+                litchi_rtf::Package::from_bytes(&f.to_bytes().unwrap())
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            };
+            assert_eq!(text(result.file()), text(&file));
+        }
+    }
+}
