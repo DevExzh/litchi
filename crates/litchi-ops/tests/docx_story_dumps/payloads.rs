@@ -156,7 +156,7 @@ fn an_svg_image_names_nothing_outside_itself() {
 }
 
 #[test]
-fn only_what_word_repairs_is_refused() {
+fn ranges_and_note_numbers_must_pair() {
     let block = |inner: &str| json!({"block/1": format!("<w:p {NS}>{inner}</w:p>")});
     let start = r#"<w:bookmarkStart w:id="1" w:name="A"/>"#;
     let end = |id: u32| format!(r#"<w:bookmarkEnd w:id="{id}"/>"#);
