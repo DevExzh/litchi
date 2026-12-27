@@ -1,8 +1,8 @@
 //! Resolve the media graph once per slide, including repeated part references.
 
-use super::{HashMap, OpaquePayload, OpcPackage, PackURI};
+use super::{Element, OpaquePayload, OpcPackage, PackURI};
 use crate::authoring::MediaKind;
-use crate::media_parts::{Data, Kind, Picture, package};
+use crate::media_parts::{Data, Kind, package};
 
 /// Read the selected slide content with a separate table of embedded audio and video.
 ///
@@ -25,7 +25,7 @@ pub fn read_slide_content_with_media(
 pub(super) struct SlideMedia<'a> {
     pub(super) shared: Option<&'a mut crate::authoring::MediaAssets>,
     pub(super) owner: Option<PackURI>,
-    pub(super) pictures: HashMap<u32, Picture>,
+    pub(super) resources: package::Resources,
 }
 
 impl SlideMedia<'_> {
@@ -33,17 +33,34 @@ impl SlideMedia<'_> {
         &mut self,
         opc: &OpcPackage,
         owner: &PackURI,
-        shape_id: u32,
+        nv: &Element,
     ) -> Option<OpaquePayload> {
         if self.owner.as_ref() != Some(owner) {
             self.owner = Some(owner.clone());
-            self.pictures.clear();
-            let list = package::for_authoring(opc, owner).ok()?;
-            self.pictures
-                .extend(list.pictures.into_iter().map(|pic| (pic.shape_id, pic)));
+            self.resources = Default::default();
         }
-        let picture = self.pictures.remove(&shape_id)?;
-        let resource = picture.resource?;
+        let audio = nv.child("audioFile").or_else(|| nv.child("wavAudioFile"));
+        let (kind, media) = match (audio, nv.child("videoFile")) {
+            (Some(media), None) => (Kind::Audio, media),
+            (None, Some(media)) => (Kind::Video, media),
+            _ => return None,
+        };
+        let key = if media.name == "wavAudioFile" {
+            "embed"
+        } else {
+            "link"
+        };
+        let extension = nv.descendant("media");
+        let resource = self.resources.picture(
+            opc,
+            owner,
+            package::Reference {
+                kind,
+                id: relationship(media, key)?,
+                embed: extension.and_then(|e| relationship(e, "embed")),
+                link: extension.and_then(|e| relationship(e, "link")),
+            },
+        )?;
         let bytes = if let Some(shared) = &mut self.shared {
             shared
                 .parts
@@ -56,7 +73,7 @@ impl SlideMedia<'_> {
         Some(OpaquePayload {
             content_type: resource.content_type,
             bytes,
-            media_kind: Some(match picture.kind {
+            media_kind: Some(match kind {
                 Kind::Audio => MediaKind::Audio,
                 Kind::Video => MediaKind::Video,
             }),
@@ -65,13 +82,20 @@ impl SlideMedia<'_> {
     }
 }
 
+fn relationship<'a>(element: &'a Element, local: &str) -> Option<&'a str> {
+    element.attributes.iter().find_map(|(key, value)| {
+        let (prefix, name) = key.split_once(':')?;
+        (prefix != "xmlns" && name == local).then_some(value.as_str())
+    })
+}
+
 impl crate::authoring::MediaAssets {
     pub(super) fn read_cues(
         &mut self,
         opc: &OpcPackage,
         owner: &PackURI,
         slide: usize,
-        node: &super::Element,
+        node: &Element,
         shape: u32,
     ) {
         use crate::authoring::{SoundCue, SoundTrigger};

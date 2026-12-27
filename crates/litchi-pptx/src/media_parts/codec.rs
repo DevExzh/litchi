@@ -89,19 +89,21 @@ impl ExtensionList {
 ///
 /// Returns an error if the input cannot be read or is malformed.
 pub fn parse(xml: &[u8], limits: Limits) -> Result<List> {
-    parse_slide(xml, limits, false)
+    parse_slide(xml, limits, usize::MAX).map(|(pictures, _)| pictures)
 }
 
-pub(super) fn parse_slide(xml: &[u8], limits: Limits, partial: bool) -> Result<List> {
-    let root = parse_document(xml, limits)?;
+pub(super) fn parse_slide(
+    xml: &[u8],
+    limits: Limits,
+    attribute_limit: usize,
+) -> Result<(List, Conformance)> {
+    let (root, _) = read_document::<true>(xml, limits, attribute_limit)?;
     let conformance = conformance(&root)?;
     let mut pictures = Vec::new();
-    collect_pictures(&root, conformance, limits, &mut pictures, partial)?;
+    collect_pictures(&root, conformance, limits, &mut pictures)?;
     let value = List { pictures };
-    if !partial {
-        validate_value_with_limits(&value, false, limits)?;
-    }
-    Ok(value)
+    validate_value_with_limits(&value, false, limits)?;
+    Ok((value, conformance))
 }
 
 fn collect_pictures(
@@ -109,15 +111,10 @@ fn collect_pictures(
     conformance: Conformance,
     limits: Limits,
     output: &mut Vec<Picture>,
-    partial: bool,
 ) -> Result<()> {
     if node.namespace == conformance.pml()
         && node.name == "pic"
-        && let Some(picture) = match parse_picture(node, conformance, limits, partial) {
-            Ok(value) => value,
-            Err(_) if partial => None,
-            Err(error) => return Err(error),
-        }
+        && let Some(picture) = parse_picture(node, conformance, limits)?
     {
         if output.len() == limits.max_media {
             return Err(limit(
@@ -129,29 +126,19 @@ fn collect_pictures(
         output.push(picture);
     }
     for child in &node.children {
-        collect_pictures(child, conformance, limits, output, partial)?;
+        collect_pictures(child, conformance, limits, output)?;
     }
     Ok(())
 }
 
-fn parse_picture(
-    node: &Node,
-    conformance: Conformance,
-    limits: Limits,
-    partial: bool,
-) -> Result<Option<Picture>> {
+fn parse_picture(node: &Node, conformance: Conformance, limits: Limits) -> Result<Option<Picture>> {
     let Some(nv_pic) = one_child(node, conformance.pml(), "nvPicPr")? else {
         return Ok(None);
     };
     let Some(nv_pr) = one_child(nv_pic, conformance.pml(), "nvPr")? else {
         return Ok(None);
     };
-    let wave = if partial {
-        one_child(nv_pr, conformance.dml(), "wavAudioFile")?
-    } else {
-        None
-    };
-    let audio = one_child(nv_pr, conformance.dml(), "audioFile")?.or(wave);
+    let audio = one_child(nv_pr, conformance.dml(), "audioFile")?;
     let video = one_child(nv_pr, conformance.dml(), "videoFile")?;
     let (kind, media) = match (audio, video) {
         (Some(_), Some(_)) => {
@@ -164,30 +151,15 @@ fn parse_picture(
         (None, None) => return Ok(None),
     };
     leaf(media, "media file")?;
-    let key = if media.name == "wavAudioFile" {
-        "embed"
-    } else {
-        "link"
-    };
-    let relationship_id = required(media, conformance.rel(), key)?.to_owned();
-    if !partial {
-        no_attributes(media, &[(conformance.rel(), "link")])?;
-    }
+    let relationship_id = required(media, conformance.rel(), "link")?.to_owned();
+    no_attributes(media, &[(conformance.rel(), "link")])?;
     let c_nv_pr = required_child(nv_pic, conformance.pml(), "cNvPr")?;
     let shape_id = required(c_nv_pr, "", "id")?
         .parse()
         .map_err(|_err| invalid("invalid media shape id"))?;
     let name = optional(c_nv_pr, "", "name").unwrap_or_default().to_owned();
-    // Authoring reads the poster and geometry separately, so even a linked
-    // poster cannot invalidate the audio or the rest of the slide.
-    let (poster, transform) = if partial {
-        (None, None)
-    } else {
-        (
-            parse_poster(node, conformance)?,
-            parse_transform(node, conformance)?,
-        )
-    };
+    let poster = parse_poster(node, conformance)?;
+    let transform = parse_transform(node, conformance)?;
     let office_extension = find_office_media(nv_pr, conformance)?
         .map(|node| parse_office_media(node, limits))
         .transpose()?;
@@ -813,8 +785,7 @@ pub(crate) fn edit_conformance(
     policy: Limits,
     source: litchi_opc::SourceLimits,
 ) -> Result<Conformance> {
-    let mut limits = policy.constrained_by_source(source);
-    limits.max_string_bytes = policy.max_string_bytes;
+    let limits = policy.constrained_by_source(source);
     let (root, _) = read_document::<false>(xml, limits, source.max_xml_attribute_bytes())?;
     conformance(&root)
 }

@@ -819,7 +819,8 @@ impl Reader<'_> {
                         || nv_pr.descendant("media").is_some()
                 });
                 let media_payload = if is_media {
-                    self.media.payload(self.opc, owner, id)
+                    nv.and_then(|n| n.child("nvPr"))
+                        .and_then(|n| self.media.payload(self.opc, owner, n))
                 } else {
                     None
                 };

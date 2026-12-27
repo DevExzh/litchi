@@ -140,3 +140,23 @@ fn an_unresolved_video_keeps_its_poster() {
     let back = convert_ok(&ppt.output, FileFormat::Pptx, "poster");
     assert!(slide_xml(&back.output, 2).contains("<a:blip r:embed="));
 }
+
+#[test]
+fn shared_frames_and_long_slide_text_do_not_exhaust_the_attribute_budget() {
+    let single = authored(vec![audio(2, WAV, None)]);
+    for (count, text_len) in [(70, 0), (1, 66000)] {
+        let src = rewrite_slide(&single, |xml| {
+            let pic = &xml[xml.find("<p:pic>").unwrap()..xml.find("</p:pic>").unwrap() + 8];
+            let mut frames = String::new();
+            for id in 2..count + 2 {
+                frames.push_str(&pic.replacen("id=\"2\"", &format!("id=\"{id}\""), 1));
+            }
+            frames.push_str(&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="100" name="Text"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>"#,"X".repeat(text_len)));
+            xml.replace(pic, &frames)
+        });
+        round_trip(&src, count);
+        let ppt = convert_ok(&src, FileFormat::Ppt, "shared frames");
+        let back = convert_ok(&ppt.output, FileFormat::Pptx, "reimport");
+        round_trip(&back.output, count);
+    }
+}
