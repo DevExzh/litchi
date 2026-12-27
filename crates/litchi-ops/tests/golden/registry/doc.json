@@ -547,6 +547,10 @@
         {
           "element": "shape",
           "pathSegment": "shape"
+        },
+        {
+          "element": "section",
+          "pathSegment": "section"
         }
       ],
       "properties": {},
@@ -6347,9 +6351,16 @@
     {
       "format": "doc",
       "element": "section",
-      "parent": "document",
+      "parent": [
+        "document",
+        "body"
+      ],
+      "elementAliases": [
+        "sectionbreak",
+        "sectpr"
+      ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -6357,7 +6368,8 @@
       },
       "paths": {
         "positional": [
-          "/section[N]"
+          "/section[N]",
+          "/body/section[N]"
         ]
       },
       "properties": {
@@ -6370,21 +6382,29 @@
             "evenPage",
             "oddPage"
           ],
-          "add": false,
+          "valueAliases": {
+            "column": "nextColumn",
+            "even": "evenPage",
+            "newpage": "nextPage",
+            "next": "nextPage",
+            "odd": "oddPage",
+            "page": "nextPage"
+          },
+          "add": true,
           "set": true,
           "get": true
         },
         "pageWidth": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageHeight": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6394,93 +6414,158 @@
             "portrait",
             "landscape"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginTop": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginBottom": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginLeft": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginRight": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginHeader": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginFooter": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginGutter": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columns": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columnSpace": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columns.separator": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "titlePage": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageNumFmt": {
-          "type": "string",
-          "add": false,
+          "type": "enum",
+          "values": [
+            "decimal",
+            "upperRoman",
+            "lowerRoman",
+            "upperLetter",
+            "lowerLetter",
+            "ordinal",
+            "cardinalText",
+            "ordinalText",
+            "hex",
+            "chicago",
+            "ideographDigital",
+            "japaneseCounting",
+            "aiueo",
+            "iroha",
+            "decimalFullWidth",
+            "decimalHalfWidth",
+            "japaneseLegal",
+            "japaneseDigitalTenThousand",
+            "decimalEnclosedCircle",
+            "decimalFullWidth2",
+            "aiueoFullWidth",
+            "irohaFullWidth",
+            "decimalZero",
+            "bullet",
+            "ganada",
+            "chosung",
+            "decimalEnclosedFullstop",
+            "decimalEnclosedParen",
+            "decimalEnclosedCircleChinese",
+            "ideographEnclosedCircle",
+            "ideographTraditional",
+            "ideographZodiac",
+            "ideographZodiacTraditional",
+            "taiwaneseCounting",
+            "ideographLegalTraditional",
+            "taiwaneseCountingThousand",
+            "taiwaneseDigital",
+            "chineseCounting",
+            "chineseLegalSimplified",
+            "chineseCountingThousand",
+            "koreanDigital",
+            "koreanCounting",
+            "koreanLegal",
+            "koreanDigital2",
+            "vietnameseCounting",
+            "russianLower",
+            "russianUpper",
+            "none",
+            "numberInDash",
+            "hebrew1",
+            "hebrew2",
+            "arabicAlpha",
+            "arabicAbjad",
+            "hindiVowels",
+            "hindiConsonants",
+            "hindiNumbers",
+            "hindiCounting",
+            "thaiLetters",
+            "thaiNumbers",
+            "thaiCounting"
+          ],
+          "valueAliases": {
+            "japanesedigitalten": "japaneseDigitalTenThousand"
+          },
+          "add": true,
           "set": true,
           "get": true
         },
         "pageStart": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6495,19 +6580,19 @@
             "page": "restartPage",
             "section": "restartSection"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineNumberCountBy": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineNumberDistance": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6517,13 +6602,13 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "rtlGutter": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6535,7 +6620,7 @@
             "both",
             "bottom"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6548,31 +6633,31 @@
           "valueAliases": {
             "all": "box"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "pgBorders.top": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pgBorders.left": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pgBorders.bottom": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pgBorders.right": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6582,7 +6667,7 @@
             "page",
             "text"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6592,7 +6677,7 @@
             "front",
             "back"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6603,19 +6688,19 @@
             "firstPage",
             "notFirstPage"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "paperSrc.first": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "paperSrc.other": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6631,13 +6716,13 @@
             "rl": "tbRl",
             "tb": "lrTb"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "formProt": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6705,7 +6790,7 @@
             "thaiNumbers",
             "thaiCounting"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6716,7 +6801,7 @@
             "eachSect",
             "eachPage"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6726,7 +6811,7 @@
             "pageBottom",
             "beneath"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6794,7 +6879,7 @@
             "thaiNumbers",
             "thaiCounting"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6804,19 +6889,19 @@
             "continuous",
             "eachSect"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "footnotePr.numStart": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "endnotePr.numStart": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6826,7 +6911,7 @@
             "sectEnd",
             "docEnd"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
