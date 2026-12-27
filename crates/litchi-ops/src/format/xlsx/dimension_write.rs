@@ -145,6 +145,20 @@ pub(crate) fn try_set_dimensions(
             },
         }
         let native = edit.commit().map_err(|err| {
+            if matches!(
+                err,
+                xlsx::Error::RowEditBlocked {
+                    reason: xlsx::RowEditBlock::ProtectedSheet,
+                    ..
+                } | xlsx::Error::ColumnEditBlocked {
+                    reason: xlsx::ColumnEditBlock::ProtectedSheet,
+                    ..
+                }
+            ) && let Some((key, _)) = props.iter().next()
+            {
+                // The refused key lets a batch skip it in warning mode.
+                return property_error(Error::from(err), key);
+            }
             if matches!(err, xlsx::Error::ColumnEditBlocked { .. })
                 && let Some((key, _)) = props
                     .iter()
@@ -183,6 +197,40 @@ fn resolve_targets(
 
     let nav = Nav::new(file);
     if let Some(path) = target.path() {
+        // A whole band need not have any stored rows or columns. Resolve
+        // the sheet once, then apply the ordinary per-coordinate editor.
+        if let [sheet, band] = path.path().steps()
+            && path.is_absolute()
+            && band.predicates().is_empty()
+            && band.name().contains(':')
+        {
+            let mut layout = xlsx::workbook::settings::SheetLayout::default();
+            let (kind, first, last) = if layout.repeat_columns(band.name())
+                && let Some((a, b)) = layout.title_columns
+            {
+                (DimensionKind::Column, a.get(), b.get())
+            } else if layout.repeat_rows(band.name())
+                && let Some((a, b)) = layout.title_rows
+            {
+                (DimensionKind::Row, a.get(), b.get())
+            } else {
+                return Ok(None);
+            };
+            let parent = litchi_core::selector::Path::from_steps([sheet.clone()]);
+            let node = crate::path::resolve::get(&nav, &parent.into())?;
+            if node.element() != Kind::Sheet {
+                return Ok(None);
+            }
+            let count = (last - first + 1) as usize;
+            if count > limits.max_expanded_targets() {
+                return Err(expanded_limit(count, limits.max_expanded_targets()));
+            }
+            let sheet = node.sheet_position();
+            let targets = (first..=last)
+                .map(|index| DimensionTarget { kind, sheet, index })
+                .collect();
+            return Ok(Some(ResolvedDimensions { kind, targets }));
+        }
         let node = crate::path::resolve::get(&nav, path)?;
         let Some((kind, target)) = node_target(node)? else {
             return Ok(None);
@@ -776,20 +824,26 @@ pub(crate) fn row_batch(
             cells.push(i);
             continue;
         }
-        step.index()?;
         let resolved = resolve_targets(&owner, &target, limits).ok()??;
-        let [row] = resolved.targets.as_slice() else {
-            return None;
-        };
-        if row.kind != DimensionKind::Row
-            || sheet.replace(row.sheet).is_some_and(|s| s != row.sheet)
-            || populated.contains(&row.index)
-            || rows.insert(row.index, i).is_some()
+        if resolved.kind != DimensionKind::Row
+            || rows.len() + resolved.targets.len() > limits.max_expanded_targets()
         {
             return None;
         }
+        for row in &resolved.targets {
+            if sheet.replace(row.sheet).is_some_and(|s| s != row.sheet)
+                || populated.contains(&row.index)
+                || rows.insert(row.index, i).is_some()
+            {
+                return None;
+            }
+        }
         let assignments = admit_rows(&props).ok()?;
-        staged = staged.checked_add(row_charge(&assignments, limits).ok()?)?;
+        staged = staged.checked_add(
+            row_charge(&assignments, limits)
+                .ok()?
+                .checked_mul(resolved.targets.len())?,
+        )?;
         check_target_count(1, staged, limits).ok()?;
         apply_rows(&mut edit, &resolved.targets, &assignments).ok()?;
     }

@@ -5,6 +5,8 @@
 use litchi_core::FileFormat;
 use litchi_ops::{BatchMode, Code, File, ItemResult, Key, batch, props};
 
+#[path = "xlsx_pivot_edit/layout.rs"]
+mod layout;
 #[path = "xlsx_pivot_edit/markup.rs"]
 mod markup;
 #[path = "xlsx_pivot_edit/options.rs"]
