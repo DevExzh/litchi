@@ -2627,8 +2627,16 @@ fn apply_validation(
         }
     }
     let list = validation.validation_type() == ValidationType::List;
-    rule_formula::validation(FileFormat::Xlsx, operation, props, list)?;
-    for (key, name, arg) in admitted {
+    for ((key, name, mut arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
+        if matches!(key, ValidationKey::Formula1 | ValidationKey::Formula2)
+            && let Arg::Text(text) = &mut arg
+            && !(list && key == ValidationKey::Formula1 && !text.trim().starts_with('='))
+        {
+            if validation.validation_type() == ValidationType::Time {
+                rule_formula::time_bound(text, wire.as_str())?;
+            }
+            rule_formula::check(FileFormat::Xlsx, operation, wire.as_str(), text)?;
+        }
         let text = || arg.text().unwrap_or_default();
         let wrap = |result: xlsx::Result<()>| {
             result.map_err(|error| authored(error).with_property_wire(name))

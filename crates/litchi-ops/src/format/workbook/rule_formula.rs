@@ -1,7 +1,7 @@
 //! Check only the operands supplied by this edit. Retained rules may
 //! contain formulas Excel no longer admits.
 use crate::registry::Operation;
-use crate::{Code, Error, Props, Result};
+use crate::{Code, Error, Result};
 use litchi_core::FileFormat;
 use litchi_sheet::formula::rule;
 
@@ -41,10 +41,11 @@ pub(crate) fn conditional(
     }
 }
 
+#[cfg(any(feature = "xls", feature = "xlsb"))]
 pub(crate) fn validation(
     format: FileFormat,
     operation: Operation,
-    props: &Props<'_>,
+    props: &crate::Props<'_>,
     list: bool,
 ) -> Result<()> {
     for (key, value) in props.iter() {
@@ -62,7 +63,38 @@ pub(crate) fn validation(
     Ok(())
 }
 
-fn check(format: FileFormat, operation: Operation, key: &str, text: &str) -> Result<()> {
+// Excel stores a time bound as a fraction of a day. A literal clock in
+// formula1 or formula2 would instead give Excel two range operators.
+#[cfg(feature = "xlsx")]
+pub(crate) fn time_bound(text: &mut String, key: &str) -> Result<()> {
+    let mut parts = text.trim().split(':');
+    let (Some(h), Some(m), Some(s), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Ok(());
+    };
+    if ![h, m, s]
+        .iter()
+        .all(|part| (1..=2).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Ok(());
+    }
+    let [Ok(h), Ok(m), Ok(s)] = [h, m, s].map(str::parse::<u32>) else {
+        return Ok(());
+    };
+    if h > 23 || m > 59 || s > 59 {
+        return Err(Error::new(
+            Code::InvalidValue,
+            "a time bound must be between 00:00:00 and 23:59:59",
+        )
+        .with_format(FileFormat::Xlsx)
+        .with_property_wire(key));
+    }
+    *text = (f64::from(h * 3600 + m * 60 + s) / 86_400.0).to_string();
+    Ok(())
+}
+
+pub(crate) fn check(format: FileFormat, operation: Operation, key: &str, text: &str) -> Result<()> {
     if let Some(reason) = rule::text_refusal(format, text) {
         // Adding an expression or comparison requires its operands.
         // A set can keep the previous operand when skipping the assignment.

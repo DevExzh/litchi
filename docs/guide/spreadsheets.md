@@ -574,7 +574,8 @@ program or with values from formulas. An XLSX dump omits charts.
 Use a formula without a leading `=` for a conditional format. For a list
 validation, use `formula1=Red,Green` for literal choices or
 `formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can
-also be a condition.
+also be a condition. In XLSX, a `time` validation accepts clock bounds such
+as `09:00:00` and returns the fraction of a day Excel stores, here `0.375`.
 
 Excel cannot open some formulas in conditional formats, their thresholds
 and data validations. Litchi checks both operands of a comparison.

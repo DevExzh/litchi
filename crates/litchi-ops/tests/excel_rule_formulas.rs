@@ -188,3 +188,41 @@ fn warning_mode_keeps_the_old_operand_and_applies_the_other_key() {
         }
     }
 }
+
+#[test]
+fn xlsx_time_bounds_use_day_fractions_in_either_key_order() {
+    let book = create(FileFormat::Xlsx).unwrap();
+    let mut bounds = [
+        ("formula1", "09:00:00"),
+        ("formula2", "17:00:00"),
+        ("type", "time"),
+    ];
+    for _ in 0..2 {
+        let mut node = NewNode::wire("dataValidation");
+        for (key, value) in bounds {
+            node = node.prop(Key::wire(key), value);
+        }
+        let result = book.add("/Sheet1/B2:B50", node).unwrap().file;
+        let path = "/Sheet1/dataValidation[1]";
+        let prop = |name: &str| {
+            result
+                .get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == name)
+                .unwrap()
+                .value()
+                .to_string()
+        };
+        assert_eq!(prop("formula1"), "0.375");
+        assert_eq!(prop("formula2"), (17.0_f64 / 24.0).to_string());
+        let invalid = result
+            .set(path, props! {Key::wire("Formula1") => "09:70:00"})
+            .unwrap_err();
+        assert_eq!(invalid.code(), Code::InvalidValue);
+        assert_eq!(invalid.property_wire(), Some("Formula1"));
+        bounds.reverse();
+    }
+}
