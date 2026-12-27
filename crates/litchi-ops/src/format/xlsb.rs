@@ -765,6 +765,7 @@ impl Xlsb {
 
     /// Build a native editor for a setter that may prove an exact signed
     /// no-op. The caller rejects a changed native commit before publication.
+    #[inline(never)]
     pub(crate) fn editor_for_write(&self) -> Result<XlsbEditor<'_>> {
         if self.0.signature() == Signature::Signed && !self.0.retain_source {
             return Err(Error::new(

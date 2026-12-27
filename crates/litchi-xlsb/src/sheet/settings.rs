@@ -71,16 +71,21 @@ pub struct Edit {
 impl crate::Package {
     /// Start an edit of worksheet settings with a retained-payload ceiling.
     pub fn edit_worksheet_settings_with_options(&self, options: EditOptions) -> Result<Edit> {
-        Ok(Edit {
-            staged: Staged::of_package(self)?,
-            options,
-            outdated: Vec::new(),
-            copied: Vec::new(),
-        })
+        Ok(Edit::over(Staged::of_package(self)?, options))
     }
 }
 
 impl Edit {
+    /// Continue an edit whose parts are staged already.
+    fn over(staged: Staged, options: EditOptions) -> Self {
+        Self {
+            staged,
+            options,
+            outdated: Vec::new(),
+            copied: Vec::new(),
+        }
+    }
+
     /// Change one worksheet's settings, maintaining the binary index and preserving unrelated records.
     pub fn set(&mut self, sheet: usize, change: &Change) -> Result<()> {
         if change.print_area.is_some() {
@@ -388,6 +393,7 @@ impl Edit {
     }
 
     /// Update the date system and calculation settings without rewriting the sheet catalog.
+    #[inline(never)]
     pub fn set_workbook_settings(
         &mut self,
         date_1904: Option<bool>,
