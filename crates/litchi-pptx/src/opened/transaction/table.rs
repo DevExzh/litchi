@@ -94,6 +94,21 @@ impl Edit {
         self.change_table_columns(slide.into(), shape.into(), Change::UniformRowHeight(height))
     }
 
+    /// Set one height in EMU per table row and synchronize the frame height.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing or uneditable table, the wrong number
+    /// of heights, nonpositive heights or an out-of-range frame height.
+    pub fn set_table_grid_heights(
+        &mut self,
+        slide: usize,
+        shape: usize,
+        heights: &[i64],
+    ) -> Result<bool> {
+        self.change_table_columns(slide.into(), shape.into(), Change::Heights(heights))
+    }
+
     /// Insert a column before a zero-based position (the column count
     /// appends) of a table frame, with a width in EMU (`None`: the average
     /// of the existing columns) and seed text for its new cells.
@@ -526,6 +541,7 @@ impl Edit {
             Change::Width { .. }
             | Change::Widths(_)
             | Change::UniformRowHeight(_)
+            | Change::Heights(_)
             | Change::InsertRow { .. }
             | Change::RemoveRow { .. }
             | Change::RowHeight { .. } => Some(count),
@@ -540,6 +556,7 @@ impl Edit {
             Change::Width { .. }
             | Change::Widths(_)
             | Change::UniformRowHeight(_)
+            | Change::Heights(_)
             | Change::Insert { .. }
             | Change::Remove { .. }
             | Change::RowHeight { .. } => {},
@@ -582,15 +599,19 @@ impl Edit {
                         .and_then(|t| t.extent())
                         .is_some_and(|size| i128::from(size.width().as_emu()) == total)
             },
-            Change::UniformRowHeight(expected) => {
+            Change::UniformRowHeight(_) | Change::Heights(_) => {
+                let total: i128 = grid.heights.iter().copied().map(i128::from).sum();
                 let mut equal = shape
                     .transform()?
                     .and_then(|t| t.extent())
-                    .is_some_and(|size| {
-                        i128::from(size.height().as_emu())
-                            == i128::from(expected) * grid.heights.len() as i128
-                    });
-                equal &= grid.heights.iter().all(|height| *height == expected);
+                    .is_some_and(|size| i128::from(size.height().as_emu()) == total);
+                equal &= match change {
+                    Change::Heights(all) => grid.heights == all,
+                    Change::UniformRowHeight(expected) => {
+                        grid.heights.iter().all(|height| *height == expected)
+                    },
+                    _ => unreachable!(),
+                };
                 equal
             },
             _ => true,

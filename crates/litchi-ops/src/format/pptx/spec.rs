@@ -3846,6 +3846,8 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
                     | TableSetter::Style
                     | TableSetter::Border(_)
                     | TableSetter::Switch(_)
+                    | TableSetter::Width
+                    | TableSetter::Height
                     | TableSetter::RowHeight
                     | TableSetter::ColWidths => Access::SetAndAdd(setter),
                     _ => Access::Add(setter),

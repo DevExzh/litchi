@@ -48,6 +48,7 @@ pub(crate) enum Change<'a> {
     },
     Widths(&'a [i64]),
     UniformRowHeight(i64),
+    Heights(&'a [i64]),
     /// Insert a column before a zero-based position (the column count
     /// appends), with a width (`None`: the average of the existing columns,
     /// else one inch) and seed text for every new cell.
@@ -81,7 +82,10 @@ pub(crate) enum Change<'a> {
 
 impl Change<'_> {
     pub(crate) fn height_only(self) -> bool {
-        matches!(self, Self::UniformRowHeight(_) | Self::RowHeight { .. })
+        matches!(
+            self,
+            Self::UniformRowHeight(_) | Self::Heights(_) | Self::RowHeight { .. }
+        )
     }
 }
 
@@ -539,7 +543,11 @@ pub(crate) fn edit_grid(
     change: Change<'_>,
     staged: bool,
 ) -> Result<EditGrid> {
-    if !staged && matches!(change, Change::UniformRowHeight(_) | Change::Widths(_)) {
+    let whole_axis = matches!(
+        change,
+        Change::UniformRowHeight(_) | Change::Heights(_) | Change::Widths(_)
+    );
+    if !staged && whole_axis {
         crate::opened::property_guard::table(
             xml,
             frame.clone(),
@@ -550,7 +558,7 @@ pub(crate) fn edit_grid(
     if !staged {
         super::shape::check_table_target(xml, frame.clone())?;
     }
-    if !staged && !matches!(change, Change::UniformRowHeight(_) | Change::Widths(_)) {
+    if !staged && !whole_axis {
         crate::namespace::positions::check(
             xml,
             frame.clone(),
@@ -591,7 +599,7 @@ pub(crate) fn edit_grid(
             .collect::<Result<_>>()?
     };
     let cells = grid.rows.iter().map(|row| row.cells.len()).collect();
-    let heights = if staged && matches!(change, Change::UniformRowHeight(_)) {
+    let heights = if staged && matches!(change, Change::UniformRowHeight(_) | Change::Heights(_)) {
         row_heights(&grid)?
     } else {
         Vec::new()
@@ -1137,6 +1145,33 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             edits.push((at..at, row.into_bytes()));
             heights.insert(position, height);
             next_heights = Some(heights);
+        },
+        Change::Heights(all) => {
+            if all.is_empty()
+                || all.len() != grid.rows.len()
+                || all.iter().any(|h| !(1..=MAX_COLUMN_WIDTH).contains(h))
+            {
+                return Err(Error::refused(
+                    litchi_core::edit::RefusalKind::InvalidValue,
+                    "height",
+                    "supply one positive height per row",
+                ));
+            }
+            let missing = || {
+                Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedProperty,
+                    "height",
+                    "the table needs a local frame height and a height on each row",
+                )
+            };
+            grid.extent_height.as_ref().ok_or_else(missing)?;
+            for (row, &h) in grid.rows.iter().zip(all) {
+                row.height
+                    .as_ref()
+                    .ok_or_else(missing)?
+                    .assign(h, &mut edits, &mut measures)?;
+            }
+            next_heights = Some(all.to_vec());
         },
         Change::RowHeight { height, .. } | Change::UniformRowHeight(height) => {
             if !(0..=MAX_COLUMN_WIDTH).contains(&height) {

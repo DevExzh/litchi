@@ -17,6 +17,8 @@
 //!
 //! Source owners are promoted to an eager package, as column writes are.
 
+mod scale;
+
 use std::sync::Arc;
 
 use litchi_core::Position;
@@ -263,6 +265,9 @@ impl Pptx {
         let shape = table.handle.position().get();
         let source = self.editable_owner_for_write()?;
         let mut native = self.native_edit(&source, limits)?;
+        options
+            .scale(&table, &mut native, slide, shape, limits)
+            .map_err(|e| super::write::request::spelled(props, e))?;
         let grid = if options.needs_grid() {
             table.table_grid()?
         } else {

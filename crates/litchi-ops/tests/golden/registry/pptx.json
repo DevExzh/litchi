@@ -3448,7 +3448,7 @@
             "maxEmu": 27273042316900
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
@@ -3459,7 +3459,7 @@
             "maxEmu": 27273042316900
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zorder": {

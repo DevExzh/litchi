@@ -790,3 +790,46 @@ fn inserting_and_removing_inside_a_rectangle_updates_both_edges() {
         assert_eq!(prop(&split, anchor, "rowspan"), None);
     }
 }
+
+#[test]
+fn table_extents_scale_unequal_rows_and_columns() {
+    use litchi_ops::props::wire_entries;
+    for eager in [true, false] {
+        let file = open(&fixture(), eager);
+        let file = file
+            .set(TABLE, wire_entries(["colWidths=1cm,3cm", "rowHeight=1cm"]))
+            .unwrap();
+        let file = file
+            .set("/slide[1]/table[1]/tr[2]", wire_entries(["height=2cm"]))
+            .unwrap();
+        let resized = file
+            .set(TABLE, wire_entries(["width=8cm", "height=6cm"]))
+            .unwrap();
+        let file = reopen(&resized, eager);
+        for (part, key, expected) in [
+            ("", "width", "8cm"),
+            ("", "height", "6cm"),
+            ("/col[1]", "width", "2cm"),
+            ("/col[2]", "width", "6cm"),
+            ("/tr[1]", "height", "2cm"),
+            ("/tr[2]", "height", "4cm"),
+        ] {
+            assert_eq!(
+                prop(&file, &format!("{TABLE}{part}"), key).as_deref(),
+                Some(expected)
+            );
+        }
+        let same = file
+            .set(TABLE, wire_entries(["height=6cm", "width=8cm"]))
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+        for keys in [
+            ["height=6cm", "rowHeight=2cm"],
+            ["width=8cm", "colWidths=2cm,3cm"],
+        ] {
+            for pair in [keys, [keys[1], keys[0]]] {
+                assert!(file.set(TABLE, wire_entries(pair)).is_err());
+            }
+        }
+    }
+}
