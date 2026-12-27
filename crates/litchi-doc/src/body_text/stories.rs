@@ -450,7 +450,7 @@ impl Edit {
                     .unwrap_or(true)
         });
         let cp = previous.unwrap_or(at);
-        plain(&self.editor.character_grpprl_at(cp).unwrap_or_default())
+        plain(&self.editor.typing_grpprl(cp).unwrap_or_default())
     }
 
     /// Replace text inside one paragraph of the main story, a note, a
@@ -508,8 +508,78 @@ impl Edit {
         self.splice_part(slot, part, (start, end), &StoryText::default())
     }
 
+    // Word often saves 0x80 or 0x81 instead of an absolute toggle. Test
+    // the current style as well as the direct CHPX, since the same edit
+    // can change the paragraph or character style.
+    fn mark_toggle_matches(&self, body: u32, cp: u32, value: CharacterValue<'_>) -> Result<bool> {
+        use crate::parts::chp::CharacterProperties;
+        use crate::parts::paragraph_extractor::cascade_character_properties_with_table;
+        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
+        let papx = self.editor.paragraph_grpprl(body).map_err(Error::Invalid)?;
+        let style = super::properties::papx_style(&papx)?;
+        let baseline = sheet
+            .resolve_paragraph_style_sprms(style)
+            .map_err(Error::Invalid)?
+            .2;
+        let direct = self
+            .editor
+            .character_grpprl_at(cp)
+            .map_err(Error::Invalid)?;
+        let p = cascade_character_properties_with_table(
+            Some(&sheet),
+            &[],
+            &baseline,
+            &CharacterProperties::default(),
+            &direct,
+        )
+        .map_err(Error::Invalid)?;
+        Ok(match value {
+            CharacterValue::Bold(v) => p.is_bold == Some(v),
+            CharacterValue::Italic(v) => p.is_italic == Some(v),
+            CharacterValue::RightToLeft(v) => p.is_bidi == Some(v),
+            CharacterValue::ComplexBold(v) => p.is_bold_bidi == Some(v),
+            CharacterValue::ComplexItalic(v) => p.is_italic_bidi == Some(v),
+            CharacterValue::Effect(effect, v) => effect.value(&p) == Some(v),
+            _ => false,
+        })
+    }
+
+    // Preserve Word's palette fallback and the original font identities.
+    // Several FFN entries can have the same name but different metadata.
+    fn equivalent_mark(&self, direct: &[u8], value: CharacterValue<'_>) -> Result<bool> {
+        match value {
+            CharacterValue::Color(Some([r, g, b])) => {
+                Ok(crate::parts::chp::CharacterProperties::from_sprm(direct)
+                    .map_err(Error::Invalid)?
+                    .color
+                    == Some((r, g, b)))
+            },
+            CharacterValue::Font(name)
+            | CharacterValue::HighAnsiFont(name)
+            | CharacterValue::ScriptFont(_, name) => {
+                let Some(bytes) = self
+                    .editor
+                    .table_slice(crate::parts::fonts::FIB_INDEX)
+                    .map_err(Error::Invalid)?
+                else {
+                    return Ok(false);
+                };
+                let fonts = crate::parts::fonts::FontTable::parse(bytes).map_err(Error::Invalid)?;
+                Ok(value.property().opcodes().iter().all(|op| {
+                    direct
+                        .chunks_exact(4)
+                        .rev()
+                        .find(|record| record[..2] == op.to_le_bytes())
+                        .and_then(|record| fonts.get(u16::from_le_bytes([record[2], record[3]])))
+                        .is_some_and(|font| font.name() == name)
+                }))
+            },
+            _ => Ok(false),
+        }
+    }
+
     /// Stage one direct character property on text of a header, a footer or
-    /// a note, paragraph marks and field characters included.
+    /// a note, or on a body paragraph mark.
     pub(crate) fn format_story_text(
         &mut self,
         start: u32,
@@ -522,8 +592,24 @@ impl Edit {
             .editor
             .story_range(slot as usize)
             .map_err(Error::Invalid)?;
-        if slot == StorySlot::Main || start >= end || end > limit {
+        if start >= end
+            || end > limit
+            || slot == StorySlot::Main
+                && (end - start != 1
+                    || self
+                        .editor
+                        .decode_text_range(start, end)
+                        .map_err(Error::Invalid)?
+                        != "\r"
+                    || self
+                        .editor
+                        .is_in_table_at_cp(start)
+                        .map_err(Error::Invalid)?)
+        {
             return Err(dependency);
+        }
+        if slot == StorySlot::Main && end == limit {
+            self.editor.materialize_final_mark();
         }
         self.refuse_tracked(start, end)?;
         let mut fragment = self.character_value_fragment(value)?;
@@ -532,22 +618,39 @@ impl Edit {
             fragment.extend(ops[0].to_le_bytes());
             fragment.push(0);
         }
-        let ranges = self
+        let mut ranges = self
             .editor
             .formatted_ranges(start, end)
             .map_err(Error::Invalid)?;
+        if slot == StorySlot::Main
+            && end == limit
+            && let Some(cp) = self.editor.document_mark()
+        {
+            self.refuse_tracked(cp, cp + 1)?;
+            ranges.push((cp, cp + 1));
+        }
+        let body_mark = start;
         let mut changed = false;
         for (start, end) in ranges {
             let same = self
                 .editor
                 .uniform_character_sprms(start, end, ops)
                 .map_err(Error::Invalid)?;
-            if same.as_deref() == Some(&fragment) {
+            if same.as_deref() == Some(&fragment)
+                || slot == StorySlot::Main
+                    && match same.as_deref() {
+                        Some([_, _, 0x80 | 0x81]) => {
+                            self.mark_toggle_matches(body_mark, start, value)?
+                        },
+                        Some(direct) => self.equivalent_mark(direct, value)?,
+                        None => false,
+                    }
+            {
                 continue;
             }
             if !self
                 .editor
-                .owns_story_text(start, end, limit)
+                .owns_story_text(start, end, limit.max(end))
                 .map_err(Error::Invalid)?
             {
                 return Err(dependency);
@@ -558,6 +661,11 @@ impl Edit {
             changed = true;
         }
         if changed {
+            if slot == StorySlot::Main {
+                self.editor
+                    .separate_paragraph_mark(start)
+                    .map_err(Error::Invalid)?;
+            }
             self.ensure_operation_capacity()?;
             self.auxiliary_changed = true;
             self.auxiliary_operations += 1;
