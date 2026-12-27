@@ -63,7 +63,7 @@ pub(crate) enum Change<'a> {
     /// Insert a paragraph before `position` (the paragraph count appends).
     InsertParagraph {
         position: usize,
-        properties: TextProperties<'a>,
+        properties: &'a TextProperties<'a>,
     },
     /// Remove the paragraph at `paragraph`; a body keeps one paragraph.
     RemoveParagraph { paragraph: usize },
@@ -228,7 +228,7 @@ fn change_body(
     match *change {
         Change::InsertParagraph {
             position,
-            ref properties,
+            properties,
         } => {
             if position > paragraphs.len() {
                 return Err(out_of_bounds(position, paragraphs.len()));
@@ -376,11 +376,18 @@ pub(crate) fn stage_text_structure_with_limits(
     super::expanded::refuse_unwritten_namespace_forms(xml, change.operation())?;
     let mut inserted = None;
     let mut strict_change;
+    let strict_paragraph;
     let mut strict_runs;
     let change = if super::strict_part(xml)? {
         strict_change = *change;
         match &mut strict_change {
-            Change::InsertParagraph { properties, .. } => properties.strict = true,
+            Change::InsertParagraph { properties, .. } => {
+                strict_paragraph = TextProperties {
+                    strict: true,
+                    ..**properties
+                };
+                *properties = &strict_paragraph;
+            },
             Change::InsertRun { properties, .. } => {
                 strict_runs = properties.to_vec();
                 for run in &mut strict_runs {

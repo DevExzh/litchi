@@ -183,7 +183,7 @@ fn parent_body(
 /// One native text structure change.
 #[derive(Clone, Copy)]
 enum Change<'a> {
-    InsertParagraph(usize, TextProperties<'a>),
+    InsertParagraph(usize, &'a TextProperties<'a>),
     RemoveParagraph(usize),
     InsertRun(usize, usize, &'a [TextProperties<'a>]),
     RemoveRun(usize, usize),
@@ -220,7 +220,7 @@ impl Pptx {
                             slide,
                             body,
                             Position::new(position),
-                            properties,
+                            *properties,
                         )?);
                     },
                     Change::RemoveParagraph(paragraph) => {
@@ -252,7 +252,7 @@ impl Pptx {
                             slide,
                             body,
                             Position::new(position),
-                            properties,
+                            *properties,
                         )?);
                     },
                     Change::RemoveParagraph(paragraph) => {
@@ -337,7 +337,7 @@ impl Pptx {
         };
         let (commit, inserted) = self.commit_text_structure(
             located,
-            Change::InsertParagraph(position, values.properties()),
+            Change::InsertParagraph(position, &values.properties()),
             limits,
         )?;
         let path = child_path(

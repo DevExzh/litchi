@@ -2336,7 +2336,7 @@ impl Edit {
             body,
             &crate::opened::TextChange::InsertParagraph {
                 position: position.get(),
-                properties,
+                properties: &properties,
             },
         )
         .and_then(|inserted| {
