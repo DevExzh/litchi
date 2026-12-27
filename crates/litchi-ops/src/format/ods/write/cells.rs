@@ -320,7 +320,10 @@ impl CellAssignments {
                     .with_property_wire("type"));
             }
             if let Some(Some((value, _))) = &out.value {
-                out.value = Some(Some(typed::convert(value, kind)?));
+                out.value = Some(Some(
+                    typed::convert(value, kind)
+                        .map_err(|error| cell_type::spelled(props, error))?,
+                ));
                 out.kind = None;
             }
         }
@@ -728,7 +731,7 @@ pub(super) fn set_cells(
             if !typed::requested_text(&assignments)
                 .unwrap_or_else(|| current.and_then(|style| style.number_format()) == Some("@"))
             {
-                assignments = assignments.as_number(number);
+                assignments.value = assignments.as_number(number).value;
             }
             assignments.number = None;
         }
@@ -750,15 +753,8 @@ pub(super) fn set_cells(
             staged = Some(edit);
         }
     }
-    let changes = cell_changes(file, targets, &assignments, limits).map_err(|error| {
-        if error.property_wire() == Some("type")
-            && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case("type"))
-        {
-            error.with_property_wire(key.as_str())
-        } else {
-            error
-        }
-    })?;
+    let changes = cell_changes(file, targets, &assignments, limits)
+        .map_err(|error| cell_type::spelled(props, error))?;
     // An explicit merge list may name rectangles away from the added cell.
     // Only publish the add if its own address also acquired content.
     if matches!(operation, Operation::Add)

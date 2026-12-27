@@ -345,8 +345,6 @@ pub enum EditError {
     Relocation(litchi_numbers::table::relocation::Error),
     /// A merge or unmerge.
     Merges(litchi_numbers::table::merge::transaction::Error),
-    /// A literal text display format.
-    TextFormat(litchi_numbers::cell::data_format::text::transaction::Error),
     /// A decimal display format.
     NumberFormat(litchi_numbers::cell::data_format::number::transaction::Error),
     /// A percentage display format.
@@ -379,7 +377,6 @@ impl fmt::Display for EditError {
             Self::Relocation(error) => error.fmt(formatter),
             Self::Merges(error) => error.fmt(formatter),
             Self::NumberFormat(error) => error.fmt(formatter),
-            Self::TextFormat(error) => error.fmt(formatter),
             Self::PercentageFormat(error) => error.fmt(formatter),
             Self::Formula(error) => error.fmt(formatter),
             Self::Create(error) => error.fmt(formatter),
@@ -402,7 +399,6 @@ impl EditError {
             Self::Relocation(error) => error,
             Self::Merges(error) => error,
             Self::NumberFormat(error) => error,
-            Self::TextFormat(error) => error,
             Self::PercentageFormat(error) => error,
             Self::Formula(error) => error,
             Self::Create(error) => error,
@@ -436,10 +432,6 @@ impl EditError {
             Self::Order(error) => family!(error, litchi_numbers::sheet::order::Error),
             Self::Relocation(error) => family!(error, litchi_numbers::table::relocation::Error),
             Self::Merges(error) => family!(error, litchi_numbers::table::merge::transaction::Error),
-            Self::TextFormat(error) => family!(
-                error,
-                litchi_numbers::cell::data_format::text::transaction::Error
-            ),
             Self::NumberFormat(error) => {
                 family!(
                     error,
@@ -1273,28 +1265,28 @@ pub(crate) fn cell_write(key: &str, value: &PropValue<'_>) -> Result<Option<Cell
 
 /// A decimal or percentage display format parsed from a format code.
 enum DisplayFormat {
-    Text,
+    Text(String),
     Number(Number),
     Percentage(Percentage),
     /// `null`, `General`: back to the inherited/automatic format.
     Reset,
 }
 
-/// Parse `0`, `0.00`, `#,##0.0`, `0%`, `0.0%`, `General`.
-fn display_format(value: &PropValue<'_>) -> Result<DisplayFormat> {
+/// Parse `@`, `0`, `0.00`, `#,##0.0`, `0%`, `0.0%`, `General`.
+fn display_format(key: &str, value: &PropValue<'_>) -> Result<DisplayFormat> {
     let Some(code) = super::write::text(value, "numberFormat")? else {
         return Ok(DisplayFormat::Reset);
     };
     let invalid = || {
         refusal(
             Code::InvalidValue,
-            "`numberFormat` takes `General`, a decimal code (`0`, `0.00`, `#,##0.00`) or a percentage code (`0%`, `0.0%`)",
+            "`numberFormat` takes `General`, `@`, a decimal code (`0`, `0.00`, `#,##0.00`) or a percentage code (`0%`, `0.0%`)",
         )
         .with_property_wire("numberFormat".to_owned())
     };
     let code = code.trim();
     if code == "@" {
-        return Ok(DisplayFormat::Text);
+        return Ok(DisplayFormat::Text(key.to_owned()));
     }
     if code.eq_ignore_ascii_case("general") {
         return Ok(DisplayFormat::Reset);
@@ -1424,7 +1416,7 @@ pub(crate) fn set(
                     .or_default()
                     .push(write.change(address.position()));
             } else if key.eq_ignore_ascii_case("numberformat") {
-                staged.formats.push((address, display_format(value)?));
+                staged.formats.push((address, display_format(key, value)?));
             } else if key.eq_ignore_ascii_case("comment") {
                 staged
                     .comments
@@ -1600,9 +1592,9 @@ fn commit_staged(chain: &mut Chain<Package>, staged: Staged) -> Result<()> {
         let sheet = SheetSelector::index(address.sheet);
         let table = TableSelector::index(address.table);
         match format {
-            DisplayFormat::Text => typed::set_text(chain, address, true)?,
+            DisplayFormat::Text(key) => typed::set_text(chain, address, Some(&key))?,
             DisplayFormat::Reset if typed::text_format(&chain.package, address) => {
-                typed::set_text(chain, address, false)?
+                typed::set_text(chain, address, None)?
             },
             DisplayFormat::Percentage(value) => {
                 let error = |error| edit_error(EditError::PercentageFormat(error));

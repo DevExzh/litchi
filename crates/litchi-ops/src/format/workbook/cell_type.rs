@@ -104,3 +104,16 @@ pub(crate) fn boolean(text: &str) -> Option<bool> {
         spells(["false", "no", "0"]).then_some(false)
     }
 }
+
+/// Keep the spelling of a type error detected after combining all assignments.
+#[cfg(any(feature = "xls", feature = "ods"))]
+pub(crate) fn spelled(props: &crate::Props<'_>, error: crate::Error) -> crate::Error {
+    if error.property_wire() == Some("type")
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("type"))
+    {
+        return error.with_property_wire(key.as_str());
+    }
+    error
+}

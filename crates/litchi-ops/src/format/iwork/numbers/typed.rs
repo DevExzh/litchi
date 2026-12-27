@@ -87,7 +87,7 @@ pub(super) fn prepare<'a>(
         }
     } else if let Some(text) = token {
         let literal = match props.get(Key::wire("numberFormat")) {
-            Some(code) => code.as_text() == Some("@"),
+            Some(code) => code.as_text().map(str::trim) == Some("@"),
             None => stored.is_some() && text_format(package, address),
         };
         if literal {
@@ -120,15 +120,23 @@ pub(super) fn text_format(package: &Package, address: Address) -> bool {
 pub(super) fn set_text(
     chain: &mut super::Chain<Package>,
     address: Address,
-    on: bool,
+    key: Option<&str>,
 ) -> Result<()> {
-    let error =
-        |e| super::edit_error(super::EditError::TextFormat(e)).with_property_wire("numberFormat");
+    use litchi_numbers::cell::data_format::text::transaction::Error;
+    let error = |e| {
+        let code = match e {
+            Error::Refused(_) | Error::InvalidSource { .. } => Code::UnsupportedProperty,
+            Error::Limit { .. } => Code::LimitExceeded,
+            _ => Code::InternalError,
+        };
+        refusal(code, "cannot edit the Text format of this Numbers cell")
+            .with_property_wire(key.unwrap_or("numberFormat"))
+    };
     let edit = chain
         .package
         .edit_table_cell_text_format(address.sheet, address.table, address.position())
         .map_err(error)?;
-    let edit = if on {
+    let edit = if key.is_some() {
         edit.set(litchi_numbers::cell::data_format::Text)
     } else {
         edit.clear()

@@ -247,7 +247,8 @@ pub(super) fn set_cells_with_limits(
                 if matches!(cell.value(), NativeValue::Blank) {
                     continue;
                 }
-                typed::convert(cell.value().clone(), *kind).map_err(|e| typed::spelled(props, e))?
+                typed::convert(cell.value().clone(), *kind)
+                    .map_err(|e| cell_type::spelled(props, e))?
             },
             CellAssignment::Clear => unreachable!("clear handled above"),
             CellAssignment::Runs(_) | CellAssignment::Formula(_) => {
@@ -419,7 +420,10 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                         return Err(duplicate_cell_property("type"));
                     }
                     if cell_type == CellType::RichText {
-                        return Err(typed::unsupported(props, "use runs to write XLS rich text"));
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "use runs to write XLS rich text",
+                        ));
                     }
                     Ok(())
                 },
@@ -557,7 +561,8 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
         assignment = match assignment {
             CellAssignment::Noop => CellAssignment::Retype(kind),
             CellAssignment::Value(value) => {
-                let value = typed::convert(value, kind).map_err(|e| typed::spelled(props, e))?;
+                let value =
+                    typed::convert(value, kind).map_err(|e| cell_type::spelled(props, e))?;
                 staged_bytes = staged_bytes.max(WRITE_ENTRY_OVERHEAD + native_value_bytes(&value));
                 CellAssignment::Value(value)
             },

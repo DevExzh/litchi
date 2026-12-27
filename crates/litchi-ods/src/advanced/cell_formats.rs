@@ -157,13 +157,13 @@ static CODES: &[&str] = &[
 ];
 
 fn data_markup(name: &str, code: &str) -> litchi_core::Result<String> {
-    use super::DataStyleNode;
+    use super::{DataStyleNode, NUMBER};
     let name = name.to_owned();
     let decimal_places =
         u8::try_from(code.matches('0').count().saturating_sub(1)).unwrap_or_default();
     match code {
         "@" => Ok(format!(
-            r#"<number:text-style style:name="{name}"><number:text-content/></number:text-style>"#
+            r#"<number:text-style xmlns:number="{NUMBER}" xmlns:style="{STYLE}" style:name="{name}"><number:text-content/></number:text-style>"#
         )),
         "yyyy-mm-dd" => super::data_style_markup(&DataStyleNode::Date { name }),
         "hh:mm:ss" => super::data_style_markup(&DataStyleNode::Time {

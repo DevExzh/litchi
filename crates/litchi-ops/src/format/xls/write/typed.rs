@@ -19,23 +19,6 @@ pub(super) fn conflict(message: &'static str) -> Error {
         .with_format(FileFormat::Xls)
 }
 
-pub(super) fn spelled(props: &Props<'_>, error: Error) -> Error {
-    match props
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("type"))
-    {
-        Some((key, _)) => error.with_property_wire(key.as_str()),
-        None => error,
-    }
-}
-
-pub(super) fn unsupported(props: &Props<'_>, message: &'static str) -> Error {
-    spelled(
-        props,
-        Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Xls),
-    )
-}
-
 pub(super) fn text_format(file: &Xls, xf: u16) -> bool {
     super::super::node::styles(file)
         .is_ok_and(|styles| crate::view::sheet::display::xls(styles.formatting, xf) == "@")
