@@ -559,3 +559,30 @@ fn moving_an_offset_only_span_retains_its_physical_size() {
         assert!(xml.contains(mark), "{mark}");
     }
 }
+
+#[test]
+fn resizing_a_repeated_row_keeps_one_copy_of_the_objects() {
+    let book = repeated(3, 1, r#"<draw:rect draw:name="Box"/><office:annotation/>"#);
+    for (key, val, row) in [
+        ("height", "40pt", "4"),
+        ("hidden", "true", "3"),
+        ("height", "23pt", "5"),
+    ] {
+        let changed = book
+            .set(
+                format!("/Sheet1/row[{row}]").as_str(),
+                props! {Key::wire(key)=>val},
+            )
+            .must();
+        for path in [PIC, SHAPE] {
+            assert_eq!(prop(&changed, path, "y").as_deref(), Some("2"));
+        }
+        for mark in ["<draw:frame ", "<draw:rect ", "<office:annotation"] {
+            assert_eq!(
+                part(&changed, "content.xml").matches(mark).count(),
+                1,
+                "{mark}"
+            );
+        }
+    }
+}

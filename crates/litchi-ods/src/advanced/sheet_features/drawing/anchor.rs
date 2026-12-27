@@ -29,7 +29,7 @@ pub(in crate::advanced::sheet_features) fn objects(
     })
 }
 
-fn within(
+pub(in crate::advanced::sheet_features) fn within(
     xml: &str,
     spans: &[Span],
     run: &RowRun,
@@ -101,7 +101,16 @@ fn within(
         raw
     };
     let split = tag.len() - usize::from(tag.ends_with("/>"));
-    let rest = raw.split_off(split);
+    let rest = if range.start == span.start && range.end == span.tag_end && !body.is_empty() {
+        // A row layout edit replaces just the opening tag.
+        if n == first {
+            body.to_owned()
+        } else {
+            plain.clone()
+        }
+    } else {
+        raw.split_off(split)
+    };
     add(n, 1, &raw, &rest);
     add(n + 1, run.repeat - (n - first) - 1, tag, &plain);
     let markup = run_markup(xml, span, run.first, run.repeat, repeat, &parts)?;
