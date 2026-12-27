@@ -66,19 +66,25 @@ impl Projection {
 
 impl Scanner<'_> {
     pub(super) fn literal(&mut self, raw: &str, start: usize) {
+        // Keep stretches with a one-to-one byte mapping together. Only
+        // split where collapsing or XML escaping can change that mapping.
         let mut begin = 0;
-        let mut space = raw.starts_with(xml_space);
-        for (i, ch) in raw.char_indices() {
-            if xml_space(ch) != space || ch == '>' {
-                if i > begin {
+        for (i, c) in raw.char_indices() {
+            if c == ' '
+                && i > begin
+                && raw
+                    .as_bytes()
+                    .get(i + 1)
+                    .is_some_and(|b| !b.is_ascii_whitespace())
+            {
+                continue;
+            }
+            if xml_space(c) || c == '>' {
+                if begin < i {
                     self.text(&raw[begin..i], start + begin, start + i);
                 }
-                begin = i;
-                space = xml_space(ch);
-                if ch == '>' {
-                    self.text(">", start + i, start + i + 1);
-                    begin += 1;
-                }
+                self.text(&raw[i..i + 1], start + i, start + i + 1);
+                begin = i + 1;
             }
         }
         if begin < raw.len() {
