@@ -42,38 +42,6 @@ pub(crate) fn write(
     source: &super::model::SourceDeck,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_ppt::Package> {
-    use litchi_ppt::{SourceLimitKind, SourceLimits};
-    let deck = &source.deck;
-    let limit = litchi_ppt::sound_collection::MAX_AGGREGATE_SOUND_BYTES
-        .min(SourceLimits::DEFAULT_MAX_RECORD_PAYLOAD_BYTES);
-    let (mut builder, bytes) = assemble(source, recorder, limit)?;
-    let result = builder.build();
-    drop(builder);
-    // The complete Document record also contains drawings and metadata. If
-    // these consume part of the sound budget, retry with the measured space
-    // left in that record and report only the final pass.
-    let result = match result {
-        Err(litchi_ppt::Error::Limit {
-            kind: SourceLimitKind::RecordPayloadBytes,
-            observed,
-            maximum,
-        }) if bytes > 0 && !source.media.is_empty() => {
-            *recorder = Recorder::new(recorder.options());
-            super::pptx::record_deck(deck, recorder)?;
-            let budget = bytes.saturating_sub(observed.saturating_sub(maximum));
-            assemble(source, recorder, budget)?.0.build()
-        },
-        result => result,
-    };
-    let package = result.map_err(|error| Error::write(FileFormat::Ppt, error))?;
-    finish(package, deck, recorder)
-}
-
-fn assemble(
-    source: &super::model::SourceDeck,
-    recorder: &mut Recorder<'_>,
-    budget: usize,
-) -> Result<(Builder, usize)> {
     let deck = &source.deck;
     let width = i32::try_from(deck.width).unwrap_or(i32::MAX);
     let height = i32::try_from(deck.height).unwrap_or(i32::MAX);
@@ -83,11 +51,16 @@ fn assemble(
         builder: Builder::with_dimensions(width, height),
         fonts: HashMap::new(),
         pictures: HashMap::new(),
-        sounds: sounds::Sounds::new(&source.media, budget),
+        sounds: sounds::Sounds::new(&source.media),
     };
     let masters = writer.masters()?;
     writer.write(&masters)?;
-    Ok((writer.builder, writer.sounds.bytes))
+    let package = writer
+        .builder
+        .build()
+        .map_err(|error| Error::write(FileFormat::Ppt, error))?;
+    drop(writer.builder);
+    finish(package, deck, recorder)
 }
 
 fn verify_shapes(package: &litchi_ppt::Package, recorder: &mut Recorder<'_>) -> Result<()> {
@@ -658,18 +631,19 @@ impl Writer<'_, '_, '_> {
                     .map_err(write_error)?;
             }
         }
-        if deck.masters.iter().any(|master| !master.layouts.is_empty()) {
-            // PPT has no layout parts. Layout-only content is reported above
-            // while representable master text stays on its selected master.
-            self.recorder
-                .degraded(Category::Themes, Location::Document, Reason::Approximated)?;
-        }
         for show in &deck.custom_shows {
             self.builder.add_custom_show(PptCustomShow {
                 name: show.name.clone(),
                 slide_indices: show.slides.clone(),
             });
             self.recorder.converted(Category::SlideShows, 1);
+        }
+        self.sounds.publish(&mut self.builder, self.recorder)?;
+        if deck.masters.iter().any(|master| !master.layouts.is_empty()) {
+            // PPT has no layout parts. Layout-only content is reported above
+            // while representable master text stays on its selected master.
+            self.recorder
+                .degraded(Category::Themes, Location::Document, Reason::Approximated)?;
         }
         if let Some(metadata) = &deck.metadata {
             // The converted deck is authored by litchi, not the source
@@ -1141,35 +1115,26 @@ impl Writer<'_, '_, '_> {
                         )?;
                         return Ok(());
                     };
-                    let object = match self.sounds.frame(&mut self.builder, payload) {
-                        Ok(object) => object,
-                        Err(reason) => {
-                            self.recorder.unmapped(
-                                Category::Media,
-                                location,
-                                &format!("{name} ({reason:?})"),
-                            )?;
-                            return Ok(());
-                        },
+                    let Some(target) = payload.target.as_deref().filter(|_| {
+                        payload.media_kind == Some(super::model::MediaKind::Audio)
+                            && matches!(payload.content_type.as_str(), "audio/wav" | "audio/x-wav")
+                    }) else {
+                        self.recorder.unmapped(Category::Media, location, name)?;
+                        return Ok(());
                     };
-                    self.builder
-                        .add_external_media(
+                    let index = self.sounds.reference(target, name, location);
+                    let preview = match fallback {
+                        Some(image) => self.picture(image.0, location)?,
+                        None => None,
+                    };
+                    self.sounds.frame(
+                        index,
+                        sounds::Frame {
                             slide,
-                            emu_to_points(frame.x),
-                            emu_to_points(frame.y),
-                            emu_to_points(frame.cx).max(1),
-                            emu_to_points(frame.cy).max(1),
-                            object,
-                        )
-                        .map_err(write_error)?;
-                    if let Some(image) = fallback
-                        && let Some(id) = self.picture(image.0, location)?
-                    {
-                        self.builder
-                            .set_last_media_preview(slide, id)
-                            .map_err(write_error)?;
-                    }
-                    self.recorder.converted(Category::Media, 1);
+                            rect: frame,
+                            preview,
+                        },
+                    );
                     return Ok(());
                 }
                 if let ShapeKind::Opaque {

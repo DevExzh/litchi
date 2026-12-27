@@ -302,3 +302,21 @@ fn shared_media_keeps_writer_ids_and_precedes_the_environment() {
         &[1001, 1033, 1010, 2020, 1035]
     );
 }
+
+#[test]
+fn sound_budget_counts_the_document_and_every_shared_frame() {
+    let mut writer = Builder::new();
+    writer.add_slide().unwrap();
+    let n = 64 * 1024 * 1024;
+    let waves = [(n, 1), (n, 1), (n, 1), (n - 128, 1), (n - 1232, 2)];
+    assert_eq!(writer.fitting_waves(&waves).unwrap(), 3);
+    let bytes = write(&mut writer).unwrap();
+    let mut ole = OleFile::open(Cursor::new(bytes), OleFileLimits::default()).unwrap();
+    let stream = ole.open_stream(&["PowerPoint Document"]).unwrap();
+    let base = 8 + u32::from_le_bytes(stream[4..8].try_into().unwrap()) as usize;
+    let last = n - base - 40 - 4 * (68 + 40);
+    let mut exact = [(n, 1), (n, 1), (n, 1), (last, 1)];
+    assert_eq!(writer.fitting_waves(&exact).unwrap(), 4);
+    exact[3].1 += 1;
+    assert_eq!(writer.fitting_waves(&exact).unwrap(), 3);
+}

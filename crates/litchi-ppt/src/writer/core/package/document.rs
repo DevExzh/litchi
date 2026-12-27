@@ -226,3 +226,59 @@ impl Builder {
         })
     }
 }
+
+impl Builder {
+    /// Count the prefix of new WAV resources that fits a presentation before
+    /// any sounds are registered. Each pair gives the encoded bytes and the
+    /// number of external media frames sharing that part. The writer uses
+    /// the name `media.wav` for these resources.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid document or an existing sound collection.
+    pub fn fitting_waves(&self, waves: &[(usize, usize)]) -> Result<usize, WriteError> {
+        if waves.is_empty() {
+            return Ok(0);
+        }
+        let plan = self.document_plan()?;
+        if !plan.sound_id_mapping.is_empty() {
+            return Err(WriteError::InvalidData(
+                "plan WAV parts before registering sounds".into(),
+            ));
+        }
+        // Both SoundCollection and ExObjList have an eight-byte header
+        // and a twelve-byte seed atom. Frame anchors live in Slide records.
+        let mut bytes = plan.doc_container.len() as usize + 20;
+        let mut have_objects = !self.hyperlinks.is_empty()
+            || !plan.chart_plans.is_empty()
+            || !plan.ole_plans.is_empty()
+            || !plan.media_plans.is_empty();
+        let limits = crate::writer::sound_collection::SoundCollectionLimits::default();
+        let mut total = 0usize;
+        let mut objects = plan.media_plans.len();
+        for (index, &(size, frames)) in waves.iter().enumerate() {
+            if frames != 0 && !have_objects {
+                bytes += 20;
+                have_objects = true;
+            }
+            // Sound, three CString atoms and SoundData, including the UTF-16
+            // name, ".WAV" and decimal ID. Each ExWAVAudioEmbedded is 40 bytes.
+            let overhead = 5 * 8 + 2 * (9 + 4 + 1 + (index + 1).ilog10() as usize);
+            bytes = bytes
+                .saturating_add(overhead)
+                .saturating_add(size)
+                .saturating_add(frames.saturating_mul(40));
+            total = total.saturating_add(size);
+            objects = objects.saturating_add(frames);
+            if index >= limits.max_sounds
+                || objects > crate::external_media::MAX_EXTERNAL_MEDIA_OBJECTS
+                || size > limits.max_sound_bytes
+                || total > limits.max_aggregate_sound_bytes
+                || bytes > crate::SourceLimits::DEFAULT_MAX_RECORD_BYTES
+            {
+                return Ok(index);
+            }
+        }
+        Ok(waves.len())
+    }
+}

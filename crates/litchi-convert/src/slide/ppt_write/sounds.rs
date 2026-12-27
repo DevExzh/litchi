@@ -1,87 +1,148 @@
-//! Register a PPTX audio part once, keeping a separate frame for each use.
+//! Plan shared sounds in first-use order before registering any audio.
 
-use crate::report::{Reason, TargetLimit};
+use crate::error::Result;
+use crate::report::{Category, Location, Recorder};
 use litchi_ppt::external_media::{EmbeddedWav, Media, Object};
 use litchi_ppt::sound_collection::MAX_SOUND_BYTES;
-use litchi_ppt::writer::Builder;
-use litchi_pptx::authoring::{MediaKind, OpaquePayload};
+use litchi_ppt::writer::{Builder, PictureId};
+use litchi_pptx::authoring::Xfrm;
 use litchi_pptx::media_parts::Data;
 use std::collections::HashMap;
 
+use super::{emu_to_points, write_error};
+
+struct Resource<'a> {
+    data: &'a [u8],
+    name: String,
+    location: Location,
+    duration: Option<u32>,
+    frames: usize,
+    id: u32,
+}
+
+pub(super) struct Frame {
+    pub slide: usize,
+    pub rect: Xfrm,
+    pub preview: Option<PictureId>,
+}
+
 pub(super) struct Sounds<'a> {
     media: &'a HashMap<String, Data>,
-    budget: usize,
-    parts: HashMap<String, EmbeddedWav>,
-    pub(super) bytes: usize,
+    index: HashMap<String, usize>,
+    resources: Vec<Resource<'a>>,
+    frames: Vec<(usize, Frame)>,
 }
 
 impl<'a> Sounds<'a> {
-    pub(super) fn new(media: &'a HashMap<String, Data>, budget: usize) -> Self {
+    pub(super) fn new(media: &'a HashMap<String, Data>) -> Self {
         Self {
             media,
-            budget,
-            bytes: 0,
-            parts: HashMap::new(),
+            index: HashMap::new(),
+            resources: Vec::new(),
+            frames: Vec::new(),
         }
     }
 
-    pub(super) fn frame(
+    pub(super) fn reference(&mut self, target: &str, name: &str, location: Location) -> usize {
+        if let Some(&index) = self.index.get(target) {
+            return index;
+        }
+        let data = self.media.get(target).map_or(&[][..], Data::as_slice);
+        let index = self.resources.len();
+        self.index.insert(target.into(), index);
+        self.resources.push(Resource {
+            data,
+            name: name.into(),
+            location,
+            duration: super::super::wave::duration(data),
+            frames: 0,
+            id: 0,
+        });
+        index
+    }
+
+    pub(super) fn frame(&mut self, index: usize, frame: Frame) {
+        self.resources[index].frames += 1;
+        self.frames.push((index, frame));
+    }
+
+    pub(super) fn publish(
         &mut self,
         builder: &mut Builder,
-        payload: &OpaquePayload,
-    ) -> Result<Object, Reason> {
-        if payload.media_kind != Some(MediaKind::Audio)
-            || !matches!(payload.content_type.as_str(), "audio/wav" | "audio/x-wav")
-        {
-            return Err(Reason::NotRepresentable);
+        recorder: &mut Recorder<'_>,
+    ) -> Result<()> {
+        if self.resources.is_empty() {
+            return Ok(());
         }
-        let target = payload.target.as_deref().ok_or(Reason::UnreadableSource)?;
-        let data = self
-            .media
-            .get(target)
-            .ok_or(Reason::UnreadableSource)?
-            .as_slice();
-        if let Some(wave) = self.parts.get(target) {
-            return Ok(Object::EmbeddedWav(*wave));
+        let mut sizes = Vec::new();
+        for entry in &self.resources {
+            if entry.duration.is_some() && entry.data.len() <= MAX_SOUND_BYTES {
+                sizes.push((entry.data.len(), entry.frames));
+            }
         }
-        let total = self.bytes.saturating_add(data.len());
-        check_size(data.len(), MAX_SOUND_BYTES)?;
-        check_size(total, self.budget)?;
-        let duration_ms = super::super::wave::duration(data).ok_or(Reason::UnreadableSource)?;
-        let id = builder
-            .add_embedded_sound("media.wav", data.to_vec())
-            .map_err(|_| Reason::NotRepresentable)?;
-        self.bytes = total;
-        let wave = EmbeddedWav {
-            media: Media {
-                id: 1,
-                loop_playback: false,
-                rewind_after_playing: false,
-                narration: false,
-                unused: [0, 0],
-            },
-            sound_id: Some(id.get()),
-            duration_ms,
-        };
-        self.parts.insert(target.to_owned(), wave);
-        Ok(Object::EmbeddedWav(wave))
+        let mut slots = builder.fitting_waves(&sizes).map_err(write_error)?;
+        for entry in &mut self.resources {
+            let loss = if entry.duration.is_none() {
+                "invalid WAV"
+            } else if entry.data.len() > MAX_SOUND_BYTES {
+                "WAV exceeds 64 MiB"
+            } else if slots == 0 {
+                "PPT sound collection or document limit"
+            } else {
+                slots -= 1;
+                entry.id = builder
+                    .add_embedded_sound("media.wav", entry.data.to_vec())
+                    .map_err(write_error)?
+                    .get();
+                continue;
+            };
+            recorder.unmapped(
+                Category::Media,
+                entry.location,
+                &format!("{} ({loss})", entry.name),
+            )?;
+        }
+        for (index, frame) in self.frames.drain(..) {
+            let sound = &self.resources[index];
+            if sound.id == 0 {
+                continue;
+            }
+            let object = Object::EmbeddedWav(EmbeddedWav {
+                media: Media {
+                    id: 1,
+                    loop_playback: false,
+                    rewind_after_playing: false,
+                    narration: false,
+                    unused: [0, 0],
+                },
+                sound_id: Some(sound.id),
+                duration_ms: sound.duration.unwrap_or_default(),
+            });
+            let rect = frame.rect;
+            builder
+                .add_external_media(
+                    frame.slide,
+                    emu_to_points(rect.x),
+                    emu_to_points(rect.y),
+                    emu_to_points(rect.cx).max(1),
+                    emu_to_points(rect.cy).max(1),
+                    object,
+                )
+                .map_err(write_error)?;
+            if let Some(id) = frame.preview {
+                builder
+                    .set_last_media_preview(frame.slide, id)
+                    .map_err(write_error)?;
+            }
+            recorder.converted(Category::Media, 1);
+        }
+        Ok(())
     }
-}
-
-fn check_size(size: usize, limit: usize) -> Result<(), Reason> {
-    if size > limit {
-        return Err(Reason::ExceedsTargetLimit {
-            limit: TargetLimit::RecordSize,
-            value: size as u64,
-            maximum: limit as u64,
-        });
-    }
-    Ok(())
 }
 
 /// PPT stores the two ends of each media anchor in signed eighths of a
 /// point. Check the coordinates after rounding to the writer's whole points.
-pub(super) fn fits_anchor(frame: &litchi_pptx::authoring::Xfrm) -> bool {
+pub(super) fn fits_anchor(frame: &Xfrm) -> bool {
     fn fits(start: i64, length: i64) -> bool {
         let points = |v: i64| v.saturating_add(6350).div_euclid(12_700);
         let left = points(start);
