@@ -681,7 +681,7 @@ fn nested_literal_hyperlinks_protect_sheet_and_name_references() {
                 .add("/", defined("Budget", "workbook"))
                 .unwrap()
                 .file;
-            let formula = format!(r#"SUM((("{dest}")),"Go")"#);
+            let formula = format!(r#"HYPERLINK((("{dest}")),"Go")"#);
             let source = if in_name {
                 book.add(
                     "/",
@@ -697,16 +697,7 @@ fn nested_literal_hyperlinks_protect_sheet_and_name_references() {
             }
             .unwrap()
             .file;
-            let mut workbook = workbook_stream(&source);
-            // The authoring route cannot emit HYPERLINK. Keep both arguments
-            // and replace the variable-argument function index in the test input.
-            let i = workbook
-                .windows(6)
-                .position(|b| b == b"Go\x42\x02\x04\x00")
-                .unwrap()
-                + 4;
-            workbook[i..i + 2].copy_from_slice(&359u16.to_le_bytes());
-            let file = open_owner(&compound(workbook), true);
+            let file = open_owner(&source.to_bytes().unwrap(), true);
             let err = file
                 .set(path, props! {Key::wire("NaMe")=>"Renamed"})
                 .unwrap_err();
