@@ -1,0 +1,88 @@
+//! Slide destinations in the live document and in stored edits.
+use litchi_core::Position;
+use litchi_core::patch::{BlobLimits, PatchLimits};
+use litchi_ppt::{NamedShows, Package, writer};
+
+const NAV: &[u8] = include_bytes!(
+    "../../../test-data/microsoft-office/powerpoint/powerpoint-navigation-review.ppt"
+);
+
+fn shows(package: &Package) -> NamedShows {
+    let presentation = package.presentation().unwrap();
+    NamedShows::parse(presentation.live_document_ref().unwrap())
+        .unwrap()
+        .unwrap_or_default()
+}
+
+#[test]
+fn removal_and_replacement_prune_the_wire_ids_and_replay() {
+    let source = Package::from_bytes(NAV).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_slide(Position::new(5)).unwrap();
+    edit.remove_slide(Position::new(3)).unwrap();
+    edit.insert_slide(Position::new(4)).unwrap();
+    let result = edit.commit().unwrap();
+    let mut expected = shows(&source);
+    expected.shows[1].slide_ids = Some(vec![256]);
+    assert_eq!(shows(result.package()), expected);
+    assert_eq!(
+        result
+            .package()
+            .apply(&result.patch().inverse())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap(),
+        NAV
+    );
+    let limits = PatchLimits::new(
+        BlobLimits::new(100, 1 << 24, 1 << 26),
+        1 << 20,
+        64,
+        8,
+        4096,
+        8 << 20,
+    );
+    let stored = result.patch().to_durable(limits).unwrap();
+    let replay = source.apply_durable(&stored).unwrap();
+    assert_eq!(
+        replay.package().to_bytes().unwrap(),
+        result.package().to_bytes().unwrap()
+    );
+    let restored = replay.package().apply_durable(&stored.inverse()).unwrap();
+    assert_eq!(shows(restored.package()), shows(&source));
+}
+
+#[test]
+fn replacement_after_reopen_is_not_a_show_member() {
+    let source = Package::from_bytes(NAV).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_slide(Position::new(5)).unwrap();
+    let deleted = edit.commit().unwrap().into_package();
+    let mut edit = deleted.edit().unwrap();
+    edit.insert_slide(Position::new(5)).unwrap();
+    let added = edit.commit().unwrap().into_package();
+    let view = added.presentation().unwrap();
+    assert_eq!(view.custom_shows().unwrap()[1].slide_indices, [3, 0]);
+    assert_ne!(view.slide_at(5).unwrap().unwrap().slide_id(), 261);
+}
+
+#[test]
+fn every_occurrence_is_removed_but_the_show_and_its_order_survive() {
+    let mut writer = writer::Builder::new();
+    for _ in 0..3 {
+        writer.add_slide().unwrap();
+    }
+    writer.add_custom_show(writer::CustomShow::new("repeated", &[2, 1, 0, 1, 2]));
+    writer.add_custom_show(writer::CustomShow::new("empty", &[1, 1]));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut bytes).unwrap();
+    let source = Package::from_bytes(bytes.get_ref()).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.remove_slide(Position::new(1)).unwrap();
+    let deleted = edit.commit().unwrap().into_package();
+    let named = shows(&deleted);
+    assert_eq!(named.shows[0].slide_ids, Some(vec![258, 256, 258]));
+    assert_eq!(named.shows[1].name, "empty");
+    assert_eq!(named.shows[1].slide_ids, None);
+}

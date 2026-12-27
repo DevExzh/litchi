@@ -102,8 +102,8 @@ impl Transaction {
         }
         let first_persist =
             next_persist_id(&self.allocation_base, &self.working, &self.inserted_records)?;
-        let first_slide = next_slide_id(&self.document)?;
         let last = u32::try_from(payloads.len() - 1).unwrap_or(u32::MAX);
+        let first_slide = self.available_slide_id(next_slide_id(&self.document)?, last)?;
         if first_persist.saturating_add(last) > 0x000f_ffff
             || first_slide.saturating_add(last) > 0x7fff_ffff
         {

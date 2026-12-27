@@ -691,6 +691,7 @@ mod fonts;
 mod grids;
 mod insert;
 mod layout;
+mod navigation;
 mod notes;
 mod objects;
 mod order;
@@ -3186,9 +3187,10 @@ impl Transaction {
         for (persist_id, record) in &self.inserted_records {
             editor.insert_persisted_record(*persist_id, record.clone())?;
         }
-        let mut document_bytes = blank::register_inserted_drawings(
-            document_commit.snapshot().bytes(),
+        let mut document_bytes = navigation::publication(
+            document_commit.snapshot(),
             &self.inserted_records,
+            &self.structural,
         )?;
         let picture_stream = if self.inserted_pictures.is_empty() {
             None
@@ -3351,9 +3353,10 @@ impl Transaction {
         for (persist_id, record) in &self.inserted_records {
             editor.insert_persisted_record(*persist_id, record.clone())?;
         }
-        let mut document_bytes = blank::register_inserted_drawings(
-            document_commit.snapshot().bytes(),
+        let mut document_bytes = navigation::publication(
+            document_commit.snapshot(),
             &self.inserted_records,
+            &self.structural,
         )?;
         let picture_stream = if self.inserted_pictures.is_empty() {
             None
