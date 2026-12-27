@@ -16,6 +16,9 @@ use quick_xml::{
 };
 use std::{collections::HashMap, ops::Range};
 
+mod pattern;
+pub use pattern::Pattern;
+
 // Positive indices follow DrawingML preset order. Zero denotes a solid
 // stroke or no marker and needs no resource. Dash lengths are percentages
 // of the line width, with one long segment followed by zero to two dots.
@@ -55,7 +58,7 @@ fn identify(
     reader: &ResolvedReader<'_>,
     tag: &BytesStart<'_>,
     marker: bool,
-) -> Option<(String, Option<usize>)> {
+) -> Option<(String, Option<usize>, Option<Pattern>)> {
     let mut name = None;
     let mut rect = true;
     // Two counts, then three lengths in percent of the line width.
@@ -102,6 +105,7 @@ fn identify(
             }
         }
     }
+    let mut custom = None;
     let index = if marker {
         let boxed = |w, h| {
             let view = view.as_deref().unwrap_or_default();
@@ -120,16 +124,25 @@ fn identify(
                 .position(|&(_, size, d)| boxed(size, size) && path.as_deref() == Some(d))
         }
     } else {
-        DASHES.iter().position(|&(_, len, gap, n)| {
+        let preset = DASHES.iter().position(|&(_, len, gap, n)| {
             let [dots1, dots2, len1, len2, distance] = numbers;
             rect && dots1 == Some(1.)
                 && dots2.unwrap_or(0.) == f64::from(n)
                 && len1 == Some(f64::from(len))
                 && distance == Some(f64::from(gap))
                 && (n == 0 || len2 == Some(100.))
-        })
+        });
+        if rect
+            && (preset.is_none()
+                || name
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with("LitchiPattern_")))
+        {
+            custom = Pattern::from_odf(numbers);
+        }
+        preset.filter(|_| custom.is_none())
     };
-    Some((name?, index))
+    Some((name?, index, custom))
 }
 
 /// Named line resources and the insertion point in an ODF styles part.
@@ -137,6 +150,7 @@ fn identify(
 pub struct Outline {
     pub fills: area::Index,
     names: [HashMap<String, Option<usize>>; 2],
+    patterns: HashMap<String, Pattern>,
     insertion: Range<usize>,
     writable: bool,
     standalone: bool,
@@ -232,10 +246,13 @@ impl Outline {
                         if out.names[kind].len() >= 65536 {
                             return None;
                         }
-                        if let Some((name, index)) = identify(&reader, &tag, kind == 1) {
+                        if let Some((name, index, pattern)) = identify(&reader, &tag, kind == 1) {
                             aggregate += name.len();
                             if aggregate > 16 * 1024 * 1024 {
                                 return None;
+                            }
+                            if let Some(pattern) = pattern {
+                                out.patterns.insert(name.clone(), pattern);
                             }
                             if out.names[kind].insert(name, index).is_some() {
                                 out.writable = false;
@@ -273,6 +290,19 @@ impl Outline {
         )
     }
 
+    /// A non-preset dash in percentages of line width.
+    pub fn pattern(&self, name: &str) -> Option<Pattern> {
+        self.patterns.get(name).copied()
+    }
+
+    /// Reserve a stable name without replacing a producer's resource.
+    pub fn pattern_name(&self, pattern: Pattern) -> Option<String> {
+        let name = pattern.name();
+        (self.writable
+            && (!self.names[0].contains_key(&name) || self.pattern(&name) == Some(pattern)))
+        .then_some(name)
+    }
+
     /// The resource name for an edit, unless a conflicting definition exists.
     pub fn name(&self, key: Attr, preset: usize) -> Option<&'static str> {
         let i = preset.checked_sub(1)?;
@@ -290,6 +320,7 @@ impl Outline {
 #[derive(Default)]
 pub struct Required {
     presets: u16,
+    patterns: Vec<Pattern>,
     additions: Vec<area::Fill>,
     flat: bool,
     angles: area::Angles,
@@ -319,7 +350,12 @@ impl Required {
     pub fn include(&mut self, properties: &[(Attr, String)]) {
         for (attr, name) in properties {
             let index = match attr {
-                Attr::StrokeDash => DASHES.iter().position(|d| d.0 == name),
+                Attr::StrokeDash => {
+                    if let Some(pattern) = Pattern::from_name(name) {
+                        self.patterns.push(pattern);
+                    }
+                    DASHES.iter().position(|d| d.0 == name)
+                },
                 Attr::MarkerStart | Attr::MarkerEnd => MARKERS
                     .iter()
                     .position(|m| m.0 == name)
@@ -339,7 +375,7 @@ impl Required {
     pub fn publish(mut self, bytes: Vec<u8>) -> Result<Vec<u8>> {
         let retire = self.retired.iter().any(|s| !s.is_empty());
         let fills = retire || !self.additions.is_empty();
-        if self.presets == 0 && !fills {
+        if self.presets == 0 && self.patterns.is_empty() && !fills {
             return Ok(bytes);
         }
         let source = OwnedPackage::from_bytes(bytes)?;
@@ -389,6 +425,12 @@ impl Required {
             }
         }
         let mut written = std::collections::HashSet::new();
+        for pattern in self.patterns {
+            let name = index.pattern_name(pattern).ok_or_else(refused)?;
+            if index.pattern(&name).is_none() && written.insert(name.clone()) {
+                pattern.write(&name, &mut added);
+            }
+        }
         for fill in self.additions {
             let name = index.fills.name(&fill);
             if index.fills.get(fill.reference(), &name).is_none() && written.insert(name.clone()) {
