@@ -189,73 +189,33 @@ fn chart_previews_do_not_trigger_picture_replay() {
 }
 
 #[test]
-fn an_overfull_grid_and_its_pictures_share_the_replay_limit() {
-    let row = r#"<table:table-row><table:table-cell office:value-type="string"><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">hello</text:p></table:table-cell></table:table-row>"#;
-    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
-    let source = super::structure::input("", "", &row.repeat(limit + 1), "", "");
-    let book = source
-        .add("/S", NewNode::wire("picture").prop(Key::wire("src"), PNG))
+fn picture_budget_never_changes_existing_grid_commands() {
+    let styles = r#"<style:style xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" style:name="Fancy" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>"#;
+    let row = format!(
+        r#"<table:table-row><table:table-cell table:style-name="Fancy" office:value-type="string"><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">{}</text:p></table:table-cell></table:table-row>"#,
+        "X".repeat(25000)
+    );
+    let grid = super::structure::input(styles, "", &row.repeat(75), "", "");
+    let original = grid.dump().must();
+    let book = grid
+        .add(
+            "/S",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("cropLeft"), 20),
+        )
         .must()
         .file;
     let dump = book.dump().must();
-    assert_eq!(dump.items().len(), limit);
-    assert!(
-        dump.warnings().iter().any(
-            |e| e.to_string().contains("replay limit") && e.to_string().contains("/sheet[1]/A")
-        )
-    );
-    assert!(
-        dump.items()
-            .iter()
-            .all(|item| item.kind.as_deref() != Some("picture"))
-    );
+    assert_eq!(dump.items().len(), original.items().len() + 1);
+    assert_eq!(&dump.items()[..original.items().len()], original.items());
     let blank = litchi_ops::create(litchi_core::FileFormat::Ods).must();
-    let replay = blank
-        .batch(dump.items(), BatchMode::Atomic)
-        .must()
-        .into_file();
-    assert_eq!(prop(&replay, "/S/A1", "value").as_deref(), Some("hello"));
-}
-
-#[test]
-fn expensive_styled_cells_keep_their_values_at_the_picture_history_limit() {
-    let styles = r#"<style:style xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" style:name="Fancy" style:family="table-cell"><style:text-properties fo:font-family="Arial"/></style:style>"#;
-    let row = r#"<table:table-row><table:table-cell table:style-name="Fancy" office:value-type="string"><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">hello</text:p></table:table-cell></table:table-row>"#;
-    for (count, style) in [(2, true), (2000, false)] {
-        let book = super::structure::input(styles, "", &row.repeat(count), "", "")
-            .add("/S", NewNode::wire("picture").prop(Key::wire("src"), PNG))
-            .must()
-            .file;
-        let dump = book.dump().must();
-        let first = dump
-            .items()
-            .iter()
-            .find(|i| i.path.as_deref() == Some("/sheet[1]/A1"))
-            .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let after = blank.batch(dump.items(), mode).must().into_file();
+        assert_eq!(prop(&after, "/S/A75", "font.bold").as_deref(), Some("true"));
         assert_eq!(
-            first
-                .props
-                .as_ref()
-                .unwrap()
-                .get(Key::wire("font.name"))
-                .is_some(),
-            style
-        );
-        assert_eq!(
-            dump.warnings()
-                .iter()
-                .any(|e| e.to_string().contains("cell formatting")
-                    && e.to_string().contains("replay limit")),
-            !style
-        );
-        let blank = litchi_ops::create(litchi_core::FileFormat::Ods).must();
-        let replay = blank
-            .batch(dump.items(), BatchMode::Atomic)
-            .must()
-            .into_file();
-        assert_eq!(
-            prop(&replay, &format!("/S/A{count}"), "value").as_deref(),
-            Some("hello")
+            prop(&after, "/S/picture[1]", "cropLeft").as_deref(),
+            Some("20")
         );
     }
 }

@@ -1,7 +1,7 @@
 //! Replay worksheet settings after cells so consecutive cell writes
 //! can share a transaction.
 
-use super::{Out, Props};
+use super::{BatchItem, Out, Props, trial};
 use crate::{Key, format::ods::Node, transaction::SemanticLimits};
 
 #[derive(Default)]
@@ -29,31 +29,17 @@ impl Layout {
         }
     }
 
-    pub(super) fn finish(self, out: &mut Out, sheets: usize) {
-        if out.format != litchi_core::FileFormat::Ods {
-            return;
+    pub(super) fn finish(mut self, out: &mut Out, sheets: usize) {
+        if !self.pending.is_empty() {
+            self.emit_layout(out, sheets);
         }
+        if !self.pictures.is_empty() {
+            emit_pictures(out, self.pictures, sheets);
+        }
+    }
+
+    fn emit_layout(&mut self, out: &mut Out, sheets: usize) {
         let limits = SemanticLimits::default();
-        // The batch counts the version marker and the grid before it reaches
-        // any drawing. Even omitting every picture cannot free those slots.
-        let limit = limits.max_operations();
-        let overfull = out.items.len() > limit;
-        if let Some(first) = out.items.get(limit) {
-            let path = first
-                .path
-                .as_deref()
-                .or(first.parent.as_deref())
-                .unwrap_or("/");
-            let count = out.items.len() - limit;
-            out.warnings.push(crate::Error::new(
-                crate::Code::UnsupportedElement,
-                format!("dump reached the ODS replay limit at {path} ({count} commands omitted)"),
-            ));
-            out.items.truncate(limit);
-        }
-        if !overfull && self.pending.is_empty() && self.pictures.is_empty() {
-            return;
-        }
         // Charge the text in full, plus a per-item allowance for compressed
         // markup. Charging the entire XML repeatedly would count styles and
         // other omitted parts in every snapshot.
@@ -78,58 +64,84 @@ impl Layout {
             .saturating_add(sheets * 3)
             .saturating_add(self.pending.len());
         let skip = bytes.saturating_mul(snapshots).saturating_mul(2) > limits.max_snapshot_bytes();
-        if skip && (overfull || !self.pictures.is_empty()) {
-            // A style in each assignment forces a separate snapshot per cell.
-            // Keep the values and formulas together when even the grid alone
-            // would use the budget reserved for pictures and layout.
-            let mut first = None;
-            for item in &mut out.items {
-                if let Some(path) = item.path.as_deref()
-                    && path.starts_with("/sheet[")
-                    && path.contains("]/")
-                    && let Some(props) = &mut item.props
-                    && props.len() > 1
-                    && (props.get(Key::wire("value")).is_some()
-                        || props.get(Key::wire("formula")).is_some())
-                {
-                    first.get_or_insert(path);
-                    *props = std::mem::take(props)
-                        .into_iter()
-                        .filter(|(key, _)| matches!(key.as_str(), "value" | "formula"))
-                        .collect();
-                }
-            }
-            if let Some(path) = first {
-                out.warnings.push(crate::Error::new(crate::Code::UnsupportedProperty,
-                    format!("dump skipped ODS cell formatting starting at {path} to stay within the replay limit")));
-            }
-        }
-        for (sheet, props) in self.pending {
+        for (sheet, props) in self.pending.drain(..) {
             if skip || out.items.len() >= limits.max_operations() {
                 out.skip_sheet_format(sheet, "ODS sheet layout or auto-filter at the replay limit");
             } else {
                 out.set(&format!("/sheet[{sheet}]"), props);
             }
         }
-        let remaining = limits
-            .max_snapshot_bytes()
-            .saturating_sub(bytes.saturating_mul(snapshots).saturating_mul(2));
-        let slots = limits.max_operations().saturating_sub(out.items.len() + 1);
-        self.pictures
-            .emit(slots, remaining, bytes, &mut |sheet, props, loss| match (props, loss) {
-                (Some(props), _) => out.add(
-                    &format!("/sheet[{sheet}]"),
-                    crate::ElementKind::Picture,
-                    props,
-                ),
-                (None, Some((i, reason))) => out.warnings.push(crate::Error::new(
-                    crate::Code::UnsupportedProperty,
-                    format!("dump skipped {reason} or unsupported ODS pictures on /sheet[{sheet}]/picture[{i}]"),
-                )),
-                (None, None) => out.skip_sheet_format(
-                    sheet,
-                    "unreplayable ODS pictures or pictures beyond replay limits",
-                ),
-            });
     }
+}
+
+// A picture can refer to a member embedded by an earlier picture. Keep
+// them in order and let trial replay remove only suffixes of this list.
+fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: usize) {
+    let limits = SemanticLimits::default();
+    let required = out.items.len();
+    let slots = limits.max_operations().saturating_sub(required);
+    let mut skipped = vec![false; sheets + 1];
+    let mut owners = Vec::new();
+    pictures.emit(slots, &mut |sheet, props, loss| match (props, loss) {
+        (Some(props), _) => {
+            owners.push(sheet);
+            out.add(
+                &format!("/sheet[{sheet}]"),
+                crate::ElementKind::Picture,
+                props,
+            )
+        },
+        (None, Some((i, reason))) => out.warnings.push(crate::Error::new(
+            crate::Code::UnsupportedProperty,
+            format!(
+                "dump skipped {reason} or unsupported ODS pictures on /sheet[{sheet}]/picture[{i}]"
+            ),
+        )),
+        (None, None) => {
+            skipped[sheet] = true;
+        },
+    });
+    let count = out.items.len() - required;
+    if count != 0 && history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4 {
+        let mut ranks = vec![0; required];
+        ranks.extend((1u32..).take(count));
+        trial::settle(
+            out.format,
+            &mut out.items,
+            &mut ranks,
+            true,
+            &history,
+            &mut |_, rank, _| skipped[owners[rank as usize - 1]] = true,
+        );
+    }
+    for (sheet, omitted) in skipped.into_iter().enumerate() {
+        if !omitted {
+            continue;
+        }
+        out.skip_sheet_format(
+            sheet,
+            "unreplayable ODS pictures or pictures beyond replay limits",
+        );
+    }
+}
+
+// Count both sides of each publication. This only decides when to try
+// replay and how far to retreat after a refusal, never which cells to drop.
+fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+    let mut bytes = 4096usize;
+    let mut total = 0usize;
+    for item in items {
+        bytes = bytes.saturating_add(if item.kind.as_deref() == Some("picture") {
+            4096
+        } else {
+            128
+        });
+        if let Some(props) = &item.props {
+            for (_, value) in props.iter() {
+                bytes = bytes.saturating_add(32 + value.as_text().map_or(0, str::len));
+            }
+        }
+        total = total.saturating_add(bytes.saturating_mul(2));
+    }
+    total
 }

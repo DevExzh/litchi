@@ -1,5 +1,4 @@
-//! Emit pictures after the cells and layout, charging both snapshots of
-//! each independent picture edit. Never put a local file path in a dump.
+//! Emit pictures after the grid in reference order. Never dump a local file path.
 use crate::{
     Key, Props,
     format::ods::{
@@ -35,22 +34,12 @@ impl Pictures {
     }
 
     #[cold]
-    pub(crate) fn emit(
-        mut self,
-        mut slots: usize,
-        mut remaining: usize,
-        mut bytes: usize,
-        send: &mut Sink<'_>,
-    ) {
+    pub(crate) fn emit(mut self, mut slots: usize, send: &mut Sink<'_>) {
         for (file, sheet, count) in std::mem::take(&mut self.sheets) {
-            // Bound all repeated parsing and publication by the same replay budget.
-            let xml = file.format_xml().map_or(usize::MAX, str::len);
-            let cost = bytes.max(xml).saturating_mul(count).saturating_mul(2);
-            if cost > remaining || count > slots {
+            if slots == 0 {
                 send(sheet, None, None);
                 continue;
             }
-            remaining -= cost;
             let Ok(frames) = features::list(&file, (sheet - 1) as u32, Kind::Picture) else {
                 send(sheet, None, None);
                 continue;
@@ -125,15 +114,7 @@ impl Pictures {
                     skip = true;
                     continue;
                 };
-                let growth = 4096
-                    + text * 6
-                    + if self.members.iter().any(|(r, _)| r.path() == path) {
-                        0
-                    } else {
-                        n.min(4 * 1024 * 1024)
-                    };
-                let cost = bytes.saturating_add(growth).saturating_mul(2);
-                if n > 3 * 1024 * 1024 - 8192 || cost > remaining {
+                if n > 3 * 1024 * 1024 - 8192 {
                     skip = true;
                     continue;
                 }
@@ -142,9 +123,7 @@ impl Pictures {
                     continue;
                 };
                 props.push(Key::wire("src"), src);
-                remaining -= cost;
                 slots -= 1;
-                bytes += growth;
                 send(sheet, Some(props), None);
             }
             if (skip && !crop_warning) || offset.is_some() {
