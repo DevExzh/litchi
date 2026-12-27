@@ -97,6 +97,11 @@ Calc uses the cell markers of an anchored ODS picture or shape, while Excel
 uses its saved physical size, so changes to the grid can produce different
 positions or sizes, especially after rotation.
 
+Picture reads resolve alternate XML namespace prefixes. Cell anchoring,
+moving drawings with the grid, image replacement, rotation and picture
+effects require the usual ODS prefixes. If replay would exceed the history
+limit, the dump warns about omitted pictures and keeps the cell formatting.
+
 Set `printTitleRows` to `1:2` and `printTitleCols` to `A:C` on a sheet to
 repeat those rows and columns on each printed page. Set `autoFilter` to
 an A1 range such as `A1:D20` to show filter buttons. Clear the filter

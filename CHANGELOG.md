@@ -919,7 +919,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Resizing or hiding a repeated ODS row no longer duplicates drawings or comments. Picture edits preserve crops with long image headers and respect alternate XML prefixes. Dumps identify the first omitted command or cell format when the grid exceeds replay limits.
+- Resizing or hiding a repeated ODS row with standard prefixes keeps its drawings and comments together. Picture edits preserve crops with long image headers. ODS dumps keep cell formatting when pictures exceed the replay limit.
 - PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports name each affected frame or control when a sound is omitted and list playback settings such as trim and volume that cannot be preserved.
 - Row and column edits in XLS and XLSX now keep merged cells and references at the last row or column aligned with Excel, and undo restores the original XLS ranges.
 - Removing a DOCX section break preserves inherited headers and footers. Batches edit fields and insert paragraphs faster, keep list numbering on replay and retain valid edits when the final section cannot be removed. Warnings identify blocked text boxes and distinct watermarks.
