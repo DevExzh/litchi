@@ -261,14 +261,23 @@ fn the_issues_view_renders_the_validation_report() {
 fn the_issues_view_renders_iwork_validation() {
     use litchi_ops::capabilities::Capabilities;
 
-    let file = create(FileFormat::Pages).unwrap();
-    assert!(file.validate().unwrap().is_valid());
-    assert!(file.view(Mode::Issues).is_ok());
-    assert!(
-        Capabilities::of(FileFormat::Pages)
-            .view(Mode::Issues)
-            .is_supported()
-    );
+    for format in [
+        FileFormat::Pages,
+        #[cfg(feature = "numbers")]
+        FileFormat::Numbers,
+        #[cfg(feature = "keynote")]
+        FileFormat::Keynote,
+    ] {
+        let file = create(format).unwrap();
+        let validation = file.validate().unwrap();
+        assert!(validation.is_valid());
+        assert!(file.view(Mode::Issues).unwrap().contains("0 issues"));
+        assert_eq!(
+            serde_json::to_value(file.view_json(Mode::Issues).unwrap()).unwrap(),
+            serde_json::to_value(validation).unwrap()
+        );
+        assert!(Capabilities::of(format).view(Mode::Issues).is_supported());
+    }
 }
 
 #[test]
