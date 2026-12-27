@@ -23,7 +23,6 @@ fn note_entries_keep_handles_instead_of_inline_character_formats() {
     let mut writer = Builder::new();
     writer.add_footnote(FootnoteEntry::new(1, "one", 1));
     assert!(
-        size_of_val(&writer.footnotes[0])
-            <= size_of::<FootnoteEntry>() + 3 * size_of::<usize>()
+        size_of_val(&writer.footnotes[0]) <= size_of::<FootnoteEntry>() + 3 * size_of::<usize>()
     );
 }
