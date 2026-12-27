@@ -266,11 +266,12 @@ fn rewrite(
             formula_link(None, tokens, extra, replacement)?;
         }
     }
-    // BoundSheet order can differ from the physical sheet order.
+    // BoundSheet order can differ from the physical sheet order. Each key is
+    // the 32-bit stream position followed by the index of the sheet.
     let mut sheets = Vec::new();
-    for sheet in &globals.bounds {
+    for (sheet, index) in globals.bounds.iter().zip(0u64..) {
         if matches!(sheet.kind, 0 | 1) {
-            sheets.push(sheet.position);
+            sheets.push((sheet.position as u64) << 32 | index);
         }
     }
     sheets.sort_unstable();
@@ -278,12 +279,10 @@ fn rewrite(
     // pointer is relocated once. Preserve display, frame, GUID and time.
     let mut spans = Vec::new();
     let mut delta = 0i64;
-    for position in sheets {
-        let tab = globals
-            .bounds
-            .iter()
-            .find(|b| b.position == position)
-            .and_then(|b| crate::sheet_features::read::sheet_name(b.record.payload(bytes)));
+    for key in sheets {
+        let sheet = &globals.bounds[key as u32 as usize];
+        let position = sheet.position;
+        let tab = crate::sheet_features::read::sheet_name(sheet.record.payload(bytes));
         let tab = tab.as_deref();
         let mut links = Vec::new();
         let mut drawing = Vec::new();
