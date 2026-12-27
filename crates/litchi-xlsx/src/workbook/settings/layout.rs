@@ -47,6 +47,31 @@ fn ambiguous() -> crate::Error {
 type Edits = Vec<(Range<usize>, String)>;
 
 impl SheetLayout {
+    /// Read the repeated row and column bands in a sheet-local print title.
+    ///
+    /// # Errors
+    /// Returns an error for an expression that cannot be edited as simple bands.
+    pub fn print_titles(formula: &str, sheet: &str) -> Result<Self> {
+        titles::check_identity(sheet)?;
+        titles::parse(formula, sheet)
+    }
+
+    pub(crate) fn read(xml: &[u8]) -> Result<Self> {
+        if ![
+            b"pageMargins".as_slice(),
+            b"rightToLeft",
+            b"showGridLines",
+            b"showRowColHeaders",
+            b"sheetProtection",
+        ]
+        .iter()
+        .any(|name| memchr::memmem::find(xml, name).is_some())
+        {
+            return Ok(Self::default());
+        }
+        worksheet::read(xml)
+    }
+
     fn has_titles(&self) -> bool {
         self.title_rows.is_some() || self.title_columns.is_some()
     }
@@ -124,5 +149,15 @@ impl Package {
             staged.replace_blob(main.partname(), bytes)?;
         }
         Ok(Commit::new(staged.commit()?))
+    }
+}
+
+impl crate::Worksheet {
+    /// Read the view switches, margins and protection options stored in the worksheet.
+    ///
+    /// # Errors
+    /// Returns an error if the layout is ambiguous or unavailable.
+    pub fn sheet_layout(&self) -> Result<SheetLayout> {
+        SheetLayout::read(crate::workbook::worksheet::xml(self)?)
     }
 }
