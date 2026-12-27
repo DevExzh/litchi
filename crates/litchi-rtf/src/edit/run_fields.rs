@@ -94,7 +94,8 @@ pub(super) fn fallback_prefix(raw: &[u8], count: usize, decoded: usize) -> Resul
         let mut end = raw_start;
         for _ in 0..count {
             if !raw.get(end..end + 4).is_some_and(|part| {
-                part.starts_with(br"\'") && part[2..].iter().all(u8::is_ascii_hexdigit)
+                part.strip_prefix(br"\'")
+                    .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
             }) {
                 return Err(Error::unsupported_source("ambiguous RTF Unicode fallback"));
             }
