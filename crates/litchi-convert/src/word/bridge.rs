@@ -69,6 +69,7 @@ pub(crate) fn record(notices: &[Notice], recorder: &mut Recorder<'_>) -> Result<
             Aspect::Macros => Category::Macros,
             Aspect::Metadata => Category::Metadata,
             Aspect::Sections => Category::Sections,
+            Aspect::Tables => Category::Tables,
             _ => Category::Other,
         };
         let location = match notice.place {
@@ -86,6 +87,7 @@ pub(crate) fn record(notices: &[Notice], recorder: &mut Recorder<'_>) -> Result<
             Cause::Unreadable => Reason::UnreadableSource,
             Cause::Flattened => Reason::FlattenedToText,
             Cause::ReplacedByPicture => Reason::ReplacedByPicture,
+            Cause::Property { name, count } => Reason::FormattingProperty { name, count },
             _ => Reason::NotYetSupported,
         };
         match notice.severity {

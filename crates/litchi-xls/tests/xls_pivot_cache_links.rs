@@ -500,3 +500,197 @@ fn missing_invalid_records_are_reported_on_a_strict_package_open() {
     package.write_to(&mut saved).unwrap();
     assert_eq!(saved, bytes);
 }
+
+#[test]
+fn damaged_pivot_view_and_cache_keep_their_places_between_readable_reports() {
+    let mut bytes = change_stream(&generated_bytes(&[5]), &["Workbook"], |stream| {
+        let mut pos = 0;
+        let mut view = 0;
+        while pos + 4 <= stream.len() {
+            let kind = u16::from_le_bytes(stream[pos..pos + 2].try_into().unwrap());
+            let len = u16::from_le_bytes(stream[pos + 2..pos + 4].try_into().unwrap());
+            if kind == SXVIEW {
+                view += 1;
+            }
+            if kind == 0xb1 && view == 2 {
+                stream[pos + 4] = 3; // Invalid field axis.
+            }
+            if kind == SXVIEW && view == 4 {
+                stream[pos + 4 + 42..pos + 4 + 44].fill(255); // Truncated caption.
+                break;
+            }
+            pos += 4 + usize::from(len);
+        }
+    });
+    let pos = cache_header_offset(&bytes, 3);
+    bytes[pos + 8..pos + 10].fill(0);
+    let reader = Reader::new(Cursor::new(bytes)).unwrap();
+    let views = reader.pivot_reports(0).unwrap();
+    assert_eq!(views.len(), 5);
+    for (i, view) in views.iter().enumerate() {
+        assert_eq!(view.table.name, format!("Pivot{}", i + 1));
+        assert_eq!(view.table.cache_id as usize, i + 1);
+        assert_eq!(
+            view.table.location_ref,
+            format!("A{}:B{}", i * 4 + 5, i * 4 + 6)
+        );
+        assert_eq!(view.settings.layout.is_some(), matches!(i, 0 | 4));
+    }
+    assert_eq!(views[4].table.data_fields[0].field_name, "Value");
+    assert_eq!(reader.worksheet_pivot_tables(0).unwrap().len(), 2);
+}
+
+#[test]
+fn pivot_selection_precedes_the_shared_label_budget_across_tabs() {
+    let reader = Reader::new(Cursor::new(generated_bytes(&[2, 1]))).unwrap();
+    let labels = litchi_sheet::pivot::read::LabelBudget::new();
+    // Leave space for one report after earlier views in a large workbook.
+    assert!(labels.admit(
+        &[],
+        &mut std::iter::empty(),
+        &mut std::iter::once(32 * 1024 * 1024 - 300)
+    ));
+    let mut views = reader.iter_pivot_reports(reader.xls_worksheet(0).unwrap(), labels.clone());
+    let (second, ..) = views.nth(1).unwrap().unwrap();
+    assert_eq!(second.table.name, "Pivot2");
+    assert_eq!(second.table.field_names, ["Value"]);
+    let (third, ..) = reader
+        .iter_pivot_reports(reader.xls_worksheet(1).unwrap(), labels)
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(third.table.name, "Pivot3");
+    assert_eq!(third.table.location_ref, "A5:B6");
+    assert!(third.settings.layout.is_none());
+    assert!(third.table.field_names.is_empty());
+}
+
+#[test]
+fn pivot_sort_direction_and_value_function_follow_their_biff_codes() {
+    use litchi_sheet::pivot::{PivotValueFunction as Function, SortType};
+    use litchi_xls::pivot_table::{SXDI_TYPE, SXVDEX_TYPE};
+    let source = include_bytes!(
+        "../../../test-data/libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls"
+    );
+    for (bits, code, sort, aggregate) in [
+        (0x0600u16, 2u16, SortType::Ascending, Function::Average),
+        (0x0200, 3, SortType::Descending, Function::Max),
+    ] {
+        let bytes = change_stream(source, &["Workbook"], |stream| {
+            let mut pos = 0;
+            let mut first_field = true;
+            while pos + 4 <= stream.len() {
+                let kind = u16::from_le_bytes([stream[pos], stream[pos + 1]]);
+                let len = u16::from_le_bytes([stream[pos + 2], stream[pos + 3]]);
+                let data = &mut stream[pos + 4..pos + 4 + usize::from(len)];
+                if kind == SXVDEX_TYPE && first_field {
+                    let flags = u16::from_le_bytes([data[0], data[1]]);
+                    data[..2].copy_from_slice(&(flags & !0x0600 | bits).to_le_bytes());
+                    first_field = false;
+                }
+                if kind == SXDI_TYPE {
+                    data[2..4].copy_from_slice(&code.to_le_bytes());
+                    break;
+                }
+                pos += 4 + usize::from(len);
+            }
+        });
+        let reader = Reader::new(Cursor::new(bytes)).unwrap();
+        let report = &reader.pivot_reports(0).unwrap()[0];
+        assert_eq!(report.sorted_fields, [("Category".to_owned(), sort)]);
+        assert_eq!(report.table.data_fields[0].function, aggregate);
+    }
+}
+
+#[test]
+fn pivot_collapsed_items_use_the_grouped_cache_heading() {
+    let source = include_bytes!(
+        "../../../test-data/libreoffice-core/sc/qa/unit/data/xls/pivottable_dates_grouping.xls"
+    );
+    let reader = Reader::new(Cursor::new(source.as_slice())).unwrap();
+    let report = &reader.pivot_reports(1).unwrap()[0];
+    assert_eq!(report.collapsed_fields, ["Date2"]);
+}
+
+fn pivot_offsets(stream: &[u8]) -> Vec<usize> {
+    litchi_biff::Records::new(stream, Default::default())
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|r| r.kind().get() == SXVIEW)
+        .map(|r| r.offset())
+        .collect()
+}
+
+#[test]
+fn pivot_field_limit_leaves_the_next_view_and_worksheet_readable() {
+    let bytes = change_stream(&generated_bytes(&[3, 1]), &["Workbook"], |stream| {
+        let start = pivot_offsets(stream)[1];
+        let len = u16::from_le_bytes([stream[start + 2], stream[start + 3]]);
+        let header = &mut stream[start + 4..start + 4 + usize::from(len)];
+        header[22..24].fill(255);
+        assert!(matches!(
+            litchi_xls::pivot_table::parse_sxview(header),
+            Err(litchi_xls::Error::ReaderLimit { limit: 4096, .. })
+        ));
+    });
+    let reader = Reader::new(Cursor::new(bytes)).unwrap();
+    let views = reader.pivot_reports(0).unwrap();
+    assert_eq!(views.len(), 3);
+    assert_eq!(views[0].table.field_names, ["Value"]);
+    assert_eq!(views[1].table.name, "Pivot2");
+    assert_eq!(views[1].table.location_ref, "A9:B10");
+    assert!(views[1].settings.layout.is_none());
+    assert_eq!(views[2].table.field_names, ["Value"]);
+    assert_eq!(
+        reader.pivot_reports(1).unwrap()[0].table.field_names,
+        ["Value"]
+    );
+    assert_eq!(
+        reader
+            .tolerance_report()
+            .count(litchi_xls::WorksheetDefect::PivotTableUnreadable),
+        1
+    );
+}
+
+#[test]
+fn pivot_extension_limit_discards_only_the_oversized_details() {
+    let bytes = change_stream(&generated_bytes(&[2]), &["Workbook"], |stream| {
+        let second = pivot_offsets(stream)[1];
+        let mut extension = vec![0; 4 + 8192];
+        extension[..6].copy_from_slice(&[0x64, 8, 0, 32, 0x64, 8]);
+        stream.splice(second..second, extension.repeat(129));
+    });
+    let reader = Reader::new(Cursor::new(bytes)).unwrap();
+    let views = reader.pivot_reports(0).unwrap();
+    assert_eq!(views.len(), 2);
+    assert_eq!(views[0].table.name, "Pivot1");
+    assert_eq!(views[0].table.location_ref, "A5:B6");
+    assert!(views[0].settings.layout.is_none());
+    assert_eq!(views[1].table.field_names, ["Value"]);
+}
+
+#[test]
+fn pivot_view_limit_keeps_the_excess_header_without_building_another_table() {
+    let bytes = change_stream(&generated_bytes(&[2]), &["Workbook"], |stream| {
+        let offsets = pivot_offsets(stream);
+        let mut view = stream[offsets[0]..offsets[1]].to_vec();
+        let mut extra = Vec::new();
+        for i in 2..=1024u16 {
+            for (offset, row) in [(0, 4), (2, 5), (8, 4), (10, 5)] {
+                view[4 + offset..6 + offset].copy_from_slice(&(row + 4 * i).to_le_bytes());
+            }
+            extra.extend_from_slice(&view);
+        }
+        stream.splice(offsets[1]..offsets[1], extra);
+    });
+    let reader = Reader::new(Cursor::new(bytes)).unwrap();
+    let sheet = reader.xls_worksheet(0).unwrap();
+    assert_eq!(sheet.source_pivot_table_count(), 1025);
+    assert_eq!(sheet.pivot_tables().len(), 1024);
+    let views = reader.pivot_reports(0).unwrap();
+    assert_eq!(views.len(), 1025);
+    assert_eq!(views[1024].table.name, "Pivot2");
+    assert_eq!(views[1024].table.location_ref, "A9:B10");
+    assert!(views[1024].settings.layout.is_none());
+}

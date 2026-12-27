@@ -15,6 +15,7 @@ use litchi_core::xml::escape_xml;
 use litchi_opc::constants::{content_type as ct, relationship_type as rel};
 use litchi_opc::part::Part;
 use litchi_opc::{BlobPart, OpcPackage, PackURI};
+use litchi_spreadsheet_drawing::vml;
 use std::sync::Arc;
 
 pub(super) fn checked_capacity(resource: &'static str, terms: &[usize]) -> Result<usize> {
@@ -31,6 +32,13 @@ fn reserved_vec<T>(capacity: usize, resource: &'static str) -> Result<Vec<T>> {
         .try_reserve_exact(capacity)
         .map_err(|source| Error::Allocation { resource, source })?;
     Ok(values)
+}
+
+/// A part of a worksheet, named from the `xl` folder on.
+#[inline(never)]
+fn related_part(name: &str, content_type: &str, data: Vec<u8>) -> Result<BlobPart> {
+    let name = PackURI::new(format!("/xl/{name}"))?;
+    Ok(BlobPart::new(name, content_type.to_owned(), data))
 }
 
 impl Builder {
@@ -503,6 +511,7 @@ impl Builder {
         xml_maps_plan: &mut crate::writer::xml_maps::XmlMapsWritePlan,
         streams: &mut dyn FnMut(usize) -> Option<CellStream<'a>>,
     ) -> Result<Vec<(u32, u32)>> {
+        let active_position = self.active_position();
         let authored_pivot_tables = self.authored_pivot_tables();
         let worksheet_names = self
             .sheet_order
@@ -705,9 +714,9 @@ impl Builder {
                     }
                 }
 
-                let comments_part = if worksheet.comments().is_empty() {
-                    None
-                } else {
+                let mut related_parts = Vec::new();
+                worksheet.legacy_drawing_rel_id = None;
+                if !worksheet.comments().is_empty() {
                     let comments_name = format!("comments{}.bin", i + 1);
                     sheet_part.relate_to(&format!("../{comments_name}"), rel::COMMENTS);
                     let mut comments_data = Vec::new();
@@ -715,29 +724,44 @@ impl Builder {
                         &mut Encoder::new(&mut comments_data, crate::raw::Limits::DEFAULT),
                         worksheet.comments(),
                     )?;
-                    Some(BlobPart::new(
-                        PackURI::new(format!("/xl/{comments_name}"))?,
-                        "application/vnd.ms-excel.comments".to_string(),
+                    // Excel shows only notes that have a VML shape.
+                    let vml_name = format!("drawings/vmlDrawing{}.vml", i + 1);
+                    worksheet.legacy_drawing_rel_id =
+                        Some(sheet_part.relate_to(&format!("../{vml_name}"), rel::VML_DRAWING));
+                    let vml = vml::notes_drawing(
+                        &mut worksheet
+                            .comments()
+                            .iter()
+                            .map(|c| (c.row, c.col, c.visible)),
+                        worksheet.note_boxes.as_deref(),
+                    );
+                    related_parts.push(related_part(
+                        &comments_name,
+                        "application/vnd.ms-excel.comments",
                         comments_data,
-                    ))
-                };
+                    )?);
+                    related_parts.push(related_part(
+                        &vml_name,
+                        ct::OFC_VML_DRAWING,
+                        vml.into_bytes(),
+                    )?);
+                }
 
                 // Structured tables: one part per table, related from the
                 // worksheet so the BrtListPart records can carry valid rIds.
-                let mut table_parts = Vec::new();
                 if !worksheet.tables().is_empty() {
                     let mut rel_ids = Vec::with_capacity(worksheet.tables().len());
                     for table_ordinal in 0..worksheet.tables().len() {
                         let table_name = format!("tables/table{next_table_index}.bin");
                         next_table_index += 1;
                         rel_ids.push(sheet_part.relate_to(&format!("../{table_name}"), rel::TABLE));
-                        table_parts.push(BlobPart::new(
-                            PackURI::new(format!("/xl/{table_name}"))?,
-                            "application/vnd.ms-excel.table".to_string(),
+                        related_parts.push(related_part(
+                            &table_name,
+                            "application/vnd.ms-excel.table",
                             std::mem::take(
                                 &mut xml_maps_plan.worksheets[i].table_parts[table_ordinal],
                             ),
-                        ));
+                        )?);
                     }
                     worksheet.table_rel_ids = rel_ids;
                 }
@@ -880,6 +904,11 @@ impl Builder {
                     worksheet.set_drawing_rel_id(None);
                 }
 
+                worksheet.active = Some(matches!(
+                    self.sheet_order.get(active_position),
+                    Some(SheetSlot::Worksheet(active)) if *active == i
+                ));
+
                 // Now serialize the worksheet with fully-populated relationship IDs
                 // in the hyperlink records.
                 let mut sheet_data = Vec::new();
@@ -904,10 +933,7 @@ impl Builder {
 
                 package.add_part(Box::new(sheet_part));
                 package.add_part(Box::new(binary_index_part));
-                if let Some(part) = comments_part {
-                    package.add_part(Box::new(part));
-                }
-                for part in table_parts {
+                for part in related_parts {
                     package.add_part(Box::new(part));
                 }
                 if let Some(part) = single_cell_part {

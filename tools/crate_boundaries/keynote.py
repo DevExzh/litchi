@@ -11,6 +11,7 @@ from .common import (
     IWA_CHART_CODEC_PUBLIC_SOURCE,
     IWA_CHART_CODEC_ROOT,
     IWA_PROTOS_FACADE_SOURCE,
+    IWA_SCHEMA_BUILD,
     IWA_TABLE_MERGE_TRANSACTION_SPECS,
     KEYNOTE_CHART_ARRANGEMENT_EXPORT_SOURCES,
     KEYNOTE_CHART_ARRANGEMENT_OWNER_SOURCE,
@@ -29,6 +30,7 @@ from .common import (
     _audit_focused_table_merge_reader_source_topology,
     _audit_focused_table_merge_source_topology,
     _audit_table_merge_transaction_source_topology,
+    _check_projection_provenance,
     _iwork_public_leak,
     _keynote_chart_arrangement_owner_present,
     _mask_rust_cfg_test_items,
@@ -1270,7 +1272,7 @@ KEYNOTE_MOVIE_PLAYBACK_CODEC_TYPES = frozenset(
     }
 )
 KEYNOTE_MOVIE_PLAYBACK_CODEC_MARKER_GROUPS = {
-    "private Buffa/lazy ingress": (
+    "shared lazy Buffa view": (
         "buffa",
         "Buffa",
         "lazy",
@@ -1459,7 +1461,7 @@ KEYNOTE_MOVIE_GEOMETRY_CODEC_TYPES = frozenset(
     }
 )
 KEYNOTE_MOVIE_GEOMETRY_CODEC_MARKER_GROUPS = {
-    "private Buffa/lazy ingress": (
+    "shared lazy Buffa view": (
         "buffa",
         "Buffa",
         "lazy",
@@ -5611,7 +5613,8 @@ KEYNOTE_MEDIA_CREATION_PROJECTION_SOURCE = Path(
     "crates/litchi-iwa-protos/src/buffa-projections/"
     "TSDKeynoteMediaCreationArchive.proto"
 )
-KEYNOTE_MEDIA_CREATION_BUILD_SOURCE = Path("crates/litchi-iwa-protos/build.rs")
+KEYNOTE_MEDIA_CREATION_BUILD_SOURCE = IWA_SCHEMA_BUILD / "projections/creation.rs"
+KEYNOTE_CHART_AXIS_BUILD_SOURCE = IWA_SCHEMA_BUILD / "projections/charts.rs"
 KEYNOTE_MEDIA_CREATION_CODEC_MODULE = "media_creation"
 KEYNOTE_MEDIA_CREATION_GENERATED_MODULE = (
     "buffa_keynote_media_creation_generated"
@@ -7776,7 +7779,7 @@ def _audit_keynote_media_creation_projection(root: Path) -> list[str]:
     projection_path = root / KEYNOTE_MEDIA_CREATION_PROJECTION_SOURCE
     if not projection_path.is_file():
         return [
-            "focused Keynote media-creation codec is missing private Buffa "
+            "focused Keynote media-creation codec is missing shared Buffa "
             f"projection: {KEYNOTE_MEDIA_CREATION_PROJECTION_SOURCE}"
         ]
 
@@ -7938,16 +7941,9 @@ def audit_keynote_media_creation_codec_source_topology(
                     "focused Keynote media-creation Buffa build is missing marker "
                     f"{marker}: {KEYNOTE_MEDIA_CREATION_BUILD_SOURCE}"
                 )
-        for marker in (
-            "fn enforce_keynote_media_creation_projection_provenance(",
-            "enforce_keynote_media_creation_projection_provenance(\n"
-            "        proto_directory,",
-        ):
-            if marker not in build:
-                violations.append(
-                    "focused Keynote media-creation build is missing provenance "
-                    f"marker {marker}: {KEYNOTE_MEDIA_CREATION_BUILD_SOURCE}"
-                )
+        violations.extend(_check_projection_provenance(
+            root, "media", "keynote_media_creation", "focused Keynote media-creation"
+        ))
 
     public_path = root / KEYNOTE_MEDIA_CREATION_CODEC_PUBLIC_SOURCE
     if not public_path.is_file():
@@ -8793,7 +8789,7 @@ def audit_keynote_chart_axis_title_legacy_calls(root: Path = ROOT) -> list[str]:
 
 
 def _keynote_chart_axis_title_check_codec(root: Path) -> list[str]:
-    """Require the private neutral projection and prepared rewrite seam."""
+    """Require the shared neutral projection and prepared rewrite seam."""
 
     codec_path = root / KEYNOTE_CHART_AXIS_TITLE_CODEC_SOURCE
     if not codec_path.is_file():
@@ -9649,7 +9645,7 @@ def audit_keynote_chart_axis_value_settings_legacy_calls(
 def _keynote_chart_axis_value_settings_check_projection(
     root: Path,
 ) -> list[str]:
-    """Require the bounded private Buffa projection and its provenance gate."""
+    """Require the bounded shared Buffa projection and its provenance gate."""
 
     violations: list[str] = []
     projection_path = root / KEYNOTE_CHART_AXIS_VALUE_SETTINGS_PROJECTION_SOURCE
@@ -9678,7 +9674,7 @@ def _keynote_chart_axis_value_settings_check_projection(
         for marker in projection_markers:
             if marker not in projection:
                 violations.append(
-                    "focused Keynote chart value-axis settings private projection is "
+                    "focused Keynote chart value-axis settings shared projection is "
                     f"missing marker {marker}: "
                     f"{KEYNOTE_CHART_AXIS_VALUE_SETTINGS_PROJECTION_SOURCE}"
                 )
@@ -9700,15 +9696,17 @@ def _keynote_chart_axis_value_settings_check_projection(
                 projection,
             ) is None:
                 violations.append(
-                    "focused Keynote chart value-axis settings private projection has "
+                    "focused Keynote chart value-axis settings shared projection has "
                     f"incorrect/missing field {name}={number}: "
                     f"{KEYNOTE_CHART_AXIS_VALUE_SETTINGS_PROJECTION_SOURCE}"
                 )
 
-    build_path = root / Path("crates/litchi-iwa-protos/build.rs")
+    build_path = root / KEYNOTE_CHART_AXIS_BUILD_SOURCE
     build = build_path.read_text(encoding="utf-8") if build_path.is_file() else ""
+    violations.extend(_check_projection_provenance(
+        root, "charts", "keynote_chart_axis_value_settings", "focused Keynote chart value-axis settings"
+    ))
     build_markers = (
-        "enforce_keynote_chart_axis_value_settings_projection_provenance",
         "TSCHChartAxisValueSettingsArchive.proto",
         "generate_views(true)",
         "lazy_views(true)",
@@ -9719,7 +9717,7 @@ def _keynote_chart_axis_value_settings_check_projection(
         if marker not in build:
             violations.append(
                 "focused Keynote chart value-axis settings Buffa build is missing "
-                f"marker {marker}: crates/litchi-iwa-protos/build.rs"
+                f"marker {marker}: {KEYNOTE_CHART_AXIS_BUILD_SOURCE}"
             )
 
     public_path = root / IWA_PROTOS_FACADE_SOURCE
@@ -13377,33 +13375,33 @@ def audit_keynote_slide_media_lifecycle_codec_source_topology(
 def _audit_keynote_media_lifecycle_projection(
     root: Path, projection_path: Path
 ) -> list[str]:
-    """Check native field numbers and the private Buffa build seam."""
+    """Check native field numbers and the shared Buffa build seam."""
 
     violations: list[str] = []
     raw = projection_path.read_text(encoding="utf-8") if projection_path.is_file() else ""
     projection = re.sub(r"//[^\n]*|/\*.*?\*/", "", raw, flags=re.DOTALL)
     if not projection:
         return [
-            "focused Keynote media lifecycle codec is missing private Buffa projection: "
+            "focused Keynote media lifecycle codec is missing shared Buffa projection: "
             f"{KEYNOTE_SLIDE_MEDIA_LIFECYCLE_PROJECTION_SOURCE}"
         ]
     for marker in ("syntax = \"proto2\"", "package LitchiIwaProjection"):
         if marker not in projection:
             violations.append(
-                "focused Keynote media lifecycle private projection is missing marker "
+                "focused Keynote media lifecycle shared projection is missing marker "
                 f"{marker}: {KEYNOTE_SLIDE_MEDIA_LIFECYCLE_PROJECTION_SOURCE}"
             )
     repeated = re.search(r"\brepeated\b", projection)
     if repeated is not None:
         line_number = projection.count("\n", 0, repeated.start()) + 1
         violations.append(
-            "focused Keynote media lifecycle private projection must not expose generated "
+            "focused Keynote media lifecycle shared projection must not expose generated "
             f"repeated views: {KEYNOTE_SLIDE_MEDIA_LIFECYCLE_PROJECTION_SOURCE}:{line_number}"
         )
     for message, fields in KEYNOTE_SLIDE_MEDIA_LIFECYCLE_PROJECTION_MESSAGES.items():
         if re.search(rf"\bmessage\s+{re.escape(message)}\s*\{{", projection) is None:
             violations.append(
-                "focused Keynote media lifecycle private projection is missing message "
+                "focused Keynote media lifecycle shared projection is missing message "
                 f"{message}: {KEYNOTE_SLIDE_MEDIA_LIFECYCLE_PROJECTION_SOURCE}"
             )
             continue
@@ -13414,12 +13412,12 @@ def _audit_keynote_media_lifecycle_projection(
                 projection,
             ) is None:
                 violations.append(
-                    "focused Keynote media lifecycle private projection has incorrect or "
+                    "focused Keynote media lifecycle shared projection has incorrect or "
                     f"missing field {message}.{field}={number}: "
                     f"{KEYNOTE_SLIDE_MEDIA_LIFECYCLE_PROJECTION_SOURCE}"
                 )
 
-    build_path = root / Path("crates/litchi-iwa-protos/build.rs")
+    build_path = root / KEYNOTE_MEDIA_CREATION_BUILD_SOURCE
     build = build_path.read_text(encoding="utf-8") if build_path.is_file() else ""
     build_route = re.search(
         r"(?s)\blet\s+buffa_keynote_media_lifecycle_out_directory\b.*?"
@@ -13430,7 +13428,7 @@ def _audit_keynote_media_lifecycle_projection(
     if build_route is None:
         violations.append(
             "focused Keynote media lifecycle Buffa build is missing its dedicated route: "
-            "crates/litchi-iwa-protos/build.rs"
+            f"{KEYNOTE_MEDIA_CREATION_BUILD_SOURCE}"
         )
         build_focus = ""
     else:
@@ -13448,7 +13446,7 @@ def _audit_keynote_media_lifecycle_projection(
         if marker not in build_focus:
             violations.append(
                 "focused Keynote media lifecycle Buffa build is missing marker "
-                f"{marker}: crates/litchi-iwa-protos/build.rs"
+                f"{marker}: {KEYNOTE_MEDIA_CREATION_BUILD_SOURCE}"
             )
     budget_function = re.search(
         r"(?s)\bfn\s+enforce_keynote_media_lifecycle_projection_budget\b.*?"
@@ -13467,7 +13465,7 @@ def _audit_keynote_media_lifecycle_projection(
         if marker not in budget_source:
             violations.append(
                 "focused Keynote media lifecycle Buffa budget is missing marker "
-                f"{marker}: crates/litchi-iwa-protos/build.rs"
+                f"{marker}: {KEYNOTE_MEDIA_CREATION_BUILD_SOURCE}"
             )
     public_path = root / IWA_PROTOS_FACADE_SOURCE
     public = public_path.read_text(encoding="utf-8") if public_path.is_file() else ""

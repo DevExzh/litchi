@@ -16,7 +16,7 @@ mod chpx_position_hresi_effect_writer_tests {
             ..CharacterFormatting::default()
         };
         let mut fonts = FontTableBuilder::new();
-        let grpprl = build_chpx_grpprl(&formatting, &mut fonts);
+        let grpprl = build_chpx_grpprl(&formatting, &mut fonts).unwrap();
         let mut expected = Vec::new();
         expected.extend_from_slice(&SPRM_C_HPS_POS.to_le_bytes());
         expected.extend_from_slice(&(-3168i16).to_le_bytes());

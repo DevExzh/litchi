@@ -10,6 +10,9 @@ use litchi_core::{FileFormat, Position};
 use litchi_ppt::comments::{CommentChange, DateTime, NewComment};
 use litchi_ppt::text_edit::TextLanguage;
 
+mod insert;
+pub(super) use insert::add_run;
+
 use super::super::Ppt;
 use super::super::elements::Element;
 use super::super::node::Node;
@@ -652,15 +655,17 @@ fn plan_hyperlinks(
             file.slide_count()?,
             limits,
         )?;
+        let mut owner = link_owner(node)?;
         let current = match node.element_item() {
             Some(Element::Hyperlink { click, .. }) => Some(click.as_ref().clone()),
-            Some(Element::Run { piece, .. }) => {
+            Some(Element::Run { piece, body, .. }) => {
                 if let Some(((start, end), click)) = super::super::elements::run_click(node)? {
-                    if start != piece.start || end != piece.end {
+                    if !piece.owns_link(body, start, end) {
                         return Err(unsupported_target(
                             "the text hyperlink spans a different run range",
                         ));
                     }
+                    owner.range = Some((start, end));
                     Some(click)
                 } else {
                     None
@@ -689,7 +694,7 @@ fn plan_hyperlinks(
                 Some(click)
             },
         };
-        owners.push(super::Plan::Element(Action::Link(link_owner(node)?, click)));
+        owners.push(super::Plan::Element(Action::Link(owner, click)));
     }
     Ok(owners)
 }
@@ -783,12 +788,14 @@ impl RunValues {
 }
 
 fn admit_run(
+    op: Operation,
     file: &Ppt,
     props: &Props<'_>,
     limits: &SemanticLimits,
     fonts: &mut NewFonts,
 ) -> Result<RunValues> {
     use super::super::spec::{RUN_WRITE_TABLE, RunSetter};
+    let unsupported = |reason| Error::new(Code::UnsupportedProperty, reason);
     let mut style = litchi_ppt::text_edit::TextStyle::default();
     let format = &mut style.character;
     let mut script = None;
@@ -809,19 +816,41 @@ fn admit_run(
             .with_property_wire(entry.spec.name));
         }
         assigned |= bit;
+        // Validate against the shared vocabulary before narrowing a valid
+        // request to the single bit available in a binary character style.
+        let mut entry = *entry;
+        if entry.spec.name == "underline" {
+            entry.spec.ty =
+                crate::value::ValueType::Token(&crate::format::presentation_values::UNDERLINE);
+        }
         entry
-            .prepare(Operation::Set, value, |setter, scalar| {
+            .prepare(op, value, |setter, scalar| {
                 match (setter, scalar) {
                     (RunSetter::Language, Some(Scalar::Text(tag))) => {
                         language = Some(TextLanguage::from_tag(tag).ok_or_else(|| {
-                            invalid(
-                                "a PPT proofing language needs a tag with a Windows language ID",
-                            )
-                            .with_property_wire("lang")
+                            if tag.trim().is_empty()
+                                || tag.len() > 1024
+                                || litchi_core::metadata::keywords::Lang::new(tag).is_err()
+                            {
+                                invalid("invalid proofing language tag")
+                            } else {
+                                unsupported(
+                                    "no matching Windows language identifier for this PPT language",
+                                )
+                            }
                             .with_suggestion("for example en-US or ja-JP")
                         })?);
                     },
                     (RunSetter::Font, Some(Scalar::Text(name))) => {
+                        if matches!(op, Operation::Add)
+                            && name.len() <= 1024
+                            && !name.contains(char::is_control)
+                            && name.encode_utf16().count() > 31
+                        {
+                            return Err(unsupported(
+                                "PPT typefaces are limited to 31 UTF-16 units",
+                            ));
+                        }
                         let index = fonts.index(file, name)?;
                         let slot = if entry.spec.name == "font.ea" {
                             &mut style.east_asian_font
@@ -829,22 +858,33 @@ fn admit_run(
                             &mut style.font
                         };
                         if slot.replace(index).is_some() {
-                            return Err(invalid("overlapping font assignments"));
+                            return Err(invalid("the script typeface conflicts with font"));
                         }
                     },
                     (RunSetter::Baseline, Some(value)) => {
                         if script.is_some() || style.baseline.is_some() {
-                            return Err(invalid("overlapping baseline assignments"));
+                            return Err(unsupported("conflicting PowerPoint property assignments"));
                         }
                         let n = match value {
-                            Scalar::Text(s) => crate::value::parse_integer(
-                                s.strip_suffix('%').unwrap_or(s),
-                            )
-                            .ok()
-                            .filter(|n| (-100..=100).contains(n))
-                            .ok_or_else(|| {
-                                invalid("baseline is an integral percentage between -100 and 100")
-                            })? as i16,
+                            Scalar::Text(s) => {
+                                let value = s.trim();
+                                let number = value.strip_suffix('%').unwrap_or(value);
+                                let n = crate::value::parse_number(number)
+                                    .ok()
+                                    .filter(|n| n.abs() <= 100.0);
+                                if matches!(value, "super" | "sub" | "none" | "false")
+                                    || n.is_some_and(|n| n.fract() != 0.0)
+                                {
+                                    return Err(unsupported(
+                                        "PPT baseline requires a whole percentage",
+                                    ));
+                                }
+                                n.ok_or_else(|| {
+                                    invalid(
+                                        "baseline is an integral percentage between -100 and 100",
+                                    )
+                                })? as i16
+                            },
                             Scalar::Bool(enabled) => {
                                 script = Some(Script {
                                     subscript: entry.spec.name == "subscript",
@@ -875,10 +915,23 @@ fn admit_run(
                     (RunSetter::Bold, Some(Scalar::Bool(value))) => format.bold = Some(value),
                     (RunSetter::Italic, Some(Scalar::Bool(value))) => format.italic = Some(value),
                     (RunSetter::Underline, Some(Scalar::Token(value))) => {
-                        format.underline = Some(value != "none");
+                        format.underline = Some(match value {
+                            "single" => true,
+                            "none" => false,
+                            _ => {
+                                return Err(unsupported(
+                                    "PPT supports only single underline or none",
+                                ));
+                            },
+                        });
                     },
                     (RunSetter::Size, Some(Scalar::Length(length))) => {
                         let points = length.points();
+                        if matches!(op, Operation::Add) && points.fract() != 0.0 {
+                            return Err(unsupported(
+                                "a PPT run size must be a whole number of points",
+                            ));
+                        }
                         if !(1.0..=4000.0).contains(&points) || points.fract() != 0.0 {
                             return Err(invalid(
                                 "a PPT run size is a whole number of points from 1 to 4000",
@@ -894,6 +947,9 @@ fn admit_run(
                             format.color = Some([rgba.red(), rgba.green(), rgba.blue()]);
                         },
                         _ => {
+                            if matches!(op, Operation::Add) {
+                                return Err(unsupported("a PPT run color is an opaque RGB color"));
+                            }
                             return Err(invalid("a PPT run color is an opaque RGB color")
                                 .with_suggestion("for example 1F4E79"));
                         },
@@ -902,7 +958,11 @@ fn admit_run(
                 }
                 Ok(())
             })
-            .map_err(|error| error.with_format(FileFormat::Ppt))?;
+            .map_err(|error| {
+                error
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(key.as_str())
+            })?;
     }
     if text.as_deref() == Some("")
         && (language.is_some() || script.is_some() || style != Default::default())
@@ -1061,7 +1121,7 @@ pub(super) fn body_values<'a>(
             "set the text and its character formatting in separate edits",
         ));
     }
-    let mut values = admit_run(file, &character, limits, fonts)?;
+    let mut values = admit_run(Operation::Set, file, &character, limits, fonts)?;
     values.style.paragraph = pf;
     Ok((rest, values.style, values.language))
 }
@@ -1145,7 +1205,7 @@ fn plan_runs(
     let mut ranges = Vec::with_capacity(nodes.len());
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {
-        let values = admit_run(file, &assignments.at(i), limits, fonts)?;
+        let values = admit_run(Operation::Set, file, &assignments.at(i), limits, fonts)?;
         staged = staged.saturating_add(values.text.as_ref().map_or(0, String::len));
         bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let (Some(target), Some(Element::Run { body, piece, .. })) =

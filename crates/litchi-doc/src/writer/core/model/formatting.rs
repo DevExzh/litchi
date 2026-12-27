@@ -92,6 +92,10 @@ pub struct CharacterFormatting {
     /// The symbol-font character a special character draws
     /// (`sprmCSymbol`): the font name and the character code.
     pub symbol: Option<(String, u16)>,
+    /// Further properties, written after those above: for example the
+    /// underline color, a border, shading or an emphasis mark. A value that
+    /// names a font or a style is refused.
+    pub values: Vec<crate::body_text::CharacterValue<'static>>,
     // Future enhancement: Additional properties (color, strikethrough, subscript, superscript, etc.)
 }
 

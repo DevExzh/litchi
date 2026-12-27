@@ -216,7 +216,7 @@ impl Builder {
                     ..Default::default()
                 },
                 font_builder,
-            );
+            )?;
             chpx_entries.push((fc_story_start, fc_marker_end, marker_grpprl));
 
             let runs = if entry.runs.is_empty() {
@@ -243,7 +243,7 @@ impl Builder {
                 chpx_entries.push((
                     fc_body_start,
                     fc_body_end,
-                    codec::build_chpx_grpprl(&formatting, font_builder),
+                    codec::build_chpx_grpprl(&formatting, font_builder)?,
                 ));
             }
             text_stream.extend_from_slice(&0x000Du16.to_le_bytes());

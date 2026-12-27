@@ -144,17 +144,23 @@ impl<'a> Assignments<'a> {
         staged: &mut super::Staged,
         node: Option<&super::Node<'a>>,
         index: usize,
-        value: &PropValue<'_>,
+        assignment: (&str, &PropValue<'_>),
         props: &Props<'_>,
-        supplied: &str,
+        body: litchi_odt::body::Body<'_>,
     ) -> Result<bool> {
+        let (supplied, value) = assignment;
         let before = self.seen;
         check(&mut self.seen, index, value, supplied)?;
-        if (42..=44).contains(&index) {
+        if matches!(index, 42..=44 | 46) {
             staged.reads_paragraph = true;
-            if before & (7 << 42) == 0 {
-                staged.paragraph_properties.numbering =
-                    super::lists::request(props, node, supplied)?;
+            if before & (23 << 42) == 0 {
+                staged.paragraph_properties.numbering = super::lists::request(
+                    props,
+                    node,
+                    supplied,
+                    body,
+                    &mut staged.paragraph_properties.list_index,
+                )?;
             }
             return Ok(true);
         }

@@ -490,20 +490,23 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 };
                 Ok(found(index.and_then(|i| nodes.into_iter().nth(i))))
             },
-            (Kind::Document, _, Kind::Section) => {
+            (Kind::Document | Kind::Body, _, Kind::Section) => {
                 let sections = doc.reader()?.sections();
-                let Some(index) = pick(select, sections.len()) else {
+                // Like DOCX, the body path addresses just the final layout.
+                // Keep its logical index for edits, header slots and borders.
+                let base = if parent.kind == Kind::Body {
+                    sections.len().saturating_sub(1)
+                } else {
+                    0
+                };
+                let Some(index) = pick(select, sections.len() - base) else {
                     return Ok(Lookup::NotApplicable);
                 };
                 Ok(found(index.and_then(|index| {
-                    sections.get(index).map(|section| {
-                        Node::top(
-                            doc,
-                            Kind::Section,
-                            Item::Section(section),
-                            Position::new(index),
-                        )
-                    })
+                    let index = base + index;
+                    sections
+                        .get(index)
+                        .map(|section| section_node(doc, index, section))
                 })))
             },
             (Kind::Body, _, Kind::TextBox) => {
@@ -672,7 +675,21 @@ impl<'f> Inspect<'f> for Nav<'f> {
 // Parts and marks
 // ---------------------------------------------------------------------------
 
-/// The text boxes and shapes listed after the body's blocks, when wanted.
+/// The body's section uses the same path and edit index as a direct lookup.
+pub(super) fn section_node<'f>(
+    doc: &'f Doc,
+    index: usize,
+    section: &'f litchi_doc::section::Section,
+) -> Node<'f> {
+    Node::top(
+        doc,
+        Kind::Section,
+        Item::Section(section),
+        Position::new(index),
+    )
+}
+
+/// The text boxes, shapes and final section after the body blocks.
 pub(super) fn tail<'f>(
     parent: &Node<'f>,
     wants: &dyn Fn(Kind) -> bool,
@@ -695,6 +712,11 @@ pub(super) fn tail<'f>(
         for (index, anchor) in doc.reader()?.shape_positions().iter().enumerate() {
             nodes.push(parent.child(Kind::Shape, Item::Shape(anchor), Position::new(index)));
         }
+    }
+    if wants(Kind::Section)
+        && let Some((last, earlier)) = doc.reader()?.sections().split_last()
+    {
+        nodes.push(section_node(doc, earlier.len(), last));
     }
     Ok((!nodes.is_empty()).then_some(nodes))
 }
@@ -770,16 +792,6 @@ pub(super) fn root_marks<'f>(
                 Kind::Revision,
                 Item::Revision(Arc::new(rev)),
                 Position::new(i),
-            ));
-        }
-    }
-    if wants(Kind::Section) {
-        for (index, section) in reader.sections().iter().enumerate() {
-            nodes.push(Node::top(
-                doc,
-                Kind::Section,
-                Item::Section(section),
-                Position::new(index),
             ));
         }
     }

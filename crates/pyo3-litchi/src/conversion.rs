@@ -282,7 +282,7 @@ pub struct ConversionReason {
     /// Zero-based source PivotCache index for a saved-records limit.
     cache_index: Option<u16>,
     /// Number of affected PivotTable formatting or selection rules.
-    count: Option<u16>,
+    count: Option<u32>,
     /// The ignored producer field or qualified unmapped source item.
     field: Option<String>,
     /// The unreadable property-set stream or the omitted compound-file entry.
@@ -349,10 +349,14 @@ impl ConversionReason {
                 result.maximum = Some(*maximum as u64);
             },
             Core::PivotFormattingRules { count } | Core::PivotSelectionRules { count } => {
-                result.count = Some(*count);
+                result.count = Some(u32::from(*count));
             },
             Core::PivotTable { detail } => result.detail = Some((*detail).to_owned()),
             Core::UnmappedSourceItem { name } => result.field = Some(name.clone()),
+            Core::FormattingProperty { name, count } => {
+                result.field = Some((*name).to_owned());
+                result.count = Some(*count);
+            },
             Core::OmittedCompoundEntry { name } => result.stream = Some(name.clone()),
             Core::UnreadableStream { stream, dropped } => {
                 result.stream = Some((*stream).to_owned());

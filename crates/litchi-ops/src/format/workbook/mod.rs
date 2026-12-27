@@ -27,6 +27,9 @@ pub(crate) mod merge;
 pub(crate) mod merge_value;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod objects;
+#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb"))]
+#[path = "objects/pivot.rs"]
+pub(crate) mod pivot;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod rule_cell;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods", feature = "xls"))]

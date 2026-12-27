@@ -1,5 +1,5 @@
+use crate::formula_expr::{Kind, same_sheet::compile_rule};
 use crate::writer::formatting::FillPattern;
-use crate::writer::formula::{FormulaTokenizer, encode_ptg_tokens};
 use crate::{Error, Result};
 
 /// Conditional formatting rule types supported by the XLS writer.
@@ -12,8 +12,8 @@ use crate::{Error, Result};
 pub enum ConditionalFormatType {
     /// Formula that evaluates to TRUE for cells that should be formatted.
     ///
-    /// The formula is written without a leading `=` and is tokenized using
-    /// the shared `FormulaTokenizer` used elsewhere in the XLS writer.
+    /// The formula is written without a leading `=`. Its relative references
+    /// are those of the top left cell of the rule's ranges.
     Formula {
         /// Formula string (without leading `=`).
         formula: String,
@@ -57,8 +57,18 @@ impl ConditionalFormatType {
     ///
     /// Returns `(condition_type, comparison_operator, formula1_bytes, formula2_bytes)`.
     /// The returned byte vectors contain encoded Ptg tokens in RPN order.
-    pub(crate) fn to_biff_payload(&self) -> Result<(u8, u8, Vec<u8>, Vec<u8>)> {
-        let tokenizer = FormulaTokenizer::new();
+    pub(crate) fn to_biff_payload(
+        &self,
+        origin: Option<(u32, u32)>,
+    ) -> Result<(u8, u8, Vec<u8>, Vec<u8>)> {
+        let encode = |formula: &str| {
+            compile_rule(formula, Kind::Format(origin)).map_err(|error| match error {
+                too_long @ Error::StringTooLong { .. } => too_long,
+                error => Error::InvalidData(format!(
+                    "Invalid conditional formatting formula '{formula}': {error}"
+                )),
+            })
+        };
 
         match self {
             ConditionalFormatType::Formula { formula } => {
@@ -66,13 +76,7 @@ impl ConditionalFormatType {
                 let condition_type = 0x02u8;
                 let comparison_op = 0x00u8;
 
-                let tokens = tokenizer.tokenize(formula).map_err(|e| match e {
-                    too_long @ Error::StringTooLong { .. } => too_long,
-                    e => Error::InvalidData(format!(
-                        "Invalid conditional formatting formula '{formula}': {e}"
-                    )),
-                })?;
-                let formula1 = encode_ptg_tokens(&tokens)?;
+                let formula1 = encode(formula)?;
 
                 // Second formula is unused for simple expression-based rules.
                 Ok((condition_type, comparison_op, formula1, Vec::new()))
@@ -89,15 +93,6 @@ impl ConditionalFormatType {
                 if needs_two != formula2.is_some() {
                     return Err(Error::InvalidData("between/not-between conditional format requires two formulas; other comparisons require one".to_string()));
                 }
-                let encode = |formula: &str| -> Result<Vec<u8>> {
-                    let tokens = tokenizer.tokenize(formula).map_err(|error| match error {
-                        too_long @ Error::StringTooLong { .. } => too_long,
-                        error => Error::InvalidData(format!(
-                            "Invalid conditional formatting formula '{formula}': {error}"
-                        )),
-                    })?;
-                    encode_ptg_tokens(&tokens)
-                };
                 Ok((
                     1,
                     operator.code(),
@@ -128,8 +123,10 @@ pub(crate) fn write_legacy_rule<W: std::io::Write>(
     writer: &mut W,
     format_type: &ConditionalFormatType,
     pattern: Option<&ConditionalPattern>,
+    origin: Option<(u32, u32)>,
 ) -> Result<()> {
-    let (condition_type, comparison_op, formula1, formula2) = format_type.to_biff_payload()?;
+    let (condition_type, comparison_op, formula1, formula2) =
+        format_type.to_biff_payload(origin)?;
     let pattern = pattern.map(|pat| {
         (
             pat.pattern as u16,
@@ -167,6 +164,15 @@ pub struct ConditionalFormatRange {
     pub first_col: u16,
     pub last_col: u16,
 }
+/// The cell that relative references of the rules start at.
+pub(crate) fn origin(ranges: &[ConditionalFormatRange]) -> Option<(u32, u32)> {
+    litchi_sheet::formula::rule_origin(
+        ranges
+            .iter()
+            .map(|range| (range.first_row, u32::from(range.first_col))),
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct ConditionalFormatRule {
     pub format_type: ConditionalFormatType,
@@ -284,7 +290,7 @@ mod tests {
         let cf_type = ConditionalFormatType::Formula {
             formula: "A1>0".to_string(),
         };
-        let result = cf_type.to_biff_payload();
+        let result = cf_type.to_biff_payload(None);
         assert!(result.is_ok());
 
         let (condition_type, comparison_op, formula1, formula2) = result.unwrap();
@@ -301,7 +307,7 @@ mod tests {
             formula: "".to_string(),
         };
         // Empty formula should still tokenize (may produce empty tokens)
-        let result = cf_type.to_biff_payload();
+        let result = cf_type.to_biff_payload(None);
         // Result depends on tokenizer behavior
         assert!(result.is_ok() || result.is_err());
     }
