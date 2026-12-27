@@ -1590,6 +1590,7 @@ pub(crate) fn set(
         return Ok(commit);
     }
     let nodes = resolve::<Keynote>(file, target, limits.max_expanded_targets())?;
+    super::super::write::check_targets(props, &nodes)?;
     let mut pending = Pending::default();
     let mut operations = 0_usize;
     for node in &nodes {

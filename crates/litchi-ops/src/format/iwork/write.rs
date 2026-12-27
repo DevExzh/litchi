@@ -669,8 +669,29 @@ pub(crate) fn destination(
     Ok(to)
 }
 
-/// Validate the whole assignment before dropping any matching values.
-pub(super) fn check_assignments(props: &Props<'_>) -> Result<()> {
+/// Check distinct target kinds before staging any writes. Unknown keys
+/// must reach the warning policy with their original spelling.
+pub(super) fn check_targets(props: &Props<'_>, nodes: &[Node<'_>]) -> Result<()> {
+    if props.len() < 2 {
+        return Ok(());
+    }
+    let mut checked = 0_u128;
+    for node in nodes {
+        let bit = 1_u128 << (node.kind_ordinal() & 127);
+        if checked & bit == 0 {
+            let item = node.item();
+            check_assignments(props, item.type_name(), item.props())?;
+            checked |= bit;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_assignments(
+    props: &Props<'_>,
+    kind: &'static str,
+    fields: &[crate::node::spec::PropSpec],
+) -> Result<()> {
     if props.len() < 2 {
         return Ok(());
     }
@@ -678,8 +699,15 @@ pub(super) fn check_assignments(props: &Props<'_>) -> Result<()> {
     for (key, _) in props.iter() {
         let name = key.as_str().to_ascii_lowercase();
         let field = match name.as_str() {
-            "text" | "value" | "formula" => "value".to_owned(),
-            "creator" => "author".to_owned(),
+            "creator" if kind == "metadata" => "author".to_owned(),
+            "text" | "value" | "formula" => {
+                let writable = |field| fields.iter().any(|p| p.name == field && p.access.set);
+                let cell = matches!(kind, "cell" | "tc") && writable("value");
+                if !writable(name.as_str()) && !(cell && name == "text") {
+                    return Err(unwritable(kind, key.as_str()));
+                }
+                if cell { "value".to_owned() } else { name }
+            },
             _ => name,
         };
         if !seen.insert(field) {
@@ -707,7 +735,6 @@ pub(crate) fn set<'p, 'v>(
             "a set needs at least one property",
         ));
     }
-    check_assignments(&props)?;
     match file.owner() {
         #[cfg(feature = "pages")]
         Owner::Pages(package) => super::pages::set(file, package, &target, &props, limits),

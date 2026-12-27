@@ -1334,6 +1334,10 @@ pub(crate) fn set(
         admitted_operations,
         limits.max_operations(),
     )?;
+    match &targets {
+        Targets::EmptyCell(_) => super::write::check_assignments(props, "cell", CELL_PROPS)?,
+        Targets::Nodes(nodes) => super::write::check_targets(props, nodes)?,
+    }
     let cached_formula = match &targets {
         Targets::EmptyCell(_) => cached_formula_write(props, &targets)?,
         Targets::Nodes(nodes) if nodes.iter().any(|node| node.item().type_name() == "cell") => {

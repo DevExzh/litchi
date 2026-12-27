@@ -341,3 +341,34 @@ fn a_matching_cache_still_requires_the_formula() {
         assert_eq!(err.property_wire(), Some("cachedValue"));
     }
 }
+
+#[test]
+fn only_settable_properties_conflict() {
+    for (name, path, unknown) in [
+        ("pages/basic.pages", "/body/p[1]", "FoRMuLa"),
+        ("keynote/basic.key", "/slide[1]/shape[1]", "VaLuE"),
+        (
+            "pages/body-table-cells-native.pages",
+            "/body/tbl[1]/tr[2]/tc[2]",
+            "formula",
+        ),
+        (
+            "keynote/table-discovery.key",
+            "/slide[1]/table[1]/tr[2]/tc[2]",
+            "formula",
+        ),
+    ] {
+        let file = fixture(name);
+        let text = ("text", "Updated");
+        let extra = (unknown, "=1");
+        for pair in [[text, extra], [extra, text]] {
+            let err = file.set(path, Props::from_wire(pair)).unwrap_err();
+            assert_eq!(
+                err.code(),
+                litchi_ops::Code::UnsupportedProperty,
+                "{name} {unknown}"
+            );
+            assert_eq!(err.property_wire(), Some(unknown));
+        }
+    }
+}

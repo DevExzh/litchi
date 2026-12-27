@@ -1179,6 +1179,7 @@ pub(crate) fn set(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     if is_metadata(target) {
+        super::write::check_assignments(props, "metadata", &[])?;
         return set_metadata(file, package, props, limits);
     }
     require_body(package)?;
@@ -1189,6 +1190,7 @@ pub(crate) fn set(
         return Ok(commit);
     }
     let nodes = resolve::<Pages>(file, target, limits.max_expanded_targets())?;
+    super::write::check_targets(props, &nodes)?;
     let mut chain = Chain::new(package.clone());
     let mut pending = Pending::default();
     let mut operations = 0_usize;
