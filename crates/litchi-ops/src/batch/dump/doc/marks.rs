@@ -725,7 +725,7 @@ pub(in crate::batch::dump) fn group_trailing_breaks(out: &mut Out) {
 
 /// Add the commands to the dump, and return whether they fit in its replay.
 pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
-    let marks = std::mem::take(&mut out.doc_marks);
+    let mut marks = std::mem::take(&mut out.doc_marks);
     if marks.skip {
         warn(
             out,
@@ -733,28 +733,25 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
         );
         return true;
     }
-    let added = !marks.items.is_empty() || !marks.contents.is_empty();
-    let story_start = out.items.len();
-    let appended = marks
-        .items
+    let mut stories = marks.items;
+    let appended = stories
         .iter()
         .take_while(|item| {
             item.parent.as_deref() == Some("/body") && item.kind.as_deref() == Some("section")
         })
         .count();
-    out.items.extend(marks.items);
-    for (unused, path, key) in [
-        (marks.unused[0], "/section[1]", "titlePage"),
-        (marks.unused[1], "/", "evenAndOddHeaders"),
-    ] {
-        if unused {
-            out.set(path, Props::new().with(Key::wire(key), false));
-        }
+    let off = |key| Props::new().with(Key::wire(key), false);
+    if marks.unused[0] {
+        set(&mut stories, "/section[1]".to_owned(), off("titlePage"));
+    }
+    if marks.unused[1] {
+        set(&mut stories, "/".to_owned(), off("evenAndOddHeaders"));
     }
     for id in marks.hidden_titles {
-        out.set(
-            &format!("/section[{}]", id + 1),
-            Props::new().with(Key::wire("titlePage"), false),
+        set(
+            &mut stories,
+            format!("/section[{}]", id + 1),
+            off("titlePage"),
         );
     }
     // The last first, so that none moves a paragraph that is named later.
@@ -762,23 +759,41 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
         let props = Props::new()
             .with(Key::wire("instruction"), instruction.trim().to_owned())
             .with(Key::wire("text"), crate::format::doc::CONTENTS_PLACEHOLDER);
-        add(&mut out.items, "/body", "field", props);
-        if let Some(item) = out.items.last_mut() {
+        add(&mut stories, "/body", "field", props);
+        if let Some(item) = stories.last_mut() {
             item.index = i32::try_from(index).ok();
         }
     }
-    let limits = SemanticLimits::default();
-    if added || !marks.paragraphs.is_empty() {
-        let history = super::estimated_history(out, &Props::new(), &limits);
-        if added
-            && (out.items.len() > limits.max_operations()
-                || history.bytes > limits.max_snapshot_bytes())
-        {
-            return false;
+    if !stories.is_empty() || !marks.paragraphs.is_empty() {
+        let limits = SemanticLimits::default();
+        let checked = !stories.is_empty();
+        let fits = |out: &Out, history: &super::History| {
+            out.items.len() <= limits.max_operations()
+                && history.bytes <= limits.max_snapshot_bytes()
+        };
+        let start = out.items.len();
+        out.items.append(&mut stories);
+        let mut history = super::estimated_history(out, &Props::new(), &limits);
+        if checked && !fits(out, &history) {
+            if marks.breaks == 0 {
+                return false;
+            }
+            // The sections give way to the fields, notes, headers and
+            // footers, and the extra formatting of paragraphs with them.
+            let stories = out.items.split_off(start);
+            let mut stories = super::sections::leave_out(out, stories);
+            out.items.append(&mut stories);
+            history = super::estimated_history(out, &Props::new(), &limits);
+            if !fits(out, &history) {
+                return false;
+            }
+            marks.lost |= SECTION;
+            marks.paragraphs.leave_out(out);
+        } else {
+            marks
+                .paragraphs
+                .emit(out, &limits, history, start, appended);
         }
-        marks
-            .paragraphs
-            .emit(out, &limits, history, story_start, appended);
     }
     for (bit, message) in LOST {
         if marks.lost & bit != 0 {

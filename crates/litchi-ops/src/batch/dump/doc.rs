@@ -9,6 +9,7 @@ pub(super) mod lists;
 pub(super) mod marks;
 mod paragraphs;
 pub(super) mod runs;
+mod sections;
 
 pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
     let (document, skipped) = doc::replay_document(source);

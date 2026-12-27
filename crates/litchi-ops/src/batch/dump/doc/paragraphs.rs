@@ -72,6 +72,15 @@ impl Paragraphs {
         base
     }
 
+    pub(super) fn leave_out(self, out: &mut Out) {
+        if !self.groups.is_empty() {
+            warn(
+                out,
+                "dump skipped extra DOC paragraph formatting and marks to keep replay within its limits",
+            );
+        }
+    }
+
     pub(super) fn emit(
         self,
         out: &mut Out,
@@ -99,10 +108,7 @@ impl Paragraphs {
             || growth > limits.max_staged_bytes()
             || history.bytes.saturating_add(additional) > limits.max_snapshot_bytes()
         {
-            warn(
-                out,
-                "dump skipped extra DOC paragraph formatting and marks to keep replay within its limits",
-            );
+            self.leave_out(out);
             return;
         }
         // Once fields, notes or runs split the paragraph, its layout may
