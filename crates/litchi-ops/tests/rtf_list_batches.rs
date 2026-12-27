@@ -228,3 +228,21 @@ fn repeated_removals_follow_survivors() {
         matches_separate(&file, &removes);
     }
 }
+
+#[test]
+fn deferred_failures_name_the_original_command_and_key() {
+    let file = inherited(r"\pard A\par\pard{\*\pn\pnlvlblt{\pntxtb X}}B\par");
+    let json=br#"[{"command":"set","path":"/body/p[1]","props":{"listStyle":"bullet"}},{"command":"set","path":"/body/p[2]","props":{"NuMiD":1}}]"#;
+    let items = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
+    let error = file.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(1), "{error}");
+    assert_eq!(error.property_wire(), Some("NuMiD"));
+    let file = inherited(r"\pard A\par\pard\unknownkeep B\par\pard C\par");
+    let json =
+        br#"[{"command":"remove","path":"/body/p[3]"},{"command":"remove","path":"/body/p[2]"}]"#;
+    let items = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
+    assert_eq!(
+        file.batch(&items, BatchMode::Atomic).unwrap_err().item(),
+        Some(1)
+    );
+}

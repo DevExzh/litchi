@@ -401,7 +401,9 @@ impl Run {
                 return Ok(None);
             }
             let fields = paragraph_properties(props)?;
-            return batch.add(&self.base, p, &fields, &self.limits).map(Some);
+            return batch
+                .add(&self.base, p, &fields, &self.limits, Some(index))
+                .map(Some);
         }
         if self.lists.is_some() {
             return Ok(None);

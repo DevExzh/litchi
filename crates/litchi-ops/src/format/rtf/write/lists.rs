@@ -262,7 +262,7 @@ pub(super) fn set(
     )?;
     let mut batch = Batch::new(file, 0);
     for &pos in positions {
-        batch.add(file, pos, fields, limits)?;
+        batch.add(file, pos, fields, limits, None)?;
     }
     batch.commit(file, limits)
 }
@@ -276,7 +276,7 @@ pub(super) struct Batch {
     tables: RunTables,
     positions: Vec<Position>,
     patches: Vec<ParagraphAppearance>,
-    key: String,
+    origins: Vec<(Option<usize>, Box<str>)>,
 }
 
 impl Batch {
@@ -293,7 +293,7 @@ impl Batch {
             tables: RunTables::new(file.package()),
             positions: Vec::new(),
             patches: Vec::new(),
-            key: String::new(),
+            origins: Vec::new(),
         }
     }
 
@@ -315,6 +315,7 @@ impl Batch {
         position: Position,
         fields: &ParagraphProperties<'_>,
         limits: &SemanticLimits,
+        item: Option<usize>,
     ) -> Result<bool> {
         let index = position.get();
         let previous = index
@@ -341,15 +342,16 @@ impl Batch {
                 .saturating_add(self.tables.staged_bytes()),
             limits.max_staged_bytes(),
         )?;
-        if self.key.is_empty() {
-            self.key.push_str(
+        self.origins.push((
+            item,
+            Box::from(
                 fields
                     .appearance
                     .iter()
                     .find(|f| matches!(f.0, 11 | 12 | 31 | 32))
                     .map_or("listStyle", |f| f.1),
-            );
-        }
+            ),
+        ));
         let changed = patch.numbering.flatten() != *current
             || patch.alignment.is_some_and(|a| a != *alignment);
         *current = patch.numbering.flatten();
@@ -362,13 +364,28 @@ impl Batch {
         if self.positions.first() > self.positions.last() {
             self.positions.reverse();
             self.patches.reverse();
+            self.origins.reverse();
         }
         let native = self
             .tables
             .commit(native_edit(file, limits)?, |edit| {
                 edit.commit_paragraph_appearances(&self.positions, &self.patches)
             })
-            .map_err(|e| appearance::refusal(e, &self.key))?;
+            .map_err(|e| {
+                let (index, cause) = match e {
+                    litchi_rtf::edit::Error::Update { index, source } => (index, *source),
+                    _ => (0, e),
+                };
+                let Some((item, key)) = self.origins.get(index) else {
+                    return Error::from(cause);
+                };
+                let error = appearance::refusal(cause, key);
+                if let Some(n) = item {
+                    error.with_item(*n)
+                } else {
+                    error
+                }
+            })?;
         publish_format(file, native, limits)
     }
 }
