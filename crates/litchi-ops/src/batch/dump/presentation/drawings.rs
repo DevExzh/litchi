@@ -84,7 +84,22 @@ impl Siblings {
             }
             true
         });
-        loss.frame(node, &mut props, "", format_args!("{path}"));
+        // A connector has no writable click property. Inspect its own
+        // non-visual tag, including a relationship-free slide action.
+        if let Some(frame) = node.as_pptx().and_then(|n| n.shape())
+            && !matches!(
+                litchi_pptx::hyperlinks::Click::of_shape(frame.view()),
+                Ok(None)
+            )
+        {
+            loss.note(node, "click action");
+        }
+        loss.frame(
+            node,
+            &mut props,
+            "",
+            format_args!("{path}/connector[{}]", self.connectors + 1),
+        );
         let mut ends = [0; 4];
         for prop in node.view().format()? {
             if let Some(i) = ["startShape", "startIdx", "endShape", "endIdx"]

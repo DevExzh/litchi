@@ -553,3 +553,27 @@ fn picture_masks_and_outlines_are_counted() {
     }
     assert!(replay(&file).get("/slide[1]/picture[2]").is_ok());
 }
+
+#[test]
+fn connector_clicks_are_counted_also_in_groups() {
+    let file = add(
+        shape(deck("Blank"), "Box", "2in"),
+        "connector",
+        &[("name", "Arrow")],
+    );
+    let file = add(group(file), "connector", &[("name", "Arrow2")]);
+    let file = edit_xml(&file, |xml| {
+        let click = r#"><a:hlinkClick action="ppaction://hlinkshowjump?jump=lastslide" tooltip="Last"/></p:cNvPr>"#;
+        xml.replace(r#"name="Arrow"/>"#, &format!("name=\"Arrow\"{click}"))
+            .replace(r#"name="Arrow2"/>"#, &format!("name=\"Arrow2\"{click}"))
+    });
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.message().contains("2 connectors")
+                && e.message().contains("click")
+                && e.message().contains("/slide[1]/group[1]/connector[1]"))
+    );
+    assert!(replay(&file).get("/slide[1]/connector[1]").is_ok());
+}
