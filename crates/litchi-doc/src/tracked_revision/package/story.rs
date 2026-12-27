@@ -83,6 +83,21 @@ pub(crate) struct StoryText {
 }
 
 impl StoryText {
+    /// A section mark ends its own PAPX run, just like a paragraph mark.
+    /// The new final section still needs a terminating paragraph.
+    pub(crate) fn section_break() -> Result<Self> {
+        let mut text = Self::default();
+        text.push_section_break()?;
+        Ok(text)
+    }
+
+    pub(crate) fn push_section_break(&mut self) -> Result<()> {
+        self.text("\u{c}", &[]);
+        self.paragraphs.push((1, vec![0, 0]));
+        self.closed = self.len()?;
+        self.paragraph(&[], &[0, 0])
+    }
+
     pub(crate) fn len(&self) -> Result<u32> {
         u32::try_from(self.units.len())
             .ok()
