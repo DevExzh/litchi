@@ -230,3 +230,69 @@ fn xlsx_time_bounds_use_day_fractions_in_either_key_order() {
         bounds.reverse();
     }
 }
+
+fn replace_sheet(
+    file: &litchi_ops::File,
+    part: &str,
+    replace: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> litchi_ops::File {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter, SourceLimits};
+
+    let mut package =
+        OpcPackage::from_vec(file.to_bytes().unwrap(), SourceLimits::default()).unwrap();
+    let uri = PackURI::new(part).unwrap();
+    let sheet = package.get_part_mut(&uri).unwrap();
+    let bytes = replace(sheet.blob());
+    sheet.set_blob(bytes);
+    litchi_ops::open_bytes(PackageWriter::to_bytes(&package).unwrap()).unwrap()
+}
+
+#[test]
+fn xlsx_checks_only_changed_operands_inside_a_group() {
+    let file = replace_sheet(
+        &create(FileFormat::Xlsx).unwrap(),
+        "/xl/worksheets/sheet1.xml",
+        |_| {
+            br#"
+        <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <sheetData/>
+        <conditionalFormatting sqref="H2:H5">
+            <cfRule type="expression" priority="1"><formula>A1>1</formula></cfRule>
+            <cfRule type="expression" priority="2"><formula>SUM((A1,B1))>1</formula></cfRule>
+        </conditionalFormatting>
+        <conditionalFormatting sqref="H2:H5">
+            <cfRule type="cellIs" operator="between" priority="3"><formula>1</formula><formula>A1:B2 B1:B3</formula></cfRule>
+        </conditionalFormatting>
+        <conditionalFormatting sqref="H7:H9">
+            <cfRule type="colorScale" priority="4"><colorScale>
+                <cfvo type="min"/><cfvo type="formula" val="MATCH(A1,{1,2,3},0)"/><cfvo type="max"/>
+                <color rgb="FFFF0000"/><color rgb="FFFFFF00"/><color rgb="FF00FF00"/>
+            </colorScale></cfRule>
+        </conditionalFormatting>
+        <conditionalFormatting sqref="I7:I9">
+            <cfRule type="iconSet" priority="5"><iconSet iconSet="3Arrows">
+                <cfvo type="percent" val="0"/><cfvo type="formula" val="SUM((A1,B1))"/><cfvo type="percent" val="67"/>
+            </iconSet></cfRule>
+        </conditionalFormatting>
+        </worksheet>"#.to_vec()
+        },
+    );
+    for (path, key, value) in [
+        ("/Sheet1/cf[1]", "formula", "A1>9"),
+        ("/Sheet1/cf[1]", "ref", "H2:H8"),
+        ("/Sheet1/cf[2]", "value", "2"),
+        ("/Sheet1/cf[2]", "operator", "notBetween"),
+        ("/Sheet1/cf[3]", "minColor", "00FF00"),
+        ("/Sheet1/cf[4]", "ref", "I2:I8"),
+    ] {
+        let out = file.set(path, props! {Key::wire(key) => value}).unwrap();
+        assert!(
+            out.to_bytes().unwrap() != file.to_bytes().unwrap(),
+            "{path} {key}"
+        );
+    }
+    let err = file
+        .set("/Sheet1/cf[2]", props! {Key::wire("value2") => "(A1,B1)"})
+        .unwrap_err();
+    assert_eq!(err.property_wire(), Some("value2"));
+}
