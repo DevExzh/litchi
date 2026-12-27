@@ -517,3 +517,39 @@ fn only_visible_default_table_style_losses_are_reported() {
         }
     }
 }
+
+#[test]
+fn a_custom_note_mark_replaced_by_a_number_is_reported() {
+    use litchi_docx::compose::{Note, NoteKind};
+    let document = Document {
+        body: vec![Block::Paragraph(Paragraph {
+            inlines: vec![Inline::NoteReference {
+                kind: NoteKind::Footnote,
+                index: 0,
+                props: RunProps::default(),
+            }],
+            ..Default::default()
+        })],
+        footnotes: vec![Note {
+            blocks: vec![text("*custom", ParaProps::default())],
+        }],
+        ..Default::default()
+    };
+    let bytes = docx(
+        &document,
+        "/word/document.xml",
+        "<w:footnoteReference ",
+        r#"<w:footnoteReference w:customMarkFollows="1" "#,
+    );
+    for target in TARGETS {
+        let converted = convert(&bytes, target, &Options::new()).unwrap();
+        assert!(
+            converted.report.findings().iter().any(|f| f.reason
+                == Reason::FormattingProperty {
+                    name: "custom note mark",
+                    count: 1
+                }),
+            "{target:?}"
+        );
+    }
+}
