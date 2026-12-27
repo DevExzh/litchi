@@ -9,7 +9,7 @@ use crate::format::chart::defaults::Notices;
 
 // A transaction keeps its original failure until the isolated attempt
 // rolls back. Restore the wire spelling after that rollback, before retry.
-fn wire_error(item: &BatchItem<'_>, error: Error) -> Error {
+pub(super) fn wire_error(item: &BatchItem<'_>, error: Error) -> Error {
     if let Some(name @ ("latex" | "omml" | "mtef" | "progId")) = error.property_wire()
         && let Some(props) = &item.props
         && let Some((key, _)) = props

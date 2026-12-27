@@ -69,6 +69,9 @@ impl<'i> Appends<'i> {
             let Some((first, item)) = source.next() else {
                 return Ok(None);
             };
+            if first >= limit {
+                return Ok(Some((first, item)));
+            }
             let mut remaining = limits.max_staged_bytes();
             if run(&item)
                 && source
@@ -116,7 +119,9 @@ impl<'i> Appends<'i> {
             }
             // An unpaired final add can still start an ordinary append group.
             let paired = group.len() / 2 * 2;
-            let count = if paired >= 4 && options.mode == BatchMode::BestEffort {
+            let count = if paired > 0 && options.mode == BatchMode::BestEffort {
+                // Consume the pair even if it cannot join, so the next set
+                // cannot read past a buffered, unpaired add.
                 best_effort::shapes(edit, &group[..paired], options, results)?;
                 paired
             } else if paired >= 4 {

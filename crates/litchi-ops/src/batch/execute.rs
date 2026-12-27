@@ -270,6 +270,9 @@ impl File {
     /// group. If the whole group fails at a known item, the coordinator
     /// retries the preceding items together and dispatches that item alone.
     /// A second failure or a group limit resumes ordinary execution.
+    /// Best effort also groups DOC body paragraph commands and direct
+    /// PPTX shape edits. A refused publication retries shorter groups in
+    /// order, so later paths see only successful edits.
     /// PPTX batches group distinct direct shape text and geometry sets.
     /// Repeated shapes and selectors close the group.
     /// XLSX row and drawing commands can share
@@ -593,18 +596,7 @@ impl File {
                         *n < limits.max_operations() && best_effort::candidate(self, next)
                     })
                 {
-                    let mut budget = limits.max_staged_bytes();
-                    let mut group = vec![item];
-                    if buffer::fits(&group[0], &mut budget) {
-                        while let Some((_, next)) = items.next_if(|(n, next)| {
-                            *n < limits.max_operations()
-                                && best_effort::candidate(self, next)
-                                && buffer::fits(next, &mut budget)
-                        }) {
-                            group.push(next);
-                        }
-                    }
-                    best_effort::direct(self, edit, &group, options, results)?;
+                    best_effort::direct(self, edit, item, &mut items, options, results)?;
                     continue;
                 }
                 #[cfg(feature = "pptx")]
@@ -616,9 +608,13 @@ impl File {
                         .is_some_and(|(_, next)| pptx::candidate(next, verb))
                     && edit.starts_pptx_shapes(&item)
                 {
+                    let mut budget = limits.max_staged_bytes();
+                    let room = coalesce || buffer::fits(&item, &mut budget);
                     let mut group = vec![item];
                     while let Some((_, next)) = items.next_if(|(n, next)| {
-                        *n < limits.max_operations() && pptx::candidate(next, verb)
+                        room && *n < limits.max_operations()
+                            && pptx::candidate(next, verb)
+                            && (coalesce || buffer::fits(next, &mut budget))
                     }) {
                         group.push(next);
                     }

@@ -9,7 +9,12 @@ use super::{
 pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
     match file {
         #[cfg(feature = "pptx")]
-        File::Pptx(_) => Verb::of(item) == Verb::Set && !super::pptx::candidate(item, Verb::Set),
+        File::Pptx(_) => {
+            Verb::of(item) == Verb::Set
+                && item.path.as_deref().is_some_and(|path| {
+                    path.starts_with("/slide[") && !path.contains("/animation[")
+                })
+        },
         #[cfg(feature = "doc")]
         File::Doc(_) => match Verb::of(item) {
             Verb::Add => {
@@ -51,13 +56,34 @@ fn single(
     Ok(())
 }
 
-pub(super) fn direct(
+#[cfg(feature = "xlsx")]
+use super::xlsx::Input;
+#[cfg(not(feature = "xlsx"))]
+type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = (usize, BatchItem<'i>)>>;
+
+pub(super) fn direct<'i>(
     file: &File,
     edit: &mut Edit,
-    items: &[BatchItem<'_>],
+    first: BatchItem<'i>,
+    input: &mut Input<'_, 'i>,
     options: &Options,
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
+    let limits = options.edit.semantic_limits_value();
+    let mut budget = limits.max_staged_bytes();
+    let mut items = vec![first];
+    if super::buffer::fits(&items[0], &mut budget) {
+        while let Some((_, item)) = input.next_if(|(n, next)| {
+            *n < limits.max_operations()
+                && candidate(file, next)
+                && super::buffer::fits(next, &mut budget)
+        }) {
+            items.push(item);
+        }
+    }
+    results
+        .try_reserve(items.len())
+        .map_err(|source| TransactionError::Allocation { source })?;
     let format = file.format().expect("a batch candidate has a format");
     #[cfg(feature = "doc")]
     if format == FileFormat::Doc {
@@ -66,20 +92,22 @@ pub(super) fn direct(
         // batch without a publishable result needs the compact native edit.
         let first = results.len();
         let attempt = edit.doc_history(|edit| {
-            for item in items {
+            for item in &items {
                 single(format, edit, item, options, results)?;
             }
             Ok(())
         });
         match attempt {
-            Err(e) if e.code() == crate::Code::LimitExceeded => results.truncate(first),
+            Err(e) if !fatal(&e) || e.code() == crate::Code::LimitExceeded => {
+                results.truncate(first)
+            },
             other => return other,
         }
     }
     publish(
         format,
         edit,
-        items,
+        &items,
         options,
         results,
         &mut |edit, items, results| {
@@ -104,10 +132,11 @@ fn stage(
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
     let index = results.len();
-    let mut path = None;
-    let changed = match admit(Verb::of(item), item, Some(format)) {
+    let joined = match admit(Verb::of(item), item, Some(format)) {
         Err(error) if !fatal(&error) => {
-            results.push(ItemResult::Failed(error.with_item(index)));
+            results.push(ItemResult::Failed(
+                super::warnings::wire_error(item, error).with_item(index),
+            ));
             return Ok(());
         },
         #[cfg(feature = "pptx")]
@@ -115,29 +144,35 @@ fn stage(
             if format == FileFormat::Pptx && !crate::find::requested(&props) =>
         {
             match edit.plan_pptx(&target, &props) {
-                Ok(Some(plan)) => edit.stage_pptx(plan, &target, &props, index)?,
+                Ok(Some(plan)) => edit
+                    .stage_pptx(plan, &target, &props, index)?
+                    .map(|changed| (changed, None)),
                 // Planning reads the target without staging a mutation.
                 Err(error)
-                    if !fatal(&error) && options.unsupported == super::Unsupported::Refuse =>
+                    if !fatal(&error)
+                        && (options.unsupported == super::Unsupported::Refuse
+                            || error.code() != crate::Code::UnsupportedProperty
+                                && super::style_warning(item, Some(format), &error).is_none()) =>
                 {
-                    results.push(ItemResult::Failed(error.with_item(index)));
+                    results.push(ItemResult::Failed(
+                        super::warnings::wire_error(item, error).with_item(index),
+                    ));
                     return Ok(());
                 },
                 _ => None,
             }
         },
         #[cfg(feature = "doc")]
-        Ok(BatchOp::Set { props, .. }) if format == FileFormat::Doc => {
-            edit.coalesce_set(item.path.as_deref().expect("admitted set"), &props, index)?
-        },
+        Ok(BatchOp::Set { props, .. }) if format == FileFormat::Doc => edit
+            .coalesce_set(item.path.as_deref().expect("admitted set"), &props, index)?
+            .map(|changed| (changed, None)),
         #[cfg(feature = "doc")]
-        Ok(BatchOp::Add { parent, node }) => {
-            path = edit.coalesce_add(parent, node, index)?.map(Box::new);
-            path.as_ref().map(|_| true)
-        },
+        Ok(BatchOp::Add { parent, node }) => edit
+            .coalesce_add(parent, node, index)?
+            .map(|path| (true, Some(Box::new(path)))),
         _ => None,
     };
-    if let Some(changed) = changed {
+    if let Some((changed, path)) = joined {
         results.push(ItemResult::Applied(Applied {
             path,
             changed,
@@ -181,24 +216,49 @@ fn publish(
     results: &mut Vec<ItemResult>,
     attempt: &mut Attempt<'_>,
 ) -> Result<()> {
-    results
-        .try_reserve(items.len())
-        .map_err(|source| TransactionError::Allocation { source })?;
+    // Halve a declined attempt. After repeated refusals, require a pair
+    // of successes before growing the window again. A bad item every
+    // other command then costs one ordinary dispatch, without rescanning
+    // the remaining suffix.
+    let mut width = items.len();
+    let mut good = 0;
     while let Some((item, tail)) = items.split_first() {
-        if !tail.is_empty() {
+        let count = width.min(items.len());
+        if count >= 2 {
             let first = results.len();
-            let count = attempt(edit, items, results).unwrap_or(0);
-            if count > 0 {
-                items = &items[count..];
-                continue;
+            match attempt(edit, &items[..count], results) {
+                Ok(n) if n > 0 => {
+                    items = &items[n..];
+                    width = if n == count {
+                        count.saturating_mul(2)
+                    } else {
+                        1
+                    };
+                    good = 0;
+                    continue;
+                },
+                Err(e) if fatal(&e) && e.code() != crate::Code::LimitExceeded => return Err(e),
+                refused => {
+                    results.truncate(first);
+                    let prefix = refused
+                        .err()
+                        .and_then(|e| e.item())
+                        .and_then(|i| i.checked_sub(first));
+                    width = prefix.unwrap_or(count / 2).clamp(1, count / 2);
+                    good = 0;
+                    continue;
+                },
             }
-            results.truncate(first);
-            let (left, right) = items.split_at(items.len() / 2);
-            publish(format, edit, left, options, results, attempt)?;
-            items = right;
+        }
+        single(format, edit, item, options, results)?;
+        items = tail;
+        if matches!(results.last(), Some(ItemResult::Applied(_))) {
+            good += 1;
+            if good >= 2 {
+                width = 2;
+            }
         } else {
-            single(format, edit, item, options, results)?;
-            break;
+            good = 0;
         }
     }
     Ok(())

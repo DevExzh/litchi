@@ -168,3 +168,40 @@ fn long_paragraph_run_fits_one_snapshot() {
             == source.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn a_partial_run_and_an_overlapping_set_observe_the_latest_revision() {
+    let file = deck();
+    let commands = items(
+        r#"[
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"width":"3cm","height":"2cm"}},
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"width":"1cm","height":"bad"}},
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"width":"2cm","height":"2cm"}},
+        {"command":"set","path":"/slide[1]/shape[7]","props":{"text":"new"}},
+        {"command":"set","path":"/slide[1]/shape[1]","props":{"text":"change"}},
+        {"command":"set","path":"/slide[1]/shape[2]","props":{"text":"other","UnKnOwN":"bad"}},
+        {"command":"set","path":"/slide[1]/shape[1]","props":{"text":"original"}},
+        {"command":"set","path":"/slide[1]/shape[1]","props":{"text":"original"}}
+    ]"#,
+    );
+    for policy in [Unsupported::Warn, Unsupported::Refuse] {
+        compare(&file, &commands, policy);
+    }
+}
+
+#[test]
+fn direct_paragraph_saves_retain_their_physical_layout() {
+    let file = create(FileFormat::Doc).unwrap();
+    let commands = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"p","props":{"text":"first"}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"second"}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"third"}},
+        {"command":"set","path":"/body/p[4]/r[1]","props":{"bold":true}}
+    ]"#,
+    );
+    compare(&file, &commands, Unsupported::Refuse);
+    let done = file.batch(&commands, BatchMode::BestEffort).unwrap();
+    assert_eq!(done.diagnostics().commits(), 1);
+    assert_eq!(done.diagnostics().operations(), commands.len());
+}
