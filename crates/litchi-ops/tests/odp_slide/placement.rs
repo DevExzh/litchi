@@ -637,3 +637,6 @@ fn moving_in_a_shuffled_stack_uses_the_visible_positions_and_anchor_identities()
         }
     }
 }
+
+#[path = "placement/stack.rs"]
+mod stack;

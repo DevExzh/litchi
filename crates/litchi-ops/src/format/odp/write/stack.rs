@@ -194,3 +194,69 @@ fn destination(
     }
     Ok(to)
 }
+
+/// A dump appends all attachment targets before its connectors. Retain
+/// their positional references until the replay has resolved the endpoints.
+pub(super) fn add(
+    parent: &super::Node<'_>,
+    page: usize,
+    kind: super::Kind,
+    insert: &[Change],
+    z: Option<u32>,
+    link: Option<&str>,
+    replay: bool,
+    limits: &SemanticLimits,
+) -> Result<(WriteCommit, crate::path::Path<'static>)> {
+    let file = parent.file();
+    let objects = parent.scene().pages()[page].objects();
+    let n = objects.len();
+    let mut edits = Vec::new();
+    let mut order = Vec::new();
+    let mut position = n;
+    let mut ordinal = objects
+        .iter()
+        .filter(|o| super::object_kind(o) == kind)
+        .count();
+    if !replay && (z.is_some() || objects.iter().any(|o| o.z_index().is_some())) {
+        order = effective(objects, z);
+        if z.is_none() {
+            order.push(n);
+        }
+        position = order
+            .iter()
+            .position(|i| *i == n)
+            .expect("inserted drawing");
+        ordinal = order[..position]
+            .iter()
+            .filter(|&&i| super::object_kind(&objects[i]) == kind)
+            .count();
+        for (slot, &i) in order.iter().enumerate() {
+            if i == n {
+                if z.is_none() {
+                    let top = objects
+                        .iter()
+                        .filter_map(|o| o.z_index()?.trim().parse::<u32>().ok())
+                        .max()
+                        .unwrap_or_default();
+                    edits.push(index(page, slot, Some(top.saturating_add(1).max(n as u32))));
+                }
+            } else if objects[i].z_index().is_none() && slot != i {
+                edits.push(index(page, slot, Some(i as u32)));
+            }
+        }
+    }
+    if kind == super::Kind::Connector
+        && let Some(z) = z
+    {
+        edits.push(index(page, position, Some(z)));
+    }
+    if let Some(link) = link {
+        let mut click = super::shape_click_change(file, &ObjectRef::new(page, n), link)?;
+        if let Change::SetShapeClick { object, .. } = &mut click {
+            object.path[0] = position;
+        }
+        edits.push(click);
+    }
+    let commit = write(file, page, order, insert, edits, limits)?;
+    Ok((commit, super::drawing_path(parent, kind, ordinal)))
+}

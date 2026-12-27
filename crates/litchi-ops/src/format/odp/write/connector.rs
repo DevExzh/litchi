@@ -1,9 +1,6 @@
 //! Resolve endpoint references against the original slide before moving either end.
 use super::super::connector::{IDS, SITES, bounds, glue_points, points, rectangle, reverse, route};
-use super::{
-    Item, Kind, Nav, Node, Odp, Plan, SemanticLimits, Values, WriteCommit, admit, commit_changes,
-    drawing_path, object_kind,
-};
+use super::{Item, Kind, Nav, Node, Odp, Plan, SemanticLimits, Values, WriteCommit, admit};
 use crate::{
     Code, Error, Placement, Props, Result,
     format::odf_units::odf_length,
@@ -464,23 +461,16 @@ pub(super) fn add(
         ));
     }
     let (change, z) = insertion(file, page, node, limits, replay)?;
-    let ordinal = file.scene()?.pages()[page]
-        .objects()
-        .iter()
-        .filter(|o| object_kind(o) == Kind::Connector)
-        .count();
-    let commit = if let Some(z) = z {
-        let pos = file.scene()?.pages()[page].objects().len();
-        super::commit_scene(
-            file,
-            &[change],
-            &[super::stack::index(page, pos, Some(z))],
-            limits,
-        )?
-    } else {
-        commit_changes(file, &[change], limits)?
-    };
-    Ok((commit, drawing_path(parent, Kind::Connector, ordinal)))
+    super::stack::add(
+        parent,
+        page,
+        Kind::Connector,
+        &[change],
+        z,
+        None,
+        replay,
+        limits,
+    )
 }
 
 #[inline(never)]

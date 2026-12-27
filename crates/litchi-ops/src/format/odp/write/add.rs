@@ -2,9 +2,8 @@
 use super::{
     Change, Code, Error, FileFormat, Item, Kind, Nav, NewPage, Odp, PathArg, Placement, Position,
     Result, SemanticLimits, WriteCommit, add_property, admit, check_link_run, commit_changes,
-    commit_scene, connector, drawing_path, group, insertion_index, link_refusal, link_values,
-    missing_link, new_text_box, object_kind, owned_path, picture, shape_click_change, text,
-    unsupported_target,
+    commit_scene, connector, group, insertion_index, link_refusal, link_values, missing_link,
+    new_text_box, owned_path, picture, shape_click_change, text, unsupported_target,
 };
 /// Add a slide under `/`, a frame under a slide, or a paragraph under a
 /// text story (shape, notes, table cell).
@@ -67,26 +66,9 @@ pub(crate) fn add_with_limits(
                     transform,
                 }
             };
-            let ordinal = scene
-                .page(*page)
-                .map_or(0, |slide| {
-                    slide
-                        .objects()
-                        .iter()
-                        .filter(|object| object_kind(object) == Kind::Shape)
-                        .count()
-                });
             let mut changes=vec![change];
             if let Some(area)=values.area {changes.push(*area);}
-            let commit = if let Some(link) = values.link {
-                let count = scene.page(*page).ok_or_else(|| unsupported_target("missing ODP slide"))?.objects().len();
-                let object = litchi_odp::scene::ObjectRef::new(*page, count);
-                let click = shape_click_change(file, &object, &link)?;
-                commit_scene(file, &changes, &[click], limits)?
-            } else {
-                commit_changes(file, &changes, limits)?
-            };
-            Ok((commit, drawing_path(&parent, Kind::Shape, ordinal)))
+            super::stack::add(&parent,*page,Kind::Shape,&changes,values.z_index,values.link.as_deref(),replay,limits)
         },
         (Item::Object(_, Kind::Shape) | Item::Notes(_) | Item::Cell(..), "paragraph" | "p") => {
             let story = parent.own_story().ok_or_else(|| {

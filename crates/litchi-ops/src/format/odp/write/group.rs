@@ -1,7 +1,7 @@
 //! Resolve a group's members before changing any of their positions.
 use super::{
-    Change, Kind, Node, Odp, Placement, SemanticLimits, WriteCommit, admit, commit_changes,
-    connector, drawing_path, unsupported_target,
+    Change, Kind, Node, Odp, Placement, SemanticLimits, WriteCommit, admit, connector,
+    drawing_path, unsupported_target,
 };
 use crate::{Code, Error, NewNode, Result};
 use litchi_odp::scene::ObjectKind;
@@ -77,17 +77,33 @@ pub(super) fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
-    let change = addition(file, page, node, limits)?;
-    let Change::Group { members, .. } = &change else {
+    let mut change = addition(file, page, node, limits)?;
+    let Change::Group { members, .. } = &mut change else {
         unreachable!("group addition")
     };
-    let ordinal = file.scene()?.pages()[page]
-        .objects()
+    let objects = file.scene()?.pages()[page].objects();
+    let order = super::stack::effective(objects, None);
+    let mut before = Vec::new();
+    let mut positions = vec![0; objects.len()];
+    for (rank, &i) in order.iter().enumerate() {
+        positions[i] = rank;
+        if objects[i].z_index().is_some() {
+            // Explicit positions belong to the old list. Both the new group
+            // and its members will now use their own XML order.
+            before.push(super::stack::index(page, i, None));
+        }
+    }
+    for i in members.iter_mut() {
+        *i = positions[*i];
+    }
+    members.sort_unstable();
+    let ordinal = order[..members[members.len() - 1]]
         .iter()
         .enumerate()
-        .take(members[members.len() - 1])
-        .filter(|(i, o)| o.kind() == ObjectKind::Group && members.binary_search(i).is_err())
+        .filter(|(rank, i)| {
+            objects[**i].kind() == ObjectKind::Group && members.binary_search(rank).is_err()
+        })
         .count();
-    let edit = commit_changes(file, &[change], limits)?;
-    Ok((edit, drawing_path(parent, Kind::Group, ordinal)))
+    let commit = super::stack::write(file, page, order, &before, vec![change], limits)?;
+    Ok((commit, drawing_path(parent, Kind::Group, ordinal)))
 }

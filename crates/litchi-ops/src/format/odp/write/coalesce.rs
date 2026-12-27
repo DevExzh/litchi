@@ -320,6 +320,18 @@ impl Run {
         let Item::Slide(page) = *slide.item() else {
             return None;
         };
+        if !replay
+            && (node.props().get(crate::Key::wire("zorder")).is_some()
+                || self.append.is_none()
+                    && slide
+                        .scene()
+                        .page(page)?
+                        .objects()
+                        .iter()
+                        .any(|o| o.z_index().is_some()))
+        {
+            return None;
+        }
         let ordinal = match self.append {
             Some((p, k, n)) if page == p && kind == k => n,
             Some(_) => return None,
