@@ -91,3 +91,19 @@ fn named_media_findings_follow_source_shape_indices() {
         );
     }
 }
+
+#[test]
+fn native_wave_element_preserves_the_audio() {
+    let src = authored(vec![audio(2, WAV, None)]);
+    let input = rewrite_slide(&src, |xml| {
+        let start = xml.find("<a:audioFile").unwrap();
+        let end = xml[start..].find("</p:nvPr>").unwrap() + start;
+        let audio = xml[start..]
+            .split_once("/>")
+            .unwrap()
+            .0
+            .replace("audioFile r:link", "wavAudioFile r:embed");
+        format!("{}{audio}/>{}", &xml[..start], &xml[end..])
+    });
+    round_trip(&input, 1);
+}

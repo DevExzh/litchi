@@ -146,7 +146,12 @@ fn parse_picture(
     let Some(nv_pr) = one_child(nv_pic, conformance.pml(), "nvPr")? else {
         return Ok(None);
     };
-    let audio = one_child(nv_pr, conformance.dml(), "audioFile")?;
+    let wave = if partial {
+        one_child(nv_pr, conformance.dml(), "wavAudioFile")?
+    } else {
+        None
+    };
+    let audio = one_child(nv_pr, conformance.dml(), "audioFile")?.or(wave);
     let video = one_child(nv_pr, conformance.dml(), "videoFile")?;
     let (kind, media) = match (audio, video) {
         (Some(_), Some(_)) => {
@@ -159,7 +164,12 @@ fn parse_picture(
         (None, None) => return Ok(None),
     };
     leaf(media, "media file")?;
-    let relationship_id = required(media, conformance.rel(), "link")?.to_owned();
+    let key = if media.name == "wavAudioFile" {
+        "embed"
+    } else {
+        "link"
+    };
+    let relationship_id = required(media, conformance.rel(), key)?.to_owned();
     if !partial {
         no_attributes(media, &[(conformance.rel(), "link")])?;
     }

@@ -807,6 +807,7 @@ impl Reader<'_> {
                 let is_media = nv.and_then(|nv| nv.child("nvPr")).is_some_and(|nv_pr| {
                     nv_pr.child("videoFile").is_some()
                         || nv_pr.child("audioFile").is_some()
+                        || nv_pr.child("wavAudioFile").is_some()
                         || nv_pr.descendant("media").is_some()
                 });
                 let media_payload = if is_media {
