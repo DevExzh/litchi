@@ -569,6 +569,29 @@ An XLSB dump replays the charts that `add` can build with exactly the same
 content. It warns once per sheet about others, such as charts from another
 program or with values from formulas. An XLSX dump omits charts.
 
+## Excel rule formulas
+
+Use a formula without a leading `=` for a conditional format. For a list
+validation, use `formula1=Red,Green` for literal choices or
+`formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can
+also be a condition.
+
+Excel cannot open some formulas in conditional formats, their thresholds
+and data validations. Litchi checks both operands of a comparison.
+
+- Use `SUM(A1,B1)` to add two cells. XLS and XLSX reject the union
+  `(A1,B1)` and the intersection `A1:B2 B1:B3`, even inside a function.
+  XLSB can pass these references to `SUM` but rejects either as the
+  entire formula.
+- Avoid array constants and macro functions in all three formats.
+  In XLSX, put a structured reference such as `Sales[Total]` or a range
+  expression such as `A1:INDEX(A1:A5,3)` in a defined name and use the
+  name in the rule.
+
+Conversion omits a rule the destination cannot store and reports a
+conditional formatting or data validation loss. Existing rules remain
+readable. These restrictions apply only to worksheet rules.
+
 ## XLSX and XLSB data bars
 
 Add a `databar` under a worksheet or range, or add `conditionalFormatting`

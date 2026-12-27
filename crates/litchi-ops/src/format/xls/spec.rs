@@ -576,7 +576,9 @@ const fn operation_gap(
 /// verbs are listed by [`SETTABLE`], [`ADDABLE`] and [`REMOVABLE`]; these rows
 /// keep the remaining families visible so a format-level report never implies
 /// more than the adapter implements.
-pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
+    crate::format::workbook::rule_formula::gap("conditionalFormatting"),
+    crate::format::workbook::rule_formula::gap("dataValidation"),
     operation_gap(
         "get",
         "metadata",

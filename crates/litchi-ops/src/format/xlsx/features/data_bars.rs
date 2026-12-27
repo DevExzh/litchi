@@ -132,6 +132,12 @@ fn replay(cf: &CfData) -> Option<Props<'static>> {
                 ValueKind::Number | ValueKind::Percent | ValueKind::Percentile | ValueKind::Formula
             ) || value.trim() != value
                 || value.len() > 1024
+                || (v.kind == ValueKind::Formula
+                    && litchi_sheet::formula::rule::text_refusal(
+                        litchi_core::FileFormat::Xlsx,
+                        value,
+                    )
+                    .is_some())
             {
                 return None;
             }

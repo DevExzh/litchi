@@ -50,6 +50,7 @@ use super::spec::Kind;
 use super::write::{Commit, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::rule_formula;
 use crate::new_node::NewNode;
 use crate::placement::Placement as NodePlacement;
 use crate::props::Props;
@@ -1849,7 +1850,11 @@ struct CfRequest {
 
 fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
     let mut request = CfRequest::default();
-    for (key, name, arg) in admit(&features::CF_TABLE, operation, props)? {
+    let admitted = admit(&features::CF_TABLE, operation, props)?;
+    for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
+        if let Arg::Text(value) = &arg {
+            rule_formula::conditional(FileFormat::Xlsx, operation, wire.as_str(), name, value)?;
+        }
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color(name, &arg, ColorContext::Spreadsheet);
         match key {
@@ -2622,6 +2627,7 @@ fn apply_validation(
         }
     }
     let list = validation.validation_type() == ValidationType::List;
+    rule_formula::validation(FileFormat::Xlsx, operation, props, list)?;
     for (key, name, arg) in admitted {
         let text = || arg.text().unwrap_or_default();
         let wrap = |result: xlsx::Result<()>| {
