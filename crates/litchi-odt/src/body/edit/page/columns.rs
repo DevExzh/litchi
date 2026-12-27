@@ -19,13 +19,17 @@ pub(super) fn update(
     if page.has_explicit_columns() && (count.is_some() || gap.is_some()) {
         return Err(invalid("page columns have explicit widths"));
     }
-    let p = &page.prefixes;
+    let p = page.prefixes_for(P::Columns);
     let s = p.prefix(Ns::Style);
     let mut child = None;
     if let Some(enabled) = separator {
         if let Some(tag) = page.separator {
             let style = if enabled == "true" { "solid" } else { "none" };
-            let updated = rewrite_tag(tag, p, &[(Ns::Style, "style", Some(style.to_owned()))]);
+            let updated = rewrite_tag(
+                tag,
+                page.prefixes_for(P::Separator),
+                &[(Ns::Style, "style", Some(style.to_owned()))],
+            );
             super::replace(source, edits, tag, updated, None);
         } else if enabled == "true" {
             child = Some(format!(

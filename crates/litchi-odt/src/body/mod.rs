@@ -56,6 +56,7 @@ use litchi_core::Result;
 #[doc(hidden)]
 pub use edit::comment::{CommentUpdate, NewComment};
 pub use edit::drawing::{FrameProperty, FrameStyle, FrameTarget, FrameUpdate};
+pub use edit::levels::ListLevelUpdate;
 pub use edit::link::NewLink;
 pub use edit::named::{NamedStyleEdit, NamedStyleUpdate};
 pub use edit::regions::{FIELDS as REGION_FIELDS, RegionUpdate};

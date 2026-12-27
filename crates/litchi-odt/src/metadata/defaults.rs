@@ -112,10 +112,10 @@ impl Index {
         }
         let common = opening(xml, self.common)?;
         let mut p = Prefixes::page(root)?;
-        if !p.is(xml::tag_name(common).as_bytes(), Ns::Office, "styles") {
+        p.style_bindings(common)?;
+        if !p.element(common, Ns::Office, "styles") {
             return None;
         }
-        p.style_bindings(common)?;
         if self.style == 0 {
             return Some(Defaults {
                 root,
@@ -123,45 +123,37 @@ impl Index {
                 ..Defaults::default()
             });
         }
-        p.style_bindings(opening(xml, self.style)?)?;
-        let tag = |at, name| {
-            let tag = opening(xml, at)?;
-            p.is(xml::tag_name(tag).as_bytes(), Ns::Style, name)
-                .then_some(tag)
-        };
-        let style = tag(self.style, "default-style")?;
-        if xml::attribute(style, &p, Ns::Style, "family").as_deref() != Some("paragraph") {
+        let style = opening(xml, self.style)?;
+        p.style_bindings(style)?;
+        if !p.element(style, Ns::Style, "default-style")
+            || xml::attribute(style, &p, Ns::Style, "family").as_deref() != Some("paragraph")
+        {
             return None;
         }
-        let paragraph = if self.paragraph == 0 {
-            ""
-        } else {
-            tag(self.paragraph, "paragraph-properties")?
+        let child = |at, name| {
+            let tag = if at == 0 { "" } else { opening(xml, at)? };
+            let scope = p.scoped(tag)?;
+            (at == 0 || scope.element(tag, Ns::Style, name)).then_some((tag, scope))
         };
-        let text = if self.text == 0 {
-            ""
-        } else {
-            tag(self.text, "text-properties")?
-        };
-        if paragraph.contains("xmlns:") || text.contains("xmlns:") {
-            return None;
-        }
-        let attr = |ns, name| xml::attribute(paragraph, &p, ns, name);
-        let mut properties = TextProperties::read(text, &p);
+        let (paragraph, para) = child(self.paragraph, "paragraph-properties")?;
+        let (text, chars) = child(self.text, "text-properties")?;
+        let attr = |ns, name| xml::attribute(paragraph, &para, ns, name);
+        let mut properties = TextProperties::read(text, &chars);
         let mut resolved = properties.resolved_faces();
         if resolved != [true; 3] {
             let catalog = self.catalog(xml);
-            let bindings = xml::FaceBindings::new(root, catalog);
-            let candidates = self
-                .declarations
-                .filter(|_| !catalog.ends_with("/>"))
-                .and_then(|at| xml.get(at + catalog.len()..self.simple_end))
-                .map(|faces| {
-                    properties
-                        .face_references()
-                        .map(|id| candidate(faces, id?, &bindings))
-                })
-                .unwrap_or_default();
+            let bindings = xml::Bindings::new(root, catalog);
+            let mut candidates = [None; 3];
+            if !catalog.ends_with("/>")
+                && let Some(at) = self.declarations
+                && let Some(faces) = xml.get(at + catalog.len()..self.simple_end)
+            {
+                for (slot, id) in candidates.iter_mut().zip(properties.face_references()) {
+                    if let Some(id) = id {
+                        *slot = candidate(faces, id, &bindings);
+                    }
+                }
+            }
             let mut visit = |face: &str| {
                 #[cfg(test)]
                 VISITS.set(VISITS.get() + 1);
@@ -176,7 +168,7 @@ impl Index {
             root,
             tags: [style, paragraph, text],
             tab_stop: attr(Ns::Style, "tab-stop-distance").and_then(|s| s.parse().ok()),
-            hyphenate: match xml::attribute(text, &p, Ns::Fo, "hyphenate").as_deref() {
+            hyphenate: match xml::attribute(text, &chars, Ns::Fo, "hyphenate").as_deref() {
                 Some("true" | "1") => Some(true),
                 Some("false" | "0") => Some(false),
                 _ => None,
@@ -191,7 +183,7 @@ impl Index {
                 Some("simple") => Some(false),
                 _ => None,
             },
-            paragraph: ParagraphProperties::read(paragraph, &p),
+            paragraph: ParagraphProperties::read(paragraph, &para),
             text: properties,
             rtl: match attr(Ns::Style, "writing-mode").as_deref() {
                 Some("rl" | "rl-tb") => Some(true),
@@ -213,7 +205,8 @@ impl Index {
 /// The first literal occurrence in a run of empty elements can identify
 /// a direct face. Earlier entity references can hide a match, so defer to
 /// the XML visitor when the prefix is ambiguous.
-fn candidate<'a>(faces: &'a str, id: &str, bindings: &xml::FaceBindings<'_>) -> Option<&'a str> {
+#[inline(never)]
+fn candidate<'a>(faces: &'a str, id: &str, bindings: &xml::Bindings) -> Option<&'a str> {
     let bytes = faces.as_bytes();
     let at = memchr::memmem::find(bytes, id.as_bytes())?;
     if memchr::memchr(b'&', &bytes[..at]).is_some() {
@@ -221,11 +214,10 @@ fn candidate<'a>(faces: &'a str, id: &str, bindings: &xml::FaceBindings<'_>) -> 
     }
     let start = memchr::memrchr(b'<', &bytes[..at])?;
     let tag = opening(faces, start)?;
-    (xml::tag_name_local(xml::tag_name(tag).as_bytes()) == b"font-face"
-        && bindings.face(tag).face_name().as_deref() == Some(id))
-    .then_some(tag)
+    (bindings.face(tag).face_name().as_deref() == Some(id)).then_some(tag)
 }
 
+#[inline(never)]
 fn opening(xml: &str, at: usize) -> Option<&str> {
     xml.get(at..xml::tag_end(xml.as_bytes(), at)?)
 }
@@ -433,6 +425,7 @@ fn read_catalog_bindings_once_for_the_last_face() {
             write!(catalog, r#" xmlns:z{i}="urn:example:{i}""#).unwrap();
         }
         catalog.push_str(r#" xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">"#);
+        catalog.push_str("<!-- catalog -->");
         for i in 1..=count {
             write!(
                 catalog,

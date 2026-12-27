@@ -5,6 +5,7 @@ use super::{
 };
 use crate::body::properties::push_token;
 use crate::metadata::{Defaults, DefaultsUpdate};
+use std::fmt::Write;
 
 impl BodyEdits {
     #[cold]
@@ -29,7 +30,7 @@ impl BodyEdits {
             && let Some(scripts) = &update.text.scripts
         {
             let root = &body.tree.style_prefixes;
-            let bindings = super::xml::FaceBindings::new(held.root, index.catalog(body.styles));
+            let bindings = super::xml::Bindings::new(held.root, index.catalog(body.styles));
             let mut previous: Option<(&str, String)> = None;
             for (font, key) in scripts
                 .fonts
@@ -97,7 +98,10 @@ impl BodyEdits {
             if tag.is_empty() {
                 push_property(&mut insert, p, local, &attrs);
             } else {
-                let changed = rewrite_tag(tag, p, &named::property_changes(&attrs));
+                let scope = p
+                    .scoped(tag)
+                    .ok_or_else(|| invalid("ambiguous ODT property bindings"))?;
+                let changed = rewrite_tag(tag, &scope, &named::property_changes(&attrs));
                 page::replace(body.styles, &mut self.named_splices, tag, changed, None);
             }
         }
@@ -108,8 +112,7 @@ impl BodyEdits {
             let s = p.prefix(Ns::Style);
             let mut tag = format!(r#"<{s}:default-style {s}:family="paragraph">"#);
             layout::declare(&mut tag, p);
-            self.named_inserts
-                .push_str(&format!("{tag}{insert}</{s}:default-style>"));
+            let _ = write!(self.named_inserts, "{tag}{insert}</{s}:default-style>");
         } else {
             let mut tag = style.to_owned();
             layout::declare(&mut tag, p);
@@ -122,8 +125,11 @@ impl BodyEdits {
             );
         }
         if !declarations.is_empty() {
-            if let Some(at) = index.declarations {
-                let tag = opening(body.styles, at)?;
+            if index.declarations.is_some() {
+                let tag = index.catalog(body.styles);
+                if tag.is_empty() {
+                    return Err(invalid("invalid font face declaration"));
+                }
                 page::replace(
                     body.styles,
                     &mut self.named_splices,
@@ -152,12 +158,6 @@ impl BodyEdits {
     }
 }
 
-fn opening(xml: &str, at: usize) -> Result<&str> {
-    let end = super::xml::tag_end(xml.as_bytes(), at)
-        .ok_or_else(|| invalid("invalid font face declaration"))?;
-    Ok(&xml[at..end])
-}
-
 // Word resolves the Asian and complex script references only when a
 // corresponding face declaration exists in the styles part.
 #[cold]
@@ -165,7 +165,7 @@ fn face(
     xml: &str,
     p: &super::Prefixes,
     index: &crate::metadata::defaults::Index,
-    bindings: &super::xml::FaceBindings<'_>,
+    bindings: &super::xml::Bindings,
     font: &str,
     reserved: Option<&str>,
     insert: &mut String,
@@ -173,9 +173,6 @@ fn face(
     // Only names starting with this family can collide. Check exact spellings,
     // including staged ones, without assuming a bound on numeric suffixes.
     let mut used = std::collections::HashSet::new();
-    if let Some(id) = reserved {
-        used.insert(id.to_owned());
-    }
     let mut found = None;
     index.visit_faces(xml, &mut |tag| {
         let face = bindings.face(tag);
@@ -198,14 +195,14 @@ fn face(
     }
     let mut id = font.to_owned();
     let mut suffix = 0usize;
-    while used.contains(&id) {
+    while reserved == Some(id.as_str()) || used.contains(&id) {
         suffix += 1;
         id = format!("{font}-{suffix}");
     }
     p.tag(insert, "<", Ns::Style, "font-face", "");
     for ns in [Ns::Style, Ns::Svg] {
         if !bindings.binds(p.prefix(ns), ns) {
-            insert.push_str(&format!(r#" xmlns:{}="{}""#, p.prefix(ns), ns.uri()));
+            let _ = write!(insert, r#" xmlns:{}="{}""#, p.prefix(ns), ns.uri());
         }
     }
     super::push_attribute(insert, p, Ns::Style, "name", &id);

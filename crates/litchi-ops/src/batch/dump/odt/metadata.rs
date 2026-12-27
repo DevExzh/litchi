@@ -30,6 +30,26 @@ pub(in crate::batch::dump) fn document_properties(
             Some("pageLayout"),
         );
     }
+    let limits = SemanticLimits::default();
+    if out.items.len() > limits.max_operations() {
+        // Runs can follow all paragraph adds, so cutting the batch here
+        // could leave thousands of empty paragraphs. Keep the visible text.
+        let text = odt.dump_body_text()?;
+        let comments = super::marks::discard_comments(out);
+        out.items.truncate(1);
+        let plain = crate::Props::new();
+        out.add("/body", ElementKind::Paragraph, crate::Props::new());
+        super::split_run(out, "/body/p[1]", &text, &plain, &plain, &mut 0, 0);
+        warn(
+            out,
+            if comments {
+                "dump kept ODT text without structure, formatting or comments at the batch operation limit"
+            } else {
+                "dump kept ODT body text without its structure or formatting at the batch operation limit"
+            },
+            None,
+        );
+    }
     let before = out.items.len();
     let mut omitted = odt.dump_regions(&mut |header, props| {
         out.add(
@@ -42,7 +62,6 @@ pub(in crate::batch::dump) fn document_properties(
             props,
         );
     })?;
-    let limits = SemanticLimits::default();
     if out.items.len() > before
         && (out.items.len() > limits.max_operations()
             || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)
@@ -58,7 +77,6 @@ pub(in crate::batch::dump) fn document_properties(
     let (writable, other) = fields(&xml);
     let mut warning = other.then_some("dump skipped read-only or custom ODT metadata");
     if writable || page {
-        let limits = SemanticLimits::default();
         // One value is limited to 1 MiB. Keep the entire source part
         // within that bound, including repeated keywords and XML syntax.
         if xml.len() > 1024 * 1024 {

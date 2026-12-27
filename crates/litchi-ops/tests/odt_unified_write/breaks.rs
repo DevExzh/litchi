@@ -193,3 +193,19 @@ fn implicit_breaks_and_restarts_are_visible() {
         check(&rebuilt, "/body/p[2]/break[1]", &[("breakType", "page")]);
     }
 }
+
+#[test]
+fn numbered_paragraph_breaks_keep_the_list_reference() {
+    let blank = create(FileFormat::Odt).unwrap();
+    let file = apply(
+        &blank,
+        &[
+            add("/numbering", "abstractNum", &[("format", "upperRoman")]),
+            add("/body", "p", &[("text", "first"), ("numId", "1")]),
+            set(P, &[("breakAfter", "column")]),
+        ],
+    );
+    for source in [&file, &apply(&blank, file.dump().unwrap().items())] {
+        check(source, P, &[("numId", "1"), ("breakAfter", "column")]);
+    }
+}

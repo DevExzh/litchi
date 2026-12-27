@@ -13,6 +13,29 @@ impl super::Node<'_> {
         .unwrap_or(false)
     }
 
+    /// The kinds of content the sheet stores besides its cells.
+    pub(crate) fn dump_content_kinds(&self) -> Option<litchi_sheet::content::Content> {
+        use super::{Item, SheetHandle};
+        match self.item() {
+            Item::Sheet(sheet) if sheet.handle.is_grid() => match &sheet.handle {
+                SheetHandle::Source { sheet } => sheet.content(),
+                SheetHandle::Eager { sheet, .. } => sheet.content(),
+            }
+            .ok(),
+            _ => None,
+        }
+    }
+
+    /// How many different merged ranges the worksheet has.
+    pub(crate) fn dump_merge_count(&self) -> usize {
+        let super::Item::Sheet(sheet) = self.item() else {
+            return 0;
+        };
+        let merges = sheet.grid.get().and_then(|grid| grid.merges().ok());
+        let ranges = merges.into_iter().flatten();
+        ranges.collect::<std::collections::HashSet<_>>().len()
+    }
+
     pub(crate) fn dump_omissions(&self) -> (bool, bool) {
         use super::{GridInner, Item, SheetHandle};
         let Item::Sheet(sheet) = self.item() else {
@@ -94,9 +117,10 @@ impl super::Node<'_> {
         Some(totals)
     }
 
-    pub(crate) fn dump_omits_print_titles(&self) -> bool {
+    /// The defined names of the workbook, built-in ones included.
+    pub(crate) fn dump_names(&self) -> impl Iterator<Item = &str> {
         super::defined_names(self.file())
             .iter()
-            .any(|entry| entry.name.eq_ignore_ascii_case("_xlnm.Print_Titles"))
+            .map(|entry| entry.name.as_ref())
     }
 }

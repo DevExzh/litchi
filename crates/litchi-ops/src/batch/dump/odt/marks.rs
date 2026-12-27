@@ -13,7 +13,9 @@ pub(in crate::batch::dump) struct Marks {
     pub(super) emitted: bool,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.
-    comments: Vec<(String, Props<'static>)>,
+    comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
+    // Source ends of additional replay runs, in document order.
+    pub(super) extra_runs: Vec<usize>,
     names: std::collections::HashMap<u32, i64>,
     threaded: Option<bool>,
     /// Original body paragraph count and cumulative list paragraphs.
@@ -25,6 +27,13 @@ fn warn(out: &mut Out, bit: u16, message: &'static str) {
         out.marks.warned |= bit;
         super::metadata::warn(out, message, None);
     }
+}
+
+/// A plain-text fallback replaces the entire paragraph sequence.
+pub(super) fn discard_comments(out: &mut Out) -> bool {
+    let had_comments = !out.marks.comments.is_empty();
+    out.marks.comments.clear();
+    had_comments
 }
 
 /// Give up the marks when replaying them would exceed a limit, so that the
@@ -167,6 +176,13 @@ pub(in crate::batch::dump) fn link(
     }
 }
 
+// Splitting a long run or flattening a link shifts later boundaries in
+// the same paragraph. The end may follow a split emitted after the start.
+fn extra(runs: &[usize], prefix: std::ops::Range<usize>) -> usize {
+    runs.partition_point(|&offset| offset <= prefix.end)
+        - runs.partition_point(|&offset| offset <= prefix.start)
+}
+
 /// Comments form a separate append run. Do not retain that run if replay
 /// would lose another object or exceed a transaction limit.
 pub(in crate::batch::dump) fn finish(out: &mut Out, blank: &crate::File) -> Result<()> {
@@ -184,13 +200,18 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, blank: &crate::File) -> Resu
     let count = pending.len();
     pending.truncate(limits.max_operations().saturating_sub(before));
     out.items.reserve_exact(pending.len());
-    for (path, mut props) in pending {
-        if !lists.is_empty() {
+    for (path, mut props, prefix) in pending {
+        let shift = extra(&out.marks.extra_runs, prefix);
+        if !lists.is_empty() || shift != 0 {
             props.retain(&mut |key, value| {
-                if let ("endParagraph", crate::PropValue::Int(end)) = (key, value) {
-                    let n = lists.partition_point(|(before, _)| *before < *end as usize);
-                    if n != 0 {
-                        *end += lists[n - 1].1 as i64;
+                if let crate::PropValue::Int(end) = value {
+                    if key == "runEnd" {
+                        *end += shift as i64;
+                    } else if key == "endParagraph" {
+                        let n = lists.partition_point(|(before, _)| *before < *end as usize);
+                        if n != 0 {
+                            *end += lists[n - 1].1 as i64;
+                        }
                     }
                 }
                 true
@@ -304,7 +325,7 @@ fn comment(
             .is_some_and(|p| p.content_range().start == leaf.range().start);
     let exact = leaf.range().end >= run
         && (aligned || whole_start && end.is_some())
-        && closes
+        && (end.is_none() || closes.is_some())
         && start <= 1 << 20
         && end.is_none_or(|(n, p)| {
             n <= 1 << 20 && p.is_none_or(|i| i > 0 && i <= 1 << 20 && path.starts_with("/body/p["))
@@ -316,6 +337,10 @@ fn comment(
             "dump kept ODT comments as points where their range or position could not be replayed",
         );
     }
+    let start = start
+        + leaf.parent().map_or(0, |p| {
+            extra(&out.marks.extra_runs, p.range().start..leaf.range().start)
+        });
     let end = end.filter(|_| exact);
     if whole_start && end.is_some() {
         props.push(crate::Key::wire("range"), true);
@@ -341,7 +366,9 @@ fn comment(
             .names
             .insert(id, out.marks.comments.len() as i64 + 1);
     }
-    out.marks.comments.push((path.to_owned(), props));
+    out.marks
+        .comments
+        .push((path.to_owned(), props, closes.unwrap_or_default()));
     Ok(())
 }
 

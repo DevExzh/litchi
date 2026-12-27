@@ -291,6 +291,13 @@ fn packaged_styles(catalog: &str, defaults: &str) -> File {
 }
 
 fn packaged_styles_with_root(root: &str, catalog: &str, defaults: &str) -> File {
+    let styles = format!(
+        r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" {root} office:version="1.3">{catalog}<office:styles><style:default-style style:family="paragraph"><style:text-properties {defaults}/></style:default-style></office:styles></office:document-styles>"#
+    );
+    packaged_xml(&styles)
+}
+
+fn packaged_xml(styles: &str) -> File {
     use soapberry_zip::office::{StreamingArchiveLimits, StreamingArchiveWriter};
     let package = litchi_odt::Package::new().unwrap();
     let doc = package.document().unwrap();
@@ -299,9 +306,6 @@ fn packaged_styles_with_root(root: &str, catalog: &str, defaults: &str) -> File 
         zip.write_stored(name, &doc.get_file(name).unwrap())
             .unwrap();
     }
-    let styles = format!(
-        r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" {root} office:version="1.3">{catalog}<office:styles><style:default-style style:family="paragraph"><style:text-properties {defaults}/></style:default-style></office:styles></office:document-styles>"#
-    );
     zip.write_stored("styles.xml", styles.as_bytes()).unwrap();
     open_bytes(zip.finish_to_bytes().unwrap()).unwrap()
 }
@@ -581,5 +585,176 @@ fn face_lookup_uses_all_root_svg_aliases_and_the_nearest_override() {
     assert!(styles_xml(&saved).contains(catalog));
     for (k, v) in attrs {
         assert_eq!(property(&saved, k).as_deref(), Some(v));
+    }
+}
+
+fn settings_files(parts: &str) -> [File; 2] {
+    let root = r#"xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" o:version="1.3""#;
+    let styles = format!("<o:document-styles {root}>{parts}</o:document-styles>");
+    let flat = format!(
+        r#"<o:document {root} o:mimetype="application/vnd.oasis.opendocument.text">{parts}<o:body><o:text/></o:body></o:document>"#
+    );
+    [
+        packaged_xml(&styles),
+        open_bytes(flat.into_bytes()).unwrap(),
+    ]
+}
+
+const STYLE_NS: &str = r#"xmlns="urn:oasis:names:tc:opendocument:xmlns:style:1.0""#;
+const FO_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+
+#[test]
+fn settings_resolve_element_and_attribute_names_in_scope() {
+    for (catalog, face, props, attrs) in [
+        (
+            STYLE_NS,
+            "font-face",
+            "text-properties",
+            format!(r#"xmlns:f="{FO_NS}" f:language="fr""#),
+        ),
+        (
+            "",
+            "font-face",
+            "s:text-properties",
+            format!(r#"xmlns:x="{FO_NS}" x:language="fr""#),
+        ),
+        (
+            STYLE_NS,
+            "s:font-face",
+            "s:text-properties",
+            r#"xmlns:q="urn:other" f:language="fr""#.into(),
+        ),
+    ] {
+        let face_ns = if catalog.is_empty() { STYLE_NS } else { "" };
+        let parts = format!(
+            r#"<o:font-face-decls {catalog}>
+            <font-face name="SimSun" v:font-family="Wrong"/>
+            <font-face xmlns="urn:other" s:name="SimSun" v:font-family="Wrong"/>
+            <{face} {face_ns} s:name="SimSun" v:font-family="Georgia"/>
+            <s:font-face s:name="SimSun-1" v:font-family="Verdana"/>
+            </o:font-face-decls><o:styles><default-style {STYLE_NS} s:family="paragraph">
+            <{props} {attrs} s:font-name="SimSun" font-size="33pt" f:font-size="12pt"/>
+            <paragraph-properties f:margin-top="6pt"/></default-style></o:styles>"#
+        );
+        for file in settings_files(&parts) {
+            let dump = file.dump().unwrap();
+            let replay = create(FileFormat::Odt)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            let updated = file
+                .set(
+                    "/",
+                    Props::from_wire([("docDefaults.font.eastAsia", "SimSun")]),
+                )
+                .unwrap();
+            for doc in [&file, replay.file(), &updated] {
+                assert_eq!(
+                    property(doc, "docDefaults.font").as_deref(),
+                    Some("Georgia")
+                );
+                assert_eq!(
+                    property(doc, "docDefaults.fontSize").as_deref(),
+                    Some("12pt")
+                );
+                assert_eq!(
+                    property(doc, "docDefaults.spaceBefore").as_deref(),
+                    Some("6pt")
+                );
+            }
+            assert_eq!(
+                property(&updated, "docDefaults.font.eastAsia").as_deref(),
+                Some("SimSun")
+            );
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|w| w.property_wire() == Some("docDefaults"))
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn layout_scopes_preserve_margins_and_warn_only_for_geometry() {
+    for (declarations, properties, region, expected) in [
+        (
+            "",
+            format!(r#"xmlns:f="{FO_NS}" f:margin-top="36pt""#),
+            r#"f:min-height="12pt""#,
+            1,
+        ),
+        (
+            r#"xmlns:q="urn:other""#,
+            r#"f:margin-top="36pt""#.into(),
+            r#"v:height="24pt""#,
+            1,
+        ),
+        (
+            STYLE_NS,
+            format!(r#"xmlns:x="{FO_NS}" x:margin-top="36pt""#),
+            r#"xmlns:q="urn:other""#,
+            0,
+        ),
+        (STYLE_NS, r#"f:margin-top="36pt""#.into(), STYLE_NS, 0),
+    ] {
+        let name = if declarations == STYLE_NS {
+            "page-layout"
+        } else {
+            "s:page-layout"
+        };
+        let parts = format!(
+            r#"<o:automatic-styles><{name} {declarations} s:name="P"><s:page-layout-properties {properties}/><s:header-style><s:header-footer-properties {region}/></s:header-style></{name}></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"/></o:master-styles>"#
+        );
+        for file in settings_files(&parts) {
+            let dump = file.dump().unwrap();
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|w| w.property_wire() == Some("pageLayout"))
+                    .count(),
+                expected,
+                "{properties}"
+            );
+            let replay = create(FileFormat::Odt)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            for doc in [&file, replay.file()] {
+                assert_eq!(property(doc, "marginTop").as_deref(), Some("1.27cm"));
+            }
+            let saved = file
+                .set("/", Props::from_wire([("marginTop", "2cm")]))
+                .unwrap();
+            assert_eq!(property(&saved, "marginTop").as_deref(), Some("2cm"));
+            assert_eq!(
+                saved
+                    .set("/", Props::from_wire([("marginTop", "2cm")]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                saved.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn unreadable_settings_warn_once_per_group() {
+    let parts = r#"<o:styles><s:default-style s:family="paragraph"><s:text-properties f:font-size="9pt"/></s:default-style><s:default-style s:family="paragraph"><s:text-properties f:language="fr"/></s:default-style></o:styles><o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="1cm"/><s:footer-style><s:header-footer-properties f:min-height="22pt"/></s:footer-style></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="missing"/></o:master-styles>"#;
+    for file in settings_files(parts) {
+        let dump = file.dump().unwrap();
+        for key in ["pageLayout", "docDefaults"] {
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|w| w.property_wire() == Some(key))
+                    .count(),
+                1,
+                "{key}"
+            );
+        }
     }
 }

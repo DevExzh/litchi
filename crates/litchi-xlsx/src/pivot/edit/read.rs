@@ -422,10 +422,11 @@ impl Existing {
             _ => return Err(unavailable("an external source")),
         };
         Ok(Stored {
-            request: Create {
-                source: text,
-                settings,
-                ..Create::default()
+            request: {
+                let mut request = Create::default();
+                request.source = text;
+                request.settings = settings;
+                request
             },
             keep,
             cache,

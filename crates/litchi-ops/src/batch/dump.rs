@@ -33,6 +33,8 @@ use presentation::presentation;
 mod charts;
 #[cfg(feature = "xlsx")]
 mod data_bars;
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
+mod omissions;
 #[cfg(feature = "xlsx")]
 mod sorts;
 #[cfg(feature = "xlsb")]
@@ -111,6 +113,8 @@ impl Dump {
     /// warning for omitted XLSB or ODS row and column layout and one for
     /// omitted XLSX, XLSB or ODS charts. XLSX also warns once per sheet whose
     /// drawing refers to images, including picture fills and fallbacks.
+    /// XLSX, XLSB and XLS name each further kind of content once per sheet:
+    /// panes, notes, conditional formatting, data validation and others.
     #[must_use]
     pub fn warnings(&self) -> &[Error] {
         &self.warnings
@@ -401,6 +405,8 @@ struct Out {
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
     docx_breaks: docx::Breaks,
+    #[cfg(feature = "docx")]
+    docx_lists: docx::Lists,
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -413,6 +419,8 @@ struct Out {
     rtf_tables: rtf::Tables,
     #[cfg(feature = "odt")]
     omitted_odt: u8,
+    #[cfg(feature = "odt")]
+    list_counts: (Vec<u32>, Option<u32>),
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(feature = "xlsb")]
@@ -479,6 +487,8 @@ impl Out {
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
             docx_breaks: docx::Breaks::default(),
+            #[cfg(feature = "docx")]
+            docx_lists: docx::Lists::default(),
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]
@@ -491,6 +501,8 @@ impl Out {
             rtf_tables: rtf::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt: 0,
+            #[cfg(feature = "odt")]
+            list_counts: Default::default(),
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
             #[cfg(feature = "xlsb")]
@@ -604,6 +616,17 @@ impl Out {
                 self.writable.len() - 1
             },
         };
+        #[cfg(feature = "xlsb")]
+        let format = if let Node::Xlsb(sheet) = node
+            && element == ElementKind::Sheet
+        {
+            let mut content = Default::default();
+            let props = sheet.dump_sheet_props(&mut content)?;
+            omissions::warn(self, &node.positional_path().to_string(), &content);
+            Some(props)
+        } else {
+            format
+        };
         let Some(writable) = &self.writable[index].1 else {
             return Ok(props);
         };
@@ -630,28 +653,9 @@ impl Out {
         } else {
             format
         };
-        #[cfg(feature = "xlsb")]
-        let format = if let Node::Xlsb(sheet) = node
-            && element == ElementKind::Sheet
-        {
-            let mut omitted = false;
-            let props = sheet.dump_sheet_props(&mut omitted)?;
-            if omitted {
-                self.warnings.push(Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump skipped XLSB worksheet setup on {}",
-                        node.positional_path()
-                    ),
-                ));
-            }
-            Some(props)
-        } else {
-            format
-        };
         let format = match format {
             Some(format) => format,
-            None => node.view().format()?,
+            None => own_format(node)?,
         };
         #[cfg(feature = "rtf")]
         let format = if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
@@ -860,6 +864,12 @@ impl Out {
                 },
             };
             #[cfg(feature = "docx")]
+            let value = if self.format == FileFormat::Docx && key == "numId" {
+                self.docx_lists.number(value)
+            } else {
+                value
+            };
+            #[cfg(feature = "docx")]
             if self.format == FileFormat::Docx {
                 if let Node::Docx(docx) = node
                     && !docx.replays_effect(key, &mut effects)?
@@ -892,7 +902,7 @@ impl Out {
         }
         #[cfg(feature = "odt")]
         if self.format == FileFormat::Odt && element == ElementKind::Paragraph {
-            odt::omitted(node, &mut props, &mut dropped, &mut self.omitted_odt);
+            odt::omitted(node, &mut props, &mut dropped, self);
         }
         for key in dropped {
             #[cfg(feature = "odt")]
@@ -1140,6 +1150,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         let child = child?;
         if child.kind() == ElementKind::Styles {
             styles(out, &child, &mut doc.styles)?;
+            #[cfg(feature = "docx")]
+            if let (Node::Docx(node), File::Docx(blank)) = (&child, &blank) {
+                out.docx_lists.keep(node, blank)?;
+            }
         }
     }
     for child in children(root) {
@@ -1176,6 +1190,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     if format == FileFormat::Odt {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
+        odt::definitions(out, root, &blank)?;
         odt::marks::finish(out, &blank)?;
     }
     Ok(())
@@ -1239,6 +1254,16 @@ fn style_id(style: &Node<'_>) -> Result<String> {
         .unwrap_or_default())
 }
 
+/// The properties of `node`, without those a DOCX paragraph only repeats from
+/// its runs.
+fn own_format<'n>(node: &'n Node<'_>) -> Result<crate::node::Format<'n>> {
+    match node {
+        #[cfg(feature = "docx")]
+        Node::Docx(node) => node.dump_format(),
+        _ => node.view().format(),
+    }
+}
+
 /// Paragraph keys the dump does not write: the text (runs carry it) and
 /// the two other spellings of the style reference (`styleId` carries it,
 /// or `style` where the format has no `styleId`).
@@ -1259,8 +1284,6 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         .element(ElementKind::Paragraph)
         .and_then(|paragraph| paragraph.property(crate::Key::wire("styleId")))
         .is_some_and(|property| property.add() || property.set());
-    // List numbering refers to native numbering-instance ids the created
-    // document does not share; `numbering_warning` reports it.
     if matches!(out.format, FileFormat::Doc | FileFormat::Rtf) {
         // The signed first-line indent already represents hanging indents.
         return &[
@@ -1276,14 +1299,26 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         ];
     }
     if has_id {
+        // `numId` and `numLevel` carry the list of a paragraph, and its runs
+        // their own formatting.
         &[
             "text",
             "style",
             "styleName",
-            "numId",
-            "numLevel",
             "listStyle",
             "start",
+            "font.latin",
+            "font.ea",
+            "font.cs",
+            "font.asciiTheme",
+            "font.hAnsiTheme",
+            "font.eaTheme",
+            "font.csTheme",
+            "size.cs",
+            "bold.cs",
+            "italic.cs",
+            "underline.color",
+            "rStyle",
         ]
     } else {
         &[
@@ -1472,6 +1507,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         out.warnings.truncate(warnings);
         out.omitted_odt = 0;
         out.marks = Default::default();
+        out.list_counts.0.clear();
+        out.list_counts.1 = None;
         return self::body(out, body, path, doc, false);
     }
     Ok(())
@@ -1653,9 +1690,18 @@ fn paragraph(
 ) -> Result<bool> {
     #[cfg(feature = "odt")]
     let first = out.items.len();
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt
+        && !existing
+        && doc.runs
+        && parent == "/body"
+        && odt::plain_item(out, node)
+    {
+        return Ok(false);
+    }
     let excluded = paragraph_excluded(out);
     // A plain DOCX paragraph has no formatting to split between add
-    // and set. The numbering check already visits every property in it.
+    // and set.
     let mut plain_docx = out.format == FileFormat::Docx;
     let numbered = match node {
         #[cfg(feature = "rtf")]
@@ -1676,10 +1722,10 @@ fn paragraph(
             }
             false
         },
-        _ => node.view().format()?.any(|prop| {
-            plain_docx = false;
-            matches!(prop.key(), "numId" | "listStyle" | "start")
-        }),
+        _ => {
+            plain_docx = plain_docx && own_format(node)?.next().is_none();
+            false
+        },
     };
     if numbered {
         out.warnings.push(Error::new(
@@ -1830,6 +1876,14 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     && odt::plain_link(out, &child, path, &add, &text)
                 {
                     runs += 1;
+                    continue;
+                }
+                #[cfg(feature = "odt")]
+                if out.format == FileFormat::Odt
+                    && kind == ElementKind::Run
+                    && text.len() > odt::RUN_CHUNK
+                {
+                    odt::split_run(out, path, &text, &add, &rest, &mut runs, run_end);
                     continue;
                 }
                 if !text.is_empty() {
@@ -2160,6 +2214,11 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
         let locks = xlsb_settings(out, root, workbook_start)?;
+        if let File::Xlsb(book) = file {
+            // Unreadable names must not stop a dump that has no use for them.
+            let names = book.defined_names().unwrap_or_default();
+            omissions::names(out, &mut names.iter().map(String::as_str));
+        }
         std::mem::take(&mut out.xlsb_styles).emit(out);
         std::mem::take(&mut out.xlsb_charts).emit(out);
         out.set("/", locks);
@@ -2171,6 +2230,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         } else {
             book.owner().reader_ref()?.get_ref().get_ref().len()
         };
+        omissions::xls(out, book, sheets, &sheet_settings);
+        omissions::xls_names(out, book);
         xls::workbook(out, root, sheet_settings, source, layout, book, sheets)?;
         xls::filters::emit(out, book, filters, source);
     }
@@ -2181,12 +2242,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let mut settings = Props::new();
         let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
         let (properties, palette) = workbook.workbook_dump_props()?;
-        if workbook.dump_omits_print_titles() {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                "dump skipped XLSX print titles",
-            ));
-        }
+        omissions::names(out, &mut workbook.dump_names());
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in properties {
@@ -2357,16 +2413,15 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     #[cfg(feature = "xlsb")]
-    let (xlsb_sparklines, xlsb_layout, xlsb_rules) = match sheet {
+    let (xlsb_sparklines, xlsb_layout) = match sheet {
         Node::Xlsb(node) => node.dump_omissions()?,
-        _ => (false, false, false),
+        _ => (false, false),
     };
-    #[cfg(feature = "xlsb")]
-    if xlsb_rules {
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            format!("dump skipped XLSB conditional formatting on /sheet[{index}]"),
-        ));
+    #[cfg(feature = "xlsx")]
+    if let Node::Xlsx(node) = sheet
+        && let Some(content) = node.dump_content_kinds()
+    {
+        omissions::warn(out, &format!("/sheet[{index}]"), &content);
     }
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     if match sheet {
@@ -2402,12 +2457,28 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
         ));
     }
+    #[cfg(feature = "xlsx")]
+    let first_item = out.items.len();
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = sheet.as_xlsx() {
+        let written = out.items.get(first_item..).unwrap_or_default();
+        omissions::merges(&mut out.warnings, written, node.dump_merge_count(), index);
+    }
     #[cfg(feature = "xlsx")]
     if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!("dump skipped XLSX pivot tables on /sheet[{index}]"),
+        ));
+    }
+    #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(node) = sheet
+        && node.dump_omits_pivots()
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSB pivot tables on /sheet[{index}]"),
         ));
     }
     #[cfg(feature = "xlsb")]

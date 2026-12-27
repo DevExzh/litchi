@@ -86,6 +86,10 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    pub(crate) fn has_layout(&self) -> bool {
+        !self.layouts.is_empty()
+    }
+
     pub(crate) fn defaults<'a>(
         &self,
         xml: Option<&'a str>,
@@ -157,7 +161,9 @@ impl Index {
                     return;
                 },
                 (4, b"header-footer-properties") => {
-                    layout.region_geometry |= tag.attributes_raw().contains(&b'=');
+                    let raw = &xml[offset as usize..offset as usize + 1 + tag.len()];
+                    layout.region_geometry |=
+                        xml::attributes(raw).any(|(key, _)| xml::declaration(key).is_none());
                     return;
                 },
                 (3, b"page-layout-properties") => &mut layout.properties,
@@ -179,30 +185,37 @@ impl Index {
             return None;
         }
         let root = xml.get(self.root.clone())?;
-        let p = Prefixes::page(root)?;
-        let gutter_supported = p.is_bound(Ns::Loext) || !root.contains("xmlns:loext");
-        let tag = |at, ns, local| {
-            let tag = &xml[at..xml::tag_end(xml.as_bytes(), at)?];
-            (p.is_bound(ns)
-                && p.is(xml::tag_name(tag).as_bytes(), ns, local)
-                && (!tag.contains("xmlns:")
-                    || local == "page-layout-properties"
-                        && xml::attributes(tag).all(|(k, v)| {
-                            !k.starts_with("xmlns:") || (k == "xmlns:loext" && v == Ns::Loext.uri())
-                        })))
-            .then_some(tag)
+        let mut p = Prefixes::page(root)?;
+        let tag = |at| xml.get(at..xml::tag_end(xml.as_bytes(), at)?);
+        let automatic = tag(self.automatic?)?;
+        let masters = tag(self.masters?)?;
+        let name = {
+            let scope = p.scoped(masters)?;
+            if !scope.element(masters, Ns::Office, "master-styles") {
+                return None;
+            }
+            if let Some(at) = self.first {
+                let master = tag(at)?;
+                let names = scope.scoped(master)?;
+                if !names.element(master, Ns::Style, "master-page") {
+                    return None;
+                }
+                Some(attribute(master, &names, Ns::Style, "page-layout-name")?)
+            } else {
+                None
+            }
         };
-        let automatic = tag(self.automatic?, Ns::Office, "automatic-styles")?;
-        let masters = tag(self.masters?, Ns::Office, "master-styles")?;
+        p.style_bindings(automatic)?;
+        if !p.element(automatic, Ns::Office, "automatic-styles") {
+            return None;
+        }
         let mut layout = None;
         let mut properties = None;
         let mut columns = None;
         let mut separator = None;
         let mut explicit = false;
         let mut region_geometry = false;
-        if let Some(at) = self.first {
-            let master = tag(at, Ns::Style, "master-page")?;
-            let name = attribute(master, &p, Ns::Style, "page-layout-name")?;
+        if let Some(name) = name {
             // Most layouts are unrelated. A literal name or an entity
             // reference must occur before the first property child.
             let mut search = None;
@@ -219,32 +232,54 @@ impl Index {
                         continue;
                     }
                 }
-                let candidate = tag(start, Ns::Style, "page-layout")?;
-                if attribute(candidate, &p, Ns::Style, "name").as_deref() == Some(&name) {
+                let candidate = tag(start)?;
+                let names = p.scoped(candidate)?;
+                if names.element(candidate, Ns::Style, "page-layout")
+                    && attribute(candidate, &names, Ns::Style, "name").as_deref() == Some(&name)
+                {
                     if layout.replace(candidate).is_some() {
                         return None;
                     }
                     explicit = row.explicit;
                     region_geometry = row.region_geometry;
+                    if row.properties != 0 {
+                        properties = Some(tag(row.properties as usize)?);
+                    }
                     if row.columns != 0 {
-                        columns = Some(tag(row.columns as usize, Ns::Style, "columns")?);
+                        columns = Some(tag(row.columns as usize)?);
                     }
                     if row.separator != 0 {
-                        separator = Some(tag(row.separator as usize, Ns::Style, "column-sep")?);
-                    }
-                    if row.properties != 0 {
-                        properties = Some(tag(
-                            row.properties as usize,
-                            Ns::Style,
-                            "page-layout-properties",
-                        )?);
+                        separator = Some(tag(row.separator as usize)?);
                     }
                 }
             }
-            layout?;
+            p.style_bindings(layout?)?;
         } else if !self.layouts.is_empty() {
             return None;
         }
+        // A local alias on columns must not affect edits on their parent.
+        let mut scopes = [None, None, None];
+        let mut names = &p;
+        for ((current, local), slot) in [
+            (properties, "page-layout-properties"),
+            (columns, "columns"),
+            (separator, "column-sep"),
+        ]
+        .into_iter()
+        .zip(&mut scopes)
+        {
+            let Some(current) = current else { break };
+            if current.contains("xmlns") {
+                let mut inner = Box::new(names.clone());
+                inner.style_bindings(current)?;
+                names = slot.insert(inner);
+            }
+            if !names.element(current, Ns::Style, local) {
+                return None;
+            }
+        }
+        let names = scopes[0].as_deref().unwrap_or(&p);
+        let gutter_supported = !names.shadowed(Ns::Loext);
         let mut values = [None; 9];
         if let Some(tag) = properties {
             use Property as P;
@@ -261,13 +296,13 @@ impl Index {
             ];
             let mut margin = None;
             for (name, value) in xml::attributes(tag) {
-                if p.is(name.as_bytes(), Ns::Fo, "margin") {
+                if names.is(name.as_bytes(), Ns::Fo, "margin") {
                     margin = Some(value);
                     continue;
                 }
                 if let Some(key) = keys.iter().find(|key| {
                     let (ns, local) = key.attribute();
-                    p.is(name.as_bytes(), ns, local)
+                    names.is(name.as_bytes(), ns, local)
                 }) {
                     values[*key as usize] = Some(value);
                 }
@@ -277,6 +312,7 @@ impl Index {
             }
         }
         Some(Geometry {
+            scopes,
             region_geometry,
             gutter_supported,
             values,
@@ -300,6 +336,7 @@ impl Index {
 pub struct Geometry<'a> {
     values: [Option<&'a str>; 9],
     pub(crate) prefixes: Prefixes,
+    scopes: [Option<Box<Prefixes>>; 3],
     pub(crate) automatic: &'a str,
     pub(crate) masters: &'a str,
     pub(crate) layout: Option<&'a str>,
@@ -313,6 +350,21 @@ pub struct Geometry<'a> {
 }
 
 impl<'a> Geometry<'a> {
+    #[inline(never)]
+    pub(crate) fn prefixes_for(&self, key: Property) -> &Prefixes {
+        let depth = match key {
+            Property::Mirrored => 0,
+            Property::Columns | Property::Gap => 2,
+            Property::Separator => 3,
+            _ => 1,
+        };
+        self.scopes[..depth]
+            .iter()
+            .rev()
+            .find_map(Option::as_deref)
+            .unwrap_or(&self.prefixes)
+    }
+
     /// Whether a dump of the first layout would omit another layout.
     #[must_use]
     pub fn has_other_layouts(&self) -> bool {
@@ -328,11 +380,12 @@ impl<'a> Geometry<'a> {
     /// Whether the layout can carry this assignment without losing other values.
     #[must_use]
     pub fn supports(&self, key: Property) -> bool {
+        let names = self.prefixes_for(key);
         if matches!(
             key,
             Property::Top | Property::Bottom | Property::Left | Property::Right
         ) && let Some(tag) = self.properties
-            && let Some(margin) = attribute(tag, &self.prefixes, Ns::Fo, "margin")
+            && let Some(margin) = attribute(tag, names, Ns::Fo, "margin")
             && litchi_odf_common::value::parse_length(&margin).is_err()
         {
             return false;
@@ -342,11 +395,11 @@ impl<'a> Geometry<'a> {
         {
             return false;
         }
-        self.prefixes.is_bound(Ns::Style)
+        names.is_bound(Ns::Style)
             && (if key == Property::Gutter {
                 self.gutter_supported
             } else {
-                self.prefixes.is_bound(key.attribute().0)
+                names.is_bound(key.attribute().0)
             })
     }
 
@@ -361,23 +414,24 @@ impl<'a> Geometry<'a> {
     #[must_use]
     pub fn get(&self, key: Property) -> Option<Cow<'a, str>> {
         let (ns, local) = key.attribute();
+        let names = self.prefixes_for(key);
         if key == Property::Gutter && self.gutter_supported {
-            return attribute(self.properties?, &self.prefixes, ns, local);
+            return attribute(self.properties?, names, ns, local);
         }
         if key == Property::Mirrored {
-            return attribute(self.layout?, &self.prefixes, ns, local);
+            return attribute(self.layout?, names, ns, local);
         }
-        if !self.prefixes.is_bound(ns) {
+        if !names.is_bound(ns) {
             return None;
         }
         if matches!(key, Property::Columns | Property::Gap) {
-            return attribute(self.columns?, &self.prefixes, ns, local);
+            return attribute(self.columns?, names, ns, local);
         }
         if key == Property::Separator {
             self.columns?;
-            let visible = self.separator.is_some_and(|sep| {
-                attribute(sep, &self.prefixes, ns, local).as_deref() != Some("none")
-            });
+            let visible = self
+                .separator
+                .is_some_and(|sep| attribute(sep, names, ns, local).as_deref() != Some("none"));
             return Some(Cow::Borrowed(if visible { "true" } else { "false" }));
         }
         self.values.get(key as usize)?.map(xml::unescape)

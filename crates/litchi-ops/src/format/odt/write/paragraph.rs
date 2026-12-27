@@ -22,7 +22,7 @@ fn hard_break(index: usize, value: &PropValue<'_>) -> Result<bool> {
             Ok(matches!(v, Some(super::Scalar::Bool(true))))
         })
     } else {
-        Ok(matches!(index, 46 | 47))
+        Ok(matches!(index, 47 | 48))
     }
 }
 
@@ -39,7 +39,7 @@ pub(super) fn check(
     let primary = match index {
         36..=39 => index - 8,
         40 | 41 => 11,
-        46 => 10,
+        47 => 10,
         _ => index,
     };
     let mut mask = 1u128 << primary;
@@ -160,21 +160,27 @@ impl<'a> Assignments<'a> {
         staged: &mut super::Staged,
         node: Option<&super::Node<'a>>,
         index: usize,
-        value: &PropValue<'_>,
+        assignment: (&str, &PropValue<'_>),
         props: &Props<'_>,
-        supplied: &str,
+        body: litchi_odt::body::Body<'_>,
     ) -> Result<bool> {
+        let (supplied, value) = assignment;
         let before = self.seen;
         check(&mut self.seen, index, value, supplied)?;
-        if (42..=44).contains(&index) {
+        if matches!(index, 42..=44 | 46) {
             staged.reads_paragraph = true;
-            if before & (7 << 42) == 0 {
-                staged.paragraph_properties.numbering =
-                    super::lists::request(props, node, supplied)?;
+            if before & (23 << 42) == 0 {
+                staged.paragraph_properties.numbering = super::lists::request(
+                    props,
+                    node,
+                    supplied,
+                    body,
+                    &mut staged.paragraph_properties.list_index,
+                )?;
             }
             return Ok(true);
         }
-        if !matches!(index, 1 | 10 | 11 | 26..=41 | 46 | 47) {
+        if !matches!(index, 1 | 10 | 11 | 26..=41 | 47 | 48) {
             return Ok(false);
         }
         staged.reads_paragraph = true;
@@ -195,7 +201,7 @@ impl<'a> Assignments<'a> {
             && let Some(style) = leaf
                 .style_name()
                 .and_then(|name| leaf.formatting_style(&name))
-            && style.resolved_properties().0.has_hard_break(index != 47)
+            && style.resolved_properties().0.has_hard_break(index != 48)
         {
             return Err(unavailable(supplied));
         }

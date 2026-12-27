@@ -55,7 +55,7 @@ impl BodyEdits {
         page: Geometry<'_>,
         changes: &[(P, String)],
     ) -> Result<()> {
-        let prefixes = &page.prefixes;
+        let prefixes = page.prefixes_for(P::Top);
         let s = prefixes.prefix(Ns::Style);
         let mut props = page
             .properties
@@ -76,14 +76,16 @@ impl BodyEdits {
         }
         if changes.iter().any(|(k, _)| *k == P::Gutter)
             && !prefixes.is_bound(Ns::Loext)
-            && !props.contains("xmlns:loext")
+            && !prefixes.shadowed(Ns::Loext)
         {
             let end = props.len() - if props.ends_with("/>") { 2 } else { 1 };
             props.insert_str(end, &format!(r#" xmlns:loext="{}""#, Ns::Loext.uri()));
         }
         let mut set = |ns, local, value: Option<&str>| {
-            let name = format!("{}:{local}", prefixes.prefix(ns));
-            if let Some((whole, raw)) = xml::attribute_span(&props, &name) {
+            let existing = xml::attributes(&props)
+                .find(|(k, _)| prefixes.is(k.as_bytes(), ns, local))
+                .and_then(|(k, _)| xml::attribute_span(&props, k));
+            if let Some((whole, raw)) = existing {
                 if let Some(value) = value {
                     props.replace_range(raw, value);
                 } else {
@@ -147,7 +149,7 @@ impl BodyEdits {
             if let Some(usage) = usage {
                 super::rewrite_tag(
                     tag,
-                    prefixes,
+                    &page.prefixes,
                     &[(Ns::Style, "page-usage", Some(usage.clone()))],
                 )
             } else {

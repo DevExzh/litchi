@@ -208,16 +208,32 @@ pub(super) static PROPS: &[PropSpec] = &{
 };
 
 impl Node<'_> {
+    /// The text view supplies the same cell separators and list handling
+    /// that readers see after replay. The new paragraph adds the last newline.
+    #[inline(never)]
+    pub(crate) fn dump_body_text(&self) -> Result<String> {
+        let mut text = String::new();
+        super::views::view_to(self.odt, crate::view::Mode::Text, &mut text)?;
+        text.pop();
+        Ok(text)
+    }
+
     /// Whether there is a page assignment to replay and whether the
     /// document uses additional layouts or unrepresentable values.
     pub(crate) fn page_dump(&self) -> Result<(bool, bool)> {
         let defaults = self.odt.default_values()?.is_some();
-        Ok(self.odt.page()?.map_or((defaults, false), |page| {
-            (
+        if let Some(page) = self.odt.page()? {
+            return Ok((
                 defaults || page.values.iter().any(Option::is_some),
                 page.omitted,
-            )
-        }))
+            ));
+        }
+        let skipped = match self.odt.owner() {
+            OdtOwner::Eager(doc) => doc.has_page_layout(),
+            #[cfg(any(unix, windows))]
+            OdtOwner::Source(doc) => doc.has_page_layout(),
+        };
+        Ok((defaults, skipped))
     }
 
     /// Borrow the metadata already retained at open for dump planning.

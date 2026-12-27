@@ -11,6 +11,7 @@ use crate::conditional_formatting::edit::DifferentialStyle;
 use crate::drawing::edit::Element;
 use crate::package::error::{Error, Result};
 use crate::sheet::{FeatureSet, Features, Kind};
+use litchi_sheet::pivot::read::{LabelBudget, Reports};
 
 impl SourceBackedWorksheet {
     /// Extended properties of a rich-text run's font.
@@ -155,9 +156,71 @@ impl SourceBackedWorksheet {
             &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
             "application/vnd.ms-excel.pivotTable",
             |bytes, limits| {
-                crate::Workbook::parse_pivot_view(bytes, self.metadata().workbook_position, limits)
+                crate::Workbook::parse_pivot_view(
+                    bytes,
+                    self.metadata().workbook_position,
+                    limits,
+                    None,
+                )
             },
         )
+    }
+
+    /// Whether this sheet links to any pivot table, without opening the view.
+    pub fn has_pivot_tables(&self) -> bool {
+        self.metadata().has_pivots
+    }
+
+    /// Reports on this worksheet, with cache headings but without saved data rows.
+    pub fn pivot_reports(&self) -> Result<Vec<litchi_sheet::pivot::Report>> {
+        self.iter_pivot_reports(LabelBudget::new())?.collect()
+    }
+
+    /// Iterate in worksheet relationship order, loading each view on demand.
+    #[doc(hidden)]
+    pub fn iter_pivot_reports(&self, labels: LabelBudget) -> Result<Reports<'static, Error>> {
+        use super::super::pivots;
+        let names = self.fenced(|| {
+            if !self.has_pivot_tables() {
+                return Ok(Vec::new());
+            }
+            let sheet = self.inner.package.part(self.physical_partname()?)?;
+            pivots::tables(sheet.rels())
+        })?;
+        let owner = self.clone();
+        Ok(Reports::new(names.len(), move |index| {
+            owner.fenced(|| {
+                let package = &owner.inner.package;
+                let part = package.part(&names[index])?;
+                require_content_type(&part, "application/vnd.ms-excel.pivotTable")?;
+                let data = part.data()?;
+                let cache = pivots::cache(part.rels())
+                    .and_then(|uri| package.part(&uri).ok())
+                    .filter(|p| p.content_type() == pivots::CACHE_TYPE)
+                    .map(|p| p.data())
+                    .transpose();
+                let cache = match cache {
+                    Ok(cache) => cache,
+                    Err(litchi_opc::OpcError::ZipError(_)) => {
+                        let view = crate::Workbook::parse_pivot_view(
+                            data.as_bytes(),
+                            owner.metadata().workbook_position,
+                            owner.inner.raw_limits,
+                            None,
+                        )?;
+                        return Ok(pivots::binding(&view, &owner.metadata().name));
+                    },
+                    Err(error) => return Err(error.into()),
+                };
+                pivots::read(
+                    data.as_bytes(),
+                    cache.as_ref().map(|d| d.as_bytes()),
+                    &owner.metadata().name,
+                    owner.inner.raw_limits,
+                    &labels,
+                )
+            })
+        }))
     }
 
     /// Slicers owned by one worksheet, in relationship and record order.
@@ -358,10 +421,11 @@ impl SourceBackedWorkbook {
                 return Ok(Vec::new());
             };
             let part = self.inner.package.part(&styles)?;
-            crate::conditional_formatting::edit::read_differentials(
+            let read = crate::conditional_formatting::edit::read_differentials(
                 part.data()?.as_bytes(),
                 self.inner.raw_limits,
-            )
+            )?;
+            Ok(read.0)
         })();
         postflight_package(&self.inner.package)?;
         result

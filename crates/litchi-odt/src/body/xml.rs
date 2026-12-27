@@ -8,6 +8,150 @@ use std::borrow::Cow;
 
 use litchi_core::{Error, Result};
 
+pub(crate) static AFTER_FONTS: &[&[u8]] =
+    &[b"styles", b"automatic-styles", b"master-styles", b"body"];
+
+/// Locate a style container or its insertion point before the body.
+/// If font names are requested, scan through its closing tag as well.
+#[cold]
+pub(crate) fn style_container<'a>(
+    xml: &'a str,
+    prefixes: &Prefixes,
+    name: &str,
+    before: &[&[u8]],
+    mut faces: Option<&mut Faces>,
+) -> Result<(usize, Option<&'a str>)> {
+    use quick_xml::events::Event;
+    let offsets = crate::core::private::XmlOffsets::new(xml);
+    let mut reader = quick_xml::Reader::from_str(xml);
+    let mut depth = 0usize;
+    let mut header = None;
+    let mut root = "";
+    loop {
+        let at = offsets.position(reader.buffer_position())?;
+        let event = reader
+            .read_event()
+            .map_err(|_| Error::InvalidFormat("invalid flat ODT style container".into()))?;
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let empty = matches!(event, Event::Empty(_));
+                match (depth, prefixes.resolve(tag.name().as_ref())) {
+                    (1, resolved)
+                        if tag.local_name().as_ref() == name.as_bytes()
+                            && if name == "font-face-decls" {
+                                let start = &xml[at..offsets.position(reader.buffer_position())?];
+                                face_binding(tag_name(start), start, "", root, Ns::Office)
+                            } else {
+                                matches!(resolved, Some((Ns::Office, _)))
+                            } =>
+                    {
+                        let end = offsets.position(reader.buffer_position())?;
+                        header = Some(&xml[at..end]);
+                        if empty || faces.is_none() {
+                            return Ok((at, header));
+                        }
+                    },
+                    (1, Some((Ns::Office, local))) if before.contains(&local) => {
+                        return Ok((at, None));
+                    },
+                    (0, _) if name == "font-face-decls" => {
+                        root = &xml[at..offsets.position(reader.buffer_position())?]
+                    },
+                    (2, _) if tag.local_name().as_ref() == b"font-face" => {
+                        if let (Some(names), Some(catalog)) = (faces.as_mut(), header) {
+                            let end = offsets.position(reader.buffer_position())?;
+                            record_face(names, &xml[at..end], catalog, root);
+                        }
+                    },
+                    _ => {},
+                }
+                if !empty {
+                    depth += 1;
+                }
+            },
+            Event::End(_) => {
+                if depth == 2 && header.is_some() {
+                    return Ok((at, header));
+                }
+                depth = depth.saturating_sub(1);
+            },
+            Event::Eof => return Err(Error::InvalidFormat("flat ODT has no office body".into())),
+            _ => {},
+        }
+    }
+}
+
+pub(super) type Faces = std::collections::HashMap<String, String>;
+
+#[inline(never)]
+pub(super) fn face_family<'a>(faces: &'a Faces, name: &str) -> Option<&'a str> {
+    faces.get(name).map(String::as_str)
+}
+
+#[inline(never)]
+pub(super) fn symbol_font(name: &str) -> bool {
+    "Symbol|Wingdings|Wingdings 2|Wingdings 3|Webdings"
+        .split('|')
+        .any(|f| name.eq_ignore_ascii_case(f))
+}
+
+/// Resolve a face name against its own declarations before those of the
+/// catalog and the part. Rebinding a prefix hides its outer meaning.
+#[inline(never)]
+pub(crate) fn face_binding(name: &str, tag: &str, catalog: &str, root: &str, ns: Ns) -> bool {
+    let Some((prefix, _)) = name.split_once(':') else {
+        return false;
+    };
+    for scope in [tag, catalog, root] {
+        if scope.contains("xmlns:")
+            && let Some((_, uri)) =
+                attributes(scope).find(|(k, _)| k.strip_prefix("xmlns:") == Some(prefix))
+        {
+            return unescape(uri) == ns.uri();
+        }
+    }
+    false
+}
+
+// XML normalizes literal whitespace before expanding character references.
+fn face_attribute(key: &str, raw: &str) -> String {
+    use quick_xml::{XmlVersion, events::attributes::Attribute};
+    Attribute::from((key.as_bytes(), raw.as_bytes()))
+        .normalized_value(XmlVersion::Implicit1_0)
+        .unwrap_or_else(|_| unescape(raw))
+        .into_owned()
+}
+
+#[inline(never)]
+fn record_face(faces: &mut Faces, tag: &str, catalog: &str, root: &str) {
+    let bound = |key, ns| face_binding(key, tag, catalog, root, ns);
+    if !bound(tag_name(tag), Ns::Style) {
+        return;
+    }
+    let mut id = None;
+    let mut family = String::new();
+    let mut symbol = None;
+    for (key, raw) in attributes(tag) {
+        if key.ends_with(":name") && bound(key, Ns::Style) {
+            id = Some(face_attribute(key, raw));
+        } else if key.ends_with(":font-family") && bound(key, Ns::Svg) {
+            family = face_attribute(key, raw);
+        } else if key.ends_with(":font-charset") && bound(key, Ns::Style) {
+            symbol = Some(unescape(raw).eq_ignore_ascii_case("x-symbol"));
+        }
+    }
+    if let Some(id) = id {
+        if id != family {
+            family = super::properties::scripts::unquote(&family).to_owned();
+        }
+        // Reserve the identifier even if its charset prevents reuse.
+        if symbol.is_some_and(|s| s != symbol_font(&family)) {
+            family.clear();
+        }
+        faces.insert(id, family);
+    }
+}
+
 /// The OpenDocument namespaces the body index distinguishes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Ns {
@@ -87,6 +231,7 @@ impl Ns {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Prefixes {
     bound: [Option<Box<str>>; 12],
+    scope: Option<Box<Bindings>>,
     pub(super) tags: litchi_odf_common::drawing::style::StyleTags,
 }
 
@@ -126,50 +271,48 @@ impl Prefixes {
         prefixes
     }
 
-    /// Collect only the names used by a page layout. With two aliases
-    /// for one attribute namespace a newly written side could duplicate it.
+    /// Settings keep all aliases for reads and a stable spelling for new attributes.
     pub(crate) fn page(root: &str) -> Option<Self> {
-        use litchi_odf_common::namespace::{FONS, OFFICENS, STYLENS};
         let mut names = Self::default();
-        for (name, raw) in attributes(root) {
-            let Some(prefix) = name.strip_prefix("xmlns:") else {
-                continue;
-            };
-            let ns = match unescape(raw).as_ref() {
-                OFFICENS => Ns::Office,
-                STYLENS => Ns::Style,
-                FONS => Ns::Fo,
-                litchi_odf_common::namespace::SVGNS if !names.is_bound(Ns::Svg) => Ns::Svg,
-                litchi_odf_common::namespace::LOEXTNS if !names.is_bound(Ns::Loext) => Ns::Loext,
-                _ => continue,
-            };
-            if names.bound[ns.slot()].replace(prefix.into()).is_some() && ns != Ns::Office {
-                return None;
-            }
-        }
+        names.style_bindings(root)?;
         Some(names)
     }
 
-    /// Extend the root bindings with those of a common style. A shadowed
-    /// prefix or two spellings of an attribute need a scoped rewrite.
+    #[inline(never)]
     pub(crate) fn style_bindings(&mut self, tag: &str) -> Option<()> {
-        for (name, raw) in attributes(tag) {
-            let Some(prefix) = name.strip_prefix("xmlns:") else {
-                continue;
-            };
-            let uri = unescape(raw);
-            for ns in [Ns::Style, Ns::Fo] {
-                if uri == ns.uri() {
-                    if self.is_bound(ns) && self.prefix(ns) != prefix {
-                        return None;
-                    }
-                    self.bound[ns.slot()] = Some(prefix.into());
-                } else if prefix == self.prefix(ns) {
-                    return None;
-                }
+        let scope = self.scope.get_or_insert_with(Default::default);
+        scope.overlay(tag, None, Some(&mut self.bound));
+        // Never write a property through a shadowed writer prefix.
+        for ns in [Ns::Style, Ns::Fo] {
+            if self.shadowed(ns) {
+                return None;
             }
         }
         Some(())
+    }
+
+    pub(crate) fn shadowed(&self, ns: Ns) -> bool {
+        self.scope
+            .as_ref()
+            .and_then(|b| b.index(self.prefix(ns)))
+            .is_some_and(|held| held != ns.slot())
+    }
+
+    /// Namespace declarations apply to the element carrying them, not to siblings.
+    #[inline(never)]
+    pub(crate) fn scoped(&self, tag: &str) -> Option<Cow<'_, Self>> {
+        if !tag.contains("xmlns") {
+            return Some(Cow::Borrowed(self));
+        }
+        let mut p = self.clone();
+        p.style_bindings(tag)?;
+        Some(Cow::Owned(p))
+    }
+
+    pub(crate) fn element(&self, tag: &str, ns: Ns, local: &str) -> bool {
+        self.scope
+            .as_ref()
+            .is_some_and(|scope| scope.matches(tag_name(tag).as_bytes(), true, ns, local, None))
     }
 
     pub(super) fn styles(xml: &str) -> Self {
@@ -224,6 +367,9 @@ impl Prefixes {
 
     /// The namespace a prefix is bound to, if it is one of [`Ns`].
     pub(crate) fn namespace(&self, prefix: &[u8]) -> Option<Ns> {
+        if let Some(scope) = &self.scope {
+            return scope.lookup(prefix, None);
+        }
         if prefix == b"xml" {
             return Some(Ns::Xml);
         }
@@ -238,6 +384,9 @@ impl Prefixes {
     /// Whether the qualified `name` is `ns:local`.
     #[inline(never)]
     pub(crate) fn is(&self, name: &[u8], ns: Ns, local: &str) -> bool {
+        if let Some(scope) = &self.scope {
+            return scope.matches(name, false, ns, local, None);
+        }
         let prefix = self.prefix(ns).as_bytes();
         name.len() == prefix.len() + 1 + local.len()
             && name.starts_with(prefix)
@@ -325,43 +474,92 @@ pub(crate) fn attribute<'a>(
     attributes(tag).find_map(|(key, v)| p.is(key.as_bytes(), ns, local).then(|| unescape(v)))
 }
 
-/// Prefixes for the font catalog are independent of those inside office:styles.
-/// Keep every style and SVG alias. An inner binding can hide an outer one.
-#[derive(Default)]
-pub(crate) struct FaceBindings<'a>(std::collections::HashMap<&'a str, Option<Ns>>);
+/// The empty key binds unprefixed elements only. A local rebinding to
+/// an unrelated URI masks any inherited binding for that name.
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Bindings(std::collections::HashMap<String, usize>);
 
-impl<'a> FaceBindings<'a> {
-    pub(crate) fn new(root: &'a str, catalog: &'a str) -> Self {
+impl Bindings {
+    pub(crate) fn new(root: &str, catalog: &str) -> Self {
         let mut names = Self::default();
-        names.overlay(root, None);
-        names.overlay(catalog, None);
+        names.overlay(root, None, None);
+        names.overlay(catalog, None, None);
         names
     }
 
-    fn overlay(&mut self, tag: &'a str, outer: Option<&Self>) {
+    #[inline(never)]
+    fn overlay(
+        &mut self,
+        tag: &str,
+        outer: Option<&Self>,
+        mut preferred: Option<&mut [Option<Box<str>>]>,
+    ) {
         for (key, value) in attributes(tag) {
-            let Some(prefix) = key.strip_prefix("xmlns:") else {
+            let Some(prefix) = declaration(key) else {
                 continue;
             };
             let value = unescape(value);
-            let ns = [Ns::Style, Ns::Svg].into_iter().find(|n| n.uri() == value);
-            if ns.is_some()
-                || self.0.contains_key(prefix)
-                || outer.is_some_and(|n| n.0.contains_key(prefix))
+            let ns = [Ns::Style, Ns::Svg, Ns::Fo, Ns::Office, Ns::Loext]
+                .into_iter()
+                .find(|n| n.uri() == value);
+            if let Some(bound) = preferred.as_deref_mut()
+                && !prefix.is_empty()
+                && let Some(n) = ns
+                && bound[n.slot()].is_none()
             {
-                self.0.insert(prefix, ns);
+                bound[n.slot()] = Some(prefix.into());
+            }
+            if ns.is_some()
+                || self.index(prefix).is_some()
+                || outer.is_some_and(|n| n.index(prefix).is_some())
+                || preferred.is_some() && matches!(prefix, "fo" | "style" | "loext")
+            {
+                // Reuse the string-to-index map used by style names. The
+                // end index masks an outer binding to an unrelated URI.
+                self.0
+                    .insert(prefix.into(), ns.map_or(Ns::ALL.len(), Ns::slot));
             }
         }
     }
 
-    pub(crate) fn binds(&self, prefix: &str, ns: Ns) -> bool {
-        self.0.get(prefix) == Some(&Some(ns))
+    #[inline(never)]
+    fn index(&self, prefix: &str) -> Option<usize> {
+        self.0.get(prefix).copied()
     }
 
+    #[inline(never)]
+    fn lookup(&self, prefix: &[u8], outer: Option<&Self>) -> Option<Ns> {
+        let prefix = std::str::from_utf8(prefix).ok()?;
+        let slot = self.index(prefix).or_else(|| outer?.index(prefix))?;
+        Ns::ALL.get(slot).copied()
+    }
+
+    pub(crate) fn binds(&self, prefix: &str, ns: Ns) -> bool {
+        self.index(prefix) == Some(ns.slot())
+    }
+
+    #[inline(never)]
+    fn matches(
+        &self,
+        name: &[u8],
+        element: bool,
+        ns: Ns,
+        local: &str,
+        outer: Option<&Self>,
+    ) -> bool {
+        let (key, suffix) = match memchr::memchr(b':', name) {
+            Some(i) => (&name[..i], &name[i + 1..]),
+            None if element => (&[][..], name),
+            None => return false,
+        };
+        suffix == local.as_bytes() && self.lookup(key, outer) == Some(ns)
+    }
+
+    #[inline(never)]
     pub(crate) fn face<'t>(&'t self, tag: &'t str) -> Face<'t> {
-        let mut local = FaceBindings::default();
-        if tag.contains("xmlns:") {
-            local.overlay(tag, Some(self));
+        let mut local = Self::default();
+        if tag.contains("xmlns") {
+            local.overlay(tag, Some(self), None);
         }
         Face {
             tag,
@@ -371,37 +569,41 @@ impl<'a> FaceBindings<'a> {
     }
 }
 
+pub(crate) fn declaration(key: &str) -> Option<&str> {
+    if key == "xmlns" {
+        Some("")
+    } else {
+        key.strip_prefix("xmlns:")
+    }
+}
+
 pub(crate) struct Face<'a> {
     tag: &'a str,
-    local: FaceBindings<'a>,
-    catalog: &'a FaceBindings<'a>,
+    local: Bindings,
+    catalog: &'a Bindings,
 }
 
 impl<'a> Face<'a> {
-    fn face_binding(&self, name: &str, ns: Ns) -> bool {
-        let Some((prefix, _)) = name.split_once(':') else {
-            return false;
-        };
+    fn matches(&self, name: &str, element: bool, ns: Ns, local: &str) -> bool {
         self.local
-            .0
-            .get(prefix)
-            .or_else(|| self.catalog.0.get(prefix))
-            == Some(&Some(ns))
+            .matches(name.as_bytes(), element, ns, local, Some(self.catalog))
+    }
+
+    #[inline(never)]
+    fn attribute(&self, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
+        attributes(self.tag)
+            .find_map(|(k, v)| self.matches(k, false, ns, local).then(|| unescape(v)))
     }
 
     pub(crate) fn face_name(&self) -> Option<Cow<'a, str>> {
-        if !self.face_binding(tag_name(self.tag), Ns::Style) {
+        if !self.matches(tag_name(self.tag), true, Ns::Style, "font-face") {
             return None;
         }
-        attributes(self.tag).find_map(|(k, v)| {
-            (k.ends_with(":name") && self.face_binding(k, Ns::Style)).then(|| unescape(v))
-        })
+        self.attribute(Ns::Style, "name")
     }
 
     pub(crate) fn font_family(&self) -> Option<Cow<'a, str>> {
-        attributes(self.tag).find_map(|(k, v)| {
-            (k.ends_with(":font-family") && self.face_binding(k, Ns::Svg)).then(|| unescape(v))
-        })
+        self.attribute(Ns::Svg, "font-family")
     }
 }
 

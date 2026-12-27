@@ -538,16 +538,14 @@ pub(crate) static METADATA_PROPS: &[PropSpec] = &[
 /// Header and footer page kinds, as DOCX names them.
 pub(crate) static STORY_TYPE: Tokens = Tokens::new("type", &["default", "even", "first"], &[]);
 
-/// A list definition's kind, as DOCX names it.
-pub(crate) static MULTI_LEVEL_TYPE: Tokens = Tokens::new(
-    "multi-level type",
-    &["hybridMultilevel", "multilevel", "singleLevel"],
-    &[("hybrid", 0), ("multi", 1), ("single", 2)],
-);
+pub(crate) use crate::format::word::numbering::MULTI_LEVEL_TYPE;
 
 /// A level's label alignment (`fo:text-align` of the level properties).
-pub(crate) static LEVEL_JUSTIFICATION: Tokens =
-    Tokens::new("level justification", &["left", "center", "right"], &[]);
+pub(crate) static LEVEL_JUSTIFICATION: Tokens = Tokens::new(
+    "level justification",
+    &["left", "center", "right"],
+    &[("end", 2), ("start", 0)],
+);
 
 /// What follows a level's label (`text:label-followed-by`).
 pub(crate) static LEVEL_SUFFIX: Tokens =
@@ -619,43 +617,53 @@ static STORY_FIELD: Tokens = Tokens::new(
 );
 
 /// `/numbering`: the numbers of list definitions and instances.
-pub(crate) const NUMBERING_PROPS: &[PropSpec] = &[
+pub(crate) static NUMBERING_PROPS: &[PropSpec] = &[
     read("abstractNumCount", ValueType::Int),
     read("numCount", ValueType::Int),
 ];
 
 /// A list style as a list definition. Its `id` is its index, a raw
 /// identity.
-pub(crate) const ABSTRACT_NUM_PROPS: &[PropSpec] = &[
+pub(crate) static ABSTRACT_NUM_PROPS: &[PropSpec] = &[
     raw("id", ValueType::Int),
-    read("type", ValueType::Token(&MULTI_LEVEL_TYPE)),
-    read("name", ValueType::Text),
+    prop(
+        "type",
+        ValueType::Token(&MULTI_LEVEL_TYPE),
+        true,
+        false,
+        true,
+    ),
+    prop("name", ValueType::Text, true, false, true),
     read("styleName", ValueType::Text),
+    prop("format", ValueType::Text, false, false, true),
+    prop("text", ValueType::Text, false, false, true),
+    prop("start", ValueType::Int, false, false, true),
+    prop("indent", ValueType::Int, false, false, true),
 ];
 
 /// A list style as a list instance: ODF lists name their style directly,
 /// so every style is one instance of itself.
-pub(crate) const NUM_PROPS: &[PropSpec] = &[
+pub(crate) static NUM_PROPS: &[PropSpec] = &[
     raw("id", ValueType::Int),
     read("abstractNumId", ValueType::Int),
 ];
 
 /// A list level, in the DOCX level order; `indent` and `hanging` are
 /// integer twips.
-pub(crate) const LEVEL_PROPS: &[PropSpec] = &[
+pub(crate) static LEVEL_PROPS: &[PropSpec] = &[
     raw("ilvl", ValueType::Int),
-    read("start", ValueType::Int),
-    read("format", ValueType::Text),
-    read("lvlText", ValueType::Text),
-    read("justification", ValueType::Token(&LEVEL_JUSTIFICATION)),
-    read("suff", ValueType::Token(&LEVEL_SUFFIX)),
-    read("indent", ValueType::Int),
-    read("hanging", ValueType::Int),
-    read("font", ValueType::Text),
-    read("size", SIZE),
-    read("color", COLOR),
-    read("bold", ValueType::Bool),
-    read("italic", ValueType::Bool),
+    write("start", ValueType::Int),
+    write("format", ValueType::Text),
+    write("lvlText", ValueType::Text),
+    write("justification", ValueType::Token(&LEVEL_JUSTIFICATION)),
+    write("suff", ValueType::Token(&LEVEL_SUFFIX)),
+    write("indent", ValueType::Int),
+    write("hanging", ValueType::Int),
+    write("font", ValueType::Text),
+    write("size", SIZE),
+    write("color", COLOR),
+    write("bold", ValueType::Bool),
+    write("italic", ValueType::Bool),
 ];
 
 static RUBY_POSITION: Tokens = Tokens::new("ruby position", &["above", "below"], &[]);
@@ -1347,6 +1355,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "h",
     "header",
     "hyperlink",
+    "level",
     "listItem",
     "metadata",
     "p",
@@ -1364,6 +1373,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// Canonical element names `add` creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "abstractNum",
     "bookmark",
     "break",
     "comment",
