@@ -119,7 +119,13 @@ impl<'a> Planner<'a> {
                 local.enter(&fresh);
                 writer.begin(&mut target, &local, &fresh)?;
             }
-            writer.styles = edit.inner_styles.into_iter();
+            // Inline anchor styles must move to spans even if this edit
+            // changes only a URL or a piece of the visible text.
+            writer.styles = if edit.inner_styles.is_empty() {
+                run.nested_styles.iter()
+            } else {
+                edit.inner_styles.iter()
+            };
             let mut body = &self.xml[run.content.clone()];
             let (span_raw, span_style) = if run.kind == RunKind::Span || outer_link {
                 (&self.xml[run.start_tag.clone()], run.style_name())
@@ -234,14 +240,14 @@ struct Target<'a> {
 }
 
 #[derive(Default)]
-struct Pieces {
+struct Pieces<'a> {
     open: String,
     more: String,
     close: String,
     first: bool,
-    styles: std::vec::IntoIter<String>,
+    styles: std::slice::Iter<'a, String>,
 }
-impl Pieces {
+impl Pieces<'_> {
     fn begin(&mut self, target: &mut Target<'_>, scope: &Bindings<'_>, raw: &str) -> Result<()> {
         self.first = true;
         let Some(href) = target.href else {
@@ -335,7 +341,7 @@ impl Pieces {
                             let mut span = format!("<{prefix}:span>");
                             carry_bindings(raw, "", &mut span);
                             if let Some(name) = derived {
-                                scope.set(&mut span, TEXTNS, prefix, "style-name", Some(&name));
+                                scope.set(&mut span, TEXTNS, prefix, "style-name", Some(name));
                             }
                             out.push_str(&span);
                             wrapped = true;
@@ -346,7 +352,7 @@ impl Pieces {
                     } else if !replacing || local == b"span" {
                         let mut tag = opening(raw);
                         if let Some(style) = derived {
-                            scope.set(&mut tag, TEXTNS, prefix, "style-name", Some(&style));
+                            scope.set(&mut tag, TEXTNS, prefix, "style-name", Some(style));
                         }
                         if empty {
                             tag.insert(tag.len() - 1, '/');

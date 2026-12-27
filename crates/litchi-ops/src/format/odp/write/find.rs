@@ -283,6 +283,9 @@ impl<'s> Surface<'s, '_, '_> {
                 continue;
             }
             self.group += 1;
+            // Impress can split one link into sibling runs with the same
+            // target, sometimes with a separate span for explicit spaces.
+            let mut previous_link = None;
             for (position, run) in paragraph.runs().iter().enumerate() {
                 let own = run.range();
                 let (editable, alone) = match run.kind() {
@@ -297,12 +300,25 @@ impl<'s> Surface<'s, '_, '_> {
                     // Fields (page numbers, dates) are computed, as PPTX
                     // fields: a boundary, never searched.
                     _ => {
+                        previous_link = None;
                         self.group += 1;
                         continue;
                     },
                 };
                 if alone {
-                    self.group += 1;
+                    if let Some((href, group, after)) = previous_link
+                        && editable
+                        && run.href() == Some(href)
+                    {
+                        for gap in &mut self.runs[after..] {
+                            gap.group = group;
+                        }
+                        self.group = group;
+                    } else {
+                        self.group += 1;
+                    }
+                } else if !editable || !run.text().trim().is_empty() {
+                    previous_link = None;
                 }
                 let scoped = self.ranges.is_none_or(|ranges| {
                     ranges
@@ -343,6 +359,10 @@ impl<'s> Surface<'s, '_, '_> {
                     self.keys.push(key(None));
                 }
                 if alone {
+                    previous_link = run
+                        .href()
+                        .filter(|_| editable)
+                        .map(|href| (href, self.group, self.runs.len()));
                     self.group += 1;
                 }
             }

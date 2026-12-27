@@ -521,3 +521,64 @@ fn setting_tooltip_cannot_rebind_a_private_office_prefix() {
     let xml = markup(&changed);
     assert!(xml.contains(r#"xmlns:office="urn:other" office:title="private""#));
 }
+
+#[test]
+fn find_spans_adjacent_impress_pieces_of_one_target() {
+    for gap in [" ", "   "] {
+        let middle = if gap.len() == 1 {
+            ""
+        } else {
+            r#"<text:span><text:s text:c="3"/></text:span>"#
+        };
+        let first = if gap.len() == 1 { "Read " } else { "Read" };
+        let body = format!(
+            r#"<text:span text:style-name="T1"><text:a xlink:href="{URL}">{first}</text:a></text:span>{middle}<text:span><text:a xlink:href="{URL}">docs</text:a></text:span>"#
+        );
+        let result = replace(&deck(&body), &format!("Read{gap}docs"), "New");
+        assert_eq!(
+            result
+                .get("/slide[1]/shape[1]/p[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("New")
+        );
+        visible(&result, "New", URL);
+        assert_eq!(prop(&result, FIRST, "size").as_deref(), Some("26pt"));
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some("/".into());
+        item.props = Some(litchi_ops::Props::from_wire([
+            ("find", format!("Read{gap}docs")),
+            ("replace", "New".to_string()),
+        ]));
+        let different = deck(&body.replacen(URL, "https://example.net", 1));
+        assert_eq!(different.apply(&item).unwrap().value().matched(), Some(0));
+    }
+}
+
+#[test]
+fn retarget_and_replace_keep_styles_applied_to_each_anchor() {
+    let src = deck(&format!(
+        r#"<text:span><text:a xlink:href="{URL}" text:style-name="T1">Read</text:a><text:s/><text:a xlink:href="{URL}" text:style-name="T2">docs</text:a></text:span>"#
+    ));
+    for (file, word) in [
+        (replace(&src, "docs", "guide"), "guide"),
+        (
+            src.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap(),
+            "docs",
+        ),
+    ] {
+        let xml = markup(&file);
+        for (style, word) in [("T1", "Read"), ("T2", word)] {
+            let prefix = format!(r#"<text:span text:style-name="{style}">"#);
+            assert!(
+                xml.split_once(&prefix)
+                    .and_then(|(_, v)| v.split_once("</text:span>"))
+                    .is_some_and(|(v, _)| v.contains(word)),
+                "{xml}"
+            );
+        }
+    }
+}
