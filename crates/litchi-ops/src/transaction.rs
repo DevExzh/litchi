@@ -4601,7 +4601,7 @@ struct StreamFingerprint {
 
 fn stream_fingerprint(file: &File) -> Result<StreamFingerprint> {
     let mut sink = DigestSink::default();
-    let bytes = file.write_to(&mut sink)?;
+    let bytes = file.publish(&mut sink)?;
     debug_assert_eq!(bytes, sink.bytes);
     Ok(StreamFingerprint {
         bytes,

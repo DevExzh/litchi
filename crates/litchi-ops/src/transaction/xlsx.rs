@@ -26,6 +26,9 @@ impl Edit {
         Ok(())
     }
 
+    /// Returns how many items fit when the group is refused, and whether the
+    /// item after them is refused for certain.
+    ///
     /// A staging refusal gives the precise boundary. Only a failure at
     /// publication needs probes. Discard every probe, so no partial result
     /// can split a successful run of scalar cells into smaller history steps.
@@ -33,13 +36,13 @@ impl Edit {
         &mut self,
         items: &[BatchItem<'_>],
         stage: BatchStage,
-    ) -> Result<Outcomes, usize> {
+    ) -> Result<Outcomes, (usize, bool)> {
         let mut at = 0;
         if let Some(results) = self.stage_xlsx_group(items, stage, &mut at) {
             return Ok(results);
         }
         if at < items.len() {
-            return Err(at);
+            return Err((at, true));
         }
         let (mut good, mut bad) = (0, items.len());
         while bad - good > 1 {
@@ -55,7 +58,7 @@ impl Edit {
                 bad = mid;
             }
         }
-        Err(good)
+        Err((good, false))
     }
 
     fn stage_xlsx_group(
