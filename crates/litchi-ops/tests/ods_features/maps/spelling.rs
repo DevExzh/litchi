@@ -94,3 +94,23 @@ fn rule_splices_leave_cell_payloads_and_neighbours_byte_identical() {
         }
     }
 }
+
+#[test]
+fn copied_properties_keep_character_references_and_paired_children() {
+    let row = r#"<table:table-row><table:table-cell table:style-name="Orig" office:value-type="float" office:value="5"/></table:table-row>"#;
+    let [add, _, _, remove] = commands();
+    for close in [
+        "> </style:text-properties>",
+        ">\n  </style:text-properties >",
+        "/>",
+    ] {
+        let child = format!(
+            r#"<style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:font-family = "X&#10;&#9;&#xD;Y" fo:font-weight="bold"{close}"#
+        );
+        let f = source(&mapped("Orig", &child), row);
+        let added = apply(&f, &add, None);
+        assert_eq!(xml(&added).matches(&child).count(), 2);
+        let removed = apply(&added, &remove, None);
+        assert_eq!(xml(&removed), xml(&f));
+    }
+}

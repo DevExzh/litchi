@@ -698,7 +698,7 @@ pub(crate) fn refresh(
     if matches!(update, Update::Reconcile(_)) && !styles.inconsistent {
         return Ok(None);
     }
-    styles.finish(xml, old, package.styles_xml(), &spans, &mut edits)?;
+    styles.finish(package, old, &spans, &mut edits)?;
     let result = edits.publish(package, max)?;
     if requests.is_empty() {
         return Ok(result);

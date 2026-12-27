@@ -496,6 +496,9 @@ fn automatic_names_cannot_shadow_named_styles_or_display_names() {
     let next = file
         .set("/S/cf[1]", props! {Key::wire("value")=>"4"})
         .must();
+    assert!(xml(&next).contains("table:style-name=\"a\""));
+    // Moving off the producer style requires a newly allocated name.
+    let next = next.set("/S/cf[1]", props! {Key::wire("ref")=>"C1"}).must();
     assert!(xml(&next).contains("style:name=\"LitchiMap3\""));
     assert!(xml(&next).contains("table:style-name=\"LitchiMap1\""));
 }

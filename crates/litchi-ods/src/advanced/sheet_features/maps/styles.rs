@@ -1,7 +1,8 @@
 //! Intern each combination of an ordinary cell style and ordered rules.
 //! Copy the source style's properties, including attributes we don't model.
 
-use super::super::{append_automatic_styles, drawing, root_namespace_declared, set_attr};
+use super::super::{drawing, root_namespace_declared};
+use super::splice;
 use super::{
     BTreeMap, Fragment, OFFICE, Plan, Result, STYLE, Span, attribute, is_element, lookup, rule,
 };
@@ -9,6 +10,8 @@ use crate::advanced::{replace_attribute_value, write_style_open};
 
 struct Binding {
     span: usize,
+    derived: bool,
+    assigned: Option<String>,
     maps: String,
     plain_parent: Option<String>,
     rebuild: bool,
@@ -24,7 +27,8 @@ pub(super) struct Styles {
     mapped: BTreeMap<String, usize>,
     bindings: Vec<Binding>,
     pub(super) inconsistent: bool,
-    added: String,
+    positions: BTreeMap<String, usize>,
+    added: Vec<(String, Option<String>, String)>,
     bind_formula: bool,
     next: usize,
 }
@@ -40,13 +44,6 @@ fn plain(parent: &str) -> Result<String> {
         None,
     )?;
     Ok(tag)
-}
-
-fn append_gap(base: &mut String, gap: &str) {
-    // Only indentation directly inside style:style is insignificant.
-    if !gap.as_bytes().iter().all(u8::is_ascii_whitespace) {
-        base.push_str(gap);
-    }
 }
 
 // Declarations only give the attributes and map expressions their namespace.
@@ -103,9 +100,9 @@ impl Styles {
             let Some(name) = super::cell_style(xml, spans, index)? else {
                 continue;
             };
-            // A derived opening tag must satisfy the compact writer even
-            // when its source uses single quotes or spaces around '='.
-            let mut base = set_attr(&xml[s.start..s.tag_end], "style:name", Some(""))?;
+            // Record the source span so publication copies the producer's
+            // bytes. This key is only used for choosing a style.
+            let mut base = replace_attribute_value(&xml[s.start..s.tag_end], "style:name", "")?;
             if base.ends_with("/>") {
                 base.truncate(base.len() - 2);
                 base.push('>');
@@ -113,34 +110,25 @@ impl Styles {
             let opening = base.len();
             let mut end = s.tag_end;
             let mut maps = String::new();
-            for (_, child) in drawing::descendants(spans, index) {
-                if child.parent != Some(index) {
-                    continue;
-                }
-                append_gap(&mut base, &xml[end..child.start]);
-                end = child.end;
-                if is_element(child, STYLE, "map")
-                    && let Some(test) = rule(xml, child)?.and_then(|r| super::render(&r, names))
-                {
+            for i in drawing::direct(spans, index, STYLE, "map") {
+                let child = &spans[i];
+                if let Some(test) = rule(xml, child)?.and_then(|r| super::render(&r, names)) {
                     maps.push_str(&test);
-                } else if child.namespace.as_deref() == Some(STYLE)
-                    && child.local.ends_with("-properties")
-                {
-                    let (tag, attrs, empty) =
-                        super::super::tag_parts(&xml[child.start..child.tag_end])?;
-                    base.push_str(&super::super::render_tag(&tag, &attrs, empty));
-                    base.push_str(&xml[child.tag_end..end]);
-                } else {
-                    base.push_str(&xml[child.start..end]);
+                    base.push_str(&xml[end..child.start]);
+                    end = child.end;
                 }
             }
-            if end < s.close_start {
-                append_gap(&mut base, &xml[end..s.close_start]);
-            }
+            base.push_str(&xml[end..s.close_start]);
             if !maps.is_empty() {
                 styles.mapped.insert(name.clone(), styles.bindings.len());
                 styles.bindings.push(Binding {
                     span: index,
+                    assigned: None,
+                    derived: name.strip_prefix("LitchiMap").is_some_and(|n| {
+                        n.split('_')
+                            .next()
+                            .is_some_and(|s| s.parse::<usize>().is_ok())
+                    }),
                     maps: maps.clone(),
                     plain_parent: if base[opening..].trim().is_empty() {
                         plain_parent(&base[..opening])?
@@ -155,8 +143,10 @@ impl Styles {
             if let Some(alias) = attribute(xml, s, b"style:display-name")?
                 && lookup(&styles.bases, &alias).is_none()
             {
+                styles.positions.insert(alias.clone(), index);
                 styles.bases.insert(alias, base.clone());
             }
+            styles.positions.insert(name.clone(), index);
             styles.bases.insert(name.clone(), base.clone());
             base.push_str(&maps);
             if !maps.is_empty() {
@@ -211,6 +201,21 @@ impl Styles {
         }
         let source = if let Some(&i) = lookup(&self.mapped, current) {
             self.bindings[i].touched = true;
+            // An unshared producer style keeps its definition and name.
+            // Other combinations on the same base need their own copies.
+            let binding = &mut self.bindings[i];
+            if binding.rebuild && !binding.derived {
+                if binding.assigned.is_none() {
+                    binding.assigned = Some(maps.to_owned());
+                    binding.used = binding.maps == maps;
+                    if !binding.used && !maps.is_empty() {
+                        self.added.push((current.to_owned(), None, maps.to_owned()));
+                    }
+                }
+                if binding.assigned.as_deref() == Some(maps) {
+                    return Ok(current.to_owned());
+                }
+            }
             source_name(current).filter(|&original| {
                 let base = if original.is_empty() {
                     default
@@ -247,9 +252,8 @@ impl Styles {
             Some(b) => b.clone(),
             None => plain(name)?,
         };
-        let opening_len = base.len();
+        let parent = name;
         base.push_str(maps);
-        let xml_end = base.len();
         style_key(&mut base, source);
         let selected = if let Some(name) = lookup(&self.names, &base) {
             name.clone()
@@ -267,27 +271,8 @@ impl Styles {
                     break name;
                 }
             };
-            let markup = replace_attribute_value(
-                &base[..xml_end],
-                "style:name",
-                &super::super::escape_xml(&name),
-            )?;
-            if self.bind_formula && !maps.is_empty() && !root_namespace_declared(&markup, "of") {
-                // Scope the added binding to the new maps, so removing
-                // them recovers the exact ordinary style declaration.
-                let at = markup.len() - (xml_end - opening_len);
-                self.added.push_str(&markup[..at]);
-                for map in maps.split_inclusive("/>") {
-                    self.added.push_str(&super::super::bind_local(
-                        map.to_owned(),
-                        "of",
-                        litchi_odf_common::namespace::OFNS,
-                    ));
-                }
-            } else {
-                self.added.push_str(&markup);
-            }
-            self.added.push_str("</style:style>");
+            self.added
+                .push((parent.to_owned(), Some(name.clone()), maps.to_owned()));
             self.names.insert(base, name.clone());
             name
         };
@@ -320,15 +305,7 @@ impl Styles {
         }
         for (name, &i) in &self.mapped {
             let binding = &mut self.bindings[i];
-            binding.rebuild = binding.touched
-                && !binding.used
-                && !common.contains_key(name)
-                && name.strip_prefix("LitchiMap").is_some_and(|suffix| {
-                    suffix
-                        .split('_')
-                        .next()
-                        .is_some_and(|n| n.parse::<usize>().is_ok())
-                });
+            binding.rebuild = binding.touched && !binding.used && !common.contains_key(name);
         }
         self.names.retain(|_, name| {
             !lookup(&self.mapped, name).is_some_and(|&i| self.bindings[i].rebuild)
@@ -378,33 +355,118 @@ impl Styles {
     #[cold]
     pub(super) fn finish(
         mut self,
-        xml: &str,
+        package: &super::Archive,
         old: &str,
-        shared: Option<&str>,
         spans: &[Span],
         edits: &mut Plan,
     ) -> Result<()> {
+        let xml = package.content_xml();
         if self.bindings.iter().any(|b| !b.used && !b.touched) && old != xml {
             self.references(old, &super::scan(old)?, false)?;
         }
+        let remove_maps = |index, changes: &mut Vec<super::Change>| -> Result<()> {
+            for i in drawing::direct(spans, index, STYLE, "map") {
+                if rule(xml, &spans[i])?.is_some() {
+                    changes.push((spans[i].start..spans[i].end, Fragment::deletion()));
+                }
+            }
+            Ok(())
+        };
         for binding in self.bindings {
+            if binding.used || !binding.touched {
+                continue;
+            }
             let s = &spans[binding.span];
-            if !binding.used
-                && binding.touched
-                && !shared.is_some_and(|part| part.contains(&xml[s.start..s.end]))
-            {
+            if binding.derived {
                 edits.edits.push((s.start..s.end, Fragment::deletion()));
+            } else {
+                remove_maps(binding.span, &mut edits.edits)?;
             }
         }
-        if !self.added.is_empty() {
-            let (range, style) = append_automatic_styles(xml, spans, self.added)?;
-            let style = String::from_utf8(style)
-                .map_err(|_| super::super::invalid_error("invalid automatic style"))?;
-            let Ok(markup) = Fragment::markup(super::super::layout::compact(style)?) else {
-                edits.edits.clear();
-                return Ok(());
-            };
-            edits.edits.push((range, markup));
+        if self.added.is_empty() {
+            return Ok(());
+        }
+        let mut added = Fragment::empty();
+        for (parent, name, mut maps) in self.added {
+            let origin = lookup(&self.positions, &parent).copied();
+            if self.bind_formula
+                && !maps.is_empty()
+                && !origin.is_some_and(|i| {
+                    root_namespace_declared(&xml[spans[i].start..spans[i].tag_end], "of")
+                })
+            {
+                let mut bound = String::new();
+                for map in maps.split_inclusive("/>") {
+                    bound.push_str(&super::super::bind_local(
+                        map.to_owned(),
+                        "of",
+                        litchi_odf_common::namespace::OFNS,
+                    ));
+                }
+                maps = bound;
+            }
+            if let Some(i) = origin {
+                let s = &spans[i];
+                let Some(name) = name else {
+                    edits.edits.push(splice::children(
+                        xml,
+                        s,
+                        Fragment::markup(maps)?,
+                        "</style:style>",
+                    )?);
+                    continue;
+                };
+                let mut changes = vec![splice::assignment(xml, s, "style:name", true, &name)?];
+                remove_maps(i, &mut changes)?;
+                if !maps.is_empty() {
+                    changes.push(splice::children(
+                        xml,
+                        s,
+                        Fragment::markup(maps)?,
+                        "</style:style>",
+                    )?);
+                }
+                added.append(edits.copy(package, s, &mut changes)?);
+            } else {
+                let name = name.ok_or_else(|| {
+                    super::super::invalid_error(format!("ODS style {parent} lost its source"))
+                })?;
+                let mut text = String::new();
+                write_style_open(
+                    &mut text,
+                    &name,
+                    "table-cell",
+                    (!parent.is_empty()).then_some(parent.as_str()),
+                    None,
+                )?;
+                text.push_str(&maps);
+                text.push_str("</style:style>");
+                added.append(Fragment::markup(text)?);
+            }
+        }
+        if added.bytes().is_empty() {
+            return Ok(());
+        }
+        if let Some(owner) = spans
+            .iter()
+            .find(|s| is_element(s, OFFICE, "automatic-styles") && s.parent == Some(0))
+        {
+            edits.edits.push(splice::children(
+                xml,
+                owner,
+                added,
+                "</office:automatic-styles>",
+            )?);
+        } else {
+            let at = spans
+                .iter()
+                .find(|s| is_element(s, OFFICE, "body"))
+                .ok_or_else(|| super::super::invalid_error("missing ODS body"))?
+                .start;
+            let mut wrapper = Fragment::start_tag("<office:automatic-styles>")?;
+            wrapper.append(added);
+            wrapper.append(Fragment::end_tag("</office:automatic-styles>")?);
+            edits.edits.push((at..at, wrapper));
         }
         Ok(())
     }

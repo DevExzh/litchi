@@ -304,7 +304,7 @@ fn removing_the_last_rule_clears_spaced_mapped_properties() {
             let check = |f: &super::File| {
                 let text = xml(f);
                 assert!(!text.contains("<style:map"), "{text}");
-                assert!(text.contains(&format!(r#"fo:{key}="{value}""#)));
+                assert!(text.contains(&child));
                 assert_eq!(super::reopen(f, true).query("cf").must().count(), 0);
             };
             let result = file.apply(&remove).must();
@@ -327,34 +327,22 @@ fn removing_the_last_rule_clears_spaced_mapped_properties() {
 }
 
 #[test]
-fn a_stale_map_cannot_survive_a_successful_rule_edit() {
-    // Unknown children are kept verbatim. The compact writer cannot
-    // copy this child, so no part of a conflicting edit can be published.
+fn opaque_style_children_survive_without_retaining_stale_maps() {
+    let child = r#"<style:opaque style:value = "keep"/>"#;
     for catalog in ["", EXT] {
-        let file = with_mapped_child(r#"<style:opaque style:value = "keep"/>"#, catalog);
-        let original = file.to_bytes().must();
-        assert!(file.remove("/S/cf[1]").is_err());
-        assert!(
-            file.set("/S/cf[1]", props! {Key::wire("value")=>"9"})
-                .is_err()
-        );
-        assert!(
-            file.add("/S", super::comparison("A1", "greaterThan", "7", "#FF0000"))
-                .is_err()
-        );
-        use litchi_ops::{BatchMode, ItemResult};
-        let mut remove = BatchItem::new("remove");
-        remove.path = Some("/S/cf[1]".into());
-        let mut set = BatchItem::new("set");
-        set.path = Some("/S/B1".into());
-        set.props = Some(Props::from_props(props! {Key::wire("value")=>"11"}).must());
-        let items = [set, remove];
-        let err = file.batch(&items, BatchMode::Atomic).err().unwrap();
-        assert_eq!(err.item(), Some(1));
-        assert!(err.message().contains("S.A1"), "{}", err.message());
-        let best = file.batch(&items, BatchMode::BestEffort).must();
-        assert!(matches!(&best.value()[1], ItemResult::Failed(e) if e.item() == Some(1)));
-        assert_eq!(best.file().query("cf").must().count(), 1);
-        assert_eq!(file.to_bytes().must(), original);
+        let file = with_mapped_child(child, catalog);
+        let changed = file
+            .set("/S/cf[1]", props! {Key::wire("value")=>"9"})
+            .must();
+        let content = xml(&changed);
+        assert!(content.contains(child));
+        assert!(!content.contains(MAP));
+        assert_eq!(content.matches("&gt;9").count(), 2);
+        for source in [file, changed] {
+            let removed = source.remove("/S/cf[1]").must();
+            assert!(xml(&removed).contains(child));
+            assert!(!xml(&removed).contains("<style:map"));
+            assert_eq!(removed.query("cf").must().count(), 0);
+        }
     }
 }
