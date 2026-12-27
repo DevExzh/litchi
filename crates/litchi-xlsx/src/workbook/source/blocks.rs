@@ -331,7 +331,7 @@ impl SourceWorksheet {
         let package = &self.owner.package;
         package.check_execution()?;
         let sheet = package.part(&self.data.part_uri)?;
-        let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(sheet.rels())? else {
+        let Some(uri) = objects::drawing_of(sheet.rels())? else {
             return Ok(());
         };
         let part = package.part(&uri)?;

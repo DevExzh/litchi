@@ -306,8 +306,7 @@ impl Worksheet {
         visit: &mut dyn FnMut(Option<String>, Option<crate::drawing::edit::Placement>, &[u8]),
     ) -> Result<()> {
         use litchi_spreadsheet_drawing::objects;
-        let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(relationships(self)?)?
-        else {
+        let Some(uri) = objects::drawing_of(relationships(self)?)? else {
             return Ok(());
         };
         let part = self.owner.package.get_part(&uri)?;

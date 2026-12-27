@@ -1415,7 +1415,7 @@ static XLSX_GAPS: [GapSpec; XLSX_GAP_COUNT] = xlsx_gaps();
 /// The chart elements the shared workbook vocabulary lists as gaps, read
 /// and written by the XLSX adapter.
 const XLSX_CHART: ElementSpec<Kind> = ElementSpec {
-    props: super::chart::CHART_PROPS,
+    props: super::chart::CHART_CAPABILITY_PROPS,
     gap: None,
     ..workbook::SPEC.elements[9]
 };
