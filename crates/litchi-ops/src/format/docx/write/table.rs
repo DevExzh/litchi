@@ -67,7 +67,7 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
             // A syntactically invalid value must fail even when it also
             // overlaps another assignment in a warning-mode command.
             let mut entry = *entry;
-            let input = super::super::setters::table::input(&mut entry, key.as_str(), input);
+            let input = super::super::setters::table::input(&mut entry, input);
             entry
                 .prepare(Operation::Set, &input, |setter, value| match setter {
                     Setter::TableLayout(k) => k.apply(&mut TablePropertyUpdate::default(), value),
@@ -248,7 +248,7 @@ pub(in super::super) fn apply_layout(
             let Some((_, entry)) = found else { continue };
             let mut probe = TablePropertyUpdate::default();
             let mut entry = *entry;
-            let input = super::super::setters::table::input(&mut entry, key.as_str(), input);
+            let input = super::super::setters::table::input(&mut entry, input);
             let layout = entry.prepare(operation, &input, |setter, value| {
                 let Setter::TableLayout(k) = setter else {
                     return Ok(false);

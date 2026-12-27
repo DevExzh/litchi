@@ -355,9 +355,9 @@ and `shading` also work in assignments and queries.
 A single color such as `4472C4`, `red` or `rgb(68,114,196)` sets the background.
 Use `pct25;FFFFFF;112233` for a pattern or `clear;4472C4` to replace it with
 a plain background. Read or query the background with `fill`, the pattern with
-`shading.val` and its foreground with `shading.color`. Set `shd` to `null` or
-`transparent` to remove the cell shading. Clearing only `fill` with `null`
-keeps an existing pattern. On DOCX runs, `shd` is another spelling of `shading`.
+`shading.val` and its foreground with `shading.color`. With any of these
+three spellings of `fill`, use `null` to remove only the background or
+`transparent` to remove the entire cell shading. On DOCX runs, `shd` is another spelling of `shading`.
 
 ### DOCX text effects
 

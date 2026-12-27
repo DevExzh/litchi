@@ -359,3 +359,29 @@ fn unsupported_shading_preserves_extensions_and_applies_other_properties() {
         }
     }
 }
+
+#[test]
+fn clearing_cell_shading_is_independent_of_spelling() {
+    use litchi_ops::{Key, PropValue};
+    let file = cell_with_content(
+        r#"<w:tcPr><w:shd w:val="pct25" w:color="112233" w:fill="FFFFFF"/></w:tcPr><w:p/>"#,
+    );
+    for key in ["fill", "shd", "shading"] {
+        let clear = file
+            .set(CELL_PATH, props! {Key::wire(key)=>PropValue::Null})
+            .unwrap();
+        assert_eq!(layout_value(&clear, CELL_PATH, "fill"), None);
+        assert_eq!(
+            layout_value(&clear, CELL_PATH, "shading.val").as_deref(),
+            Some("pct25")
+        );
+        assert_eq!(
+            layout_value(&clear, CELL_PATH, "shading.color").as_deref(),
+            Some("#112233")
+        );
+        let removed = file
+            .set(CELL_PATH, props! {Key::wire(key)=>"transparent"})
+            .unwrap();
+        assert!(!main_document_xml(&removed).contains("<w:shd"));
+    }
+}
