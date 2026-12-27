@@ -216,3 +216,18 @@ fn tables_beside_formatted_boxes_reach_the_exact_string_limit() {
         assert!(blank.batch(&items, BatchMode::Atomic).is_err());
     }
 }
+
+#[test]
+fn uniform_run_properties_count_in_each_cell_before_a_later_append() {
+    for mark in [r#"b="1""#, r#"sz="2400""#] {
+        for rows in [750, 800] {
+            let source = rewrite(&grids(&[rows], true), |xml| {
+                xml.replace("<a:r>", &format!("<a:r><a:rPr {mark}/>"))
+            });
+            let output = replay(&source);
+            assert_eq!(output.get(TABLE).is_ok(), rows == 750);
+            assert_eq!(table_warnings(&source).len(), usize::from(rows == 800));
+            assert!(output.get("/slide[1]/shape[1]").is_ok());
+        }
+    }
+}

@@ -242,10 +242,11 @@ impl Bound {
                 },
                 "adj" | "gradient" | "shadow" | "glow" | "softEdge" | "background"
                 | "transition" => once += elements(24) + 256 * size,
-                // Attributes of the run or paragraph properties.
+                // Even one attribute can create a new rPr or pPr. A cell
+                // selector pays for its qualified name in every target.
                 "bold" | "italic" | "size" | "underline" | "strike" | "spacing" | "kern"
                 | "cap" | "lang" | "align" | "indent" | "marginLeft" | "marginRight"
-                | "direction" => copied += 40 + size,
+                | "direction" => copied += names(&[], &["rPr"], &[]) + 12 + size,
                 "font" | "font.latin" | "font.ea" | "font.cs" => copied += elements(3) + 3 * size,
                 "color" | "highlight" | "lineSpacing" | "spaceBefore" | "spaceAfter" => {
                     copied += elements(3) + size;
