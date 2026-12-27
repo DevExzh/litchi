@@ -473,3 +473,27 @@ fn ungroup_refuses_to_drop_an_explicit_stacking_order() {
         );
     }
 }
+
+#[test]
+fn grouping_relocates_producer_markup_without_rewriting_it() {
+    let members =
+        r#"<d:rect d:name = 'First' /><d:rect d:name="Last" ><text:p>old</text:p></d:rect>"#;
+    let source = FLAT.replace("<d:g><d:rect><text:p>Body</text:p></d:rect></d:g>", members);
+    for file in presentations(&source) {
+        let group = file
+            .add(
+                FIRST,
+                NewNode::wire("group").prop(Key::wire("shapes"), "2,3"),
+            )
+            .unwrap()
+            .file;
+        assert!(xml(&group).contains(members));
+        let loose = group
+            .set(
+                "/slide[1]/group[1]",
+                Props::from_wire([("ungroup", "true")]),
+            )
+            .unwrap();
+        assert_eq!(xml(&loose), xml(&file));
+    }
+}

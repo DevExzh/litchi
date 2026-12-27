@@ -510,6 +510,8 @@ pub(crate) enum Fragment {
     StartTag(String),
     /// The closing tag when a line becomes a connector.
     EndTag(String),
+    /// Authored group tags around relocated source elements.
+    Group(Box<group::GroupMarkup>),
     /// Source markup relocated from another range of the same part.
     Relocated(Range<usize>),
     /// Removal.
@@ -522,6 +524,7 @@ impl Fragment {
             Self::Text(text) | Self::Markup(text) | Self::StartTag(text) | Self::EndTag(text) => {
                 text
             },
+            Self::Group(group) => &group.xml,
             Self::Relocated(range) => &xml[range.clone()],
             Self::Delete => "",
         }
