@@ -1,15 +1,19 @@
 //! Track table omissions by source path, independent of replay ordinals.
 use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, history};
+use crate::batch::dump::{BatchItem, trial};
 use crate::{Key, Props};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
+use std::cell::Cell;
 
 #[derive(Default)]
 pub(super) struct Tables(Vec<Entry>);
 
 struct Entry {
     path: String,
+    /// The item that adds the table, if the dump can.
     add: Option<usize>,
+    kept: bool,
     preceding: Option<usize>,
     loss: Loss,
 }
@@ -35,6 +39,7 @@ impl Tables {
         let mut entry = Entry {
             path: node.positional_path().to_string(),
             add: None,
+            kept: false,
             preceding,
             loss: Loss::default(),
         };
@@ -42,54 +47,114 @@ impl Tables {
         self.0.push(entry);
     }
 
-    pub(super) fn finish(self, out: &mut Out, slides: &mut [history::Slide], effects: usize) {
+    /// Number the tables and leave out those that a replay does not take.
+    pub(super) fn finish(mut self, out: &mut Out) {
         if self.0.is_empty() {
             return;
         }
-        let mut order = vec![None; out.items.len()];
-        for entry in &self.0 {
-            if let Some(i) = entry.add {
-                order[i] = entry.preceding;
+        let near = history::near(history::weigh(&mut out.items.iter(), false, true));
+        // Without its tables the deck can fail in best effort already. The
+        // tables have the room that all other items leave.
+        let atomic = near && history::over(history::weigh(&mut others(&out.items), false, false));
+        let rest = history::weigh(&mut others(&out.items), atomic, false);
+        let (mut ranks, by_rank) = self.rank(out, near);
+        number(&mut out.items, &self.0);
+        let mut known = out.items.len();
+        let mut left = 0;
+        // After a refusal, the items ahead of it are weighed first.
+        let stopped = Cell::new(true);
+        trial::settle(
+            FileFormat::Pptx,
+            &mut out.items,
+            &mut ranks,
+            near,
+            &|items| history::weigh(items, atomic, stopped.replace(false)).saturating_sub(rest),
+            &mut |items, rank, _| {
+                if left == 0 {
+                    left = known - items.len();
+                    known = items.len();
+                    stopped.set(true);
+                }
+                match by_rank[rank as usize - 1] {
+                    (entry, false) => self.0[entry].kept = false,
+                    (entry, true) => self.0[entry].loss.alt = true,
+                }
+                left -= 1;
+                if left == 0 {
+                    number(items, &self.0);
+                }
+            },
+        );
+        self.warn(out);
+    }
+
+    /// Rank the tables, each before its description. The table that fills its
+    /// slide the most is the least important one, so that a large table does
+    /// not displace the others. Returns the rank of each item, and the table
+    /// of each rank with whether it is the description.
+    fn rank(&mut self, out: &mut Out, near: bool) -> (Vec<u32>, Vec<(usize, bool)>) {
+        // The strings of each slide without tables, and of each table.
+        let mut slides = vec![0];
+        let mut tables = Vec::new();
+        let mut copied = 0;
+        for item in &out.items {
+            let size = history::size(item, &mut copied).strings;
+            match item.kind.as_deref() {
+                Some("slide") => slides.push(size),
+                Some("table") => tables.push((slides.len() - 1, size)),
+                Some("animation") => {},
+                _ => {
+                    if let Some(slide) = slides.last_mut() {
+                        *slide += size;
+                    }
+                },
             }
         }
-        let keep = history::select(out, slides, effects, &order);
-        let mut positions = slides.iter_mut();
-        let (mut old, mut new, mut slide, mut table) = (0, 0, 0, 0);
-        out.items.retain_mut(|item| {
-            let retained = keep[old];
-            old += 1;
-            if !retained {
+        let mut order: Vec<_> = (0..self.0.len())
+            .filter(|&i| self.0[i].add.is_some())
+            .zip(tables)
+            .collect();
+        order.sort_by_key(|(_, (_, size))| *size);
+        let mut lost = Vec::new();
+        order.retain_mut(|(entry, (slide, size))| {
+            let entry = &mut self.0[*entry];
+            // A table that no slide takes tells nothing about the others.
+            entry.kept = !near || !history::large(*size) || alone(&mut out.items, entry.add);
+            if !entry.kept {
+                lost.extend(entry.add);
                 return false;
             }
-            match item.kind.as_deref() {
-                Some("slide") => {
-                    if let Some(pos) = positions.next() {
-                        pos.first = new;
-                    }
-                    slide += 1;
-                    table = 0;
-                },
-                Some("table") => {
-                    table += 1;
-                    if let Some(before) = order[old - 1]
-                        && let Some(props) = &mut item.props
-                    {
-                        props.push(Key::wire("zorder"), (before + table) as i64);
-                    }
-                },
-                // A skipped table or layout may have shifted both indices.
-                None if history::table_set(item) => {
-                    item.path = Some(format!("/slide[{slide}]/table[{table}]").into());
-                },
-                _ => {},
-            }
-            new += 1;
+            slides[*slide] += *size;
+            *size = slides[*slide];
             true
         });
+        order.sort_by_key(|(_, (_, size))| *size);
+        let mut ranks = vec![0; out.items.len()];
+        let mut by_rank = Vec::with_capacity(order.len());
+        for (entry, _) in order {
+            let Some(at) = self.0[entry].add else {
+                continue;
+            };
+            by_rank.push((entry, false));
+            ranks[at] = by_rank.len() as u32;
+            if out.items.get(at + 1).is_some_and(is_description) {
+                by_rank.push((entry, true));
+                ranks[at + 1] = by_rank.len() as u32;
+            }
+        }
+        lost.sort_unstable();
+        for at in lost.into_iter().rev() {
+            let end = at + 1 + usize::from(out.items.get(at + 1).is_some_and(is_description));
+            out.items.drain(at..end);
+            ranks.drain(at..end);
+        }
+        (ranks, by_rank)
+    }
 
+    fn warn(self, out: &mut Out) {
         let mut counts = [(0usize, None); 7];
         for entry in &self.0 {
-            let omitted = entry.add.is_none_or(|i| !keep[i]);
+            let omitted = !entry.kept;
             let loss = &entry.loss;
             for (slot, lost) in counts.iter_mut().zip([
                 omitted,
@@ -129,6 +194,78 @@ impl Tables {
                     .with_property_wire("table"),
                 );
             }
+        }
+    }
+}
+
+/// Whether a new slide takes this table alone.
+#[cold]
+fn alone(items: &mut [BatchItem<'static>], add: Option<usize>) -> bool {
+    let Some(at) = add else { return false };
+    let mut slide = BatchItem::new("add");
+    slide.parent = Some("/".into());
+    slide.kind = Some("slide".into());
+    slide.props = Some(Props::new().with(Key::wire("layout"), "Blank"));
+    let mut table = std::mem::take(&mut items[at]);
+    let parent = table.parent.replace("/slide[1]".into());
+    let mut both = vec![slide, table];
+    let mut refused = None;
+    trial::settle(
+        FileFormat::Pptx,
+        &mut both,
+        &mut vec![0, 1],
+        true,
+        &|items| history::weigh(items, false, true),
+        &mut |_, _, item| refused = Some(item),
+    );
+    let fits = refused.is_none();
+    if let Some(mut table) = refused.or_else(|| both.pop()) {
+        table.parent = parent;
+        items[at] = table;
+    }
+    fits
+}
+
+/// The items that do not belong to a table.
+pub(super) fn others<'a>(
+    items: &'a [BatchItem<'static>],
+) -> impl Iterator<Item = &'a BatchItem<'static>> {
+    let table = |item: &BatchItem<'_>| item.kind.as_deref() == Some("table");
+    items
+        .iter()
+        .filter(move |item| !table(item) && !is_description(item))
+}
+
+/// A table has one more item only for its description.
+fn is_description(item: &BatchItem<'_>) -> bool {
+    let path = item.path.as_deref();
+    item.kind.is_none() && path.is_some_and(|path| path.contains("/table["))
+}
+
+/// Give the kept tables their places on the slides. A table or layout that
+/// is left out shifts those behind it.
+fn number(items: &mut [BatchItem<'static>], entries: &[Entry]) {
+    let mut kept = entries.iter().filter(|entry| entry.kept);
+    let (mut slide, mut table) = (0, 0);
+    for item in items {
+        match item.kind.as_deref() {
+            Some("slide") => {
+                slide += 1;
+                table = 0;
+            },
+            Some("table") => {
+                table += 1;
+                if let Some(before) = kept.next().and_then(|entry| entry.preceding)
+                    && let Some(props) = &mut item.props
+                {
+                    props.retain(&mut |key, _| key != "zorder");
+                    props.push(Key::wire("zorder"), (before + table) as i64);
+                }
+            },
+            None if is_description(item) => {
+                item.path = Some(format!("/slide[{slide}]/table[{table}]").into());
+            },
+            _ => {},
         }
     }
 }

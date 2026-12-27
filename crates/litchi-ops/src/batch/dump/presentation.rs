@@ -126,7 +126,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 content,
                 timing,
                 effects: 0,
-                placeholders: 0,
             });
         }
         out.add("/", ElementKind::Slide, props);
@@ -287,10 +286,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         }
         #[cfg(feature = "pptx")]
         let kept_placeholders = count;
-        #[cfg(feature = "pptx")]
-        if let Some(slide) = sizes.last_mut() {
-            slide.placeholders = placeholders.len();
-        }
         for (shape, _before) in added {
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Table {
@@ -411,22 +406,25 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         out.warnings
             .push(Error::new(Code::UnsupportedElement, message));
     }
-    #[cfg(feature = "pptx")]
-    tables.finish(out, &mut sizes, animations.len());
     // Prioritize the shapes, including those on later slides. Dropping
     // only the last effects could also break a chain of relative triggers.
     #[cfg(feature = "pptx")]
-    if !animations.is_empty() {
-        let limit = if out.items.len() + animations.len()
-            > crate::transaction::SemanticLimits::default().max_operations()
-        {
-            "operation"
-        } else if !history::fits(out, &sizes) {
-            "history"
-        } else {
-            out.items.extend(animations);
-            return Ok(());
-        };
+    let limit = if animations.is_empty() {
+        None
+    } else if tables::others(&out.items).count() + animations.len()
+        > crate::transaction::SemanticLimits::default().max_operations()
+    {
+        Some("operation")
+    } else if !history::fits(out, &sizes) {
+        Some("history")
+    } else {
+        out.items.extend(animations);
+        None
+    };
+    #[cfg(feature = "pptx")]
+    tables.finish(out);
+    #[cfg(feature = "pptx")]
+    if let Some(limit) = limit {
         out.warnings.push(
             Error::new(
                 Code::UnsupportedProperty,

@@ -651,7 +651,7 @@ fn make_node<const TREE: bool>(
     let name = std::str::from_utf8(element.local_name().into_inner()).map_err(xml_error)?;
     add_strings(
         strings,
-        super::strings::name_bytes(namespace, prefix, name),
+        namespace.len() + prefix.len() + name.len(),
         max_string_bytes,
     )?;
     let mut attributes = Vec::new();
@@ -678,11 +678,7 @@ fn make_node<const TREE: bool>(
                     std::str::from_utf8(prefix).map_err(xml_error)?
                 },
             };
-            add_strings(
-                strings,
-                super::strings::name_bytes(&value, prefix, ""),
-                max_string_bytes,
-            )?;
+            add_strings(strings, prefix.len() + value.len(), max_string_bytes)?;
             if TREE {
                 namespace_declarations.push((prefix.to_owned(), value.into_owned()));
             }
@@ -706,7 +702,7 @@ fn make_node<const TREE: bool>(
         let name = std::str::from_utf8(local.into_inner()).map_err(xml_error)?;
         add_strings(
             strings,
-            super::strings::name_bytes(namespace, prefix, name) + value.len(),
+            namespace.len() + prefix.len() + name.len() + value.len(),
             max_string_bytes,
         )?;
         if !expanded_names.insert((namespace_key, local.into_inner())) {
