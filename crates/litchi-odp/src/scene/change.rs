@@ -219,15 +219,15 @@ pub enum Change {
         /// The new text.
         text: String,
     },
-    /// Replace a text piece of a link without changing the styles of other pieces.
+    /// Replace one matched piece of a link or its surrounding inline text.
     SetLinkPiece {
         /// The story.
         story: StoryRef,
         /// Zero-based paragraph position.
         paragraph: usize,
-        /// Zero-based link run.
+        /// Zero-based inline run.
         run: usize,
-        /// Position in the link's text pieces, including controls.
+        /// Position in the run's text pieces, including controls.
         piece: usize,
         /// Plain replacement text for that piece.
         text: String,
@@ -752,8 +752,8 @@ impl<'a> Planner<'a> {
                     .runs
                     .get(*run)
                     .ok_or_else(|| missing("link run"))?;
-                if run.kind != RunKind::Link {
-                    return Err(missing("link run"));
+                if run.kind == RunKind::Field {
+                    return Err(unsupported("ODP field runs are computed and cannot be set"));
                 }
                 self.link_edit(run)?.pieces.push((*piece, text));
                 Ok(())

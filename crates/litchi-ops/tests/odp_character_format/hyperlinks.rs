@@ -632,3 +632,99 @@ fn moved_descendants_keep_anchor_bindings_after_leading_text() {
         }
     }
 }
+
+fn displayed(file: &File) -> String {
+    file.get("/slide[1]/shape[1]/p[1]")
+        .unwrap()
+        .view()
+        .text()
+        .unwrap()
+        .unwrap()
+        .into_owned()
+}
+
+#[test]
+fn find_uses_displayed_text_for_plain_styled_and_linked_whitespace() {
+    for sep in ["  ", "\n", "\t \r\n", "&#32;  ", "&#xA;", " \u{a0}"] {
+        let raw = format!("  Read{sep}docs   ");
+        for body in [
+            raw.clone(),
+            format!("<text:span>{raw}</text:span>"),
+            format!(r#"<text:a xlink:href="{URL}">{raw}</text:a>"#),
+            format!("<![CDATA[{raw}]]>")
+                .replace("&#32;", " ")
+                .replace("&#xA;", "\n"),
+        ] {
+            let f = deck(&body);
+            assert_eq!(displayed(&f), "Read docs", "{body:?}");
+            assert_eq!(
+                displayed(&replace(&f, "Read", "Show")),
+                "Show docs",
+                "{body:?}"
+            );
+            assert_eq!(
+                displayed(&replace(&f, "Read docs", "New")),
+                "New",
+                "{body:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn consuming_a_visible_gap_also_consumes_its_collapsed_source() {
+    for linked in [false, true] {
+        let wrap = |word: &str| {
+            if linked {
+                format!(r#"<text:span><text:a xlink:href="{URL}">{word}</text:a></text:span>"#)
+            } else {
+                format!("<text:span>{word}</text:span>")
+            }
+        };
+        for (left, gap, right) in [
+            ("Read", " ", "docs"),
+            ("Read", "\n   ", "docs"),
+            ("Read", "<text:span>  </text:span>", "docs"),
+            ("Read ", "", " docs"),
+            ("Read ", "   ", " docs"),
+            ("Read", "<text:s/>", "docs"),
+        ] {
+            let body = format!("{}{gap}{}!", wrap(left), wrap(right));
+            let f = deck(&body);
+            assert_eq!(displayed(&f), "Read docs!");
+            for (old, new) in [
+                ("Read docs", "New"),
+                ("ad d", "X"),
+                ("Read ", "See"),
+                (" docs", ""),
+                ("Read", "Show"),
+            ] {
+                let saved = replace(&f, old, new);
+                assert_eq!(
+                    displayed(&saved),
+                    "Read docs!".replace(old, new),
+                    "{body} {old:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_inline_text_never_expands_indentation_between_spans() {
+    for gap in ["  ", "\n  ", "&#32;"] {
+        let f = deck(&format!(
+            r#"<text:a xlink:href="{URL}"><text:span>Read </text:span>{gap}<text:span> docs</text:span></text:a>!"#
+        ));
+        assert_eq!(displayed(&f), "Read docs!");
+        for changed in [
+            f.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap(),
+            f.set(FIRST, props! {Key::wire("bold")=>true}).unwrap(),
+            replace(&f, "docs", "docs"),
+        ] {
+            assert_eq!(displayed(&changed), "Read docs!");
+        }
+        assert_eq!(displayed(&replace(&f, "Read", "Show")), "Show docs!");
+        assert_eq!(displayed(&replace(&f, "Read docs", "New")), "New!");
+    }
+}

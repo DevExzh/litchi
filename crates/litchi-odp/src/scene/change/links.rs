@@ -89,6 +89,13 @@ impl<'a> Planner<'a> {
         for edit in edits {
             let run = edit.run;
             let text = self.text_prefix()?;
+            // A match addresses the paragraph projection. In particular a
+            // whitespace-only run can contribute a visible space even when
+            // its own trimmed text equals the requested empty replacement.
+            if !edit.pieces.is_empty() && run.kind != RunKind::Link {
+                self.replace_pieces(run, text, &edit.pieces)?;
+                continue;
+            }
             let mut scope = cursor.before(run.range.start)?;
             let outer_link = matches!(
                 run.wrapped,
@@ -313,12 +320,12 @@ impl Pieces<'_> {
                     self.emit(out, value, prefix, None, &scope, target)?;
                 } else if !replacing {
                     let chunk = &body[cursor..start];
-                    if chunk.trim().is_empty() {
-                        // Literal inter-element whitespace collapses to a
-                        // single space. Impress ignores an all-space link.
-                        if !self.first && start < body.len() {
-                            out.push_str(&format!("<{prefix}:s/>"));
-                        }
+                    if chunk.trim().is_empty()
+                        || (chunk.contains('&') && unescape(chunk.as_bytes()).trim().is_empty())
+                    {
+                        // Keep collapsible whitespace outside the anchor. A
+                        // text:s here would force indentation to be visible.
+                        out.push_str("&#32;");
                     } else {
                         self.text(out, chunk)?;
                     }

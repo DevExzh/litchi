@@ -105,7 +105,18 @@ pub(crate) fn apply_changes(
         let proof = part.checked_range(range.clone(), expected)?;
         let fragment = match fragment {
             Fragment::Text(text) => AuthoredXmlFragment::text(text.as_bytes().to_vec())?,
-            Fragment::Markup(markup) => AuthoredXmlFragment::markup(markup.as_bytes().to_vec())?,
+            Fragment::Markup(markup) => {
+                // Inline edits can start with escaped text before the first
+                // explicit whitespace control. Audit the two kinds in order.
+                let first = markup.find('<').unwrap_or(0);
+                let nodes = AuthoredXmlFragment::markup(markup.as_bytes()[first..].to_vec())?;
+                if first == 0 {
+                    nodes
+                } else {
+                    AuthoredXmlFragment::text(markup.as_bytes()[..first].to_vec())?
+                        .followed_by(nodes)
+                }
+            },
             Fragment::StartTag(tag) => AuthoredXmlFragment::start_tag(tag.as_bytes().to_vec())?,
             Fragment::EndTag(tag) => AuthoredXmlFragment::end_tag(tag.as_bytes().to_vec())?,
             Fragment::Relocated(source) => AuthoredXmlFragment::relocated(&part, source.clone())?,
