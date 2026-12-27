@@ -1017,6 +1017,9 @@ pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 /// `label` (string): series in odc.
 pub const LABEL: PropKey<Text> = PropKey::new("label");
 
+/// `labelFilter` (string): pivottable in xlsx.
+pub const LABEL_FILTER: PropKey<Text> = PropKey::new("labelFilter");
+
 /// `labelOffset` (number): axis, chart in docx, pptx, xls, xlsb, xlsx.
 pub const LABEL_OFFSET: PropKey<f64> = PropKey::new("labelOffset");
 
@@ -1247,6 +1250,9 @@ pub const MERGE_ANCHOR: PropKey<bool> = PropKey::new("mergeAnchor");
 
 /// `mergeCount` (int, read only): table in numbers.
 pub const MERGE_COUNT: PropKey<i64> = PropKey::new("mergeCount");
+
+/// `mergeLabels` (bool): pivottable in xlsx.
+pub const MERGE_LABELS: PropKey<bool> = PropKey::new("mergeLabels");
 
 /// `midColor` (color): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const MID_COLOR: PropKey<Color> = PropKey::new("midColor");
@@ -1815,6 +1821,9 @@ pub const SHOW_COL_HEADERS: PropKey<bool> = PropKey::new("showColHeaders");
 /// `showColStripes` (bool): pivottable in xls, xlsb, xlsx.
 pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 
+/// `showDataAs` (string): pivottable in xlsx.
+pub const SHOW_DATA_AS: PropKey<Text> = PropKey::new("showDataAs");
+
 /// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
 pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
 
@@ -1896,7 +1905,7 @@ pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 /// `softEdge` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 
-/// `sort` (string): range, sheet in xlsx.
+/// `sort` (string): pivottable, range, sheet in xlsx.
 pub const SORT: PropKey<Text> = PropKey::new("sort");
 
 /// `sortByField` (string, read only): pivottable in xls, xlsb, xlsx.
@@ -2078,6 +2087,9 @@ pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 
 /// `topLinePunct` (bool): paragraph, style in doc, docx.
 pub const TOP_LINE_PUNCT: PropKey<bool> = PropKey::new("topLinePunct");
+
+/// `topN` (string): pivottable in xlsx.
+pub const TOP_N: PropKey<Text> = PropKey::new("topN");
 
 /// `totalColor` (string): chart in docx, pptx, xlsb, xlsx.
 pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
@@ -8483,6 +8495,10 @@ pub mod pivottable {
     /// Declared by xls, xlsb, xlsx.
     pub const GRAND_TOTALS: PropKey<tokens::pivottable::GrandTotals> = PropKey::new("grandTotals");
 
+    /// `labelFilter` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const LABEL_FILTER: PropKey<Text> = PropKey::new("labelFilter");
+
     /// `layout` (enum), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
     pub const LAYOUT: PropKey<tokens::pivottable::Layout> = PropKey::new("layout");
@@ -8490,6 +8506,10 @@ pub mod pivottable {
     /// `location` (string, read only), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
     pub const LOCATION: PropKey<Text> = PropKey::new("location");
+
+    /// `mergeLabels` (bool), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const MERGE_LABELS: PropKey<bool> = PropKey::new("mergeLabels");
 
     /// `name` (string), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
@@ -8527,6 +8547,10 @@ pub mod pivottable {
     /// Declared by xls, xlsb, xlsx.
     pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 
+    /// `showDataAs` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const SHOW_DATA_AS: PropKey<Text> = PropKey::new("showDataAs");
+
     /// `showDrill` (bool), scoped to the `pivottable` element.
     /// Declared by xlsb, xlsx.
     pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
@@ -8542,6 +8566,10 @@ pub mod pivottable {
     /// `showRowStripes` (bool), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
     pub const SHOW_ROW_STRIPES: PropKey<bool> = PropKey::new("showRowStripes");
+
+    /// `sort` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const SORT: PropKey<Text> = PropKey::new("sort");
 
     /// `sortByField` (string, read only), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
@@ -8570,6 +8598,10 @@ pub mod pivottable {
     /// `subtotals` (enum), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
     pub const SUBTOTALS: PropKey<tokens::pivottable::Subtotals> = PropKey::new("subtotals");
+
+    /// `topN` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const TOP_N: PropKey<Text> = PropKey::new("topN");
 
     /// `values` (string), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
