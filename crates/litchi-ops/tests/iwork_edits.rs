@@ -278,3 +278,53 @@ fn mixed_batches_report_only_the_items_that_changed() {
         }
     }
 }
+
+#[test]
+fn equal_spelling_does_not_hide_a_scalar_type_change() {
+    for (name, path) in [
+        ("numbers/basic.numbers", "/sheet[1]/table[1]/B3"),
+        (
+            "pages/body-table-cells-native.pages",
+            "/body/tbl[1]/tr[1]/tc[1]",
+        ),
+        (
+            "keynote/table-discovery.key",
+            "/slide[1]/table[1]/tr[1]/tc[1]",
+        ),
+    ] {
+        let file = fixture(name);
+        for (typed, literal) in [(PropValue::from(42_i64), "42"), (true.into(), "TrUe")] {
+            let change = file
+                .edit(|tx| {
+                    tx.set(path, Props::from_wire([("value", typed)]))?;
+                    tx.set(path, Props::from_wire([("value", literal)]))
+                })
+                .unwrap();
+            let edited = change.file();
+            assert_eq!(
+                property(edited, path, "type").as_deref(),
+                Some("text"),
+                "{name}"
+            );
+            assert_eq!(
+                edited.get(path).unwrap().view().text().unwrap().as_deref(),
+                Some(literal)
+            );
+            unchanged(edited, path, Props::from_wire([("value", literal)]));
+            let undo = change.patch().inverse().apply(edited).unwrap();
+            assert!(undo.to_bytes().unwrap() == file.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn pages_formula_display_and_explicit_value_are_distinct() {
+    let file = fixture("pages/body-table-cells-native.pages");
+    let path = "/body/tbl[1]/tr[4]/tc[2]";
+    unchanged(&file, path, Props::from_wire([("text", "5.5")]));
+    let literal = file
+        .set(path, Props::from_wire([("value", "5.5")]))
+        .unwrap();
+    assert_eq!(property(&literal, path, "type").as_deref(), Some("text"));
+    assert_eq!(property(&literal, path, "formula"), None);
+}

@@ -433,11 +433,11 @@ pub(super) fn same_cell(node: &Node<'_>, key: &str, value: &PropValue<'_>) -> bo
 /// Echoing the displayed text must keep the original cell type and formula.
 #[cfg(any(feature = "keynote", feature = "pages"))]
 fn matches_cell(kind: Option<&str>, shown: &str, key: &str, value: &PropValue<'_>) -> bool {
+    if key == "text" && !value.is_null() {
+        return text(value, "text").is_ok_and(|v| v.as_deref() == Some(shown));
+    }
     match value {
-        PropValue::Text(text) => {
-            shown == text && (key == "text" || matches!(kind, Some("text" | "boolean" | "number")))
-                || (key == "value" && kind == Some("boolean") && shown.eq_ignore_ascii_case(text))
-        },
+        PropValue::Text(text) => kind == Some("text") && shown == text,
         PropValue::Null => matches!(kind, None | Some("empty")),
         PropValue::Bool(flag) => {
             kind == Some("boolean")

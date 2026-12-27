@@ -75,10 +75,6 @@ pub(super) fn same_scalar(old: super::Scalar<'_>, value: &super::PropValue<'_>) 
     use super::{PropValue, Scalar};
     match (old, value) {
         (Scalar::Text(old), PropValue::Text(new)) => old == new,
-        (Scalar::Number(_), PropValue::Text(new)) => old.to_string() == *new,
-        (Scalar::Bool(old), PropValue::Text(new)) => {
-            new.eq_ignore_ascii_case(if old { "true" } else { "false" })
-        },
         (Scalar::Number(old), PropValue::Number(new)) => old == *new,
         (Scalar::Number(old), PropValue::Int(new)) => {
             super::super::write::cell_integer(*new).is_ok_and(|n| n == old)
