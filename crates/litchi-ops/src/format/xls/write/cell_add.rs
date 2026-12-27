@@ -103,9 +103,7 @@ pub(crate) fn add_cell(
     let mut merges = None;
     for (key, value) in node.props().iter() {
         if key.eq_ignore_ascii_case("type") {
-            let raw = value.as_text().ok_or_else(|| {
-                invalid(Code::InvalidValue, "invalid cell type").with_property_wire(key.as_str())
-            })?;
+            let raw = super::typed::parse(key.as_str(), value)?;
             if kind.replace((key.as_str(), raw)).is_some() {
                 return Err(duplicate_cell_property("type"));
             }

@@ -117,6 +117,8 @@ fn cell_types_are_order_independent_and_convert_each_stored_value() {
         }
         set("/Sheet1/C1", "type=boolean", "value=1");
         assert_eq!(get("/Sheet1/C1")["format"]["type"], "Boolean");
+        set("/Sheet1/E1", "value=2024-02-29", "type=date");
+        assert_eq!(get("/Sheet1/E1")["format"]["type"], "Date");
         let (kind, value, expected) = match ext {
             "xls" => ("type=error", "value=#N/A", "Error"),
             _ => ("type=date", "value=2026-01-02", "Date"),

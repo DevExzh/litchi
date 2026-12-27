@@ -6,27 +6,19 @@ use super::{
     SemanticLimits, WriteCommit, Xls, admit_cell_property, snapshot_limit,
 };
 use crate::format::workbook::cell_type::{self as types, CellType};
-use crate::value::Scalar;
-use crate::{Key, Props};
+use crate::{Key, PropValue, Props};
 use litchi_xls::cell_values::CellError;
 
+pub(super) fn parse(key: &str, value: &PropValue<'_>) -> Result<CellType> {
+    let (_, entry) = super::CELL_WRITE_TABLE.resolve("type")?;
+    entry
+        .prepare(super::Operation::Set, value, |_, value| {
+            CellType::of(value).ok_or_else(|| Error::new(Code::InvalidValue, types::UNKNOWN))
+        })
+        .map_err(|error| error.with_property_wire(key))
+}
+
 pub(super) fn convert(
-    file: &Xls,
-    key: &str,
-    kind: &str,
-    payload: &mut CellPlan,
-    format: &mut Props<'_>,
-) -> Result<()> {
-    convert_kind(file, key, parse(key, kind)?, payload, format)
-}
-
-fn parse(key: &str, kind: &str) -> Result<CellType> {
-    let invalid = || Error::new(Code::InvalidValue, types::UNKNOWN).with_property_wire(key);
-    let token = types::CELL_TYPE.parse(kind).map_err(|_| invalid())?;
-    CellType::of(Some(Scalar::Token(token))).ok_or_else(invalid)
-}
-
-fn convert_kind(
     file: &Xls,
     key: &str,
     kind: CellType,
@@ -158,10 +150,7 @@ pub(super) fn prepare(
     let mut format = Props::new();
     for (key, value) in props.iter() {
         if key.eq_ignore_ascii_case("type") {
-            let raw = value.as_text().ok_or_else(|| {
-                Error::new(Code::InvalidValue, types::UNKNOWN).with_property_wire(key.as_str())
-            })?;
-            let parsed = parse(key.as_str(), raw)?;
+            let parsed = parse(key.as_str(), value)?;
             if kind.replace((key.as_str(), parsed)).is_some() {
                 return Err(super::duplicate_cell_property("type"));
             }
@@ -182,7 +171,7 @@ pub(super) fn prepare(
         if values.is_empty() {
             plan.assignment = CellAssignment::Retype(ty);
         } else {
-            convert_kind(file, key, ty, &mut plan, &mut format)?;
+            convert(file, key, ty, &mut plan, &mut format)?;
         }
     }
     let change = admit_cell_property(&format, limits)?;
@@ -210,11 +199,12 @@ pub(super) fn retype(
         staged_bytes: 0,
     };
     let mut style = Props::new();
-    convert_kind(file, "type", kind, &mut plan, &mut style)?;
-    if format.is_none()
-        && let Some(code) = style
-            .get(Key::wire("numberformat"))
-            .and_then(|v| v.as_text())
+    convert(file, "type", kind, &mut plan, &mut style)?;
+    // Include the time if any value in a retyped range has one.
+    if let Some(code) = style
+        .get(Key::wire("numberformat"))
+        .and_then(|v| v.as_text())
+        && (format.is_none() || code.contains("hh"))
     {
         format.get_or_insert_default().number_format = Some(code.to_owned());
     }

@@ -118,7 +118,7 @@ pub(super) fn set_cells_with_limits(
         .path()
         .and_then(|p| p.path().steps().last())
         .is_some_and(|s| s.name().contains(':'));
-    let (plan, mut format) = typed::prepare(file, props, limits).map_err(|e| {
+    let (plan, format) = typed::prepare(file, props, limits).map_err(|e| {
         if range_path
             && let Some(name) = e.property_wire()
             && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
@@ -261,6 +261,8 @@ pub(super) fn set_cells_with_limits(
         let native = edit.commit().map_err(native_edit_error)?;
         return finish_commit(file, native, 1, limits);
     }
+    let mut date_format = None;
+    let mut styled = Vec::new();
     let inferred = props.cell_number().map(|(number, _)| number);
     for target in &targets {
         let selector = Selector::Position(Position::new(target.sheet));
@@ -304,7 +306,7 @@ pub(super) fn set_cells_with_limits(
                 if matches!(cell.value(), NativeValue::Blank) {
                     continue;
                 }
-                typed::retype(file, cell.value().clone(), *kind, &mut format)
+                typed::retype(file, cell.value().clone(), *kind, &mut date_format)
                     .map_err(|e| cell_type::spelled(props, e))?
             },
             CellAssignment::Clear => unreachable!("clear handled above"),
@@ -314,6 +316,9 @@ pub(super) fn set_cells_with_limits(
             CellAssignment::Format(_) => unreachable!("format handled above"),
             CellAssignment::Noop => unreachable!("no-op handled above"),
         };
+        if format.is_some() || date_format.is_some() {
+            styled.push((target.sheet, target.reference));
+        }
         if target.present {
             edit.set_value(selector, target.reference, value)
                 .map_err(native_edit_error)?;
@@ -323,9 +328,10 @@ pub(super) fn set_cells_with_limits(
         }
     }
     let native = edit.commit().map_err(native_edit_error)?;
-    if let Some(change) = format {
-        let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
-        return typed::publish(file, native, &cells, &change, limits);
+    if let Some(change) = format.or(date_format)
+        && !styled.is_empty()
+    {
+        return typed::publish(file, native, &styled, &change, limits);
     }
     finish_commit(file, native, 1, limits)
 }
