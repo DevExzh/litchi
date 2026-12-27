@@ -4,6 +4,8 @@
 //! gives the same targets, whether it was written as a whole or paragraph
 //! by paragraph.
 use std::ops::Range;
+mod positions;
+use positions::Positions;
 
 const MARK: u16 = 13;
 
@@ -49,6 +51,18 @@ pub(super) fn follow_matches(
     ranges: &[(usize, usize)],
     edits: &[(usize, usize, usize)],
 ) -> Vec<Option<(usize, usize)>> {
+    if !edits.is_empty() {
+        let map = Positions::exact(old, new, edits);
+        return ranges
+            .iter()
+            .map(|&(a, b)| {
+                if a >= b || b > old.len() + 1 {
+                    return None;
+                }
+                map.as_ref()?.project(a, b)
+            })
+            .collect();
+    }
     let (old, new) = (parts(old), parts(new));
     // The first and last paragraph of a range.
     let ends = |&(a, b): &(usize, usize)| {
@@ -95,11 +109,11 @@ pub(super) fn follow_matches(
         // An unchanged paragraph can keep a range that starts or ends
         // within it.
         if i == k {
-            return Some(inside(from, first, a, b, edits).unwrap_or((first.start, first.end())));
+            return Some(inside(from, first, a, b).unwrap_or((first.start, first.end())));
         }
         let (left, right) = (
-            inside(from, first, a, b.min(from.end()), edits),
-            inside(to, last, a.max(to.start), b, edits),
+            inside(from, first, a, b.min(from.end())),
+            inside(to, last, a.max(to.start), b),
         );
         let (left, right) = (
             left.map_or(first.start, |r| r.0),
@@ -111,32 +125,10 @@ pub(super) fn follow_matches(
 }
 
 /// The place of `a..b` within its paragraph if that text did not change.
-fn inside(
-    old: &Part<'_>,
-    new: &Part<'_>,
-    a: usize,
-    b: usize,
-    edits: &[(usize, usize, usize)],
-) -> Option<(usize, usize)> {
+fn inside(old: &Part<'_>, new: &Part<'_>, a: usize, b: usize) -> Option<(usize, usize)> {
     let changed = old.text != new.text;
     if changed && a == old.start && b + 1 >= old.end() {
         return None;
-    }
-    if changed && !edits.is_empty() {
-        // The previous match's new end already includes every earlier
-        // width change. The next match must start beyond this word.
-        let n = edits.partition_point(|&(_, end, _)| end <= a);
-        if edits.get(n).is_none_or(|&(start, _, _)| b <= start) {
-            let (_, end, to) = n.checked_sub(1).map_or((0, 0, 0), |i| edits[i]);
-            let left = to.checked_add(a.checked_sub(end)?)?;
-            let right = left.checked_add(b - a)?;
-            if let Some(word) = old.text.get(a - old.start..b - old.start)
-                && left >= new.start
-                && new.text.get(left - new.start..right - new.start) == Some(word)
-            {
-                return Some((left, right));
-            }
-        }
     }
     let equal = |(l, r): &(&u16, &u16)| l == r;
     let (before, after) = (old.text.iter(), new.text.iter());

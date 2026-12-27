@@ -273,3 +273,41 @@ fn a_replacement_can_itself_contain_the_animated_word() {
     assert_eq!(result.value().matched(), Some(2));
     assert_eq!(ranges(result.file())[0], (6, 12));
 }
+
+/// Give each of the Office fixture's three effects a separate text range.
+fn targeted(text: &str, spans: [(u32, u32); 3]) -> File {
+    let file = set(&open(TEXT), BODY, &[&format!("text={text}")]);
+    let mut bytes = file.to_bytes().unwrap().to_vec();
+    let header = [
+        0, 0, 0xfb, 0x2a, 20, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2, 20, 0, 0,
+    ];
+    let mut limit = bytes.len();
+    for (a, b) in spans.into_iter().rev() {
+        let off = bytes[..limit]
+            .windows(header.len())
+            .rposition(|w| w == header)
+            .unwrap();
+        bytes[off + 20..off + 24].copy_from_slice(&a.to_le_bytes());
+        bytes[off + 24..off + 28].copy_from_slice(&b.to_le_bytes());
+        limit = off;
+    }
+    let result = litchi_ops::open_bytes(bytes).unwrap();
+    assert_eq!(ranges(&result), spans);
+    result
+}
+
+fn replace_and_check(source: &File, find: &str, replace: &str, expected: &[(u32, u32)]) {
+    let mut item = BatchItem::new("set");
+    item.path = Some(BODY.into());
+    item.props = Some(Props::from_wire([("find", find), ("replace", replace)]));
+    let outcome = source.apply(&item).unwrap();
+    assert_eq!(ranges(outcome.file()), expected);
+    let undo = outcome.patch().inverse().apply(outcome.file()).unwrap();
+    assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
+}
+
+#[test]
+fn a_matched_paragraph_cannot_move_onto_an_equal_neighbour() {
+    let source = targeted("red x\rred xx\rred xxx", [(6, 9), (6, 9), (13, 16)]);
+    replace_and_check(&source, "x", "xx", &[(7, 10), (7, 10), (16, 19)]);
+}

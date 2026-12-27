@@ -267,3 +267,71 @@ fn surrounding_edits_keep_the_middle_copy_of_a_word() {
     let after = units(&["bulletbulletbullet"]);
     assert_eq!(follow(&before, &after, &[(1, 7)]), [Some((6, 12))]);
 }
+
+#[test]
+fn exact_positions_follow_matches_even_when_paragraphs_become_equal() {
+    let old = units(&["red x", "red xx", "red xxx"]);
+    let new = units(&["red xx", "red xxxx", "red xxxxxx"]);
+    let edits = [
+        (4, 5, 6),
+        (10, 11, 13),
+        (11, 12, 15),
+        (17, 18, 22),
+        (18, 19, 24),
+        (19, 20, 26),
+    ];
+    assert_eq!(
+        super::follow_matches(&old, &new, &[(6, 9), (6, 9), (13, 16)], &edits),
+        [Some((7, 10)), Some((7, 10)), Some((16, 19))]
+    );
+}
+
+#[test]
+fn matched_ranges_follow_a_marked_character_model() {
+    let mut rng = Random(0x751b_b813_ffa0);
+    let letters = ["a", "🍏", "茶", "a", "b", "\t", "\r", " ", "\r"];
+    for _ in 0..500 {
+        let replacement = ["", "🍏", "a", "テスト"][rng.below(0..4)];
+        let mut old = Vec::new();
+        let mut new = Vec::new();
+        let mut edits = Vec::new();
+        let mut marks = Vec::new();
+        let mut boundaries = vec![0];
+        // Each character carries its own label. All labels in a match
+        // attach to every character of its replacement.
+        for _ in 0..rng.below(3..40) {
+            let token = letters[rng.below(0..letters.len())];
+            let hit = token == "a";
+            let start = old.len();
+            let out = new.len();
+            old.extend(token.encode_utf16());
+            if hit && rng.below(0..2) == 0 {
+                boundaries.push(old.len());
+                old.push('b' as u16);
+                marks.push(out..out + replacement.encode_utf16().count());
+            }
+            new.extend(if hit { replacement } else { token }.encode_utf16());
+            if hit {
+                edits.push((start, old.len(), new.len()));
+            }
+            boundaries.push(old.len());
+            marks.push(out..new.len());
+        }
+        if edits.is_empty() {
+            continue;
+        }
+        let mut expected = Vec::new();
+        let mut ranges = Vec::new();
+        for _ in 0..20 {
+            let a = rng.below(0..marks.len());
+            let b = rng.below(a + 1..marks.len() + 1);
+            ranges.push((boundaries[a], boundaries[b]));
+            let mut kept = marks[a..b].iter().filter(|r| !r.is_empty());
+            expected.push(
+                kept.next()
+                    .map(|first| (first.start, kept.next_back().unwrap_or(first).end)),
+            );
+        }
+        assert_eq!(super::follow_matches(&old, &new, &ranges, &edits), expected);
+    }
+}
