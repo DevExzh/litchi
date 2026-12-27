@@ -310,20 +310,18 @@ impl CellFormats {
                 return None;
             }
         }
-        // The point lookup stops at the selected cell style. Excel can
-        // declare its text data style separately in styles.xml.
-        if styles.styles.iter().any(|s| s.node.data_style.is_some()) {
-            let prelude = &xml[..xml.floor_char_boundary(128 * 1024)];
-            if styles.styles.iter().any(|s| {
-                s.node
-                    .data_style
-                    .as_deref()
-                    .is_some_and(|s| s.starts_with("LitchiNumber"))
-            }) || common.is_some_and(|s| s.contains("text-style"))
-                || prelude.contains("text-style")
-            {
-                return None;
-            }
+        // Only the first data style in the lineage is effective. Its
+        // declaration may follow the cell style, or live in styles.xml.
+        if let Some(data) = styles
+            .styles
+            .iter()
+            .find_map(|s| s.node.data_style.as_deref())
+            && !styles.numbers.contains_key(data)
+            && (data.starts_with("LitchiNumber")
+                || text::candidate(xml, data)
+                || common.is_some_and(|part| text::candidate(part, data)))
+        {
+            return None;
         }
         styles.link_parents();
         Some(styles)
@@ -349,6 +347,7 @@ impl CellFormats {
         let mut family = None;
         let mut styles_part = false;
         let mut current = false;
+        let mut plain_text = None;
         let offset = |pos| {
             usize::try_from(pos).map_err(|_| invalid_error("ODS style offset overflows usize"))
         };
@@ -381,6 +380,20 @@ impl CellFormats {
                                 }))
                             || (depth == 3 && current);
                         if !relevant {
+                            // Calc usually declares the plain Text format before
+                            // its cell styles. Remember its tag, delaying the
+                            // name lookup until the selected cell refers to it.
+                            if depth == 2
+                                && family.is_some()
+                                && tag.name().as_ref() == b"number:text-style"
+                                && xml.as_bytes()[offset(search.buffer_position())?..]
+                                    .starts_with(b"<number:text-content/></number:text-style>")
+                                && !tag.windows(5).any(|w| w == b"xmlns")
+                                && bindings.resolve_element(tag.name()).0
+                                    == ResolveResult::Bound(Namespace(super::NUMBER.as_bytes()))
+                            {
+                                plain_text = Some(tag.clone());
+                            }
                             depth += usize::from(matches!(event, Event::Start(_)));
                             continue;
                         }
@@ -502,6 +515,20 @@ impl CellFormats {
                             cell: CellProperties::default(),
                             text: TextProperties::default(),
                         };
+                        if let Some(tag) = &plain_text
+                            && let Some(data) = &node.data_style
+                            && optional_attribute_resolved(
+                                resolver,
+                                reader.decoder(),
+                                tag,
+                                STYLE.as_bytes(),
+                                b"name",
+                            )?
+                            .as_ref()
+                                == Some(data)
+                        {
+                            self.numbers.insert(data.clone(), Some("@"));
+                        }
                         self.styles.push(Style {
                             node,
                             attrs: Vec::new(),
