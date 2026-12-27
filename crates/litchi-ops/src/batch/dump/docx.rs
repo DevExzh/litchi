@@ -573,6 +573,16 @@ fn table_dump_keeps_merges_on_existing_cell_edits() {
     assert_eq!(count, 100);
 }
 
+const TOKEN: usize = 4 * 1024 * 1024;
+
+/// Whether a run needs a character-by-character size check.
+fn check_run_size(text: &str) -> bool {
+    !(text.len() <= TOKEN / 6
+        || text.len() <= TOKEN
+            && memchr::memchr3(b'&', b'<', b'>', text.as_bytes()).is_none()
+            && memchr::memchr2(b'"', b'\'', text.as_bytes()).is_none())
+}
+
 /// XML publication limits a token to 4 MiB. Split a long run on character
 /// boundaries, allowing for expansion of the escaped text in each token.
 pub(super) fn split_run(
@@ -583,12 +593,7 @@ pub(super) fn split_run(
     rest: &crate::Props<'static>,
     runs: &mut usize,
 ) -> bool {
-    const TOKEN: usize = 4 * 1024 * 1024;
-    if text.len() <= TOKEN / 6
-        || text.len() <= TOKEN
-            && memchr::memchr3(b'&', b'<', b'>', text.as_bytes()).is_none()
-            && memchr::memchr2(b'"', b'\'', text.as_bytes()).is_none()
-    {
+    if !check_run_size(text) {
         return false;
     }
     let mut start = 0;
