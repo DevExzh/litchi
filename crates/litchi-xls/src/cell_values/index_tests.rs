@@ -116,6 +116,7 @@ fn structural_index_distinguishes_disjoint_cells_and_sheet_wide_axes() {
     let rename = StructuralChange::RenameSheet {
         sheet: 0,
         before: "Sheet1".into(),
+        links: Box::default(),
         after: "Renamed".into(),
     };
     let mut index = StructuralChangeIndex::default();
@@ -148,6 +149,7 @@ fn structural_index_distinguishes_disjoint_cells_and_sheet_wide_axes() {
     assert!(index.overlaps(&StructuralChange::RenameSheet {
         sheet: 0,
         before: "Sheet1".into(),
+        links: Box::default(),
         after: "Other".into(),
     }));
     assert!(index.equal_with(&[cell.clone(), axis, rename], &cell));
