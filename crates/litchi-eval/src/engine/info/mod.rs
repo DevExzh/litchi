@@ -460,6 +460,14 @@ pub(crate) fn eval_type(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     if args.len() != 1 {
         return Ok(CellValue::Error("TYPE expects 1 argument".to_string()));
     }
+    if ctx.in_array_formula()
+        && matches!(
+            classify_reference(ctx, current_sheet, &args[0])?,
+            ReferenceKind::Range
+        )
+    {
+        return Ok(CellValue::Int(64));
+    }
     let v = evaluate_intersection(ctx, current_sheet, &args[0])?;
     let code = match v {
         CellValue::Int(_) | CellValue::Float(_) | CellValue::DateTime(_) => 1,

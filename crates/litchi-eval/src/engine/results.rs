@@ -306,3 +306,34 @@ fn ttest_rejects_small_samples_and_keeps_errors() {
         ],
     );
 }
+
+#[tokio::test]
+async fn type_distinguishes_array_ranges_and_scalar_intersections() {
+    let formula = |reference: &str, is_array| CellValue::Formula {
+        formula: format!("TYPE({reference})"),
+        is_array,
+        array_range: None,
+        cached_value: None,
+    };
+    let book = crate::evaluator_tests::Book {
+        names: vec!["Data".to_owned()],
+        cells: [
+            ((1, 1), text("x")),
+            ((1, 2), formula("A1:A3", true)),
+            ((1, 3), formula("A1:A3", false)),
+            ((1, 4), formula("A1:A1", true)),
+            ((1, 5), formula("A1:B3", true)),
+            ((1, 6), formula("Numbers", true)),
+        ]
+        .into(),
+    };
+    let mut eval = crate::FormulaEvaluator::new(&book).with_scalar_results();
+    eval.define_name_local("Data", "Numbers", "Data!A1:A3");
+    for (column, expected) in [(2, 64), (3, 2), (4, 2), (5, 64), (6, 64)] {
+        assert_eq!(
+            eval.evaluate_cell("Data", 1, column).await,
+            Ok(Int(expected)),
+            "column {column}"
+        );
+    }
+}
