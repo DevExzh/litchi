@@ -71,13 +71,15 @@ impl Edit {
                 _ => return Err(INVALID),
             }
         }
+        let count = i32::try_from(columns).map_err(|_error| INVALID)?;
+        let edge = |c: i32| width * c / count;
         for (i, cell) in row.cells.iter_mut().enumerate() {
-            let edge = |c: usize| width * c as i32 / columns as i32;
-            let w = widths.map_or_else(|| edge(i + 1) - edge(i), |ws| i32::from(ws[i]));
+            let n = i32::try_from(i).map_err(|_error| INVALID)?;
+            let w = widths.map_or_else(|| edge(n + 1) - edge(n), |ws| i32::from(ws[i]));
             if w <= 0 {
                 return Err(INVALID);
             }
-            cell.width = w as u16;
+            cell.width = u16::try_from(w).map_err(|_error| INVALID)?;
         }
         let mut cell = vec![0, 0];
         cell.extend(op::SPRM_P_F_IN_TABLE.to_le_bytes());
@@ -87,7 +89,7 @@ impl Edit {
         let mut mark = cell.clone();
         mark.extend(op::SPRM_P_F_TTP.to_le_bytes());
         mark.push(1);
-        let mut tap = generate_row_sprms(&row).map_err(|_| INVALID)?;
+        let mut tap = generate_row_sprms(&row).map_err(|_error| INVALID)?;
         // Wide grids leave no room for direct formatting on the same page.
         // The optional TC80s here contain only widths already in the grid
         // ([MS-DOC] 2.9.321). Keep the grid and drop the redundant array.
@@ -99,7 +101,8 @@ impl Edit {
                 .offset;
             let size = 4 + 2 * columns;
             tap.truncate(offset + 3 + size);
-            tap[offset + 2..offset + 4].copy_from_slice(&(size as u16).to_le_bytes());
+            let size = u16::try_from(size).map_err(|_error| INVALID)?;
+            tap[offset + 2..offset + 4].copy_from_slice(&size.to_le_bytes());
         }
         let edited = format_copy(
             tap.clone(),
