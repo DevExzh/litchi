@@ -416,7 +416,7 @@ pub(in crate::format) fn color_name(c: Paint) -> String {
     }
 }
 
-fn fill_name(fill: &Fill) -> String {
+pub(super) fn fill_name(fill: &Fill) -> String {
     match fill {
         Fill::None => "none".into(),
         Fill::Solid(c) => color_name(*c),

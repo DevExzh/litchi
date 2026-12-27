@@ -165,15 +165,37 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
     let kind = variant.kind;
     let axes = !matches!(kind, K::Pie | K::Doughnut | K::Treemap | K::Sunburst);
     let numeric = axes && kind != K::Funnel;
+    let mut chart_fill = false;
     for &key in keys {
         let extended = kind.is_extended();
         let applies = match key {
+            F::Formatting(Field::ChartFill | Field::ChartAreaFill) if extended => {
+                if chart_fill {
+                    return Err(super::Assigned::duplicate("chartFill", property(key)));
+                }
+                chart_fill = true;
+                true
+            },
+            F::Formatting(Field::PlotFill | Field::ChartBorder | Field::PlotBorder) if extended => {
+                true
+            },
             F::Formatting(field) if extended => {
-                spec.title().is_some()
-                    && matches!(
+                if !matches!(
+                    field,
+                    Field::TitleBold | Field::TitleColor | Field::TitleSize | Field::TitleFont
+                ) {
+                    return Err(super::plot::unsupported(
                         field,
-                        Field::TitleBold | Field::TitleColor | Field::TitleSize | Field::TitleFont
-                    )
+                        &super::variant_name(variant),
+                    ));
+                }
+                if spec.title().is_none() {
+                    return Err(unsupported(
+                        property(key),
+                        "formatting requires a chart title",
+                    ));
+                }
+                true
             },
             F::Axis(axis::Key::AxisFont) => axes,
             F::Axis(axis::Key::AxisNumFmt) | F::AxisMin | F::AxisMax | F::MajorUnit => numeric,
@@ -317,14 +339,7 @@ pub(super) fn extended(
         return Ok(());
     }
     if let Some(change) = formatting.take() {
-        let title = &mut spec.extended_text_mut().title;
-        let font = change.format.title;
-        if font.name.is_some() {
-            title.name = font.name;
-        }
-        title.size = font.size.or(title.size);
-        title.bold = font.bold.or(title.bold);
-        title.color = font.color.or(title.color);
+        super::extended::merge(spec, change.format);
     }
     for (_, change) in axes.drain(..) {
         apply_axis(spec, change)?;

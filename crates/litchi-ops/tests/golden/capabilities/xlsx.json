@@ -2428,6 +2428,7 @@
     {
       "format": "xlsx",
       "element": "chart",
+      "note": "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Other chart settings depend on the family and available axes.",
       "parent": "sheet",
       "operations": {
         "add": true,
@@ -3056,13 +3057,13 @@
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "plotborder": {
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "roundedCorners": {
           "type": "bool",

@@ -33,6 +33,28 @@ fn unsupported_edits_of_excel_charts_keep_the_part_and_move_the_frame() {
             .to_vec()
     };
     let original = part(bytes);
+    let paint = set(Props::from_wire([
+        ("chartFill", "AABBCC"),
+        ("plotArea.border", "114477:1.5"),
+        ("title.size", "20pt"),
+        ("title.font", "Cambria"),
+    ]));
+    let painted = file.apply(&paint).unwrap();
+    let saved = painted.file().to_bytes().unwrap();
+    let xml = String::from_utf8(part(&saved)).unwrap();
+    assert!(xml.contains(r#"sz="2000""#));
+    assert!(xml.contains(r#"typeface="Cambria" panose="#));
+    let before = std::str::from_utf8(&original).unwrap();
+    for tag in ["chartData", "plotAreaRegion"] {
+        let start = format!("<cx:{tag}>");
+        let end = format!("</cx:{tag}>");
+        assert!(xml.contains(&before[before.find(&start).unwrap()..before.find(&end).unwrap()]));
+    }
+    let reopened = crate::open_bytes(saved.clone()).unwrap();
+    assert_eq!(
+        reopened.apply(&paint).unwrap().file().to_bytes().unwrap(),
+        saved
+    );
     let warn = Options::new().unsupported(Unsupported::Warn);
     let bad = set(Props::from_wire([("gapWidth", "900"), ("x", "2")]));
     let error = file.apply_with(bad, &warn).unwrap_err();
@@ -41,7 +63,6 @@ fn unsupported_edits_of_excel_charts_keep_the_part_and_move_the_frame() {
         (Code::InvalidValue, Some("gapWidth"))
     );
     for (name, value) in [
-        ("title.size", "20pt"),
         ("AXISfont", "12:112233:Arial"),
         ("axisMin", "1"),
         ("colors", "FF0000"),

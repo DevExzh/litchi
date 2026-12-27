@@ -33,6 +33,7 @@ pub(crate) mod axis;
 #[cfg(all(test, feature = "xlsx"))]
 mod compatibility_tests;
 pub(crate) mod defaults;
+mod extended;
 pub(super) mod formatting;
 mod plot;
 mod series;
@@ -1907,7 +1908,7 @@ impl Summary {
             use crate::node::Value;
             use formatting::Field;
             if self.extended {
-                return formatting::title(&self.spec()?.extended_text()?.title, index);
+                return extended::value(self.spec()?, index);
             }
             let chart = self.chart.as_ref()?;
             if index.is_plot() {
@@ -2329,8 +2330,8 @@ impl ChartEdit {
             return Ok(());
         }
         self.requested.push(key);
-        if self.rebuild.is_none() && summary.extended {
-            self.rebuild_format = Some(key);
+        if summary.extended && !matches!(key, FormatKey::Formatting(_)) {
+            self.rebuild_format.get_or_insert(key);
         }
         if let FormatKey::Formatting(index) = key {
             if summary.extended {
@@ -2806,10 +2807,10 @@ impl ChartEdit {
                 return Err(admission::invalid_spec(error, &self.requested));
             }
             admission::check(&spec, &self.requested)?;
-            admission::extended(&mut spec, &mut self.axis_changes, &mut self.formatting)?;
+            admission::extended(&mut spec, &mut self.axis_changes, &mut None)?;
             admission::resolve_palette(&mut spec);
             return if spec == *original {
-                Ok(None)
+                extended::patch(xml, original, self.formatting)
             } else {
                 Err(admission::cannot_rebuild(key))
             };
