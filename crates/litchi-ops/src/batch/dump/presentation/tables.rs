@@ -4,7 +4,6 @@ use super::{
 };
 use crate::Key;
 use crate::format::pptx::fits_attribute;
-use litchi_drawingml::text::body::RunKind;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 
@@ -251,7 +250,12 @@ fn write(
                     return Ok(false);
                 }
                 let path = format!("{tc}/paragraph[{}]", i + 1);
-                let (props, text) = cell.paragraph(para, loss);
+                let props = cell.paragraph(para, loss);
+                let first = out.items.len();
+                let Some(text) = super::runs::emit(out, &path, para, loss) else {
+                    return Ok(false);
+                };
+                let edits = out.items.len() - first;
                 if i == 0 {
                     // Replacing the seeded paragraph's text is a separate
                     // operation from setting its indent or bullet list.
@@ -264,36 +268,7 @@ fn write(
                         props.with(Key::wire("text"), text),
                     )
                 }
-                let mut n = 0;
-                let mut lines = para
-                    .runs
-                    .split(|r| r.kind == RunKind::Break)
-                    .enumerate()
-                    .peekable();
-                while let Some((line, runs)) = lines.next() {
-                    for (j, run) in runs.iter().filter(|r| !r.text.is_empty()).enumerate() {
-                        if out.items.len() > max_items {
-                            return Ok(false);
-                        }
-                        n += 1;
-                        let mut props = cell.run(run, loss);
-                        if j == 0 {
-                            out.set(&format!("{path}/run[{n}]"), props);
-                        } else {
-                            if run.text.contains(['\n', '\r']) {
-                                return Ok(false);
-                            }
-                            props.push(Key::wire("text"), run.text.clone());
-                            out.add(&path, ElementKind::Run, props);
-                            if lines.peek().is_some()
-                                && let Some(item) = out.items.last_mut()
-                            {
-                                item.before =
-                                    Some(format!("{path}/linebreak[{}]", line + 1).into());
-                            }
-                        }
-                    }
-                }
+                out.items[first..].rotate_left(edits);
             }
             if let Some((w, h)) = cell.span {
                 // Reject overlapping rectangles before emitting a merge

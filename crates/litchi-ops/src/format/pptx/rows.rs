@@ -19,6 +19,7 @@
 //! Source owners are promoted to an eager package, as column writes are.
 
 mod dump;
+pub(crate) use dump::run_props;
 
 use std::sync::Arc;
 

@@ -791,3 +791,39 @@ fn identical_run_marks_share_one_cell_assignment_only_when_every_cell_matches() 
         }
     }
 }
+
+#[test]
+fn every_segment_of_a_multiline_run_keeps_its_format() {
+    for (first, second) in [("a\nb", "bye"), ("a", "b\nbye")] {
+        let file = rewrite(&deck(), |xml| {
+            xml.replacen("<a:r><a:t>a</a:t></a:r>",&format!(r#"<a:r><a:rPr b="1" sz="2000"/><a:t>{first}</a:t></a:r><a:r><a:rPr b="0" sz="2000"/><a:t>{second}</a:t></a:r>"#),1)
+        });
+        let output = replay(&file);
+        for i in 1..=3 {
+            let path = format!("{TABLE}/tr[1]/tc[1]/paragraph[1]/run[{i}]");
+            let run = output.get(&path).unwrap();
+            for (key, value) in [
+                ("size", "20pt"),
+                (
+                    "bold",
+                    if i == 1 || (i == 2 && first.contains('\n')) {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                ),
+            ] {
+                assert_eq!(
+                    run.view()
+                        .format()
+                        .unwrap()
+                        .find(|p| p.key() == key)
+                        .map(|p| p.to_string())
+                        .as_deref(),
+                    Some(value),
+                    "{path} {key}"
+                );
+            }
+        }
+    }
+}

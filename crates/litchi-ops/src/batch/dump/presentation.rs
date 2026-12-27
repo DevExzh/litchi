@@ -10,6 +10,8 @@ mod history;
 #[cfg(feature = "pptx")]
 mod links;
 #[cfg(feature = "pptx")]
+mod runs;
+#[cfg(feature = "pptx")]
 mod tables;
 
 #[derive(Default)]

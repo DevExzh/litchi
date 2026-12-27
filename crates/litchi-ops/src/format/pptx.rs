@@ -80,6 +80,7 @@ mod properties;
 mod publish;
 mod remove;
 mod rows;
+pub(crate) use rows::run_props;
 mod scenes;
 mod settings;
 mod shape_add;

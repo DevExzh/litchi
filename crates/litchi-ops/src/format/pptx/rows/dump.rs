@@ -12,7 +12,7 @@ use super::super::{
 use super::{Item, Operation, Props, SemanticLimits, TableOptions, style_id};
 use crate::{Key, Result};
 
-use litchi_drawingml::text::body::{Paragraph, Run, RunKind};
+use litchi_drawingml::text::body::{Paragraph, Run};
 
 static CELL_PARAGRAPH: &[(ParagraphKey, &str)] = &[
     (ParagraphKey::Direction, "direction"),
@@ -175,7 +175,10 @@ impl Node<'_> {
             }
             if let [para] = body.paragraphs.as_mut_slice()
                 && para.runs.len() <= 1
-                && para.runs.iter().all(Run::is_text)
+                && para
+                    .runs
+                    .iter()
+                    .all(|r| r.is_text() && !r.text.contains(['\n', '\r']))
                 && !PARAGRAPH[1..]
                     .iter()
                     .any(|&(key, _)| text::paragraph_value(para, key).is_some())
@@ -231,7 +234,7 @@ fn character(run: &Run, props: &mut Props<'static>) {
 }
 
 impl Cell {
-    pub(crate) fn paragraph(&self, para: &Paragraph, loss: &mut bool) -> (Props<'static>, String) {
+    pub(crate) fn paragraph(&self, para: &Paragraph, loss: &mut bool) -> Props<'static> {
         let mut props = Props::new();
         for &(key, name) in PARAGRAPH {
             if let Some(v) = text::paragraph_value(para, key) {
@@ -250,36 +253,25 @@ impl Cell {
             *loss = true;
             props = Props::new();
         }
-        // The paragraph writer creates one run per nonempty line. Extra
-        // runs are inserted before the corresponding break afterwards.
-        let mut text = String::new();
-        for (index, line) in para.runs.split(|r| r.kind == RunKind::Break).enumerate() {
-            if index > 0 {
-                text.push('\n');
-            }
-            if let Some(first) = line.iter().find(|r| !r.text.is_empty()) {
-                text.push_str(&first.text);
-            }
-        }
-        (props, text)
-    }
-
-    pub(crate) fn run(&self, run: &Run, loss: &mut bool) -> Props<'static> {
-        let mut props = Props::new();
-        character(run, &mut props);
-        *loss |= !run.is_text();
-        check_attributes(&mut props, loss);
-        if write::text::admit_for(
-            &RUN_WRITE_TABLE,
-            &props,
-            Operation::Add,
-            &SemanticLimits::default(),
-        )
-        .is_err()
-        {
-            *loss = true;
-            props = Props::new();
-        }
         props
     }
+}
+
+pub(crate) fn run_props(run: &Run, loss: &mut bool) -> Props<'static> {
+    let mut props = Props::new();
+    character(run, &mut props);
+    *loss |= !run.is_text();
+    check_attributes(&mut props, loss);
+    if write::text::admit_for(
+        &RUN_WRITE_TABLE,
+        &props,
+        Operation::Add,
+        &SemanticLimits::default(),
+    )
+    .is_err()
+    {
+        *loss = true;
+        props = Props::new();
+    }
+    props
 }
