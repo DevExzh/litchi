@@ -336,9 +336,14 @@ impl Pieces<'_> {
                     let derived = style.and_then(|_| self.styles.next());
                     if local == b"a" {
                         self.begin(target, &scope, raw)?;
-                        let inner =
-                            body[cursor..].starts_with('<') && !body[cursor..].starts_with("</");
-                        if inner && raw.contains("xmlns") || derived.is_some() {
+                        // Mixed content can start with character data. Only a
+                        // closing tag as the first markup rules out descendants.
+                        let carry = !empty
+                            && raw.contains("xmlns")
+                            && body[cursor..]
+                                .split_once('<')
+                                .is_some_and(|(_, rest)| !rest.starts_with('/'));
+                        if carry || derived.is_some() {
                             let mut span = format!("<{prefix}:span>");
                             carry_bindings(raw, "", &mut span);
                             if let Some(name) = derived {

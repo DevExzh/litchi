@@ -593,3 +593,42 @@ fn find_matches_projected_space_counts_and_consumes_whole_controls() {
         visible(&saved, "New", URL);
     }
 }
+
+#[test]
+fn moved_descendants_keep_anchor_bindings_after_leading_text() {
+    use quick_xml::{NsReader, events::Event, name::ResolveResult};
+    for before in ["Read ", "Read<text:s/>", "<![CDATA[Read ]]>"] {
+        let f = deck(&format!(
+            r#"<text:span><text:a xlink:href="{URL}" xmlns:loext="urn:ext">{before}<text:span loext:flag="retain">docs</text:span></text:a></text:span>"#
+        ));
+        for file in [
+            f.set(FIRST, props! {Key::wire("italic")=>true}).unwrap(),
+            f.set(LINK, props! {Key::wire("link")=>"none"}).unwrap(),
+            f.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap(),
+            replace(&f, "docs", "other"),
+        ] {
+            let xml = markup(&file);
+            let mut reader = NsReader::from_str(&xml);
+            let mut found = false;
+            loop {
+                match reader.read_event().unwrap() {
+                    Event::Start(e) | Event::Empty(e)
+                        if e.try_get_attribute("loext:flag").unwrap().is_some() =>
+                    {
+                        let (uri, _) = reader
+                            .resolver()
+                            .resolve_attribute(quick_xml::name::QName(b"loext:flag"));
+                        assert!(
+                            matches!(uri,ResolveResult::Bound(u) if u.as_ref()==b"urn:ext"),
+                            "{xml}"
+                        );
+                        found = true;
+                    },
+                    Event::Eof => break,
+                    _ => {},
+                }
+            }
+            assert!(found);
+        }
+    }
+}
