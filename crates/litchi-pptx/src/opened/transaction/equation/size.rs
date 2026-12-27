@@ -6,7 +6,7 @@ use quick_xml::events::Event;
 use quick_xml::name::{Namespace, QName, ResolveResult};
 use quick_xml::reader::NsReader;
 
-use super::{Error, Result, Splice, invalid};
+use super::{EquationSource, Error, Result, Splice, invalid};
 
 fn bound_to(name: &ResolveResult<'_>, uri: &str, inherited: &Bindings) -> bool {
     match name {
@@ -20,13 +20,29 @@ fn bound_to(name: &ResolveResult<'_>, uri: &str, inherited: &Bindings) -> bool {
 
 /// PowerPoint reads the size from the DrawingML properties of each math
 /// run. Keep any math properties before them and preserve explicit sizes.
-pub(super) fn size_runs(
+/// Return the same size for the preview and the auto-fit frame. Explicit
+/// uniform sizing wins. A mixed equation uses the frame's default size.
+pub(super) fn apply(
     omml: &mut String,
-    size: u32,
+    source: EquationSource<'_>,
+    default: Option<u32>,
     dml: &str,
     inherited: &Bindings,
     max_bytes: usize,
-) -> Result<()> {
+) -> Result<Option<f64>> {
+    let points = |size: u32| f64::from(size) / 100.0;
+    if !matches!(source, EquationSource::Omml(_)) {
+        return Ok(default.map(points));
+    }
+    let mut first = None;
+    let mut mixed = false;
+    let mut note = |size| {
+        if let Some(previous) = first {
+            mixed |= previous != size;
+        } else {
+            first = Some(size);
+        }
+    };
     let mut reader = NsReader::from_reader(omml.as_bytes());
     let mut splice = Splice::default();
     let mut depth = 0usize;
@@ -48,16 +64,30 @@ pub(super) fn size_runs(
                     && depth == level
                 {
                     if local.as_ref() == b"rPr" && bound_to(&ns, dml, inherited) {
-                        if !tag
+                        if let Some(value) = tag
                             .checked_attributes()
                             .flatten()
-                            .any(|attr| attr.key.as_ref() == b"sz")
+                            .find(|attr| attr.key.as_ref() == b"sz")
                         {
+                            note(
+                                std::str::from_utf8(&value.value)
+                                    .ok()
+                                    .and_then(|v| v.trim().parse::<u32>().ok())
+                                    .filter(|value| (100..=400_000).contains(value)),
+                            );
+                        } else if let Some(size) = default {
+                            note(default);
                             let at = start + 1 + tag.name().as_ref().len();
                             splice.replace(at..at, format!(r#" sz="{size}""#));
                         }
                         run = None;
                     } else if math && local.as_ref() == b"t" {
+                        note(default);
+                        let Some(size) = default else {
+                            run = None;
+                            depth += usize::from(matches!(event, Event::Start(_)));
+                            continue;
+                        };
                         let extra = if declared {
                             String::new()
                         } else {
@@ -83,5 +113,10 @@ pub(super) fn size_runs(
         *omml = String::from_utf8(splice.apply(omml.as_bytes(), max_bytes)?)
             .map_err(|e| Error::Xml(e.to_string()))?;
     }
-    Ok(())
+    Ok(if mixed {
+        default
+    } else {
+        first.flatten().or(default)
+    }
+    .map(points))
 }

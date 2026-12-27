@@ -95,3 +95,43 @@ fn shared_previews_are_updated_independently_of_sibling_locks() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn replacing_mixed_sizes_matches_a_new_frame_at_the_requested_size() -> Result<()> {
+    let make = |source| -> Result<Package> {
+        let mut edit = Package::from_bytes(HANDOUT)?.edit()?;
+        edit.add_equation(0usize, source, (0, 0), Some(44.0))?;
+        Ok(edit.commit()?.into_package())
+    };
+    let frame = |pkg: &Package| {
+        let slide = "/ppt/slides/slide1.xml";
+        let xml = blob(pkg, slide);
+        let (_, blocks) = crate::shape::math::sites::scan(&xml).unwrap();
+        let extent = blocks[0].choice_shapes[0].extent.clone().unwrap();
+        (
+            xml[extent].to_vec(),
+            blob(pkg, &image_targets(pkg, slide)[0].1),
+        )
+    };
+    for mixed in [
+        r#"<m:oMath><m:r><a:rPr sz="1200"/><m:t>y</m:t></m:r><m:r><m:t>x</m:t></m:r></m:oMath>"#,
+        r#"<m:oMath><m:r><m:t>x</m:t></m:r><m:r><a:rPr sz="1200"/><m:t>y</m:t></m:r></m:oMath>"#,
+    ] {
+        let package = make(EquationSource::Omml(mixed))?;
+        for next in [
+            EquationSource::Omml("<m:oMath><m:r><m:t>b</m:t></m:r></m:oMath>"),
+            EquationSource::Latex("b"),
+        ] {
+            let mut edit = package.edit()?;
+            edit.set_equation(0usize, 0, next)?;
+            let replaced = edit.commit()?.into_package();
+            let (size, png) = frame(&replaced);
+            let (expected_size, expected_png) = frame(&make(next)?);
+            assert_eq!(size, expected_size);
+            assert!(png == expected_png);
+            let xml = blob(&replaced, "/ppt/slides/slide1.xml");
+            assert!(equations(&xml)?[0].omml().contains(r#"sz="4400""#));
+        }
+    }
+    Ok(())
+}

@@ -453,10 +453,15 @@ impl Edit {
             &bindings,
             max_patch_bytes,
         )?;
-        if let (EquationSource::Omml(_), Some(size)) = (source, size) {
-            size::size_runs(&mut prepared.omml, size, dml, &bindings, max_patch_bytes)?;
-        }
-        let picture = render(&prepared.omml, font_size_pt.unwrap_or(DEFAULT_FONT_SIZE_PT))?;
+        let points = size::apply(
+            &mut prepared.omml,
+            source,
+            size,
+            dml,
+            &bindings,
+            max_patch_bytes,
+        )?;
+        let picture = render(&prepared.omml, points.unwrap_or(DEFAULT_FONT_SIZE_PT))?;
         let (width, height) = fitted(&picture, DEFAULT_INSETS)?;
         let png = fallback_picture(&picture, (width, height), DEFAULT_INSETS, (0.5, 0.0))?;
         let (x, y) = origin;
@@ -696,7 +701,19 @@ impl Edit {
         let (_, dml, _) = conformance_namespaces(conformance);
         let old = std::str::from_utf8(&xml[site.content.clone()])
             .map_err(|error| Error::Xml(error.to_string()))?;
-        let run = HostRun::of(old)?.unwrap_or_else(|| HostRun::native(None));
+        let drawing = block.drawing(site.element.start)?;
+        // The frame size survives an explicit size on just the first run.
+        let default = if xml[block.range.clone()]
+            .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
+        {
+            sites::text_end(&xml[drawing.range.clone()])?.and_then(|end| end.size)
+        } else {
+            None
+        };
+        let run = match default {
+            Some(_) => HostRun::native(default),
+            None => HostRun::of(old)?.unwrap_or_else(|| HostRun::native(None)),
+        };
         let bindings = root_bindings(&xml)?;
         let mut prepared = prepare(
             source,
@@ -706,16 +723,14 @@ impl Edit {
             &bindings,
             max_patch_bytes,
         )?;
-        let drawing = block.drawing(site.element.start)?;
-        if matches!(source, EquationSource::Omml(_))
-            && !block.shared
-            && xml[block.range.clone()]
-                .ends_with(litchi_drawingml::math::EQUATION_FRAME_END.as_bytes())
-            && let Some(size) =
-                sites::text_end(&xml[drawing.range.clone()])?.and_then(|end| end.size)
-        {
-            size::size_runs(&mut prepared.omml, size, dml, &bindings, max_patch_bytes)?;
-        }
+        let points = size::apply(
+            &mut prepared.omml,
+            source,
+            default,
+            dml,
+            &bindings,
+            max_patch_bytes,
+        )?;
         if prepared.omml == old.trim() {
             return Ok(None);
         }
@@ -728,7 +743,8 @@ impl Edit {
             let inherited = self.placeholder_inheritance(&selected.part_name, &xml, shape_id)?;
             let picture = render(
                 &prepared.omml,
-                run.font_size_pt()
+                points
+                    .or_else(|| run.font_size_pt())
                     .or(inherited.text_size_pt)
                     .unwrap_or(DEFAULT_FONT_SIZE_PT),
             )?;
