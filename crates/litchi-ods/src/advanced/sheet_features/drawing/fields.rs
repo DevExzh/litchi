@@ -3,8 +3,7 @@ use super::super::{
     DRAW, FO, STYLE, SVG, Span, TABLE, TEXT, XLINK, invalid_error, set_attr, tag_parts,
 };
 use crate::advanced::{
-    attribute_field, replace_attribute_value, resolved_attribute, resolved_attributes,
-    root_namespace_bindings,
+    attribute_field, replace_attribute_value, resolved_attribute, root_namespace_bindings,
 };
 use litchi_core::{Result, xml::escape_xml};
 
@@ -65,28 +64,72 @@ pub(in crate::advanced::sheet_features) fn name(
     attribute_field(xml, spans, i, uri, local, true)
 }
 
-// Resolve all of a frame's fields together, including any locally rebound prefixes.
-pub(in crate::advanced::sheet_features) fn attributes(
-    xml: &str,
-    spans: &[Span],
-    i: usize,
-) -> Result<Vec<(String, String)>> {
-    let s = &spans[i];
-    let (_, mut fields, _) = tag_parts(&xml[s.start..s.tag_end])?;
-    fields.retain(|(key, _)| !crate::advanced::is_namespace_declaration(key.as_bytes()));
-    for ((key, _), field) in fields.iter_mut().zip(resolved_attributes(xml, spans, i)?) {
-        if let Some((prefix, _)) = NAMESPACES
-            .iter()
-            .find(|(_, uri)| field.namespace.as_deref() == Some(*uri))
-        {
-            if key.split_once(':').is_none_or(|(p, _)| p != *prefix) {
-                *key = format!("{prefix}:{}", field.local);
+// Sibling frames share their ancestors' bindings. Resolve non-standard
+// names with the full namespace reader, and check declarations on each
+// frame separately so one frame's aliases cannot affect its neighbours.
+#[derive(Default)]
+pub(in crate::advanced::sheet_features) struct Scope {
+    parent: Option<usize>,
+    standard: bool,
+    pub(in crate::advanced::sheet_features) graphics:
+        Option<std::collections::BTreeMap<String, String>>,
+}
+
+fn conventional(prefix: &str, value: &str) -> bool {
+    NAMESPACES
+        .iter()
+        .all(|(p, uri)| (*p == prefix) == (*uri == value))
+}
+
+impl Scope {
+    #[inline(never)]
+    pub(in crate::advanced::sheet_features) fn attributes(
+        &mut self,
+        xml: &str,
+        spans: &[Span],
+        i: usize,
+    ) -> Result<Vec<(String, String)>> {
+        let span = &spans[i];
+        if self.parent != span.parent {
+            self.parent = span.parent;
+            self.standard = true;
+            let mut parent = self.parent;
+            while let Some(at) = parent {
+                let s = &spans[at];
+                if xml[s.start..s.tag_end].contains("xmlns:")
+                    && !root_namespace_bindings(xml, spans, at)
+                        .is_ok_and(|bindings| bindings.iter().all(|(k, v)| conventional(k, v)))
+                {
+                    self.standard = false;
+                    break;
+                }
+                parent = s.parent;
             }
-        } else {
-            key.clear();
         }
+        let (_, mut fields, _) = tag_parts(&xml[span.start..span.tag_end])?;
+        if !self.standard
+            || fields.iter().any(|(k, v)| {
+                k.strip_prefix("xmlns:")
+                    .is_some_and(|p| !conventional(p, v))
+            })
+        {
+            fields.clear();
+            for key in [
+                "draw:name",
+                "draw:style-name",
+                "svg:x",
+                "svg:y",
+                "svg:width",
+                "svg:height",
+                "table:end-cell-address",
+            ] {
+                if let Some(value) = read(xml, spans, i, key)? {
+                    fields.push((key.into(), value));
+                }
+            }
+        }
+        Ok(fields)
     }
-    Ok(fields)
 }
 
 // Resolve a new attribute against the actual destination, not just the root.
@@ -148,10 +191,11 @@ pub(in crate::advanced::sheet_features) fn change(
     Ok(())
 }
 
+#[inline(never)]
 pub(in crate::advanced::sheet_features) fn graphics(
     xml: &str,
     spans: &[Span],
-) -> std::collections::BTreeMap<String, usize> {
+) -> std::collections::BTreeMap<String, String> {
     let mut styles = std::collections::BTreeMap::new();
     for (i, s) in spans.iter().enumerate() {
         if super::is_element(s, STYLE, "style")
@@ -163,7 +207,23 @@ pub(in crate::advanced::sheet_features) fn graphics(
             && let Some(name) = read(xml, spans, i, "style:name").ok().flatten()
             && let Some(child) = super::direct(spans, i, STYLE, "graphic-properties").first()
         {
-            styles.insert(name, *child);
+            // Many shapes can reference a single automatic style.
+            let mut attributes = Vec::new();
+            for key in [
+                "draw:fill",
+                "draw:fill-color",
+                "draw:stroke",
+                "svg:stroke-color",
+                "svg:stroke-width",
+            ] {
+                if let Ok(Some(value)) = read(xml, spans, *child, key) {
+                    attributes.push((key.into(), value));
+                }
+            }
+            styles.insert(
+                name,
+                super::super::render_tag("style:graphic-properties", &attributes, true),
+            );
         }
     }
     styles
@@ -180,7 +240,7 @@ pub(super) fn properties(
 ) -> Result<Vec<super::Property>> {
     let owner = tag.map_or(style, |tag| spans.partition_point(|s| s.start < tag.start));
     let mut out = keys.to_vec();
-    let mut declarations = std::collections::BTreeMap::new();
+    let mut declarations: Vec<super::Property> = Vec::new();
     for (key, value) in &mut out {
         *key = match name(xml, spans, owner, key)? {
             Some(k) => k,
@@ -190,7 +250,10 @@ pub(super) fn properties(
                     && let Some(uri) = declare
                     && let Some((prefix, _)) = qualified.split_once(':')
                 {
-                    declarations.insert(format!("xmlns:{prefix}"), Some(uri.to_owned()));
+                    let name = format!("xmlns:{prefix}");
+                    if !declarations.iter().any(|(k, _)| *k == name) {
+                        declarations.push((name, Some(uri.to_owned())));
+                    }
                 }
                 qualified
             },
@@ -198,4 +261,27 @@ pub(super) fn properties(
     }
     out.extend(declarations);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sibling_frames_resolve_their_own_declarations() {
+        let xml = format!(
+            r#"<draw:g xmlns:draw="{DRAW}" xmlns:svg="{SVG}">
+            <draw:frame svg:width="1cm"/>
+            <draw:frame xmlns:svg="urn:other" xmlns:v="{SVG}" svg:width="ignored" v:width="2cm"/>
+            <draw:frame svg:width="3cm"/>
+        </draw:g>"#
+        );
+        let spans = crate::advanced::scan(&xml).unwrap();
+        let mut scope = Scope::default();
+        for i in 1..=3 {
+            let fields = scope.attributes(&xml, &spans, i).unwrap();
+            let width = fields.iter().find(|(k, _)| k == "svg:width").unwrap();
+            assert_eq!(width.1, format!("{i}cm"));
+        }
+    }
 }
