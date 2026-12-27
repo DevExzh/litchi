@@ -15,7 +15,7 @@ use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{ParagraphValue, StoryParagraph};
 use litchi_doc::{CpRange, Paragraph};
 
-type Edit = litchi_doc::Edit<'static>;
+use super::BodyEdit as Edit;
 
 fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Doc)
@@ -43,7 +43,7 @@ pub(in crate::format::doc) fn placed(error: litchi_doc::package::edit::Error, ke
     }
 }
 
-fn key_of<'a>(props: &'a Props<'_>, keep: impl Fn(&str) -> bool) -> &'a str {
+pub(super) fn key_of<'a>(props: &'a Props<'_>, keep: impl Fn(&str) -> bool) -> &'a str {
     props
         .iter()
         .map(|(key, _)| key.as_str())
@@ -84,7 +84,7 @@ pub(in crate::format::doc) fn fonts(edit: &mut Edit, formats: &[Format]) -> Resu
 /// The run formatting of `props`, a character style first.
 pub(in crate::format::doc) fn run_formats(doc: &Doc, props: &Props<'_>) -> Result<Vec<Format>> {
     let mut assignment = Assignment::parse(props, false)?;
-    assignment.resolve_styles(doc)?;
+    assignment.resolve_text_styles(doc, props)?;
     Ok(assignment.formats)
 }
 
@@ -215,6 +215,7 @@ pub(in crate::format::doc) fn set(
     let doc = node.doc;
     check_limits(props, limits)?;
     list_refusal(props)?;
+    super::mark::refuse_story(doc, props)?;
     let mut assignment = Assignment::parse(props, false)?;
     if assignment.len() == 0 {
         return Err(error(
@@ -227,7 +228,7 @@ pub(in crate::format::doc) fn set(
         if !assignment.styles.is_empty() {
             assignment.run_style_alias(doc, props, false)?;
         }
-        assignment.resolve_styles(doc)?;
+        assignment.resolve_text_styles(doc, props)?;
         if !assignment.layout.is_empty() {
             return Err(unsupported(
                 key_of(props, |key| {
@@ -262,7 +263,7 @@ pub(in crate::format::doc) fn set(
     } else {
         decoration::check_keys(props)?;
         assignment.paragraph_overrides();
-        let style = assignment.resolve_styles(doc)?;
+        let style = assignment.resolve_text_styles(doc, props)?;
         let paragraph = node
             .native_paragraph()?
             .ok_or_else(|| error(Code::PathNotFound, "the DOC paragraph is gone"))?;
@@ -326,6 +327,7 @@ impl Doc {
         check_limits(props, limits)?;
         decoration::check_keys(props)?;
         list_refusal(props)?;
+        super::mark::refuse_story(self, props)?;
         let paragraphs = content(
             story.paragraphs(),
             matches!(story.as_ref(), Story::HeaderFooter(_)),
@@ -343,7 +345,7 @@ impl Doc {
         let mut assignment = Assignment::parse(props, false)?;
         assignment.default_underline();
         assignment.paragraph_overrides();
-        let style = assignment.resolve_styles(self)?;
+        let style = assignment.resolve_text_styles(self, props)?;
         let mut paragraph = StoryParagraph::default();
         paragraph.text = assignment.text.as_deref().unwrap_or_default();
         let characters: Vec<_> = assignment.formats.iter().map(|f| f.value(false)).collect();
@@ -390,7 +392,7 @@ impl Doc {
         let mut assignment = Assignment::parse(props, false)?;
         assignment.run_style_alias(self, props, true)?;
         assignment.default_underline();
-        assignment.resolve_styles(self)?;
+        assignment.resolve_text_styles(self, props)?;
         let text = assignment
             .text
             .as_deref()
@@ -416,23 +418,6 @@ impl Doc {
         let commit = self.publish(edit, 1, limits)?;
         let path = saved_run(&commit.after, parent, new)?;
         Ok((commit, path))
-    }
-}
-
-impl Doc {
-    /// The view position and the edit slot of a new body paragraph.
-    pub(in crate::format::doc) fn new_paragraph_slot(
-        &self,
-        placement: Option<&Placement<'_>>,
-    ) -> Result<(Position, Position)> {
-        let count = self.body_paragraph_count()?;
-        let position = super::add_position(&Nav::new(self), count, placement)?;
-        let slot = if position == count && position > 0 {
-            Position::new(self.edit_position(Position::new(position - 1))?.get() + 1)
-        } else {
-            self.edit_position(Position::new(position))?
-        };
-        Ok((Position::new(position), slot))
     }
 }
 

@@ -155,7 +155,7 @@ pub(in crate::format::doc) fn stage(group: &mut StyleEdits<'_>, props: &Props<'_
         })
 }
 
-pub(super) fn spacing(value: &PropValue<'_>, key: &str) -> Result<i16> {
+pub(in crate::format::doc) fn spacing(value: &PropValue<'_>, key: &str) -> Result<i16> {
     let s = value
         .as_text()
         .ok_or_else(|| invalid("lineSpacing expects a value such as '1.15x' or '12pt'", key))?
