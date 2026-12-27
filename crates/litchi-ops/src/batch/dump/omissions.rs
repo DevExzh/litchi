@@ -15,41 +15,19 @@ fn push(out: &mut Out, what: &str, path: &str) {
     ));
 }
 
-/// Warn when a merged range of an XLSX worksheet is not in `written`, the
-/// items of its rows and cells. A blank first cell has no item.
+/// Warn about the kinds that an XLSX dump never writes. It writes the others
+/// and reports what it cannot keep of them where it reads them.
 #[cfg(feature = "xlsx")]
-pub(super) fn merges(
-    warnings: &mut Vec<Error>,
-    written: &[super::BatchItem<'_>],
-    stored: usize,
-    index: usize,
-) {
-    if stored == 0 {
-        return;
-    }
-    let ranges: std::collections::HashSet<_> = written
-        .iter()
-        .filter_map(|item| {
-            item.props
-                .as_ref()?
-                .get(crate::Key::wire("merge"))?
-                .as_text()
-        })
-        .collect();
-    if ranges.len() < stored {
-        warnings.push(Error::new(
-            Code::UnsupportedElement,
-            format!("dump skipped merged cells on /sheet[{index}]"),
-        ));
-    }
+pub(super) fn xlsx(out: &mut Out, path: &str, content: &Content) {
+    let mut omitted = Content::default();
+    omitted.threads = content.threads;
+    omitted.conditional_formatting = content.conditional_formatting;
+    warn(out, path, &omitted);
 }
 
 /// Warn about the kinds in `content` that a dump of this format leaves out.
 pub(super) fn warn(out: &mut Out, path: &str, content: &Content) {
-    let (xls, xlsb) = (
-        out.format == FileFormat::Xls,
-        out.format == FileFormat::Xlsb,
-    );
+    let xlsb = out.format == FileFormat::Xlsb;
     if xlsb && (content.page || content.breaks || content.protection || content.view) {
         out.warnings.push(Error::new(
             Code::UnsupportedProperty,
@@ -58,17 +36,11 @@ pub(super) fn warn(out: &mut Out, path: &str, content: &Content) {
     }
     for (present, what) in [
         (content.panes, "frozen or split panes"),
-        (content.view && !xls && !xlsb, "view settings"),
         (content.notes, "notes"),
         (content.threads, "threaded comments"),
         (content.conditional_formatting, "conditional formatting"),
         (content.validation, "data validation"),
-        (
-            content.hyperlinks && out.format != FileFormat::Xlsx,
-            "hyperlinks",
-        ),
-        (content.protection && !xls && !xlsb, "protection"),
-        (content.page && !xls && !xlsb, "page settings"),
+        (content.hyperlinks, "hyperlinks"),
         (content.breaks && !xlsb, "page breaks"),
         (content.shapes, "drawing shapes"),
     ] {
@@ -120,6 +92,7 @@ pub(super) fn xls_names(out: &mut Out, book: &crate::format::xls::Xls) {
 /// Warn about defined names, print areas and print titles, which belong to
 /// the workbook. Names that start with `_xl` are Excel's own, and the dump
 /// writes the filter that `_FilterDatabase` belongs to.
+#[cfg(any(feature = "xlsb", feature = "xls"))]
 pub(super) fn names(out: &mut Out, names: &mut dyn Iterator<Item = &str>) {
     let (mut user, mut area, mut titles) = (false, false, false);
     for name in names {

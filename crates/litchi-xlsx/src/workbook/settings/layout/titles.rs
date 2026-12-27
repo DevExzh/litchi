@@ -84,7 +84,7 @@ pub(crate) fn qualifier(input: &str) -> Result<(String, &str)> {
     Ok((name, rest))
 }
 
-fn parse(mut formula: &str, sheet: &str) -> Result<SheetLayout> {
+pub(super) fn parse(mut formula: &str, sheet: &str) -> Result<SheetLayout> {
     let mut result = SheetLayout::default();
     loop {
         let (name, rest) = qualifier(formula)?;
@@ -129,7 +129,7 @@ pub(super) struct Table {
 
 // Literal carriage returns become line feeds in formula text, and a
 // SpreadsheetML escape can denote a different spelling in the catalog.
-fn check_identity(sheet: &str) -> Result<()> {
+pub(super) fn check_identity(sheet: &str) -> Result<()> {
     let escaped = sheet.as_bytes().windows(7).any(|s| {
         s[0] == b'_'
             && matches!(s[1], b'x' | b'X')

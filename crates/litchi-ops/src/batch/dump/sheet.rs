@@ -8,6 +8,8 @@ pub(super) fn rows_and_cells(
     index: usize,
     separate: bool,
 ) -> Result<()> {
+    #[cfg(feature = "xlsx")]
+    let mut bands = super::xlsx::Rows::default();
     for child in children(sheet) {
         let child = child?;
         match child.kind() {
@@ -16,9 +18,17 @@ pub(super) fn rows_and_cells(
                     out.format,
                     FileFormat::Ods | FileFormat::Xlsb | FileFormat::Xls
                 ) {
-                    let row_path = format!("/sheet[{index}]/{}", last_step(&child));
                     let props = out.props(&child, ElementKind::Row, Command::Set, &[])?;
-                    out.set(&row_path, props);
+                    if !props.is_empty() {
+                        #[cfg(feature = "xlsx")]
+                        if let Some(n) = child.as_xlsx().and_then(|node| node.number()) {
+                            bands.push(out, index, n, props);
+                        } else {
+                            out.set(&format!("/sheet[{index}]/{}", last_step(&child)), props);
+                        }
+                        #[cfg(not(feature = "xlsx"))]
+                        out.set(&format!("/sheet[{index}]/{}", last_step(&child)), props);
+                    }
                 }
                 for cell in children(&child) {
                     let cell = cell?;
@@ -33,6 +43,8 @@ pub(super) fn rows_and_cells(
             _ => out.skip(&child),
         }
     }
+    #[cfg(feature = "xlsx")]
+    bands.finish(out, index);
     Ok(())
 }
 

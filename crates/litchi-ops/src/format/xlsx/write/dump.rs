@@ -75,7 +75,7 @@ pub(crate) fn plan_calculation(
 /// Sheet1 already exists on a blank workbook. Reclaim this command at
 /// the limit, including when a skipped setting is absent on the next dump.
 #[cold]
-fn remove_default_rename(items: &mut Vec<Item>, start: usize) -> Option<Item> {
+pub(crate) fn remove_default_rename(items: &mut Vec<Item>, start: usize) -> Option<Item> {
     let item = items.get(start)?;
     let props = item.props.as_ref()?;
     (item.path.as_deref() == Some("/sheet[1]")
@@ -180,6 +180,45 @@ fn group_text(items: &mut Vec<Item>, limits: &SemanticLimits) -> Option<Range<us
         return Some(run);
     }
     None
+}
+
+/// Replay starts with an empty external-link catalog. Keep structured
+/// references and bracketed text literals in ordinary formulas.
+pub(crate) fn external(formula: &str) -> bool {
+    use litchi_sheet::formula::{Expr, Function, SheetScope, text};
+    if !formula.contains('[') {
+        return false;
+    }
+    let Ok(expr) = text::parse(formula) else {
+        // Even malformed formulas can contain link indexes. Ignore
+        // bracketed literals and ordinary structured table references.
+        let mut quoted = false;
+        for (i, b) in formula.bytes().enumerate() {
+            if b == b'"' {
+                quoted = !quoted;
+            }
+            if !quoted
+                && b == b'['
+                && let Some((id, tail)) = formula[i + 1..].split_once(']')
+                && !id.is_empty()
+                && id.bytes().all(|c| c.is_ascii_digit())
+                && tail.contains('!')
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    let mut external = false;
+    expr.walk(&mut |node| {
+        let scope = match node {
+            Expr::Reference(r) => &r.scope,
+            Expr::Name(n) | Expr::Call(Function::Custom(n), _) => &n.scope,
+            _ => return,
+        };
+        external |= matches!(scope, SheetScope::External { .. });
+    });
+    external
 }
 
 #[cfg(test)]
