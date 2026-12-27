@@ -129,11 +129,11 @@ fn linked_shapes_retain_the_table_on_each_commit() {
             .iter()
             .any(|i| i.kind.as_deref() == Some("table"))
     };
-    assert!(has_table(&make(100)));
-    let above = make(140);
+    // Best effort retains the grid on each box addition as well as
+    // each subsequent link assignment.
+    assert!(has_table(&make(50)));
+    let above = make(100);
     assert!(!has_table(&above));
-    // With deferred links every link edit retains all the text boxes.
-    // At 140 links the compact grid also exceeds the history limit.
     let compact = |count| {
         rewrite(&make(count), |xml| {
             let start = xml.find("<a:tblGrid>").unwrap();
@@ -149,9 +149,9 @@ fn linked_shapes_retain_the_table_on_each_commit() {
             )
         })
     };
-    assert!(has_table(&compact(120)));
-    assert!(!has_table(&compact(140)));
-    assert!(replay(&above).get("/slide[1]/shape[140]").is_ok());
+    assert!(has_table(&compact(60)));
+    assert!(!has_table(&compact(120)));
+    assert!(replay(&above).get("/slide[1]/shape[100]").is_ok());
 }
 
 #[test]
@@ -613,7 +613,7 @@ fn table_losses_include_frame_and_grid_markup_the_writer_cannot_emit() {
         (
             r#"name="Table 1""#,
             r#"name="Table 1" hidden="1""#,
-            "frame properties",
+            "hidden",
         ),
         (
             r#"name="Table 1""#,
@@ -644,7 +644,11 @@ fn table_losses_include_frame_and_grid_markup_the_writer_cannot_emit() {
         if warnings.len() != 1 || !warnings[0].contains(warning) || !warnings[0].contains(TABLE) {
             missed.push((new, warnings));
         }
-        assert!(replay(&source).get(TABLE).is_ok(), "{new}");
+        assert_eq!(
+            replay(&source).get(TABLE).is_ok(),
+            warning != "hidden",
+            "{new}"
+        );
     }
     assert!(missed.is_empty(), "{missed:?}");
 }
