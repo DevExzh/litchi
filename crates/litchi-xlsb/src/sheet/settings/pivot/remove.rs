@@ -1,4 +1,5 @@
 //! Detach a report and release only those cache parts with no remaining owner.
+mod uses;
 use super::{Commit, EditOptions, Error, Package, Result, Staged, Workbook, parts, unsupported};
 use crate::{
     part_edit::{is_referenced, splice},
@@ -60,13 +61,9 @@ impl Existing {
         })
     }
 
-    pub(super) fn dependencies(
-        &self,
-        stage: &Staged,
-        book: &Workbook,
-    ) -> Result<Option<&'static str>> {
+    pub(super) fn controls(&self, stage: &Staged, book: &Workbook) -> Result<Option<&'static str>> {
         let t = &self.report.table;
-        dependencies(stage, book, &t.name, t.cache_id)
+        controls(stage, book, &t.sheet_name, &t.name, t.cache_id)
     }
 
     pub(super) fn areas(&self, book: &Workbook, sheet: usize) -> Result<Vec<Rect>> {
@@ -125,6 +122,7 @@ impl Existing {
             Some((table, &areas)),
         )?;
 
+        uses::formulas(book, &table.sheet_name, &areas)?;
         Ok(areas)
     }
 
@@ -154,7 +152,7 @@ impl Package {
         let mut stage = Staged::of_package(self)?;
         let book = stage.workbook()?;
         let old = Existing::load(&stage, &book, sheet, index)?;
-        if let Some(reason) = old.dependencies(&stage, &book)?
+        if let Some(reason) = old.controls(&stage, &book)?
             && !old.shared(&book)
         {
             return Err(unsupported(reason));
@@ -274,14 +272,16 @@ fn drop_cache(stage: &mut Staged, cache: &PackURI, id: u32) -> Result<()> {
 // A slicer, timeline or pivot chart can bind by name without a relationship
 // to the view. An unattached control can still own the cache by number.
 #[inline(never)]
-fn dependencies(
+fn controls(
     stage: &Staged,
     book: &Workbook,
+    sheet: &str,
     name: &str,
     id: u32,
 ) -> Result<Option<&'static str>> {
     let mut control = None;
     let wanted = super::excel_key(name);
+    let tab = uses::tab(stage, book, sheet)?;
     let limits = stage.raw_limits();
     for part in stage.opc().iter_parts() {
         let ty = part.content_type();
@@ -292,7 +292,7 @@ fn dependencies(
                 if r.kind() == kind::SLICER_CACHE_PIVOT_TABLES
                     && crate::slicer::pivot_tables(r.payload(), limits)?
                         .iter()
-                        .any(|p| super::excel_key(&p.name) == wanted)
+                        .any(|p| p.sheet_id == tab && super::excel_key(&p.name) == wanted)
                 {
                     return Err(unsupported("a slicer filters this pivot table"));
                 }
@@ -319,7 +319,10 @@ fn dependencies(
                                 .ok_or_else(unknown)
                         };
                         match e.local_name().as_ref() {
-                            b"pivotTable" if super::excel_key(&attr(b"name")?) == wanted => {
+                            b"pivotTable"
+                                if super::excel_key(&attr(b"name")?) == wanted
+                                    && attr(b"tabId")?.parse::<u32>().ok() == Some(tab) =>
+                            {
                                 return Err(unsupported("a timeline filters this pivot table"));
                             },
                             b"state" if attr(b"pivotCacheId")?.parse::<u32>().ok() == Some(id) => {
@@ -341,52 +344,15 @@ fn dependencies(
             }
         } else if ty.ends_with("chart+xml") {
             let xml = stage.blob(part.partname())?;
-            if memchr::memmem::find(xml, b"pivotSource").is_none() {
-                continue;
-            }
-            let text = std::str::from_utf8(xml)
-                .ok()
-                .and_then(|s| quick_xml::escape::unescape(s).ok());
-            if text
-                .as_deref()
-                .is_none_or(|s| super::excel_key(s).contains(&*wanted))
+            if memchr::memmem::find(xml, b"pivotSource").is_some()
+                && uses::chart(xml, sheet, name).unwrap_or(true)
             {
-                return Err(unsupported("a pivot chart may depend on this report"));
+                return Err(Error::PivotContent(
+                    "name",
+                    format!("pivot chart {} may use this report", part.partname()),
+                ));
             }
         }
-    }
-    // GETPIVOTDATA has a reference argument which may itself be a formula.
-    // Avoid materializing worksheets that cannot contain its PtgFuncVar.
-    let used = || unsupported("a GETPIVOTDATA formula may read this pivot table");
-    for sheet in book.sheets() {
-        let Some(n) = sheet.worksheet_position() else {
-            continue;
-        };
-        let data = stage.blob(&book.worksheet_uri(n.get())?)?;
-        if memchr::memmem::find(data, &358u16.to_le_bytes()).is_none() {
-            continue;
-        }
-        if let Some(grid) = book.grid(sheet.position().get())?
-            && grid.worksheet().ordered_cells().any(|cell| {
-                [cell.formula_bytes(), cell.formula_definition_bytes()]
-                    .into_iter()
-                    .flatten()
-                    .any(|p| {
-                        p.windows(4).any(|w| {
-                            matches!(w[0], 0x22 | 0x42 | 0x62) && w[2..] == 358u16.to_le_bytes()
-                        })
-                    })
-            })
-        {
-            return Err(used());
-        }
-    }
-    if book.defined_name_entries()?.iter().any(|n| {
-        n.formula
-            .as_deref()
-            .is_some_and(|f| f.contains("GETPIVOTDATA("))
-    }) {
-        return Err(used());
     }
     Ok(control)
 }

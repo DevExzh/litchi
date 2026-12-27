@@ -65,7 +65,7 @@ impl Package {
         }
         if rebuild {
             let (grid, ordinal) = target(&book, sheet)?;
-            let control = old.dependencies(&stage, &book)?;
+            let control = old.controls(&stage, &book)?;
             let areas = old.areas(&book, sheet)?;
             let anchor = areas
                 .last()

@@ -156,3 +156,48 @@ fn equal_layout_and_subtotals_keep_mixed_excel_fields() {
         }
     }
 }
+
+#[test]
+fn unrelated_pivots_survive_getpivotdata_and_renames() {
+    let file = reports()
+        .set(
+            "/Sheet1/M1",
+            props! {Key::wire("formula")=>r#"GETPIVOTDATA("Amount",$F$3)"#},
+        )
+        .unwrap();
+    file.remove(SECOND).unwrap();
+    file.set(SECOND, props! {Key::wire("values")=>"Amount:max"})
+        .unwrap();
+    file.set(FIRST, props! {Key::wire("name")=>"New name"})
+        .unwrap();
+    let err = file.remove(FIRST).err().unwrap();
+    assert!(err.message().contains("M1"), "{}", err.message());
+}
+
+#[test]
+fn pivot_chart_uses_the_exact_sheet_and_report() {
+    let file = reports()
+        .set(FIRST, props! {Key::wire("name")=>"PV1"})
+        .unwrap()
+        .set(SECOND, props! {Key::wire("name")=>"PV10"})
+        .unwrap();
+    for sheet in ["Sheet1", "Another"] {
+        let mut pkg =
+            litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default())
+                .unwrap();
+        pkg.add_part(Box::new(litchi_opc::BlobPart::new(
+            litchi_opc::PackURI::new("/xl/charts/chart1.xml").unwrap(),
+            litchi_opc::constants::content_type::DML_CHART.into(),
+            format!("<chartSpace><pivotSource><name>'[Work.xlsb]{sheet}'!PV10</name></pivotSource><title>PV1</title></chartSpace>").into_bytes(),
+        )));
+        let file =
+            litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap()).unwrap();
+        file.remove(FIRST).unwrap();
+        if sheet == "Sheet1" {
+            let err = file.remove(SECOND).err().unwrap();
+            assert!(err.message().contains("chart1.xml"), "{}", err.message());
+        } else {
+            file.remove(SECOND).unwrap();
+        }
+    }
+}

@@ -123,7 +123,7 @@ impl Existing {
         let table = &self.report.table;
         let name = change.name.as_deref();
         if name.is_some() {
-            self.dependencies(stage, book).map_err(|e| {
+            self.controls(stage, book).map_err(|e| {
                 if let Error::Refused(r) = e {
                     refused("name", r.reason())
                 } else {

@@ -24,6 +24,9 @@ fn refusal(e: PackageError, props: &Props<'_>, first: Option<&str>) -> crate::Er
             },
             r.reason().to_owned(),
         ),
+        PackageError::PivotContent(key, message) => {
+            (*key, Code::UnsupportedProperty, message.clone())
+        },
         PackageError::Pivot(PivotError::PivotField { key, .. }) => {
             (*key, Code::InvalidValue, e.to_string())
         },
@@ -85,7 +88,9 @@ impl Xlsb {
                 xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum),
             )
             .map_err(|e| {
-                if let PackageError::Refused(reason) = e {
+                if let PackageError::PivotContent(_, message) = e {
+                    error(Code::UnsupportedProperty, message)
+                } else if let PackageError::Refused(reason) = e {
                     error(Code::UnsupportedProperty, reason.reason())
                 } else if let PackageError::Pivot(PivotError::Occupied(at)) = e {
                     error(
