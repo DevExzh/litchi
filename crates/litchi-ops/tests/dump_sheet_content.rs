@@ -2,7 +2,7 @@
 #![cfg(all(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 
 use litchi_core::FileFormat;
-use litchi_ops::{File, Key, NewNode, Props, create, open_bytes};
+use litchi_ops::{BatchMode, File, Key, NewNode, Props, create, open_bytes};
 
 const FORMATS: [FileFormat; 3] = [FileFormat::Xlsx, FileFormat::Xlsb, FileFormat::Xls];
 
@@ -31,6 +31,23 @@ fn messages(file: &File) -> Vec<String> {
         .iter()
         .map(|warning| warning.message().to_owned())
         .collect()
+}
+
+/// Replay the dump of an XLSX file and count the replayed commands that hold
+/// a property.
+fn replayed(file: &File, key: &'static str, value: &str) -> usize {
+    let file = open_bytes(file.to_bytes().unwrap()).unwrap();
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let copy = blank
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    let copy = open_bytes(copy.file().to_bytes().unwrap()).unwrap();
+    let dump = copy.dump().unwrap();
+    let props = dump.items().iter().filter_map(|item| item.props.as_ref());
+    props
+        .filter_map(|props| props.get(Key::wire(key)))
+        .filter(|found| found.to_string() == value)
+        .count()
 }
 
 const NOTE: Step = ("comment", &[("ref", "A2"), ("author", "A"), ("text", "n")]);
@@ -82,10 +99,10 @@ fn each_kind_is_named_once_per_sheet() {
         file = apply(&file, "/Other", NOTE);
         let found = messages(&file);
         for (kind, formats) in [
-            ("notes", &FORMATS[..]),
-            ("data validation", &FORMATS),
+            ("notes", &FORMATS[1..]),
+            ("data validation", &FORMATS[1..]),
             ("hyperlinks", &FORMATS[1..]),
-            ("frozen or split panes", &FORMATS[..2]),
+            ("frozen or split panes", &FORMATS[1..2]),
         ] {
             let message = format!("dump skipped {kind} on /sheet[1]");
             assert_eq!(
@@ -96,34 +113,44 @@ fn each_kind_is_named_once_per_sheet() {
         }
         let rules = |m: &&String| m.ends_with("conditional formatting on /sheet[1]");
         assert_eq!(found.iter().filter(rules).count(), 1, "{format:?}");
-        let other: Vec<_> = found.iter().filter(|m| m.ends_with("/sheet[2]")).collect();
-        assert_eq!(other, ["dump skipped notes on /sheet[2]"], "{format:?}");
+        let other: Vec<_> = found
+            .iter()
+            .filter(|m| m.contains(" on /sheet[2]"))
+            .collect();
+        if format == FileFormat::Xlsx {
+            // XLSX notes are written, but not the size and place of their boxes.
+            assert_eq!(
+                other,
+                [
+                    "dump skipped XLSX note formatting and placement on /sheet[2] (1, first at /sheet[2]/A2)"
+                ]
+            );
+            for (key, value) in [("ref", "B3"), ("type", "whole"), ("freeze", "A2")] {
+                assert_eq!(replayed(&file, key, value), 1, "{key}");
+            }
+        } else {
+            assert_eq!(other, ["dump skipped notes on /sheet[2]"], "{format:?}");
+        }
     }
 }
 
 #[test]
 fn sheet_and_workbook_settings_are_named() {
     let cases: [(Step, &[&str; 3]); 5] = [
-        (
-            ("", &[("zoom", "150")]),
-            &["view settings", "XLSB worksheet setup", ""],
-        ),
+        (("", &[("zoom", "150")]), &["", "XLSB worksheet setup", ""]),
         (
             ("", &[("protect", "true")]),
-            &["protection", "XLSB worksheet setup", ""],
+            &["", "XLSB worksheet setup", ""],
         ),
         (
             ("", &[("header", "&CTop")]),
-            &["page settings", "XLSB worksheet setup", ""],
+            &["", "XLSB worksheet setup", ""],
         ),
         (
             ("rowbreak", &[("row", "2")]),
-            &["page breaks", "XLSB worksheet setup", "page breaks"],
+            &["", "XLSB worksheet setup", "page breaks"],
         ),
-        (
-            ("", &[("printArea", "A1:B2")]),
-            &["print areas", "print areas", ""],
-        ),
+        (("", &[("printArea", "A1:B2")]), &["", "print areas", ""]),
     ];
     for (step, expected) in cases {
         for (format, what) in FORMATS.into_iter().zip(expected) {
@@ -139,19 +166,26 @@ fn sheet_and_workbook_settings_are_named() {
                 .collect();
             assert_eq!(found, wanted, "{format:?} {step:?}");
         }
+        let file = apply(&create(FileFormat::Xlsx).unwrap(), "/Sheet1", step);
+        let (key, value) = step.1[0];
+        assert_eq!(replayed(&file, key, value), 1, "{key}");
     }
     for format in FORMATS {
         let name = NewNode::wire("namedrange")
             .prop(Key::wire("name"), "Total")
             .prop(Key::wire("ref"), "Sheet1!$A$1");
         let file = create(format).unwrap().add("/", name).unwrap().file;
-        assert_eq!(messages(&file), ["dump skipped defined names on /"]);
+        if format == FileFormat::Xlsx {
+            assert_eq!(messages(&file), [""; 0]);
+            assert_eq!(replayed(&file, "name", "Total"), 1);
+        } else {
+            assert_eq!(messages(&file), ["dump skipped defined names on /"]);
+        }
     }
 }
 
 #[test]
-fn merged_cells_are_named_only_when_the_dump_leaves_one_out() {
-    const SKIPPED: &str = "dump skipped merged cells on /sheet[1]";
+fn merged_cells_are_written_even_from_a_blank_first_cell() {
     let merge = |file: File, path: &str| {
         let props = Props::new().with(Key::wire("merge"), true);
         file.set(path, props).unwrap()
@@ -161,10 +195,11 @@ fn merged_cells_are_named_only_when_the_dump_leaves_one_out() {
         let props = Props::new().with(Key::wire("value"), "x");
         file = file.set("/Sheet1/A1", props).unwrap();
         file = merge(file, "/Sheet1/A1:B2");
-        assert!(!messages(&file).contains(&SKIPPED.to_owned()));
         // The first cell of this one is blank.
         file = merge(file, "/Sheet1/D4:E5");
-        let written = format != FileFormat::Xlsx;
-        assert_eq!(!messages(&file).contains(&SKIPPED.to_owned()), written);
+        assert_eq!(messages(&file), [""; 0], "{format:?}");
+        if format == FileFormat::Xlsx {
+            assert_eq!(replayed(&file, "merge", "A1:B2,D4:E5"), 1);
+        }
     }
 }

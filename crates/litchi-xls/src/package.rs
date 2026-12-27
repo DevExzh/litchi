@@ -2329,6 +2329,7 @@ fn eager_write_text_to<W: Write + ?Sized>(
         // Stored cells are in row-major order. Emit the separators for a
         // whole gap at once, including any trailing or packed blank cells.
         let last_column = worksheet.column_count().saturating_sub(1);
+        let tabs = "\t".repeat(last_column);
         let mut value = String::new();
         let mut previous = 0;
         let mut row = 0;
@@ -2337,7 +2338,7 @@ fn eager_write_text_to<W: Write + ?Sized>(
                 return Ok(());
             };
             while row < cell.row() as usize {
-                value.extend(std::iter::repeat_n('\t', last_column - previous));
+                value.push_str(&tabs[previous..]);
                 writer.write_object(TextObjectKind::Paragraph, &value)?;
                 value.clear();
                 row += 1;
@@ -2345,14 +2346,14 @@ fn eager_write_text_to<W: Write + ?Sized>(
             }
             let column = cell.column() as usize;
             if column <= last_column {
-                value.extend(std::iter::repeat_n('\t', column - previous));
+                value.push_str(&tabs[previous..column]);
                 append_cell_text(&mut value, cell.value());
                 previous = column;
             }
             Ok(())
         })?;
         while row < worksheet.row_count() {
-            value.extend(std::iter::repeat_n('\t', last_column - previous));
+            value.push_str(&tabs[previous..]);
             writer.write_object(TextObjectKind::Paragraph, &value)?;
             value.clear();
             row += 1;
