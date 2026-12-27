@@ -332,7 +332,11 @@ fn unsupported_shading_preserves_extensions_and_applies_other_properties() {
         let mut commands = items(
             r#"[{"command":"set","path":"/body/p[1]","props":{"bold":true}},{"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]"}]"#,
         );
-        commands[1].props = Some(props! { Key::wire("sHaDiNg")=>value,Key::wire("nowrap")=>true });
+        commands[1].props = Some(
+            litchi_ops::Props::new()
+                .with(Key::wire("sHaDiNg"), value)
+                .with(Key::wire("nowrap"), true),
+        );
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
             let one = file.apply_with(&commands[1], &opts).unwrap();
