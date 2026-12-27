@@ -71,9 +71,14 @@ impl<'a, 'i> Input<'a, 'i> {
         let Some((run, sheet)) = candidate(first) else {
             return Ok(false);
         };
-        if run == Run::Cell {
-            return Ok(false);
-        }
+        // An atomic batch streams plain cells. Best effort would keep a
+        // snapshot for each of them.
+        let cells = options.mode == BatchMode::BestEffort;
+        let run = match run {
+            Run::Cell if !cells => return Ok(false),
+            Run::Cell => Run::Rows,
+            run => run,
+        };
         let limits = options.edit.semantic_limits_value();
         let mut remaining = limits.max_staged_bytes().saturating_sub(input_bytes(first));
         let mut group = Vec::new();
@@ -97,7 +102,7 @@ impl<'a, 'i> Input<'a, 'i> {
             };
             remaining = left;
             let next = self.source.next().expect("peeked command");
-            if kind == Run::Cell {
+            if kind == Run::Cell && !cells {
                 self.cells.push_back(next);
             } else {
                 group
@@ -160,6 +165,13 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
                     return Some((Run::DeleteColumn, sheet));
                 }
             }
+        }
+        if verb == Verb::Set
+            && last
+                .split_once(':')
+                .is_some_and(|(a, b)| a.parse::<u32>().is_ok() && b.parse::<u32>().is_ok())
+        {
+            return Some((Run::Rows, sheet));
         }
         let Some((name, ordinal)) = last.split_once('[') else {
             if verb == Verb::Set
