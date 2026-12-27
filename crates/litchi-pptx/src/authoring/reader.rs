@@ -433,14 +433,7 @@ impl Reader<'_> {
                 );
                 continue;
             };
-            if let Some(shared) = &mut self.media.shared
-                && self
-                    .opc
-                    .get_part(name)
-                    .is_ok_and(|part| contains(part.blob(), b"snd"))
-            {
-                shared.read_cues(self.opc, name, index, &slide.root, 0);
-            }
+            self.media.read_slide(self.opc, name, index, &slide.root);
             let (master, layout, mut inherited) = slide_layouts[index]
                 .as_ref()
                 .and_then(|layout| layout_index.get(layout.as_str()))
@@ -819,8 +812,10 @@ impl Reader<'_> {
                         || nv_pr.descendant("media").is_some()
                 });
                 let media_payload = if is_media {
-                    nv.and_then(|n| n.child("nvPr"))
-                        .and_then(|n| self.media.payload(self.opc, owner, n))
+                    nv.and_then(|n| n.child("nvPr")).and_then(|n| {
+                        self.media
+                            .payload(self.opc, owner, n, id, c_nv_pr, location)
+                    })
                 } else {
                     None
                 };

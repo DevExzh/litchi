@@ -21,12 +21,16 @@ pub(super) fn read(
     target: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<authoring::SourceDeck> {
-    let (deck, media) = if target == FileFormat::Ppt {
+    let (deck, mut media) = if target == FileFormat::Ppt {
         authoring::read_slide_content_with_media(package)
     } else {
         authoring::read(package).map(|deck| (deck, Default::default()))
     }
     .map_err(|error| Error::read(FileFormat::Pptx, error))?;
+    // Report the named frame before any generic animation finding.
+    for (slide, description) in media.playback_losses.drain(..) {
+        recorder.unmapped(Category::Media, Location::Slide { slide }, &description)?;
+    }
     record_deck(&deck, recorder)?;
     Ok(authoring::SourceDeck {
         media,

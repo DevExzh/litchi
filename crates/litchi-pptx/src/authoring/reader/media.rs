@@ -1,6 +1,8 @@
 //! Resolve the media graph once per slide, including repeated part references.
 
-use super::{Element, OpaquePayload, OpcPackage, PackURI};
+mod playback;
+
+use super::{Container, Element, Location, OpaquePayload, OpcPackage, PackURI, contains};
 use crate::authoring::MediaKind;
 use crate::media_parts::{Data, Kind, package};
 
@@ -26,14 +28,43 @@ pub(super) struct SlideMedia<'a> {
     pub(super) shared: Option<&'a mut crate::authoring::MediaAssets>,
     pub(super) owner: Option<PackURI>,
     pub(super) resources: package::Resources,
+    pub(super) settings: std::collections::HashMap<u32, Vec<&'static str>>,
 }
 
 impl SlideMedia<'_> {
+    pub(super) fn read_slide(
+        &mut self,
+        opc: &OpcPackage,
+        owner: &PackURI,
+        slide: usize,
+        root: &Element,
+    ) {
+        let Some(shared) = &mut self.shared else {
+            return;
+        };
+        self.settings.clear();
+        let Ok(part) = opc.get_part(owner) else {
+            return;
+        };
+        if contains(part.blob(), b"snd") {
+            shared.read_cues(opc, owner, slide, root, 0);
+        }
+        // Both audioFile and wavAudioFile contain this suffix.
+        if let Some(timing) = root.child("timing")
+            && contains(part.blob(), b"udioFile")
+        {
+            playback::timing(timing, false, false, &mut self.settings);
+        }
+    }
+
     pub(super) fn payload(
         &mut self,
         opc: &OpcPackage,
         owner: &PackURI,
         nv: &Element,
+        id: u32,
+        props: Option<&Element>,
+        location: Location,
     ) -> Option<OpaquePayload> {
         if self.owner.as_ref() != Some(owner) {
             self.owner = Some(owner.clone());
@@ -51,6 +82,31 @@ impl SlideMedia<'_> {
             "link"
         };
         let extension = nv.descendant("media");
+        if kind == Kind::Audio
+            && let Some(shared) = &mut self.shared
+            && let Location::Shape {
+                container: Container::Slide(slide),
+                ..
+            } = location
+        {
+            let mut settings = self.settings.remove(&id).unwrap_or_default();
+            if let Some(media) = extension {
+                playback::picture(media, &mut settings);
+            }
+            if !settings.is_empty() {
+                let name = props
+                    .and_then(|props| props.attr("name"))
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or("audio");
+                shared.playback_losses.push((
+                    slide,
+                    format!(
+                        "{name} (shape {id}) playback settings [{}]",
+                        settings.join(", ")
+                    ),
+                ));
+            }
+        }
         let resource = self.resources.picture(
             opc,
             owner,

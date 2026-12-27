@@ -10,6 +10,8 @@ pub struct MediaAssets {
     pub parts: HashMap<String, Data>,
     /// Sound actions keyed by slide index and shape ID (zero for the slide).
     pub cues: HashMap<(usize, u32), Vec<SoundCue>>,
+    /// Slide index and description of each frame with unmodeled playback settings.
+    pub playback_losses: Vec<(usize, String)>,
 }
 
 /// One inert reference to an embedded sound.
