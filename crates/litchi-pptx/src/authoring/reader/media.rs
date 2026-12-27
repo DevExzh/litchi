@@ -119,10 +119,10 @@ impl crate::authoring::MediaAssets {
             };
             let name = child
                 .attr("name")
-                .or_else(|| child.attr("r:embed"))
+                .or_else(|| relationship(child, "embed"))
                 .unwrap_or("sound")
                 .to_owned();
-            let target = child.attr("r:embed").and_then(|id| {
+            let target = relationship(child, "embed").and_then(|id| {
                 let slide = opc.get_part(owner).ok()?;
                 let rel = slide.rels().get(id)?;
                 if rel.is_external()

@@ -108,3 +108,25 @@ fn a_sound_used_by_both_office_roles_has_distinct_internal_targets() {
     assert_eq!(cue, target("<p:snd r:embed=\""));
     assert_ne!(cue, target("<a:audioFile r:link=\""));
 }
+
+#[test]
+fn default_namespace_cues_keep_all_three_triggers() {
+    let src = rewrite_slide(&with_cues(), |xml| {
+        xml.replace(
+            "<a:snd ",
+            r#"<snd xmlns="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        )
+        .replace(
+            "<p:sndAc>",
+            r#"<sndAc xmlns="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+        )
+        .replace("</p:sndAc>", "</sndAc>")
+        .replace("<p:snd ", "<snd ")
+    });
+    let ppt = convert_ok(&src, FileFormat::Ppt, "unprefixed sounds");
+    assert_eq!(ppt.report.converted(Category::Media), 4);
+    let back = convert_ok(&ppt.output, FileFormat::Pptx, "unprefixed sounds");
+    let xml = slide_xml(&back.output, 1);
+    assert_eq!(xml.matches("<a:snd ").count(), 2);
+    assert!(xml.contains("<p:snd "));
+}

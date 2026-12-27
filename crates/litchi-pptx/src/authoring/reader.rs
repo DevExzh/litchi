@@ -437,7 +437,7 @@ impl Reader<'_> {
                 && self
                     .opc
                     .get_part(name)
-                    .is_ok_and(|part| contains(part.blob(), b":snd"))
+                    .is_ok_and(|part| contains(part.blob(), b"snd"))
             {
                 shared.read_cues(self.opc, name, index, &slide.root, 0);
             }
