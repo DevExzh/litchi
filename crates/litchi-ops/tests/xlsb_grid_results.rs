@@ -243,9 +243,22 @@ fn new_blank_and_deleted_cells_change_results_as_in_excel() {
     for (formula, result, at_column, want) in [
         ("LCM(A1:A3)", 6., false, Some("0")),
         ("LOOKUP(1,B1:B3,A1:A3)", 3., true, Some("#REF!")),
+        ("INDEX(A1:A3,MATCH(1,B1:B3,0))", 3., true, Some("#REF!")),
+        ("IFERROR(VLOOKUP(1,B1:B3,1,FALSE),7)", 1., true, Some("7")),
+        // Only a cell with this error meets the deleted condition.
+        ("COUNTIF(A1:A3,B2)", 1., true, None),
         // The engine does not calculate it before the edit.
         ("LOOKUP(2,1/(B1:B3=1),A1:A3)", 3., true, None),
         ("SUMPRODUCT(LARGE(A1:A3,1))", 3., false, Some("3")),
+        ("COUNTIF(A1:A3,B2)", 1., false, Some("1")),
+        ("COUNTIFS(A1:A3,\">1\",A1:A3,3)", 1., false, Some("1")),
+        // Conditions that blank cells may meet are not trusted.
+        ("COUNTIF(A1:A3,\"<>2\")", 2., false, None),
+        ("COUNTIF(A1:A3,B1)", 0., false, None),
+        ("COUNTIF(A1:A3,\"<b\")", 0., false, None),
+        ("COUNTIF(A1:A3,\"<3\")", 2., false, Some("2")),
+        ("VLOOKUP(2.5,A1:A3,1,TRUE)", 2., false, Some("2")),
+        ("VLOOKUP(3,A1:A3,1,FALSE)", 3., false, Some("3")),
         // A blank position is an error, which is not calculated here.
         ("SUMPRODUCT(LARGE(A1:A3,A1:A3))", 6., false, None),
         ("SUMPRODUCT(SMALL(A1:A3,A1:A3))", 6., false, None),

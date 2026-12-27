@@ -479,7 +479,14 @@ impl Shift<'_> {
         }
         if index == if self.rows { VLOOKUP } else { HLOOKUP } {
             // Only the searched line grows; the picked one keeps its number.
-            return !moves && position == 1;
+            // An approximate search takes another path through more lines.
+            let is_exact = count == 4
+                && args.first().is_some_and(|((t, _), _)| match t {
+                    Token::Bool(approximate) => !approximate,
+                    Token::Int(n) => *n == 0,
+                    _ => false,
+                });
+            return !moves && position == 1 && is_exact;
         }
         // A blank condition matches other cells than none does.
         let is_condition = |position: usize| match index {

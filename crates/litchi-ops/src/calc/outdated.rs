@@ -1,7 +1,8 @@
 //! New results for formulas whose stored ones an edit made outdated.
 
-use super::{Grid, Options, Stored, Value, strip_prefix};
+use super::{Grid, Options, Stored, Value, convert, normalize, strip_prefix};
 use crate::{File, Result};
+use litchi_eval::parser::{Expr, parse_expression};
 use std::sync::{Mutex, PoisonError};
 
 /// Loaded cells and cell reads of one edit. An edit calculates many formulas,
@@ -37,9 +38,23 @@ impl Outdated<'_> {
 
 /// Calculate formulas with outdated results, given in worksheet, row and
 /// column order. The other formulas supply the results they store. A formula
-/// the engine cannot calculate has none.
-pub(crate) fn results(file: &File, cells: &[(usize, u32, u32)]) -> Result<Vec<Option<Value>>> {
-    Ok(calculate(file, cells)?.1)
+/// the engine cannot calculate has none, nor has one with a condition for
+/// blank cells if the edit has `added` some: the results from before the edit
+/// do not tell whether the engine treats these as Excel does.
+pub(crate) fn results(
+    file: &File,
+    cells: &[(usize, u32, u32)],
+    added: bool,
+) -> Result<Vec<Option<Value>>> {
+    let (grid, mut values) = calculate(file, cells)?;
+    if added {
+        for (&cell, value) in cells.iter().zip(&mut values) {
+            if value.is_some() && grid.selects_blanks(cell)? {
+                *value = None;
+            }
+        }
+    }
+    Ok(values)
 }
 
 /// How the engine fares with a formula and its stored result.
@@ -117,7 +132,80 @@ impl Grid<'_> {
     fn cached(&self, cell: (usize, u32, u32)) -> Result<Option<&Value>> {
         Ok(self.formula(cell)?.and_then(|v| v.cached.as_ref()))
     }
+
+    /// Whether a formula has a condition that a blank cell may meet.
+    fn selects_blanks(&self, cell: (usize, u32, u32)) -> Result<bool> {
+        let Some(formula) = self.formula(cell)? else {
+            return Ok(false);
+        };
+        let text = normalize(&formula.text);
+        if !CONDITIONS.iter().any(|(name, ..)| text.contains(name)) {
+            return Ok(false);
+        }
+        Ok(parse_expression(&self.names[cell.0], &text)
+            .is_none_or(|expression| self.has_blank_condition(&expression)))
+    }
+
+    fn has_blank_condition(&self, expression: &Expr) -> bool {
+        match expression {
+            Expr::UnaryMinus(inner) => self.has_blank_condition(inner),
+            Expr::Binary { left, right, .. } => {
+                self.has_blank_condition(left) || self.has_blank_condition(right)
+            },
+            Expr::FunctionCall { name, args } => {
+                let conditions = CONDITIONS
+                    .iter()
+                    .find(|(known, ..)| known.eq_ignore_ascii_case(name))
+                    .map(|&(_, first)| args.iter().skip(first).step_by(2));
+                conditions.is_some_and(|mut all| all.any(|arg| self.is_blank_condition(arg)))
+                    || args.iter().any(|arg| self.has_blank_condition(arg))
+            },
+            _ => false,
+        }
+    }
+
+    /// Whether a blank cell may meet a condition, given as an argument.
+    fn is_blank_condition(&self, condition: &Expr) -> bool {
+        let value = match condition {
+            Expr::Literal(value) => convert(value),
+            Expr::Reference { sheet, row, col } => {
+                let index = self
+                    .names
+                    .iter()
+                    .position(|v| v.eq_ignore_ascii_case(sheet));
+                let sheet = index.and_then(|index| self.sheet(index).ok());
+                sheet
+                    .and_then(|sheet| sheet.cells.get(&(*row, *col)))
+                    .and_then(convert)
+            },
+            _ => None,
+        };
+        match value {
+            Some(Value::Text(text)) => {
+                // Only the comparison with a number is certain to fail.
+                let compared = text.trim_start_matches(['<', '>', '=']);
+                text.trim().is_empty()
+                    || text.starts_with("<>")
+                    || compared.len() < text.len() && compared.trim().parse::<f64>().is_err()
+            },
+            None | Some(Value::Empty) => true,
+            Some(_) => false,
+        }
+    }
 }
+
+/// Functions with conditions, and the position of the first one. The others
+/// follow at every second position.
+const CONDITIONS: [(&str, usize); 8] = [
+    ("COUNTIF", 1),
+    ("COUNTIFS", 1),
+    ("SUMIF", 1),
+    ("SUMIFS", 2),
+    ("AVERAGEIF", 1),
+    ("AVERAGEIFS", 2),
+    ("MINIFS", 2),
+    ("MAXIFS", 2),
+];
 
 const LOST: &str = "#REF!";
 
@@ -126,7 +214,7 @@ const LOST: &str = "#REF!";
 const AREA_FUNCTIONS: &str = "\
     SUMPRODUCT SUMIF SUMIFS COUNTIF COUNTIFS AVERAGEIF AVERAGEIFS MATCH VLOOKUP HLOOKUP LOOKUP \
     XLOOKUP XMATCH INDEX ROWS COLUMNS ROW COLUMN COUNTBLANK SUBTOTAL RANK LARGE SMALL \
-    MEDIAN AREAS";
+    MEDIAN";
 
 /// Functions the engine calculates correctly from an error value.
 const VALUE_FUNCTIONS: &str = "\
@@ -140,42 +228,84 @@ fn is_in(names: &str, name: &str) -> bool {
         .any(|n| n.eq_ignore_ascii_case(strip_prefix(name)))
 }
 
+/// Functions that first look at the value to find, which can be an error too.
+const VALUE_FIRST: &str = "MATCH VLOOKUP HLOOKUP LOOKUP XLOOKUP XMATCH RANK";
+
+/// Four times the longest formula of Excel.
+const MAX_TEXT: usize = 1 << 15;
+
+/// An open call while a formula is read.
+#[derive(Default)]
+struct Call {
+    start: usize,
+    open: usize,
+    /// The end of the first argument, if there is another one.
+    first: Option<usize>,
+    /// Arguments read before the current one.
+    arguments: usize,
+    /// The arguments with the error of a deleted area. An operator between
+    /// areas passes it on.
+    lost: Vec<usize>,
+}
+
 /// Replace each function call on a deleted area by its error.
 fn lost(formula: &str) -> Option<String> {
     let mut formula = formula.to_owned();
     'again: loop {
         let mut quote = None;
         let mut word = 0;
-        // The name of each open call and whether it has a deleted argument.
-        // An operator between areas passes the error on.
-        let mut calls: Vec<(usize, usize, bool)> = Vec::new();
+        let mut calls: Vec<Call> = Vec::new();
+        let mut in_array = false;
         for (at, ch) in formula.char_indices() {
             if quote == Some(ch) {
                 quote = None;
             } else if quote.is_none() {
                 match ch {
                     '"' | '\'' => quote = Some(ch),
-                    '(' => calls.push((word, at, false)),
+                    '{' => in_array = true,
+                    '}' => in_array = false,
+                    '(' => calls.push(Call {
+                        start: word,
+                        open: at,
+                        ..Call::default()
+                    }),
+                    ',' if !in_array => {
+                        if let Some(call) = calls.last_mut() {
+                            call.first.get_or_insert(at);
+                            call.arguments += 1;
+                        }
+                    },
                     '#' if formula[at..].starts_with(LOST) => {
                         if let Some(call) = calls.last_mut() {
-                            call.2 = true;
+                            call.lost.push(call.arguments);
                         }
                     },
                     ')' => {
-                        if let Some((start, open, true)) = calls.pop() {
-                            let name = &formula[start..open];
+                        if let Some(call) = calls.pop()
+                            && !call.lost.is_empty()
+                        {
+                            let name = &formula[call.start..call.open];
                             if is_in(AREA_FUNCTIONS, name) {
-                                formula.replace_range(start..=at, LOST);
+                                let error = replacement(&formula, &call)?;
+                                formula.replace_range(call.start..=at, &error);
+                                // Nested searches can double the text each.
+                                if formula.len() > MAX_TEXT {
+                                    return None;
+                                }
                                 continue 'again;
                             }
-                            if let Some(call) = calls.last_mut() {
-                                // It can return an array with errors in it.
+                            if let Some(outer) = calls.last_mut() {
+                                // It can return an array with errors in it,
+                                // unless the error is one of the two results.
                                 if name.eq_ignore_ascii_case("IF")
-                                    && is_in(AREA_FUNCTIONS, &formula[call.0..call.1])
+                                    && call.lost.contains(&0)
+                                    && is_in(AREA_FUNCTIONS, &formula[outer.start..outer.open])
                                 {
                                     return None;
                                 }
-                                call.2 |= name.is_empty();
+                                if name.is_empty() {
+                                    outer.lost.push(outer.arguments);
+                                }
                             }
                         }
                     },
@@ -195,6 +325,31 @@ fn lost(formula: &str) -> Option<String> {
         }
         return Some(formula);
     }
+}
+
+/// What a call with a deleted area returns.
+fn replacement(formula: &str, call: &Call) -> Option<String> {
+    let name = &formula[call.start..call.open];
+    // A deleted condition is one that only the same error meets.
+    if let Some(&(_, first)) = (CONDITIONS.iter()).find(|(n, _)| n.eq_ignore_ascii_case(name))
+        && (call.lost.iter()).all(|&n| n >= first && (n - first).is_multiple_of(2))
+    {
+        return None;
+    }
+    Some(match call.first {
+        Some(end) if is_in(VALUE_FIRST, name) && !call.lost.contains(&0) => {
+            let value = &formula[call.open + 1..end];
+            let is_text = value.len() > 1 && value.find('"') == Some(0);
+            if value.parse::<f64>().is_ok()
+                || is_text && value[1..].find('"') == Some(value.len() - 2)
+            {
+                LOST.to_owned()
+            } else {
+                format!("IF(ISERROR({value}),{value},{LOST})")
+            }
+        },
+        _ => LOST.to_owned(),
+    })
 }
 
 /// Functions that give the same result without the blank end of an area.
@@ -269,7 +424,7 @@ mod tests {
             ("SUM(#REF!,1)", Some("SUM(#REF!,1)")),
             (
                 "IFERROR(MATCH(MAX(B1:B2),Data!#REF!,0),7)",
-                Some("IFERROR(#REF!,7)"),
+                Some("IFERROR(IF(ISERROR(MAX(B1:B2)),MAX(B1:B2),#REF!),7)"),
             ),
             (
                 "ROWS(#REF!)+INDEX(A1:A3,MATCH(2,#REF!,0))",
@@ -279,7 +434,12 @@ mod tests {
                 "IF(COUNTIF(A1:A3,\"#REF!\"),#REF!,1)",
                 Some("IF(COUNTIF(A1:A3,\"#REF!\"),#REF!,1)"),
             ),
+            ("COUNTIF(A1:A3,#REF!)", None),
+            ("COUNTIF(#REF!,A1)", Some("#REF!")),
+            ("SUMIFS(A1:A3,#REF!,{1,2})", Some("#REF!")),
+            ("SUMIFS(A1:A3,B1:B3,2,C1:C3,#REF!)", None),
             ("LOOKUP(2,1/((#REF!=\"a\")*1),A1:A3)", Some("#REF!")),
+            ("MATCH(\"a\",#REF!,0)", Some("#REF!")),
             (
                 "MATCH(SUM(#REF!),A1:A3,0)",
                 Some("MATCH(SUM(#REF!),A1:A3,0)"),
@@ -290,6 +450,8 @@ mod tests {
         ] {
             assert_eq!(lost(formula).as_deref(), want, "{formula}");
         }
+        let nested = format!("{}1{}", "MATCH(".repeat(60), "+0,#REF!,0)".repeat(60));
+        assert_eq!(lost(&nested), None);
     }
 
     #[test]

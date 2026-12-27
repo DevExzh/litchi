@@ -198,7 +198,7 @@ impl Xlsb {
     /// The engine must first calculate the result that such a formula had
     /// before the edit. If it does not, it would not give the result that
     /// Excel gives after the edit either.
-    fn settle(&self, edit: &mut Edit) -> Result<()> {
+    fn settle(&self, edit: &mut Edit, added: bool) -> Result<()> {
         let outdated = edit.outdated_results();
         if outdated.is_empty() {
             return Ok(());
@@ -217,13 +217,16 @@ impl Xlsb {
             }
             let cells: Vec<_> = outdated.iter().map(|v| v.cell).collect();
             let preview = self.adopt_package(edit.preview().map_err(grid_error)?)?;
-            crate::calc::results(&crate::File::Xlsb(preview), &cells)?
+            crate::calc::results(&crate::File::Xlsb(preview), &cells, added)?
                 .iter()
                 .map(|value| value.as_ref().and_then(write::refresh::cache_value))
                 .collect::<Vec<_>>()
         };
         #[cfg(not(feature = "eval"))]
-        let results = vec![None; outdated.len()];
+        let results = {
+            let _ = added;
+            vec![None; outdated.len()]
+        };
         edit.store_results(&results).map_err(grid_error)
     }
 
@@ -252,7 +255,7 @@ impl Xlsb {
             }
             grid_error(err)
         })?;
-        self.settle(&mut edit)?;
+        self.settle(&mut edit, true)?;
         self.publish(edit, lines.len(), budget)
     }
 }
@@ -484,7 +487,7 @@ impl Xlsb {
                 "no worksheet records or references would move",
             ));
         }
-        self.settle(&mut edit)?;
+        self.settle(&mut edit, false)?;
         self.publish(edit, 1, budget).map(Some)
     }
 }
