@@ -20,7 +20,11 @@ pub fn refusal(format: FileFormat, expr: &Expr) -> Option<&'static str> {
                 Expr::Binary(BinaryOp::Union, ..) if restricted => {
                     Some("Excel does not accept a union in this rule formula")
                 },
-                Expr::Binary(BinaryOp::Intersect, ..) if restricted => {
+                // The XLSB compiler also accepts a space before a call.
+                Expr::Binary(BinaryOp::Intersect, left, right)
+                    if restricted && !(format == FileFormat::Xlsb
+                        && matches!(&**left, Expr::Name(name) if functions::biff12_by_name(&name.name.to_ascii_uppercase()).is_some())
+                        && matches!(&**right, Expr::Paren(_))) => {
                     Some("Excel does not accept an intersection in this rule formula")
                 },
                 Expr::Binary(BinaryOp::Range, first, last)
@@ -58,5 +62,17 @@ pub fn text_refusal(format: FileFormat, formula: &str) -> Option<&'static str> {
     if !formula.contains([',', ' ', '{', '(', '[', ':', '\t', '\n', '\r']) {
         return None;
     }
-    refusal(format, &text::parse(formula.trim()).ok()?)
+    let formula = formula.trim();
+    let expr = text::parse(formula).ok()?;
+    // A function name like LOG10 can also denote a cell. Excel reads
+    // the intervening space in the stored XML as an intersection.
+    if format == FileFormat::Xlsx
+        && matches!(expr, Expr::Call(..))
+        && formula
+            .split_once('(')
+            .is_some_and(|(head, _)| head.ends_with(' '))
+    {
+        return Some("write the function name immediately before its opening parenthesis");
+    }
+    refusal(format, &expr)
 }

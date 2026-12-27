@@ -22,7 +22,7 @@ pub(crate) fn check_threshold(formula: &ParsedFormula) -> Result<(), &'static st
             crate::raw::Limits::DEFAULT,
         )
         .parse()
-        .map_err(|_| "cannot read the extra data of this rule formula")?;
+        .map_err(|_error| "cannot read the extra data of this rule formula")?;
 
         if tokens
             .iter()

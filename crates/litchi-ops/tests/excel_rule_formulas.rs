@@ -88,7 +88,13 @@ fn literal_lists_and_cell_formulas_do_not_follow_rule_syntax() {
 fn a_function_argument_can_be_a_reference_in_xlsb() {
     for format in [FileFormat::Xlsb, FileFormat::Xlsx] {
         let book = create(format).unwrap();
-        for formula in ["SUM((A1,B1))>0", "SUM(A1:B2 B1:B3)>0", "SUM({1,2})>0"] {
+        for formula in [
+            "SUM((A1,B1))>0",
+            "SUM(A1:B2 B1:B3)>0",
+            "sum (A1,B1)",
+            "LOG10 (A1)",
+            "SUM({1,2})>0",
+        ] {
             let node = NewNode::wire("dataValidation")
                 .prop(Key::wire("type"), "custom")
                 .prop(Key::wire("formula1"), formula);
