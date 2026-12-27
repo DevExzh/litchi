@@ -21,10 +21,10 @@ impl Package {
         &self,
         sheet: usize,
         index: usize,
-        request: Create,
+        mut request: Create,
         options: EditOptions,
     ) -> Result<Commit> {
-        self.edit_pivot(sheet, index, request, true, options)
+        self.edit_pivot(sheet, index, &mut request, true, options)
     }
 
     /// Update the presentation of a report without replacing its field lists.
@@ -41,22 +41,23 @@ impl Package {
     ) -> Result<Commit> {
         let mut request = Create::default();
         request.settings = settings;
-        self.edit_pivot(sheet, index, request, false, options)
+        self.edit_pivot(sheet, index, &mut request, false, options)
     }
 
+    #[inline(never)]
     fn edit_pivot(
         &self,
         sheet: usize,
         index: usize,
-        mut request: Create,
+        request: &mut Create,
         fields: bool,
         options: EditOptions,
     ) -> Result<Commit> {
-        super::encodable(&request, false)?;
+        super::encodable(request, false)?;
         let mut stage = Staged::of_package(self)?;
         let book = stage.workbook()?;
         let mut old = Existing::load(&stage, &book, sheet, index)?;
-        let rebuild = fields && old.changed(&request);
+        let rebuild = fields && old.changed(request);
         if !rebuild {
             settings::omit_equal(&mut request.settings, &old.report);
         }
@@ -79,10 +80,10 @@ impl Package {
             let table = &old.report.table;
             let limits = stage.raw_limits();
             let mut change = std::mem::replace(&mut request.settings, old.report.settings.clone());
-            let kept = stored::read(&stage, &book, &old, &mut request, &change)?;
-            let mut source = source::read(&book, sheet, &request)?;
+            let kept = stored::read(&stage, &book, &old, request, &change)?;
+            let mut source = source::read(&book, sheet, request)?;
             source.set_refresh(old.report.refresh_on_load.unwrap_or(false), [3, 8, 3]);
-            if old.changed_axes(&request) && change.default_subtotal.is_none() {
+            if old.changed_axes(request) && change.default_subtotal.is_none() {
                 change.default_subtotal = change.subtotals.take();
             }
             let s = &mut request.settings;
@@ -98,7 +99,7 @@ impl Package {
             if change.grand_total_caption.is_some() {
                 s.grand_total_caption = change.grand_total_caption.take();
             }
-            let new = Grid::build(&source, &request, &kept, request.position.unwrap_or(anchor))?;
+            let new = Grid::build(&source, request, &kept, request.position.unwrap_or(anchor))?;
             let source_area = (source.sheet == sheet).then_some(source.area);
             ensure_apart(
                 &new.areas,
@@ -144,7 +145,7 @@ impl Package {
                 stage.touch(&old.uri);
                 old.release_cache(&mut stage, &book)?;
             }
-            let encoded = view::encode(&table.name, id, &new.view, &request, new.areas[0], limits)?;
+            let encoded = view::encode(&table.name, id, &new.view, request, new.areas[0], limits)?;
             stage.replace_blob(&old.uri, encoded)?;
             let presentation = Settings {
                 name: change.name,
@@ -164,10 +165,9 @@ impl Package {
                 old.cache = cache;
             }
             old.settings(&mut stage, &book, &presentation)?;
-            stage = super::remove::recalculate(stage, &book, options)?;
-        } else {
-            old.settings(&mut stage, &book, &request.settings)?;
+            return super::remove::recalculate(stage, &book, options);
         }
+        old.settings(&mut stage, &book, &request.settings)?;
         Ok(Commit::new(stage.commit_with_snapshot_limit(
             options.max_snapshot_bytes_value(),
         )?))
@@ -175,6 +175,7 @@ impl Package {
 }
 
 impl Existing {
+    #[inline(never)]
     fn changed_axes(&self, r: &Create) -> bool {
         let t = &self.report.table;
         let different = |names: &[String], fields: &[PivotFieldRole]| {

@@ -43,14 +43,30 @@ impl Existing {
         let view = stage.opc().get_part(&uri)?;
         let cache = pivots::cache(view.rels())
             .ok_or_else(|| unsupported("expected one worksheet pivot cache"))?;
-        if view.content_type() != parts::TABLE || stage.opc().inbound(&uri).try_count()? != 1 {
+        if view.content_type() != parts::TABLE
+            || stage
+                .opc()
+                .inbound(&uri)
+                .excluding(litchi_opc::Exclude::Relationship(&owner, &rid))
+                .try_any()?
+        {
             return Err(unsupported("another part also references this pivot table"));
         }
-        let report = book
-            .iter_pivot_reports(sheet, Default::default())?
-            .nth(index)
-            .transpose()?
-            .ok_or(Error::InvalidFormat("missing pivot report"))?;
+        let definition = stage.opc().get_part(&cache)?;
+        if definition.content_type() != pivots::CACHE_TYPE {
+            return Err(unsupported("unexpected pivot cache type"));
+        }
+        let tab = book
+            .sheets()
+            .nth(sheet)
+            .ok_or(Error::WorksheetNotFound(Some(sheet)))?;
+        let report = pivots::read(
+            view.blob(),
+            Some(definition.blob()),
+            tab.name(),
+            stage.raw_limits(),
+            &Default::default(),
+        )?;
 
         Ok(Self {
             owner,
@@ -136,8 +152,9 @@ impl Existing {
             .is_some()
     }
 
+    #[inline(never)]
     pub(super) fn release_cache(&self, stage: &mut Staged, book: &Workbook) -> Result<()> {
-        if self.shared(book) || stage.opc().inbound(&self.cache).try_count()? != 1 {
+        if self.shared(book) {
             return Ok(());
         }
         drop_cache(stage, &self.cache, self.report.table.cache_id)
@@ -176,10 +193,7 @@ impl Package {
         stage.touch(&old.owner);
         stage.remove_part(&old.uri)?;
         old.release_cache(&mut stage, &book)?;
-        stage = recalculate(stage, &book, options)?;
-        Ok(Commit::new(stage.commit_with_snapshot_limit(
-            options.max_snapshot_bytes_value(),
-        )?))
+        recalculate(stage, &book, options)
     }
 }
 
@@ -206,7 +220,12 @@ fn drop_cache(stage: &mut Staged, cache: &PackURI, id: u32) -> Result<()> {
         return Ok(());
     }
     let part = stage.opc().get_part(cache)?;
-    if part.content_type() != pivots::CACHE_TYPE {
+    if stage
+        .opc()
+        .inbound(cache)
+        .excluding(litchi_opc::Exclude::Relationship(&owner, rid))
+        .try_any()?
+    {
         return Ok(());
     }
     let mut rows = Vec::new();
@@ -361,12 +380,13 @@ fn controls(
 }
 
 // Formula results elsewhere in the workbook may refer to the old report.
-pub(super) fn recalculate(staged: Staged, book: &Workbook, options: EditOptions) -> Result<Staged> {
+#[inline(never)]
+pub(super) fn recalculate(staged: Staged, book: &Workbook, options: EditOptions) -> Result<Commit> {
     let calc = book
         .calc()
         .clone()
         .with_opt(crate::calc::Opts::FULL_ON_LOAD, true)?;
     let mut edit = super::super::Edit { staged, options };
     edit.set_workbook_settings(None, Some(&calc))?;
-    Ok(edit.staged)
+    edit.commit()
 }
