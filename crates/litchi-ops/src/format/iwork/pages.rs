@@ -2386,7 +2386,8 @@ fn line_count(text: &str) -> usize {
 pub(crate) struct Run {
     base: Iwork,
     pending: Pending,
-    last: BTreeMap<(usize, usize), usize>,
+    /// Last staged value in each section’s ordered list, by paragraph.
+    last: std::collections::HashMap<(usize, usize), usize>,
     limits: SemanticLimits,
     first_index: Option<usize>,
     operations: usize,
@@ -2398,7 +2399,7 @@ impl Run {
         Self {
             base: base.clone(),
             pending: Pending::default(),
-            last: BTreeMap::new(),
+            last: std::collections::HashMap::new(),
             limits: *limits,
             first_index: None,
             operations: 0,
