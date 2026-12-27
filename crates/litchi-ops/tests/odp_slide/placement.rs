@@ -375,8 +375,9 @@ fn moving_a_shape_resynchronizes_explicit_stacking_order() {
         for (placement, ordinal) in [
             (Placement::Start, 1),
             (Placement::End, 4),
-            (Placement::before("/slide[1]/shape[4]").unwrap(), 3),
-            (Placement::after("/slide[1]/shape[4]").unwrap(), 4),
+            // The unindexed title follows all three indexed boxes in Impress.
+            (Placement::before("/slide[1]/shape[4]").unwrap(), 2),
+            (Placement::after("/slide[1]/shape[4]").unwrap(), 3),
         ] {
             let moved = file.move_to(path, placement).unwrap();
             check(

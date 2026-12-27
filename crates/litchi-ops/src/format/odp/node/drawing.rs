@@ -153,7 +153,7 @@ pub(super) fn object_value<'a>(object: &'a Object, key: &str) -> Option<Value<'a
         "height" => length(object.height()),
         "zorder" => object
             .z_index()
-            .and_then(|value| value.trim().parse::<i64>().ok())
+            .and_then(|value| value.trim().parse::<i64>().ok().filter(|z| *z >= 0))
             .map(Value::Int),
         "style" => match object.table() {
             Some(table) => text(table.style_name()),

@@ -176,3 +176,73 @@ fn ungroup_uses_member_order_within_the_parent_stack() {
         );
     }
 }
+
+fn page(body: &str) -> File {
+    let source = FLAT.replace(
+        r#"<d:page d:name="Two" d:style-name="dp" d:master-page-name="Default"/>"#,
+        &format!(r#"<d:page d:name="Two">{body}</d:page>"#),
+    );
+    presentations(&source).into_iter().next().unwrap()
+}
+
+fn drawing(name: &str, index: Option<i32>) -> String {
+    let z = index.map_or_else(String::new, |z| format!(r#" d:z-index="{z}""#));
+    format!(
+        r#"<d:frame d:name="{name}"{z} svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="1cm"><d:text-box><text:p>{name}</text:p></d:text-box></d:frame>"#
+    )
+}
+
+#[test]
+fn mixed_indices_follow_impress_when_moving_the_last_drawing_to_the_back() {
+    for (indices, expected) in [
+        ("2--", "201"),
+        ("-0-", "210"),
+        ("--0", "201"),
+        ("-2-", "201"),
+        ("100", "210"),
+        ("111", "201"),
+        ("110", "201"),
+        ("501", "210"),
+        ("aa5", "201"),
+        ("03-2", "3021"),
+        ("--20", "3021"),
+        ("-312", "3021"),
+        ("0-10", "3021"),
+        ("3013", "3120"),
+        ("3201", "3210"),
+        ("2-0-", "3210"),
+        ("-000", "3120"),
+        ("a20-", "3210"),
+        ("-230", "3012"),
+        ("0123", "3012"),
+        ("201", "210"),
+        ("-0n", "210"),
+    ] {
+        let body: String = indices
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let z = match c {
+                    '-' => None,
+                    'n' => Some(-2),
+                    _ => Some(c.to_digit(16).unwrap() as i32),
+                };
+                drawing(&i.to_string(), z)
+            })
+            .collect();
+        let file = page(&body);
+        let moved = file
+            .move_to(
+                format!("/slide[2]/shape[{}]", indices.len()).as_str(),
+                Placement::Start,
+            )
+            .unwrap();
+        let scene = litchi_odp::scene::Scene::parse(&xml(&moved)).unwrap();
+        let actual: String = scene.pages()[1]
+            .objects()
+            .iter()
+            .map(|o| o.name().unwrap())
+            .collect();
+        assert_eq!(actual, expected, "{indices}");
+    }
+}

@@ -6,18 +6,41 @@ use super::{
 
 use litchi_odp::scene::{Object, ObjectRef};
 
-/// XML position breaks ties and supplies the default for an unindexed drawing.
-pub(super) fn effective(objects: &[Object], added: Option<u32>) -> Vec<usize> {
-    let mut order: Vec<_> = (0..objects.len() + usize::from(added.is_some())).collect();
-    order.sort_unstable_by_key(|&i| {
-        let index = match objects.get(i) {
-            Some(object) => object
-                .z_index()
-                .and_then(|z| z.trim().parse::<usize>().ok()),
-            None => added.map(|n| n as usize),
+/// Back to front among the direct children of one slide or group.
+/// Impress treats missing and negative indices alike. It keeps XML order
+/// when the explicit indices are nondecreasing and start at or above the
+/// number of unindexed children (even if the two kinds are interleaved).
+/// Otherwise it fills gaps before each sorted index from the unindexed
+/// children in XML order. Ties keep their original order.
+pub(crate) fn effective(objects: &[Object], added: Option<u32>) -> Vec<usize> {
+    let len = objects.len() + usize::from(added.is_some());
+    let mut free = Vec::new();
+    let mut indexed = Vec::new();
+    for i in 0..len {
+        let z = match objects.get(i) {
+            Some(o) => o.z_index().and_then(|v| v.trim().parse::<u32>().ok()),
+            None => added,
         };
-        (index.unwrap_or(i), i)
-    });
+        if let Some(z) = z {
+            indexed.push((z as usize, i));
+        } else {
+            free.push(i);
+        }
+    }
+    if indexed.is_empty() {
+        return free;
+    }
+    if indexed[0].0 >= free.len() && indexed.is_sorted() {
+        return (0..len).collect();
+    }
+    indexed.sort_unstable();
+    let mut order = Vec::with_capacity(len);
+    let mut free = free.into_iter();
+    for (z, i) in indexed {
+        order.extend(free.by_ref().take(z.saturating_sub(order.len())));
+        order.push(i);
+    }
+    order.extend(free);
     order
 }
 
