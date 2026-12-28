@@ -444,3 +444,31 @@ fn split_rule_is_refused_without_publishing_a_shift() {
         }
     }
 }
+
+#[test]
+fn shared_area_far_from_the_shift_does_not_block_it() {
+    use litchi_xls::formula_metadata::{Cell, Range};
+    let mut builder = litchi_xls::Builder::new();
+    let index = builder.add_worksheet("Data").unwrap();
+    let cells = [Cell::new(1, 2), Cell::new(2, 2)];
+    builder
+        .write_shared_formula(
+            index,
+            Range::try_new(1, 2, 2, 2).unwrap(),
+            cells[0],
+            "SUM(A2:B2)",
+            &cells,
+        )
+        .unwrap();
+    builder.write_number(index, 49, 23, 17.).unwrap();
+    let source = open_owner(&builder.build().unwrap().to_bytes().unwrap(), true);
+    let shifted = source.apply(shift("/Data/X50", "right")).unwrap();
+    let book = reopen(shifted.file());
+    assert_eq!(text(&book, "/Data/Y50"), "17");
+    for path in ["/Data/C2", "/Data/C3"] {
+        assert_eq!(
+            property(&book, path, "formula"),
+            property(&source, path, "formula")
+        );
+    }
+}

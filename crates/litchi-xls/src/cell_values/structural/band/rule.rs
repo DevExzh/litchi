@@ -25,6 +25,12 @@ fn areas(p: &[u8]) -> Result<Vec<Area>> {
     p[2..].chunks_exact(8).map(features::read).collect()
 }
 
+pub(super) enum Origin {
+    Local,
+    Shared,
+    External { local: bool, input: bool },
+}
+
 impl Rules {
     pub(super) fn header(&mut self, kind: u16, p: &[u8]) -> Result<()> {
         if kind == rules::CFEX {
@@ -83,7 +89,7 @@ impl Rules {
                 })?;
             if local {
                 for span in ordinary.into_iter().chain(offsets) {
-                    band.rule_reference(tokens, span, targets, true, true, false)
+                    band.relative_reference(tokens, span, targets, Origin::Local)
                         .map_err(|_| split())?;
                 }
             }
@@ -95,8 +101,13 @@ impl Rules {
                 if (input || local)
                     && let Some(span) = reference.reference
                 {
-                    band.rule_reference(tokens, span, targets, local, input, true)
-                        .map_err(|_| split())?;
+                    band.relative_reference(
+                        tokens,
+                        span,
+                        targets,
+                        Origin::External { local, input },
+                    )
+                    .map_err(|_| split())?;
                 }
             }
         }
@@ -105,15 +116,17 @@ impl Rules {
 }
 
 impl Band {
-    fn rule_reference(
+    pub(super) fn relative_reference(
         self,
         tokens: &mut [u8],
         span: Span,
         targets: &[Area],
-        local: bool,
-        input: bool,
-        external: bool,
+        origin: Origin,
     ) -> Result<()> {
+        let (local, input, external) = match origin {
+            Origin::External { local, input } => (local, input, true),
+            Origin::Local | Origin::Shared => (true, true, false),
+        };
         let [a, b, x, y] = dependencies::values(tokens, span);
         let mut encoded = None;
         let invalid = || refused("inconsistent rule offsets");
@@ -141,6 +154,14 @@ impl Band {
                     let (first, left) = resolve(a, x)?;
                     let (last, right) = resolve(b, y)?;
                     let source = Area::new(first, left & 255, last, right & 255);
+                    // A shared template can only follow intact inputs.
+                    // Disjoint references, including areas, need no move.
+                    if matches!(origin, Origin::Shared)
+                        && self.touches(source)
+                        && !self.whole(source)
+                    {
+                        return Err(invalid());
+                    }
                     let target = if input {
                         self.moved(source)?
                     } else {
