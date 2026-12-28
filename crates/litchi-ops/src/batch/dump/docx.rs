@@ -6,10 +6,12 @@ use crate::format::docx::stories::{Losses, Selection, Stories};
 use std::fmt::Write as _;
 
 mod breaks;
+mod frames;
 mod history;
 mod lists;
 mod shading;
 pub(super) use breaks::Breaks;
+pub(super) use frames::Frames;
 pub(super) use lists::Lists;
 
 #[derive(Default)]
@@ -84,6 +86,15 @@ pub(super) fn finish(
     body: &litchi_docx::Blocks,
     docx: &crate::format::docx::Docx,
 ) -> Result<()> {
+    if out.docx_frames.read.omitted {
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped unrecognized DOCX paragraph frame settings",
+            )
+            .with_property_wire("framePr"),
+        );
+    }
     let shading = std::mem::take(&mut out.docx_tables.shading);
     Tables::finish(out, body)?;
     // Last of the content: the formatting of tables goes first when both
@@ -644,7 +655,10 @@ pub(super) fn prepare(
 /// A retry rebuilds the ordinary commands at their new positions. Keep the
 /// original anchors when only the additional blocks failed to fit.
 pub(super) fn publish(out: &mut Out) -> Option<bool> {
-    let stories = out.docx_stories.take()?;
+    let Some(stories) = out.docx_stories.take() else {
+        Frames::finish(out, out.items.len(), 0);
+        return None;
+    };
     let selection = stories.selection;
     // A larger import can leave less room for the ordinary cell edits.
     // Rebuild with their original budget and positions before any trial.
@@ -674,7 +688,12 @@ pub(super) fn publish(out: &mut Out) -> Option<bool> {
     let fits = (selection == Selection::Anchors && ordinary > limits.max_operations())
         || (ordinary + 1 + even <= limits.max_operations()
             && history::fits(&mut out.items, ordinary, bytes, selection));
-    (!fits).then_some(selection == Selection::All)
+    if fits {
+        Frames::finish(out, ordinary, bytes);
+        None
+    } else {
+        Some(selection == Selection::All)
+    }
 }
 
 const TOKEN: usize = 4 * 1024 * 1024;
