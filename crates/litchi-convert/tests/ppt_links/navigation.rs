@@ -450,3 +450,39 @@ fn a_foreign_root_cannot_be_a_slide_destination() {
         );
     }
 }
+
+#[test]
+fn a_show_reports_each_missing_member_and_keeps_survivors() {
+    for (name, missing, kept) in [
+        ("show-missing", &["gone"][..], 1),
+        ("show-wrong-type", &["rId1"][..], 1),
+        ("show-notlisted", &["s2"][..], 1),
+        ("show-all-missing", &["gone", "gone2"][..], 0),
+    ] {
+        let ppt = binary(name);
+        let (out, _) = reopen(&ppt.output);
+        let show = &out.custom_shows[0];
+        let losses: Vec<_> = ppt
+            .report
+            .findings_in(Category::SlideShows)
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(losses.len(), missing.len(), "{name}");
+        for (loss, id) in losses.iter().zip(missing) {
+            assert!(loss.contains(&show.name) && loss.contains(id), "{loss}");
+        }
+        assert_eq!(show.slides.len(), kept);
+        if kept == 1 {
+            assert_eq!(show.slides[0], out.slides.len() - 1);
+        }
+        assert_eq!(out.slides[0].shapes[0].click.is_some(), kept == 1);
+        assert!(
+            convert(
+                &deck(name),
+                FileFormat::Ppt,
+                &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+            )
+            .is_err()
+        );
+    }
+}

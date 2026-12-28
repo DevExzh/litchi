@@ -20,6 +20,13 @@ pub struct DrawingActions {
     pub omitted_members: Vec<String>,
 }
 
+impl DrawingActions {
+    fn omitted_member(&mut self, show: &str, member: &str) {
+        self.omitted_members
+            .push(format!("custom show {show} omitted {member}"));
+    }
+}
+
 impl Element {
     /// A slide part is a complete document, so its root must declare its own namespace.
     pub(super) fn is_slide(&self) -> bool {
@@ -60,8 +67,23 @@ impl Reader<'_> {
                 .child("sldLst")
                 .into_iter()
                 .flat_map(|list| list.children_named("sld"))
-                .filter_map(|slide| self.slide_part(main, slide))
-                .filter_map(|target| self.slide_parts.iter().position(|p| p == target.as_str()))
+                .filter_map(|slide| {
+                    let index = self.slide_part(main, slide).and_then(|target| {
+                        self.slide_parts.iter().position(|p| p == target.as_str())
+                    });
+                    if index.is_none()
+                        && let Some(actions) = self.actions.as_deref_mut()
+                    {
+                        actions.omitted_member(
+                            name,
+                            slide
+                                .attr("r:id")
+                                .filter(|id| !id.is_empty())
+                                .unwrap_or("(missing slide ID)"),
+                        );
+                    }
+                    index
+                })
                 .collect();
             let index = deck.custom_shows.len();
             if let Some(id) = show.attr("id").and_then(|id| id.parse::<u32>().ok()) {
@@ -117,10 +139,7 @@ impl Reader<'_> {
                         true
                     } else {
                         if let Some(actions) = self.actions.as_deref_mut() {
-                            actions.omitted_members.push(format!(
-                                "custom show {} omitted {}",
-                                show.name, self.slide_parts[*index]
-                            ));
+                            actions.omitted_member(&show.name, &self.slide_parts[*index]);
                         }
                         false
                     }
