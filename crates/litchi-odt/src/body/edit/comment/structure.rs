@@ -3,7 +3,7 @@
 
 use super::super::{NodeEdit, Replacement, layout, normalize_tag, start_tag_range};
 use super::{Body, Kind, Node, Range, Result, Splice, invalid};
-use super::{Ns, xml};
+use super::{Ns, namespaces::uri, xml};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -230,8 +230,7 @@ impl Moves {
 /// Check the order of both surviving endpoints by expanded name, even
 /// when their prefixes are unknown to the root-based index.
 fn check_ranges(body: Body<'_>, position: impl Fn(usize) -> Option<(usize, usize)>) -> Result<()> {
-    use quick_xml::{events::Event, name::ResolveResult};
-    let office = |ns: ResolveResult<'_>| matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == Ns::Office.uri().as_bytes());
+    use quick_xml::events::Event;
     let xml = body.content();
     let mut reader = quick_xml::NsReader::from_str(xml);
     let mut starts = std::collections::HashMap::new();
@@ -247,14 +246,20 @@ fn check_ranges(body: Body<'_>, position: impl Fn(usize) -> Option<(usize, usize
             _ => continue,
         };
         let resolver = reader.resolver();
-        if !office(resolver.resolve_element(tag.name()).0) {
+        let office = |ns| {
+            uri(ns, reader.decoder())
+                .map(|u| u.as_deref() == Some(Ns::Office.uri()))
+                .map_err(|_| refusal())
+        };
+        if !office(resolver.resolve_element(tag.name()).0)? {
             continue;
         }
         let at = tag.as_ptr() as usize - xml.as_ptr() as usize - 1;
         for attr in tag.attributes().with_checks(false) {
             let attr = attr.map_err(|_| refusal())?;
             let (ns, key) = resolver.resolve_attribute(attr.key);
-            if key.as_ref() != b"name" || !office(ns) {
+            if key.as_ref() != b"name" || attr.key.as_namespace_binding().is_some() || !office(ns)?
+            {
                 continue;
             }
             let name = xml::unescape(std::str::from_utf8(&attr.value).map_err(|_| refusal())?);
@@ -312,12 +317,24 @@ fn check_copy(xml: &str, range: Range<usize>, to: usize) -> Result<()> {
             Event::Start(tag) | Event::Empty(tag) => {
                 before.push(tag).map_err(|_| refusal())?;
                 after.push(tag).map_err(|_| refusal())?;
-                if before.resolve_element(tag.name()) != after.resolve_element(tag.name()) {
+                let same = |a, b| -> Result<bool> {
+                    let decode = |ns| uri(ns, reader.decoder()).map_err(|_| refusal());
+                    Ok(decode(a)? == decode(b)?)
+                };
+                if !same(
+                    before.resolve_element(tag.name()).0,
+                    after.resolve_element(tag.name()).0,
+                )? {
                     return Err(refusal());
                 }
                 for attr in tag.attributes().with_checks(false) {
                     let key = attr.map_err(|_| refusal())?.key;
-                    if before.resolve_attribute(key) != after.resolve_attribute(key) {
+                    if key.as_namespace_binding().is_none()
+                        && !same(
+                            before.resolve_attribute(key).0,
+                            after.resolve_attribute(key).0,
+                        )?
+                    {
                         return Err(refusal());
                     }
                 }

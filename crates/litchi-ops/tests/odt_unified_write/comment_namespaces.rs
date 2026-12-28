@@ -594,3 +594,117 @@ fn registered_comment_spellings_share_text_admission() {
         );
     }
 }
+
+// The root and local declaration spellings have the same expanded names.
+fn encoded_office(suffix: &str, nested: bool, force_legacy: bool, producer: bool) -> File {
+    let uri = format!("{}{suffix}", OFFICE.strip_suffix('0').unwrap());
+    let local = if nested {
+        format!(r#" xmlns:office="{uri}""#)
+    } else {
+        String::new()
+    };
+    let info = if producer { r#"y:info="keep" "# } else { "" };
+    let note = NOTE.replace("office:name=", &format!("{info}office:name="));
+    let body = format!(
+        r#"<text:p xmlns:y="urn:producer"{local}>a{note}b</text:p><text:p{local}>c{END}d</text:p>"#
+    );
+    let blank = litchi_ops::create(super::FileFormat::Odt).unwrap();
+    super::list_regressions::modify(&blank, |name, mut xml| {
+        if name == "content.xml" {
+            if !nested {
+                xml = xml.replace(OFFICE, &uri);
+            }
+            if force_legacy {
+                xml = xml.replace(
+                    "office:version=",
+                    r#"xmlns:loext="urn:foreign" office:version="#,
+                );
+            }
+            xml = xml.replace("<office:text>", &format!("<office:text>{body}"));
+        }
+        Some(xml)
+    })
+}
+
+#[test]
+fn encoded_office_markers_keep_their_classification() {
+    for nested in [false, true] {
+        for suffix in ["&#48;", "&#x30;", "0"] {
+            let file = encoded_office(suffix, nested, false, true);
+            refused(&file, set(C, &[("DoNe", "true")]), "DoNe");
+            refused(&file, add(Q, "comment", &[("parentId", "9")]), "parentId");
+            let before = super::list_regressions::part(&file, "content.xml");
+            let (prefix, body) = before.split_once("<office:text>").unwrap();
+            let (_, remaining) = body.split_once("b</text:p>").unwrap();
+            let expected = format!("{prefix}<office:text>{remaining}");
+            for commit in [
+                file.apply(remove(P)).unwrap().into_file(),
+                file.batch([remove(P)], BatchMode::Atomic)
+                    .unwrap()
+                    .into_file(),
+                file.batch([remove(P)], BatchMode::BestEffort)
+                    .unwrap()
+                    .into_file(),
+            ] {
+                assert_eq!(
+                    super::list_regressions::part(&commit, "content.xml"),
+                    expected
+                );
+            }
+            let ordinary = encoded_office(suffix, nested, false, false);
+            let changed = ordinary.apply(set(C, &[("done", "true")])).unwrap();
+            check(changed.file(), C, &[("done", "true"), ("range", "true")]);
+        }
+    }
+}
+
+#[test]
+fn encoded_range_order_is_checked_even_with_an_unrelated_collision() {
+    for nested in [false, true] {
+        for suffix in ["&#48;", "&#x30;", "0"] {
+            let file = encoded_office(suffix, nested, true, false);
+            let mut item = BatchItem::new("move");
+            item.path = Some(Q.into());
+            item.index = Some(0);
+            refused(&file, item, "range");
+            assert_eq!(file.swap(P, Q).unwrap_err().property_wire(), Some("range"));
+        }
+    }
+}
+
+#[test]
+fn equivalent_namespace_values_allow_safe_comment_moves() {
+    for (a, b) in [
+        ("urn:one&amp;two", "urn:one&#38;two"),
+        ("urn:one&#x26;two", "urn:one&amp;two"),
+        ("urn:&lt;&gt;&quot;&apos;", "urn:&#60;&#62;&#34;&#39;"),
+        ("urn:one\ttwo", "urn:one two"),
+        ("urn:one\r\ntwo", "urn:one two"),
+    ] {
+        let note = NOTE.replace("office:name=", r#"y:info="keep" office:name="#);
+        let file = source(&format!(
+            r#"<text:p xmlns:y="{a}">a{note}</text:p><text:p xmlns:y="{b}">b</text:p>"#
+        ));
+        let mut item = BatchItem::new("move");
+        item.path = Some(C.into());
+        item.to = Some(Q.into());
+        let moved = file.apply(&item).unwrap();
+        check(moved.file(), "/body/p[2]/comment[1]", &[("text", "Old")]);
+    }
+}
+
+#[test]
+fn undecodable_namespace_declarations_are_unusual() {
+    for bad in ["&missing;", "&#x110000;", "&#0;", "&#xZZ;"] {
+        let original =
+            String::from_utf8(source("<text:p>text</text:p>").to_bytes().unwrap()).unwrap();
+        for tag in ["<office:document", "<text:p"] {
+            let xml = original.replacen(tag, &format!(r#"{tag} xmlns:unknown="urn:{bad}""#), 1);
+            let tree = litchi_odt::body::Tree::build(&xml, None).unwrap();
+            assert!(
+                tree.view(&xml, None).has_rebound_prefixes(),
+                "{bad} on {tag}"
+            );
+        }
+    }
+}
