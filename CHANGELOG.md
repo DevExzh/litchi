@@ -576,6 +576,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Best-effort batches share undo history across consecutive PPTX shape edits and DOC paragraph additions and formatting. Each missing shape keeps its own error. Formatting an empty shape reports a change only when its bytes change.
 - Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
 - PPTX batches replay text boxes and append formatted runs to a paragraph faster, using less undo history.
 - **CLI behaviour changed.** In XLSX, XLSB, XLS, ODS and Numbers, `--prop value=3` now writes a number. Use `--prop type=string` or a cell already formatted as Text to keep the original digits.
@@ -944,6 +945,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.

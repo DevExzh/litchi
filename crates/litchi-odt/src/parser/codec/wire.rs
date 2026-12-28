@@ -664,7 +664,7 @@ pub(crate) fn correlate_change_ranges(content: &str, changes: &mut [TrackChange]
             "incomplete change-range XML structure".to_string(),
         ));
     }
-    if let Some(id) = ranges.pending.keys().next() {
+    if let Some(id) = ranges.pending.keys().min() {
         return Err(Error::InvalidFormat(format!(
             "unclosed text:change-start for '{id}'"
         )));

@@ -1324,6 +1324,7 @@ impl Edit {
         let ids = self.id_index()?;
         changes.validate_record_relations(selected, ids)?;
         if let Some(bucket) = self.inbound.get(id) {
+            let mut first = None;
             for source_token in bucket.sources.keys() {
                 let source = self
                     .token_indices
@@ -1334,9 +1335,20 @@ impl Edit {
                             "tracked-change inbound index source is missing".to_string(),
                         )
                     })?;
-                if source != selected {
-                    changes.validate_record_relations(source, ids)?;
+                if source != selected
+                    && let Err(error) = changes.validate_record_relations(source, ids)
+                {
+                    let Some(change) = changes.changes.get(source) else {
+                        return Err(error);
+                    };
+                    let name = change.metadata().id.as_str();
+                    if first.as_ref().is_none_or(|(previous, _)| name < *previous) {
+                        first = Some((name, error));
+                    }
                 }
+            }
+            if let Some((_, error)) = first {
+                return Err(error);
             }
         }
         Ok(())
@@ -1346,32 +1358,28 @@ impl Edit {
         let Some(bucket) = self.inbound.get(id) else {
             return Ok(());
         };
-        if let Some((source_token, kinds)) = bucket.sources.iter().find(|(source_token, _)| {
-            self.token_indices
-                .get(source_token)
-                .is_none_or(|source| *source != selected)
-        }) {
-            let source = self
-                .owner()?
-                .changes
-                .get(
-                    self.token_indices
-                        .get(source_token)
-                        .copied()
-                        .ok_or_else(|| {
-                            Error::InvalidFormat(
-                                "tracked-change inbound index source is missing".to_string(),
-                            )
-                        })?,
+        let changes = &self.owner()?.changes;
+        let mut first = None;
+        for (token, kinds) in &bucket.sources {
+            let index = *self.token_indices.get(token).ok_or_else(|| {
+                Error::InvalidFormat("tracked-change inbound index source is missing".to_string())
+            })?;
+            if index == selected {
+                continue;
+            }
+            let source = changes.get(index).ok_or_else(|| {
+                Error::InvalidFormat(
+                    "tracked-change inbound index source is out of bounds".to_string(),
                 )
-                .ok_or_else(|| {
-                    Error::InvalidFormat(
-                        "tracked-change inbound index source is out of bounds".to_string(),
-                    )
-                })?;
+            })?;
+            let name = source.metadata().id.as_str();
+            if first.is_none_or(|(previous, _)| name < previous) {
+                first = Some((name, kinds));
+            }
+        }
+        if let Some((name, kinds)) = first {
             return invalid(format!(
-                "tracked-change id '{id}' is still referenced by '{}' ({:?})",
-                source.metadata().id,
+                "tracked-change id '{id}' is still referenced by '{name}' ({:?})",
                 kinds.first()?
             ));
         }

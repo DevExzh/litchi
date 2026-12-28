@@ -701,7 +701,7 @@ fn take(values: &mut Attributes, namespace: Ns, local: &str) -> Option<String> {
     values.remove(&(namespace, local.to_owned()))
 }
 fn reject(values: &Attributes, element: &str) -> Result<()> {
-    if let Some(((namespace, local), _)) = values.iter().next() {
+    if let Some((namespace, local)) = values.keys().min_by_key(|(ns, name)| (name, *ns as u8)) {
         return invalid(format!(
             "unsupported {element} attribute {namespace:?}:{local}"
         ));
