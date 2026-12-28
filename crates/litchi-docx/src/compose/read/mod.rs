@@ -1211,6 +1211,12 @@ impl<'p> Reader<'p, '_> {
                                 .note(Aspect::CharacterFormatting, "custom note mark");
                         }
                         inlines.push(Inline::NoteReference { kind, index, props });
+                    } else if matches!(context.story, StoryKind::Header | StoryKind::Footer) {
+                        self.recorder.dropped(
+                            Aspect::FootnotesEndnotes,
+                            location,
+                            Cause::Unreadable,
+                        )?;
                     }
                 },
                 "footnoteRef" => inlines.push(Inline::NoteMark {
