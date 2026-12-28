@@ -297,3 +297,39 @@ fn reading_an_updated_formula_is_different_from_reading_its_value() {
     assert_eq!(cache(&changed, "/Refs/D1").as_deref(), Some("5"));
     assert!(!part(&changed, "content.xml").contains("=Data.A4"));
 }
+
+#[test]
+fn only_direct_arguments_ignore_implicit_intersection() {
+    let names = r#"<table:named-expressions><table:named-range table:name="NR" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$B$2:.$B$6"/></table:named-expressions>"#;
+    let forms = [
+        ("SUM([Data.$B$2:.$B$6]*1)", 40),
+        ("MAX(1;[Data.B2:.B6]+0)", 40),
+        ("AND([Data.B2:.B6]&gt;35)", 1),
+        ("SUM(NR+1)", 41),
+        ("PRODUCT(-[Data.B2:.B6])*(-1)", 40),
+        ("SUMSQ(2*[Data.B2:.B6])", 6400),
+        ("MEDIAN([Data.B2:.B6]%)*100", 40),
+        ("COLUMNS([Data.B2:.B6]+1)", 0),
+        ("[.A4]+1", 41),
+    ];
+    let cells = forms.map(|(f, n)| cell(f, n)).concat();
+    let direct = cell("SUM([Data.B2:.B6])", 200);
+    let refs = format!(
+        r#"<table:table-row table:number-rows-repeated="3"/><table:table-row>{cells}{direct}</table:table-row>"#
+    );
+    let file = sheet(&refs, names);
+    for (sheet, row) in [("/Data", 4), ("/Refs", 5)] {
+        let changed = file.add(sheet, NewNode::wire("row").at(pos(0))).must().file;
+        for col in 'A'..='I' {
+            assert_eq!(
+                cache(&changed, &format!("/Refs/{col}{row}")),
+                None,
+                "{sheet} {col}"
+            );
+        }
+        assert_eq!(
+            cache(&changed, &format!("/Refs/J{row}")).as_deref(),
+            Some("200")
+        );
+    }
+}

@@ -401,12 +401,19 @@ impl Results {
                     }
                     continue;
                 };
-                let kind = stack.last().map_or(General, |&(kind, _)| kind);
+                // Only a direct range argument can inherit its function's
+                // range semantics. Operators can force scalar intersection
+                // first, even inside SUM, ROWS, or a call on the other axis.
+                let kind = if arg {
+                    stack.last().map_or(General, |&(kind, _)| kind)
+                } else {
+                    General
+                };
                 if stack.iter().any(|&(_, reads_formula)| reads_formula) {
                     expressions.add(area, index);
                 }
                 let position = stack.iter().any(|(k, _)| matches!(k, Position | Cell));
-                if arg && kind == OtherAxis {
+                if kind == OtherAxis {
                     continue;
                 }
                 if area.sheet != last {
@@ -427,7 +434,7 @@ impl Results {
                 let reorder = translated
                     && lo != hi
                     && matches!(change,Change::Line{action:Action::Move{from,to},..} if (lo..=hi).contains(&from)||(lo..=hi).contains(&to));
-                let aggregate = arg && kind == Aggregate;
+                let aggregate = kind == Aggregate;
                 // A deletion can take data with it. Keep SUM and similar
                 // direct aggregates when the removed part was blank.
                 let lost = aggregate
@@ -443,16 +450,15 @@ impl Results {
                     || (resized || reorder)
                         && (!aggregate || self.inserted_data || lost || reorder && resized)
                     || (lo != hi
-                        && !aggregate
                         && !f.matrix
-                        && kind == General
+                        && !matches!(kind, Aggregate | Position | Length)
                         && (offset(area) != offset(f.at)
                             || named
                             || (moved && f.at.lo[d] != f.at.hi[d])))
                 {
                     pending.push(index);
                 }
-                if !(arg && matches!(kind, Position | Length)) {
+                if !matches!(kind, Position | Length) {
                     inputs.push((area, index));
                 }
             }
