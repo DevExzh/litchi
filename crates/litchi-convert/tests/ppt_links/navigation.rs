@@ -111,9 +111,17 @@ fn count_only_faithful_clicks_once() {
         ("frames", 0),
         ("skip", 6),
     ] {
+        let result = binary(name);
         assert_eq!(
-            binary(name).report.converted(Category::Hyperlinks),
+            result.report.converted(Category::Hyperlinks),
             count,
+            "{name}"
+        );
+        let back = convert(&result.output, FileFormat::Pptx, &Options::new()).unwrap();
+        let expected = if name == "frames" { 2 } else { count };
+        assert_eq!(
+            back.report.converted(Category::Hyperlinks),
+            expected,
             "{name}"
         );
     }
@@ -122,14 +130,9 @@ fn count_only_faithful_clicks_once() {
 #[test]
 fn repeated_shape_ids_do_not_exchange_tips() {
     let (deck, media) = reopen(&binary("no-meta-dup").output);
-    for (index, (frame, run)) in deck.slides[0]
-        .shapes
-        .iter()
-        .enumerate()
-        .map(|(i, _)| i as u32)
-        .zip([("A", "First"), ("B", "Second")])
-    {
-        let site = authoring::ClickSite::shape(0, index);
+    assert_eq!(deck.slides[0].shapes.len(), 2);
+    for (index, (frame, run)) in [("A", "First"), ("B", "Second")].into_iter().enumerate() {
+        let site = authoring::ClickSite::shape(0, index as u32);
         assert_eq!(media.screen_tips[&site], frame);
         assert_eq!(
             media.screen_tips[&authoring::ClickSite {
@@ -284,4 +287,32 @@ fn media_assets_keep_the_three_field_literal() {
         playback_losses: Vec::new(),
     };
     assert!(assets.parts.is_empty());
+}
+
+#[test]
+fn binary_script_targets_are_not_published_as_urls() {
+    use litchi_ppt::writer::{Builder, Hyperlink};
+    let mut builder = Builder::new();
+    let slide = builder.add_slide().unwrap();
+    let id = builder.add_hyperlink(Hyperlink::url("JaVaScRiPt:void(0)"));
+    builder
+        .add_textbox(slide, 10, 10, 100, 40, "Do not follow")
+        .unwrap();
+    builder.set_last_shape_hyperlink(slide, id).unwrap();
+    builder
+        .set_last_shape_text_hyperlink(slide, litchi_ppt::TextRange::new(0, 2).unwrap(), id)
+        .unwrap();
+    let ppt = builder.build().unwrap().to_bytes().unwrap();
+    let back = convert(&ppt, FileFormat::Pptx, &Options::new()).unwrap();
+    assert_eq!(back.report.converted(Category::Hyperlinks), 0);
+    let warnings: Vec<_> = back.report.findings_in(Category::Hyperlinks).collect();
+    assert_eq!(warnings.len(), 2);
+    assert!(
+        warnings
+            .iter()
+            .all(|f| f.to_string().contains("JaVaScRiPt:void(0)"))
+    );
+    let package = litchi_pptx::Package::from_bytes(&back.output).unwrap();
+    let deck = authoring::read(&package).unwrap();
+    assert!(deck.slides[0].shapes[0].click.is_none());
 }

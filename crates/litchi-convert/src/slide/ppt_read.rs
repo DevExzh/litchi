@@ -5,6 +5,7 @@
 //! from the `ClientTextbox` records or the slide-list text body they
 //! reference ([MS-PPT] 2.9.78), placeholders from the client data.
 
+mod actions;
 mod inheritance;
 mod sounds;
 use inheritance::{BulletLosses, BulletStyle, Level, MasterText, nondefault_wrap};
@@ -1402,12 +1403,8 @@ impl Reader<'_, '_, '_> {
             link
         });
 
-        if actions.iter().any(|a| lost_link(a, click.is_some())) {
-            self.recorder.unmapped(
-                Category::Hyperlinks,
-                location,
-                "unresolved shape hyperlink or hover action",
-            )?;
+        for action in &actions {
+            self.report_lost_action(action, click.is_some(), location, "shape")?;
         }
 
         // On save PowerPoint can replace a picture without a poster by a
@@ -1807,45 +1804,6 @@ impl Reader<'_, '_, '_> {
             },
             litchi_ppt::external_media::Object::CdAudio(_) => None,
         })
-    }
-
-    fn click(
-        &mut self,
-        interactions: &[litchi_ppt::Interaction],
-    ) -> Option<(Link, Option<String>)> {
-        let interaction = interactions
-            .iter()
-            .find(|interaction| interaction.trigger == litchi_ppt::InteractionTrigger::Click)?;
-        let hyperlinks = self.hyperlinks.as_ref()?;
-        if interaction.action == litchi_ppt::InteractionAction::CustomShow
-            || interaction.link_target == litchi_ppt::InteractionLinkTarget::CustomShow
-        {
-            let def = interaction.hyperlink(hyperlinks)?;
-            let name = def.location.as_ref().or(def.target.as_ref())?;
-            let show = *self.show_indices.get(name)?;
-            self.recorder.converted(Category::Hyperlinks, 1);
-            return Some((
-                Link::CustomShow(show),
-                def.extension.as_ref().and_then(|e| e.screen_tip.clone()),
-            ));
-        }
-        let click =
-            litchi_ppt::hyperlink::Click::resolve(interaction, hyperlinks, &self.slide_ids)?;
-        let link = match click.target {
-            litchi_ppt::hyperlink::Target::Url(url) => Link::Url(url),
-            litchi_ppt::hyperlink::Target::Slide(position) => Link::Slide(position.get()),
-            litchi_ppt::hyperlink::Target::Jump(jump) => match jump {
-                litchi_ppt::InteractionJump::NextSlide => Link::NextSlide,
-                litchi_ppt::InteractionJump::PreviousSlide => Link::PreviousSlide,
-                litchi_ppt::InteractionJump::FirstSlide => Link::FirstSlide,
-                litchi_ppt::InteractionJump::LastSlide => Link::LastSlide,
-                litchi_ppt::InteractionJump::LastSlideViewed => Link::LastSlideViewed,
-                litchi_ppt::InteractionJump::EndShow => Link::EndShow,
-                litchi_ppt::InteractionJump::None => return None,
-            },
-        };
-        self.recorder.converted(Category::Hyperlinks, 1);
-        Some((link, click.tooltip))
     }
 
     fn image(&mut self, blip: u32, location: Location) -> Result<Option<ImageRef>> {
@@ -2701,14 +2659,6 @@ impl Reader<'_, '_, '_> {
     }
 }
 
-fn lost_link(action: &litchi_ppt::Interaction, resolved: bool) -> bool {
-    use litchi_ppt::{InteractionAction, InteractionTrigger};
-    matches!(
-        action.action,
-        InteractionAction::Hyperlink | InteractionAction::Jump | InteractionAction::CustomShow
-    ) && (!resolved || action.trigger == InteractionTrigger::MouseOver)
-}
-
 struct TextLink {
     range: std::ops::Range<usize>,
     target: Link,
@@ -2741,13 +2691,7 @@ fn text_links(
     for interaction in interactions {
         let Some((target, tip)) = reader.click(std::slice::from_ref(&interaction.interaction))
         else {
-            if lost_link(&interaction.interaction, false) {
-                reader.recorder.unmapped(
-                    Category::Hyperlinks,
-                    location,
-                    "unresolved text hyperlink or hover action",
-                )?;
-            }
+            reader.report_lost_action(&interaction.interaction, false, location, "text")?;
             continue;
         };
         let start = usize::try_from(interaction.range.begin()).unwrap_or(0);
