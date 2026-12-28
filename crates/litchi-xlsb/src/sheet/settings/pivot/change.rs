@@ -137,8 +137,9 @@ impl Package {
                     }
                 }
             }
-            let data = cells(&book, ordinal, &new.areas, &areas, new.cells)?;
-            stage.replace_worksheet(&old.owner, data)?;
+            cells(
+                &mut stage, &old.owner, &book, ordinal, &new.areas, &areas, new.cells,
+            )?;
             let (id, cache) = parts::cache(&mut stage, &source)?;
             if cache != old.cache {
                 if let Some(reason) = control {

@@ -262,16 +262,9 @@ fn link_and_field_runs_take_formatting() {
             },
         ],
     );
-    // The link keeps its link style; a span inside it formats the text,
-    // and a span around the field formats the field.
+    assert!(changed.contains(r#"style:parent-style-name="Internet_20_link""#));
     assert!(
-        changed.contains(r#"text:style-name="Internet_20_link"><text:span text:style-name="T3">site</text:span></text:a>"#),
-        "{changed}"
-    );
-    assert!(
-        changed.contains(
-            r#"<text:span text:style-name="T3"><text:page-number>4</text:page-number></text:span>"#
-        ),
+        changed.contains(r#"text:style-name="T3"><text:a xlink:href="https://example.com">site</text:a></text:span>"#),
         "{changed}"
     );
     let scene = Scene::parse(&changed).unwrap();
@@ -282,9 +275,9 @@ fn link_and_field_runs_take_formatting() {
         .to_vec();
     assert_eq!(runs[0].kind(), RunKind::Link);
     assert_eq!(runs[0].href(), Some("https://example.com"));
-    assert_eq!(runs[0].link_text_style_name(), Some("T3"));
+    assert_eq!(runs[0].style_name(), Some("T3"));
     assert_eq!(runs[2].kind(), RunKind::Field);
-    assert_eq!(runs[2].style_name(), Some("T3"));
+    assert_eq!(runs[2].style_name(), Some("T4"));
     for run in [&runs[0], &runs[2]] {
         assert_eq!(styles.resolve_run(&common, run).bold(), Some(true));
     }
@@ -299,9 +292,9 @@ fn link_and_field_runs_take_formatting() {
         }],
     );
     assert!(refreshed.contains(
-        r#"<text:span text:style-name="T3"><text:page-number>5</text:page-number></text:span>"#
+        r#"<text:span text:style-name="T4"><text:page-number>5</text:page-number></text:span>"#
     ));
-    // A second format derives from the link's text span.
+    // A second format derives from the link's own style.
     let italic = apply(
         &changed,
         &[Change::SetTextProperties {

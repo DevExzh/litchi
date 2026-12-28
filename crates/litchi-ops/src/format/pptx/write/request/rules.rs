@@ -53,6 +53,51 @@ static PARAGRAPH_GLYPHS: [&str; 5] = [
     "subscript",
 ];
 pub(super) const REPLACEMENT_RULES: &[Rules] = &[
+    // A matching value is still an explicit override of the new preset.
+    Rules {
+        kinds: &[Kind::Chart],
+        rules: &[
+            Rule::Retain("preset", "legend"),
+            Rule::Retain("preset", "legendFont"),
+            Rule::Retain("preset", "axisFont"),
+            Rule::Retain("preset", "gridlines"),
+            Rule::Retain("preset", "title.color"),
+            Rule::Retain("preset", "colors"),
+            Rule::Retain("preset", "markerColor"),
+            Rule::Retain("preset", "varyColors"),
+            Rule::Retain("preset", "gradient"),
+            Rule::Retain("preset", "chartFill"),
+            Rule::Retain("preset", "plotFill"),
+            Rule::Retain("preset", "minorGridlines"),
+            Rule::Retain("preset", "axisLine"),
+            Rule::Retain("preset", "catAxisLine"),
+            Rule::Retain("preset", "valAxisLine"),
+            Rule::Retain("preset", "majorTickMark"),
+            Rule::Retain("preset", "minorTickMark"),
+            Rule::Retain("preset", "tickLabelPos"),
+            Rule::Retain("preset", "axisVisible"),
+            Rule::Retain("preset", "catAxisVisible"),
+            Rule::Retain("preset", "valAxisVisible"),
+            Rule::Retain("preset", "title.size"),
+            Rule::Retain("preset", "title.bold"),
+            Rule::Retain("preset", "dataLabels"),
+            Rule::Retain("preset", "labelPos"),
+            Rule::Retain("preset", "labelfont"),
+            Rule::Retain("preset", "labelFont.size"),
+            Rule::Retain("preset", "labelFont.color"),
+            Rule::Retain("preset", "chartborder"),
+            Rule::Retain("preset", "plotborder"),
+            Rule::Retain("preset", "roundedCorners"),
+            Rule::Retain("preset", "gapWidth"),
+        ],
+    },
+    Rules {
+        kinds: &[Kind::Table],
+        rules: &[
+            Rule::Covers("width", &["colWidths"], Code::InvalidArgument),
+            Rule::Covers("height", &["rowHeight"], Code::InvalidArgument),
+        ],
+    },
     Rules {
         kinds: &[Kind::Paragraph],
         rules: &[
@@ -63,6 +108,8 @@ pub(super) const REPLACEMENT_RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Cell],
         rules: &[
+            Rule::Covers("colspan", &["merge.right"], Code::InvalidArgument),
+            Rule::Covers("rowspan", &["merge.down"], Code::InvalidArgument),
             Rule::Paint("image", "fill"),
             Rule::Retain("fill", "opacity"),
         ],

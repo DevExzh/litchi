@@ -33,7 +33,7 @@ files are covered by the repository's Apache-2.0 license.
 | `connectors.ppt` | 7,168 | `0637b3cffb2469960d66306bf7d97e0dd424a87a9c25bb71e9d3247305ca271c` |
 | `elements.ppt` | 11,776 | `f63e73c693259906a3be05f3356887490573ec12a39f55af8d16dd2a1ed9a7da` |
 | `table.xlsb` | 5,771 | `4b6688f1b959dbfb98b3579c555201c9bdf1c716c9af9789aa9973a456103664` |
-| `comments.odp` | 2,156 | `e6d0e4b0ab1dd59acabb3ad9bd927d2118a927646efc885475481677bd6ad2ac` |
+| `comments.odp` | 2,182 | `3edc6b69218e252e486ab901ba203700f1dfffe06a66effd1ab8e40d2b451363` |
 | `layers.odg` | 908 | `118de79bef150787a5474aff373b4a0a8ab3980a3837192e25eaf458e8761d04` |
 | `frames.oth` | 1,639 | `3ba59ef90e5fab2ef93596e443302eaff52b6cf5e668c08fc9ad700fb3b0b665` |
 | `marks.doc` | 15,360 | `b860525a42511dddd25afa633f0c2766f2cb87e4963ca7f6ae1983e750ba2e4e` |

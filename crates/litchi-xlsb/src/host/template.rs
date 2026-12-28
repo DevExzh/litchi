@@ -14,5 +14,5 @@ pub(crate) fn core() -> &'static str {
 
 /// Return the default Office theme used by newly authored workbooks.
 pub(crate) fn theme() -> &'static str {
-    include_str!("resources/generated/theme/theme1.xml")
+    litchi_drawingml::theme::EXCEL_THEME
 }

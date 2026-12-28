@@ -638,6 +638,14 @@ pub(crate) fn maintain_index(
     Ok(Some(encode_anchors(&after_scan, limits)?))
 }
 
+/// Check that every offset in an index points to its first cell record.
+pub(crate) fn verify(index: &[u8], worksheet: &[u8], limits: Limits) -> Result<()> {
+    let limits = limits.validate()?;
+    let parsed = BinaryIndex::parse(index, limits)?;
+    let scan = scan_worksheet(worksheet, limits)?;
+    bind_anchors(parsed, scan, worksheet.len(), limits, true).map(drop)
+}
+
 /// Generate a canonical worksheet binary index from an already serialized
 /// worksheet part. Empty worksheets receive one empty `BrtIndexBlock` followed
 /// by `BrtIndexPartEnd`, as required by `SHEETINDEX`.

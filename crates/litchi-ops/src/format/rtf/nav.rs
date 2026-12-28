@@ -515,6 +515,25 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::Paragraph, Kind::Break) => {
+                let Some(paragraph) = parent.body_paragraph() else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                let range = paragraph.text_range();
+                let all = doc.breaks();
+                let start = all.partition_point(|b| b.0 < range.start);
+                let end = all.partition_point(|b| b.0 <= range.end);
+                let Some(index) = pick(select, end - start) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.and_then(|i| {
+                    Some(parent.child(
+                        Kind::Break,
+                        Item::Break(all.get(start + i)?.1),
+                        Position::new(i),
+                    ))
+                })))
+            },
             (Kind::Paragraph, Kind::Tab) => {
                 let Some(paragraph) = parent.body_paragraph() else {
                     return Ok(Lookup::NotApplicable);

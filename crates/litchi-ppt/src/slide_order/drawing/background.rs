@@ -537,6 +537,37 @@ impl Transaction {
 }
 
 impl BackgroundEdit {
+    /// New slides follow the master until given a local background.
+    pub(in crate::slide_order) fn on_new_slide(
+        &self,
+        page: &[u8],
+        limits: crate::SourceLimits,
+    ) -> Result<Vec<u8>> {
+        if matches!(self.paint, Some(DrawingChange::Fill(None))) {
+            return Ok(page.to_vec());
+        }
+        let shape = background(page, limits)?;
+        let limits = crate::odraw::limits_for_source(limits);
+        let edits = self.edits(&Self::default(), true, &properties(shape, limits)?)?;
+        if edits.iter().any(DrawingChange::is_bitmap) {
+            return Err(unsupported(
+                "set picture backgrounds after inserting the slide",
+            ));
+        }
+        let result = super::rewrite_fill(
+            shape,
+            &edits,
+            limits,
+            &Defaults::default(),
+            false,
+            (0, false),
+            None,
+        )?;
+        let mut after = replace_nested(page, PATH, wire::payload(&result)?)?;
+        after[36] &= !FOLLOW_BACKGROUND;
+        Ok(after)
+    }
+
     fn opaque(rgb: [u8; 3]) -> Self {
         Self {
             paint: Some(DrawingChange::Fill(Some(rgb))),

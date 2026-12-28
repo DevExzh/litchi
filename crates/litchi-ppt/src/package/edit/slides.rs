@@ -2,6 +2,38 @@
 use super::{Edit, NewSlide, Position, Result};
 
 impl Edit {
+    /// Apply a reading direction or proofing language to all of a slide's
+    /// speaker notes, including the final paragraph mark.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a missing notes page or a body without one editable text box.
+    pub fn set_notes_format(
+        &mut self,
+        slide: Position,
+        direction: Option<crate::text_run::ParagraphTextDirection>,
+        language: Option<crate::text_edit::TextLanguage>,
+    ) -> Result<()> {
+        self.stage(1, |tx| tx.set_notes_format(slide, direction, language))
+    }
+
+    /// Insert text before a zero-based paragraph, appending past the last
+    /// paragraph or filling an empty body. Separate paragraphs with CR.
+    /// The returned UTF-16 range includes the new final paragraph mark.
+    ///
+    /// # Errors
+    ///
+    /// Refuses empty text, a trailing paragraph mark, missing shapes and
+    /// insertions whose fields or text annotations cannot be moved safely.
+    pub fn insert_paragraphs(
+        &mut self,
+        target: super::Target,
+        index: Position,
+        text: &str,
+    ) -> Result<std::ops::Range<usize>> {
+        self.stage(1, |edit| edit.insert_paragraphs(target, index, text))
+    }
+
     /// Apply linear gradients to distinct top-level shapes on one slide.
     ///
     /// # Errors
@@ -138,7 +170,21 @@ impl Edit {
     pub fn insert_slides<'a>(
         &mut self,
         position: Position,
-        mut slides: impl ExactSizeIterator<Item = NewSlide<'a>>,
+        slides: impl ExactSizeIterator<Item = NewSlide<'a>>,
+    ) -> Result<()> {
+        self.insert_slides_with_settings(position, slides.map(|slide| (slide, Default::default())))
+    }
+
+    /// Insert consecutive slides with timing and background settings in one revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::insert_slides`] or a refusal for a background
+    /// requiring an existing picture or a picture store.
+    pub fn insert_slides_with_settings<'a>(
+        &mut self,
+        position: Position,
+        mut slides: impl ExactSizeIterator<Item = (NewSlide<'a>, crate::slide_order::SlideSettings<'a>)>,
     ) -> Result<()> {
         self.stage(slides.len(), |inner| {
             inner.insert_slides(position, &mut slides)
@@ -208,8 +254,31 @@ impl Edit {
         paragraph: Position,
         tabs: &[crate::TextTabStop],
     ) -> Result<()> {
+        self.set_paragraph_ruler(
+            target,
+            paragraph.get()..paragraph.get().saturating_add(1),
+            None,
+            None,
+            Some(tabs),
+        )
+    }
+
+    /// Set the ruler of a zero-based, half-open paragraph range. Offsets
+    /// are in master units and the indent is relative to the left margin.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid bounds or settings shared with unselected paragraphs.
+    pub fn set_paragraph_ruler(
+        &mut self,
+        target: super::Target,
+        paragraphs: std::ops::Range<usize>,
+        margin: Option<i16>,
+        indent: Option<i16>,
+        tabs: Option<&[crate::TextTabStop]>,
+    ) -> Result<()> {
         self.stage(1, |inner| {
-            inner.set_text_indentation(target, Some(paragraph), None, None, Some(tabs))
+            inner.set_text_indentation(target, Some(paragraphs), margin, indent, tabs)
         })
     }
 }

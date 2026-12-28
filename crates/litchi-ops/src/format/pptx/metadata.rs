@@ -169,6 +169,7 @@ impl Pptx {
             revision: None,
             resumed: self.0.resumed,
             unsigned_promotion: OnceLock::new(),
+            equations: std::sync::Mutex::new(None),
             cells: std::sync::Mutex::new(None),
             notes: std::sync::Mutex::new(None),
         }))

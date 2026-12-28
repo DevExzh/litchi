@@ -16,11 +16,11 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     prop("linked", ValueType::Text, READ_SET_ADD),
     read("autoRedefine", ValueType::Bool),
     read("hidden", ValueType::Bool),
-    read("qFormat", ValueType::Bool),
-    read("uiPriority", ValueType::Int),
-    read("semiHidden", ValueType::Bool),
-    read("unhideWhenUsed", ValueType::Bool),
-    read("locked", ValueType::Bool),
+    prop("qFormat", ValueType::Bool, READ_SET_ADD),
+    prop("uiPriority", ValueType::Int, READ_SET_ADD),
+    prop("semiHidden", ValueType::Bool, READ_SET_ADD),
+    prop("unhideWhenUsed", ValueType::Bool, READ_SET_ADD),
+    prop("locked", ValueType::Bool, READ_SET_ADD),
     read("customStyle", ValueType::Bool),
     prop("font", ValueType::Text, READ_SET_ADD),
     prop("font.ea", ValueType::Text, READ_SET_ADD),
@@ -60,6 +60,8 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     prop("lang.latin", ValueType::Text, READ_SET_ADD),
     prop("lang.ea", ValueType::Text, READ_SET_ADD),
     prop("lang.cs", ValueType::Text, READ_SET_ADD),
+    prop("vertAlign", ValueType::Token(&VERT_ALIGN), READ_SET_ADD),
+    prop("shading", ValueType::Text, READ_SET_ADD),
     prop("align", ValueType::Token(&ALIGNMENT), READ_SET_ADD),
     prop("spaceBefore", ValueType::Length(SPACING), READ_SET_ADD),
     prop("spaceAfter", ValueType::Length(SPACING), READ_SET_ADD),
@@ -79,6 +81,10 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     prop("keepLines", ValueType::Bool, READ_SET_ADD),
     prop("pageBreakBefore", ValueType::Bool, READ_SET_ADD),
     prop("lineRule", ValueType::Token(&LINE_RULE), READ_SET_ADD),
+    prop("lineSpacing", ValueType::Text, READ_SET_ADD),
+    prop("snapToGrid", ValueType::Bool, READ_SET_ADD),
+    prop("bidi", ValueType::Bool, READ_SET_ADD),
+    prop("direction", ValueType::Token(&DIRECTION), READ_SET_ADD),
     read("basedOn.path", ValueType::Text),
     prop("widowControl", ValueType::Bool, READ_SET_ADD),
     prop("contextualSpacing", ValueType::Bool, READ_SET_ADD),
@@ -94,4 +100,4 @@ pub(crate) static STYLE_PROPS: &[PropSpec] = &[
     prop("autoSpaceDN", ValueType::Bool, READ_SET_ADD),
 ];
 
-pub(crate) const STYLE_PARAGRAPH: usize = 41;
+pub(crate) const STYLE_PARAGRAPH: usize = 43;

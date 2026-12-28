@@ -545,9 +545,7 @@ impl Writer<'_, '_, '_> {
             }
             names.push(name.to_lowercase());
             let mut definition = StyleDefinition::new(kind, name);
-            definition.flags.hidden = style.hidden;
-            definition.flags.semi_hidden = style.semi_hidden;
-            definition.flags.quick_format = style.quick_format;
+            formatting::style_properties(&mut definition, style);
             if let Ok(slot) = self.builder.add_style(definition) {
                 self.style_slots[index] = Some(slot);
             }
