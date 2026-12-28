@@ -38,6 +38,7 @@ pub(crate) enum Setter {
     /// A graphic style property and any associated mode attributes.
     Graphic(litchi_odf_common::drawing::GraphicAttribute),
     Table(litchi_odp::scene::TableAttribute),
+    Span(u8),
     Strike,
     Align,
     /// Bold, through a derived automatic style.
@@ -183,6 +184,11 @@ const fn table_props<const N: usize, const A: usize>(
             let (setter, spec) = extra[i - base.len()];
             *entry = Entry::read(spec);
             entry.access = Access::Set(setter);
+            if matches!(setter, Setter::Span(_)) {
+                entry.spec.access.get = false;
+            }
+        } else if same_name(entry.spec.name, "colSpan") || same_name(entry.spec.name, "rowSpan") {
+            entry.access = Access::Set(Setter::Span(i as u8));
         } else if same_name(entry.spec.name, "zorder") {
             entry.access = Access::Set(Setter::ZIndex);
             entry.constraint = Constraint::Int {
@@ -244,7 +250,7 @@ static CELL: Properties<{ CELL_BASE.len() + super::table::CELL.len() + 1 }, 5> =
 );
 
 pub(super) static TABLE_PROPS: &[PropSpec] = &TABLE.specs;
-pub(super) static CELL_PROPS: &[PropSpec] = CELL.specs.split_at(CELL.specs.len() - 1).0;
+pub(super) static CELL_PROPS: &[PropSpec] = CELL.specs.split_at(CELL.specs.len() - 3).0;
 
 pub(super) fn table_setters(cell: bool) -> &'static [Option<Setter>] {
     if cell { &CELL.setters } else { &TABLE.setters }
@@ -487,13 +493,7 @@ pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_C
     crate::registry::Table::new(write_entries(FRAME_PROPS, GEOMETRY), []);
 pub(crate) const GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(GROUP_PROPS, &["name"]), []);
-static PARAGRAPH: Properties<PARAGRAPH_WRITE_COUNT, 0> = {
-    let mut entries = text_entries(
-        PARAGRAPH_PROPS,
-        CHARACTER_KEYS,
-        super::spec::PARAGRAPH_PLAIN.len(),
-        super::text::PARAGRAPH,
-    );
+const fn insertable<const N: usize>(mut entries: [Entry<Setter>; N]) -> Properties<N, 0> {
     let mut i = 0;
     while i < entries.len() {
         if let Access::Set(setter) = entries[i].access {
@@ -502,16 +502,20 @@ static PARAGRAPH: Properties<PARAGRAPH_WRITE_COUNT, 0> = {
         i += 1;
     }
     compact(entries, [])
-};
-static RUN: Properties<RUN_WRITE_COUNT, 0> = compact(
-    text_entries(
-        RUN_PROPS,
-        CHARACTER_KEYS,
-        super::spec::RUN_PLAIN.len(),
-        super::text::RUN,
-    ),
-    [],
-);
+}
+
+static PARAGRAPH: Properties<PARAGRAPH_WRITE_COUNT, 0> = insertable(text_entries(
+    PARAGRAPH_PROPS,
+    CHARACTER_KEYS,
+    super::spec::PARAGRAPH_PLAIN.len(),
+    super::text::PARAGRAPH,
+));
+static RUN: Properties<RUN_WRITE_COUNT, 0> = insertable(text_entries(
+    RUN_PROPS,
+    CHARACTER_KEYS,
+    super::spec::RUN_PLAIN.len(),
+    super::text::RUN,
+));
 pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(NOTES_PROPS, NOTES_WRITABLE), []);
 
@@ -647,6 +651,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "connector",
     "picture",
     "paragraph",
+    "run",
     "hyperlink",
     "linebreak",
 ];

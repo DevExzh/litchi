@@ -28,6 +28,8 @@ enum Pointer {
     StartTag,
     /// Wrap this plain-text range in a new `text:span`.
     Wrap,
+    /// The link writer combines formatting, replacement text and target changes.
+    Link,
 }
 
 /// Keep first-use order for style names and locate repeated edits without
@@ -49,7 +51,33 @@ struct Format {
     properties: TextPropertyUpdate,
 }
 
-impl Planner<'_> {
+impl<'a> Planner<'a> {
+    /// An explicit span preserves the run boundary even without a style.
+    pub(super) fn insert_run(
+        &mut self,
+        story: &StoryRef,
+        paragraph: usize,
+        index: usize,
+        text: &str,
+    ) -> Result<()> {
+        if let Some((row, col)) = story.cell {
+            self.table_cell(&story.object, row, col)?;
+        }
+        let p = self.paragraph(story, paragraph)?;
+        if index > p.runs.len() {
+            return Err(missing("run"));
+        }
+        let prefix = self.text_prefix()?;
+        let body = super::encode(prefix, text)?.markup;
+        let markup = format!("<{prefix}:span>{body}</{prefix}:span>");
+        if p.empty {
+            return self.expand(p.range.clone(), &markup);
+        }
+        let at = p.runs.get(index).map_or(p.content.end, |r| r.range.start);
+        self.push(at..at, Fragment::Markup(markup));
+        Ok(())
+    }
+
     pub(super) fn set_text_properties(
         &mut self,
         story: &StoryRef,
@@ -79,38 +107,26 @@ impl Planner<'_> {
             ),
             Some(run) => {
                 let selected = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
-                match (selected.kind, &selected.inner_span) {
-                    // A span, or the span that formats a field: derive its style.
-                    (RunKind::Span, _) => (
+                match selected.kind {
+                    RunKind::Link => {
+                        self.link_edit(selected)?;
+                        (
+                            selected.range.clone(),
+                            Pointer::Link,
+                            "text",
+                            selected
+                                .link_text_style_name()
+                                .or(selected.style_name())
+                                .map(str::to_owned),
+                        )
+                    },
+                    _ if selected.kind == RunKind::Span || selected.wrapped.is_some() => (
                         selected.start_tag.clone(),
                         Pointer::StartTag,
                         "text",
                         selected.style_name.clone(),
                     ),
-                    (RunKind::Field, _) if selected.field.is_some() => (
-                        selected.start_tag.clone(),
-                        Pointer::StartTag,
-                        "text",
-                        selected.style_name.clone(),
-                    ),
-                    // Plain text and a bare field: a new span wraps them.
-                    (RunKind::Text | RunKind::Field, _) => {
-                        (selected.range.clone(), Pointer::Wrap, "text", None)
-                    },
-                    // A link keeps its own (link character) style: the span
-                    // its content is, or a new one inside it, carries the
-                    // text's formatting.
-                    (RunKind::Link, Some((tag, style))) => {
-                        (tag.clone(), Pointer::StartTag, "text", style.clone())
-                    },
-                    (RunKind::Link, None) => {
-                        if selected.content.is_empty() {
-                            return Err(unsupported(
-                                "an empty ODP hyperlink run has no text to format",
-                            ));
-                        }
-                        (selected.content.clone(), Pointer::Wrap, "text", None)
-                    },
+                    _ => (selected.range.clone(), Pointer::Wrap, "text", None),
                 }
             },
         };
@@ -211,13 +227,15 @@ impl Planner<'_> {
                 .base
                 .as_deref()
                 .and_then(|name| styles.get(format.family, name));
-            if base.is_some_and(|style| {
-                style.text.satisfies(&format.properties)
-                    && format
-                        .properties
-                        .align
-                        .is_none_or(|align| style.paragraph_align == Some(align))
-            }) {
+            if format.pointer == Pointer::StartTag
+                && base.is_some_and(|style| {
+                    style.text.satisfies(&format.properties)
+                        && format
+                            .properties
+                            .align
+                            .is_none_or(|align| style.paragraph_align == Some(align))
+                })
+            {
                 continue;
             }
             let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
@@ -239,6 +257,26 @@ impl Planner<'_> {
                         Some(name.clone()),
                     );
                 },
+                Pointer::Link => {
+                    let run = self.links[&format.range.start].run;
+                    let mut inner = Vec::new();
+                    for old in &run.nested_styles {
+                        let definition = self.derive_format(
+                            styles.get("text", old),
+                            "text",
+                            Some(old),
+                            &format.properties.changes(style, fo),
+                            style,
+                        )?;
+                        inner.push(derived.intern(style, "text", definition, &targets)?);
+                    }
+                    let edit = self
+                        .links
+                        .get_mut(&format.range.start)
+                        .expect("staged link");
+                    edit.style = Some(name);
+                    edit.inner_styles = inner;
+                },
                 Pointer::Wrap => {
                     // A text set of the same run in this plan is folded
                     // into the wrapper; a deleted run needs none.
@@ -246,17 +284,15 @@ impl Planner<'_> {
                         .edits
                         .iter()
                         .position(|(range, _)| *range == format.range);
-                    let inner = match staged {
-                        Some(position) => {
-                            let (_, fragment) = self.edits.remove(position);
-                            fragment.bytes(self.xml).to_owned()
-                        },
-                        None => self.xml[format.range.clone()].to_owned(),
-                    };
+                    let replacement = staged.map(|position| self.edits.remove(position).1);
+                    let inner = replacement
+                        .as_ref()
+                        .map_or(&self.xml[format.range.clone()], |f| f.bytes(self.xml));
                     let markup = format!(
-                        "<{text}:span {text}:style-name=\"{}\">{inner}</{text}:span>",
+                        r#"<{text}:span {text}:style-name="{}">{inner}</{text}:span>"#,
                         escape_attribute(&name)
                     );
+
                     self.push(format.range, Fragment::Markup(markup));
                 },
             }
@@ -403,6 +439,10 @@ impl Planner<'_> {
             definitions.push_str(&definition);
         }
         pages.apply(self, &styles, &mut definitions, derived.used, &mut targets)?;
+        self.insert_styles(definitions)
+    }
+
+    fn insert_styles(&mut self, definitions: String) -> Result<()> {
         if definitions.is_empty() {
             return Ok(());
         }

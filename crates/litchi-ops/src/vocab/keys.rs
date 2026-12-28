@@ -417,7 +417,7 @@ pub const COL_LAST: PropKey<i64> = PropKey::new("colLast");
 /// `colSpaces` (string, read only): section in doc, docx.
 pub const COL_SPACES: PropKey<Text> = PropKey::new("colSpaces");
 
-/// `colSpan` (int, read only): tc in odp.
+/// `colSpan` (int): tc in odp.
 pub const COL_SPAN: PropKey<i64> = PropKey::new("colSpan");
 
 /// `colWidths` (string): table in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
@@ -999,7 +999,7 @@ pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 /// `keepNext` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
 
-/// `kern` (int): paragraph, placeholder, run, shape, style in doc, docx, pptx, rtf.
+/// `kern` (int): paragraph, placeholder, run, shape, style in doc, docx, odp, pptx, rtf.
 pub const KERN: PropKey<i64> = PropKey::new("kern");
 
 /// `kerning` (bool): placeholder, run, shape in odp.
@@ -1668,7 +1668,7 @@ pub const ROW_GROUPS: PropKey<Text> = PropKey::new("rowGroups");
 /// `rowHeight` (length): table in odp, ppt, pptx.
 pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
 
-/// `rowSpan` (int, read only): tc in odp.
+/// `rowSpan` (int): tc in odp.
 pub const ROW_SPAN: PropKey<i64> = PropKey::new("rowSpan");
 
 /// `rows` (int | string): drawing, pivottable, table in doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -7052,10 +7052,10 @@ pub mod media {
 pub mod merge {
     use super::*;
 
-    /// `merge.down` (int): tc in pptx.
+    /// `merge.down` (int): tc in odp, pptx.
     pub const DOWN: PropKey<i64> = PropKey::new("merge.down");
 
-    /// `merge.right` (int): tc in pptx.
+    /// `merge.right` (int): tc in odp, pptx.
     pub const RIGHT: PropKey<i64> = PropKey::new("merge.right");
 }
 
@@ -9955,7 +9955,7 @@ pub mod run {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `kern` (int), scoped to the `run` element.
-    /// Declared by doc, docx, pptx, rtf.
+    /// Declared by doc, docx, odp, pptx, rtf.
     pub const KERN: PropKey<i64> = PropKey::new("kern");
 
     /// `kerning` (bool), scoped to the `run` element.
@@ -12932,7 +12932,7 @@ pub mod tc {
     /// Declared by odp, ppt, pptx.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
-    /// `colSpan` (int, read only), scoped to the `tc` element.
+    /// `colSpan` (int), scoped to the `tc` element.
     /// Declared by odp.
     pub const COL_SPAN: PropKey<i64> = PropKey::new("colSpan");
 
@@ -12949,7 +12949,7 @@ pub mod tc {
     pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 
     /// `direction` (enum), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const DIRECTION: PropKey<tokens::tc::Direction> = PropKey::new("direction");
 
     /// `fill` (color | string), scoped to the `tc` element.
@@ -12977,7 +12977,7 @@ pub mod tc {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `lineSpacing` (string), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
 
     /// `opacity` (number | string), scoped to the `tc` element.
@@ -12988,7 +12988,7 @@ pub mod tc {
     /// Declared by odp, ppt, pptx.
     pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
-    /// `rowSpan` (int, read only), scoped to the `tc` element.
+    /// `rowSpan` (int), scoped to the `tc` element.
     /// Declared by odp.
     pub const ROW_SPAN: PropKey<i64> = PropKey::new("rowSpan");
 
@@ -13001,11 +13001,11 @@ pub mod tc {
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `spaceAfter` (length | string), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const SPACE_AFTER: PropKey<Text> = PropKey::new("spaceAfter");
 
     /// `spaceBefore` (length | string), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const SPACE_BEFORE: PropKey<Text> = PropKey::new("spaceBefore");
 
     /// `strike` (enum), scoped to the `tc` element.
@@ -13085,11 +13085,11 @@ pub mod tc {
     pub const BORDER_TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
     /// `merge.down` (int), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const MERGE_DOWN: PropKey<i64> = PropKey::new("merge.down");
 
     /// `merge.right` (int), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const MERGE_RIGHT: PropKey<i64> = PropKey::new("merge.right");
 
     /// `padding.bottom` (length), scoped to the `tc` element.
@@ -14447,6 +14447,12 @@ pub mod odp {
     }
     pub mod tc {
         use super::super::*;
+        /// `spaceAfter` in `odp`'s `tc` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
+        /// `spaceBefore` in `odp`'s `tc` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
         /// `underline` in `odp`'s `tc` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");

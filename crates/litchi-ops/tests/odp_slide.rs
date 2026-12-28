@@ -275,7 +275,7 @@ fn background_replaces_transparency_and_visibility_and_clears_lone_colours() {
     for attrs in [
         format!(r#"{original} d:opacity="30%""#),
         format!(r#"{original} d:opacity-name="faded""#),
-        format!(r#"{original} p:background-visible="false""#),
+        format!(r#"{original} p:background-visible="true""#),
         r##"d:fill-color="#00ff00""##.into(),
     ] {
         for file in presentations(&FLAT.replace(original, &attrs)) {
@@ -291,9 +291,10 @@ fn background_replaces_transparency_and_visibility_and_clears_lone_colours() {
                     .split_once("/>")
                     .unwrap()
                     .0;
-                assert!(
-                    !copy.contains("d:opacity")
-                        && !copy.contains(r#"p:background-visible="false""#)
+                assert!(!copy.contains("d:opacity"));
+                assert_eq!(
+                    copy.contains(r#"p:background-visible="false""#),
+                    input != "none"
                 );
                 assert_eq!(copy.contains("d:fill-color"), input != "none");
                 assert!(data.contains(&attrs));
@@ -475,5 +476,34 @@ fn setting_the_projected_fill_keeps_the_original_colour_spelling() {
                 .unwrap();
             check(result.file(), path, "fill", "#FFFFFF");
         }
+    }
+}
+
+#[test]
+fn comment_attribute_fallbacks_resolve_the_office_namespace() {
+    let alias = r#"<c:annotation xmlns:c="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:office="urn:private" office:author="private" c:author="Jane" c:create-date="2026-03-12T01:00:00Z" office:create-date="other"><text:p>Body</text:p></c:annotation>"#;
+    for file in presentations(&FLAT.replace("</d:page>", &format!("{alias}</d:page>"))) {
+        check(&file, "/slide[1]/comment[1]", "author", "Jane");
+        check(
+            &file,
+            "/slide[1]/comment[1]",
+            "date",
+            "2026-03-12T01:00:00Z",
+        );
+    }
+}
+
+#[test]
+fn a_notes_footer_is_not_a_speaker_notes_target() {
+    for file in presentations(&FLAT.replace("class=\"notes\"", "class=\"footer\"")) {
+        assert!(file.get("/slide[1]/notes").is_err());
+    }
+}
+
+#[test]
+fn a_list_and_a_foreign_paragraph_have_distinct_comment_roles() {
+    let page = r#"<a:annotation xmlns:a="http://openoffice.org/2009/office" xmlns:x="urn:private"><x:p>private</x:p><text:list><text:list-item><text:p>Item</text:p></text:list-item></text:list></a:annotation></d:page>"#;
+    for file in presentations(&FLAT.replace("</d:page>", page)) {
+        check(&file, "/slide[1]/comment[1]", "text", "Item");
     }
 }
