@@ -364,6 +364,7 @@ impl<'source> ContentTypesPlan<'source> {
         let mut mapping_count = 0usize;
         let mut removal_start = None;
         let mut removed_events = 0usize;
+        let mut previous_text = false;
         let mut removals_ranges = Vec::new();
         removals_ranges
             .try_reserve_exact(removal_selector_count)
@@ -431,6 +432,7 @@ impl<'source> ContentTypesPlan<'source> {
                             let part_name = override_part_name(element, decoder)?;
                             let Some(index) = find_pack_uri(removals, &removal_order, &part_name)
                             else {
+                                previous_text = false;
                                 continue;
                             };
                             if matched_removals[index] {
@@ -448,6 +450,7 @@ impl<'source> ContentTypesPlan<'source> {
                             let Some(index) =
                                 find_default(&default_removals, &default_order, &extension)
                             else {
+                                previous_text = false;
                                 continue;
                             };
                             if matched_defaults[index] {
@@ -499,6 +502,13 @@ impl<'source> ContentTypesPlan<'source> {
                     | Event::Decl(_)
                     | Event::PI(_)
                     | Event::GeneralRef(_) => {},
+                }
+                // Two retained text runs separated only by removed mappings
+                // become a single event in the published XML.
+                if removal_start.is_none() {
+                    let text = matches!(event, Event::Text(_));
+                    removed_events += usize::from(previous_text && text);
+                    previous_text = text;
                 }
                 (root_start_event, root_empty_event)
             };

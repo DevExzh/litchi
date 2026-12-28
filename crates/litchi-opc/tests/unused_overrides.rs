@@ -354,8 +354,12 @@ fn paired_types() -> litchi_opc::OwnedContentTypes {
         ct::OPC_RELATIONSHIPS,
         ct::WML_DOCUMENT
     );
+    manifest_token(&types)
+}
+
+fn manifest_token(types: &str) -> litchi_opc::OwnedContentTypes {
     let limits = SourceLimits::default();
-    OpcPackage::from_bytes(&with_manifest(&types), limits)
+    OpcPackage::from_bytes(&with_manifest(types), limits)
         .unwrap()
         .source_content_types(limits)
         .unwrap()
@@ -422,4 +426,38 @@ fn adding_an_uncovered_property_part_preserves_unused_declarations() {
             .contains("<!--retain-->")
     );
     assert!(after.has_part_override(&PackURI::new("/other.xml").unwrap()));
+}
+
+#[test]
+fn removal_counts_whitespace_joined_across_adjacent_mappings() {
+    let limits = SourceLimits::default();
+    let name = PackURI::new("/docProps/app.xml").unwrap();
+    let other = PackURI::new("/other.xml").unwrap();
+    let original = paired_types();
+    let raw = std::str::from_utf8(original.bytes()).unwrap();
+    let source = manifest_token(
+        &raw.replace(KEPT, &format!("\n{KEPT}"))
+            .replace("</ct:Override><ct:Default", "</ct:Override>\n<ct:Default"),
+    );
+    for replace in [false, true] {
+        let edit = ContentTypeEdit {
+            part_name: &name,
+            content_type: ct::OFC_EXTENDED_PROPERTIES,
+        };
+        let additions = replace.then_some(edit);
+        let plan = || {
+            source
+                .plan_edit(additions.as_slice(), &[other.clone(), name.clone()], limits)
+                .unwrap()
+        };
+        let after = plan().materialize(limits).unwrap();
+        let measured = after.plan_edit(&[], &[], limits).unwrap().event_count();
+        assert_eq!(plan().event_count(), measured);
+        let exact = SourceLimits::builder()
+            .max_events(measured)
+            .unwrap()
+            .build()
+            .unwrap();
+        assert!(plan().materialize(exact).is_ok());
+    }
 }
