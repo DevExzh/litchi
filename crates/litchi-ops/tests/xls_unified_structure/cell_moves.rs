@@ -554,3 +554,37 @@ fn unchanged_formula_inputs_keep_numeric_and_string_results() {
         assert_eq!(property(&file, path, "cachedValue"), None, "{path}");
     }
 }
+
+#[test]
+fn excel_keeps_a_single_anchor_for_backward_references_at_the_cut() {
+    for (kind, key) in [("cf", "formula"), ("validation", "formula1")] {
+        for (target, expression, selection, direction, expected) in [
+            ("D23:D24", "B2>1", "/Data/B3:B4", "down", "B2>1"),
+            (
+                "D11:D12",
+                "SUM(B2:B7)>1",
+                "/Data/B3:B4",
+                "down",
+                "SUM(B2:B9)>1",
+            ),
+            ("W4:X4", "B2>1", "/Data/C2:D2", "right", "B2>1"),
+            ("T1:X1", "C2>1", "/Data/C2:D2", "left", "#REF!>1"),
+            (
+                "V2:W2",
+                "SUM(B2:G2)>1",
+                "/Data/C2:D2",
+                "right",
+                "SUM(B2:I2)>1",
+            ),
+        ] {
+            let source = with_rule(kind, target, expression);
+            let commit = source.apply(shift(selection, direction)).unwrap();
+            let actual = property(&reopen(commit.file()), &format!("/Data/{kind}[1]"), key);
+            assert_eq!(
+                actual,
+                Some(format!("({expected})")),
+                "{target}, {direction}"
+            );
+        }
+    }
+}

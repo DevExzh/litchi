@@ -136,8 +136,13 @@ impl Band {
             // Offsets are affine between the shift boundaries. Test both
             // ends of each interval, including wrapping and pinned edges,
             // instead of walking every cell in a whole column.
-            self.samples(&mut rows, area, true, [a, b], x, y);
-            self.samples(&mut cols, area, false, [x & 255, y & 255], x, y);
+            let origins = if targets.len() == 1 && matches!(origin, Origin::Local) {
+                self.rule_origins(area, a, x, matches!(span, Span::Cell { .. }))?
+            } else {
+                area
+            };
+            self.samples(&mut rows, origins, true, [a, b], x, y);
+            self.samples(&mut cols, origins, false, [x & 255, y & 255], x, y);
             for &row in &rows {
                 for &col in &cols {
                     let point = Area::cell(row, col);
@@ -189,6 +194,30 @@ impl Band {
             dependencies::write_reference(tokens, span, external, next)?;
         }
         Ok(())
+    }
+
+    // Excel 2024 keeps the first formula in a single line beyond the
+    // edit when a backward reference reaches the cut only at the last
+    // cell. A vertical line that itself moves is split there instead.
+    // On a left shift, a deleted first input gives the entire trailing
+    // horizontal rule #REF!, even when later inputs survive.
+    fn rule_origins(self, area: Area, row: u16, col: u16, point: bool) -> Result<Area> {
+        let [start, end, _, _] = self.axes(self.area);
+        let [first, last, lo, hi] = self.axes(area);
+        if first <= end || first == last || lo != hi || (self.vertical && self.touches(area)) {
+            return Ok(area);
+        }
+        let (r, c) = resolve_shared_reference(row, col, Some((area.first_row, area.first_column)))
+            .map_err(|_| refused("invalid relative rule reference"))?;
+        let input = Area::cell(r, c & 255);
+        if !self.vertical && !self.insert && point && self.area.overlaps(input) {
+            return Ok(self.rect(first, first, lo, hi));
+        }
+        let relative = if self.vertical { 0x8000 } else { 0x4000 };
+        if col & relative != 0 && self.axes(input)[0].checked_add(last - first) == Some(start) {
+            return Ok(self.rect(first, last - 1, lo, hi));
+        }
+        Ok(area)
     }
 
     fn samples(self, out: &mut Vec<u16>, a: Area, row: bool, values: [u16; 2], x: u16, y: u16) {
