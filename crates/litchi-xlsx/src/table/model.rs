@@ -164,6 +164,17 @@ impl TableColumn {
         }
     }
 
+    /// The decoded totals row label, if present.
+    ///
+    /// # Errors
+    /// Returns an error for invalid SpreadsheetML escapes.
+    pub fn total_label(&self) -> crate::Result<Option<String>> {
+        self.totals_row_label
+            .as_deref()
+            .map(crate::raw::strings::decode_spreadsheet_text)
+            .transpose()
+    }
+
     /// The text of the heading cell, with the escapes of the stored name decoded.
     #[must_use]
     pub fn heading(&self) -> String {

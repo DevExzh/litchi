@@ -1,5 +1,7 @@
 //! Worksheet table ownership and its cell and package changes.
 
+mod totals;
+
 use super::{
     Commit, Edit, Event, Rect, Result, WorksheetLayout, attrs, invalid, malformed, splice,
 };
@@ -207,7 +209,13 @@ pub fn complete_columns(columns: &mut [(String, Option<Function>)]) -> Result<()
 
 /// The XML of a new table part.
 #[cold]
-fn markup(table: &NewTable, id: u32, strict: bool, totals: &[Option<String>]) -> Result<Vec<u8>> {
+fn markup(
+    table: &NewTable,
+    id: u32,
+    strict: bool,
+    totals: &[Option<String>],
+    labels: &[String],
+) -> Result<Vec<u8>> {
     use quick_xml::escape::escape;
     let namespace = if strict {
         "http://purl.oclc.org/ooxml/spreadsheetml/main"
@@ -238,6 +246,10 @@ fn markup(table: &NewTable, id: u32, strict: bool, totals: &[Option<String>]) ->
         xml += &format!(r#"<tableColumn id="{}" name="{}""#, i + 1, escape(&name));
         if let Some(function) = function {
             xml += &format!(r#" totalsRowFunction="{}""#, function.as_str());
+        }
+        if let Some(label) = labels.get(i).filter(|s| !s.is_empty()) {
+            let label = crate::workbook::edit::encoded_heading(label);
+            xml += &format!(r#" totalsRowLabel="{}""#, escape(&label));
         }
         if let Some(Some(formula)) = totals.get(i) {
             xml += &format!("><totalsRowFormula>{}", escape(formula));
@@ -299,7 +311,24 @@ impl Package {
     pub fn create_table(
         &self,
         sheet: usize,
+        table: NewTable,
+        options: EditOptions,
+    ) -> Result<(usize, Commit)> {
+        self.create_table_with_labels(sheet, table, &[], options)
+    }
+
+    /// Create a table with totals labels in column order.
+    ///
+    /// # Errors
+    /// As for [`Self::create_table`]. Labels also require a totals row and
+    /// may not share cells with functions or overwrite existing data.
+    #[doc(hidden)]
+    #[cold]
+    pub fn create_table_with_labels(
+        &self,
+        sheet: usize,
         mut table: NewTable,
+        labels: &[String],
         options: EditOptions,
     ) -> Result<(usize, Commit)> {
         let mut edit = self.edit_worksheet_settings(options)?;
@@ -317,6 +346,9 @@ impl Package {
         }
         if table.columns.len() != data.columns() as usize {
             return Err(invalid("table width does not match its columns"));
+        }
+        if labels.len() > table.columns.len() || (!labels.is_empty() && !table.total) {
+            return Err(total_refused("labels require a column in the totals row"));
         }
         let end = data.end().0;
         let first = data.start().row().get();
@@ -344,6 +376,21 @@ impl Package {
             if table.header {
                 let at = Address::at(first, col)?;
                 write_heading(&grid, &mut ws, at, name)?;
+            }
+            if let Some(label) = labels.get(i).filter(|s| !s.is_empty()) {
+                let at = Address::at(end, col)?;
+                let cell = grid.cell(at)?;
+                if function.is_some()
+                    || !matches!(cell.stored(), None | Some(crate::Cell::Empty))
+                        && !matches!(cell.stored(), Some(crate::Cell::Value(crate::Value::Text(t))) if t.as_str() == label)
+                {
+                    return Err(Error::refused(
+                        RefusalKind::UnsupportedProperty,
+                        "table_label",
+                        "a total label needs a free cell",
+                    ));
+                }
+                write_heading(&grid, &mut ws, at, label)?;
             }
             let Some(function) = function.filter(|_| table.total) else {
                 continue;
@@ -375,7 +422,7 @@ impl Package {
         }
         let cells = cells.commit()?.into_package();
         let layout = WorksheetLayout::for_settings(cells.opc().get_part(&uri)?.blob())?;
-        let data = markup(&table, id, layout.strict, &totals)?;
+        let data = markup(&table, id, layout.strict, &totals, labels)?;
         let mut index = 0;
         edit.staged.update_all(&mut |opc| {
             *opc = cells.opc().clone();

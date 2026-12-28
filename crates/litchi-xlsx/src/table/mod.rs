@@ -5,6 +5,7 @@
 //! regression coverage in `tests`.
 
 mod codec;
+pub(crate) use codec::with_column_tags;
 mod model;
 mod package;
 

@@ -122,7 +122,10 @@ impl TableParser {
         })
     }
 
-    fn parse(xml: &[u8]) -> Result<Option<Table>> {
+    fn parse(
+        xml: &[u8],
+        mut tags: Option<&mut Vec<std::ops::Range<usize>>>,
+    ) -> Result<Option<Table>> {
         let mut reader = NsReader::from_reader(xml);
         reader.config_mut().trim_text(false);
         reader.config_mut().check_end_names = true;
@@ -138,6 +141,7 @@ impl TableParser {
                 return Err(limit("table XML event count"));
             }
             let decoder = reader.decoder();
+            let start = reader.buffer_position() as usize;
             let event = reader.read_event().map_err(xml_error)?.into_owned();
             reject_unsafe_event(&event)?;
             let resolver = reader.resolver().clone();
@@ -175,6 +179,11 @@ impl TableParser {
                     if stack.len() >= MAX_DEPTH {
                         return Err(limit("table XML depth"));
                     }
+                    if context == TableContext::TableColumn
+                        && let Some(tags) = &mut tags
+                    {
+                        tags.push(start..reader.buffer_position() as usize);
+                    }
                     stack.push(context);
                 },
                 Event::Empty(element) => {
@@ -185,6 +194,11 @@ impl TableParser {
                         .as_mut()
                         .ok_or_else(|| invalid("table parser is not initialized"))?;
                     let context = parser.start(parent, &namespace, &element, decoder)?;
+                    if context == TableContext::TableColumn
+                        && let Some(tags) = &mut tags
+                    {
+                        tags.push(start..reader.buffer_position() as usize);
+                    }
                     parser.finish(context)?;
                 },
                 Event::Text(text) => {
@@ -477,7 +491,17 @@ impl TableParser {
 }
 
 pub fn parse_table_xml(xml: impl AsRef<[u8]>) -> Result<Option<Table>> {
-    let xml = xml.as_ref();
+    read(xml.as_ref(), None)
+}
+
+pub(crate) fn with_column_tags(
+    xml: &[u8],
+    tags: &mut Vec<std::ops::Range<usize>>,
+) -> Result<Option<Table>> {
+    read(xml, Some(tags))
+}
+
+fn read(xml: &[u8], tags: Option<&mut Vec<std::ops::Range<usize>>>) -> Result<Option<Table>> {
     if xml.len() > MAX_XML_BYTES {
         return Err(limit("table XML bytes"));
     }
@@ -491,7 +515,12 @@ pub fn parse_table_xml(xml: impl AsRef<[u8]>) -> Result<Option<Table>> {
     if processed.xml.len() > MAX_XML_BYTES {
         return Err(limit("processed table XML bytes"));
     }
-    TableParser::parse(processed.xml.as_ref())
+    if tags.is_some() && processed.xml.as_ref() != xml {
+        return Err(crate::Error::Unsupported {
+            feature: "table columns behind markup compatibility",
+        });
+    }
+    TableParser::parse(processed.xml.as_ref(), tags)
 }
 
 fn parse_sort_state(element: &BytesStart<'_>, decoder: Decoder) -> Result<SortState> {
