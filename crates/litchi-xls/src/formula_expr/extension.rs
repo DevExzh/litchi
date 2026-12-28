@@ -202,21 +202,21 @@ pub(crate) fn spelling(name: &str) -> &str {
 }
 
 pub(crate) fn signature(name: &str) -> Option<Signature> {
-    if let Some((i, min, max)) = functions::biff12_by_name(name).filter(|(i, ..)| *i >= 380) {
+    if let Ok(index) = LATER.binary_search_by_key(&name, |entry| entry.0) {
+        let (_, min, max, params, returns) = LATER[index];
         return Some(Signature {
             min,
-            max: max.min(29),
-            params: Ftab(i),
-            returns: V,
+            max,
+            params,
+            returns,
         });
     }
-    let index = LATER.binary_search_by_key(&name, |entry| entry.0).ok()?;
-    let (_, min, max, params, returns) = LATER[index];
+    let f = functions::BIFF12_ONLY.iter().find(|f| f.name == name)?;
     Some(Signature {
-        min,
-        max,
-        params,
-        returns,
+        min: f.min,
+        max: f.max.min(29),
+        params: Ftab(f.index),
+        returns: V,
     })
 }
 
@@ -386,4 +386,18 @@ fn check_spills(expr: &Expr) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn hidden_functions_have_a_sorted_distinct_index() {
+    assert!(LATER.windows(2).all(|w| w[0].0 < w[1].0));
+    for &(name, min, max, ..) in LATER {
+        assert!(functions::biff12_by_name(name).is_none(), "{name}");
+        let f = signature(name).unwrap();
+        assert_eq!((f.min, f.max), (min, max), "{name}");
+    }
+    for f in functions::BIFF12_ONLY {
+        assert!(matches!(signature(f.name).unwrap().params, Ftab(i) if i == f.index));
+    }
+    assert!(signature("SUM").is_none());
 }
