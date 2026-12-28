@@ -15,6 +15,9 @@
 //!   Litchi requires one.
 //! - `remove` deletes the picture (the ordinary shape removal).
 
+mod details;
+pub(super) use details::Details;
+
 use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_pptx::media_parts::{Kind as MediaKind, Summary};
@@ -79,14 +82,6 @@ pub(super) fn items(
             Item::Tree(TreeItem::in_container(container, kind, handle, ordinal))
         })
         .collect())
-}
-
-/// The trim value of a media picture: `start` or `end`, milliseconds.
-pub(super) fn trim(tree: &TreeItem, start: bool) -> Result<Option<String>> {
-    Ok(summary(&tree.handle)?
-        .and_then(|summary| summary.trim)
-        .and_then(|trim| if start { trim.start } else { trim.end })
-        .map(|offset| offset.as_str().to_owned()))
 }
 
 /// How the slide plays a media picture.

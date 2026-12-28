@@ -347,3 +347,83 @@ fn each_of_many_clips_reads_its_own_playback() {
         }
     }
 }
+
+#[test]
+fn a_picture_describes_the_poster_and_media_describes_the_clip() {
+    let deck = with_video(&[])
+        .add("/slide[1]", media("audio", MP3, &[]))
+        .unwrap()
+        .file;
+    for file in [deck.clone(), open_bytes(deck.to_bytes().unwrap()).unwrap()] {
+        for (path, kind, content, size) in [
+            ("/slide[1]/picture[1]", "video", "image/png", "70"),
+            ("/slide[1]/image[2]", "audio", "image/png", "70"),
+            (VIDEO, "video", "video/mp4", "24"),
+            ("/slide[1]/audio[1]", "audio", "audio/mpeg", "10"),
+            ("/slide[1]/media[2]", "audio", "audio/mpeg", "10"),
+        ] {
+            assert_eq!(
+                ["mediaType", "contentType", "fileSize", "relId"]
+                    .map(|key| value(&file, path, key)),
+                some([kind, content, size, ""]),
+                "{path}"
+            );
+        }
+        for query in [
+            "picture[mediaType=video]",
+            "video[fileSize=24]",
+            "audio[contentType='audio/mpeg']",
+        ] {
+            assert_eq!(
+                file.query(query)
+                    .unwrap()
+                    .collect::<litchi_ops::Result<Vec<_>>>()
+                    .unwrap()
+                    .len(),
+                1,
+                "{query}"
+            );
+        }
+    }
+}
+
+#[test]
+fn powerpoint_video_size_is_the_uncompressed_part_length() {
+    let file = data("poi/test-data/slideshow/EmbeddedVideo.pptx");
+    assert_eq!(value(&file, VIDEO, "fileSize").as_deref(), Some("101799"));
+    assert_eq!(
+        value(&file, "/slide[1]/picture[1]", "fileSize").as_deref(),
+        Some("65215")
+    );
+}
+
+#[test]
+fn master_pictures_use_the_masters_relationships() {
+    let file = data("microsoft-office/powerpoint/powerpoint-master-motion.pptx");
+    let picture = "/slidemaster[1]/picture[1]";
+    assert_eq!(value(&file, picture, "fileSize").as_deref(), Some("56393"));
+}
+
+#[test]
+fn external_media_does_not_borrow_the_posters_type_or_size() {
+    let file = data("poi/test-data/slideshow/EmbeddedVideo.pptx");
+    let bytes = file.to_bytes().unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let slide = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    let links = package.get_part_mut(&slide).unwrap().rels_mut();
+    for id in ["rId1", "rId2"] {
+        let original = links.remove(id).unwrap();
+        links.add_relationship(
+            original.reltype().into(),
+            "https://example.test/clip.mp4".into(),
+            id.into(),
+            true,
+        );
+    }
+    let mut out = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut out)).unwrap();
+    let file = open_bytes(out).unwrap();
+    assert_eq!(value(&file, VIDEO, "mediaType").as_deref(), Some("video"));
+    assert_eq!(value(&file, VIDEO, "contentType"), None);
+    assert_eq!(value(&file, VIDEO, "fileSize"), None);
+}

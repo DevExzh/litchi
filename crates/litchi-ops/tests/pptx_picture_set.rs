@@ -147,7 +147,18 @@ fn the_image_is_replaced_and_the_old_one_dropped() {
                 props! { litchi_ops::Key::wire("src") => png(b"second"), litchi_ops::Key::wire("link") => "https://example.com" },
             )
             .unwrap();
+        assert_eq!(prop(&file, PICTURE, "fileSize").as_deref(), Some("13"));
+        assert_eq!(prop(&replaced, PICTURE, "fileSize").as_deref(), Some("14"));
         let replaced = reopen(&replaced, eager);
+        assert_eq!(prop(&replaced, PICTURE, "fileSize").as_deref(), Some("14"));
+        assert_eq!(
+            prop(&replaced, PICTURE, "mediaType").as_deref(),
+            Some("picture")
+        );
+        assert_eq!(
+            prop(&replaced, PICTURE, "contentType").as_deref(),
+            Some("image/png")
+        );
         let media = media(&replaced);
         assert_eq!(media.len(), 1);
         assert!(media[0].ends_with(b"second"));
@@ -235,4 +246,13 @@ fn picture_transform_crop_and_image_adjustments_share_one_edit() {
             );
         }
     }
+}
+
+#[test]
+fn a_restored_slide_resolves_its_restored_image() {
+    let source = reopen(&with_picture(false), false);
+    let removed = source.edit(|edit| edit.remove("/slide[1]")).unwrap();
+    let reopened = reopen(removed.file(), false);
+    let restored = removed.patch().inverse().apply(&reopened).unwrap();
+    assert_eq!(prop(&restored, PICTURE, "fileSize").as_deref(), Some("13"));
 }

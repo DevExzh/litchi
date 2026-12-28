@@ -599,6 +599,12 @@ existing objects. Replacing a paragraph rebuilds its runs, and replacing
 a click action can discard custom content nested inside the action.
 Set a picture's `name` when adding it.
 
+On a PPTX slide, `mediaType` identifies a `picture`, `audio` or `video`.
+Read `contentType` for the MIME type and `fileSize` for the uncompressed
+byte count. For a video, `/slide[1]/picture[1]` describes the poster
+image and `/slide[1]/video[1]` describes the clip. The `audio` and `media`
+paths also describe the clip. Only embedded files have a type and size.
+
 For a text frame, `margin` takes
 one length or four comma-separated lengths in left, top, right, bottom order.
 `autoFit=normal` can be combined with `fontScale=80%`.
