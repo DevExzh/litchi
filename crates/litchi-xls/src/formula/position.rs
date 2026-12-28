@@ -6,6 +6,7 @@ use super::{
     Formula3dSpan, FormulaDecoder, FormulaReferenceSpan, MAX_FORMULA_TOKEN_BYTES, NumberSpelling,
     ReferenceScan,
 };
+use litchi_core::sheet::shift::{Sensitivity, sensitivity};
 use std::ops::Range;
 
 #[derive(Default)]
@@ -58,9 +59,9 @@ impl ShiftFormula {
                 let first = starts.len() - count;
                 // Only *direct* arguments ignore new blanks. In
                 // SUM(INDEX(A1:A6,4)) the inner call still observes them.
-                if matches!((vertical, id), (true, 9 | 77) | (false, 8 | 76))
-                    || matches!(id, 0 | 4..=7 | 12 | 36 | 37 | 46 | 169 | 183 | 193 | 194 | 227 | 269 | 318..=323 | 361..=367)
-                {
+                let kind = super::function_metadata(id)
+                    .map_or(Sensitivity::General, |f| sensitivity(f.name, vertical));
+                if matches!(kind, Sensitivity::OtherAxis | Sensitivity::Aggregate) {
                     for i in first..starts.len() {
                         let arg = starts[i]..starts.get(i + 1).copied().unwrap_or(at);
                         if direct_reference(&tokens[arg.clone()]) {
@@ -70,11 +71,12 @@ impl ShiftFormula {
                 }
                 // ROW and COLUMN with no argument read the formula cell.
                 // CELL, GET.CELL, OFFSET and INDIRECT can depend on it too.
-                let axis = matches!((vertical, id), (true, 8 | 76) | (false, 9 | 77));
-                result.origin |= (axis && count == 0) || matches!(id, 78 | 125 | 148 | 185);
+                let axis = matches!(kind, Sensitivity::Position | Sensitivity::Length);
+                result.origin |= (axis && count == 0)
+                    || matches!(kind, Sensitivity::Dynamic | Sensitivity::Cell);
                 // OFFSET can reach past its base and INDIRECT can select
                 // any cell, even when none of their operands moved.
-                result.dynamic |= matches!(id, 78 | 148);
+                result.dynamic |= kind == Sensitivity::Dynamic;
                 let arg = match id {
                     78 => Some(first), // OFFSET's base, not the scalar offsets
                     125 | 185 if count == 2 => Some(first + 1),
