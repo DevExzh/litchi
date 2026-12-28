@@ -67,7 +67,7 @@ fn section_aliases_and_restart_round_trip_with_an_exact_inverse() {
             .iter()
             .filter(|w| w.message().contains("section settings"))
             .count(),
-        1
+        0
     );
 }
 

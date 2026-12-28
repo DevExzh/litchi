@@ -8,7 +8,7 @@
 pub(crate) mod axis;
 mod order;
 mod paint;
-mod plot;
+pub(super) mod plot;
 pub(crate) mod series;
 use super::model::DataLabelFlag;
 use super::validation;
@@ -911,23 +911,21 @@ pub(crate) fn set_series_color(
     };
     let fill = color.map(|c| update.solid_fill(&drawing, c));
     let series = document.series(&source, index)?;
-    let lined = document.node(series).parent.is_some_and(|parent| {
-        matches!(
-            document.node(parent).local.as_slice(),
-            b"lineChart" | b"line3DChart" | b"scatterChart" | b"stockChart"
-        ) || (document.node(parent).local == b"radarChart"
-            && document
-                .child(parent, b"radarStyle", NamespaceKind::Chart)
-                .ok()
-                .flatten()
-                .and_then(|style| {
-                    document
-                        .attribute_from(&source, style, b"val")
-                        .ok()
-                        .flatten()
-                })
-                .is_none_or(|style| style != b"filled"))
-    });
+    let target = update.color_target(series)?;
+    let lined = matches!(target, series::ColorTarget::Line);
+    let series = if matches!(target, series::ColorTarget::Marker) {
+        if let Some(marker) = document.child(series, b"marker", NamespaceKind::Chart)? {
+            marker
+        } else {
+            let Some(fill) = fill else { return Ok(source) };
+            let prefix = document.prefix(series);
+            let shape = element(&prefix, "spPr", "", &fill);
+            let marker = element(&prefix, "marker", "", &shape);
+            return update.insert(series, "marker", NamespaceKind::Chart, marker);
+        }
+    } else {
+        series
+    };
     let shape = document.child(series, b"spPr", NamespaceKind::Chart)?;
     if let (Some(shape), Some(color)) = (shape, color) {
         let painted = if lined {

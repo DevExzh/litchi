@@ -291,9 +291,9 @@ pub(super) fn resolve(file: &Rtf, path: DirectPath) -> Result<Target> {
 fn single_paragraph_error() -> Error {
     Error::new(
         Code::UnsupportedCapability,
-        "only a single-paragraph RTF header/footer accepts `text`; set its paragraph instead",
+        "only a single-paragraph RTF header or footer accepts `text`",
     )
-    .with_suggestion("address the paragraph, e.g. /header[1]/p[1]")
+    .with_suggestion("target a plain paragraph such as /header[1]/p[1], or edit the text in Word to preserve fields")
     .with_format(FileFormat::Rtf)
 }
 
@@ -379,6 +379,13 @@ pub(super) fn publish_texts(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    if matches!(targets.first(), Some(Target::Comment(_)))
+        && props
+            .iter()
+            .any(|(key, _)| !key.eq_ignore_ascii_case("text"))
+    {
+        return super::comments::change(file, targets, Some(props), limits);
+    }
     if matches!(targets.first(), Some(Target::Grid(_)))
         && props
             .iter()

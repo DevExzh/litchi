@@ -133,7 +133,40 @@ impl Parser<'_> {
         text_tokens: Option<Range<usize>>,
         terminator: Option<usize>,
     ) {
-        let text = text_tokens.and_then(|tokens| self.token_bytes(&tokens));
+        // A scoped Unicode escape at either edge belongs to the text. The
+        // text collector sees the scalar before it consumes the closing brace.
+        use crate::lexer::{ControlWord, Token};
+        let text = text_tokens.and_then(|mut tokens| {
+            let first = tokens.start.saturating_sub(2);
+            if matches!(
+                self.tokens.get(first..=tokens.start),
+                Some([
+                    Token::OpenBrace,
+                    Token::Control(ControlWord::UnicodeSkip(_)),
+                    Token::Control(ControlWord::Unicode(_))
+                ])
+            ) {
+                tokens.start = first;
+            }
+            if matches!(self.tokens.get(tokens.end), Some(Token::CloseBrace))
+                && let Some(slice) = self.tokens.get(tokens.clone())
+                && let Some(open) = slice
+                    .iter()
+                    .rposition(|t| matches!(t, Token::OpenBrace | Token::CloseBrace))
+                && matches!(
+                    slice.get(open..),
+                    Some([
+                        Token::OpenBrace,
+                        Token::Control(ControlWord::UnicodeSkip(_)),
+                        Token::Control(ControlWord::Unicode(_)),
+                        ..
+                    ])
+                )
+            {
+                tokens.end += 1;
+            }
+            self.token_bytes(&tokens)
+        });
         let terminator = terminator.and_then(|index| self.token_start(index));
         self.text_provenance
             .push_annotation(index, StorySource { text, terminator });

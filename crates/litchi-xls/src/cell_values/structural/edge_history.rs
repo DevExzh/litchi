@@ -4,7 +4,7 @@
 //! positions in the stream itself can change when row blocks are rebuilt.
 
 use super::super::{StructuralChange, record_group};
-use super::{Error, Result};
+use super::{Error, Result, band::axis::Caches};
 use litchi_core::patch::{DiagnosticFingerprint, PatchOperation};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -14,6 +14,7 @@ type Fields = BTreeMap<String, Value>;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::cell_values) struct History {
     pub(super) merges: Option<DiagnosticFingerprint>,
+    pub(super) caches: Caches,
     pub(super) book: Areas,
     pub(super) sheet: Areas,
 }
@@ -25,6 +26,7 @@ impl History {
         forward: &mut Fields,
         inverse: &mut Fields,
     ) {
+        self.caches.write(forward, inverse);
         if let Some(merges) = &self.merges {
             let target = if insert { &mut *forward } else { &mut *inverse };
             target.insert("edge_merges".into(), merges.as_hex().into());
@@ -51,6 +53,7 @@ impl History {
         };
         Ok(Self {
             merges: None,
+            caches: Caches::default(),
             book: read("workbook_edges")?,
             sheet: read("sheet_edges")?,
         })
