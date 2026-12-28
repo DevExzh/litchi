@@ -201,15 +201,30 @@ const THEME: &str = include_str!("../src/resources/theme/theme1.xml");
 
 #[test]
 fn logical_colors_follow_the_settings_map() {
-    use litchi_docx::color::Theme::{Background1, Background2, Dark1, Light1, Text1, Text2};
-    let mapping = r#"w:t1="light1" w:bg1="dark1" w:t2="light2" w:bg2="dark2""#;
+    use litchi_docx::color::Theme as Key;
+    // RGB values saved by Word. A mapping target is a physical slot even
+    // when its own name is also remapped.
+    let mapping = r#"w:t1="light1" w:bg1="dark1" w:t2="light2" w:bg2="dark2"
+        w:accent1="accent2" w:accent2="accent1" w:accent3="accent4" w:accent4="accent5"
+        w:accent5="accent6" w:accent6="followedHyperlink" w:hyperlink="accent3"
+        w:followedHyperlink="hyperlink""#;
     for (slot, want) in [
-        (Text1, [255; 3]),
-        (Background1, [0; 3]),
-        (Text2, [0xee, 0xec, 0xe1]),
-        (Background2, [0x1f, 0x49, 0x7d]),
-        (Dark1, [0; 3]),
-        (Light1, [255; 3]),
+        (Key::Text1, [255; 3]),
+        (Key::Background1, [0; 3]),
+        (Key::Text2, [0xee, 0xec, 0xe1]),
+        (Key::Background2, [0x1f, 0x49, 0x7d]),
+        (Key::Accent1, [0xc0, 0x50, 0x4d]),
+        (Key::Accent2, [0x4f, 0x81, 0xbd]),
+        (Key::Accent3, [0x80, 0x64, 0xa2]),
+        (Key::Accent4, [0x4b, 0xac, 0xc6]),
+        (Key::Accent5, [0xf7, 0x96, 0x46]),
+        (Key::Accent6, [0x80, 0, 0x80]),
+        (Key::Hyperlink, [0x9b, 0xbb, 0x59]),
+        (Key::FollowedHyperlink, [0, 0, 255]),
+        (Key::Dark1, [0; 3]),
+        (Key::Light1, [255; 3]),
+        (Key::Dark2, [0x1f, 0x49, 0x7d]),
+        (Key::Light2, [0xee, 0xec, 0xe1]),
     ] {
         assert_eq!(
             color(THEME.as_bytes(), mapping, slot, None, None),

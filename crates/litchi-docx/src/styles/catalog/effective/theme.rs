@@ -8,7 +8,7 @@ use litchi_drawingml::theme::{Palette, Slot, codec};
 pub(super) struct Theme {
     pub(super) fonts: ThemeFonts,
     palette: Option<Palette>,
-    logical: [Slot; 4],
+    logical: [Option<Slot>; Key::ALL.len()],
 }
 
 fn physical(key: Key) -> Option<Slot> {
@@ -39,20 +39,36 @@ impl Theme {
                 )
             })
             .unwrap_or_default();
-        let mut logical = [Slot::Light1, Slot::Dark1, Slot::Light2, Slot::Dark2];
-        if let Some(tree) = preferences
-            && let Some(i) = tree.child(0, b"clrSchemeMapping")
-        {
-            for (slot, key) in logical.iter_mut().zip(ColorSchemeSlot::ALL) {
-                if let Some((_, name)) = crate::document::settings_xml::attribute(
-                    tree,
-                    i,
-                    key.attribute_name().as_bytes(),
-                ) && let Some(value) = Key::parse(name).and_then(physical)
-                {
-                    *slot = value;
-                }
-            }
+        // Resolve each reference once. A mapping target names a physical
+        // color, so swapped accents must not be mapped a second time.
+        let mapping =
+            preferences.and_then(|tree| Some((tree, tree.child(0, b"clrSchemeMapping")?)));
+        let mut logical = [None; Key::ALL.len()];
+        for key in Key::ALL {
+            let (name, default) = match key {
+                Key::Background1 => (
+                    ColorSchemeSlot::Background1.attribute_name(),
+                    Some(Slot::Light1),
+                ),
+                Key::Text1 => (ColorSchemeSlot::Text1.attribute_name(), Some(Slot::Dark1)),
+                Key::Background2 => (
+                    ColorSchemeSlot::Background2.attribute_name(),
+                    Some(Slot::Light2),
+                ),
+                Key::Text2 => (ColorSchemeSlot::Text2.attribute_name(), Some(Slot::Dark2)),
+                Key::Dark1 | Key::Dark2 | Key::Light1 | Key::Light2 | Key::None => {
+                    logical[key as usize] = physical(key);
+                    continue;
+                },
+                other => (other.as_str(), physical(other)),
+            };
+            logical[key as usize] = mapping
+                .and_then(|(tree, i)| {
+                    crate::document::settings_xml::attribute(tree, i, name.as_bytes())
+                })
+                .and_then(|(_, value)| Key::parse(value))
+                .and_then(physical)
+                .or(default);
         }
         Self {
             fonts,
@@ -62,16 +78,8 @@ impl Theme {
     }
 
     pub(super) fn color(&self, color: Color) -> HexColor {
-        let slot = match color.theme {
-            Some(Key::Background1) => self.logical[0],
-            Some(Key::Text1) => self.logical[1],
-            Some(Key::Background2) => self.logical[2],
-            Some(Key::Text2) => self.logical[3],
-            Some(key) => match physical(key) {
-                Some(slot) => slot,
-                None => return color.value,
-            },
-            None => return color.value,
+        let Some(slot) = color.theme.and_then(|key| self.logical[key as usize]) else {
+            return color.value;
         };
         let Some(rgb) = self
             .palette
