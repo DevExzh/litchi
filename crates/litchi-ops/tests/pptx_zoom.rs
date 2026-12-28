@@ -286,3 +286,39 @@ fn copying_a_slide_keeps_the_zoom_and_the_fallback_in_agreement() {
         }
     }
 }
+
+#[test]
+fn consecutive_shapes_end_before_a_different_drawing() {
+    let f = deck();
+    let mut shape = BatchItem::new("add");
+    shape.parent = Some(SOURCE.into());
+    shape.kind = Some("shape".into());
+    shape.props = Some(Props::from_wire([
+        ("text", "Caption"),
+        ("width", "2cm"),
+        ("height", "1cm"),
+    ]));
+    let mut zoom = shape.clone();
+    zoom.kind = Some("slide-zoom".into());
+    zoom.props = Some(Props::from_wire([("target", 2)]));
+    let mut animation = shape.clone();
+    animation.parent = Some("/slide[1]/shape[1]".into());
+    animation.kind = Some("animation".into());
+    animation.props = Some(Props::from_wire([("effect", "fade")]));
+    for last in [zoom, animation] {
+        let mut items = vec![shape.clone(); 16];
+        items.push(last);
+        let a = f.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(a.diagnostics().commits(), 2);
+        let b = f.batch(&items, BatchMode::BestEffort).unwrap();
+        assert_eq!(a.value().len(), 17);
+        for (x, y) in a.value().iter().zip(b.value()) {
+            let (litchi_ops::ItemResult::Applied(x), litchi_ops::ItemResult::Applied(y)) = (x, y)
+            else {
+                panic!("both batches must apply")
+            };
+            assert_eq!(x.path, y.path);
+            assert_eq!(x.changed, y.changed);
+        }
+    }
+}
