@@ -127,7 +127,12 @@ impl PartDraft {
 /// Returns an error when the assembled package cannot be serialized or
 /// reopened.
 pub fn write(deck: &Deck) -> Result<crate::Package> {
-    let opc = assemble_parts(deck, Images::Borrowed(&deck.images), Default::default())?;
+    let opc = assemble_parts(
+        deck,
+        Images::Borrowed(&deck.images),
+        Default::default(),
+        HashMap::new(),
+    )?;
     let mut bytes = Vec::new();
     opc.write_to(&mut bytes)
         .map_err(|error| write_error(error.to_string()))?;
@@ -149,9 +154,21 @@ pub fn assemble(deck: Deck) -> Result<OpcPackage> {
 /// # Errors
 ///
 /// Returns an error if a part or relationship cannot be constructed.
-pub fn assemble_with_media(mut deck: Deck, shared: super::MediaAssets) -> Result<OpcPackage> {
+pub fn assemble_with_media(deck: Deck, shared: super::MediaAssets) -> Result<OpcPackage> {
+    assemble_with_tips(deck, shared, HashMap::new())
+}
+
+/// Assemble shared media and screen tips keyed by the original drawing IDs.
+///
+/// # Errors
+/// Returns an error if a part or relationship cannot be constructed.
+pub fn assemble_with_tips(
+    mut deck: Deck,
+    shared: super::MediaAssets,
+    screen_tips: HashMap<ClickSite, String>,
+) -> Result<OpcPackage> {
     let images = std::mem::take(&mut deck.images);
-    assemble_parts(&deck, Images::Owned(images), shared)
+    assemble_parts(&deck, Images::Owned(images), shared, screen_tips)
 }
 
 enum Images<'a> {
@@ -178,6 +195,7 @@ fn assemble_parts<'a>(
     deck: &'a Deck,
     images: Images<'a>,
     shared: super::MediaAssets,
+    screen_tips: HashMap<ClickSite, String>,
 ) -> Result<OpcPackage> {
     let mut writer = Writer {
         deck,
@@ -185,6 +203,7 @@ fn assemble_parts<'a>(
         media: HashMap::new(),
         media_parts: Vec::new(),
         shared,
+        screen_tips,
         current_slide: usize::MAX,
         waves: HashMap::new(),
         action_audio: HashMap::new(),
@@ -252,6 +271,7 @@ struct Writer<'d> {
     media: HashMap<usize, Option<String>>,
     media_parts: Vec<(String, String, crate::media_parts::Data)>,
     shared: super::MediaAssets,
+    screen_tips: HashMap<ClickSite, String>,
     current_slide: usize,
     waves: HashMap<String, usize>,
     action_audio: HashMap<String, usize>,
@@ -707,7 +727,7 @@ impl Writer<'_> {
         let name = shape.name.clone().unwrap_or_else(|| format!("Shape {id}"));
         let site = ClickSite::shape(self.current_slide, shape.id);
         let mut click = match &shape.click {
-            Some(link) => link_xml(link, part, self.shared.screen_tips.get(&site)),
+            Some(link) => link_xml(link, part, self.screen_tips.get(&site)),
             None if matches!(&shape.kind, ShapeKind::Opaque {
                 what: super::model::Opaque::Media, payload: Some(payload), ..
             } if payload.media_kind == Some(MediaKind::Audio)) =>
@@ -1151,12 +1171,11 @@ impl Writer<'_> {
         for (p, paragraph) in body.paragraphs.iter().enumerate() {
             let mut converted = super::text::paragraph(paragraph, part);
             if let Some(site) = site
-                && !self.shared.screen_tips.is_empty()
+                && !self.screen_tips.is_empty()
             {
                 for (r, run) in converted.runs.iter_mut().enumerate() {
                     if let Some(link) = &mut run.properties.hyperlink {
                         link.tooltip = self
-                            .shared
                             .screen_tips
                             .get(&ClickSite {
                                 run: Some((p, r)),

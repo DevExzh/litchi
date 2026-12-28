@@ -7,7 +7,11 @@ use super::{
 
 /// Additional slide information used when converting to binary PowerPoint.
 #[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct DrawingActions {
+    /// Tips keyed by the zero-based drawing ordinal in depth-first order.
+    /// Repeated source drawing IDs therefore remain distinct.
+    pub screen_tips: std::collections::HashMap<super::ClickSite, String>,
     /// Source locations and descriptions of actions that could not be read.
     pub losses: Vec<(Location, String)>,
     /// Original slide ordinals in the order that survived parsing.

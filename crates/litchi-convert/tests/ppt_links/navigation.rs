@@ -14,10 +14,17 @@ fn binary(name: &str) -> litchi_convert::Converted<Vec<u8>> {
     convert(&deck(name), FileFormat::Ppt, &Options::new()).unwrap()
 }
 
-fn reopen(bytes: &[u8]) -> (Deck, authoring::MediaAssets) {
+fn reopen(bytes: &[u8]) -> (Deck, authoring::DrawingActions) {
     let back = convert(bytes, FileFormat::Pptx, &Options::new()).unwrap();
     let package = litchi_pptx::Package::from_bytes(&back.output).unwrap();
-    authoring::read_slide_content_with_media(&package).unwrap()
+    let mut actions = authoring::DrawingActions::default();
+    let deck = authoring::read_for_conversion(
+        &package,
+        &mut authoring::MediaAssets::default(),
+        &mut actions,
+    )
+    .unwrap();
+    (deck, actions)
 }
 
 #[test]
@@ -29,7 +36,7 @@ fn skipped_slide_never_redirects_clicks_or_tips() {
     assert_eq!(shape.click, Some(Link::Slide(1)));
     check_text(shape.text.as_ref().unwrap(), "GO 2", Link::Slide(1));
     for (slide, tip) in [(1, "two"), (2, "four")] {
-        let site = authoring::ClickSite::shape(slide, deck.slides[slide].shapes[0].id);
+        let site = authoring::ClickSite::shape(slide, 0);
         assert_eq!(media.screen_tips[&site], tip);
     }
     let losses: Vec<_> = result.report.findings_in(Category::Hyperlinks).collect();
@@ -115,12 +122,14 @@ fn count_only_faithful_clicks_once() {
 #[test]
 fn repeated_shape_ids_do_not_exchange_tips() {
     let (deck, media) = reopen(&binary("no-meta-dup").output);
-    for (shape, (frame, run)) in deck.slides[0]
+    for (index, (frame, run)) in deck.slides[0]
         .shapes
         .iter()
+        .enumerate()
+        .map(|(i, _)| i as u32)
         .zip([("A", "First"), ("B", "Second")])
     {
-        let site = authoring::ClickSite::shape(0, shape.id);
+        let site = authoring::ClickSite::shape(0, index);
         assert_eq!(media.screen_tips[&site], frame);
         assert_eq!(
             media.screen_tips[&authoring::ClickSite {
@@ -265,4 +274,14 @@ fn relative_jump_tips_are_visible_to_public_click_readers() {
             .as_deref(),
         Some("First")
     );
+}
+
+#[test]
+fn media_assets_keep_the_three_field_literal() {
+    let assets = authoring::MediaAssets {
+        parts: Default::default(),
+        cues: Default::default(),
+        playback_losses: Vec::new(),
+    };
+    assert!(assets.parts.is_empty());
 }

@@ -44,7 +44,7 @@ pub use reader::{
     read_slide_content_with_media,
 };
 pub use sounds::{ClickSite, MediaAssets, SoundCue, SoundTrigger};
-pub use writer::{assemble, assemble_with_media, write};
+pub use writer::{assemble, assemble_with_media, assemble_with_tips, write};
 
 /// DrawingML chart data and appearance for native chart frames.
 pub use litchi_drawingml::chart::{authoring as chart, types::LegendPosition};

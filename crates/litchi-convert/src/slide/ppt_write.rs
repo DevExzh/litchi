@@ -56,7 +56,7 @@ pub(crate) fn write(
         next_shape: 0,
         source_slides: &source.actions.source_slides,
         output_slide: 0,
-        tips: std::mem::take(&mut source.media.screen_tips),
+        tips: source.actions.screen_tips,
         sounds: sounds::Sounds::new(&mut source.media),
     };
     writer.builder.use_slide_ids_for_hyperlinks();

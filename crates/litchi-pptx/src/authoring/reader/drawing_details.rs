@@ -36,6 +36,15 @@ impl Reader<'_> {
         }
     }
 
+    pub(super) fn click_site(&self, location: Location) -> Option<ClickSite> {
+        match location {
+            Location::Shape {
+                container: super::Container::Slide(_),
+                index,
+            } => Some(ClickSite::shape(self.output_slide, index as u32)),
+            _ => None,
+        }
+    }
     pub(super) fn click_details(
         &mut self,
         owner: &PackURI,
@@ -44,7 +53,7 @@ impl Reader<'_> {
         location: Location,
         site: Option<ClickSite>,
     ) {
-        if self.media.shared.is_none() {
+        if self.actions.is_none() {
             return;
         }
         for event in &props.children {
@@ -70,7 +79,7 @@ impl Reader<'_> {
             return;
         };
         if let Some(tip) = click.attr("tooltip").filter(|tip| !tip.is_empty()) {
-            if let (Some(shared), Some(site)) = (&mut self.media.shared, site) {
+            if let (Some(shared), Some(site)) = (&mut self.actions, site) {
                 shared.screen_tips.insert(site, tip.to_owned());
             } else {
                 self.issue(Subject::ScreenTips, Effect::NotRead, location);

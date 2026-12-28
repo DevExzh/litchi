@@ -74,6 +74,8 @@ pub fn read_for_conversion(
     media: &mut super::MediaAssets,
     actions: &mut DrawingActions,
 ) -> Result<Deck> {
+    *actions = DrawingActions::default();
+    *media = super::MediaAssets::default();
     read_deck(package, true, Some(media), Some(actions))
 }
 
@@ -813,20 +815,7 @@ impl Reader<'_> {
             (Some(kind), Some(inherited)) => inherited.find(kind, ph_index).cloned(),
             _ => None,
         };
-        let site = match location {
-            Location::Shape {
-                container: Container::Slide(_),
-                ..
-            } => Some(ClickSite::shape(
-                self.output_slide,
-                if self.actions.is_some() {
-                    ordinal as u32
-                } else {
-                    id
-                },
-            )),
-            _ => None,
-        };
+        let site = self.click_site(location);
         let mut shape = match element.name.as_str() {
             "sp" => Shape::new(
                 id,
@@ -1079,23 +1068,10 @@ impl Reader<'_> {
                         text: cell
                             .child("txBody")
                             .map(|body| {
-                                let site = match location {
-                                    Location::Shape {
-                                        container: Container::Slide(_),
-                                        index,
-                                    } => Some(ClickSite {
-                                        cell: Some((converted.rows.len(), cells.len())),
-                                        ..ClickSite::shape(
-                                            self.output_slide,
-                                            if self.actions.is_some() {
-                                                index as u32
-                                            } else {
-                                                id
-                                            },
-                                        )
-                                    }),
-                                    _ => None,
-                                };
+                                let site = self.click_site(location).map(|site| ClickSite {
+                                    cell: Some((converted.rows.len(), cells.len())),
+                                    ..site
+                                });
                                 self.body(body, None, Some(owner), Some((location, site)))
                             })
                             .unwrap_or_default(),

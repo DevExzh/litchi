@@ -84,6 +84,7 @@ pub(super) fn assemble(
         mut deck,
         media,
         actions: _,
+        output_tips,
         document_summary,
         thumbnail,
     } = source;
@@ -129,7 +130,7 @@ pub(super) fn assemble(
         connector_text(&content.shapes, ShapeContainer::Slide(slide), recorder)?;
     }
     let metadata = deck.metadata.take();
-    let opc = authoring::assemble_with_media(deck, media)
+    let opc = authoring::assemble_with_tips(deck, media, output_tips)
         .map_err(|error| Error::write(FileFormat::Pptx, error))?;
     let audit = xml_minifier::audit::Limits::builder()
         .attributes(recorder.options().limits.max_xml_attributes)

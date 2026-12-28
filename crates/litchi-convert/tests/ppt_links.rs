@@ -146,10 +146,10 @@ fn screen_tips_are_bound_to_the_specific_drawing_and_text_run() {
     xfrm.rotation = 90 * 60_000;
     xfrm.flip_h = true;
     drawing.text = Some(linked("First\nSecond", link));
-    let mut assets = MediaAssets::default();
+    let mut tips = std::collections::HashMap::new();
     let site = ClickSite::shape(0, drawing.id);
-    assets.screen_tips.insert(site, "Box & more".into());
-    assets.screen_tips.insert(
+    tips.insert(site, "Box & more".into());
+    tips.insert(
         ClickSite {
             run: Some((1, 0)),
             ..site
@@ -163,14 +163,16 @@ fn screen_tips_are_bound_to_the_specific_drawing_and_text_run() {
         ..Deck::default()
     };
     let mut bytes = Vec::new();
-    authoring::assemble_with_media(deck, assets)
+    authoring::assemble_with_tips(deck, MediaAssets::default(), tips)
         .unwrap()
         .write_to(&mut bytes)
         .unwrap();
     let ppt = convert(&bytes, FileFormat::Ppt, &Options::new()).unwrap();
     let back = convert(&ppt.output, FileFormat::Pptx, &Options::new()).unwrap();
     let package = litchi_pptx::Package::from_bytes(&back.output).unwrap();
-    let (deck, shared) = authoring::read_slide_content_with_media(&package).unwrap();
+    let mut shared = authoring::DrawingActions::default();
+    let deck =
+        authoring::read_for_conversion(&package, &mut MediaAssets::default(), &mut shared).unwrap();
     let drawing = &deck.slides[0].shapes[0];
     assert_eq!(drawing.name.as_deref(), Some("Reference"));
     assert_eq!(drawing.description.as_deref(), Some("Notes & links"));
@@ -178,7 +180,7 @@ fn screen_tips_are_bound_to_the_specific_drawing_and_text_run() {
     let xfrm = drawing.xfrm.unwrap();
     assert_eq!(xfrm.rotation, 90 * 60_000);
     assert!(xfrm.flip_h);
-    let site = ClickSite::shape(0, drawing.id);
+    let site = ClickSite::shape(0, 0);
     assert_eq!(shared.screen_tips.len(), 2);
     assert_eq!(shared.screen_tips[&site], "Box & more");
     assert_eq!(

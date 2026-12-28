@@ -8,6 +8,7 @@ pub(crate) struct SourceDeck {
     pub deck: Deck,
     pub media: MediaAssets,
     pub actions: DrawingActions,
+    pub output_tips: std::collections::HashMap<ClickSite, String>,
     pub thumbnail: Option<super::metadata::Thumbnail>,
     pub document_summary: Option<litchi_ole_common::property_set::Stream>,
 }
@@ -18,6 +19,7 @@ impl From<Deck> for SourceDeck {
             deck,
             media: Default::default(),
             actions: Default::default(),
+            output_tips: Default::default(),
             document_summary: None,
             thumbnail: None,
         }

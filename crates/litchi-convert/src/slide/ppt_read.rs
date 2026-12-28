@@ -302,6 +302,7 @@ struct Reader<'p, 'r, 'o> {
     show_indices: HashMap<String, usize>,
     objects: HashMap<u32, litchi_ppt::embedded::object::Definition>,
     media: super::model::MediaAssets,
+    tips: HashMap<ClickSite, String>,
     objects_by_id: Option<litchi_ppt::external_media::Collection>,
     sounds: Option<litchi_ppt::sound_collection::Collection<'p>>,
     retained_media_bytes: usize,
@@ -359,6 +360,7 @@ pub(crate) fn read(
         show_indices: HashMap::new(),
         objects: HashMap::new(),
         media: Default::default(),
+        tips: HashMap::new(),
         objects_by_id: None,
         sounds: None,
         retained_media_bytes: 0,
@@ -375,6 +377,7 @@ pub(crate) fn read(
         deck,
         media: reader.media,
         actions: Default::default(),
+        output_tips: reader.tips,
         document_summary,
         thumbnail,
     })
@@ -1394,7 +1397,7 @@ impl Reader<'_, '_, '_> {
         let site = host.site(shape.id());
         let click = self.click(&actions).map(|(link, tip)| {
             if let (Some(site), Some(tip)) = (site, tip) {
-                self.media.screen_tips.insert(site, tip);
+                self.tips.insert(site, tip);
             }
             link
         });
@@ -2285,7 +2288,7 @@ impl Reader<'_, '_, '_> {
                         if let Some((prev, text)) = current.take() {
                             paragraph.runs.push(text_run(text, prev));
                         }
-                        self.media.screen_tips.insert(
+                        self.tips.insert(
                             ClickSite {
                                 run: Some((body.paragraphs.len(), paragraph.runs.len())),
                                 ..site

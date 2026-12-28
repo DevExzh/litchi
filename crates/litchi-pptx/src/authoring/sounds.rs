@@ -6,8 +6,6 @@ use std::collections::HashMap;
 /// Embedded parts indexed by source name, and the actions referring to them.
 #[derive(Debug, Default)]
 pub struct MediaAssets {
-    /// Screen tips for slide drawing clicks, independent of their destinations.
-    pub screen_tips: HashMap<ClickSite, String>,
     /// Each referenced resource is stored once, even across slides.
     pub parts: HashMap<String, Data>,
     /// Sound actions keyed by slide index and shape ID (zero for the slide).
@@ -48,7 +46,7 @@ pub enum SoundTrigger {
 pub struct ClickSite {
     /// Zero-based slide index.
     pub slide: usize,
-    /// Drawing identifier in the slide tree.
+    /// Drawing key in the slide tree, as specified by the reader or writer.
     pub shape: u32,
     /// Zero-based row and column for a table cell.
     pub cell: Option<(usize, usize)>,
