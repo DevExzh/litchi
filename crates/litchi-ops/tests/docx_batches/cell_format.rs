@@ -472,3 +472,35 @@ fn clearing_plain_word_cell_shading_removes_automatic_foreground() {
         assert_eq!(same.to_bytes().unwrap(), cleared.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn vertical_alignment_and_replacement_text_share_a_cell_edit() {
+    for order in [
+        r#""text":"Report","valign":"center""#,
+        r#""valign":"center","text":"Report""#,
+    ] {
+        let json = format!(
+            r#"[{{"command":"set","path":"{CELL_PATH}","props":{{{order},"bold":true,"shd":"4472C4"}}}}]"#
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let file = cell_with_content("<w:p/>");
+            let commit = file.batch(items(&json), mode).unwrap();
+            assert!(super::applied(&commit.value()[0]).changed);
+            let saved = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+            assert!(main_document_xml(&saved).contains("<w:t>Report</w:t>"));
+            for (name, want) in [("valign", "center"), ("bold", "true"), ("fill", "#4472C4")] {
+                assert_eq!(layout_value(&saved, CELL_PATH, name).as_deref(), Some(want));
+            }
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(&saved)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+    }
+}
