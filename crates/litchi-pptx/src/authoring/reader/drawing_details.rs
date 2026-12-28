@@ -53,13 +53,25 @@ impl Reader<'_> {
         location: Location,
         site: Option<ClickSite>,
     ) {
-        if self.actions.is_none() {
+        if self.actions.is_none() || props.children.is_empty() {
             return;
         }
+        // Both shape and run readers use the first click element.
+        let mut retained = link.is_some();
         for event in &props.children {
             let trigger = match event.name.as_str() {
                 "hlinkHover" | "hlinkMouseOver" => "hover",
-                "hlinkClick" if link.is_none() => "click",
+                "hlinkClick" if std::mem::take(&mut retained) => {
+                    if let Some(tip) = event.attr("tooltip").filter(|tip| !tip.is_empty()) {
+                        if let (Some(shared), Some(site)) = (&mut self.actions, site) {
+                            shared.screen_tips.insert(site, tip.to_owned());
+                        } else {
+                            self.issue(Subject::ScreenTips, Effect::NotRead, location);
+                        }
+                    }
+                    continue;
+                },
+                "hlinkClick" => "click",
                 _ => continue,
             };
             let at = if site.is_some_and(|s| s.run.is_some()) {
@@ -82,16 +94,6 @@ impl Reader<'_> {
                 self.lost_action(location, format!("{at} {trigger} {action} {address}"));
             } else if let Some(tip) = event.attr("tooltip").filter(|tip| !tip.is_empty()) {
                 self.lost_action(location, format!("{at} {trigger} screen tip {tip}"));
-            }
-        }
-        let Some(click) = props.child("hlinkClick").filter(|_| link.is_some()) else {
-            return;
-        };
-        if let Some(tip) = click.attr("tooltip").filter(|tip| !tip.is_empty()) {
-            if let (Some(shared), Some(site)) = (&mut self.actions, site) {
-                shared.screen_tips.insert(site, tip.to_owned());
-            } else {
-                self.issue(Subject::ScreenTips, Effect::NotRead, location);
             }
         }
     }

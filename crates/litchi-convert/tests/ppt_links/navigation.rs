@@ -573,3 +573,18 @@ fn empty_group_and_table_frames_keep_the_original_encoding() {
         assert_eq!(hash, expected, "{name}");
     }
 }
+
+#[test]
+fn a_second_click_is_lost_independently_of_the_first() {
+    let ppt = binary("duplicate-click");
+    let (out, actions) = reopen(&ppt.output);
+    assert!(matches!(out.slides[0].shapes[0].click, Some(Link::Url(_))));
+    assert_eq!(
+        actions.screen_tips[&authoring::ClickSite::shape(0, 0)],
+        "first"
+    );
+    assert_eq!(ppt.report.converted(Category::Hyperlinks), 3);
+    let losses: Vec<_> = ppt.report.findings_in(Category::Hyperlinks).collect();
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].to_string().contains("slide2.xml"));
+}
