@@ -12,6 +12,111 @@ use super::{
 use crate::media_parts::{Conformance, Resource};
 use crate::shape::math::ole;
 use crate::{Error, Result};
+use std::ops::Range;
+
+/// Changes to an OLE frame and its embedded file, staged together.
+#[derive(Debug, Default)]
+pub struct OleFrameChange<'a> {
+    /// Drawing name.
+    pub name: Option<&'a str>,
+    /// Alternative text. Use `Some(None)` to clear it.
+    pub description: Option<Option<&'a str>>,
+    /// Local x, y, width and height in EMUs. Omitted axes retain their values.
+    pub axes: [Option<i64>; 4],
+    /// Replacement file.
+    pub content: Option<&'a ObjectContent>,
+    /// Program identifier.
+    pub prog_id: Option<&'a str>,
+    /// Replacement image.
+    pub preview: Option<&'a Resource>,
+}
+
+fn refused(key: &'static str) -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedProperty,
+        key,
+        "the selected OLE frame cannot safely store this property",
+    )
+}
+
+/// Change an unqualified attribute, leaving the rest of the tag as written.
+fn attribute(splice: &mut Splice, xml: &[u8], tag: &Range<usize>, key: &str, text: Option<&str>) {
+    let raw = &xml[tag.clone()];
+    match (
+        super::picture::unqualified_attribute(raw, key.as_bytes()),
+        text,
+    ) {
+        (Some((value, _, _)), Some(text)) => splice.replace(
+            tag.start + value.start..tag.start + value.end,
+            escape_attribute(text),
+        ),
+        (Some((_, _, span)), None) => {
+            splice.replace(tag.start + span.start..tag.start + span.end, "")
+        },
+        (None, Some(text)) => {
+            let pos = tag.end - if raw.ends_with(b"/>") { 2 } else { 1 };
+            splice.replace(pos..pos, format!(r#" {key}="{}""#, escape_attribute(text)));
+        },
+        (None, None) => {},
+    }
+}
+
+impl OleFrameChange<'_> {
+    fn frame(
+        &self,
+        xml: &[u8],
+        site: &ole::FrameSite,
+        frame: crate::shape::Shape<'_>,
+        splice: &mut Splice,
+    ) -> Result<()> {
+        if let Some(name) = self.name
+            && frame.name() != Some(name)
+        {
+            let tag = site.identity_tag.as_ref().ok_or_else(|| refused("name"))?;
+            attribute(splice, xml, tag, "name", Some(name));
+        }
+        if let Some(alt) = self.description
+            && frame.description()?.as_deref() != alt
+        {
+            let tag = site.identity_tag.as_ref().ok_or_else(|| refused("alt"))?;
+            attribute(splice, xml, tag, "descr", alt);
+        }
+        // PowerPoint synchronizes each edited coordinate with the picture.
+        // imgW and imgH retain the object's intrinsic size.
+        for (axis, tags, key, wire) in [
+            (0, &site.offset_tags, b"x".as_slice(), "x"),
+            (1, &site.offset_tags, b"y", "y"),
+            (2, &site.extent_tags, b"cx", "width"),
+            (3, &site.extent_tags, b"cy", "height"),
+        ] {
+            let Some(value) = self.axes[axis] else {
+                continue;
+            };
+            if frame.bounds().is_none() || tags.is_empty() {
+                return Err(refused(wire));
+            }
+            if !(litchi_drawingml::coordinate::MIN_EMU..=litchi_drawingml::coordinate::MAX_EMU)
+                .contains(&value)
+                || (axis >= 2 && value <= 0)
+            {
+                return Err(invalid("invalid OLE frame coordinate"));
+            }
+            for tag in tags {
+                let span = super::picture::unqualified_value(&xml[tag.clone()], key)
+                    .ok_or_else(|| refused(wire))?;
+                let range = tag.start + span.start..tag.start + span.end;
+                let current = std::str::from_utf8(&xml[range.clone()])
+                    .ok()
+                    .and_then(|v| quick_xml::escape::unescape(v).ok())
+                    .and_then(|v| v.trim().parse::<i64>().ok());
+                if current != Some(value) {
+                    splice.replace(range, value.to_string());
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 pub(super) struct Frame<'a> {
     pub(super) name: &'a str,
@@ -277,28 +382,80 @@ impl Edit {
         prog_id: Option<&str>,
         preview: Option<&Resource>,
     ) -> Result<bool> {
+        self.set_ole_frame(
+            slide,
+            shape,
+            &OleFrameChange {
+                content,
+                prog_id,
+                preview,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Update the frame and the embedded file in one slide XML edit.
+    /// A linked object may be moved without following its link.
+    ///
+    /// # Errors
+    /// Refuses an ambiguous frame, invalid values or a payload change
+    /// without an internal embedding.
+    pub fn set_ole_frame(
+        &mut self,
+        slide: usize,
+        shape: litchi_core::Position,
+        change: &OleFrameChange<'_>,
+    ) -> Result<bool> {
         let slide = self.resolve_slide(slide.into())?.part_name;
-        self.check_embedding(content, prog_id, preview)?;
+        let OleFrameChange {
+            content,
+            prog_id,
+            preview,
+            ..
+        } = *change;
+        let payload = content.is_some() || prog_id.is_some() || preview.is_some();
+        if payload {
+            self.check_embedding(content, prog_id, preview)?;
+        }
+        if change.name == Some("") {
+            return Err(invalid("an object name cannot be empty"));
+        }
+        for text in [change.name, change.description.flatten()]
+            .into_iter()
+            .flatten()
+        {
+            validate_shape_text(text, self.source_ref()?.limits, "OLE frame")?;
+        }
         let owner = self.working.get_part(&slide)?;
         let xml = owner.blob();
         let limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, limits)?;
-        let unsupported = || {
-            Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedProperty,
-                "set_embedded_object",
-                "the frame needs a single internal OLE object with an editable preview",
-            )
-        };
+        let unsupported = || refused("object");
         let frame = scene.shape(shape.get())?;
-        let id = frame.id().ok_or_else(unsupported)?;
         let sites = ole::frames(xml, false)?;
-        let mut frames = sites.iter().filter(|site| site.shape_id == Some(id));
+        let mut frames = sites.iter().filter(|site| site.shape_id == frame.id());
         let site = frames.next().ok_or_else(unsupported)?;
         if frames.next().is_some() || site.in_block || !matches!(frame, crate::shape::Shape::Ole(_))
         {
             return Err(unsupported());
         }
+        let mut splice = Splice::default();
+        change.frame(xml, site, frame, &mut splice)?;
+        if !payload {
+            if splice.edits.is_empty() {
+                return Ok(false);
+            }
+            let next = splice.apply(xml, limits.output_bytes())?;
+            let checked = crate::shape::Scene::read(&next, limits)?;
+            let staged = checked.shape(shape.get())?;
+            if staged.id() != frame.id() || checked.len() != scene.len() {
+                return Err(unsupported());
+            }
+            self.working.get_part_mut(&slide)?.set_blob(next);
+            self.note_scene_read(&slide);
+            return Ok(true);
+        }
+        let id = frame.id().ok_or_else(unsupported)?;
         let rid = site.relationship().ok_or_else(unsupported)?;
         let rel = owner.rels().get(rid).ok_or_else(unsupported)?;
         let target = embedded::target(owner.rels(), rid).ok_or_else(unsupported)?;
@@ -332,23 +489,12 @@ impl Edit {
                 .any(|o| o.prog_id.as_deref() != Some(*value))
         });
         let mut candidate = self.working.clone();
-        let mut splice = Splice::default();
-        let mut changed = false;
+
         let mut spids = Vec::new();
         let mut retired = Vec::new();
-        for obj in &site.objects {
-            if let Some(prog_id) = prog_id {
-                let tag = &xml[obj.tag.clone()];
-                if let Some(span) = super::picture::unqualified_value(tag, b"progId") {
-                    splice.replace(
-                        obj.tag.start + span.start..obj.tag.start + span.end,
-                        prog_id,
-                    );
-                } else {
-                    let pos = obj.tag.end - 1;
-                    splice.replace(pos..pos, format!(" progId=\"{prog_id}\""));
-                }
-                changed = true;
+        if let Some(id) = prog_id {
+            for obj in &site.objects {
+                attribute(&mut splice, xml, &obj.tag, "progId", Some(id));
             }
         }
         if content.is_some() || preview.is_some() {
@@ -372,7 +518,6 @@ impl Edit {
                     replace_relation(&mut splice, xml, &branch.tag, &attr.key, &new_id)?;
                 }
                 retired.push(rid);
-                changed = true;
             }
             let (ext, mime, bytes) = preview_data(preview)?;
             let previous = match obj.blips.as_slice() {
@@ -404,7 +549,6 @@ impl Edit {
                             branch.tag.start + span.start..branch.tag.start + span.end,
                             "",
                         );
-                        changed = true;
                     }
                 }
             }
@@ -424,13 +568,20 @@ impl Edit {
                 } else {
                     let (x, y) = site.offset.unwrap_or_default();
                     let (cx, cy) = site.extent.ok_or_else(unsupported)?;
+                    let [left, top, width, height] = change.axes;
+                    let bounds = (
+                        left.unwrap_or(x),
+                        top.unwrap_or(y),
+                        width.unwrap_or(cx),
+                        height.unwrap_or(cy),
+                    );
                     let close = memchr::memrchr(b'<', &xml[obj.element.clone()])
                         .ok_or_else(unsupported)?
                         + obj.element.start;
                     splice.replace(
                         close..close,
                         picture_xml(
-                            (x, y, cx, cy),
+                            bounds,
                             "",
                             &new_id,
                             next_drawing_id(xml, 1)?,
@@ -438,10 +589,9 @@ impl Edit {
                         ),
                     );
                 }
-                changed = true;
             }
         }
-        if !changed {
+        if splice.edits.is_empty() {
             return Ok(false);
         }
         let next = splice.apply(xml, limits.output_bytes())?;
@@ -469,7 +619,7 @@ impl Edit {
 fn replace_relation(
     splice: &mut Splice,
     xml: &[u8],
-    tag: &std::ops::Range<usize>,
+    tag: &Range<usize>,
     key: &[u8],
     id: &str,
 ) -> Result<()> {

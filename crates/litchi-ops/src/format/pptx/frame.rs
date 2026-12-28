@@ -214,6 +214,44 @@ struct FrameValues {
 }
 
 impl FrameValues {
+    fn prepare<'a>(
+        kind: Kind,
+        props: &'a Props<'_>,
+        operation: Operation,
+        limits: &SemanticLimits,
+    ) -> Result<(Self, Props<'a>)> {
+        let table = kind.spec().props;
+        let mut values = FrameValues::default();
+        let mut rest = Props::new();
+        let mut seen = 0_u128;
+        for (key, value) in props.iter() {
+            let wire = super::write::request::frame_key(key.as_str());
+            let Some((index, field)) = table
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.name.eq_ignore_ascii_case(wire))
+                .and_then(|(i, p)| entry(kind, *p).map(|field| (i, field)))
+            else {
+                rest.push(key.reborrow(), value.reborrow());
+                continue;
+            };
+            let bit = 1_u128
+                .checked_shl(index as u32)
+                .ok_or_else(|| error(Code::InternalError, "too many frame properties"))?;
+            if seen & bit != 0 {
+                return Err(
+                    error(Code::InvalidValue, "a frame property was assigned twice")
+                        .with_property_wire(field.spec.name),
+                );
+            }
+            seen |= bit;
+            field
+                .prepare(operation, value, |f, v| values.stage(f, v, limits))
+                .map_err(|e| e.with_property_wire(key.as_str()))?;
+        }
+        Ok((values, rest))
+    }
+
     fn stage(
         &mut self,
         field: Field,
@@ -409,33 +447,8 @@ impl Pptx {
         {
             return Ok(None);
         }
-        let table = kind.spec().props;
-        let mut values = FrameValues::default();
-        let mut rest = Props::new();
-        let mut seen = 0_u128;
-        for (key, value) in props.iter() {
-            let wire = super::write::request::frame_key(key.as_str());
-            let Some((index, field)) = table
-                .iter()
-                .enumerate()
-                .find(|(_, p)| p.name.eq_ignore_ascii_case(wire))
-                .and_then(|(i, p)| entry(kind, *p).map(|field| (i, field)))
-            else {
-                rest.push(key.reborrow(), value.reborrow());
-                continue;
-            };
-            let bit = 1_u128
-                .checked_shl(index as u32)
-                .ok_or_else(|| error(Code::InternalError, "too many frame properties"))?;
-            if seen & bit != 0 {
-                return Err(
-                    error(Code::InvalidValue, "a frame property was assigned twice")
-                        .with_property_wire(field.spec.name),
-                );
-            }
-            seen |= bit;
-            field.prepare(Operation::Set, value, |f, v| values.stage(f, v, limits))?;
-        }
+        let (values, mut rest) = FrameValues::prepare(kind, props, Operation::Set, limits)?;
+        let has_frame = rest.len() != props.len();
         let FrameValues {
             name,
             alt,
@@ -446,7 +459,7 @@ impl Pptx {
             connections,
             playback,
         } = values;
-        let object = if kind == Kind::Ole && !rest.is_empty() {
+        let object = if kind == Kind::Ole {
             let extra = ole::Input::prepare(
                 &rest,
                 Operation::Set,
@@ -459,7 +472,7 @@ impl Pptx {
         } else {
             None
         };
-        if seen == 0 && object.is_none() {
+        if !has_frame && object.is_none() {
             return Ok(None);
         }
         // The generic shape writer accepts names, coordinates and text
@@ -505,7 +518,11 @@ impl Pptx {
         }
         let geometry = |handle: &Handle| -> Result<_> {
             let b = handle.view().bounds().ok_or_else(|| {
-                error(Code::UnsupportedCapability, "the frame has no local bounds")
+                if kind == Kind::Ole {
+                    ole::unsupported_axis(&axes)
+                } else {
+                    error(Code::UnsupportedCapability, "the frame has no local bounds")
+                }
             })?;
             let mut local =
                 super::node::local_geometry(handle, (b.x(), b.y(), b.width(), b.height()), &axes)?;
@@ -653,6 +670,27 @@ impl Pptx {
             base.edit_with_options(opened_edit_options(native_snapshot_budget(&limits)))?;
         let count = targets.len();
         for (slide, shape, local) in targets {
+            if let Some(input) = &object {
+                input.apply(
+                    &mut native,
+                    slide,
+                    shape,
+                    litchi_pptx::opened::OleFrameChange {
+                        name: name.as_deref(),
+                        description: alt.as_ref().map(|text| text.as_deref()),
+                        axes: local.map_or([None; 4], |(x, y, w, h)| {
+                            [
+                                axes[0].map(|_| x),
+                                axes[1].map(|_| y),
+                                axes[2].map(|_| w),
+                                axes[3].map(|_| h),
+                            ]
+                        }),
+                        ..Default::default()
+                    },
+                )?;
+                continue;
+            }
             let mut drawing = drawing;
             let mut endpoints = connections.resolve(file, slide, Some(shape))?;
             let mut local = local;
@@ -666,9 +704,6 @@ impl Pptx {
                 ));
             }
             endpoints.attach(&mut native, slide, shape)?;
-            if let Some(input) = &object {
-                input.apply(&mut native, slide, shape)?;
-            }
             if let Some(name) = &name {
                 native
                     .set_shape_name(slide, shape.get(), name)

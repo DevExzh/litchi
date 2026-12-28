@@ -115,6 +115,7 @@ pub(crate) struct FrameSite {
     /// Whether the frame itself sits in a branch of an
     /// `mc:AlternateContent` (not PowerPoint's form; edits are refused).
     pub(crate) in_block: bool,
+    pub(crate) identity_tag: Option<Range<usize>>,
     pub(crate) shape_id: Option<u32>,
     pub(crate) name: Option<String>,
     /// The frame's `p:xfrm` offset and extent.
@@ -123,6 +124,7 @@ pub(crate) struct FrameSite {
     /// The `a:ext` start tags an edit resizes: the frame's and those of
     /// the preview pictures' `p:spPr`.
     pub(crate) extent_tags: Vec<Range<usize>>,
+    pub(crate) offset_tags: Vec<Range<usize>>,
     /// The `mc:AlternateContent` inside the frame's `a:graphicData`.
     pub(crate) block: Option<Range<usize>>,
     pub(crate) objects: Vec<ObjectSite>,
@@ -197,11 +199,13 @@ fn space(namespace: &ResolveResult<'_>) -> Space {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tag {
     Frame,
+    FrameNonVisual,
     FrameTransform,
     Block,
     Choice,
     Fallback,
     Object,
+    Picture,
     PictureProperties,
     PictureTransform,
     Other,
@@ -302,7 +306,9 @@ pub(crate) fn frames(xml: &[u8], equations_only: bool) -> Result<Vec<FrameSite>>
                 let tag = if let Some(site) = frame.as_mut() {
                     let in_object = stack.iter().any(|(tag, _)| *tag == Tag::Object);
                     match (space, local, parent) {
-                        (Space::Pml, b"cNvPr", _) if site.shape_id.is_none() && !in_object => {
+                        (Space::Pml, b"nvGraphicFramePr", Tag::Frame) => Tag::FrameNonVisual,
+                        (Space::Pml, b"cNvPr", Tag::FrameNonVisual) if site.shape_id.is_none() => {
+                            site.identity_tag = Some(start..end);
                             site.shape_id = integer(&reader, element, b"id")
                                 .and_then(|id| u32::try_from(id).ok());
                             site.name = value(&reader, element, b"name");
@@ -310,6 +316,7 @@ pub(crate) fn frames(xml: &[u8], equations_only: bool) -> Result<Vec<FrameSite>>
                         },
                         (Space::Pml, b"xfrm", Tag::Frame) => Tag::FrameTransform,
                         (Space::Dml, b"off", Tag::FrameTransform) => {
+                            site.offset_tags.push(start..end);
                             site.offset = integer(&reader, element, b"x")
                                 .zip(integer(&reader, element, b"y"));
                             Tag::Other
@@ -352,8 +359,13 @@ pub(crate) fn frames(xml: &[u8], equations_only: bool) -> Result<Vec<FrameSite>>
                             }
                             Tag::Other
                         },
-                        (Space::Pml, b"spPr", _) if in_object => Tag::PictureProperties,
+                        (Space::Pml, b"pic", Tag::Object) => Tag::Picture,
+                        (Space::Pml, b"spPr", Tag::Picture) => Tag::PictureProperties,
                         (Space::Dml, b"xfrm", Tag::PictureProperties) => Tag::PictureTransform,
+                        (Space::Dml, b"off", Tag::PictureTransform) => {
+                            site.offset_tags.push(start..end);
+                            Tag::Other
+                        },
                         (Space::Dml, b"ext", Tag::PictureTransform) => {
                             site.extent_tags.push(start..end);
                             Tag::Other
@@ -380,11 +392,13 @@ pub(crate) fn frames(xml: &[u8], equations_only: bool) -> Result<Vec<FrameSite>>
                         frame = Some(FrameSite {
                             range: start..end,
                             in_block,
+                            identity_tag: None,
                             shape_id: None,
                             name: None,
                             offset: None,
                             extent: None,
                             extent_tags: Vec::new(),
+                            offset_tags: Vec::new(),
                             block: None,
                             objects: Vec::new(),
                         });

@@ -10,7 +10,7 @@ use super::super::{
         request::{Owner, Request},
     },
 };
-use super::{FrameValues, entry};
+use super::FrameValues;
 use crate::format::embedded::{self, Content};
 use crate::node::{Value, spec::PropSpec};
 use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
@@ -241,33 +241,44 @@ impl Input {
             .as_deref()
             .or_else(|| self.content.as_ref().map(|c| c.prog_id))
     }
-    pub(super) fn apply(
-        &self,
+    pub(super) fn apply<'a>(
+        &'a self,
         native: &mut litchi_pptx::opened::Edit,
         slide: usize,
         shape: Position,
+        mut change: litchi_pptx::opened::OleFrameChange<'a>,
     ) -> Result<()> {
-        native
-            .set_embedded_object(
-                slide,
-                shape,
-                self.content.as_ref().map(|c| &c.content),
-                self.program(),
-                self.preview.as_ref(),
+        change.content = self.content.as_ref().map(|c| &c.content);
+        change.prog_id = self.program();
+        change.preview = self.preview.as_ref();
+        native.set_ole_frame(slide, shape, &change).map_err(|e| {
+            let Some(refusal) = e.refusal() else {
+                return Error::from(e);
+            };
+            let key = match refusal.operation() {
+                key @ ("name" | "alt" | "x" | "y" | "width" | "height") => key,
+                _ if !self.key.is_empty() => self.key.as_str(),
+                _ if change.name.is_some() => "name",
+                _ if change.description.is_some() => "alt",
+                _ => return unsupported_axis(&change.axes),
+            };
+            error(
+                Code::UnsupportedProperty,
+                "the selected OLE object cannot store this property",
             )
-            .map_err(|e| {
-                if e.refusal().is_some() {
-                    error(
-                        Code::UnsupportedProperty,
-                        "this frame has no editable embedded object",
-                    )
-                    .with_property_wire(self.key.as_str())
-                } else {
-                    Error::from(e)
-                }
-            })?;
+            .with_property_wire(key)
+        })?;
         Ok(())
     }
+}
+
+pub(super) fn unsupported_axis(axes: &[Option<i64>; 4]) -> Error {
+    let axis = axes.iter().position(Option::is_some).unwrap_or(0);
+    error(
+        Code::UnsupportedProperty,
+        "the object needs an editable frame and preview transform",
+    )
+    .with_property_wire(["x", "y", "width", "height"][axis])
 }
 
 impl Pptx {
@@ -317,21 +328,8 @@ impl Pptx {
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let request = Request::for_add(Kind::Ole, node.props(), limits)?;
-        let mut values = FrameValues::default();
-        let mut extra = Props::new();
-        for (key, value) in node.props().iter() {
-            if let Some(field) = FRAME_PROPS
-                .iter()
-                .find(|p| p.name.eq_ignore_ascii_case(key.as_str()))
-                .and_then(|p| entry(Kind::Ole, *p))
-            {
-                field
-                    .prepare(Operation::Add, value, |f, v| values.stage(f, v, limits))
-                    .map_err(|e| e.with_property_wire(key.as_str()))?;
-            } else {
-                extra.push(key.reborrow(), value.reborrow());
-            }
-        }
+        let (values, extra) =
+            FrameValues::prepare(Kind::Ole, node.props(), Operation::Add, limits)?;
         let input = Input::prepare(
             &extra,
             Operation::Add,

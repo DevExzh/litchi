@@ -498,3 +498,115 @@ fn only_the_relationship_owning_object_supplies_the_program() {
     });
     assert_eq!(value(&file, "progId"), "Package");
 }
+
+#[test]
+fn moving_and_replacing_an_office_frame_in_one_step_preserves_both_branches() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/libreoffice-core/sd/qa/unit/data/pptx/ole.pptx")
+            .to_vec(),
+    )
+    .unwrap();
+    let before = file.to_bytes().unwrap();
+    let mut changes = [
+        ("src", TEXT),
+        ("x", "3cm"),
+        ("height", "2cm"),
+        ("name", "R & D"),
+        ("alt", "Notes"),
+    ];
+    for _ in 0..2 {
+        let command = item(&changes);
+        for unsupported in [Unsupported::Refuse, Unsupported::Warn] {
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = file
+                    .batch_with(
+                        [&command],
+                        &Options::new().unsupported(unsupported).mode(mode),
+                    )
+                    .unwrap();
+                let ItemResult::Applied(applied) = &result.value()[0] else {
+                    panic!("the entire edit must apply")
+                };
+                assert!(applied.warnings.is_empty());
+                let changed = result.file();
+                assert_eq!(value(changed, "progId"), "Package");
+                assert_eq!(value(changed, "name"), "R & D");
+                assert_eq!(value(changed, "alt"), "Notes");
+                edit_slide(changed, |xml| {
+                    assert_eq!(xml.matches("progId=\"Package\"").count(), 2);
+                    assert_eq!(xml.matches("imgH=\"903258\"").count(), 2);
+                    assert_eq!(xml.matches("x=\"1080000\"").count(), 2);
+                    assert_eq!(xml.matches("cy=\"720000\"").count(), 2);
+                    assert!(xml.contains("mc:AlternateContent"));
+                });
+                assert!(
+                    result
+                        .patch()
+                        .inverse()
+                        .apply(changed)
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == before
+                );
+            }
+        }
+        changes.reverse();
+    }
+}
+
+#[test]
+fn a_plain_preview_tracks_the_frame_even_when_only_the_preview_was_stale() {
+    let file = edit_slide(&add(&slide(), TEXT), |xml| {
+        let (frame, pic) = xml.split_once("<p:pic>").unwrap();
+        *xml = format!(
+            "{frame}<p:pic>{}",
+            pic.replace("x=\"360000\"", "x=\"12345\"")
+        );
+    });
+    let changed = file
+        .set(OBJECT, Props::from_wire([("x", "1cm"), ("height", "5cm")]))
+        .unwrap();
+    edit_slide(&changed, |xml| {
+        assert_eq!(xml.matches(" x=\"360000\"").count(), 2);
+        assert_eq!(xml.matches(" cy=\"1800000\"").count(), 2);
+        assert!(xml.contains("imgH=\"720000\""));
+    });
+}
+
+#[test]
+fn a_missing_transform_names_the_axis_and_still_allows_other_edits() {
+    let file = edit_slide(&add(&slide(), TEXT), |xml| {
+        let start = xml.find("<p:xfrm>").unwrap();
+        let end = xml.find("</p:xfrm>").unwrap() + "</p:xfrm>".len();
+        xml.replace_range(start..end, "");
+    });
+    let command = item(&[("WiDth", "1cm"), ("name", "Label"), ("path", XLS)]);
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch_with([&command], &warn.mode(mode)).unwrap();
+        let ItemResult::Applied(applied) = &result.value()[0] else {
+            panic!("the file and name must apply")
+        };
+        assert_eq!(applied.warnings.len(), 1);
+        assert_eq!(applied.warnings[0].property_wire(), Some("WiDth"));
+        assert_eq!(value(result.file(), "progId"), "Excel.Sheet.8");
+        assert_eq!(value(result.file(), "name"), "Label");
+    }
+}
+
+#[test]
+fn a_damaged_preview_refuses_only_the_missing_coordinate() {
+    let file = edit_slide(&add(&slide(), TEXT), |xml| {
+        let (frame, picture) = xml.split_once("<p:pic>").unwrap();
+        *xml = format!("{frame}<p:pic>{}", picture.replace(" cx=\"1080000\"", ""));
+    });
+    let command = item(&[("X", "2cm"), ("Width", "6cm"), ("name", "Renamed")]);
+    let result = file
+        .apply_with(&command, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(result.value().warnings.len(), 1);
+    assert_eq!(result.value().warnings[0].property_wire(), Some("Width"));
+    assert_eq!(value(result.file(), "x"), "2cm");
+    assert_eq!(value(result.file(), "name"), "Renamed");
+}

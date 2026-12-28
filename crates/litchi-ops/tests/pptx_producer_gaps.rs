@@ -58,37 +58,37 @@ fn a_sectioned_deck_moves_and_removes_slides() {
 }
 
 #[test]
-fn ole_frame_properties_report_the_markup_compatibility_gap() {
+fn powerpoint_ole_frames_keep_their_attributes_when_repositioned() {
     let (file, bytes) = input("microsoft-office/powerpoint/powerpoint-media-objects.pptx");
-    let gap = file
-        .capabilities()
-        .gaps()
-        .find(|gap| {
-            gap.subject()
-                == litchi_ops::capabilities::Subject::OperationWire {
-                    verb: "set",
-                    element: "ole",
-                    context: "markup-compatibility",
-                }
-        })
-        .expect("OLE frame edits disclose their markup-compatibility restriction");
-    assert_eq!(gap.code(), litchi_ops::Code::UnsupportedCapability);
     let ole = "/slide[4]/ole[1]";
-    assert!(file.get(ole).is_ok());
-    for assignment in [
-        "name=Object",
-        "alt=Diagram",
-        "x=1in",
-        "y=2in",
-        "width=3in",
-        "height=4in",
+    for (key, value) in [
+        ("name", "Object & chart"),
+        ("alt", "Diagram <A>"),
+        ("x", "1cm"),
+        ("y", "2cm"),
+        ("width", "3cm"),
+        ("height", "4cm"),
     ] {
-        let error = file
-            .set(ole, litchi_ops::props::wire_entries(&[assignment][..]))
-            .expect_err("markup-compatibility frame editing requires both branches");
-        assert_eq!(error.code(), gap.code(), "{assignment}");
+        let props = || litchi_ops::Props::from_wire([(key, value)]);
+        let next = file
+            .set(ole, props())
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
+        let saved = next.to_bytes().unwrap();
+        let reopened = open_bytes(saved.clone()).unwrap();
+        let shown = reopened
+            .get(ole)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == key)
+            .unwrap()
+            .value()
+            .to_string();
+        assert_eq!(shown, value, "{key}");
+        assert!(reopened.set(ole, props()).unwrap().to_bytes().unwrap() == saved);
     }
-    assert_eq!(file.to_bytes().unwrap(), bytes);
+    assert!(file.to_bytes().unwrap() == bytes);
 }
 
 #[test]
