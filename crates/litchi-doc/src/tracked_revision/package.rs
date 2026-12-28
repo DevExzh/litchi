@@ -54,6 +54,7 @@ mod properties;
 mod reclaim;
 mod story;
 mod styles;
+mod table;
 pub(crate) use styles::StyleUsers;
 
 pub(crate) use equation::ObjectFieldInsert;
@@ -2284,6 +2285,10 @@ impl RevisionEditor {
     // piece and run lists. Serialize the replacement tables just once,
     // after the last insert, so obsolete pages never reach the package.
     pub(crate) fn stage_paragraph_copy(&mut self, at: u32, copy: &ParagraphCopy) -> Result<()> {
+        self.stage_block(at, copy, 0x000D)
+    }
+
+    fn stage_block(&mut self, at: u32, copy: &ParagraphCopy, terminator: u16) -> Result<()> {
         if at > self.main_ccp {
             return Err(corrupted("paragraph insertion is outside the main story"));
         }
@@ -2302,7 +2307,7 @@ impl RevisionEditor {
                 "paragraph insertion has unmodeled CP-indexed dependencies",
             ));
         }
-        if copy.units.len() > MAX_TEXT_UNITS || copy.units.last() != Some(&0x000D) {
+        if copy.units.len() > MAX_TEXT_UNITS || copy.units.last() != Some(&terminator) {
             return Err(corrupted(
                 "inserted paragraph is empty or exceeds the text limit",
             ));

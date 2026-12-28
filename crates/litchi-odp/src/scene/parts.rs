@@ -705,12 +705,14 @@ impl super::Scene {
 
     // A presentation style and a drawing style are alternatives. Combining
     // the family of one with the name of the other loses inherited properties.
-    pub(super) fn graphic_family(&self, xml: &str, object: &Object) -> Option<&'static str> {
+    #[doc(hidden)]
+    pub fn graphic_family(&self, xml: &str, object: &Object) -> Option<&'static str> {
         let tag = xml.get(object.start_tag.clone())?;
         let has = |prefix: &Option<String>| {
             prefix.as_ref().is_some_and(|prefix| {
-                raw_attributes(tag.as_bytes())
-                    .any(|(key, _)| key.strip_prefix(prefix.as_bytes()) == Some(b":style-name"))
+                tag.contains(prefix.as_str())
+                    && raw_attributes(tag.as_bytes())
+                        .any(|(key, _)| key.strip_prefix(prefix.as_bytes()) == Some(b":style-name"))
             })
         };
         if has(&self.prefixes.presentation) {
