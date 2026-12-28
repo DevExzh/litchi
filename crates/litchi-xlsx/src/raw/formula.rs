@@ -163,7 +163,7 @@ pub(crate) fn translate(
 ///
 /// Direct prefixes and local 3-D ranges are recognized. External workbook
 /// indexes and inert string or structured-reference text are excluded.
-pub(super) fn depends_on_sheet(
+pub(crate) fn depends_on_sheet(
     formula: &str,
     target: &str,
     target_position: usize,

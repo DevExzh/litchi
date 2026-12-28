@@ -298,6 +298,7 @@ mod tests {
 
     fn up() -> Shift<'static> {
         Shift {
+            context: None,
             cuts: &[],
             band: Some(Rect::from_a1("A2:C3").unwrap()),
             at: 1,
@@ -323,6 +324,7 @@ mod tests {
         ] {
             let area = Rect::from_a1(rows).unwrap();
             let shift = Shift {
+                context: None,
                 band: Some(area),
                 at: area.start().row().get(),
                 count: area.rows(),

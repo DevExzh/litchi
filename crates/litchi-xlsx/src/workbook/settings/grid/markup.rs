@@ -8,6 +8,12 @@ use litchi_sheet::formula::{Expr, SheetScope, Target, text};
 use litchi_spreadsheet_drawing::grid;
 use std::sync::Arc;
 
+pub(super) struct Context<'a> {
+    pub sheets: &'a [Arc<SheetData>],
+    pub index: usize,
+    pub catalog: Vec<&'a str>,
+}
+
 const XM: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
 
 pub(super) fn extension(uri: &[u8], name: &[u8], workbook: bool, empty: bool) -> GridResult<()> {
@@ -130,7 +136,11 @@ fn check_table(bytes: &[u8], sheets: &[Arc<SheetData>], sheet: usize) -> crate::
     Ok(())
 }
 
-fn references_sheet(scope: &SheetScope, sheets: &[Arc<SheetData>], sheet: usize) -> bool {
+pub(super) fn references_sheet(
+    scope: &SheetScope,
+    sheets: &[Arc<SheetData>],
+    sheet: usize,
+) -> bool {
     let (first, last) = match scope {
         SheetScope::Sheet(name) => (name, None),
         SheetScope::Span(a, b) => (a, Some(b)),

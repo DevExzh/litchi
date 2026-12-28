@@ -572,3 +572,30 @@ fn shift_warns_about_the_unknown_key_in_either_order() {
     );
     assert!(file.apply_with(conflict, &warn).is_err());
 }
+
+#[test]
+fn three_dimensional_sums_only_block_shifts_within_the_span() {
+    let file = new()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
+        .unwrap()
+        .file
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Third"))
+        .unwrap()
+        .file
+        .set("/Sheet1/B6", props! {Key::wire("value")=>3})
+        .unwrap()
+        .set("/Other/B6", props! {Key::wire("value")=>2})
+        .unwrap()
+        .set(
+            "/Other/A1",
+            props! {Key::wire("formula")=>"SUM(Other:Third!B6)"},
+        )
+        .unwrap();
+    let shifted = file.apply(shift("/Sheet1/B3", "up")).unwrap();
+    assert_eq!(text(shifted.file(), "/Sheet1/B5").as_deref(), Some("3"));
+    assert_eq!(
+        read(shifted.file(), "/Other/A1", "formula"),
+        read(&file, "/Other/A1", "formula")
+    );
+    assert!(file.apply(shift("/Other/B3", "up")).is_err());
+}

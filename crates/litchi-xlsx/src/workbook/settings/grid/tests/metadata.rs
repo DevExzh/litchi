@@ -9,6 +9,7 @@ fn cut(addr: &str, up: bool) -> Shift<'static> {
         (area.start().column().get(), area.columns())
     };
     Shift {
+        context: None,
         band: Some(area),
         rows: up,
         at,

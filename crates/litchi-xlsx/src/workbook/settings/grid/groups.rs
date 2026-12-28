@@ -157,6 +157,7 @@ fn scan(
 fn followers_can_precede_a_master_inside_its_range() {
     let xml=br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="2"><c r="B2"><f t="shared" si="7"/></c></row><row r="4"><c r="C4"><f t="shared" ref="B2:C5" si="7">LOG10 (B5)+$C4+D$6</f></c></row><row r="5"><c r="C5"><f t="shared" si="7"/></c></row></sheetData></worksheet>"#;
     let shift = Shift {
+        context: None,
         band: Some(Rect::from_a1("A1").unwrap()),
         cuts: &[],
         rows: true,
@@ -177,6 +178,7 @@ fn deleting_a_master_expands_followers_at_their_original_cells() {
     let xml=br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="2"><c r="B2"><f t="shared" ref="B2:B4" si="7">LOG10 (B4)+C2+$A$4</f></c></row><row r="4"><c r="B4"><f t="shared" si="7" ca="1"/></c></row></sheetData></worksheet>"#;
     let area = Rect::from_a1("B2").unwrap();
     let shift = Shift {
+        context: None,
         cuts: &[],
         band: Some(area),
         at: 1,

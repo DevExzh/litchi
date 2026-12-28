@@ -171,17 +171,29 @@ impl Shift<'_> {
         steps: &[Step<'_>],
     ) -> GridResult<Option<String>> {
         let invalid = "cannot shift this formula or defined name safely";
+        let context = steps[0].0.context;
+        // An unqualified expression on a different sheet cannot address
+        // the edit. For unsupported syntax, also check quoted and 3-D names.
+        let remote = local == Some(false) && context.is_some();
+        if remote && !input.contains('!') {
+            return Ok(None);
+        }
         // Bound the expression tree, including flat binary chains.
-        if input.len() > 8192
+        let large = input.len() > 8192
             || input
                 .bytes()
                 .filter(|b| b"+-*/&^%=<>:,() ".contains(b))
                 .count()
-                > 512
-        {
+                > 512;
+        let Some(mut expr) = (!large).then(|| text::parse(input).ok()).flatten() else {
+            if remote
+                && let Some(ctx) = context
+                && !crate::raw::formula::depends_on_sheet(input, sheet, ctx.index, &ctx.catalog)
+            {
+                return Ok(None);
+            }
             return Err(invalid);
-        }
-        let mut expr = text::parse(input).map_err(|_| invalid)?;
+        };
         let mut changed = false;
         let mut blocked = false;
         let mut ambiguous = None;
@@ -189,6 +201,19 @@ impl Shift<'_> {
             let Expr::Reference(reference) = expr else {
                 return;
             };
+            if let SheetScope::Span(a, b) = &reference.scope
+                && let Some(ctx) = context
+            {
+                let known = |name: &str| {
+                    ctx.catalog
+                        .iter()
+                        .any(|s| crate::sheet::equivalent(s, name))
+                };
+                blocked |= !known(a)
+                    || !known(b)
+                    || super::markup::references_sheet(&reference.scope, ctx.sheets, ctx.index);
+                return;
+            }
             // A relative defined name denotes an offset at its caller, not a
             // fixed cell on the sheet. Excel retains mixed offsets as well.
             if steps[0].1.defined && steps[0].0.band.is_some() {

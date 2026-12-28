@@ -53,6 +53,7 @@ pub enum Change<'a> {
 
 #[derive(Clone, Copy)]
 struct Shift<'a> {
+    context: Option<&'a markup::Context<'a>>,
     live: &'a [u32],
     band: Option<Rect>,
     cuts: &'a [deletions::Cut],
@@ -163,7 +164,16 @@ impl Package {
             Change::Cells { area, .. } | Change::DeleteBand { area, .. } => Some(area),
             _ => None,
         };
+        let book = self.workbook_ref();
+        let sheets = &book.inner.sheets;
+        let tab = sheets.get(sheet).ok_or_else(invalid)?;
+        let context = band.map(|_| markup::Context {
+            sheets,
+            index: sheet,
+            catalog: sheets.iter().map(|s| s.name.as_str()).collect(),
+        });
         let shift = Shift {
+            context: context.as_ref(),
             band,
             cuts: &cuts,
             live: &live,
@@ -183,9 +193,6 @@ impl Package {
         }
         let mut staged = Staged::new_with_options(self, "edit_grid", options)?;
         let main = guard::owner(self.opc())?;
-        let book = self.workbook_ref();
-        let sheets = &book.inner.sheets;
-        let tab = sheets.get(sheet).ok_or_else(invalid)?;
         let name = &tab.name;
         let owner = &tab.part_uri;
         if !exclusively_owned(self.opc(), [owner])? {
