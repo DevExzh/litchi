@@ -117,3 +117,39 @@ fn formatted_amounts_and_dates_keep_the_report() {
 fn formatted_source_keeps_the_slicer() {
     restored(&with_slicer(&report(12, true, false)), 1, 1, 0);
 }
+
+#[test]
+fn a_conservative_estimate_cannot_discard_a_report() {
+    let f = report(600, false, false);
+    restored(&f, 1, 0, 0);
+    restored(&with_slicer(&f), 1, 1, 0);
+}
+
+#[test]
+fn five_thousand_rows_keep_the_report() {
+    let file = report(5000, true, true);
+    restored(&file, 1, 0, 0);
+    restored(&with_slicer(&file), 1, 1, 0);
+}
+
+#[test]
+fn two_reports_on_one_cache_survive_beside_a_chart() {
+    let f = report(12, true, false);
+    let f = f
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
+        .unwrap()
+        .file;
+    let f = add_report(&f, "/Other", "Second", 12);
+    assert_eq!(parts(&f, "/pivotCache/pivotCacheDefinition").len(), 1);
+    let f = f
+        .add(
+            "/Report",
+            NewNode::wire("chart")
+                .prop(Key::wire("chartType"), "funnel")
+                .prop(Key::wire("data"), "A:3,2,1"),
+        )
+        .unwrap()
+        .file;
+    restored(&f, 2, 0, 1);
+    restored(&with_slicer(&f), 2, 1, 1);
+}

@@ -2444,6 +2444,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if sorted {
             sorts::check_limit(out);
         }
+        // A workbook without slicers uses the original grid replay.
+        // Controls follow the complete worksheet plan and its charts.
+        extras.omit_pivot_merges(&pivots.ordinary(out, file));
         let room = extras.finish(out, workbook, pivots.has_controls(), tables, bars, &|| {
             let mut core = Out::new(format);
             core.xlsx_core = true;

@@ -1,7 +1,8 @@
 //! A pivot replaces its saved grid only if it reproduces that grid and
 //! leaves room for every command already accepted by the worksheet dump.
 use super::{BatchItem, Code, ElementKind, Error, Node, Out, xlsx};
-use crate::{File, Key, Props};
+use crate::{BatchMode, File, Key, Props};
+use litchi_core::FileFormat;
 use litchi_xlsx::{Address, Rect};
 
 #[derive(Default)]
@@ -77,6 +78,96 @@ impl Pivots {
         }
     }
 
+    /// Returns the sheets and areas of the pivots that the commands recreate
+    /// together with their merged labels.
+    pub(super) fn ordinary(&mut self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
+        if self.sheets.is_empty() || !self.controls.is_empty() {
+            return Vec::new();
+        }
+        std::mem::take(self).replay(out, file)
+    }
+
+    #[cold]
+    fn replay(self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
+        // A report add owns a workbook history entry. Limit the number of
+        // entries and their input, including all escaped worksheet text.
+        let bounded = self.sheets.len() <= 8
+            && out.items.len() <= 8192
+            && out
+                .items
+                .iter()
+                .filter_map(|i| i.props.as_ref())
+                .flat_map(|p| p.iter())
+                .filter_map(|(_, v)| v.as_text())
+                .map(str::len)
+                .sum::<usize>()
+                < 1024 * 1024;
+        if !bounded {
+            for index in self.sheets {
+                skipped(out, index, "pivot tables");
+            }
+            return Vec::new();
+        }
+        let mut plans = Vec::new();
+        for index in self.sheets {
+            if let Ok(sheet) = file.get(&format!("/sheet[{index}]"))
+                && let Some((area, pages, props, fields)) =
+                    sheet.as_xlsx().and_then(|n| n.dump_pivot(false))
+            {
+                plans.push((index, area, pages, props, fields));
+            } else {
+                skipped(out, index, "pivot tables");
+            }
+        }
+        if !plans.is_empty() {
+            let original = std::mem::take(&mut out.items);
+            // A saved output cell would block the add. Only omit it if the
+            // source headings, values and layout actually reproduce a pivot.
+            for item in &original {
+                if let Some((sheet, cell)) = item
+                    .path
+                    .as_deref()
+                    .and_then(|p| p.strip_prefix("/sheet["))
+                    .and_then(|p| p.split_once("]/"))
+                    && let Ok(index) = sheet.parse::<usize>()
+                    && let Some((_, area, pages, _, _)) =
+                        plans.iter().find(|(i, _, _, _, _)| *i == index)
+                    && Address::from_a1(cell)
+                        .is_ok_and(|at| area.contains(at) || pages.is_some_and(|p| p.contains(at)))
+                {
+                    continue;
+                }
+                out.items.push(item.clone());
+            }
+            for (index, _, _, props, _) in &plans {
+                out.add(
+                    &format!("/sheet[{index}]"),
+                    ElementKind::PivotTable,
+                    props.clone(),
+                );
+            }
+            if let Ok(replay) =
+                crate::create(FileFormat::Xlsx).and_then(|f| f.batch(&out.items, BatchMode::Atomic))
+                && plans
+                    .iter()
+                    .try_for_each(|(index, area, pages, _, fields)| {
+                        let path = format!("/sheet[{index}]");
+                        let a = file.get(&path).ok()?;
+                        let b = replay.file().get(&path).ok()?;
+                        a.as_xlsx()?
+                            .same_pivot_output(b.as_xlsx()?, *area, *pages, fields)
+                    })
+                    .is_some()
+            {
+                return plans.into_iter().map(|plan| (plan.0, plan.1)).collect();
+            }
+            out.items = original;
+        }
+        for (index, _, _, _, _) in plans {
+            skipped(out, index, "pivot tables");
+        }
+        Vec::new()
+    }
     pub(super) fn has_controls(&self) -> bool {
         !self.sheets.is_empty() && !self.controls.is_empty()
     }
@@ -115,6 +206,8 @@ impl Pivots {
         }
         let mut plans: Vec<Plan> = Vec::new();
         let mut remaining = 16;
+        let mut reports = Vec::new();
+        let mut views = Vec::new();
         for &index in &self.sheets {
             if let Some(mut p) = Plan::read(
                 file,
@@ -140,6 +233,11 @@ impl Pivots {
                 {
                     p.views.clear();
                 }
+                if !unique_name(&mut reports, &p.props)
+                    || !p.views.iter().all(|(_, v)| unique_name(&mut views, v))
+                {
+                    return Vec::new();
+                }
                 plans.push(p);
             }
         }
@@ -147,29 +245,24 @@ impl Pivots {
     }
 }
 
+// The plan admits at most eight reports and sixteen controls.
+fn unique_name(names: &mut Vec<Box<str>>, props: &Props<'_>) -> bool {
+    let Some(raw) = props
+        .get(Key::wire("name"))
+        .and_then(crate::PropValue::as_text)
+    else {
+        return false;
+    };
+    let name = litchi_ooxml_common::excel_key(raw);
+    if names.contains(&name) {
+        return false;
+    }
+    names.push(name);
+    true
+}
+
 #[cold]
 fn apply(out: &mut Out, plans: &[Plan], room: xlsx::Room) -> bool {
-    let mut names = std::collections::HashSet::new();
-    let mut controls = std::collections::HashSet::new();
-    for p in plans {
-        for (_, view) in &p.views {
-            if let Some(n) = view
-                .get(Key::wire("name"))
-                .and_then(crate::PropValue::as_text)
-                && !controls.insert(litchi_ooxml_common::excel_key(n))
-            {
-                return false;
-            }
-        }
-        if let Some(name) = p
-            .props
-            .get(Key::wire("name"))
-            .and_then(crate::PropValue::as_text)
-            && !names.insert(litchi_ooxml_common::excel_key(name))
-        {
-            return false;
-        }
-    }
     let count: usize = plans.iter().map(|p| 1 + p.views.len()).sum();
     let growth = plans.iter().map(|p| p.growth).max().unwrap_or(0);
     // Charts are already admitted, but the worksheet bound predates
@@ -194,6 +287,10 @@ fn apply(out: &mut Out, plans: &[Plan], room: xlsx::Room) -> bool {
 
     for p in plans {
         out.add(&p.prefix, ElementKind::PivotTable, p.props.clone());
+    }
+    // Connecting a slicer modifies the cache definition. Give the other
+    // reports a chance to share the unchanged cache first.
+    for p in plans {
         for (_, props) in &p.views {
             out.add(&p.prefix, ElementKind::Slicer, props.clone());
         }
@@ -211,15 +308,6 @@ fn apply(out: &mut Out, plans: &[Plan], room: xlsx::Room) -> bool {
     // Keep the original commands available for an exact fallback, including
     // the positions of merges, defined names, drawings and protection.
     out.items.retain_mut(|item| {
-        // A cell outside the report sheet is never replaced.
-        if item.kind.is_none()
-            && item
-                .path
-                .as_deref()
-                .is_some_and(|path| !plans.iter().any(|p| path.starts_with(&p.prefix)))
-        {
-            return true;
-        }
         let Some(props) = item.props.as_mut() else {
             return true;
         };
@@ -243,33 +331,19 @@ fn apply(out: &mut Out, plans: &[Plan], room: xlsx::Room) -> bool {
         let Some(path) = item.path.as_deref() else {
             return true;
         };
-        let Some(sheet) = xlsx::sheet_number(path) else {
+        let Some(p) = plans.iter().find(|p| path.starts_with(&p.prefix)) else {
             return true;
         };
-        let Some(p) = plans.iter().find(|p| p.index == sheet) else {
-            return true;
-        };
-        if let Some(list) = props
-            .get(Key::wire("merge"))
-            .and_then(crate::PropValue::as_text)
-        {
-            let rest = list
-                .split(',')
-                .filter(|r| !Rect::from_a1(r).is_ok_and(|r| p.area.contains(r.start())))
-                .collect::<Vec<_>>()
-                .join(",");
-            if rest.is_empty() {
-                return false;
-            }
-            *props = Props::new().with(Key::wire("merge"), rest);
+        if path == p.prefix {
+            return xlsx::keep_merges(props, p.area);
         }
-        !path
-            .rsplit_once('/')
-            .is_some_and(|(_, r)| Address::from_a1(r).is_ok_and(|at| p.contains(at)))
+        !path[p.prefix.len()..]
+            .strip_prefix('/')
+            .is_some_and(|r| Address::from_a1(r).is_ok_and(|at| p.contains(at)))
     });
 
     if let Some(original) = original
-        && !xlsx::keep_reports(out, count, growth)
+        && !xlsx::keep_reports(out, growth)
     {
         out.items = original;
         return false;

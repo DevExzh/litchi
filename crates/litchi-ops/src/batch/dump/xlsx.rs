@@ -11,7 +11,9 @@ mod history_tests;
 mod omitted;
 mod order;
 mod plan;
+mod reports;
 mod rows;
+pub(super) use reports::{Room, keep_merges, keep_reports};
 
 use omitted::Omissions;
 use omitted::{fallback, place};
@@ -692,14 +694,21 @@ impl Sheets {
                     bound = packed;
                 }
             }
-            if bound.fits() {
+            let modes = bound.check(out);
+            // A conservative bound can miss a grid accepted in both modes.
+            // Keep the trial result and price the additions in the full batch.
+            if controls && modes == Some(trial::Modes::Both) {
                 room = Some(Room {
                     book: bound.endpoint,
-                    free: SemanticLimits::default().max_snapshot_bytes()
-                        - bound.atomic.max(bound.best),
+                    free: if bound.fits() {
+                        SemanticLimits::default().max_snapshot_bytes()
+                            - bound.atomic.max(bound.best)
+                    } else {
+                        0
+                    },
                 });
             }
-            bound.check(out)
+            modes
         };
         if modes != Some(trial::Modes::Both) {
             let mut referenced_tables = std::collections::HashSet::new();
@@ -917,49 +926,7 @@ fn number(tags: Vec<u32>, labels: &[Label], used: &[bool]) -> (Vec<u32>, Vec<usi
     (tags, by_rank)
 }
 
-/// Space left by the accepted worksheet plan in both modes.
-pub(super) struct Room {
-    book: usize,
-    free: usize,
-}
-
-impl Room {
-    pub(super) fn fits(&self, count: usize, growth: usize, locks: usize) -> bool {
-        // A report retains both endpoints and the old and new images
-        // of the parts it writes. Include the later protection edits.
-        let largest = self.book.saturating_add(count.saturating_mul(growth));
-        8usize.saturating_mul(largest).saturating_mul(count + locks) <= self.free
-    }
-}
-
-/// Pivot commands can replace a sparse set of output cells, merges and
-/// names. If a trial drops one, restore the exact pre-pivot sequence.
-pub(super) fn keep_reports(out: &mut Out, count: usize, growth: usize) -> bool {
-    let Some(start) = out
-        .items
-        .iter()
-        .position(|item| item.kind.as_deref() == Some("pivottable"))
-    else {
-        return false;
-    };
-    let mut ranks = vec![0; out.items.len()];
-    for (i, rank) in ranks[start..start + count].iter_mut().enumerate() {
-        *rank = i as u32 + 1
-    }
-    let near = !history::with_reports(&out.items, growth).fits();
-    let mut dropped = false;
-    let passed = trial::settle(
-        out.format,
-        &mut out.items,
-        &mut ranks,
-        near,
-        &|items, _| order::history(items),
-        &mut |_, _, _| dropped = true,
-    );
-    !dropped && (!near || passed)
-}
-
-pub(super) fn sheet_number(path: &str) -> Option<usize> {
+fn sheet_number(path: &str) -> Option<usize> {
     path.strip_prefix("/sheet[")?
         .split_once(']')?
         .0
