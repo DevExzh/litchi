@@ -459,16 +459,29 @@ fn splice(bytes: &[u8], changed: &[(Member, Option<&Value>)]) -> Result<Vec<u8>,
     let mut replacements: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
     let mut appended = Vec::new();
     for (member, value) in changed {
-        let existing = layout
-            .members
-            .iter()
-            .find(|(word, _)| bytes.get(word.clone()) == Some(member.control().as_bytes()));
+        let mut existing = layout.members.iter().filter(|(word, _)| {
+            let name = bytes.get(word.clone());
+            let key = member.control().as_bytes();
+            name == Some(key)
+                || (matches!(member, Member::Text(_))
+                    && name == Some(b"upr")
+                    && super::header::alternate_member(bytes, word.end, key))
+        });
         let mut encoded = Vec::new();
         if let Some(value) = value {
             encode(*member, value, &mut encoded);
         }
-        match existing {
-            Some((_, range)) => replacements.push((range.clone(), encoded)),
+        match existing.next() {
+            Some((_, range)) => {
+                replacements.push((range.clone(), encoded));
+                // A producer may leave a fallback beside a newer value.
+                // Clearing or changing the property must remove both.
+                if matches!(member, Member::Text(_)) {
+                    for (_, other) in existing {
+                        replacements.push((other.clone(), Vec::new()));
+                    }
+                }
+            },
             None if !encoded.is_empty() => appended.extend_from_slice(&encoded),
             None => {},
         }

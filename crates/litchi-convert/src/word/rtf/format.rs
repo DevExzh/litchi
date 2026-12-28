@@ -353,3 +353,18 @@ fn underline(v: r::UnderlineStyle) -> Underline {
         U::DoubleWave => Underline::WavyDouble,
     }
 }
+
+/// A run can restore the document size over a different style size, including
+/// the Latin size of a complex-script run. Keep that override in the model.
+pub(super) fn direct_run(run: RunProps, paragraph: Option<usize>, doc: &Document) -> RunProps {
+    let mut direct = run.minus(&doc.defaults.run);
+    if let Some(style) = run
+        .style
+        .or(paragraph)
+        .and_then(|index| doc.styles.get(index))
+        && style.run.size != run.size
+    {
+        direct.size = run.size;
+    }
+    direct
+}

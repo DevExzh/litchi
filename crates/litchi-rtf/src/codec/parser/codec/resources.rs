@@ -953,23 +953,6 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// Whether the info text member `field` was already read.
-    fn info_text_present(&self, field: InfoTextField) -> bool {
-        match field {
-            InfoTextField::Title => self.info.title.is_some(),
-            InfoTextField::Subject => self.info.subject.is_some(),
-            InfoTextField::Author => self.info.author.is_some(),
-            InfoTextField::Manager => self.info.manager.is_some(),
-            InfoTextField::Company => self.info.company.is_some(),
-            InfoTextField::Operator => self.info.operator.is_some(),
-            InfoTextField::Category => self.info.category.is_some(),
-            InfoTextField::Keywords => self.info.keywords.is_some(),
-            InfoTextField::Comment => self.info.comment.is_some(),
-            InfoTextField::DocumentComment => self.info.document_comment.is_some(),
-            InfoTextField::HyperlinkBase => self.info.hyperlink_base.is_some(),
-        }
-    }
-
     /// Read a grouped numeric info member (`{\nofpages3}`).
     ///
     /// A repeated or negative value is ignored and recorded as
@@ -1009,34 +992,15 @@ impl<'a> Parser<'a> {
             ));
         }
         self.pos += 1; // `info`
+        let mut plain = 0;
         while self.pos < self.tokens.len() {
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
                     self.pos += 1;
-                    let control = self.tokens.get(self.pos).cloned();
-                    match control {
-                        // Word writes the later text members starred
-                        // (`{\*\company ...}`); RTF 1.9.1 lists them as
-                        // destinations, and both forms are read.
-                        Some(Token::Control(ControlWord::IgnorableDestination))
-                            if self
-                                .tokens
-                                .get(self.pos + 1)
-                                .and_then(info_text_field)
-                                .is_some() =>
-                        {
-                            let field = self
-                                .tokens
-                                .get(self.pos + 1)
-                                .and_then(info_text_field)
-                                .unwrap_or(InfoTextField::Title);
-                            self.pos += 1;
-                            if self.info_text_present(field) {
-                                self.skip_open_info_group()?;
-                            } else {
-                                self.parse_info_text(field)?;
-                            }
-                        },
+                    if self.info_member(&mut plain)? {
+                        continue;
+                    }
+                    match self.tokens.get(self.pos).cloned() {
                         // Word writes the numeric members as groups
                         // (`{\nofpages3}`).
                         Some(Token::Control(
@@ -1052,39 +1016,6 @@ impl<'a> Parser<'a> {
                             self.apply_grouped_info_number(&control);
                             self.pos += 1;
                             self.skip_open_info_group()?;
-                        },
-                        Some(Token::Control(ControlWord::Title)) => {
-                            self.parse_info_text(InfoTextField::Title)?;
-                        },
-                        Some(Token::Control(ControlWord::Subject)) => {
-                            self.parse_info_text(InfoTextField::Subject)?;
-                        },
-                        Some(Token::Control(ControlWord::Author)) => {
-                            self.parse_info_text(InfoTextField::Author)?;
-                        },
-                        Some(Token::Control(ControlWord::Manager)) => {
-                            self.parse_info_text(InfoTextField::Manager)?;
-                        },
-                        Some(Token::Control(ControlWord::Company)) => {
-                            self.parse_info_text(InfoTextField::Company)?;
-                        },
-                        Some(Token::Control(ControlWord::Operator)) => {
-                            self.parse_info_text(InfoTextField::Operator)?;
-                        },
-                        Some(Token::Control(ControlWord::Category)) => {
-                            self.parse_info_text(InfoTextField::Category)?;
-                        },
-                        Some(Token::Control(ControlWord::Keywords)) => {
-                            self.parse_info_text(InfoTextField::Keywords)?;
-                        },
-                        Some(Token::Control(ControlWord::Comment)) => {
-                            self.parse_info_text(InfoTextField::Comment)?;
-                        },
-                        Some(Token::Control(ControlWord::DocComment)) => {
-                            self.parse_info_text(InfoTextField::DocumentComment)?;
-                        },
-                        Some(Token::Control(ControlWord::HyperlinkBase)) => {
-                            self.parse_info_text(InfoTextField::HyperlinkBase)?;
                         },
                         Some(Token::Control(ControlWord::CreationTime)) => {
                             self.parse_info_time(InfoTimeField::Creation)?;
@@ -1184,7 +1115,7 @@ impl<'a> Parser<'a> {
 }
 
 /// The info text member a destination control word names.
-fn info_text_field(token: &Token<'_>) -> Option<InfoTextField> {
+pub(super) fn info_text_field(token: &Token<'_>) -> Option<InfoTextField> {
     match token {
         Token::Control(ControlWord::Title) => Some(InfoTextField::Title),
         Token::Control(ControlWord::Subject) => Some(InfoTextField::Subject),

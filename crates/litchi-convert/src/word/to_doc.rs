@@ -7,7 +7,13 @@
 
 mod formatting;
 mod lists;
+mod notes;
+
+/// A symbol run stores this placeholder in the main text. Its font and
+/// character come from the run properties.
+pub(super) const SYMBOL_PLACEHOLDER: &str = "(";
 mod tables;
+pub(super) use tables::append_table_text;
 
 use std::collections::HashMap;
 
@@ -16,9 +22,9 @@ use litchi_doc::body_text::SectionValue;
 use litchi_doc::parts::document_properties::ProtectionSettings;
 use litchi_doc::parts::styles::StyleKind as DocStyleKind;
 use litchi_doc::writer::{
-    BookmarkEntry, CharacterFormatting, CommentEntry, FloatingPosition, FootnoteEntry,
-    HeaderFooterBlock, HeaderFooterParagraph, Kind as DocShapeKind, ParagraphFormatting,
-    ParagraphItem, Picture as DocPicture, Shape as DocShape, StyleDefinition,
+    BookmarkEntry, CharacterFormatting, CommentEntry, FloatingPosition, HeaderFooterBlock,
+    HeaderFooterParagraph, Kind as DocShapeKind, ParagraphFormatting, ParagraphItem,
+    Picture as DocPicture, Shape as DocShape, StyleDefinition,
 };
 
 use crate::error::{Error, Result};
@@ -29,8 +35,8 @@ use crate::word::cascade::Cascade;
 use crate::word::loss::Ledger;
 use crate::word::model::{
     Block, BreakKind, CellTextDirection, Document, DocumentGrid, HorizontalFrom, Inline,
-    LineNumberRestart, NoteKind, Paragraph, SectionProps, SectionStart, SectionVerticalAlign,
-    StyleKind, VerticalFrom, Wrap,
+    LineNumberRestart, Paragraph, SectionProps, SectionStart, SectionVerticalAlign, StyleKind,
+    VerticalFrom, Wrap,
 };
 
 fn header_paragraphs(blocks: &[HeaderFooterBlock]) -> u64 {
@@ -81,6 +87,7 @@ fn prepare(
         builder: litchi_doc::Builder::new(),
         style_slots: Vec::new(),
         cascade: Cascade::new(&model),
+        note_formats: Default::default(),
         cp: 0,
         bookmark_starts: Vec::new(),
         pictures: vec![None; model.images.len()],
@@ -395,6 +402,7 @@ struct Writer<'m, 'r, 'o> {
     /// The DOC style index of each model style.
     style_slots: Vec<Option<u16>>,
     cascade: Cascade<'m>,
+    note_formats: notes::Formats,
     /// The main-story character position of the next character.
     cp: u32,
     /// Open bookmarks: (id, name, start).
@@ -713,26 +721,13 @@ impl Writer<'_, '_, '_> {
         }
         let mut items = Vec::new();
         let mut paragraph_offset = 0u32;
-        let paragraph_reference_start = self
-            .cp
-            .saturating_add(paragraph_output_length(paragraph).max(1));
-        let mut reference_ordinal = 0u32;
-        let last_content = paragraph.inlines.iter().rposition(|rest| {
-            matches!(
-                rest,
-                Inline::Text { .. }
-                    | Inline::Tab(_)
-                    | Inline::Picture(_)
-                    | Inline::Equation { .. }
-                    | Inline::TextBox { .. }
-            )
-        });
+        let mut displaced_comments = Vec::new();
+        let mut last_content = None;
         for (position, inline, keep) in projected_fields(paragraph) {
             if !keep {
                 self.loss_once(Category::Fields, location, Reason::CachedValueOnly)?;
                 continue;
             }
-            let at_end = last_content.is_none_or(|last| position >= last);
             let (text, run, special) = match inline {
                 Inline::Text { text, props } => (text.clone(), props, false),
                 Inline::Tab(props) => ("\t".to_owned(), props, false),
@@ -779,7 +774,7 @@ impl Writer<'_, '_, '_> {
                         self.character_formatting(paragraph.props.style, props, location)?;
                     formatting.special = Some(true);
                     formatting.symbol = Some((font.clone(), *character));
-                    let text = "(".to_owned();
+                    let text = SYMBOL_PLACEHOLDER.to_owned();
                     if main {
                         self.cp += utf16_len(&text);
                         paragraph_offset = paragraph_offset.saturating_add(utf16_len(&text));
@@ -814,28 +809,16 @@ impl Writer<'_, '_, '_> {
                     }
                     continue;
                 },
-                Inline::NoteReference { kind, index, .. } => {
-                    if !main {
-                        self.loss_once(
-                            Category::FootnotesEndnotes,
-                            location,
-                            Reason::NotYetSupported,
-                        )?;
-                    } else {
-                        if paragraph_output_length(paragraph) == 0
-                            && items.is_empty()
-                            && paragraph_offset == 0
-                        {
-                            items.push(ParagraphItem::Text(
-                                " ".to_owned(),
-                                CharacterFormatting::default(),
-                            ));
-                            self.cp += 1;
-                            paragraph_offset += 1;
-                        }
-                        let reference_cp = paragraph_reference_start + reference_ordinal;
-                        reference_ordinal += 1;
-                        self.note(*kind, *index, location, at_end, reference_cp)?;
+                Inline::NoteReference { kind, index, props } => {
+                    if story != Story::Main {
+                        self.missing_note(*kind, *index)?;
+                        continue;
+                    }
+                    let reference = self.note_format(paragraph.props.style, props, location)?;
+                    let end = self.note_format(paragraph.props.style, &paragraph.mark, location)?;
+                    if let Some(id) = self.note(*kind, *index, location, reference, end)? {
+                        items.push(ParagraphItem::Reference(id));
+                        paragraph_offset += 1;
                     }
                     continue;
                 },
@@ -865,21 +848,18 @@ impl Writer<'_, '_, '_> {
                 Inline::CommentReference { index, .. } => {
                     if !main {
                         self.loss_once(Category::Comments, location, Reason::NotYetSupported)?;
-                    } else {
-                        if paragraph_output_length(paragraph) == 0
-                            && items.is_empty()
-                            && paragraph_offset == 0
-                        {
-                            items.push(ParagraphItem::Text(
-                                " ".to_owned(),
-                                CharacterFormatting::default(),
-                            ));
-                            self.cp += 1;
+                    } else if let Some(id) = self.comment(*index, location, paragraph)? {
+                        // Keep the existing paragraph-end placement for comments
+                        // that are not already in the trailing reference group.
+                        let last =
+                            *last_content.get_or_insert_with(|| paragraph_output(paragraph).1);
+                        if last.is_some_and(|last| position < last) {
+                            self.loss_once(Category::Comments, location, Reason::Approximated)?;
+                            displaced_comments.push(ParagraphItem::Reference(id));
+                        } else {
+                            items.push(ParagraphItem::Reference(id));
                             paragraph_offset += 1;
                         }
-                        let reference_cp = paragraph_reference_start + reference_ordinal;
-                        reference_ordinal += 1;
-                        self.comment(*index, location, at_end, reference_cp)?;
                     }
                     continue;
                 },
@@ -1047,62 +1027,22 @@ impl Writer<'_, '_, '_> {
         }
         if main {
             self.cp += 1;
+            items.extend(displaced_comments);
         }
         Ok((items, formatting))
-    }
-
-    fn note(
-        &mut self,
-        kind: NoteKind,
-        index: usize,
-        location: Location,
-        at_end: bool,
-        reference_cp: u32,
-    ) -> Result<()> {
-        let note = match kind {
-            NoteKind::Footnote => self.model.footnotes.get(index).cloned(),
-            NoteKind::Endnote => self.model.endnotes.get(index).cloned(),
-        };
-        let Some(note) = note else {
-            return Ok(());
-        };
-        let paragraphs = self.cell_paragraphs(&note.blocks, location)?;
-        let mut runs = Vec::new();
-        let story = match kind {
-            NoteKind::Footnote => Story::Footnote,
-            NoteKind::Endnote => Story::Endnote,
-        };
-        for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {
-            let (paragraph_runs, _) = self.story_runs(paragraph, story, paragraph_index)?;
-            runs.extend(paragraph_runs);
-        }
-        let text = blocks_text(&note.blocks);
-        let number = u16::try_from(index + 1).unwrap_or(u16::MAX);
-        let entry = FootnoteEntry::new(reference_cp, text, number).with_runs(runs);
-        match kind {
-            NoteKind::Footnote => self.builder.add_footnote(entry),
-            NoteKind::Endnote => self.builder.add_endnote(entry),
-        }
-        self.cp += 1;
-        self.recorder.converted(Category::FootnotesEndnotes, 1);
-        if !at_end {
-            self.loss_once(Category::FootnotesEndnotes, location, Reason::Approximated)?;
-        }
-        Ok(())
     }
 
     fn comment(
         &mut self,
         index: usize,
         location: Location,
-        at_end: bool,
-        reference_cp: u32,
-    ) -> Result<()> {
+        paragraph: &Paragraph,
+    ) -> Result<Option<litchi_doc::writer::footnotes::Reference>> {
         let Some(comment) = self.model.comments.get(index).cloned() else {
-            return Ok(());
+            return Ok(None);
         };
         let mut entry = CommentEntry::new(
-            reference_cp,
+            0,
             blocks_text(&comment.blocks),
             comment.author.clone(),
             comment.initials.clone(),
@@ -1119,17 +1059,18 @@ impl Writer<'_, '_, '_> {
             .comment_ranges
             .get(&index)
             .and_then(|(start, end)| (*end > *start).then_some((*start, *end)));
-        self.builder.add_comment(entry);
+        let end = self.note_format(paragraph.props.style, &paragraph.mark, location)?;
+        let citation = self.builder.add_comment_with_mark(entry, end);
         self.cp += 1;
         self.recorder.converted(Category::Comments, 1);
         self.loss_once(Category::Comments, location, Reason::FlattenedToText)?;
-        if !at_end {
-            self.loss_once(Category::Comments, location, Reason::Approximated)?;
-        }
-        Ok(())
+        Ok(Some(citation))
     }
 
     fn main_paragraph(&mut self, paragraph: &Paragraph, index: usize) -> Result<()> {
+        if self.simple_note_host(paragraph, index)? {
+            return Ok(());
+        }
         let (items, formatting) = self.paragraph_items(paragraph, Story::Main, index, true)?;
         self.builder
             .add_paragraph_items(items, formatting)
@@ -1144,10 +1085,13 @@ impl Writer<'_, '_, '_> {
         index: usize,
     ) -> Result<(Vec<(String, CharacterFormatting)>, ParagraphFormatting)> {
         let (items, formatting) = self.paragraph_items(paragraph, story, index, false)?;
-        let mut runs = Vec::new();
+        let mut runs = Vec::with_capacity(items.len());
         for item in items {
             match item {
                 ParagraphItem::Text(text, formatting) => runs.push((text, formatting)),
+                ParagraphItem::Reference(_) => {
+                    unreachable!("only main story paragraphs carry references")
+                },
                 ParagraphItem::Picture(..) | ParagraphItem::FloatingPicture(..) => {
                     self.loss_once(
                         Category::Images,
@@ -1331,11 +1275,19 @@ fn projected_fields(paragraph: &Paragraph) -> impl Iterator<Item = (usize, &Inli
 }
 
 fn paragraph_output_length(paragraph: &Paragraph) -> u32 {
-    projected_fields(paragraph).fold(0u32, |length, (_, inline, keep)| {
+    paragraph_output(paragraph).0
+}
+
+/// Only inlines that contribute characters to the projected DOC story
+/// can displace a comment at the end of the paragraph.
+fn paragraph_output(paragraph: &Paragraph) -> (u32, Option<usize>) {
+    let mut length = 0u32;
+    let mut last = None;
+    for (position, inline, keep) in projected_fields(paragraph) {
         if !keep {
-            return length;
+            continue;
         }
-        length.saturating_add(match inline {
+        let added = match inline {
             Inline::Text { text, .. } | Inline::FieldCode { code: text, .. } => utf16_len(text),
             Inline::Tab(_)
             | Inline::Break { .. }
@@ -1355,8 +1307,13 @@ fn paragraph_output_length(paragraph: &Paragraph) -> u32 {
             | Inline::CommentStart { .. }
             | Inline::CommentEnd { .. }
             | Inline::CommentReference { .. } => 0,
-        })
-    })
+        };
+        if added != 0 {
+            length = length.saturating_add(added);
+            last = Some(position);
+        }
+    }
+    (length, last)
 }
 
 /// The plain text of a story, paragraphs separated by line breaks.

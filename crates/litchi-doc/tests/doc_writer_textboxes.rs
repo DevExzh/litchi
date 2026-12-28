@@ -134,6 +134,15 @@ fn text_boxes_round_trip_text_and_shapes() {
     assert_eq!(boxes[1].shape_id, SECOND_BOX_SPID);
     assert_eq!(boxes[1].text, "Hello\rWorld\r");
 
+    let breaks = document.textbox_break_tables().unwrap().main().unwrap();
+    let ranges: Vec<_> = breaks
+        .entries()
+        .iter()
+        .map(|entry| (entry.start_cp(), entry.break_info().itxbxs()))
+        .collect();
+    assert_eq!(ranges, [(0, 0), (11, 1), (24, -1)]);
+    assert_eq!(breaks.terminal_cp(), 25);
+
     // Anchors: picture, rectangle, two text boxes, in document order.
     let positions = document.shape_positions();
     assert_eq!(positions.len(), 4);

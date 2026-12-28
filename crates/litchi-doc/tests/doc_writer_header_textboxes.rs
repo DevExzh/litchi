@@ -65,6 +65,12 @@ fn header_text_box_round_trips_through_doc_reader() {
     let mut package = Reader::from_reader(Cursor::new(&doc_bytes)).unwrap();
     let document = package.document().unwrap();
 
+    let breaks = document.textbox_break_tables().unwrap();
+    assert_eq!(breaks.main().unwrap().terminal_cp(), 11);
+    let header = breaks.header().unwrap();
+    assert_eq!(header.terminal_cp(), 18);
+    assert_eq!(header.entries()[0].break_info().itxbxs(), 0);
+
     // Main story intact.
     let text = document.text().unwrap();
     assert!(text.contains("Body text"));
