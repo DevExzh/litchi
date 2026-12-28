@@ -666,7 +666,8 @@ impl Pptx {
                             edit.set_shape_property_chunks(slide, replacements)?
                         };
                         Ok(())
-                    })?;
+                    })
+                    .map_err(|err| request::spelled(&props, err))?;
                 } else if let Some(text) = text {
                     stage(&targets, text, |slide, replacements| {
                         operations += if replacements.len() == 1 {
@@ -702,7 +703,8 @@ impl Pptx {
                             edit.set_shape_property_chunks(slide, replacements)?
                         };
                         Ok(())
-                    })?;
+                    })
+                    .map_err(|err| request::spelled(&props, err))?;
                 } else if let Some(text) = text {
                     stage(&targets, text, |slide, replacements| {
                         operations += if replacements.len() == 1 {

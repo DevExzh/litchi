@@ -67,6 +67,38 @@ impl<'a> Targets<'a> {
         }))))
     }
 
+    /// A changed end must identify an ordinary drawing. An unchanged
+    /// end can still point at a drawing with two representations.
+    pub(super) fn connector(
+        &self,
+        connector: Shape<'_>,
+        changes: [Option<Option<(u32, u32)>>; 2],
+    ) -> Result<()> {
+        use crate::shape::appearance::{Appearance, Attribute};
+        let Some(source) = &self.0 else { return Ok(()) };
+        let mut old = [None; 2];
+        for attribute in Appearance::attributes(&connector.self_contained_xml()?)? {
+            match attribute {
+                Attribute::StartConnection(id, _) => old[0] = Some(id),
+                Attribute::EndConnection(id, _) => old[1] = Some(id),
+                _ => {},
+            }
+        }
+        for (i, change) in changes.into_iter().enumerate() {
+            if let Some(site) = change
+                && let Some(id) = site.map(|v| v.0).or(old[i])
+                && !source.positions.contains_key(&id)
+            {
+                return Err(Error::refused(
+                    RefusalKind::UnsupportedProperty,
+                    ["from", "to"][i],
+                    "this connector end refers to mc:AlternateContent. Select an ordinary drawing instead",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn direct<'s>(
         &'s self,
         shape: Shape<'s>,
@@ -89,7 +121,11 @@ impl<'a> Targets<'a> {
 pub(super) fn refused(operation: &'static str) -> Error {
     Error::refused(
         RefusalKind::UnsupportedContent,
-        operation,
+        if operation == "remove_shape" {
+            operation
+        } else {
+            "edit_alternate_content"
+        },
         "this drawing has no unique editable shape outside mc:AlternateContent. Select an ordinary drawing or edit the alternate representations in PowerPoint",
     )
 }

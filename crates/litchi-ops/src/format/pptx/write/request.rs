@@ -60,6 +60,16 @@ pub(in crate::format::pptx) fn frame_key(key: &str) -> &str {
 
 /// A warning can only remove an assignment if it names the supplied key.
 pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> crate::Error {
+    if matches!(err.leaf(), crate::error::Source::Pptx(litchi_pptx::Error::Refused(r))
+        if r.operation() == "edit_alternate_content")
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(k, _)| !super::super::stacking::key(k.as_str()))
+    {
+        return err
+            .caused_by_argument(Code::UnsupportedProperty)
+            .with_property_wire(key.as_str());
+    }
     if let Some(key) = err.property_wire()
         && let Some((name, _)) = props.iter().find(|(k, _)| {
             frame_key(k.as_str()).eq_ignore_ascii_case(key)

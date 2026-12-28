@@ -1446,6 +1446,7 @@ impl Edit {
         if !matches!(target, crate::shape::Shape::Connector(_)) {
             return Err(invalid("expected an editable connector"));
         }
+        targets.connector(target, sites)?;
         for &(id, _) in sites.iter().flatten().flatten() {
             if target.id() == Some(id) || scene.iter().filter(|s| s.id() == Some(id)).count() != 1 {
                 return Err(invalid(
