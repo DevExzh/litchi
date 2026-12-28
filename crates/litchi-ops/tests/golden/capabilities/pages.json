@@ -87,10 +87,7 @@
       "reason": "this format has no package parts"
     },
     "validate": {
-      "supported": false,
-      "code": "unsupported_capability",
-      "followUp": "follow-up: an iWork package validator from the iWork owners",
-      "reason": "iWork packages are validated by their owners on open; no report-producing validator exists"
+      "supported": true
     },
     "add-part": {
       "supported": false,
@@ -119,10 +116,7 @@
       "supported": true
     },
     "issues": {
-      "supported": false,
-      "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "iWork packages have no structural validator for the issues view to render"
+      "supported": true
     },
     "forms": {
       "supported": false,
@@ -955,13 +949,6 @@
       "code": "unsupported_capability",
       "followUp": "litchi_pages::builder::Builder with Identity::generate",
       "reason": "`create` returns the deterministic minimal Pages document (`Package::new`); a fresh document identity is an explicit leaf builder input"
-    },
-    {
-      "subject": "view",
-      "mode": "issues",
-      "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "iWork packages have no structural validator for the issues view to render"
     },
     {
       "subject": "view",

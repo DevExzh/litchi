@@ -764,18 +764,17 @@ impl Presentation {
         &self,
         interaction: &crate::hyperlink::Interaction,
     ) -> Result<Option<crate::hyperlink::Click>> {
-        let hyperlinks = self.hyperlinks()?;
-        let slide_ids = self
-            .slide_directory()
-            .entries()
-            .iter()
-            .map(crate::SlideDirectoryEntry::slide_id)
-            .collect::<Vec<_>>();
-        Ok(crate::hyperlink::Click::resolve(
-            interaction,
-            &hyperlinks,
-            &slide_ids,
-        ))
+        Ok(self
+            .click_action(interaction)?
+            .and_then(crate::hyperlink::ClickAction::resolved))
+    }
+
+    #[doc(hidden)]
+    pub fn click_action(
+        &self,
+        interaction: &crate::hyperlink::Interaction,
+    ) -> Result<Option<crate::hyperlink::ClickAction>> {
+        self.first_click_action(std::slice::from_ref(interaction))
     }
 
     /// The click hyperlink of the shape with `OfficeArt` ID `shape_id` on
@@ -790,12 +789,30 @@ impl Presentation {
         position: usize,
         shape_id: u32,
     ) -> Result<Option<crate::hyperlink::Click>> {
+        Ok(self
+            .shape_click_action(position, shape_id)?
+            .and_then(crate::hyperlink::ClickAction::resolved))
+    }
+
+    #[doc(hidden)]
+    pub fn shape_click_action(
+        &self,
+        position: usize,
+        shape_id: u32,
+    ) -> Result<Option<crate::hyperlink::ClickAction>> {
         let Some(entries) = self.slide_interactions(position)? else {
             return Ok(None);
         };
         let Some(entry) = entries.iter().find(|entry| entry.shape_id == shape_id) else {
             return Ok(None);
         };
+        self.first_click_action(&entry.interactions)
+    }
+
+    fn first_click_action(
+        &self,
+        interactions: &[crate::hyperlink::Interaction],
+    ) -> Result<Option<crate::hyperlink::ClickAction>> {
         let hyperlinks = self.hyperlinks()?;
         let slide_ids = self
             .slide_directory()
@@ -803,8 +820,8 @@ impl Presentation {
             .iter()
             .map(crate::SlideDirectoryEntry::slide_id)
             .collect::<Vec<_>>();
-        Ok(entry.interactions.iter().find_map(|interaction| {
-            crate::hyperlink::Click::resolve(interaction, &hyperlinks, &slide_ids)
+        Ok(interactions.iter().find_map(|interaction| {
+            crate::hyperlink::ClickAction::resolve(interaction, &hyperlinks, &slide_ids)
         }))
     }
 
