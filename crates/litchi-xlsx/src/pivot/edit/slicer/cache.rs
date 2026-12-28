@@ -122,7 +122,25 @@ pub(super) fn connect(
             }
         }
     }
-    for (x, on) in selected.into_iter().enumerate() {
+    let mut order: Vec<_> = field_items.iter().filter_map(|i| i.number("x")).collect();
+    if order.is_empty() {
+        let members = super::super::read::members(column)?;
+        order = litchi_sheet::pivot::Source::member_order(&members, crate::sheet::key);
+    }
+    let mut seen = vec![false; items.len()];
+    if order.len() != items.len()
+        || order.iter().any(|&x| {
+            seen.get_mut(x as usize)
+                .is_none_or(|b| std::mem::replace(b, true))
+        })
+    {
+        return Err(unsupported(
+            "field",
+            "pivot items do not match the shared items",
+        ));
+    }
+    for x in order {
+        let on = selected[x as usize];
         let _ = write!(data, r#"<i x="{x}" s="{}"/>"#, u8::from(on));
     }
     data.push_str("</items></tabular></data></slicerCacheDefinition>");

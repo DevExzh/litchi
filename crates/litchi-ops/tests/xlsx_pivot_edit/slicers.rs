@@ -266,3 +266,24 @@ fn page_item_is_an_index_into_the_pivot_items() {
         "{hidden}"
     );
 }
+
+#[test]
+fn buttons_follow_the_pivot_or_the_sorted_shared_values() {
+    let file = run(&sales(), &format!("[{PIVOT},{ADD}]"));
+    let buttons = |f: &File, n| {
+        part(f, &format!("/xl/slicerCaches/slicerCache{n}.xml"))
+            .split("<i x=\"")
+            .skip(1)
+            .map(|s| s.as_bytes()[0] - b'0')
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(buttons(&file, 1), [1, 2, 0]);
+    let file = run(
+        &file,
+        &format!(
+            "[{}]",
+            ADD.replace("region", "Units").replace("Regions", "Units")
+        ),
+    );
+    assert_eq!(buttons(&file, 2), [0, 1, 3, 2]);
+}
