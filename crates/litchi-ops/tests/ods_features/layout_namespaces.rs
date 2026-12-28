@@ -123,7 +123,7 @@ fn validation_replaces_the_aliased_binding_of_just_one_cell() {
 #[test]
 fn validation_definitions_use_the_table_namespace_even_under_a_rebinding() {
     for root in [true, false] {
-        let shadow = r#"xmlns:table="urn:foreign""#;
+        let shadow = r#"xmlns:table="urn:foreign" xmlns:of="urn:foreign-formula""#;
         let (doc, parent) = if root { (shadow, "") } else { ("", shadow) };
         let xml = format!(
             r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:t="{TABLENS}" {doc} office:version="1.3"><office:body><office:spreadsheet {parent}><t:table t:name="S"><t:table-row t:number-rows-repeated="3"><t:table-cell t:number-columns-repeated="4"/></t:table-row></t:table></office:spreadsheet></office:body></office:document-content>"#
@@ -142,6 +142,13 @@ fn validation_definitions_use_the_table_namespace_even_under_a_rebinding() {
                 .must()
                 .file;
             let xml = part(&file, "content.xml");
+            assert!(
+                xml.contains(&format!(
+                    r#"xmlns:of="{}""#,
+                    litchi_odf_common::namespace::OFNS
+                )),
+                "{xml}"
+            );
             check(&xml);
             let path = format!("/S/dataValidation[{index}]");
             assert_eq!(super::prop(&file, &path, "ref").as_deref(), Some(range));

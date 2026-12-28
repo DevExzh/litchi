@@ -63,7 +63,13 @@ pub(super) fn validation(
     parent: usize,
     mut markup: String,
 ) -> Result<String> {
+    use litchi_odf_common::namespace::OFNS;
     let bindings = scope(xml, spans, parent)?;
+    // The condition's value uses a qualified formula prefix too. Calc
+    // discards the condition on save if the prefix is missing or shadowed.
+    if markup.contains(r#" table:condition="of:"#) && bindings.prefix(OFNS) != Some("of") {
+        markup = super::bind_local(markup, "of", OFNS);
+    }
     for (prefix, uri) in [("table", TABLE), ("text", super::TEXT)] {
         if bindings.prefix(uri) != Some(prefix) {
             markup = super::bind_local(markup, prefix, uri);
