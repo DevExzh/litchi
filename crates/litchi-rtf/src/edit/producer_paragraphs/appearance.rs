@@ -25,6 +25,8 @@ pub enum LineRule {
 pub struct ParagraphAppearance {
     /// Local style id. An inner None detaches the style while retaining direct formatting.
     pub style: Option<Option<u16>>,
+    /// List override and level, or an explicit request to detach the list.
+    pub numbering: Option<Option<(i32, u8)>>,
     /// Explicit alignment override.
     pub alignment: Option<crate::Alignment>,
     /// Explicit spacing, indent and pagination overrides.
@@ -48,6 +50,7 @@ pub struct ParagraphAppearance {
 impl ParagraphAppearance {
     pub(in crate::edit) fn has_appearance(&self) -> bool {
         self.style.is_some()
+            || self.numbering.is_some()
             || self.shading.is_some()
             || self.fill.is_some()
             || self.line.is_some()
@@ -72,6 +75,27 @@ impl ParagraphAppearance {
                 run = style::apply(source, id, &mut p, existing)?;
             }
             p.paragraph_style = style;
+        }
+        if let Some(binding) = self.numbering {
+            if let Some((id, level)) = binding {
+                let doc = source.model();
+                let list = doc
+                    .list_override_table()
+                    .get(id)
+                    .and_then(|entry| doc.list_table().get(entry.list_id));
+                if level > 8 || list.and_then(|l| l.get_level(level)).is_none() {
+                    return Err(Error::unsupported_source(
+                        "the list does not define that RTF level",
+                    ));
+                }
+                if p.list_override != Some(id) || p.list_level.unwrap_or(0) != level {
+                    p.list_override = Some(id);
+                    p.list_level = Some(level);
+                }
+            } else if p.list_override.is_some_and(|n| n > 0) {
+                p.list_override = None;
+                p.list_level = None;
+            }
         }
         let before = ParagraphLayout::from_raw(&p);
         let mut after = before;
@@ -181,6 +205,7 @@ pub(in crate::edit) fn write_controls(
     source: &Package,
 ) -> Result<(), Error> {
     Writer::new(&mut *out)
+        .shared()
         .write_paragraph_properties(p)
         .map_err(|e| out.map_io_error(e))?;
     if !p.widow_control && source.model().document_widow_control {
@@ -230,6 +255,13 @@ impl Edit {
         }
         self.ensure_operation_room_for(positions.len())?;
         let source = self.source;
+        let attributed = |index, error: Error| {
+            if patches.len() > 1 {
+                error.at_update(index)
+            } else {
+                error
+            }
+        };
         let mut selected = positions.iter().enumerate().peekable();
         let mut changes = Vec::new();
         for (i, paragraph) in source.body().paragraphs().enumerate() {
@@ -241,9 +273,11 @@ impl Edit {
                 .or_else(|| patches.first())
                 .ok_or(Error::Internal("missing RTF paragraph patch"))?;
             let original = paragraph.format().raw();
-            let (next, run) = patch.apply(&source, original, Some(paragraph))?;
+            let (next, run) = patch
+                .apply(&source, original, Some(paragraph))
+                .map_err(|e| attributed(index, e))?;
             if next != *original {
-                changes.push((i, next, run));
+                changes.push((i, next, run, index));
             }
         }
         if let Some((_, position)) = selected.next() {
@@ -273,7 +307,10 @@ impl Edit {
         let (tokens, spans) = lexer.tokenize_with_spans()?;
         let ranges = super::segment_tokens(&source, input, true, &tokens, &spans)?.ranges;
         let paragraphs: Vec<_> = source.body().paragraphs().collect();
-        let run_map = if changes.iter().any(|(_, _, effect)| !effect.new.is_empty()) {
+        let run_map = if changes
+            .iter()
+            .any(|(_, _, effect, _)| !effect.new.is_empty())
+        {
             edit::mapped_run_sources(&source, true).ok()
         } else {
             None
@@ -285,21 +322,54 @@ impl Edit {
             .max_input_bytes()
             .saturating_sub(bytes.len());
         let mut history = super::scope::History::default();
-        for (i, p, run) in &changes {
-            let range = ranges
-                .get(*i)
-                .ok_or(Error::unsupported_source("missing RTF paragraph boundary"))?;
-            let para = paragraphs
-                .get(*i)
-                .ok_or(Error::Internal("missing RTF paragraph"))?;
+        let mut pending = changes.iter().peekable();
+        let mut renumbered = super::labels::counters(&source, input);
+        for (index, para) in paragraphs.iter().enumerate() {
             let original = para.format().raw();
-            if original.legacy_numbering.is_some() {
-                return Err(Error::unsupported_source(
-                    "RTF paragraph uses legacy numbering (\\pn)",
-                ));
+            let change = pending.next_if(|(i, _, _, _)| *i == index);
+            let continued = original
+                .list_override
+                .is_some_and(|id| renumbered.get(&id).is_some_and(|c| c.dirty));
+            if change.is_none() && !continued {
+                continue;
             }
-            let scope = history.locate(bytes, &tokens, &spans, range.clone())?;
-            let mut prefix = controls::controls(&source, &scope, original, p, room)?;
+            let range = ranges
+                .get(index)
+                .ok_or(Error::unsupported_source("missing RTF paragraph boundary"))?;
+            let at = |e| {
+                if let Some((_, _, _, item)) = change {
+                    attributed(*item, e)
+                } else {
+                    e
+                }
+            };
+            let scope = history
+                .locate(bytes, &tokens, &spans, range.clone())
+                .map_err(at)?;
+            let Some((i, p, run, _)) = change else {
+                for marker in scope.list_text {
+                    inserts.push((marker, Vec::new()));
+                }
+                continue;
+            };
+            if original.legacy_numbering.is_some() {
+                return Err(at(Error::unsupported_source(
+                    "RTF paragraph uses legacy numbering (\\pn)",
+                )));
+            }
+            let changed =
+                (original.list_override, original.list_level) != (p.list_override, p.list_level);
+            if changed {
+                for id in [original.list_override, p.list_override]
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(counter) = renumbered.get_mut(&id) {
+                        counter.dirty = true;
+                    }
+                }
+            }
+            let mut prefix = controls::controls(&source, &scope, original, p, room).map_err(at)?;
             room = room.saturating_sub(prefix.len() + 1);
             let mark = scope.close;
             let first_insert = inserts.len();
@@ -337,15 +407,14 @@ impl Edit {
             }
             // The marker is a fallback for readers that do not understand
             // list overrides. It can precede or follow the paragraph reset.
-            if original.list_override.is_some_and(|n| n > 0)
-                && p.list_override.unwrap_or(0) == 0
-                && let Some(marker) = scope.list_text
-            {
-                let at = inserts
-                    .get(first_insert..)
-                    .unwrap_or_default()
-                    .partition_point(|(span, _)| span.start <= marker.start);
-                inserts.insert(first_insert + at, (marker, Vec::new()));
+            if changed || continued {
+                for marker in scope.list_text {
+                    let at = inserts
+                        .get(first_insert..)
+                        .unwrap_or_default()
+                        .partition_point(|(span, _)| span.start <= marker.start);
+                    inserts.insert(first_insert + at, (marker, Vec::new()));
+                }
             }
             if let Some(end) = mark {
                 inserts.push((end..end, b"}".to_vec()));

@@ -139,6 +139,7 @@ pub(crate) enum Item<'f> {
         index: usize,
         value: &'f Field<'f>,
     },
+    Break(litchi_rtf::edit::BreakKind),
     /// A tab stop of a main-story paragraph, by value.
     Tab {
         index: usize,
@@ -265,7 +266,7 @@ impl<'f> Node<'f> {
             return None;
         };
         let doc = self.doc.story(section, story)?;
-        Some((doc, doc.0.package.body().paragraphs().nth(index)?))
+        Some((doc, doc.0.package.paragraph_at(index)?))
     }
 
     /// A top-level node (`/header[N]`, `/footnote[N]`) for `item`.
@@ -383,6 +384,7 @@ impl<'f> Node<'f> {
             | Item::Num(_)
             | Item::Level(_)
             | Item::Section { .. }
+            | Item::Break(_)
             | Item::Tab { .. } => None,
         })
     }
@@ -527,6 +529,7 @@ impl<'f> Node<'f> {
                     (spec::FIELD_PROPS, Props::Field(value))
                 }
             },
+            Item::Break(kind) => (spec::BREAK_PROPS, Props::Break(kind)),
             Item::Tab { value, .. } => (spec::TAB_PROPS, Props::Tab(value)),
             Item::ShapeTextBox { value, .. } => (spec::TEXT_BOX_PROPS, Props::ShapeTextBox(value)),
             Item::LegacyTextBox { value, .. } => {
@@ -567,6 +570,7 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
         Kind::Bookmark => "bookmark",
         Kind::Field => "field",
         Kind::Toc => "toc",
+        Kind::Break => "break",
         Kind::Tab => "tab",
         Kind::TextBox => "textbox",
         Kind::Shape => "shape",
@@ -622,6 +626,7 @@ pub(crate) enum Props<'a> {
     Bookmark(&'a litchi_rtf::Bookmark<'a>),
     Field(&'a Field<'a>),
     Toc(&'a Field<'a>),
+    Break(litchi_rtf::edit::BreakKind),
     Tab(litchi_rtf::TabStop),
     ShapeTextBox(&'a litchi_rtf::Shape<'a>),
     LegacyTextBox(&'a litchi_rtf::LegacyTextBox<'a>),
@@ -947,6 +952,7 @@ impl<'a> Props<'a> {
             },
             Self::Field(field) => super::parts::field_value(field, index),
             Self::Toc(field) => super::parts::toc_value(field, index),
+            Self::Break(kind) => (index == 0).then(|| Value::Token(super::breaks::name(kind))),
             Self::Tab(stop) => super::parts::tab_value(stop, index),
             Self::ShapeTextBox(shape) => match index {
                 0 => twips_length(shape.geometry.width),
@@ -991,6 +997,7 @@ fn paragraph_value<'a>(
         11 => format.list_override().map(|id| Value::Int(i64::from(id))),
         12 => format
             .list_level()
+            .or_else(|| format.list_override().filter(|&id| id > 0).map(|_| 0))
             .map(|level| Value::Int(i64::from(level))),
         13 => format
             .outline_level()
@@ -1005,13 +1012,18 @@ fn paragraph_value<'a>(
         17 => Some(Value::Bool(layout.automatic_after())),
         18 => Some(Value::Bool(layout.contextual_spacing())),
         19..=30 => super::paragraph::get(doc, format, index),
+        31 => Some(Value::Token(doc.list_level(format)?.0)),
+        32 => Some(Value::Int(i64::from(doc.list_level(format)?.1))),
+        33 => Some(Value::Text(Cow::Borrowed(number_format(
+            doc.numbering(format)?.0,
+        )))),
         _ => None,
     }
 }
 
 /// The character format at `index` of a header, footer or note, whose tables
 /// hold these properties at the same places.
-fn look<'a>(
+pub(crate) fn look<'a>(
     doc: &'a Rtf,
     raw: &'a litchi_rtf::Formatting,
     index: usize,
@@ -1029,6 +1041,10 @@ fn look<'a>(
         5 => Some(Value::Bool(format.italic())),
         6 => paint(format.foreground()?),
         7 => Some(Value::Token(super::underline_name(format.underline()))),
+        10..=15 => {
+            let offset = if index == 10 { 0 } else { index - 8 };
+            super::scripts::read(doc, Some(format), None, super::scripts::START + offset)
+        },
         _ => None,
     }
 }
@@ -1167,14 +1183,23 @@ impl<'f> Project<'f> for Node<'f> {
                 .saturating_add(package.tables().len()),
             (Kind::Paragraph, Some(paragraph)) => {
                 let anchors = super::stories::anchor_range(paragraph);
+                let breaks = self.doc.breaks();
+                let count = breaks.partition_point(|b| b.0 <= *anchors.end())
+                    - breaks.partition_point(|b| b.0 < *anchors.start());
                 paragraph
                     .runs()
                     .count()
+                    .saturating_add(count)
                     .saturating_add(super::stories::hyperlinks(self.doc, anchors.clone()).count())
                     .saturating_add(super::stories::pictures(self.doc, anchors).count())
             },
-            // Only a listing of the runs needs the document of the story.
+            // Counting the runs here would parse a separate document for
+            // the entire story even when the caller only reads its text.
             (Kind::Paragraph, None) => return Ok(None),
+            (Kind::Header | Kind::Footer, _) => match self.item {
+                Item::Story { value, .. } => value.paragraphs.len(),
+                _ => 0,
+            },
             _ => Children::of(self).count(),
         };
         Ok(Some(u32::try_from(count).unwrap_or(u32::MAX)))

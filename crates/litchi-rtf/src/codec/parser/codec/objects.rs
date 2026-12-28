@@ -614,9 +614,9 @@ impl<'a> Parser<'a> {
                         },
                     }
                 },
-                Token::Control(ControlWord::Unicode(code)) => output
-                    .text
-                    .push_str(&self.parse_destination_unicode_sequence_for_current_font(*code)?),
+                Token::Text(_) | Token::Control(ControlWord::Unicode(_)) => {
+                    output.text.push_str(&self.parse_story_text_run()?);
+                },
                 Token::Control(ControlWord::Par | ControlWord::Line) => {
                     output.text.push('\n');
                     self.pos += 1;
@@ -629,12 +629,6 @@ impl<'a> Parser<'a> {
                     output
                         .text
                         .push_str(control_symbol_text(control).unwrap_or_default());
-                    self.pos += 1;
-                },
-                Token::Text(value) => {
-                    output
-                        .text
-                        .push_str(&self.decode_transport_text_for_current_font(value)?);
                     self.pos += 1;
                 },
                 Token::Control(control)

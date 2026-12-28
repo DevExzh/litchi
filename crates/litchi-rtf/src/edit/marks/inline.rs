@@ -1,20 +1,24 @@
 //! Whole inline destinations spliced into the retained main story.
 
-use super::{Bump, Commit, Error, Package, Source};
+use super::{Bump, Commit, Error, Package, Source, control_name};
 use crate::edit::{
-    Edit, byte_offsets, ensure_changed_publication_allowed, producer_paragraphs::opens_destination,
-    run_transport, same_source_runs, splice_body_ranges,
+    Edit, byte_offsets, compare_source_runs, ensure_changed_publication_allowed,
+    producer_paragraphs::opens_destination, run_transport, same_source_runs, splice_body_ranges,
 };
 use std::borrow::Cow;
 use std::ops::Range;
 
 mod bookmark;
+mod breaks;
+mod comments;
+pub use breaks::BreakKind;
+pub use comments::CommentPatch;
 mod field;
+mod story_text;
+pub use story_text::StoryText;
 mod picture;
 mod places;
-mod story_text;
 pub use places::{InlinePlace, InlinePlaces};
-pub use story_text::StoryText;
 
 type Splices = Vec<(Range<usize>, Vec<u8>)>;
 /// Sets the number of fallback characters that a picture's description
@@ -41,6 +45,12 @@ pub enum InlineKind {
     Field,
     /// The start of a bookmark.
     Bookmark,
+    /// A footnote or an endnote.
+    Note,
+    /// A page, column or line break.
+    Break,
+    /// A point comment.
+    Comment,
 }
 
 /// A complete, escaped group to insert into a body paragraph.
@@ -55,6 +65,9 @@ enum Expected {
     Picture(Box<super::picture::PicturePatch>),
     Field(String, String),
     Bookmark(String),
+    Note(bool, String),
+    Break(BreakKind),
+    Comment(Box<crate::Annotation<'static>>),
 }
 
 impl InlineObject {
@@ -212,17 +225,26 @@ impl Edit {
         let mut edits = Vec::with_capacity(count);
         let mut removed = Vec::new();
         if let InlineChange::Insert(places, items) = &mut change {
-            if !places.belong_to(bytes) {
+            let note = items
+                .iter()
+                .any(|(_, object)| matches!(object.expected, Expected::Note(..)));
+            let Some((grown, switch)) = places.header_offsets(bytes, note) else {
                 return Err(Error::unsupported_source(
                     "the places for RTF objects come from another document",
                 ));
+            };
+            // Without this switch, Word reads footnotes as endnotes.
+            if let Some(at) = switch {
+                let switch = super::story::delimiter(input.as_bytes(), at, r"\ftnbj");
+                edits.push((at..at, switch));
             }
             bookmark::admit(&package, items)?;
             picture::unwrap_neighbors(&package, items);
             for (ordinal, (place, object)) in items.iter_mut().enumerate() {
                 self.charge_replacement(object.encoded_len())
                     .map_err(|e| e.at_update(ordinal))?;
-                edits.push((place.at..place.at, std::mem::take(&mut object.bytes)));
+                let at = place.at + grown;
+                edits.push((at..at, std::mem::take(&mut object.bytes)));
             }
         } else {
             let arena = Bump::new();
@@ -253,11 +275,23 @@ impl Edit {
         }
         let output = splice_body_ranges(bytes, &edits, package.limits())?;
         let next = Package::from_bytes_with_options(&output, package.options())?;
-        if next.text() != package.text()
+        let text_matches = match &change {
+            InlineChange::Insert(_, items) => breaks::same_text(package.text(), next.text(), items),
+            _ => next.text() == package.text(),
+        };
+        if !text_matches
             || next.paragraph_count() != package.paragraph_count()
-            || !same_source_runs(&package, &next)
             || next.tables().len() != package.tables().len()
         {
+            return Err(refused());
+        }
+        if let Err(run) = compare_source_runs(&package, &next) {
+            if let InlineChange::Insert(places, items) = &change
+                && let Some(at) = places.run_offset(run)
+                && let Some(index) = items.iter().position(|(place, _)| place.at == at)
+            {
+                return Err(UNSAFE.at_update(index));
+            }
             return Err(refused());
         }
         match change {
@@ -273,9 +307,9 @@ impl Edit {
     }
 }
 
-/// The native index and the text position of every picture, field and
-/// bookmark of the body and its cells.
-fn positions(package: &Package) -> [Vec<(usize, usize)>; 3] {
+/// The native index and the text position of every picture, field, bookmark
+/// and note of the body and its cells.
+fn positions(package: &Package) -> [Vec<(usize, usize)>; 5] {
     let fields = package.fields().iter().enumerate();
     let marks = package.model().bookmarks().bookmarks().iter().enumerate();
     [
@@ -290,6 +324,18 @@ fn positions(package: &Package) -> [Vec<(usize, usize)>; 3] {
             .map(|(i, f)| (i, f.position))
             .collect(),
         marks.map(|(i, mark)| (i, mark.position)).collect(),
+        package
+            .notes()
+            .iter()
+            .enumerate()
+            .map(|(i, note)| (i, note.position))
+            .collect(),
+        package
+            .annotations()
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (i, a.range_end))
+            .collect(),
     ]
 }
 
@@ -300,19 +346,36 @@ fn verify(
     items: &[(InlinePlace, InlineObject)],
 ) -> Result<(), Error> {
     let after = positions(new);
-    let mut added = [0; 3];
+    let mut added = [0; 5];
+    let mut lines = 0;
+    let mut breaks = None;
+    let mut count = 0;
     for (i, (place, object)) in items.iter().enumerate() {
         let (list, kind) = match object.expected {
             Expected::Picture(_) => (0, InlineKind::Picture),
             Expected::Field(..) => (1, InlineKind::Field),
             Expected::Bookmark(_) => (2, InlineKind::Bookmark),
+            Expected::Note(..) => (3, InlineKind::Note),
+            Expected::Comment(_) => (4, InlineKind::Comment),
+            Expected::Break(kind) => {
+                let all = breaks.get_or_insert_with(|| BreakKind::in_body(new));
+                let actual = places
+                    .preceding(InlineKind::Break, *place)
+                    .and_then(|n| all.get(n + count));
+                if actual != Some(&(place.position + lines, kind)) {
+                    return Err(UNSAFE.at_update(i));
+                }
+                lines += usize::from(kind == BreakKind::Line);
+                count += 1;
+                continue;
+            },
         };
         let earlier = added.get_mut(list).ok_or_else(refused)?;
         let valid = places
             .preceding(kind, *place)
             .and_then(|kept| after.get(list)?.get(kept + *earlier))
             .is_some_and(|(index, position)| {
-                *position == place.position && object.expected.matches(new, *index)
+                *position == place.position + lines && object.expected.matches(new, *index)
             });
         *earlier += 1;
         if !valid {
@@ -346,6 +409,18 @@ impl Expected {
                 .bookmarks()
                 .get(index)
                 .is_some_and(|mark| mark.content.is_empty() && mark.name == *name),
+            Self::Comment(c) => package.annotations().get(index).is_some_and(|a| {
+                a.text == c.text
+                    && a.author == c.author
+                    && a.initials == c.initials
+                    && a.date == c.date
+                    && a.position == a.range_end
+            }),
+            Self::Break(_) => false,
+            Self::Note(footnote, text) => package
+                .notes()
+                .get(index)
+                .is_some_and(|note| note.is_footnote == *footnote && note.content == *text),
         }
     }
 }
