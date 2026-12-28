@@ -24,6 +24,7 @@ pub(super) fn run_props(run: &litchi_doc::Run) -> &'static [crate::node::spec::P
         && p.is_all_caps.is_none()
         && p.is_small_caps.is_none()
         && p.vertical_position.is_normal()
+        && !run.vertical_position_specified()
         && p.style_index.is_none()
         && p.highlight.is_none()
         && p.is_vanish.is_none()
@@ -155,6 +156,9 @@ pub(super) fn value<'a>(run: &'a litchi_doc::Run, doc: &'a Doc, index: usize) ->
         7 => run.strikethrough().map(Value::Bool),
         8 => run.all_caps().map(Value::Bool),
         9 => run.small_caps().map(Value::Bool),
+        22 => (run.vertical_position_specified()
+            || !run.properties().vertical_position.is_normal())
+        .then(|| parts::vertical(run.properties().vertical_position)),
         10 => run.is_superscript().then_some(Value::Bool(true)),
         11 => run.is_subscript().then_some(Value::Bool(true)),
         12 => parts::run_style(doc, run),
@@ -199,12 +203,22 @@ fn shading(
         return color(shade.foreground_color);
     }
     let s = shade.shading()?;
-    let name = SHADING_PATTERNS.iter().find(|t| t.0 == s.pattern as i64)?.1;
     if index == 24 {
+        let name = SHADING_PATTERNS.iter().find(|t| t.0 == s.pattern as i64)?.1;
         return Some(Value::Text(name.into()));
     }
+    shading_value(s)
+}
+
+pub(in crate::format::doc) fn shading_value(
+    s: litchi_doc::parts::pap::Shading,
+) -> Option<Value<'static>> {
+    let name = SHADING_PATTERNS.iter().find(|t| t.0 == s.pattern as i64)?.1;
     if s.pattern as u8 == 0 && s.foreground_color.is_none() {
-        return color(shade.background_color);
+        return Some(Value::Color(
+            s.background_color
+                .map_or(Color::AUTO, |(r, g, b)| Color::rgb(r, g, b)),
+        ));
     }
     let hex = |c| match c {
         Some((r, g, b)) => format!("{r:02X}{g:02X}{b:02X}"),

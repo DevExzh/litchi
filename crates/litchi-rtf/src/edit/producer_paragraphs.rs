@@ -42,6 +42,7 @@ pub(super) mod appearance;
 mod control_names;
 mod controls;
 mod insert;
+mod labels;
 mod scope;
 pub(super) mod style;
 use std::borrow::Cow;
@@ -271,6 +272,7 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
             Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
                 Error::unsupported_source("the spliced paragraph segments do not parse as RTF")
             })?;
+        let snapshot = labels::after_structure(&source, snapshot, &order)?;
         verify(&source, &snapshot, &order, removed)?;
         Ok((bytes, snapshot))
     };
@@ -2531,7 +2533,16 @@ fn segment_tokens(
                 boundaries.push(boundary_end(input, span.end));
                 rows.push(structural);
             },
-            Token::Text(text) if depth == 1 && first_start.is_none() && !text.trim().is_empty() => {
+            Token::Control(
+                ControlWord::Tab
+                | ControlWord::EnSpace
+                | ControlWord::EmSpace
+                | ControlWord::QuarterEmSpace
+                | ControlWord::NonBreakingSpace,
+            ) if depth == 1 && first_start.is_none() => {
+                first_fallback.get_or_insert(span.start);
+            },
+            Token::Text(text) if depth == 1 && first_start.is_none() && !text.is_empty() => {
                 // Without a `\pard`, the first paragraph starts at its first
                 // text (`{\rtf1 1\par 2\par}`); controls before it stay
                 // with the document. Readback refuses a paragraph that needs
@@ -2619,7 +2630,12 @@ fn segment_tokens(
     }
     // Text after the last boundary is an unterminated last paragraph.
     let tail = bytes.get(start..root_end).unwrap_or_default();
-    let unterminated_last = tail_has_content(tail);
+    // The lexer drops physical line endings but keeps literal spaces.
+    // A final paragraph of just spaces still needs its own paragraph mark.
+    let unterminated_last = tail_has_content(tail)
+        || (source.text().ends_with(' ')
+            && tail.contains(&b' ')
+            && blocks.iter().filter(|b| b.paragraph).count() < source.paragraph_count());
     if unterminated_last {
         blocks.push(Block {
             range: start..root_end,

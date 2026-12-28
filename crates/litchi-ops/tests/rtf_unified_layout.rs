@@ -415,3 +415,81 @@ fn layout_respects_protection_and_preserves_origin_for_atomic_save() {
     );
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn direct_pagination_overrides_style_and_numbering_in_either_order() {
+    use litchi_ops::Key;
+    const FIRST: &str = "/body/p[1]";
+    let raw = br"{\rtf1\ansi{\stylesheet{\s0 Normal;}{\s1\keep\keepn\pagebb\widctlpar Heading;}}\pard First\par\pard\s1 Second\par}";
+    let source = open_bytes(raw.as_slice()).unwrap();
+    let flags = ["keepNext", "keepLines", "pageBreakBefore", "widowControl"];
+    let all = |on| {
+        flags
+            .into_iter()
+            .fold(Props::new(), |props, key| props.with(Key::wire(key), on))
+    };
+    let check = |file: &File, on: bool| {
+        for key in flags {
+            assert_eq!(property(file, FIRST, key), on.to_string(), "{key}");
+            // Word reads the direct controls of the paragraph, even if
+            // the style declaration has different values.
+            assert_eq!(property(file, "/body/p[2]", key), "false");
+        }
+    };
+    let styled = source
+        .set(FIRST, props! {Key::wire("style") => "Heading"})
+        .unwrap();
+    check(&styled, true);
+    for style_first in [false, true] {
+        let mut props = if style_first {
+            Props::new().with(Key::wire("style"), "Heading")
+        } else {
+            Props::new()
+        };
+        for key in flags {
+            props = props.with(Key::wire(key), false);
+        }
+        if !style_first {
+            props = props.with(Key::wire("style"), "Heading");
+        }
+        check(&source.set(FIRST, props).unwrap(), false);
+    }
+    let list = styled
+        .set(
+            FIRST,
+            props! {Key::wire("listStyle")=>"ordered",Key::wire("outlineLvl")=>1},
+        )
+        .unwrap();
+    let off = list.set(FIRST, all(false)).unwrap();
+    check(&off, false);
+    assert_eq!(
+        off.set(FIRST, all(false)).unwrap().to_bytes().unwrap(),
+        off.to_bytes().unwrap()
+    );
+    let actions = [true, false, true].map(|on| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(FIRST.into());
+        item.props = Some(all(on));
+        item
+    });
+    let batch = off.batch(&actions, BatchMode::Atomic).unwrap();
+    check(batch.file(), true);
+    assert_eq!(
+        batch
+            .patch()
+            .inverse()
+            .apply(batch.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        off.to_bytes().unwrap()
+    );
+    let blank = litchi_ops::create(litchi_core::FileFormat::Rtf).unwrap();
+    let dump = batch.file().dump().unwrap();
+    let replay = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
+    for file in [batch.file(), replay.file()] {
+        check(file, true);
+        assert_eq!(property(file, FIRST, "listStyle"), "ordered");
+        assert_eq!(property(file, FIRST, "outlineLvl"), "1");
+    }
+}

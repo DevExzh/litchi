@@ -613,7 +613,7 @@ fn character_matches(value: CharacterValue<'_>, run: &litchi_doc::Run) -> bool {
             }),
             None => line.style == litchi_doc::parts::pap::BorderStyle::None,
         },
-        V::Shading(shade) => p.shading.and_then(|s| s.shading()).unwrap_or_default() == shade,
+        V::Shading(shade) => p.shading.and_then(|s| s.shading()) == Some(shade),
         _ => false,
     }
 }
