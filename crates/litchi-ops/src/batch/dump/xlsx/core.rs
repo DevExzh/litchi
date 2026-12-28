@@ -412,6 +412,9 @@ pub(super) fn extend(
     }
     additions.in_order(&mut core, cells, 1, false);
     out.items = core.items;
+    // Charts are the last addition. They must preserve every mode in
+    // which this projection works, including a mode regained by packing.
+    out.charts.modes = Some(additions.modes);
 }
 
 struct Additions<'a> {
@@ -778,4 +781,25 @@ fn a_link_can_share_its_owners_earlier_slot() {
         out.format, items
     )));
     assert_eq!(out.items[1], original[2]);
+}
+
+#[cfg(test)]
+#[test]
+fn one_replay_mode_is_retained_for_charts() {
+    for mode in [trial::Modes::Atomic, trial::Modes::BestEffort] {
+        let mut core = Out::new(litchi_core::FileFormat::Xlsx);
+        core.items.push(super::super::meta());
+        let mut full = Out::new(core.format);
+        full.items.clone_from(&core.items);
+        extend(
+            &mut Sheets::default(),
+            &mut full,
+            (core, mode),
+            &[],
+            &[0],
+            &[],
+            &HashSet::new(),
+        );
+        assert!(full.charts.modes == Some(mode));
+    }
 }
