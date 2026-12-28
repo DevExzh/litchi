@@ -875,7 +875,7 @@ impl Reader<'_> {
                         Some(image) => Shape::new(id, ShapeKind::Picture { image, crop }),
                         None => {
                             if let Some(props) = c_nv_pr {
-                                self.click_details(props, None, location, site);
+                                self.click_details(owner, props, None, location, site);
                             }
                             return Ok(None);
                         },
@@ -941,7 +941,7 @@ impl Reader<'_> {
             self.drawing_effects(element, location);
         }
         if let Some(props) = c_nv_pr {
-            self.click_details(props, shape.click.as_ref(), location, site);
+            self.click_details(owner, props, shape.click.as_ref(), location, site);
         }
         if matches!(element.name.as_str(), "grpSp" | "graphicFrame") {
             return Ok(Some(shape));
@@ -1275,33 +1275,6 @@ impl Reader<'_> {
         };
         self.images.insert(target, result);
         Ok(result)
-    }
-
-    fn link(&self, element: &Element, owner: &PackURI) -> Option<Link> {
-        let action = element.attr("action").unwrap_or_default();
-        if let Some(jump) = action.strip_prefix("ppaction://hlinkshowjump?jump=") {
-            return Some(match jump {
-                "nextslide" => Link::NextSlide,
-                "previousslide" => Link::PreviousSlide,
-                "firstslide" => Link::FirstSlide,
-                "lastslide" | "lastslideviewed" => Link::LastSlide,
-                "endshow" => Link::EndShow,
-                _ => return None,
-            });
-        }
-        let id = element.attr("r:id").filter(|id| !id.is_empty())?;
-        let (target, external, _) = self.target(owner, id)?;
-        if external {
-            return Some(Link::Url(target));
-        }
-        if action.starts_with("ppaction://hlinksldjump") || action.is_empty() {
-            return self
-                .slide_parts
-                .iter()
-                .position(|name| *name == target)
-                .map(Link::Slide);
-        }
-        None
     }
 
     fn geometry(&mut self, properties: &Element, location: Location) -> Option<Geometry> {
@@ -1802,6 +1775,7 @@ impl Reader<'_> {
                     && let Some(props) = local_props
                 {
                     self.click_details(
+                        owner.expect("drawing text has a part"),
                         props,
                         run_props.link.as_ref(),
                         location,

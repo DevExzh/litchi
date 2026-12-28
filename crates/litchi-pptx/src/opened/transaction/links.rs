@@ -1031,13 +1031,7 @@ fn action_spans(element: &Element, hover: bool) -> &[Range<usize>] {
 
 /// Whether a relationship type is one a click or hover action writes.
 fn is_link_type(reltype: &str) -> bool {
-    [
-        rt::HYPERLINK,
-        rt::STRICT_HYPERLINK,
-        rt::SLIDE,
-        STRICT_SLIDE_REL,
-    ]
-    .contains(&reltype)
+    crate::hyperlinks::external_mode(reltype).is_some()
 }
 
 /// Remove the hyperlink and slide relationships of `part` that the slide

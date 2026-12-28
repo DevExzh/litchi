@@ -1,6 +1,6 @@
 //! Slide hyperlinks and unsupported drawing effects.
 
-use super::{ClickSite, Effect, Element, Link, Location, Reader, Subject};
+use super::{ClickSite, Effect, Element, Link, Location, PackURI, Reader, Subject};
 
 impl Reader<'_> {
     pub(super) fn drawing_effects(&mut self, shape: &Element, location: Location) {
@@ -38,6 +38,7 @@ impl Reader<'_> {
 
     pub(super) fn click_details(
         &mut self,
+        owner: &PackURI,
         props: &Element,
         link: Option<&Link>,
         location: Location,
@@ -56,8 +57,15 @@ impl Reader<'_> {
         let Some(click) = props.child("hlinkClick") else {
             return;
         };
-        if link.is_none() && is_link(click) {
-            self.issue(Subject::Hyperlinks, Effect::Unreadable, location);
+        if link.is_none() {
+            if is_link(click) {
+                let id = click.attr("r:id").unwrap_or_default();
+                let target = self.target(owner, id);
+                let value = target.as_ref().map_or(id, |(target, ..)| target);
+                let action = click.attr("action").unwrap_or_default();
+                self.lost_action(location, format!("unresolved click {action} {value}"));
+            }
+            return;
         }
         if let Some(tip) = click.attr("tooltip").filter(|tip| !tip.is_empty()) {
             if let (Some(shared), Some(site), Some(_)) = (&mut self.media.shared, site, link) {
@@ -71,6 +79,43 @@ impl Reader<'_> {
 
 fn is_link(element: &Element) -> bool {
     let action = element.attr("action").unwrap_or_default();
-    action.starts_with("ppaction://hlink")
-        || (action.is_empty() && element.attr("r:id").is_some_and(|id| !id.is_empty()))
+    action != "ppaction://media"
+        && (!action.is_empty() || element.attr("r:id").is_some_and(|id| !id.is_empty()))
+}
+
+impl Reader<'_> {
+    pub(super) fn link(&self, element: &Element, owner: &PackURI) -> Option<Link> {
+        use crate::actions::{Jump, Kind, classify};
+        let id = element.attr("r:id").filter(|id| !id.is_empty());
+        let action = element.attr("action").filter(|a| !a.is_empty());
+        let kind = classify(action, id.is_some());
+        match kind {
+            Kind::SlideShowJump(jump) if id.is_none() => Some(match jump {
+                Jump::NextSlide => Link::NextSlide,
+                Jump::PreviousSlide => Link::PreviousSlide,
+                Jump::FirstSlide => Link::FirstSlide,
+                Jump::LastSlide | Jump::LastSlideViewed => Link::LastSlide,
+                Jump::EndShow => Link::EndShow,
+            }),
+            Kind::Hyperlink | Kind::File | Kind::SlideJump => {
+                let (target, external, rel) = self.target(owner, id?)?;
+                if crate::hyperlinks::external_mode(&rel)? != external {
+                    return None;
+                }
+                if external {
+                    return (kind != Kind::SlideJump
+                        && crate::hyperlinks::allowed_address(&target))
+                    .then_some(Link::Url(target));
+                }
+                if kind == Kind::File {
+                    return None;
+                }
+                self.slide_parts
+                    .iter()
+                    .position(|name| *name == target)
+                    .map(Link::Slide)
+            },
+            _ => None,
+        }
+    }
 }

@@ -252,10 +252,7 @@ fn parse_link(value: &str, slides: usize) -> Result<Option<Target>> {
     }
     // OfficeCLI's scheme allow-list: refuse scripting and data schemes.
     let scheme = lower.split_once(':').map(|(scheme, _)| scheme);
-    if matches!(
-        scheme,
-        Some("javascript" | "vbscript" | "data" | "file" | "jar")
-    ) {
+    if scheme == Some("file") || !litchi_pptx::hyperlinks::allowed_address(value) {
         return Err(
             error(Code::InvalidValue, "the hyperlink scheme is not allowed")
                 .with_property_wire("link")

@@ -36,3 +36,27 @@ fn skipped_slide_never_redirects_clicks_or_tips() {
     assert_eq!(losses.len(), 1);
     assert!(losses[0].to_string().contains("slide3.xml"));
 }
+
+#[test]
+fn wrong_relationships_and_script_targets_are_not_links() {
+    let result = binary("no-meta-unsafe");
+    let (deck, _) = reopen(&result.output);
+    let shape = &deck.slides[0].shapes[0];
+    assert!(shape.click.is_none());
+    assert!(
+        shape.text.as_ref().unwrap().paragraphs[0]
+            .runs
+            .iter()
+            .all(|r| r.props.link.is_none())
+    );
+    assert_eq!(result.report.findings_in(Category::Hyperlinks).count(), 3);
+    assert_eq!(result.report.converted(Category::Hyperlinks), 0);
+    assert!(
+        convert(
+            &navigation::deck("no-meta-unsafe"),
+            FileFormat::Ppt,
+            &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+        )
+        .is_err()
+    );
+}
