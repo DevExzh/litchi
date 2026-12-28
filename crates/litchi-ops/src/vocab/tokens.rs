@@ -138,6 +138,15 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `breakAfter`, `breakBefore`.
+    BreakAfter {
+        /// `page`
+        Page => "page",
+        /// `column`
+        Column => "column",
+    }
+}
+token_enum! {
     /// The values of `breakType`.
     BreakType {
         /// `page`
@@ -1964,6 +1973,7 @@ pub mod header {
 
 pub mod heading {
     pub use super::Align;
+    pub use super::BreakAfter;
     pub use super::VertAlign;
 }
 
@@ -1999,6 +2009,7 @@ pub mod ole {
 
 pub mod paragraph {
     pub use super::Align;
+    pub use super::BreakAfter;
     pub use super::Direction;
     pub use super::DropCap;
     pub use super::FrameAnchor;

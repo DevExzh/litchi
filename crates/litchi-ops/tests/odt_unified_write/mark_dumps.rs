@@ -315,3 +315,239 @@ fn text_beside_unstyled_text_is_not_reported_as_formatted() {
         assert_eq!(prop(&source, &path, "bold").as_deref(), bold);
     }
 }
+
+#[test]
+fn named_points_keep_adjacent_markers_for_word() {
+    let file = super::regressions::document(
+        "",
+        "<text:p><office:annotation><text:p>parent</text:p></office:annotation>body</text:p>",
+    );
+    let edited = apply(
+        &file,
+        &[add(
+            "/body/p[1]",
+            "comment",
+            &[("text", "reply"), ("parentId", "1")],
+        )],
+    );
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        xml.matches("</office:annotation><office:annotation-end ")
+            .count(),
+        2
+    );
+    check(
+        &edited,
+        "/body/p[1]/comment[2]",
+        &[("range", "false"), ("parentId", "1")],
+    );
+    let copy = apply(
+        &create(FileFormat::Odt).unwrap(),
+        edited.dump().unwrap().items(),
+    );
+    check(
+        &copy,
+        "/body/p[1]/comment[2]",
+        &[("range", "false"), ("parentId", "1")],
+    );
+    let removed = edited.remove("/body/p[1]/comment[2]").unwrap();
+    assert_eq!(
+        String::from_utf8(removed.to_bytes().unwrap())
+            .unwrap()
+            .matches("annotation-end")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_comment_field_blocks_only_the_text_assignment() {
+    let file = super::regressions::document(
+        "",
+        "<text:p><office:annotation><text:p><text:page-number>23</text:page-number></text:p></office:annotation></text:p>",
+    );
+    let path = "/body/p[1]/comment[1]";
+    for pairs in [
+        [("TeXt", "replacement"), ("author", "Ann")],
+        [("author", "Ann"), ("TeXt", "replacement")],
+    ] {
+        let item = set(path, &pairs);
+        let err = file.apply(&item).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::UnsupportedProperty, Some("TeXt"))
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let result = file.batch_with([&item], &opts).unwrap();
+            check(result.file(), path, &[("text", "23"), ("author", "Ann")]);
+        }
+    }
+}
+
+#[test]
+fn header_comment_names_are_reserved() {
+    let file = header(
+        r#"<text:p>H<office:annotation office:name="1"><text:p>note</text:p></office:annotation>ead<office:annotation-end office:name="1"/>er</text:p>"#,
+    );
+    let file = apply(
+        &file,
+        &[add(
+            "/body/p[1]",
+            "comment",
+            &[("range", "true"), ("text", "body note")],
+        )],
+    );
+    check(&file, "/body/p[1]/comment[1]", &[("id", "2")]);
+}
+
+#[test]
+fn comment_dump_allows_exact_operation_limit() {
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    let mut body = "<text:p>x</text:p>".repeat(limit / 2 - 2);
+    body.push_str("<text:p>y<office:annotation><text:p>n</text:p></office:annotation></text:p>");
+    let dump = super::regressions::document("", &body).dump().unwrap();
+    assert_eq!(dump.items().len(), limit);
+    assert_eq!(
+        dump.items().last().unwrap().kind.as_deref(),
+        Some("comment")
+    );
+}
+
+#[test]
+fn comment_dump_keeps_the_prefix_that_fits_after_existing_items() {
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    let mut body = "<text:p>x</text:p>".repeat(limit / 2 - 2);
+    let note = "<office:annotation><text:p>n</text:p></office:annotation>";
+    body.push_str(&format!("<text:p>y{note}{note}</text:p>"));
+    let dump = super::regressions::document("", &body).dump().unwrap();
+    assert_eq!(dump.items().len(), limit);
+    assert_eq!(
+        dump.items().last().unwrap().kind.as_deref(),
+        Some("comment")
+    );
+    assert!(warned(&dump, "comment"));
+    let dump = page("<style:header><text:p>H</text:p></style:header>", &body)
+        .dump()
+        .unwrap();
+    let has = |kind| {
+        dump.items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some(kind))
+    };
+    assert!(has("header") && !has("comment"), "{:?}", dump.warnings());
+    assert!(warned(&dump, "comment"));
+}
+
+#[test]
+fn comment_dump_skips_escaped_payloads_above_the_event_budget() {
+    for repeated in ["&", "&x", "\""] {
+        let text = repeated.repeat(1_000_000 / repeated.len());
+        let file = super::regressions::document(
+            "",
+            &format!(
+                "<text:p>body<office:annotation><text:p><![CDATA[{text}]]></text:p></office:annotation></text:p>"
+            ),
+        );
+        let dump = file.dump().unwrap();
+        assert!(warned(&dump, "comment"));
+        assert_eq!(text_at_first(&dump), "body");
+    }
+    fn text_at_first(dump: &Dump) -> String {
+        text(&replay(dump), "/body/p[1]")
+    }
+}
+
+#[test]
+fn comment_dump_preserves_a_full_link_and_warns_for_an_inner_endpoint() {
+    let start = r#"<office:annotation office:name="A"><text:p>c</text:p></office:annotation>"#;
+    let end = r#"<office:annotation-end office:name="A"/>"#;
+    let link = r#"<text:a xlink:href="http://example.com">link</text:a>"#;
+    let exact =
+        super::regressions::document("", &format!("<text:p>{start}{link}text{end}</text:p>"));
+    let dump = exact.dump().unwrap();
+    let copy = replay(&dump);
+    let native = copy.get("/body/p[1]").unwrap();
+    let xml = native.as_odt().unwrap().leaf().unwrap().xml();
+    assert!(
+        xml.find("office:annotation").unwrap() < xml.find("text:a").unwrap(),
+        "{xml}"
+    );
+    for body in [
+        format!("<text:p>A{start}<text:span>B{end}C</text:span></text:p>"),
+        format!("<text:p>A{start}{link}{end}tail</text:p>"),
+    ] {
+        let file = super::regressions::document("", &body);
+        let dump = file.dump().unwrap();
+        assert!(warned(&dump, "comment"));
+        check(
+            &replay(&dump),
+            "/body/p[1]/comment[1]",
+            &[("range", "false"), ("runStart", "1")],
+        );
+    }
+}
+
+#[test]
+fn heading_omissions_name_comments_and_breaks() {
+    let file = super::regressions::document(
+        r#"<style:style style:name="WithBreak" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style>"#,
+        r#"<text:h text:style-name="WithBreak" text:outline-level="1">Title<office:annotation><text:p>note</text:p></office:annotation></text:h>"#,
+    );
+    let dump = file.dump().unwrap();
+    assert!(warned(&dump, "comment") && warned(&dump, "break"));
+}
+
+#[test]
+fn comment_dump_counts_long_runs_at_both_ends_of_a_range() {
+    let long = format!(
+        "<text:span>{}</text:span><text:span>more</text:span>",
+        "x".repeat(600_000)
+    );
+    let note = r#"<office:annotation office:name="a"><text:p>c</text:p></office:annotation>"#;
+    let end = r#"<office:annotation-end office:name="a"/>"#;
+    let file = super::regressions::document(
+        "",
+        &format!("<text:p>{long}{note}a</text:p><text:p>{long}{end}z</text:p>"),
+    );
+    let dump = file.dump().unwrap();
+    let copy = replay(&dump);
+    check(
+        &copy,
+        "/body/p[1]/comment[1]",
+        &[("runStart", "2"), ("endParagraph", "2"), ("runEnd", "2")],
+    );
+}
+
+#[test]
+fn comment_dump_counts_a_link_replayed_as_plain_text() {
+    let file = super::regressions::document(
+        "",
+        r#"<text:p><text:a>x</text:a><office:annotation office:name="a"><text:p>c</text:p></office:annotation>y<office:annotation-end office:name="a"/></text:p>"#,
+    );
+    let copy = replay(&file.dump().unwrap());
+    check(
+        &copy,
+        "/body/p[1]/comment[1]",
+        &[("runStart", "1"), ("runEnd", "2")],
+    );
+}
+
+#[test]
+fn escaped_comment_that_fits_real_replay_is_retained() {
+    let message = "&".repeat(375_000);
+    let file = super::regressions::document(
+        "",
+        &format!(
+            "<text:p>body<office:annotation><text:p><![CDATA[{message}]]></text:p></office:annotation></text:p>"
+        ),
+    );
+    let dump = file.dump().unwrap();
+    let blank = create(FileFormat::Odt).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(copy.file().query("comment").unwrap().count(), 1);
+        assert!(text(copy.file(), "/body/p[1]/comment[1]") == message);
+    }
+    assert!(!warned(&dump, "comment"));
+}
