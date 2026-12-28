@@ -1,6 +1,7 @@
 //! XLS workbook settings and document properties in replay order.
 
 pub(super) mod filters;
+pub(super) mod names;
 
 #[cfg(test)]
 mod tests;
@@ -211,6 +212,7 @@ fn append(
 /// Workbook-local state for projecting rich cells.
 #[derive(Default)]
 pub(super) struct Runs {
+    pub(super) formulas: bool,
     pub(super) present: bool,
     // A sheet often uses one cell XF and a handful of run fonts. Each
     // font fragment depends on that XF through the inherited defaults.

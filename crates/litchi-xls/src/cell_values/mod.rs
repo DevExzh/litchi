@@ -21,6 +21,7 @@
 )]
 
 mod format;
+mod formula_links;
 mod layout;
 mod patch_size;
 mod rename;
@@ -83,7 +84,7 @@ const RK: u16 = 0x027e;
 const LABEL: u16 = 0x0204;
 const RSTRING: u16 = 0x00d6;
 const LABEL_SST: u16 = 0x00fd;
-const MAX_FORMULA_TOKEN_BYTES: usize = 8_202;
+pub(crate) const MAX_FORMULA_TOKEN_BYTES: usize = 8_202;
 const BIFF8: u16 = 0x0600;
 const WORKBOOK_GLOBALS: u16 = 0x0005;
 const WORKSHEET: u16 = 0x0010;
@@ -1337,6 +1338,7 @@ impl Snapshot {
             max_layout_row: None,
             empty_layout_rows: None,
             source_strings: OnceLock::new(),
+            formula_links: None,
         }
     }
 
@@ -1964,6 +1966,7 @@ pub(crate) struct Edit {
     empty_layout_rows: Option<(usize, u16, u16, layout::RowState)>,
     /// Lazily built membership index of the source SST, shared by clones.
     source_strings: OnceLock<Arc<SourceStringIndex>>,
+    formula_links: Option<Box<crate::sheet_features::edit::CellLinks>>,
 }
 
 /// Hash index of one immutable source SST, for exact text membership.
@@ -3054,21 +3057,18 @@ impl Edit {
                 "authored Formula target is occupied",
             ));
         }
-        let tokens = crate::writer::FormulaTokenizer::new().compile_cell(expression)?;
-        if tokens.is_empty() || tokens.len() > MAX_FORMULA_TOKEN_BYTES {
-            return Err(Error::refused(
-                RefusalKind::InvalidValue,
-                "edit cells",
-                "authored Formula token bytes are empty or exceed the BIFF8 record limit",
-            ));
-        }
+        let (tokens, links) = self.compile_formula(sheet, expression)?;
         self.stage_resource(ResourceChange::FormulaCell {
             sheet,
             reference,
             style,
             tokens,
             insert: true,
-        })
+        })?;
+        if links.is_some() {
+            self.formula_links = links;
+        }
+        Ok(())
     }
 
     /// Writes one formula cell from the writer's bounded BIFF8 tokenizer.
@@ -3129,14 +3129,7 @@ impl Edit {
                 "authored Formula expression must be nonempty".into(),
             ));
         }
-        let tokens = crate::writer::FormulaTokenizer::new().compile_cell(expression)?;
-        if tokens.is_empty() || tokens.len() > MAX_FORMULA_TOKEN_BYTES {
-            return Err(Error::refused(
-                RefusalKind::InvalidValue,
-                "edit cells",
-                "authored Formula token bytes are empty or exceed the BIFF8 record limit",
-            ));
-        }
+        let (tokens, links) = self.compile_formula(sheet, expression)?;
         if cell.storage == Storage::Formula {
             let mut records = Vec::new();
             crate::writer::biff::write_formula(
@@ -3146,7 +3139,7 @@ impl Edit {
                 cell.style.get(),
                 &tokens,
             )?;
-            return self.stage_structural(StructuralChange::Cell {
+            self.stage_structural(StructuralChange::Cell {
                 sheet,
                 reference,
                 before: Some((cell.storage, cell.value, cell.style)),
@@ -3156,7 +3149,11 @@ impl Edit {
                     cell.style,
                 )),
                 records: Some(records),
-            });
+            })?;
+            if links.is_some() {
+                self.formula_links = links;
+            }
+            return Ok(());
         }
         let mut staged = self.clone();
         staged.stage_structural(StructuralChange::Cell {
@@ -3173,6 +3170,9 @@ impl Edit {
             tokens,
             insert: true,
         })?;
+        if links.is_some() {
+            staged.formula_links = links;
+        }
         *self = staged;
         Ok(())
     }
@@ -4776,17 +4776,18 @@ impl Edit {
             .filter(|change| !change.is_noop())
             .collect();
         // A rename collects original link spellings as it rewrites the stream.
-        let patch_for = |changes: &[StructuralChange]| {
+        let patch_for = |changes: &[StructuralChange], links| {
             SemanticPatch::from_transaction(
                 &self.source,
                 &self.changes,
                 changes,
                 &self.resource_changes,
                 &layout,
+                links,
             )
         };
-        let semantic = if self.structural_index.renames.is_empty() {
-            Some(patch_for(&self.structural_changes)?)
+        let semantic = if self.structural_index.renames.is_empty() && self.formula_links.is_none() {
+            Some(patch_for(&self.structural_changes, None)?)
         } else {
             None
         };
@@ -4874,9 +4875,19 @@ impl Edit {
             )?;
         }
 
+        let links = if let Some(links) = self.formula_links.take() {
+            links.publish(&mut workbook_bytes)?;
+            Some(formula_links::operation(
+                &self.source.inner.workbook_stream,
+                &workbook_bytes,
+                &links,
+            )?)
+        } else {
+            None
+        };
         let semantic = match semantic {
             Some(patch) => patch,
-            None => patch_for(&self.structural_changes)?,
+            None => patch_for(&self.structural_changes, links)?,
         };
         // A coalesced edit may briefly intern a text that is restored by a
         // later command. The final Workbook equality proves that no resource
@@ -4894,7 +4905,7 @@ impl Edit {
                 &self.resource_changes,
             )?;
             verify_layout_readback(&self.source, &layout)?;
-            let semantic = SemanticPatch::from_transaction(&self.source, &[], &[], &[], &[])?;
+            let semantic = SemanticPatch::from_transaction(&self.source, &[], &[], &[], &[], None)?;
             let changed_number_fields = self
                 .changes
                 .iter()
@@ -5959,6 +5970,7 @@ impl SemanticPatch {
         structural_changes: &[StructuralChange],
         resource_changes: &[ResourceChange],
         layout_changes: &[&layout::LayoutChange],
+        links: Option<ReversibleOperation>,
     ) -> Result<Self> {
         patch_size::check_texts(snapshot, changes, structural_changes, resource_changes)?;
         let limits = semantic_patch_limits();
@@ -6039,6 +6051,7 @@ impl SemanticPatch {
         for change in layout_changes {
             append_layout_semantic(snapshot, change, limits, &mut operations)?;
         }
+        operations.extend(links);
         operations.sort_by(|left, right| {
             semantic_operation_order(left.forward())
                 .cmp(&semantic_operation_order(right.forward()))
@@ -7174,6 +7187,7 @@ fn apply_semantic_operation(
         "sst.intern" | "sst.remove" => apply_sst_semantic(transaction, operation),
         "sst.intern-rich" | "sst.remove-rich" => apply_rich_sst_semantic(transaction, operation),
         "xf.author" | "xf.duplicate" | "xf.remove" => apply_xf_semantic(transaction, operation),
+        "formula.bind" | "formula.unbind" => formula_links::stage(transaction, operation),
         "formula.insert" | "formula.remove" => {
             apply_formula_semantic(source, transaction, operation, sheet_names)
         },
@@ -8357,7 +8371,7 @@ fn commit_source_backed_numeric(transaction: Edit) -> Result<SourceBackedCommit>
         ));
     }
 
-    let semantic = SemanticPatch::from_transaction(&source, &changes, &[], &[], &[])?;
+    let semantic = SemanticPatch::from_transaction(&source, &changes, &[], &[], &[], None)?;
     // The complete source Workbook validation already ran when this immutable
     // snapshot was opened, over the same sealed bytes under the same limits,
     // and `SourcePolicyFacts` recorded its three verdicts with their exact

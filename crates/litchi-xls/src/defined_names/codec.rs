@@ -14,7 +14,6 @@ use super::{
 };
 
 impl DefinedNameSlot {
-    #[cfg(test)]
     pub(crate) fn parse(data: &[u8], record_index: u32) -> Result<Self> {
         let mut report = crate::leniency::ToleranceReport::default();
         Self::parse_with_continuations(
@@ -259,6 +258,26 @@ impl DefinedNameSlot {
     /// Symbol table entry. Macro slots intentionally remain `None`.
     pub(crate) fn formula_symbol(&self) -> Option<litchi_sheet::names::NameBinding> {
         use litchi_sheet::names::{BuiltinName, NameBinding, NameScope};
+        // Excel stores newer worksheet functions as hidden Lbl procedures.
+        // Keep their ordinals available to PtgFuncVar without exposing macros.
+        if self.function
+            && self.hidden
+            && !self.vba_procedure
+            && self.itab == 0
+            && self.name.strip_prefix("_xlfn.").is_some_and(|name| {
+                crate::formula_expr::extension::stored_signature(name).is_some()
+            })
+            && self.formula_tokens == [0x1c, 0x1d]
+        {
+            let mut binding = NameBinding::new(
+                self.record_index.saturating_sub(1) as usize,
+                NameScope::Workbook,
+                None,
+                self.name.clone(),
+            );
+            binding.kind.function = true;
+            return Some(binding);
+        }
         (!(self.function || self.vba_procedure || self.procedure)).then(|| {
             NameBinding::new(
                 self.record_index.saturating_sub(1) as usize,
