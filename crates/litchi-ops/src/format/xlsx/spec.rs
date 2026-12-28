@@ -331,11 +331,11 @@ pub(crate) enum CellSetter {
     Type,
     /// Rich-text runs, a JSON array.
     Runs,
-    /// The address of an added cell; add-only.
+    /// The address of an added cell or the result range of an array.
     Ref,
 }
 
-pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 54, 42> = Table::new(
+pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 55, 42> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -692,9 +692,15 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 54, 42> = Table::new(
         },
         Entry {
             spec: write_only("ref", ValueType::Text),
-            access: Access::Add(CellSetter::Ref),
+            access: Access::SetAndAdd(CellSetter::Ref),
             constraint: Constraint::None,
             clear: false,
+        },
+        Entry {
+            spec: write_only("arrayformula", ValueType::Text),
+            access: Access::SetAndAdd(CellSetter::Formula),
+            constraint: Constraint::None,
+            clear: true,
         },
     ],
     [

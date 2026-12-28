@@ -650,6 +650,13 @@ fn remove_cells(
     cells: &[super::write::CellTarget],
     budget: usize,
 ) -> Result<xlsx::Commit> {
+    if let Some(area) = super::write::array::existing(source, cells)? {
+        let mut edit = edit_with_snapshot_limit(source, budget)?;
+        edit.sheet(cells[0].sheet)?
+            .ok_or_else(|| not_found("missing worksheet"))?
+            .edit_array(area, None, &[], true)?;
+        return edit.commit().map_err(super::write::native_error);
+    }
     source
         .remove_cells(
             cells.iter().map(|c| (c.sheet, c.address)),

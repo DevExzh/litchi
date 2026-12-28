@@ -80,6 +80,8 @@ use litchi_eval::FormulaEvaluator;
 use crate::path::IntoPath;
 use crate::{Code, File, Result};
 
+#[cfg(feature = "xlsx")]
+pub(crate) mod array;
 mod attempts;
 #[cfg(test)]
 mod tests;

@@ -422,6 +422,9 @@ impl Xlsx {
         if let Some(commit) = self.try_set_feature(&target, &props, limits)? {
             return Ok(commit);
         }
+        if let Some(key) = array::key(&props) {
+            return array::set(self, &target, &props, key, limits);
+        }
         // Cell hyperlinks (`link`, `tooltip`, `display`) share the cell edit.
         let (link, props) = super::feature_write::split_cell_link(&props)?;
         if let Some(link) = link {
@@ -450,8 +453,20 @@ impl Xlsx {
         } else {
             self.editor_with_snapshot_limit(limits.max_snapshot_bytes())?
         };
-        let cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
+        let mut cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
+        if cells.operation.payload.is_some()
+            && let Some(area) = array::existing(&source, &cells.targets)?
+        {
+            let sheet = cells.targets[0].sheet;
+            edit.sheet(sheet)?
+                .ok_or_else(|| Error::new(Code::NotFound, "missing worksheet"))?
+                .edit_array(area, None, &[], false)
+                .map_err(|e| payload_error(native_error(e), &props))?;
+            if matches!(cells.operation.payload, Some(CellOperation::Clear)) {
+                cells.operation.payload = None;
+            }
+        }
         cells.apply(&mut edit)?;
         let native = edit
             .commit()
@@ -3012,7 +3027,7 @@ pub(crate) fn payload_error(error: Error, props: &Props<'_>) -> Error {
         .lookup(key)
         .map_or("", |(_, entry)| entry.spec.name)
     {
-        "value" | "formula" | "clear" | "runs" => 2,
+        "value" | "formula" | "arrayformula" | "clear" | "runs" => 2,
         "type" => 1,
         _ => 0,
     };
@@ -3126,6 +3141,7 @@ fn property_error(error: Error, key: &crate::props::Key<'_>) -> Error {
         .with_property_wire(key.as_str().to_owned())
 }
 
+pub(super) mod array;
 pub(crate) mod dump;
 /// A bounded run of disjoint direct cell payload writes.
 ///
@@ -3269,7 +3285,7 @@ pub(crate) mod coalesce {
                 }) {
                     return Ok(None);
                 }
-                if props.cell_decimal().is_some() {
+                if props.cell_decimal().is_some() || super::array::key(props).is_some() {
                     return Ok(None);
                 }
                 let assignments = admit_properties_with_limits(props, limits)?;
