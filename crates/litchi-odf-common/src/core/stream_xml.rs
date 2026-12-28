@@ -897,8 +897,9 @@ impl<R: BufRead> GuardedBufRead<R> {
             max_token,
             max_token_window: max_token.checked_add(1).ok_or_else(invalid_memory_bound)?,
         };
-        // Some producers write a second signature. Consume both here so
-        // quick-xml never sees a chunk-dependent BOM or counts it as markup.
+        // LibreOffice also reads a document with two signatures and refuses
+        // three. Consume both here: quick-xml removes one itself, but only
+        // when its first read returns all three bytes.
         loop {
             let remaining = max_total - guarded.total;
             let limit = remaining.min(UTF8_BOM_LEN as u64) as usize;
