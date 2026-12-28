@@ -196,3 +196,51 @@ fn native_paths_in_reads_and_transactions_use_the_current_document() {
         );
     }
 }
+
+#[test]
+fn repeated_ids_never_group_independent_insertions_or_deletions() {
+    let body = format!(
+        r#"<w:p><w:ins w:id="0" w:author="Ada" w:date="{DATE}"><w:r><w:t>A</w:t></w:r></w:ins>
+        <w:ins w:id="0" w:author="Ada" w:date="2026-03-03T00:00:00Z"><w:r><w:t>B</w:t></w:r></w:ins>
+        <w:del w:id="0" w:author="Ada" w:date="2026-03-04T00:00:00Z"><w:r><w:delText>C</w:delText></w:r></w:del>
+        <w:del w:id="0" w:author="Bob"><w:r><w:delText>D</w:delText></w:r></w:del></w:p>"#
+    );
+    for eager in [false, true] {
+        let file = open(&body, eager);
+        for (path, count, accepted, rejected) in [
+            ("/revision[@author=Ada]", 1, "AB", "C"),
+            ("/revision[@type=ins]", 2, "AB", ""),
+            ("/revision[@type=del]", 2, "AB", "ABCD"),
+            ("/revision[@id=0]", 0, "AB", "CD"),
+            ("/revision", 0, "AB", "CD"),
+        ] {
+            for (action, text) in [("accept", accepted), ("reject", rejected)] {
+                let after = reopened(&put(&file, path, "action", action));
+                assert_eq!(after.query("revision").unwrap().count(), count, "{path}");
+                assert_eq!(after.text().unwrap(), text, "{path}");
+            }
+        }
+    }
+}
+
+#[test]
+fn contradictory_move_metadata_names_both_sides() {
+    let body = format!(
+        r#"<w:p><w:moveFromRangeStart w:id="1" w:author="A" w:date="{DATE}" w:name="pair"/>
+        <w:moveFrom w:id="0" w:author="A"><w:r><w:delText>from</w:delText></w:r></w:moveFrom>
+        <w:moveFromRangeEnd w:id="1"/><w:moveToRangeStart w:id="2" w:author="B" w:date="{DATE}" w:name="pair"/>
+        <w:moveTo w:id="0" w:author="B"><w:r><w:t>to</w:t></w:r></w:moveTo>
+        <w:moveToRangeEnd w:id="2"/></w:p>"#
+    );
+    let file = open(&body, false);
+    for path in ["/revision", "/revision[@author=A]", "/revision[@id=0]"] {
+        let err = file
+            .set(path, Props::from_wire([("action", "accept")]))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert!(
+            err.message().contains("moveFrom") && err.message().contains("moveTo"),
+            "{err}"
+        );
+    }
+}
