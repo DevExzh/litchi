@@ -231,7 +231,7 @@ impl Index<'_> {
         // would also move its cell boundary.
         if !matches!(
             (self.elements[parent].kind, merge.get(&para.start)),
-            ("tc", Some(R::ParagraphMarkDelete | R::ParagraphMarkInsert))
+            ("tc", Some(R::ParagraphMarkDelete))
                 | (
                     "body",
                     Some(R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo)

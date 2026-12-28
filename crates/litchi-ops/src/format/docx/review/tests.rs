@@ -780,3 +780,16 @@ fn whole_chains_end_with_one_required_empty_paragraph() {
         }
     }
 }
+
+#[test]
+fn rejecting_the_last_inserted_paragraph_keeps_an_empty_cell_paragraph() {
+    let kept = "<w:p><w:r><w:t>A</w:t></w:r></w:p>";
+    let added = marked_paragraph("ins", &marker("ins", 2, "<w:r><w:t>new</w:t></w:r>"));
+    let file = open(
+        &format!("<w:tbl><w:tr><w:tc>{kept}{added}</w:tc></w:tr></w:tbl>"),
+        false,
+    );
+    let xml = doc_xml(&put(&file, "/revision", "action", "reject"));
+    assert!(xml.contains(&format!("{kept}<w:p>")), "{xml}");
+    assert!(!xml.contains(">new<"), "{xml}");
+}
