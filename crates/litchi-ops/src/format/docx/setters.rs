@@ -970,22 +970,7 @@ impl Setter {
                 Ok(())
             },
             Self::ParagraphShading => character::set_shading(&mut cell.shading, value),
-            Self::ParagraphShadingFill => {
-                // An explicit shading pattern can override a table style
-                // even when the cell has no fill of its own.
-                if value.is_none()
-                    && cell
-                        .shading
-                        .is_none_or(|s| s.fill.is_none() && s.theme_fill.is_none())
-                {
-                    return Ok(());
-                }
-                let mut p = direct::Paragraph::default();
-                p.shading = cell.shading;
-                self.apply_paragraph(&mut p, value)?;
-                cell.shading = p.shading;
-                Ok(())
-            },
+            Self::ParagraphShadingFill => character::set_fill(&mut cell.shading, value),
             _ => {
                 let edge = text(value)?.map(parse_border).transpose()?;
                 if edge.is_none() && cell.borders.is_none() {

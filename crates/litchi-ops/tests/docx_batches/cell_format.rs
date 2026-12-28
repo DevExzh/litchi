@@ -454,3 +454,21 @@ fn officecli_shading_values_work_beside_text_properties() {
         }
     }
 }
+
+#[test]
+fn clearing_plain_word_cell_shading_removes_automatic_foreground() {
+    use litchi_ops::{Key, PropValue};
+    let file = cell_with_content(
+        r#"<w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="DDEEFF"/></w:tcPr><w:p/>"#,
+    );
+    for key in ["fill", "shd", "shading"] {
+        let cleared = file
+            .set(CELL_PATH, props! {Key::wire(key)=>PropValue::Null})
+            .unwrap();
+        assert!(!main_document_xml(&cleared).contains("<w:shd"));
+        let same = cleared
+            .set(CELL_PATH, props! {Key::wire(key)=>PropValue::Null})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), cleared.to_bytes().unwrap());
+    }
+}

@@ -186,7 +186,10 @@ pub(super) fn set_shading(
     super::shading::set(slot, text(value)?)
 }
 
-fn set_fill(slot: &mut Option<direct::Shading>, value: Option<Scalar<'_>>) -> Result<()> {
+pub(super) fn set_fill(
+    slot: &mut Option<direct::Shading>,
+    value: Option<Scalar<'_>>,
+) -> Result<()> {
     if let Some(Scalar::Color(color)) = value
         && matches!(slot.and_then(shading_fill), Some(Value::Color(current)) if current == color)
     {
