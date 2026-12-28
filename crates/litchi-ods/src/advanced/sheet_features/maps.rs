@@ -38,25 +38,12 @@ pub(super) fn cell_style(xml: &str, spans: &[Span], i: usize) -> Result<Option<S
     }
 }
 
-// Explicit removal must ignore scalar values that happen to spell a
-// style name. Unknown attributes still protect the style. Automatic
-// cleanup calls visit_attributes directly and keeps ambiguous matches.
+// Explicit removal asks only the attributes that name a style, under any
+// prefix, so a value that happens to spell a style name does not count.
+// Automatic cleanup calls visit_attributes directly and keeps every match.
 pub(in crate::advanced) fn references(xml: &str, visit: &mut dyn FnMut(usize, &str)) -> Result<()> {
     visit_attributes(xml, &mut |at, _, key, value| {
-        if !matches!(
-            key,
-            "office:value-type"
-                | "office:value"
-                | "office:string-value"
-                | "office:boolean-value"
-                | "office:date-value"
-                | "office:time-value"
-                | "office:currency"
-                | "table:name"
-                | "table:formula"
-        ) && !key.starts_with("fo:")
-            && !key.starts_with("svg:")
-        {
+        if key.ends_with("style-name") {
             visit(at, value);
         }
     })

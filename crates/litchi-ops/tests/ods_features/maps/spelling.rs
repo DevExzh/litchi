@@ -695,6 +695,11 @@ fn explicit_style_removal_ignores_scalar_lookalikes_in_both_parts() {
             "",
         ),
         ("float", r#"office:value-type="float" office:value="5""#, ""),
+        (
+            "float",
+            r#"office:value-type="float" office:value="5" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" calcext:value-type="float""#,
+            "",
+        ),
         ("Sheet1", "", ""),
         ("ce1", "", r#"fo:font-family="ce1""#),
         ("ce1", "", r#"fo:font-family="ce&#x31;""#),
@@ -728,13 +733,14 @@ fn explicit_style_removal_ignores_scalar_lookalikes_in_both_parts() {
 }
 
 #[test]
-fn explicit_style_removal_respects_encoded_references_and_unknown_attributes() {
+fn explicit_style_removal_respects_encoded_references_under_any_prefix() {
     for key in [
         "table:style-name",
         "table:default-cell-style-name",
-        "office:unknown",
+        "fo:style-name",
     ] {
-        let attrs = format!("{key} = 'ce&#49;'");
+        let attrs =
+            format!("xmlns:fo='urn:oasis:names:tc:opendocument:xmlns:table:1.0' {key} = 'ce&#49;'");
         let row = if key == "table:default-cell-style-name" {
             format!("<table:table-row {attrs}><table:table-cell/></table:table-row>")
         } else {
