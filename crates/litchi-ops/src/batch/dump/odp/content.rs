@@ -11,6 +11,8 @@ use litchi_odp::{annotation::Position, scene::Page};
 #[derive(Default)]
 pub(super) struct Content {
     pub(super) items: Vec<BatchItem<'static>>,
+    pub(super) inherited: bool,
+    pub(super) skip_inherited: bool,
     // A paragraph replacement and its following runs must survive together.
     blocks: Vec<std::ops::Range<usize>>,
     comments: Option<Vec<litchi_odp::annotation::Info>>,

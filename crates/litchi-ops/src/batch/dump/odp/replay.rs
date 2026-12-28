@@ -79,6 +79,17 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     // Both batch modes coalesce these drawing runs. A partial initial
     // projection is unusable because removing a drawing shifts references.
     let weigh: trial::Weigh<'_> = &|items, _| history(items);
+    if content.inherited
+        && (near
+            || out.items.len() + content.items.len() > limits.max_operations()
+            || bound(&out.items) > limits.max_snapshot_bytes())
+    {
+        out.items.truncate(header);
+        out.warnings.truncate(warnings);
+        content = super::content::Content::default();
+        content.skip_inherited = true;
+        project(out, root, None, &mut content)?;
+    }
     let count = out.items.len();
     if !near {
         content.settle(out, weigh, count, false);
@@ -94,7 +105,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             // drawing list exactly the opportunity it had on its own.
             out.items.truncate(header);
             let before = out.warnings.len();
-            project(out, root, None, &mut super::content::Content::default())?;
+            let mut drawings = super::content::Content::default();
+            drawings.skip_inherited = true;
+            project(out, root, None, &mut drawings)?;
             out.warnings.truncate(before);
             if super::content::Content::default().settle(out, weigh, header, true) {
                 return root.file().check_source();

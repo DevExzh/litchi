@@ -154,7 +154,9 @@ fn project(
         let mut paint = Props::new();
         let mut omitted = page.style_name().is_some();
         let mut placeholders = false;
+        let role_start = content.items.len();
         let mut shapes = 0;
+        let mut inherited = false;
         let mut props = Props::new();
         if let Some(name) = page
             .name()
@@ -309,7 +311,32 @@ fn project(
                 None
             };
             let turned = (!line).then(|| turned_box(object)).flatten();
-            let Some(bounds) = turned.or(points).and_then(connector::bounds) else {
+            let bounds = turned.or(points).and_then(connector::bounds);
+            let bounds = if let Some(bounds) = bounds {
+                bounds
+            } else if !base
+                && !grouped
+                && !content.skip_inherited
+                && let Some(role) = object
+                    .class()
+                    .and_then(crate::format::odp::write::placeholder)
+                && object.story().is_some()
+                && object.transform().is_none()
+                && object.kind() == ObjectKind::Frame
+                && object.href().is_none()
+                && (object.width().is_none() || object.height().is_none())
+            {
+                // Use the same box as slide insertion when only the layout
+                // supplies a position. The original list gets priority at limits.
+                inherited = true;
+                content.inherited = true;
+                let cm = 360_000;
+                if role == "title" {
+                    [cm, cm, 22 * cm, 3 * cm]
+                } else {
+                    [cm, 5 * cm, 22 * cm, 12 * cm]
+                }
+            } else {
                 placeholders |= object.class().is_some();
                 lost_fill |= shape_style;
                 omitted = true;
@@ -564,6 +591,12 @@ fn project(
                 warn(out, what, &path);
             }
         }
+        // An incomplete group leaves its children among the top-level
+        // shapes. Its later siblings no longer have their projected slots.
+        if incomplete && !base {
+            placeholders |= content.items.len() != role_start;
+            content.items.truncate(role_start);
+        }
         content.page(out, root, page, index, &path, transitions);
         // One diagnostic per slide keeps styled decks from emitting a second
         // generic warning for every page that also carries a drawing style.
@@ -572,6 +605,7 @@ fn project(
             (styled_text, "text formatting"),
             (styled_shape, "shape styles"),
             (lost_fill, "fills"),
+            (inherited, "inherited placeholder geometry"),
             (placeholders, "placeholder roles"),
             (omitted, "other unsupported content"),
         ] {
