@@ -289,3 +289,90 @@ fn dump_keeps_the_cache_when_a_sheet_name_would_shadow_the_operand() {
         );
     }
 }
+
+fn replay_with_function_first(
+    names: &[(&str, &str, NameScope, bool)],
+    cells: Vec<Cell>,
+    operands: &[(usize, String)],
+    check: impl Fn(&File),
+) {
+    let mut sheet = Sheet::new("Data");
+    sheet.cells = cells;
+    sheet.cells.push(cell(8, 5, 0.0, Some("ACOT(1)")));
+    let mut book = Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    };
+    for (name, body, scope, hidden) in
+        std::iter::once(("_xlfn.ACOT", "#NAME?", NameScope::Workbook, true))
+            .chain(names.iter().copied())
+    {
+        book.names.push(DefinedName {
+            name: name.into(),
+            scope,
+            builtin: None,
+            function: name == "_xlfn.ACOT",
+            hidden,
+            formula: Some(litchi_sheet::formula::text::parse(body).unwrap()),
+        });
+    }
+    let written = book::write_projected(&book, operands, &[]).unwrap();
+    assert!(written.findings.is_empty(), "{:?}", written.findings);
+    let source = open_bytes(written.package.to_bytes().unwrap()).unwrap();
+    let dump = source.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        check(result.file());
+        assert_eq!(
+            property(result.file(), "/Data/F9", "formula").as_deref(),
+            Some("ACOT(1)")
+        );
+    }
+    assert!(
+        dump.warnings()
+            .iter()
+            .all(|w| !w.message().contains("_xlfn."))
+    );
+}
+
+#[test]
+fn an_omitted_name_after_a_function_does_not_hide_the_previous_name() {
+    replay_with_function_first(
+        &[
+            ("Good", "5", NameScope::Workbook, false),
+            ("Bad", "8", NameScope::Workbook, true),
+            ("Other", "3", NameScope::Workbook, false),
+        ],
+        vec![
+            cell(0, 0, 9.0, Some("Bad+1")),
+            cell(1, 0, 6.0, Some("Good+1")),
+        ],
+        &[],
+        |file| {
+            assert_eq!(text(file, "/Data/A1"), "9");
+            assert_eq!(
+                property(file, "/Data/A2", "formula").as_deref(),
+                Some("Good+1")
+            );
+        },
+    );
+}
+
+#[test]
+fn an_initial_function_preserves_the_index_of_a_shadowed_workbook_name() {
+    replay_with_function_first(
+        &[
+            ("Rate", "13", NameScope::Workbook, false),
+            ("Rate", "6", NameScope::Sheet(0), false),
+        ],
+        vec![cell(0, 0, 14.0, Some("GlobalRate+1"))],
+        &[(1, "GlobalRate".into())],
+        |file| {
+            assert_eq!(property(file, "/Data/A1", "formula"), None);
+            assert_eq!(text(file, "/Data/A1"), "14");
+        },
+    );
+}

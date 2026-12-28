@@ -526,7 +526,8 @@ pub struct FormulaReplay {
 }
 
 impl FormulaReplay {
-    /// The original order determines the indices passed to the name check.
+    /// Pass all entries from `defined_name_records()` in record order.
+    /// Their zero-based indices are passed to the declaration check.
     pub fn new(tabs: &[crate::SheetMetadata], names: &[crate::DefinedName]) -> Self {
         let mut source = Catalog::default();
         source

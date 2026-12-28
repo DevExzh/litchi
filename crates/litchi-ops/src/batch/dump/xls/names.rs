@@ -32,7 +32,8 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
     let Ok(reader) = book.owner().reader_ref() else {
         return;
     };
-    let names = reader.defined_names();
+    // PtgName counts every Lbl, including hidden functions and procedures.
+    let names = reader.defined_name_records();
     let tabs = reader.sheets();
     let mut plan = out
         .xls_runs
@@ -138,7 +139,8 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
             .iter()
             .enumerate()
             .filter(|(i, n)| {
-                matches!(n.kind, litchi_xls::DefinedNameKind::User)
+                !n.is_macro()
+                    && matches!(n.kind, litchi_xls::DefinedNameKind::User)
                     && plan.as_ref().is_none_or(|replay| !replay.declared(*i))
             })
             .map(|(_, n)| n.name.as_str()),
