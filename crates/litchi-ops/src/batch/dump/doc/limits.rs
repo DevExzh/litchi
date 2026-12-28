@@ -141,6 +141,9 @@ pub(super) fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
         && items.iter().map(text).sum::<usize>() <= limits.max_staged_bytes()
 }
 
+/// Base growth charged for an ungrouped body edit.
+pub(super) const BODY_EDIT_BYTES: usize = 6_000;
+
 /// An upper bound of what a replay of the items retains.
 ///
 /// Every edit keeps the file before and after it. In best effort each command
@@ -166,7 +169,7 @@ pub(super) fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> 
             + if shared.is_some() {
                 2_500
             } else {
-                6_000 + 40 * paragraphs + 500 * targets(item)
+                BODY_EDIT_BYTES + 40 * paragraphs + 500 * targets(item)
             };
         if item.kind.as_deref() == Some("table") {
             // A delimiter for every cell after the first and one row mark

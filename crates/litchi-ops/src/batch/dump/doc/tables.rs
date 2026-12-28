@@ -9,6 +9,7 @@ use litchi_doc::parts::{chp::CharacterProperties, pap::ParagraphProperties};
 pub(in crate::batch::dump) struct Tables {
     pending: Vec<BatchItem<'static>>,
     bytes: usize,
+    exhausted: bool,
     omitted: Vec<&'static str>,
     formatting: Vec<BatchItem<'static>>,
 }
@@ -26,6 +27,7 @@ impl Tables {
         if self.bytes.saturating_mul(self.pending.len())
             > SemanticLimits::default().max_snapshot_bytes()
         {
+            self.exhausted = true;
             self.omit("tables beyond replay limits");
             return;
         }
@@ -293,6 +295,18 @@ impl Tables {
         if ch.style_index.is_some() {
             self.omit("character style");
         }
+        // Each additional set retains both endpoints of a growing document.
+        // Limit the queue before allocating a path and a property map.
+        let n = self.formatting.len();
+        if n.saturating_mul(n)
+            .saturating_mul(super::limits::BODY_EDIT_BYTES)
+            > SemanticLimits::default().max_snapshot_bytes()
+        {
+            if ch != &CharacterProperties::default() {
+                self.omit("character formatting");
+            }
+            return;
+        }
         let mut expected = CharacterProperties::default();
         let mut props = Props::new();
         if let Some(v) = ch.is_bold {
@@ -342,10 +356,16 @@ impl Tables {
     pub(super) fn finish(mut self, out: &mut Out) {
         let start = out.items.len();
         let count = self.pending.len();
-        if count != 0 && super::limits::certainly_fits(&out.items) {
+        if count != 0 && (!self.exhausted || super::limits::certainly_fits(&out.items)) {
             out.items.extend(self.pending.drain(..).rev());
             out.items.append(&mut self.formatting);
-            if !super::limits::certainly_fits(&out.items) || out.items.len() > start + count {
+            // Give the data priority over separate text edits. Do not try
+            // per-cell edits on a large table already near the history cap.
+            if out.items.len() > start + count && !super::limits::certainly_fits(&out.items) {
+                out.items.truncate(start + count);
+                self.omit("character formatting");
+            }
+            if out.items.len() > start + count || !super::limits::certainly_fits(&out.items) {
                 // Insert backwards to preserve paragraph positions. Keep earlier
                 // tables first and rank cell edits after the tables they address.
                 let mut ranks = vec![0; start];

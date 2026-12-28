@@ -222,3 +222,33 @@ fn word_recomputed_grid_keeps_the_percent_and_the_inline_tables() {
         );
     }
 }
+
+#[test]
+fn tables_in_a_formatted_body_survive_a_conservative_history_estimate() {
+    let mut b = Builder::new();
+    for i in 0..50 {
+        let t = b.add_table_in_flow(3, 3).unwrap();
+        b.set_table_cell_text(t, 0, 0, &format!("Item {i}"))
+            .unwrap();
+        for _ in 0..2 {
+            b.add_paragraph_runs(
+                vec![(
+                    "After".into(),
+                    Ch {
+                        bold: Some(true),
+                        ..Default::default()
+                    },
+                )],
+                Pa::default(),
+            )
+            .unwrap();
+        }
+    }
+    let file = open_bytes(b.build().unwrap().to_bytes().unwrap()).unwrap();
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("table"))
+    );
+}
