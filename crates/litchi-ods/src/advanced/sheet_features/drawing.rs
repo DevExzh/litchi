@@ -130,79 +130,101 @@ pub(in crate::advanced) fn grid_object(s: &Span) -> bool {
         )
 }
 
-/// A frame belongs to its primary content, never to an object's preview.
-/// Image alternatives and auxiliary markup belong to the same picture.
+/// How a drawing participates in the worksheet's positional paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// A standalone picture or shape.
+    Direct,
+    /// An image in a frame owned by a chart, control or other object.
+    Preview,
+    /// A picture inside a group, link or shape.
+    Nested,
+}
+
+/// Reason for declining picture-only operations on a preview.
+pub const PREVIEW: &str = "the picture is an object preview";
+
+pub(super) struct Location {
+    pub span: usize,
+    pub kind: DrawingKind,
+    pub cell: Option<(u32, u32)>,
+    pub role: Role,
+}
+
+// Multiple draw:image children are representations of one frame. Other
+// primary content reserves the original position for the object's preview.
 #[inline(never)]
-pub(super) fn picture_frame(spans: &[Span], index: usize) -> bool {
+fn frame_role(spans: &[Span], index: usize) -> Option<Role> {
     let mut image = false;
+    let mut role = Role::Direct;
     for (_, child) in descendants(spans, index).filter(|(_, s)| s.parent == Some(index)) {
         match (child.namespace.as_deref(), child.local.as_str()) {
             (Some(DRAW), "image") => image = true,
             (Some(DRAW), "contour-polygon" | "contour-path" | "glue-point" | "image-map")
             | (Some(super::SVG), "title" | "desc")
             | (Some(OFFICE), "event-listeners") => {},
-            _ => return false,
+            _ => role = Role::Preview,
         }
     }
-    image
+    image.then_some(role)
 }
 
-pub(super) fn nested(spans: &[Span], i: usize) -> bool {
-    spans[i]
-        .parent
-        .is_some_and(|p| spans[p].namespace.as_deref() == Some(DRAW))
+pub(super) fn picture_frame(spans: &[Span], index: usize) -> bool {
+    frame_role(spans, index) == Some(Role::Direct)
 }
 
-/// Direct pictures keep their original positions. Append nested pictures
-/// in document order after all direct drawings for both reads and edits.
+/// All direct frames with an image keep their original positions. Nested
+/// pictures follow them, in document order, for both reads and edits.
 pub(super) fn locations<'a>(
     xml: &'a str,
     spans: &'a [Span],
     table: usize,
     positions: &'a BTreeMap<usize, (u32, u32)>,
-) -> impl Iterator<Item = (usize, DrawingKind, Option<(u32, u32)>)> + 'a {
+) -> impl Iterator<Item = Location> + 'a {
     let mut standard = None;
     let mut frames = descendants(spans, table).filter_map(move |(index, span)| {
         if span.namespace.as_deref() != Some(DRAW) {
             return None;
         }
-        let kind = match span.local.as_str() {
-            "frame"
-                if picture_frame(spans, index)
-                    || (!*standard.get_or_insert_with(|| standard_prefixes(xml))
-                        && !direct(spans, index, DRAW, "image").is_empty()) =>
-            {
-                DrawingKind::Picture
-            },
-            "custom-shape" | "rect" | "ellipse" => DrawingKind::Shape,
+        let (kind, mut role) = match span.local.as_str() {
+            "frame" => (DrawingKind::Picture, frame_role(spans, index)?),
+            "custom-shape" | "rect" | "ellipse" => (DrawingKind::Shape, Role::Direct),
             _ => return None,
         };
         let mut parent = span.parent?;
-        loop {
+        let cell = loop {
             let owner = &spans[parent];
             if is_element(owner, TABLE, "shapes") && owner.parent == Some(table) {
-                return Some((index, kind, None));
+                break None;
             }
             if is_element(owner, TABLE, "table-cell") {
-                return Some((index, kind, Some(*positions.get(&parent)?)));
+                break Some(*positions.get(&parent)?);
             }
             if kind != DrawingKind::Picture
-                || !*standard.get_or_insert_with(|| standard_prefixes(xml))
+                || role == Role::Preview
                 || owner.namespace.as_deref() != Some(DRAW)
                 || !matches!(
                     owner.local.as_str(),
                     "g" | "a" | "custom-shape" | "rect" | "ellipse"
                 )
+                || !*standard.get_or_insert_with(|| standard_prefixes(xml))
             {
                 return None;
             }
+            role = Role::Nested;
             parent = owner.parent?;
-        }
+        };
+        Some(Location {
+            span: index,
+            kind,
+            cell,
+            role,
+        })
     });
     let mut deferred = std::collections::VecDeque::new();
     std::iter::from_fn(move || {
         for frame in frames.by_ref() {
-            if !nested(spans, frame.0) {
+            if frame.role != Role::Nested {
                 return Some(frame);
             }
             deferred.push_back(frame);
@@ -394,13 +416,22 @@ fn intersect(common: &mut Option<Format>, run: Format) {
 /// # Errors
 /// Returns an error for malformed content or a missing sheet.
 pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
+    let (features, formats) = read_with_roles(xml, sheet)?;
+    Ok((features, formats.into_iter().map(|(_, f)| f).collect()))
+}
+
+/// Read the drawing roles and formatting in the same order as the sheet features.
+///
+/// # Errors
+/// Returns an error for malformed content or a missing sheet.
+pub fn read_with_roles(xml: &str, sheet: &str) -> Result<(Features, Vec<(Role, Format)>)> {
     let spans = scan(xml)?;
     let mut positions = Vec::new();
     let features = read_spans(xml, &spans, sheet, &mut positions)?;
     let mut formats = Vec::with_capacity(positions.len());
     if !positions.is_empty() {
         let styles = Styles::new(xml, &spans);
-        for i in positions {
+        for (i, role) in positions {
             let tag = &xml[spans[i].start..spans[i].tag_end];
             let mut format = if spans[i].local == "frame"
                 && !tag.contains("style-name")
@@ -432,7 +463,7 @@ pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
                     }
                 }
             }
-            formats.push(format);
+            formats.push((role, format));
         }
     }
     Ok((features, formats))
@@ -678,10 +709,21 @@ pub(crate) fn apply(
     for kind in [DrawingKind::Shape, DrawingKind::Picture] {
         let positions = drawing_spans(&xml, &spans, sheet, kind)?;
         for a in assignments.iter().filter(|a| a.kind == kind) {
-            let &i = positions
+            let at = positions
                 .get(a.index)
                 .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
-            editor.apply(i, &a.format)?;
+            editor.standard = standard && at.role != Role::Preview;
+            if at.role == Role::Preview
+                && a.format.iter().any(|(attr, _)| {
+                    matches!(
+                        attr,
+                        Attr::Transform | Attr::Brightness | Attr::Contrast | Attr::Clip
+                    )
+                })
+            {
+                return Err(litchi_core::Error::Unsupported(PREVIEW.into()));
+            }
+            editor.apply(at.span, &a.format)?;
         }
     }
     editor
@@ -820,7 +862,7 @@ pub(super) fn inserted(bytes: &[u8], sheet: &str, kind: DrawingKind, name: &str)
         .into_iter()
         .enumerate()
     {
-        if attribute(&xml, &spans[at], b"draw:name")?.as_deref() == Some(name) {
+        if attribute(&xml, &spans[at.span], b"draw:name")?.as_deref() == Some(name) {
             return Ok(i);
         }
     }

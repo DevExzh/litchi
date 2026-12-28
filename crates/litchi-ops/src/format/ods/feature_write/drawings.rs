@@ -179,7 +179,7 @@ pub(super) fn add_drawing(
     }
     let position_key = position.anchor_key();
     if picture && !standard {
-        position.require_lengths()?;
+        position.require_lengths(sf::drawing::UNUSUAL_PREFIXES)?;
         spec.frame = position.frame.resolve(defaults);
     } else if picture || position.anchor.is_some() {
         if !picture {
@@ -241,7 +241,8 @@ pub(in crate::format::ods) fn drawing_plan(
     let Data::Drawing(frame) = &feature.data else {
         return Ok(None);
     };
-    if !file.materialized()?.standard_drawing_prefixes() {
+    if frame.role == sf::drawing::Role::Preview || !file.materialized()?.standard_drawing_prefixes()
+    {
         return Ok(None);
     }
     let original = &frame.format;
@@ -301,7 +302,8 @@ pub(super) fn set_drawing(
         );
         Ok(())
     };
-    let standard = file.materialized()?.standard_drawing_prefixes();
+    let preview = frame.role == sf::drawing::Role::Preview;
+    let standard = !preview && file.materialized()?.standard_drawing_prefixes();
     let mut position = placement::Position::default();
     let mut effects = drawing::Effects::default();
     let mut update = sf::drawing::Update::default();
@@ -309,6 +311,10 @@ pub(super) fn set_drawing(
     if picture {
         for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
             if !standard && !page_property(key, false) {
+                if preview {
+                    return Err(error(Code::UnsupportedProperty, sf::drawing::PREVIEW)
+                        .with_property_wire(name));
+                }
                 return Err(unusual(name));
             }
             if let Some(attr) = key.attr() {
@@ -397,6 +403,9 @@ pub(super) fn set_drawing(
         change.name = None;
     }
     change.description = description.filter(|d| *d != drawing.description);
+    if preview {
+        position.require_lengths(sf::drawing::PREVIEW)?;
+    }
     let frame_key = position
         .frame
         .0

@@ -574,14 +574,20 @@ fn read_spans(
     xml: &str,
     spans: &[Span],
     sheet: &str,
-    drawings: &mut Vec<usize>,
+    drawings: &mut Vec<(usize, drawing::Role)>,
 ) -> Result<Features> {
     let table = select_sheet(xml, spans, sheet)?;
     let mut out = Features::default();
     let positions = cell_positions(xml, spans, table)?;
     let mut graphics = None;
-    for (index, kind, cell) in drawing::locations(xml, spans, table, &positions) {
-        drawings.push(index);
+    for drawing::Location {
+        span: index,
+        kind,
+        cell,
+        role,
+    } in drawing::locations(xml, spans, table, &positions)
+    {
+        drawings.push((index, role));
         out.drawings
             .push(drawing(xml, spans, index, kind, cell, &mut graphics)?);
     }
@@ -2624,11 +2630,16 @@ fn drawing_cm(value: f64, standard: bool) -> String {
 }
 
 /// The sheet's drawings of `kind`, in path order.
-fn drawing_spans(xml: &str, spans: &[Span], sheet: &str, kind: DrawingKind) -> Result<Vec<usize>> {
+fn drawing_spans(
+    xml: &str,
+    spans: &[Span],
+    sheet: &str,
+    kind: DrawingKind,
+) -> Result<Vec<drawing::Location>> {
     let table = select_sheet(xml, spans, sheet)?;
     let positions = cell_positions(xml, spans, table)?;
     Ok(drawing::locations(xml, spans, table, &positions)
-        .filter_map(|(index, this, _)| (kind == this).then_some(index))
+        .filter(|loc| kind == loc.kind)
         .collect())
 }
 
@@ -2797,11 +2808,12 @@ pub(crate) fn add_drawing(
         Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element, None)?,
         None => drawing::insert_drawing(&xml, &spans, table, element)?,
     };
-    let position = positions
-        .partition_point(|&i| !drawing::nested(&spans, i) && spans[i].start < insertion.0.start);
-    let split = positions
-        .get(position)
-        .is_some_and(|&i| !drawing::nested(&spans, i) && spans[i].start < insertion.0.end);
+    let position = positions.partition_point(|loc| {
+        loc.role != drawing::Role::Nested && spans[loc.span].start < insertion.0.start
+    });
+    let split = positions.get(position).is_some_and(|loc| {
+        loc.role != drawing::Role::Nested && spans[loc.span].start < insertion.0.end
+    });
     edits.push(insertion);
     let bytes = splice_sheet(source, edits, max_output)?;
     let position = if split {
@@ -2826,9 +2838,16 @@ pub(crate) fn set_drawing(
     let (xml, spans) = content(source)?;
     let (kind, index) = target;
     let drawings = drawing_spans(&xml, &spans, sheet, kind)?;
-    let at = *drawings
+    let loc = drawings
         .get(index)
         .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
+    let standard = standard && loc.role != drawing::Role::Preview;
+    let at = loc.span;
+    if loc.role == drawing::Role::Preview
+        && (picture.resource.is_some() || picture.title.is_some() || change.end_cell.is_some())
+    {
+        return Err(Error::Unsupported(drawing::PREVIEW.into()));
+    }
     let span = &spans[at];
     let mut tag = xml
         .get(span.start..span.tag_end)
@@ -2957,12 +2976,14 @@ pub(crate) fn remove_drawing(
     index: usize,
     standard: bool,
     max_output: usize,
-) -> Result<(Vec<u8>, Vec<String>)> {
+) -> Result<(Vec<u8>, Vec<String>, bool)> {
     let (xml, spans) = content(source)?;
     let drawings = drawing_spans(&xml, &spans, sheet, kind)?;
-    let at = *drawings
+    let loc = drawings
         .get(index)
         .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
+    let standard = standard && loc.role != drawing::Role::Preview;
+    let at = loc.span;
     let span = &spans[at];
     let mut images = Vec::new();
     if !standard {
@@ -2998,7 +3019,7 @@ pub(crate) fn remove_drawing(
     };
     let mut edits = vec![(range, Vec::new())];
     drawing::release_styles(&xml, &spans, at, &mut edits);
-    Ok((splice_sheet(source, edits, max_output)?, images))
+    Ok((splice_sheet(source, edits, max_output)?, images, standard))
 }
 
 #[cfg(test)]

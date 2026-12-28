@@ -203,10 +203,14 @@ pub(crate) fn relocate(
     };
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let at = *drawing_spans(&xml, &spans, sheet, kind)?
+    let frames = drawing_spans(&xml, &spans, sheet, kind)?;
+    let loc = frames
         .get(index)
         .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
-    let span = &spans[at];
+    if loc.role == super::Role::Preview {
+        return Err(litchi_core::Error::Unsupported(super::PREVIEW.into()));
+    }
+    let span = &spans[loc.span];
     if !span
         .parent
         .is_some_and(|i| is_element(&spans[i], TABLE, "table-cell"))
@@ -216,7 +220,7 @@ pub(crate) fn relocate(
         ));
     }
     let markup = xml[span.start..span.end].to_owned();
-    let insertion = insert(&xml, &spans, table, cell, markup.clone(), Some(at))?;
+    let insertion = insert(&xml, &spans, table, cell, markup.clone(), Some(loc.span))?;
     if insertion.0.contains(&span.start) {
         // Both changes occupy a single repeated cell or row. Split its
         // content after detaching the frame, then publish one replacement.

@@ -26,9 +26,10 @@ pub(super) struct Position {
 }
 
 impl Position {
-    pub(super) fn require_lengths(&self) -> Result<()> {
+    pub(super) fn require_lengths(&self, reason: &'static str) -> Result<()> {
         if let Some(i) = self.cells.iter().position(Option::is_some) {
-            return Err(super::drawings::unusual(["x", "y", "width", "height"][i]));
+            return Err(Error::new(Code::UnsupportedProperty, reason)
+                .with_property_wire(["x", "y", "width", "height"][i]));
         }
         Ok(())
     }
@@ -198,7 +199,7 @@ impl Position {
             return Ok(None);
         }
         if !standard {
-            self.require_lengths()?;
+            self.require_lengths(litchi_ods::advanced::sheet_features::drawing::UNUSUAL_PREFIXES)?;
         }
         let mut destination = None;
         let current = [0, 1, 2, 3].map(|i| drawing.frame[i].unwrap_or(if i < 2 { 0. } else { 1. }));

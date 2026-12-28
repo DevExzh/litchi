@@ -2611,7 +2611,7 @@ impl Edit {
         kind: crate::advanced::sheet_features::DrawingKind,
         index: usize,
     ) -> FamilyResult<()> {
-        let (bytes, images) = crate::advanced::sheet_features::remove_drawing(
+        let (bytes, images, standard) = crate::advanced::sheet_features::remove_drawing(
             &self.candidate,
             sheet,
             kind,
@@ -2619,7 +2619,7 @@ impl Edit {
             self.package.standard_drawing_prefixes(),
             self.before.limits.package_bytes,
         )?;
-        if !self.package.standard_drawing_prefixes() {
+        if !standard {
             let mut candidate = self.clone();
             candidate.stage_spliced("drawing.remove", sheet, bytes)?;
             if let Some(path) = images.first()

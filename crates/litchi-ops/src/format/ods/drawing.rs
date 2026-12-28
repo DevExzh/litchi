@@ -30,6 +30,7 @@ impl super::Ods {
 
 /// Query nodes share the cached drawing, its frame metadata and style.
 pub(crate) struct Frame {
+    pub(super) role: litchi_ods::advanced::sheet_features::drawing::Role,
     pub(super) drawing: litchi_ods::advanced::sheet_features::Drawing,
     pub(super) format: Format,
     pub(super) image: Image,

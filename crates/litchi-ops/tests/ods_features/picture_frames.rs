@@ -34,18 +34,71 @@ fn modify(file: &File, update: impl FnOnce(&str) -> String) -> File {
 }
 
 #[test]
-fn previews_are_never_pictures() {
+fn direct_previews_retain_their_legacy_picture_positions() {
     let file = litchi_ops::open(format!(
         "{}/../../test-data/odf/charts/shared-axis.ods",
         env!("CARGO_MANIFEST_DIR")
     ))
     .must();
     assert_eq!(file.query("chart").must().count(), 1);
-    assert_eq!(file.query("picture").must().count(), 0);
+    assert_eq!(file.query("picture").must().count(), 1);
     let path = "/sheet[1]/picture[1]";
-    assert!(file.get(path).is_err());
+    assert_eq!(prop(&file, path, "src"), None);
     assert!(file.remove(path).is_err());
-    assert!(file.set(path, props! {Key::wire("src")=>PNG}).is_err());
+    let mut file = file;
+    for name in ["First", "Second"] {
+        let added = file
+            .add("/sheet[1]", picture().prop(Key::wire("name"), name))
+            .must();
+        assert_eq!(
+            prop(&added.file, &added.path.to_string(), "name").as_deref(),
+            Some(name)
+        );
+        file = added.file;
+    }
+    assert_eq!(
+        prop(&file, "/sheet[1]/picture[2]", "name").as_deref(),
+        Some("First")
+    );
+    let removed = file.remove("/sheet[1]/picture[2]").must();
+    assert_eq!(
+        prop(&removed, "/sheet[1]/picture[2]", "name").as_deref(),
+        Some("Second")
+    );
+    assert_eq!(removed.query("chart").must().count(), 1);
+    for (key, value) in [
+        ("Image", PNG),
+        ("crop.l", "12"),
+        ("Y", "3"),
+        ("WiDtH", "10"),
+        ("RoTation", "45"),
+        ("Contrast", "12"),
+        ("Title", "Title"),
+    ] {
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(
+            litchi_ops::Props::new()
+                .with(Key::wire("name"), "New")
+                .with(Key::wire(key), value),
+        );
+        let e = file.apply(&item).unwrap_err();
+        assert_eq!(e.code(), Code::UnsupportedProperty, "{e}");
+        assert_eq!(e.property_wire(), Some(key));
+        assert!(e.to_string().contains("preview"), "{e}");
+        let ok = file
+            .apply_with(
+                &item,
+                &litchi_ops::batch::Options::new()
+                    .unsupported(litchi_ops::batch::Unsupported::Warn),
+            )
+            .must();
+        assert_eq!(prop(ok.file(), path, "name").as_deref(), Some("New"));
+    }
+}
+
+#[test]
+fn nested_objects_are_not_extra_pictures() {
     for owner in [
         "object",
         "object-ole",
