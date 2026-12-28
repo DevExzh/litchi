@@ -89,3 +89,35 @@ fn unrecognised_page_fits_keep_orientation_in_warning_mode() {
         );
     }
 }
+
+#[test]
+fn restating_an_active_fit_on_damaged_setup_keeps_the_bytes() {
+    let raw = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    for axis in ["fitToWidth", "fitToHeight"] {
+        let bytes = settings::modify(&raw, |parts| {
+            let grid = parts.get_mut("xl/worksheets/sheet1.xml").unwrap();
+            *grid = grid
+                .replace(
+                    "<dimension",
+                    r#"<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension"#,
+                )
+                .replace(
+                    "</worksheet>",
+                    &format!(r#"<pageSetup {axis}="40000"/></worksheet>"#),
+                );
+        });
+        for eager in [true, false] {
+            let source = open_bytes_owner(bytes.clone(), eager);
+            assert_eq!(property(&source, "fitToPage").as_deref(), Some("1x1"));
+            let same = source
+                .set(TAB, Props::from_wire([("fitToPage", "1x1")]))
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), bytes);
+            assert!(
+                source
+                    .set(TAB, Props::from_wire([("fitToPage", "2x1")]))
+                    .is_err()
+            );
+        }
+    }
+}

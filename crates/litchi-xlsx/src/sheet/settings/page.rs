@@ -47,9 +47,17 @@ impl Edit {
             &[b"pageSetup"]
         };
         crate::part_edit::core_edit_names(xml, names)?;
-        let setup = parse_worksheet_page_setup_tolerant(xml)?
-            .0
-            .unwrap_or_default();
+        let setup = match parse_worksheet_page_setup_tolerant(xml) {
+            Ok((setup, _)) => setup.unwrap_or_default(),
+            // With an unreadable optional setup, the sheet view reports
+            // only the implicit one-page fit from pageSetUpPr.
+            Err(crate::Error::Invalid(_))
+                if paper.is_none() && fit == Some(Some((Fit::ONE, Fit::ONE))) && enabled(xml)? =>
+            {
+                return Ok(());
+            },
+            Err(error) => return Err(error),
+        };
         let mut values = Vec::new();
         if let Some(p) = paper
             && (setup.paper != Some(p)
