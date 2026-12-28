@@ -633,3 +633,43 @@ impl super::Node<'_> {
             })
     }
 }
+
+impl super::Xlsx {
+    /// Compare the original sparse records with the proposed replay. Missing
+    /// caches have no value to preserve, even on an uncached array anchor.
+    pub(crate) fn same_array_values(
+        &self,
+        copy: &Self,
+        checks: &[(usize, litchi_xlsx::Rect)],
+    ) -> crate::Result<bool> {
+        use litchi_xlsx::Cell;
+        fn value(cell: &Cell) -> Option<&litchi_xlsx::Value> {
+            match cell {
+                Cell::Formula(f) => f.cached().map(|cache| cache.value()),
+                Cell::Value(v) => Some(v),
+                _ => None,
+            }
+        }
+        for group in checks.chunk_by(|a, b| a.0 == b.0) {
+            let sheet = group[0].0 - 1;
+            let Some(original) = super::SheetHandle::at(self, sheet)? else {
+                return Ok(false);
+            };
+            let Some(after) = super::SheetHandle::at(copy, sheet)? else {
+                return Ok(false);
+            };
+            let original = original.grid()?;
+            let after = after.grid()?;
+            for &(_, area) in group {
+                for (at, cell) in original.cells(area)? {
+                    if let Some(expected) = value(cell)
+                        && after.record(at)?.and_then(value) != Some(expected)
+                    {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+}

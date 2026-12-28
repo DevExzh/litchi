@@ -2,7 +2,7 @@
 
 use super::{CellValue, File, Grid, Options, is_volatile, normalize};
 use crate::format::xlsx::write::refresh::{cache_value, cache_value_bytes, scalar_inputs};
-use litchi_sheet::formula::{Expr, Reference, Target, text};
+use litchi_sheet::formula::{BinaryOp, Expr, Reference, Target, text};
 use litchi_xlsx::{Rect, Value};
 
 /// A scalar result fills the entire rectangle. For arithmetic on equally
@@ -126,6 +126,18 @@ pub(crate) fn plan(formula: &str, area: Rect) -> Option<(Expr, bool)> {
     let mut calls = false;
     expr.walk(&mut |e| match e {
         Expr::Call(..) => calls = true,
+        // The scalar engine cannot evaluate these after projecting the
+        // input ranges onto individual output cells.
+        Expr::Percent(_)
+        | Expr::Array(_)
+        | Expr::Binary(
+            BinaryOp::Power
+            | BinaryOp::Concat
+            | BinaryOp::Intersect
+            | BinaryOp::Union
+            | BinaryOp::Range,
+            ..,
+        ) => matching = false,
         Expr::Reference(Reference {
             target: Target::Area(first, last),
             ..

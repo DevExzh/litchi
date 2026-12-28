@@ -5,13 +5,14 @@ use litchi_xlsx::{Address, formula::ResultRanges};
 
 pub(in crate::batch::dump) fn finish(out: &mut Out, start: usize, sheet: usize) {
     let areas = std::mem::take(&mut out.arrays);
-    if std::mem::take(&mut out.omitted_arrays) {
+    let omitted = std::mem::take(&mut out.omitted_arrays);
+    if out.array_checks.is_none() || omitted {
         out.skip_sheet_format(
             sheet,
             "dynamic or unsupported array ranges, retaining individual cells",
         );
     }
-    if areas.is_empty() {
+    if areas.is_empty() || out.array_checks.is_none() {
         return;
     }
     let limits = SemanticLimits::default();
@@ -64,6 +65,9 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, start: usize, sheet: usize) 
     #[cfg(feature = "eval")]
     producers_first(&mut arrays);
     for (area, formula) in arrays {
+        if let Some(checks) = &mut out.array_checks {
+            checks.push((sheet, area));
+        }
         out.set(
             &format!("/sheet[{sheet}]/{area}"),
             Props::new().with(Key::wire("arrayformula"), formula),
@@ -96,4 +100,38 @@ fn producers_first(arrays: &mut [(litchi_xlsx::Rect, crate::PropValue<'static>)]
         arrays.swap(i, ready);
         reads.swap(i, ready);
     }
+}
+
+/// Shape alone does not prove that the engine can produce the stored
+/// values. Try the actual commands once per mode before discarding them.
+pub(in crate::batch::dump) fn reproduces(
+    source: &crate::File,
+    items: &[BatchItem<'static>],
+    checks: &[(usize, litchi_xlsx::Rect)],
+) -> bool {
+    use crate::{BatchMode, File, ItemResult};
+    let Ok(blank) = crate::create(litchi_core::FileFormat::Xlsx) else {
+        return false;
+    };
+    let File::Xlsx(original) = source else {
+        return false;
+    };
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let Ok(commit) = blank.batch(items, mode) else {
+            return false;
+        };
+        let File::Xlsx(copy) = commit.file() else {
+            return false;
+        };
+        if commit
+            .value()
+            .iter()
+            .any(|v| matches!(v, ItemResult::Failed(_)))
+            || !original.same_array_values(copy, checks).unwrap_or(false)
+            || commit.file().publish(&mut std::io::sink()).is_err()
+        {
+            return false;
+        }
+    }
+    true
 }

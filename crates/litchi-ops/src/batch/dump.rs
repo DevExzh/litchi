@@ -290,7 +290,21 @@ impl File {
                     docx::finish(&mut out, body, docx)?;
                 }
             },
-            (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
+            (Plan::Workbook, _) => {
+                workbook(&mut out, &root, self, format)?;
+                #[cfg(feature = "xlsx")]
+                if let Some(checks) = &out.array_checks
+                    && !checks.is_empty()
+                    && !xlsx::arrays::reproduces(self, &out.items, checks)
+                {
+                    // Retain the ordinary dump if either replay would lose
+                    // a stored result. One fallback for the entire workbook.
+                    out = Out::new(format);
+                    out.array_checks = None;
+                    out.items.push(meta());
+                    workbook(&mut out, &root, self, format)?;
+                }
+            },
             #[cfg(feature = "ppt")]
             (Plan::Presentation, _) if format == FileFormat::Ppt => ppt::slides(&mut out, self)?,
             (Plan::Presentation, _) => match &root {
@@ -435,6 +449,8 @@ struct Out {
     #[cfg(feature = "xlsx")]
     arrays: Vec<litchi_xlsx::Rect>,
     #[cfg(feature = "xlsx")]
+    array_checks: Option<Vec<(usize, litchi_xlsx::Rect)>>,
+    #[cfg(feature = "xlsx")]
     external_sheet: usize,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
@@ -525,6 +541,8 @@ impl Out {
             omitted_arrays: false,
             #[cfg(feature = "xlsx")]
             arrays: Vec::new(),
+            #[cfg(feature = "xlsx")]
+            array_checks: Some(Vec::new()),
             #[cfg(feature = "xlsx")]
             external_sheet: 0,
             #[cfg(feature = "docx")]

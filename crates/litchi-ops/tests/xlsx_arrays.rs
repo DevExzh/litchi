@@ -474,3 +474,64 @@ fn array_results_respect_escaped_and_cumulative_sheet_bytes() {
     assert_eq!(prop(&book, "arrayref").as_deref(), Some("B1:B8000"));
     assert_eq!(prop(&book, "cachedValue"), None);
 }
+
+#[test]
+fn dump_preserves_cached_followers_of_unsupported_powers() {
+    let mut opc = litchi_xlsx::Package::new().unwrap().into_plain_opc();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let part = opc.get_part_mut(&uri).unwrap();
+    let rows = concat!(
+        r#"<sheetData><row r="1"><c r="A1"><v>3</v></c><c r="B1"><f t="array" ref="B1:B3">A1:A3^2</f><v>9</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>6</v></c><c r="B2"><v>36</v></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>9</v></c><c r="B3"><v>81</v></c></row></sheetData>"#
+    );
+    let xml = std::str::from_utf8(part.blob())
+        .unwrap()
+        .replace("<sheetData/>", rows);
+    part.set_blob(xml.into_bytes());
+    let book = open_bytes(
+        litchi_xlsx::Package::from_opc(opc)
+            .unwrap()
+            .to_plain_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    let book = book
+        .set(
+            "/Sheet1/D1:D3",
+            props! {Key::wire("arrayformula")=>"A1:A3*2"},
+        )
+        .unwrap();
+    let dump = book.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(
+            copy.file()
+                .get("/Sheet1/D1")
+                .unwrap()
+                .get(litchi_ops::keys::cell::ARRAYFORMULA)
+                .unwrap(),
+            Some(true)
+        );
+        for (path, expected) in [("/Sheet1/B2", "36"), ("/Sheet1/B3", "81")] {
+            assert_eq!(
+                copy.file()
+                    .get(path)
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some(expected)
+            );
+        }
+    }
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("array"))
+    );
+}
