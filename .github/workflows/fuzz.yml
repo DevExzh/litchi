@@ -100,14 +100,17 @@ jobs:
               options+=("-dict=$dictionary")
             fi
             echo "::group::$target"
-            if ! cargo +nightly fuzz run --all-features "$target" "$corpus" -- \
+            # The installed cargo-fuzz is a musl binary and builds for its own
+            # target by default, which AddressSanitizer does not support.
+            if ! cargo +nightly fuzz run --all-features \
+                --target x86_64-unknown-linux-gnu "$target" "$corpus" -- \
                 "${options[@]}" -max_total_time="$SECONDS_PER_TARGET" -timeout=30 -rss_limit_mb=4096; then
               failed+=("$target")
             fi
             echo "::endgroup::"
           done
           if [ "${#failed[@]}" -gt 0 ]; then
-            echo "::error::fuzz targets found crashes: ${failed[*]}"
+            echo "::error::fuzz targets that crashed or did not build: ${failed[*]}"
             exit 1
           fi
 
