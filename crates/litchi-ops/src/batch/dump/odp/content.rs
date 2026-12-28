@@ -1,0 +1,325 @@
+//! Slide content independent of the original drawing and grouping commands.
+use super::super::{BatchItem, Command, trial};
+use super::{ElementKind, Node, Out, Props, put, warn};
+use crate::format::odp::{
+    Item, Kind,
+    write::{placeholder, replay_text},
+};
+use crate::transaction::SemanticLimits;
+use litchi_odp::{annotation::Position, scene::Page};
+
+#[derive(Default)]
+pub(super) struct Content {
+    pub(super) items: Vec<BatchItem<'static>>,
+    // A paragraph replacement and its following runs must survive together.
+    blocks: Vec<std::ops::Range<usize>>,
+    comments: Option<Vec<litchi_odp::annotation::Info>>,
+    comment: usize,
+}
+
+impl Content {
+    pub(super) fn role(&mut self, path: &str, ordinal: usize, class: &str) -> bool {
+        let Some(role) = placeholder(class) else {
+            return false;
+        };
+        let mut props = Props::new();
+        put(&mut props, "placeholderType", role.into());
+        let mut set = BatchItem::new("set");
+        set.path = Some(format!("{path}/shape[{ordinal}]").into());
+        set.props = Some(props);
+        self.items.push(set);
+        true
+    }
+
+    pub(super) fn page(
+        &mut self,
+        out: &mut Out,
+        root: &Node<'_>,
+        page: &Page,
+        index: usize,
+        path: &str,
+        transitions: bool,
+    ) {
+        let start = out.items.len();
+        let file = root.file();
+        let mut props = Props::new();
+        if let Some(layout) = page.layout() {
+            if litchi_odp::layout::Layout::new(layout).is_ok() {
+                put(&mut props, "layout", layout.to_owned().into());
+            } else {
+                warn(out, "layout", path);
+            }
+        }
+        if transitions && page.style_name().is_some() {
+            let transition = file.automatic_styles().ok().and_then(|styles| {
+                root.scene()
+                    .page_settings(file.content_xml().ok()?, styles, page)
+                    .transition
+            });
+            match transition {
+                Some(effect) if effect != "none" => put(&mut props, "transition", effect.into()),
+                None => warn(out, "transition", path),
+                _ => {},
+            }
+        }
+        out.set(path, props);
+        if page.has_comments() {
+            self.comments(out, root, index, path);
+        }
+        if page.notes().is_some() {
+            self.notes(out, root, index, path, start);
+        }
+        self.items.extend(out.items.drain(start..));
+    }
+
+    fn comments(&mut self, out: &mut Out, root: &Node<'_>, index: usize, path: &str) {
+        let list = self.comments.get_or_insert_with(|| {
+            let file = root.file();
+            file.content_xml()
+                .ok()
+                .and_then(|xml| {
+                    root.scene()
+                        .comments(xml, &file.odf_options().xml_limits_value())
+                        .ok()
+                })
+                .unwrap_or_default()
+        });
+        let mut skipped = false;
+        let mut date_lost = false;
+        let mut found = false;
+        while let Some(info) = list.get(self.comment) {
+            let page = match info.anchor.position() {
+                Position::Page { index } => *index,
+                Position::Shape { page_index, .. } => *page_index,
+                _ => {
+                    self.comment += 1;
+                    continue;
+                },
+            };
+            if page > index {
+                break;
+            }
+            self.comment += 1;
+            if page != index {
+                continue;
+            }
+            found = true;
+            let Some(author) = info.author().filter(|a| !a.is_empty()) else {
+                skipped = true;
+                continue;
+            };
+            let mut props = Props::new();
+            put(&mut props, "author", author.into());
+            put(&mut props, "text", info.body_text().into());
+            if let Some(initials) = info.initials() {
+                put(&mut props, "initials", initials.into());
+            }
+            if let Some(date) = info.date() {
+                if litchi_core::metadata::Timestamp::parse_exact(&date).is_some() {
+                    put(&mut props, "date", date.into());
+                } else {
+                    date_lost = true;
+                }
+            }
+            for key in ["x", "y"] {
+                if let Some(length) = info
+                    .coordinate(key)
+                    .and_then(|v| crate::value::Length::parse(v).ok())
+                {
+                    put(&mut props, key, crate::PropValue::Length(length));
+                }
+            }
+            out.add(path, ElementKind::Comment, props);
+        }
+        if skipped || !found {
+            warn(out, "comments", path);
+        }
+        if date_lost {
+            warn(out, "comment dates", path);
+        }
+    }
+
+    fn notes(&mut self, out: &mut Out, root: &Node<'_>, index: usize, path: &str, start: usize) {
+        let notes = root.child(Item::Slide(index), "slide", Some(index)).child(
+            Item::Notes(index),
+            "notes",
+            None,
+        );
+        let Some(owner) = notes.own_story() else {
+            return;
+        };
+        let Some(story) = root.scene().story(&owner) else {
+            return;
+        };
+        let text = story.text();
+        if text.is_empty() {
+            return;
+        }
+        let mut props = Props::new();
+        put(&mut props, "text", text.into());
+        out.add(path, ElementKind::Notes, props);
+        let mut offset = 0;
+        let mut lost = false;
+        for (i, p) in story.paragraphs().iter().enumerate() {
+            let position = i + offset + 1;
+            offset += p.text().matches('\n').count();
+            if p.style_name().is_none()
+                && !p
+                    .runs()
+                    .iter()
+                    .any(|r| r.style_name().is_some() || r.link_text_style_name().is_some())
+            {
+                continue;
+            }
+            let first = out.items.len();
+            let para = notes.child(Item::Paragraph(owner.clone(), i), "paragraph", Some(i));
+            let target = format!("{path}/notes/paragraph[{position}]");
+            let result = formatted(out, &para, p, &owner, i, &target);
+            if result.is_err() {
+                lost = true;
+                out.items.truncate(first);
+            } else if out.items.len() > first + 1 {
+                let at = self.items.len() + first - start;
+                self.blocks.push(at..at + out.items.len() - first);
+            }
+        }
+        if lost {
+            warn(out, "speaker note formatting", path);
+        }
+    }
+
+    // On a large projection, try both the drawings and the additions in
+    // the same replay. A cut into the drawings invalidates the projection.
+    pub(super) fn settle(
+        self,
+        out: &mut Out,
+        weigh: trial::Weigh<'_>,
+        header: usize,
+        near: bool,
+    ) -> bool {
+        if self.items.is_empty() && !near {
+            return true;
+        }
+        let required = out.items.len();
+        let mut ranks = vec![0; header];
+        out.items.extend(self.items);
+        ranks.extend(1..=(out.items.len() - header) as u32);
+        let limits = SemanticLimits::default();
+        let near = near || super::replay::bound(&out.items) > limits.max_snapshot_bytes();
+        let mut lost = [false; 5];
+        trial::settle(
+            out.format,
+            &mut out.items,
+            &mut ranks,
+            near,
+            weigh,
+            &mut |_, rank, item| {
+                if rank as usize <= required - header {
+                    return;
+                }
+                match item.kind.as_deref() {
+                    Some("comment") => lost[0] = true,
+                    Some("notes" | "run") => lost[1] = true,
+                    _ if item
+                        .path
+                        .as_deref()
+                        .is_some_and(|path| path.contains("/notes/")) =>
+                    {
+                        lost[1] = true
+                    },
+                    _ => {
+                        if let Some(props) = item.props {
+                            for (key, _) in props.iter() {
+                                lost[match key.as_str() {
+                                    "layout" => 2,
+                                    "transition" => 3,
+                                    _ => 4,
+                                }] = true;
+                            }
+                        }
+                    },
+                }
+            },
+        );
+        let kept = out.items.len().saturating_sub(required);
+        if let Some(block) = self.blocks.iter().find(|r| r.start < kept && kept < r.end) {
+            out.items.truncate(required + block.start);
+        }
+        for (skip, name) in lost.into_iter().zip([
+            "comments",
+            "speaker notes or their formatting",
+            "layout",
+            "transition",
+            "placeholder roles",
+        ]) {
+            if skip {
+                warn(out, &format!("{name} beyond replay limits"), "/");
+            }
+        }
+        out.items.len() >= required
+    }
+}
+
+fn formatted(
+    out: &mut Out,
+    para: &Node<'_>,
+    p: &litchi_odp::scene::Paragraph,
+    owner: &litchi_odp::scene::StoryRef,
+    i: usize,
+    path: &str,
+) -> super::Result<()> {
+    let paragraph = crate::node::Node::Odp(para.clone());
+    let mut props = out.props(&paragraph, ElementKind::Paragraph, Command::Set, &[])?;
+    if p.text().contains(['\r', '\n']) {
+        return Err(crate::Error::new(
+            crate::Code::UnsupportedProperty,
+            "line break in speaker notes",
+        ));
+    }
+    let runs = p.runs();
+    replay_text(para.file(), Kind::Paragraph, &props)?;
+    if !runs
+        .iter()
+        .any(|r| r.style_name().is_some() || r.link_text_style_name().is_some())
+    {
+        out.set(path, props);
+        return Ok(());
+    }
+    // A collapsible space between spans appears in the paragraph's text
+    // even when neither run owns it. Attach it to the following span.
+    let mut remaining = p.text();
+    let mut tail = Vec::new();
+    for (r, run) in runs.iter().enumerate() {
+        let node = para.child(Item::Run(owner.clone(), i, r), "run", Some(r));
+        let mut style = out.props(
+            &crate::node::Node::Odp(node),
+            ElementKind::Run,
+            Command::Add,
+            &["font", "superscript", "subscript", "kern"],
+        )?;
+        let text = run.text();
+        let mut end = text.len();
+        if !remaining.starts_with(text) && remaining.starts_with(' ') {
+            end += 1;
+        }
+        let Some(prefix) = remaining.get(..end).filter(|s| s.ends_with(text)) else {
+            break;
+        };
+        remaining = &remaining[end..];
+        put(&mut style, "text", prefix.to_owned().into());
+        replay_text(para.file(), Kind::Run, &style)?;
+        tail.push(style);
+    }
+    if !remaining.is_empty() || tail.len() != runs.len() {
+        return Err(crate::Error::new(
+            crate::Code::UnsupportedProperty,
+            "unmodeled speaker notes run",
+        ));
+    }
+    put(&mut props, "text", "".into());
+    out.set(path, props);
+    for run in tail {
+        out.add(path, ElementKind::Run, run);
+    }
+    Ok(())
+}

@@ -1,5 +1,6 @@
 //! Replay top-level ODP drawings. Shape references must point at the new
 //! slide's positions, since its XML identifiers are allocated on attachment.
+mod content;
 mod fallback;
 mod replay;
 mod stack;
@@ -113,7 +114,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     replay::presentation(out, root)
 }
 
-fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) -> Result<()> {
+fn project(
+    out: &mut Out,
+    root: &Node<'_>,
+    mut fallback: Option<&mut Fallback>,
+    content: &mut content::Content,
+) -> Result<()> {
     let base = fallback.is_some();
     let file = root.file();
     file.check_source()?;
@@ -133,6 +139,8 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
     let decorations = connector::Decorations::default();
     let has_styles = memchr::memmem::find(xml.as_bytes(), b":style-name").is_some();
     let mut paint_flags = None;
+    let transitions = memchr::memmem::find(xml.as_bytes(), b":transition-style").is_some()
+        || memchr::memmem::find(xml.as_bytes(), b":type=").is_some();
     for (index, page) in scene.pages().iter().enumerate() {
         if out.items.len() > limit {
             return file.check_source();
@@ -146,6 +154,7 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
         let mut paint = Props::new();
         let mut omitted = page.style_name().is_some();
         let mut placeholders = false;
+        let mut shapes = 0;
         let mut props = Props::new();
         if let Some(name) = page
             .name()
@@ -239,7 +248,7 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
                                 })
                         })
                     });
-            placeholders |= object.class().is_some();
+
             let line = is_connector(object);
             // Frames with unusable geometry also lose their fills.
             let shape_style = !line && object.style_name().is_some();
@@ -301,6 +310,7 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
             };
             let turned = (!line).then(|| turned_box(object)).flatten();
             let Some(bounds) = turned.or(points).and_then(connector::bounds) else {
+                placeholders |= object.class().is_some();
                 lost_fill |= shape_style;
                 omitted = true;
                 continue;
@@ -308,6 +318,7 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
             if object.transform().is_some() && turned.is_none()
                 || bounds[2..].iter().any(|v| *v > i64::from(i32::MAX))
             {
+                placeholders |= object.class().is_some();
                 lost_fill |= shape_style;
                 omitted = true;
                 continue;
@@ -485,6 +496,12 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
                 }
                 omitted |= object.kind() != ObjectKind::Frame;
                 out.add(&path, ElementKind::Shape, props);
+                if !grouped {
+                    shapes += 1;
+                }
+                if let Some(class) = object.class() {
+                    placeholders |= grouped || !content.role(&path, shapes, class);
+                }
             }
         }
         for i in 0..len {
@@ -547,9 +564,7 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
                 warn(out, what, &path);
             }
         }
-        if page.has_comments() {
-            warn(out, "comments", &path);
-        }
+        content.page(out, root, page, index, &path, transitions);
         // One diagnostic per slide keeps styled decks from emitting a second
         // generic warning for every page that also carries a drawing style.
         let mut what = String::new();
@@ -557,7 +572,6 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
             (styled_text, "text formatting"),
             (styled_shape, "shape styles"),
             (lost_fill, "fills"),
-            (page.notes().is_some(), "speaker notes"),
             (placeholders, "placeholder roles"),
             (omitted, "other unsupported content"),
         ] {

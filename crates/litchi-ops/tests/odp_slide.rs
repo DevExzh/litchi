@@ -5,6 +5,8 @@
 mod comments;
 #[path = "odp_slide/connectors.rs"]
 mod connectors;
+#[path = "odp_slide/content.rs"]
+mod content;
 #[path = "odp_slide/fills.rs"]
 mod fills;
 #[path = "odp_slide/links.rs"]
@@ -597,7 +599,7 @@ fn comment_updates_keep_the_other_comment_and_restore_the_source() {
                 .iter()
                 .filter(|e| e.to_string().contains("comments on /slide[1]"))
                 .count(),
-            1
+            0
         );
         check(&saved, "/slide[1]/comment[2]", "text", "Two");
         check(&saved, "/slide[1]/comment[2]", "initials", "LC");
