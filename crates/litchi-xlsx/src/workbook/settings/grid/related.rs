@@ -69,6 +69,11 @@ impl Shift<'_> {
         }
         if !parts.is_empty() {
             for rel in crate::part_edit::internal_links(opc) {
+                // A fragment-only link navigates within the workbook. Its
+                // destination was checked by moved_link before this pass.
+                if rel.target_ref().starts_with('#') && rel.reltype().ends_with("/hyperlink") {
+                    continue;
+                }
                 if let Some(seen) =
                     parts.get_mut(&rel.target_partname()?.as_str().to_ascii_lowercase())
                     && std::mem::replace(seen, true)
@@ -333,6 +338,27 @@ mod tests {
                 .replace(">10<", ">8<")
                 .as_bytes()
         );
+    }
+
+    #[test]
+    fn internal_drawing_link_is_not_a_second_owner() {
+        let blob = include_bytes!("../../../../../../test-data/ooxml/xlsx/chart_hyperlink.xlsx");
+        let book = crate::Package::from_bytes(blob).unwrap();
+        let edit = |sheet, area| {
+            book.edit_grid(
+                sheet,
+                super::super::Change::Cells {
+                    area: Rect::from_a1(area).unwrap(),
+                    up: true,
+                },
+                crate::EditOptions::default(),
+            )
+        };
+        assert!(edit(0, "A4:Z4").unwrap().diagnostics().changed());
+        assert!(matches!(
+            edit(1, "A1"),
+            Err(crate::Error::InternalLink { .. })
+        ));
     }
 
     #[test]
