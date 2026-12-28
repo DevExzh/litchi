@@ -310,6 +310,11 @@ impl Appends {
             let Some(p) = super::objects::target(parent, node) else {
                 return Ok(None);
             };
+            if p.0 >= self.base.package().paragraph_count() {
+                // Let ordinary path resolution name the missing parent and
+                // suggest the available paragraphs.
+                return Ok(None);
+            }
             return match objects.push(p, node, limits) {
                 Ok(path) => Ok(Some(path)),
                 Err(e) if e.code() == crate::Code::UnsupportedProperty => Ok(None),

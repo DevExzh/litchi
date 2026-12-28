@@ -499,3 +499,17 @@ fn misplaced_list_table_does_not_cost_a_warned_paragraph_its_text() {
         assert!(package.lists().is_empty());
     }
 }
+#[test]
+fn missing_inline_parents_use_the_single_command_error() {
+    let file = open_bytes(br"{\rtf1\ansi\pard A\par}".as_slice()).unwrap();
+    for kind in ["comment", "bookmark", "footnote", "hyperlink"] {
+        let json = format!(
+            r#"[{{"command":"add","parent":"/body/p[2]","type":"{kind}","props":{{"text":"note"}}}}]"#
+        );
+        let ops = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let separate = file.apply(&ops[0]).unwrap_err();
+        let grouped = file.batch(&ops, BatchMode::Atomic).unwrap_err();
+        assert_eq!(grouped.message(), separate.message());
+        assert_eq!(grouped.suggestion(), separate.suggestion());
+    }
+}
