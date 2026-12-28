@@ -46,6 +46,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Base, Color, Length, Scalar, ValueType};
 
 pub(crate) mod coalesce;
+pub(crate) mod comment;
 pub(super) mod defaults;
 pub(crate) mod drawing;
 pub(super) mod edges;
@@ -131,7 +132,12 @@ pub(crate) fn finish(
     operations: usize,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let native = edit.commit().map_err(odf_error)?;
+    let native = edit.commit().map_err(|error| match error {
+        litchi_odf_common::Error::Refused(ref r) if r.operation() == "odt.comment.range" => {
+            comment::rebound("range")
+        },
+        error => odf_error(error),
+    })?;
     let changed = native.diagnostics().changed();
     let (package, patch) = native.into_parts();
     let snapshot_bytes = if changed { package.as_bytes().len() } else { 0 };
@@ -188,9 +194,11 @@ fn odf_color(color: Color, key: &'static str) -> Result<RGBColor> {
 /// The edits one set call stages on one node.
 #[derive(Default)]
 pub(crate) struct Staged {
+    comment: Option<Box<litchi_odt::body::CommentUpdate>>,
     table: Option<Box<table::Update>>,
     frame: Option<Box<litchi_odt::body::FrameUpdate>>,
     cell_text: bool,
+    comment_text: bool,
     reads_paragraph: bool,
     text: Option<String>,
     text_properties: TextPropertyUpdate,
@@ -203,6 +211,7 @@ impl Staged {
     fn operations(&self) -> usize {
         usize::from(self.table.is_some())
             + usize::from(self.frame.is_some())
+            + usize::from(self.comment.is_some())
             + usize::from(self.text.is_some())
             + usize::from(!self.text_properties.is_empty())
             + usize::from(!self.paragraph_properties.is_empty())
@@ -223,6 +232,7 @@ impl Staged {
                 .sum::<usize>()
             + size_of::<Self>()
             + self.frame.as_deref().map_or(0, drawing::bytes)
+            + self.comment.as_deref().map_or(0, comment::bytes)
             + self.table.as_ref().map_or(0, |t| t.bytes())
             + self
                 .paragraph_properties
@@ -350,6 +360,14 @@ fn translate(
     body: litchi_odt::body::Body<'_>,
     node: Option<&Node<'_>>,
 ) -> Result<Staged> {
+    if kind == Kind::Comment
+        && let Some(node) = node
+    {
+        if !body.has_rebound_prefixes() {
+            return comment::set(leaf(node)?, props);
+        }
+        comment::original(props, false)?;
+    }
     let mut staged = Staged::default();
     let mut character = formatting::CharacterAssignments::default();
     let mut paragraph = matches!(kind, Kind::Paragraph | Kind::Heading)
@@ -535,7 +553,24 @@ fn translate(
 /// Stage `staged` on node `id`.
 fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
     if let Some(text) = &staged.text {
-        edit.set_text(id, text.clone()).map_err(text_error)?;
+        edit.set_text(id, text.clone()).map_err(|err| {
+            if staged.comment_text
+                && let Some(wire) = &staged.wire_name
+                && matches!(
+                    &err,
+                    litchi_odf_common::Error::Core(
+                        litchi_core::Error::Unsupported(_) | litchi_core::Error::Refused(_)
+                    ) | litchi_odf_common::Error::Refused(_)
+                )
+            {
+                return refusal(
+                    Code::UnsupportedProperty,
+                    "cannot replace this ODT comment text",
+                )
+                .with_property_wire(wire.as_ref());
+            }
+            text_error(err)
+        })?;
     }
     for (attribute, value) in &staged.attributes {
         edit.set_attribute(id, *attribute, value.as_deref())
@@ -557,6 +592,9 @@ fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
                 }
                 staging_error(err)
             })?;
+    }
+    if let Some(update) = &staged.comment {
+        edit.update_comment(id, update).map_err(staging_error)?;
     }
     if let Some(update) = &staged.table {
         update.stage(edit, id)?;
@@ -1200,7 +1238,7 @@ fn admit_kind(kind: Kind, props: &Props<'_>) -> Result<()> {
 }
 
 /// The kind a unified add names.
-fn add_kind(name: &str) -> Option<Kind> {
+pub(crate) fn add_kind(name: &str) -> Option<Kind> {
     use crate::path::navigate::ElementKind;
     let canonical = Kind::VOCABULARY.canonical(name)?;
     Kind::from_name(canonical)
@@ -1327,13 +1365,15 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                 properties: Box::new((staged.text_properties, staged.paragraph_properties)),
             }
         },
-        Kind::Comment => {
+        Kind::Comment if body.has_rebound_prefixes() => {
+            comment::original(props, true)?;
             admit_add(props, &["text", "author"])?;
             LeafNew::Annotation {
                 text: text()?,
                 author: add_text(props, "author")?,
             }
         },
+        Kind::Comment => comment::new(props)?,
         _ => {
             return Err(refusal(
                 Code::UnsupportedElement,
@@ -1473,7 +1513,22 @@ pub(crate) fn add_with_limits<'p, 'n>(
             new = LeafNew::Row;
         }
     }
-    let (placement, ordinal) = placement_in(file, &parent, kind, node.placement(), None)?;
+    let (placement, mut ordinal) = placement_in(file, &parent, kind, node.placement(), None)?;
+    if let LeafNew::Comment(comment) = &new {
+        let target = leaf(&parent)?;
+        comment::validate(target, comment, node.props(), false)?;
+        if comment.range && comment.after_runs.is_none() {
+            ordinal = 0;
+        } else if let Some(start) = comment.after_runs {
+            ordinal = target
+                .children()
+                .filter(|n| {
+                    n.kind() == LeafKind::Annotation
+                        && n.comment_start_run().is_some_and(|i| i <= start)
+                })
+                .count();
+        }
+    }
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let parent_id = parent.id().unwrap_or(NodeId::BODY);
     let prepared = if direct || matches!(kind, Kind::Run | Kind::Hyperlink) || story::is_note(kind)
@@ -1836,6 +1891,13 @@ pub(crate) fn plan(
         && (!staged.text_properties.is_empty()
             || staged.reads_paragraph && !staged.paragraph_properties.is_empty())
         && !leaf.body().has_automatic_styles()
+    {
+        return Ok(None);
+    }
+    // A comment can republish its original header together with escaped
+    // fields. Give a large fragment its own item if the XML audit fails.
+    if leaf.kind() == LeafKind::Annotation
+        && leaf.range().len().saturating_add(staged.bytes()) > coalesce::MAX_APPEND_AUTHORED / 6
     {
         return Ok(None);
     }

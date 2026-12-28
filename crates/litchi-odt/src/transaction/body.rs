@@ -8,6 +8,19 @@ type BodyStage<'a> =
     dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
 
 impl Edit {
+    /// Changes the author, date, initials or state of a comment.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for another node, an invalid value or overlapping edits.
+    pub fn update_comment(
+        &mut self,
+        node: crate::body::NodeId,
+        update: &crate::body::CommentUpdate,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.update_comment(body, node, update))
+    }
+
     /// Format a master-page region by its index, or add one to the first
     /// master page when the index is absent.
     ///

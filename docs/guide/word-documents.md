@@ -591,6 +591,34 @@ A dump keeps one paragraph per note with the formatting that all its text
 shares, and warns when a note or link has more. A note or link with more
 than 1 MiB of text is left out with a warning.
 
+### Comments
+
+Add a `comment` under a paragraph and edit it at a path such as
+`/body/p[1]/comment[1]`. You can set `text`, `author`, `initials`, `date`
+(an ISO date or date and time) and `done` (also accepted as `resolved`).
+To reply, pass the original comment's numeric `id` as `parentId` on add.
+`anchoredTo` reports the path containing the start marker.
+
+By default a comment marks a point at the end of its paragraph. Pass
+`range=true` to cover the paragraph. `runStart` and `runEnd` count the runs
+before each marker, with zero at the paragraph start. For example, adding
+a comment under `/body/p[1]` with `runStart=1`, `endParagraph=2` and
+`runEnd=3` covers the rest of the first paragraph after its first run and
+the first three runs of the second. Removing the comment removes both
+markers and keeps the text they enclose. A dump keeps one unformatted
+paragraph per comment. When a range cannot be represented exactly, replay
+keeps a point comment and the dump warns. Dumps omit headings, including
+their comments and breaks, with a warning.
+
+If an element changes a namespace prefix or uses a local alias for a
+comment namespace, you can still add a plain comment and edit its text.
+Extended comment fields and ranges are unavailable. Removing a paragraph
+leaves any comment marker in a different paragraph in place. This can leave
+an end marker without its start.
+
+LibreOffice keeps reply threads and the resolved state. Word 2024 imports
+ODT replies as separate comments and discards the resolved state on save.
+
 ## DOCX pictures
 
 Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`

@@ -488,10 +488,19 @@ pub(crate) static NOTE_PROPS: &[PropSpec] = &[
     RUN_PROPS[19],
 ];
 
-pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
+pub(crate) static COMMENT_PROPS: &[PropSpec] = &[
     create("text", ValueType::Text),
-    prop("author", ValueType::Text, true, false, true),
-    read("date", ValueType::Text),
+    create("author", ValueType::Text),
+    create("date", ValueType::Text),
+    create("initials", ValueType::Text),
+    create("done", ValueType::Bool),
+    read("id", ValueType::Int),
+    prop("parentId", ValueType::Int, true, false, true),
+    prop("runStart", ValueType::Int, true, false, true),
+    prop("range", ValueType::Bool, true, false, true),
+    prop("runEnd", ValueType::Int, true, false, true),
+    prop("endParagraph", ValueType::Int, true, false, true),
+    read("anchoredTo", ValueType::Text),
 ];
 
 pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[create("name", ValueType::Text)];
