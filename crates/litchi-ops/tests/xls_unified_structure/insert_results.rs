@@ -424,3 +424,107 @@ fn three_dimensional_sums_follow_changes_on_every_sheet() {
         );
     }
 }
+
+#[test]
+fn implicit_intersection_tracks_the_formula_and_the_range() {
+    let mut data = series();
+    data.cells.extend([
+        formula(8, 8, "Refs!F5:F12*1", 9.),
+        formula(8, 9, "ABS(Refs!F5:F12)", 9.),
+        formula(8, 10, "C5:C10*1", 900.),
+        formula(8, 11, "IVals", 900.),
+    ]);
+    data.cells.sort_by_key(|c| (c.row, c.column));
+    let mut refs = Sheet::new("Refs");
+    for r in 0..12 {
+        refs.cells
+            .push(formula(r, 5, &(r + 1).to_string(), f64::from(r + 1)));
+    }
+    refs.cells.extend([
+        formula(8, 0, "Data!C5:C10*1", 900.),
+        formula(8, 1, "Data!C5:C10", 900.),
+        formula(8, 2, "ABS(Data!C5:C10)", 900.),
+        formula(8, 3, "IVals", 900.),
+        formula(8, 4, "SUM(Data!C5:C10*1)", 900.),
+        formula(8, 6, "SUM(IVals)", 4500.),
+        formula(8, 7, "A9+1", 901.),
+        formula(8, 8, "SUM(Data!C5:C10)", 4500.),
+        formula(8, 9, "Alias", 900.),
+    ]);
+    refs.cells.sort_by_key(|c| (c.row, c.column));
+    let bytes = source(
+        data,
+        refs,
+        &[("IVals", "Data!$C$5:$C$10"), ("Alias", "IVals")],
+    );
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3:L3", "down")] {
+        let edit = file.apply(item).unwrap();
+        check_results(
+            edit.file(),
+            1,
+            &[
+                (8, 0, 800.),
+                (8, 1, 800.),
+                (8, 2, 800.),
+                (8, 3, 800.),
+                (8, 4, 800.),
+                (8, 7, 801.),
+                (8, 9, 800.),
+            ],
+        );
+        check_results(edit.file(), 0, &[(9, 8, 10.), (9, 9, 10.)]);
+        cell_moves::caches(
+            edit.file(),
+            &[],
+            &[
+                ("/Data/K10", "900"),
+                ("/Data/L10", "900"),
+                ("/Refs/G9", "4500"),
+                ("/Refs/I9", "4500"),
+            ],
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn horizontal_intersection_distinguishes_columns_from_rows() {
+    let mut data = Sheet::new("Data");
+    let mut refs = Sheet::new("Refs");
+    for c in 4..12 {
+        data.cells.push(formula(
+            0,
+            c,
+            &(100 * (c + 1)).to_string(),
+            100. * f64::from(c + 1),
+        ));
+        refs.cells
+            .push(formula(5, c, &(c + 1).to_string(), f64::from(c + 1)));
+    }
+    refs.cells.insert(0, formula(1, 8, "Data!E1:J1*1", 900.));
+    data.cells.extend([
+        formula(2, 8, "Refs!E6:L6*1", 9.),
+        formula(3, 8, "ABS(E1:J1)", 900.),
+        formula(4, 8, "SUM(Refs!E6:L6)", 68.),
+    ]);
+    let bytes = source(data, refs, &[]);
+    let file = open_owner(&bytes, true);
+    for item in [
+        insert("column", 2),
+        cell_moves::shift("/Data/C1:C5", "right"),
+    ] {
+        let edit = file.apply(item).unwrap();
+        check_results(edit.file(), 1, &[(1, 8, 800.)]);
+        check_results(edit.file(), 0, &[(2, 9, 10.)]);
+        cell_moves::caches(edit.file(), &[], &[("/Data/J4", "900"), ("/Data/J5", "68")]);
+    }
+}

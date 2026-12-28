@@ -16,7 +16,9 @@ enum Source {
     Name(u32),
     Address(u32),
     Shape(u32),
-    Origin(u32),
+    // The boolean selects callers that moved (true) or stayed put (false).
+    Caller(u32, bool),
+    Intersection(u32, bool),
     Group(usize, u16, u16),
 }
 
@@ -26,12 +28,14 @@ enum Usage {
     Aggregate,
     Cell,
     Area,
+    Implicit,
 }
 
 #[derive(Default)]
 pub(super) struct Results {
     sheet: usize,
     whole_lines: bool,
+    array: bool,
     target: usize,
     positions: Vec<usize>,
     name: u32,
@@ -63,6 +67,7 @@ impl Results {
     }
 
     pub(super) fn begin(&mut self, index: usize, record: &RawRecord, p: &[u8]) -> Result<()> {
+        self.array = record.kind == ARRAY;
         match record.kind {
             0x0809 => {
                 self.sheet = record.start;
@@ -111,18 +116,13 @@ impl Results {
         let Some(owner) = self.owner else {
             return Some(formula);
         };
-        let local = self.sheet == self.target;
-        let moved = local
-            && match owner {
-                Source::Cell(_, r, c) | Source::Group(_, r, c) => band.whole(Area::cell(r, c)),
-                _ => false,
-            };
+        let moved = self.moved(owner, band);
         if formula.dynamic {
             self.dynamic.push(owner);
         }
         if formula.origin {
             if let Source::Name(n) = owner {
-                self.pending.push(Source::Origin(n));
+                self.pending.push(Source::Caller(n, true));
             } else if moved {
                 self.pending.push(owner);
             }
@@ -133,6 +133,7 @@ impl Results {
             Source::Name(n) if formula.alias => Source::Shape(n),
             _ => owner,
         };
+        let value_class = |at: usize| tokens[at] & 0x60 == 0x40;
         for &(at, index, n) in &formula.names {
             if index.is_some_and(|i| {
                 xti.entries
@@ -144,9 +145,23 @@ impl Results {
             self.links.push((Source::Name(n), owner));
             if let Source::Name(m) = owner {
                 self.links.push((Source::Address(n), Source::Address(m)));
-                self.links.push((Source::Origin(n), Source::Origin(m)));
-            } else if moved {
-                self.links.push((Source::Origin(n), owner));
+                for caller in [false, true] {
+                    let next = Source::Caller(m, caller);
+                    self.links.push((Source::Caller(n, caller), next));
+                    if formula.alias {
+                        self.links.push((
+                            Source::Intersection(n, caller),
+                            Source::Intersection(m, caller),
+                        ));
+                    } else if value_class(at) {
+                        self.links.push((Source::Intersection(n, caller), next));
+                    }
+                }
+            } else {
+                self.links.push((Source::Caller(n, moved), owner));
+                if !self.array && value_class(at) {
+                    self.links.push((Source::Intersection(n, moved), owner));
+                }
             }
             if formula.positional(at) {
                 self.links.push((Source::Address(n), owner));
@@ -155,13 +170,19 @@ impl Results {
                 self.links.push((Source::Shape(n), shape));
             }
         }
-        let usage = |span| {
+        let array = self.array;
+        let usage = |span, prefix: usize| {
             let at = match span {
                 crate::formula::FormulaReferenceSpan::Cell { row, .. } => row,
                 crate::formula::FormulaReferenceSpan::Area { first_row, .. } => first_row,
             };
             if formula.positional(at) {
                 Usage::Position
+            } else if !array
+                && value_class(at - prefix)
+                && matches!(span, crate::formula::FormulaReferenceSpan::Area { .. })
+            {
+                Usage::Implicit
             } else if formula.aggregate(at) {
                 Usage::Aggregate
             } else if matches!(span, crate::formula::FormulaReferenceSpan::Area { .. }) {
@@ -176,7 +197,7 @@ impl Results {
                 owner,
                 self.sheet,
                 dependencies::values(tokens, span),
-                usage(span),
+                usage(span, 1),
                 shape,
             );
         }
@@ -194,7 +215,7 @@ impl Results {
                 // A reference spanning unedited sheets can still read
                 // a result invalidated by the shift on another sheet.
                 let values = dependencies::values(tokens, span);
-                let how = usage(span);
+                let how = usage(span, 3);
                 for sheet in first.min(last)..=first.max(last) {
                     self.input(
                         band,
@@ -211,9 +232,14 @@ impl Results {
             self.templates
                 .entry(owner)
                 .or_default()
-                .push((dependencies::values(tokens, span), usage(span)));
+                .push((dependencies::values(tokens, span), usage(span, 1)));
         }
         Some(formula)
+    }
+
+    fn moved(&self, owner: Source, band: Band) -> bool {
+        matches!(owner, Source::Cell(sheet, r, c) | Source::Group(sheet, r, c)
+            if sheet == self.target && band.whole(Area::cell(r, c)))
     }
 
     fn input(
@@ -227,12 +253,29 @@ impl Results {
     ) {
         let [a, b, x, y] = values;
         let area = Area::new(a, x & 255, b, y & 255);
+        let [first, last, x, y] = band.axes(area);
+        // A value-class area selects by the caller's row or column.
+        // Translating both together preserves the selected cell. A name
+        // can pass a reference on to either a scalar or an aggregate.
+        if first != last {
+            let translated = sheet == self.target && band.whole(area);
+            if let Source::Shape(n) = shape {
+                self.pending.push(Source::Intersection(n, !translated));
+            } else if matches!(usage, Usage::Implicit) {
+                if let Source::Name(n) = owner {
+                    self.pending.push(Source::Caller(n, !translated));
+                } else if self.moved(owner, band) != translated {
+                    self.pending.push(owner);
+                    return;
+                }
+            }
+        }
         if sheet == self.target && band.touches(area) {
-            let [first, last, x, y] = band.axes(area);
             let [_, _, low, high] = band.axes(band.area);
             // A pinned PtgArea may collapse to one line. It is still an
             // area on the inverse shift, unlike a single PtgRef.
-            let pinned = (first != last || self.whole_lines && matches!(usage, Usage::Area))
+            let pinned = (first != last
+                || self.whole_lines && matches!(usage, Usage::Area | Usage::Implicit))
                 && last == if band.vertical { u16::MAX } else { 255 };
             // A partial shift can reorder values, and deleting cells can
             // remove data. Whole-line deletions admit only empty lines.
@@ -288,23 +331,24 @@ impl Results {
         if self.cells_moved {
             self.pending.append(&mut self.dynamic);
         }
-        // A translated name only matters to readers of its address. Avoid
+        // A name may have no readers of the affected kind. Avoid
         // indexing the whole workbook when there is no such reader.
-        if self
-            .pending
-            .iter()
-            .all(|key| matches!(key, Source::Address(_)))
-        {
-            let addresses: HashSet<_> = self.pending.iter().copied().collect();
+        if self.pending.iter().all(|key| {
+            matches!(
+                key,
+                Source::Address(_) | Source::Caller(..) | Source::Intersection(..)
+            )
+        }) {
+            let seeds: HashSet<_> = self.pending.iter().copied().collect();
             if !self
                 .templates
                 .keys()
                 .any(|k| matches!(k, Source::Group(sheet, ..) if *sheet == self.target))
-                && (addresses.is_empty()
-                    || !self
-                        .links
-                        .iter()
-                        .any(|(k, _)| matches!(k, Source::Address(_)) && addresses.contains(k)))
+                && (seeds.is_empty()
+                    || !self.links.iter().any(|(k, _)| {
+                        !matches!(k, Source::Cell(..) | Source::Group(..) | Source::Name(_))
+                            && seeds.contains(k)
+                    }))
             {
                 return Vec::new();
             }
