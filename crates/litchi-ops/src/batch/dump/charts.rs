@@ -54,11 +54,16 @@ impl Charts {
         if out.format == super::FileFormat::Xlsx && out.items.len() > base {
             let all_fit = self.groups.iter().map(|g| g.commands.len()).sum::<usize>()
                 == out.items.len() - base;
-            if self.ordinary != 0 && (!all_fit || !super::xlsx::history_fits(&out.items)) {
+            if self.ordinary != 0
+                && (!all_fit
+                    || self.markup + self.ordinary > litchi_xlsx::chart::MAX_MARKUP
+                    || !super::xlsx::history_fits(&out.items))
+            {
                 // Restore the original ChartEx plan before trimming its prefix.
                 let mut appended = out.items.drain(base..);
                 for group in &mut self.groups {
                     group.commands.retain_mut(|(_, props)| {
+                        // Reaching the operation limit left the remaining props in place.
                         if let Some(item) = appended.next() {
                             *props = item.props.unwrap_or_default();
                         }
@@ -280,5 +285,47 @@ fn charts_cannot_displace_validations() {
         assert_eq!(tried, attempts);
         assert!(out.items.starts_with(&required));
         assert_eq!(out.items.len(), required.len() + kept);
+    }
+}
+
+#[cfg(all(test, feature = "xlsx"))]
+#[test]
+fn layouts_leave_room_for_existing_chart_commands() {
+    use crate::{Key, Props};
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    for (ordinary, reserved) in [(1, limit - 1), (litchi_xlsx::chart::MAX_MARKUP, 0)] {
+        let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+        let mut charts = Charts {
+            markup: 1,
+            ordinary,
+            ..Default::default()
+        };
+        charts.groups.push(Group {
+            sheet: 1,
+            total: 2,
+            commands: vec![
+                (
+                    1,
+                    Props::from_wire([("data", "A:1,2"), ("title", "Sales"), ("title.x", "0.2")]),
+                ),
+                (
+                    2,
+                    Props::from_wire([("chartType", "funnel"), ("data", "B:3,2,1")]),
+                ),
+            ],
+        });
+        charts.emit(&mut out, reserved);
+        assert_eq!(out.items.len(), 1);
+        assert_eq!(
+            out.items[0]
+                .props
+                .as_ref()
+                .unwrap()
+                .get(Key::wire("data"))
+                .unwrap()
+                .as_text(),
+            Some("B:3,2,1")
+        );
+        assert!(out.warnings[0].message().contains("/sheet[1]/chart[1]"));
     }
 }

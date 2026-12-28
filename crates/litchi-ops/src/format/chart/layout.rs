@@ -121,6 +121,8 @@ pub(super) fn value(chart: &Chart, field: Field) -> Option<Value<'static>> {
         layout.width_mode,
         layout.height_mode,
     ];
+    // Factor positions are offsets from Excel's automatic placement.
+    // Edge dimensions describe the opposite edge instead of a size.
     let get = |i: usize| {
         values[i].filter(|&n| fraction(n, i) && (modes[i] == Some(LayoutMode::Edge)) == (i < 2))
     };

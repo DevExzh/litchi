@@ -313,7 +313,7 @@ impl Worksheet {
         )
     }
 
-    /// Visit extended and manually positioned charts within the remaining workbook dump budget and return
+    /// Visit extended and ordinary charts within the remaining dump budget and return
     /// the total number of chart frames, including those skipped.
     ///
     /// # Errors

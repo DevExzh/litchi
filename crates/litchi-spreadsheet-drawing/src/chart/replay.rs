@@ -9,7 +9,8 @@ use super::anchor::Anchor;
 use super::frames;
 use crate::{Result, objects};
 
-const MAX_MARKUP: usize = 4 * 1024 * 1024;
+/// Total chart and frame bytes available to one workbook dump.
+pub const MAX_MARKUP: usize = 4 * 1024 * 1024;
 const FRAME: usize = 4 * 1024;
 
 /// A chart's position, name, placement and markup.
@@ -87,7 +88,8 @@ impl<'a> Package<'a> {
         self.visit_selected(sheet, extended_only, spent, None, visit)
     }
 
-    /// Visit extended and ordinary charts with separate byte budgets.
+    /// Track classic charts separately so they can yield space to extended
+    /// charts on later sheets if their combined cost exceeds [`MAX_MARKUP`].
     ///
     /// # Errors
     /// Returns an error if the drawing cannot be read.
@@ -134,7 +136,8 @@ impl<'a> Package<'a> {
         let mut primary = MAX_MARKUP.saturating_sub(*spent);
         let mut classic = ordinary
             .as_deref()
-            .map_or(0, |n| MAX_MARKUP.saturating_sub(*n));
+            .map_or(0, |n| primary.saturating_sub(*n));
+        let initial = classic;
         for (i, frame) in frames.iter().enumerate() {
             if primary == 0 && classic == 0 {
                 break;
@@ -195,7 +198,7 @@ impl<'a> Package<'a> {
         }
         *spent = MAX_MARKUP - primary;
         if let Some(bytes) = ordinary {
-            *bytes = MAX_MARKUP - classic;
+            *bytes += initial - classic;
         }
         Ok(frames.len())
     }
