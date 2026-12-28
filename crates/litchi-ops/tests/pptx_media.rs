@@ -480,3 +480,22 @@ fn a_read_only_picture_detail_warns_under_its_original_spelling() {
     assert_eq!(saved.value().warnings[0].property_wire(), Some("FiLeSize"));
     assert_eq!(value(saved.file(), path, "alt").as_deref(), Some("Poster"));
 }
+
+#[test]
+fn clip_details_are_read_only_on_all_media_paths() {
+    let file = with_video(&[])
+        .add("/slide[1]", media("audio", MP3, &[]))
+        .unwrap()
+        .file;
+    for path in [VIDEO, "/slide[1]/audio[1]", "/slide[1]/media[1]"] {
+        for key in ["FiLeSize", "contentType", "mediaType"] {
+            let error = set(&file, path, &[(key, "1")]).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some(key));
+            assert_eq!(
+                error.message(),
+                "the property is not writable by this operation"
+            );
+        }
+    }
+}
