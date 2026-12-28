@@ -1,0 +1,102 @@
+use super::{NAMESPACE, sample, with_parts};
+use crate::compose::{self, Block, CellVerticalAlign, ShadingPattern};
+use litchi_core::RGBColor;
+
+fn table(style: &str, properties: &str, body: &str) -> (compose::Table, Vec<compose::Notice>) {
+    let styles = format!(
+        r#"<w:styles {NAMESPACE}><w:style w:type="table" w:styleId="Base">
+        <w:tblPr><w:tblStyleRowBandSize w:val="1"/><w:tblStyleColBandSize w:val="1"/></w:tblPr>
+        <w:tcPr><w:shd w:val="solid" w:color="FF0000" w:fill="0000FF"/></w:tcPr>
+        </w:style><w:style w:type="table" w:styleId="Child" w:default="1">
+        <w:basedOn w:val="Base"/><w:trPr/>{style}</w:style></w:styles>"#
+    );
+    let doc = format!(
+        r#"<w:document {NAMESPACE}><w:body><w:tbl><w:tblPr>{properties}</w:tblPr>{body}</w:tbl><w:p/></w:body></w:document>"#
+    );
+    let package = with_parts(
+        &sample(),
+        &[("/word/styles.xml", styles), ("/word/document.xml", doc)],
+    );
+    let (doc, notices) = compose::read(&package).unwrap();
+    let Block::Table(t) = doc.body.into_iter().next().unwrap() else {
+        panic!("missing table")
+    };
+    (t, notices)
+}
+
+#[test]
+fn row_bands_columns_and_corners_override_inherited_cells() {
+    let mut style = String::new();
+    for (i, name) in [
+        "band1Horz",
+        "band2Horz",
+        "band1Vert",
+        "band2Vert",
+        "firstCol",
+        "lastCol",
+        "firstRow",
+        "lastRow",
+        "nwCell",
+        "neCell",
+        "swCell",
+        "seCell",
+    ]
+    .iter()
+    .enumerate()
+    .rev()
+    {
+        style += &format!(
+            r#"<w:tblStylePr w:type="{name}"><w:tcPr><w:shd w:val="clear" w:fill="0000{i:02X}"/></w:tcPr></w:tblStylePr>"#
+        );
+    }
+    let row = format!("<w:tr>{}</w:tr>", "<w:tc><w:p/></w:tc>".repeat(4));
+    for (look, expected) in [
+        (
+            "01E0",
+            [[8, 6, 6, 9], [4, 2, 3, 5], [4, 2, 3, 5], [10, 7, 7, 11]],
+        ),
+        ("0420", [[6; 4], [0; 4], [1; 4], [0; 4]]),
+    ] {
+        let (t, lost) = table(
+            &style,
+            &format!(r#"<w:tblLook w:val="{look}"/>"#),
+            &row.repeat(4),
+        );
+        assert!(lost.is_empty(), "{lost:?}");
+        for (row, want) in t.rows.iter().zip(expected) {
+            for (cell, b) in row.cells.iter().zip(want) {
+                assert_eq!(
+                    cell.props.shading.unwrap().fill,
+                    Some(RGBColor { r: 0, g: 0, b })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn exceptions_and_direct_cells_override_individual_style_properties() {
+    let style = r#"<w:tcPr><w:tcMar><w:left w:w="160"/><w:top w:w="80"/></w:tcMar><w:vAlign w:val="bottom"/></w:tcPr>
+        <w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders><w:bottom w:val="single" w:sz="8"/><w:insideV w:val="single" w:sz="16"/></w:tcBorders></w:tcPr></w:tblStylePr>"#;
+    let body = r#"<w:tr><w:tblPrEx><w:tblCellMar><w:top w:w="60"/></w:tblCellMar></w:tblPrEx>
+        <w:tc><w:p/></w:tc><w:tc><w:tcPr><w:tcBorders><w:bottom w:val="nil"/></w:tcBorders>
+        <w:shd w:val="clear" w:fill="00FF00"/><w:tcMar><w:left w:w="240"/></w:tcMar><w:vAlign w:val="top"/></w:tcPr><w:p/></w:tc></w:tr>"#;
+    for name in ["", r#"<w:tblStyle w:val="Child"/>"#] {
+        let (t, lost) = table(style, name, body);
+        assert!(lost.is_empty(), "{lost:?}");
+        let first = t.rows[0].cells[0].props;
+        let last = t.rows[0].cells[1].props;
+        assert_eq!(first.shading.unwrap().pattern, ShadingPattern(0));
+        assert_eq!(first.shading.unwrap().fill.unwrap().r, 255);
+        assert_eq!(last.shading.unwrap().fill.unwrap().g, 255);
+        assert_eq!(first.borders.bottom.unwrap().width, 8);
+        assert_eq!(last.borders.bottom.unwrap().width, 0);
+        assert_eq!(first.borders.right.unwrap().width, 16);
+        assert_eq!(last.borders.left, first.borders.right);
+        assert_eq!(first.margins.left, Some(160));
+        assert_eq!(last.margins.left, Some(240));
+        assert_eq!(last.margins.top, Some(60));
+        assert_eq!(first.vertical_align, Some(CellVerticalAlign::Bottom));
+        assert_eq!(last.vertical_align, Some(CellVerticalAlign::Top));
+    }
+}

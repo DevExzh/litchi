@@ -1,175 +1,257 @@
-//! Which rows and columns of a table its style formats apart.
+//! Cell formatting from the default or named table style and its regions.
+
+mod regions;
 
 use super::dom::Node;
-use super::props::enabled;
+use super::props::{self, enabled};
+use super::{Aspect, Reader};
+use crate::compose::{
+    CellMargins, CellVerticalAlign, Row, Shading, ShadingPattern, Style, TableBorders, TableProps,
+};
+use regions::{Bands, Look, ORDER};
 
-const FIRST_ROW: u16 = 0x20;
-const LAST_ROW: u16 = 0x40;
-const FIRST_COLUMN: u16 = 0x80;
-const LAST_COLUMN: u16 = 0x100;
-const NO_ROW_BANDS: u16 = 0x200;
-const NO_COLUMN_BANDS: u16 = 0x400;
-/// The bits of the band switches that a style mask and a look share.
-const BANDS: u16 = NO_ROW_BANDS | NO_COLUMN_BANDS;
-const WHOLE: u16 = 1;
-/// The cells or rows of the whole table, whatever its look.
-pub(super) const CELLS: u16 = 2;
-
-/// The parts of a table that `style` formats apart.
-pub(super) fn parts(style: Node<'_>) -> u16 {
-    let whole = if formats_cells(style) { CELLS } else { 0 };
-    style
-        .children_named("tblStylePr")
-        .fold(whole, |parts, part| {
-            parts
-                | match part.attr("type") {
-                    Some("firstRow") => FIRST_ROW,
-                    Some("lastRow") => LAST_ROW,
-                    Some("firstCol") => FIRST_COLUMN,
-                    Some("lastCol") => LAST_COLUMN,
-                    Some("band1Horz" | "band2Horz") => NO_ROW_BANDS,
-                    Some("band1Vert" | "band2Vert") => NO_COLUMN_BANDS,
-                    Some("neCell") => corner(FIRST_ROW, LAST_COLUMN),
-                    Some("nwCell") => corner(FIRST_ROW, FIRST_COLUMN),
-                    Some("seCell") => corner(LAST_ROW, LAST_COLUMN),
-                    Some("swCell") => corner(LAST_ROW, FIRST_COLUMN),
-                    _ => WHOLE,
-                }
-        })
+#[derive(Default, Clone, Copy)]
+struct Format {
+    borders: TableBorders,
+    margins: CellMargins,
+    fill: Option<Shading>,
+    align: Option<CellVerticalAlign>,
+    lost: bool,
 }
 
-fn spacing<'a>(container: Option<Node<'a>>) -> Option<&'a str> {
-    container?.child("tblCellSpacing")?.attr("w")
-}
+impl Format {
+    fn read(part: Node<'_>, conditional: bool) -> Self {
+        let tc = part.child("tcPr");
+        let tbl = part.child("tblPr");
+        let mut format = if conditional {
+            Self::table(tbl)
+        } else {
+            Self::default()
+        };
+        if let Some(tc) = tc {
+            format.borders = props::table_borders(tc.child("tcBorders")).over(format.borders);
+            format.fill = props::shading(tc.child("shd")).or(format.fill);
+            format.margins = props::margins(tc.child("tcMar")).over(format.margins);
+            format.align = props::vertical_align(tc);
+            format.lost = tc.elements().any(|item| match item.name() {
+                "tcW" | "shd" | "tcMar" => false,
+                "tcBorders" => item.elements().any(|line| {
+                    !matches!(
+                        line.name(),
+                        "top"
+                            | "bottom"
+                            | "left"
+                            | "right"
+                            | "start"
+                            | "end"
+                            | "insideH"
+                            | "insideV"
+                    ) && !matches!(line.attr("val"), Some("nil" | "none"))
+                }),
+                "vAlign" => format.align.is_none(),
+                _ => enabled(item),
+            });
+        }
+        if let Some(row) = part.child("trPr") {
+            // Word often repeats a table's cell spacing on its rows.
+            format.lost |= row.elements().any(|n| match n.name() {
+                "tblCellSpacing" => {
+                    n.attr("w")
+                        != tbl
+                            .and_then(|t| t.child("tblCellSpacing"))
+                            .and_then(|s| s.attr("w"))
+                },
+                _ => enabled(n),
+            });
+        }
+        if conditional {
+            format.lost |= part.elements().any(|p| match p.name() {
+                "trPr" | "tcPr" => false,
+                "tblPr" => p
+                    .elements()
+                    .any(|v| !matches!(v.name(), "tblBorders" | "tblCellMar" | "shd")),
+                _ => p.elements().next().is_some(),
+            });
+        }
+        format
+    }
 
-/// Whether `style` formats the cells or rows of the whole table.
-fn formats_cells(style: Node<'_>) -> bool {
-    let cells = style.child("tcPr").is_some_and(|cells| {
-        cells.elements().any(|element| match element.name() {
-            "tcW" => false,
-            "tcBorders" | "tcMar" => element.elements().next().is_some(),
-            "vAlign" => element.attr("val") != Some("top"),
-            "shd" => {
-                !matches!(element.attr("val"), Some("clear" | "nil"))
-                    || !matches!(element.attr("fill"), None | Some("auto"))
-            },
-            _ => enabled(element),
-        })
-    });
-    let rows = style.child("trPr").is_some_and(|rows| {
-        rows.elements().any(|element| match element.name() {
-            // Word repeats the cell spacing of the table on its rows.
-            "tblCellSpacing" => spacing(Some(rows)) != spacing(style.child("tblPr")),
-            _ => enabled(element),
-        })
-    });
-    cells || rows
-}
+    fn table(node: Option<Node<'_>>) -> Self {
+        let Some(t) = node else {
+            return Self::default();
+        };
+        Self {
+            borders: props::table_borders(t.child("tblBorders")),
+            margins: props::margins(t.child("tblCellMar")),
+            fill: props::shading(t.child("shd")),
+            ..Self::default()
+        }
+    }
 
-/// A bit of its own for the corner of a row and a column.
-const fn corner(row: u16, column: u16) -> u16 {
-    match (row == FIRST_ROW, column == FIRST_COLUMN) {
-        (true, true) => 0x1000,
-        (true, false) => 0x2000,
-        (false, true) => 0x4000,
-        (false, false) => 0x8000,
+    fn overlay(&mut self, layer: &Self) {
+        self.borders = layer.borders.over(self.borders);
+        self.margins = layer.margins.over(self.margins);
+        self.fill = layer.fill.or(self.fill);
+        self.align = layer.align.or(self.align);
+        self.lost |= layer.lost;
     }
 }
 
-/// The parts that the table with these properties shows.
-pub(super) fn shown(properties: Option<Node<'_>>) -> u16 {
-    // Word shows the first row, the first column and row bands by default.
-    let mut look = FIRST_ROW | FIRST_COLUMN | NO_COLUMN_BANDS;
-    if let Some(node) = properties.and_then(|node| node.child("tblLook")) {
-        if let Some(value) = node
-            .attr("val")
-            .and_then(|value| u16::from_str_radix(value, 16).ok())
-        {
-            look = value;
+#[derive(Default)]
+struct Regions {
+    bands: Bands,
+    layers: Vec<(usize, Format)>,
+}
+
+impl Regions {
+    fn add(&mut self, index: usize, format: &Format) {
+        let pos = self.layers.partition_point(|(i, _)| *i < index);
+        if let Some((_, old)) = self.layers.get_mut(pos).filter(|(i, _)| *i == index) {
+            old.overlay(format);
+        } else {
+            self.layers.insert(pos, (index, *format));
         }
-        for (name, bit) in [
-            ("firstRow", FIRST_ROW),
-            ("lastRow", LAST_ROW),
-            ("firstColumn", FIRST_COLUMN),
-            ("lastColumn", LAST_COLUMN),
-            ("noHBand", NO_ROW_BANDS),
-            ("noVBand", NO_COLUMN_BANDS),
-        ] {
-            match node.attr(name) {
-                Some("1" | "true" | "on") => look |= bit,
-                Some(_) => look &= !bit,
-                None => {},
+    }
+}
+
+#[derive(Default)]
+struct Definition {
+    own: Regions,
+    resolved: Option<Regions>,
+}
+
+#[derive(Default)]
+pub(super) struct Styles {
+    default: Option<usize>,
+    entries: Vec<Option<Box<Definition>>>,
+}
+
+impl Styles {
+    pub(super) fn insert(&mut self, index: usize, node: Node<'_>, default: bool) {
+        if default {
+            self.default.get_or_insert(index);
+        }
+        let mut entry = Box::<Definition>::default();
+        let own = &mut entry.own;
+        own.bands.read(node.child("tblPr"));
+        if node.child("tcPr").is_some() || node.child("trPr").is_some() {
+            own.add(0, &Format::read(node, false));
+        }
+        for part in node.children_named("tblStylePr") {
+            if let Some(region) = ORDER
+                .iter()
+                .position(|name| Some(*name) == part.attr("type"))
+            {
+                own.add(region, &Format::read(part, true));
             }
         }
+        self.entries
+            .resize_with(self.entries.len().max(index + 1), || None);
+        self.entries[index] = Some(entry);
     }
-    let mut shown = WHOLE | (look & (FIRST_ROW | LAST_ROW | FIRST_COLUMN | LAST_COLUMN));
-    shown |= !look & BANDS;
-    for (row, column) in [
-        (FIRST_ROW, FIRST_COLUMN),
-        (FIRST_ROW, LAST_COLUMN),
-        (LAST_ROW, FIRST_COLUMN),
-        (LAST_ROW, LAST_COLUMN),
-    ] {
-        if look & row != 0 && look & column != 0 {
-            shown |= corner(row, column);
+
+    fn resolve(&mut self, styles: &[Style], index: Option<usize>) -> Option<&Regions> {
+        let index = index.or(self.default)?;
+        if self.entries.get(index)?.as_ref()?.resolved.is_none() {
+            let mut chain = Vec::new();
+            let mut next = Some(index);
+            while let Some(i) = next {
+                if chain.len() == 64
+                    || chain.contains(&i)
+                    || self.entries.get(i).is_none_or(Option::is_none)
+                {
+                    break;
+                }
+                chain.push(i);
+                next = styles[i].based_on;
+            }
+            let mut result = Regions::default();
+            for &i in chain.iter().rev() {
+                let own = &self.entries[i].as_ref()?.own;
+                result.bands.overlay(own.bands);
+                for (at, layer) in &own.layers {
+                    result.add(*at, layer);
+                }
+            }
+            self.entries[index].as_mut()?.resolved = Some(result);
         }
+        self.entries[index].as_ref()?.resolved.as_ref()
     }
-    shown
 }
 
-#[cfg(test)]
-mod tests {
-    use super::super::dom;
-    use super::{CELLS, parts, shown};
-
-    fn shows(style: &str, look: &str) -> bool {
-        let xml = format!("<root><style>{style}</style><tblPr>{look}</tblPr></root>");
-        let tree = dom::parse(xml.as_bytes()).unwrap();
-        let root = tree.root();
-        parts(root.child("style").unwrap()) & shown(root.child("tblPr")) != 0
-    }
-
-    #[test]
-    fn a_table_shows_the_parts_that_its_look_switches_on() {
-        let first = r#"<tblStylePr type="firstRow"/>"#;
-        let bands = r#"<tblStylePr type="band1Vert"/>"#;
-        let corner = r#"<tblStylePr type="seCell"/>"#;
-        for (style, look, expected) in [
-            ("", r#"<tblLook val="01E0"/>"#, false),
-            (first, "", true),
-            (bands, "", false),
-            (first, r#"<tblLook val="0000"/>"#, false),
-            (first, r#"<tblLook val="0600"/>"#, false),
-            (first, r#"<tblLook val="0020"/>"#, true),
-            (first, r#"<tblLook val="0020" firstRow="0"/>"#, false),
-            (first, r#"<tblLook firstRow="1"/>"#, true),
-            (bands, r#"<tblLook val="0400"/>"#, false),
-            (bands, r#"<tblLook val="0000"/>"#, true),
-            (corner, r#"<tblLook val="0140"/>"#, true),
-            (corner, r#"<tblLook val="0100"/>"#, false),
-        ] {
-            assert_eq!(shows(style, look), expected, "{style} {look}");
+impl Reader<'_, '_> {
+    pub(super) fn apply_table_style(
+        &mut self,
+        properties: Option<Node<'_>>,
+        table: &TableProps,
+        nodes: &[Node<'_>],
+        rows: &mut [Row],
+    ) {
+        let Some(style) = self.table_styles.resolve(&self.model.styles, table.style) else {
+            return;
+        };
+        let look = Look::new(properties, rows, style.bands);
+        let (mut whole, mut conditional) = (false, false);
+        let height = rows.len();
+        for (r, (row, node)) in rows.iter_mut().zip(nodes).enumerate() {
+            let exceptions = node.child("tblPrEx");
+            if style.layers.is_empty() && exceptions.is_none() {
+                continue;
+            }
+            let horizontal = look.row(r, height);
+            let width = row.cells.len();
+            let row_format = Format::table(exceptions);
+            for (c, cell) in row.cells.iter_mut().enumerate() {
+                let vertical = look.column(c, width);
+                let mut fmt = Format::default();
+                for &(region, mut layer) in &style.layers {
+                    let Some(edges) = horizontal.edges(vertical, region) else {
+                        continue;
+                    };
+                    if layer.lost {
+                        whole |= region == 0;
+                        conditional |= region != 0;
+                    }
+                    layer.borders = layer.borders.for_cell(TableBorders::default(), edges);
+                    fmt.overlay(&layer);
+                }
+                let edges = [r == 0, c == 0, r + 1 == height, c + 1 == width];
+                if exceptions.is_some() {
+                    let mut ex = row_format;
+                    ex.borders = ex.borders.for_cell(TableBorders::default(), edges);
+                    fmt.overlay(&ex);
+                }
+                let direct = &mut cell.props;
+                direct.borders = direct.borders.over(fmt.borders);
+                direct.margins = direct.margins.over(fmt.margins);
+                direct.vertical_align = direct.vertical_align.or(fmt.align);
+                if direct.shading.is_none() {
+                    direct.shading = fmt.fill.map(uniform);
+                }
+            }
+        }
+        if whole {
+            self.ids
+                .unread
+                .note(Aspect::Tables, "table style cell and row formatting");
+        }
+        if conditional {
+            self.conditional_tables = self.conditional_tables.saturating_add(1);
         }
     }
+}
 
-    #[test]
-    fn a_style_formats_the_cells_of_the_whole_table() {
-        for (style, expected) in [
-            ("<tcPr/><trPr/>", false),
-            (r#"<tcPr><tcW w="0"/><vAlign val="top"/></tcPr>"#, false),
-            (r#"<tcPr><shd val="clear" fill="auto"/></tcPr>"#, false),
-            (r#"<tcPr><shd val="clear" fill="FFF2CC"/></tcPr>"#, true),
-            (r#"<tcPr><vAlign val="bottom"/></tcPr>"#, true),
-            (r#"<trPr><jc val="center"/></trPr>"#, true),
-            (
-                r#"<tblPr><tblCellSpacing w="20"/></tblPr><trPr><tblCellSpacing w="20"/></trPr>"#,
-                false,
-            ),
-            (r#"<trPr><tblCellSpacing w="20"/></trPr>"#, true),
-        ] {
-            let xml = format!("<style>{style}</style>");
-            let tree = dom::parse(xml.as_bytes()).unwrap();
-            assert_eq!(parts(tree.root()) & CELLS != 0, expected, "{style}");
-        }
+/// A solid foreground and a clear background can paint the same flat colour.
+/// Keep both colours for patterns that actually use them.
+fn uniform(mut fill: Shading) -> Shading {
+    match fill.pattern {
+        ShadingPattern(1) => {
+            fill.fill = fill.color.take();
+            fill.pattern = ShadingPattern(0);
+        },
+        ShadingPattern(0) => fill.color = None,
+        ShadingPattern::NIL => fill.pattern = ShadingPattern(0),
+        _ => {},
     }
+    fill
 }

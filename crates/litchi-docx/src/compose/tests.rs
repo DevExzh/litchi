@@ -1,3 +1,5 @@
+mod table_styles;
+
 use super::*;
 
 fn text(text: &str) -> Inline {
@@ -499,7 +501,6 @@ fn only_formatting_with_an_effect_is_named() {
             ("mirrored margins", 1),
             ("paper source", 1),
             ("row cell spacing", 1),
-            ("table style cell and row formatting", 1),
         ]
     );
 }
