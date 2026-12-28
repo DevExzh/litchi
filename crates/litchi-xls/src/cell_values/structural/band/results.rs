@@ -10,7 +10,7 @@ pub(super) fn empty() -> [u8; 8] {
     encode_formula_cache(&FormulaCache::Empty)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Source {
     Cell(usize, u16, u16),
     Name(u32),
@@ -29,6 +29,7 @@ enum Usage {
     Cell,
     Area,
     Implicit,
+    Returned,
 }
 
 #[derive(Default)]
@@ -122,7 +123,19 @@ impl Results {
         if formula.dynamic {
             self.dynamic.push(owner);
         }
-        for base in &formula.offset_bases {
+        let mut origin = formula.origin;
+        for (base, span) in &formula.offset_bases {
+            if let Some(at) = *span
+                && !self.array
+            {
+                if let Source::Name(n) = owner
+                    && formula.returned(at)
+                {
+                    self.pending.push(Source::Intersection(n, true));
+                } else {
+                    origin |= formula.implicit(at) || formula.returned(at);
+                }
+            }
             let sheet = match base {
                 None => Some(self.sheet),
                 Some(i) => xti
@@ -142,7 +155,7 @@ impl Results {
                 self.dynamic.push(owner);
             }
         }
-        if formula.origin {
+        if origin {
             if let Source::Name(n) = owner {
                 self.pending.push(Source::Caller(n, true));
             } else if moved {
@@ -155,7 +168,12 @@ impl Results {
             Source::Name(n) if formula.alias => Source::Shape(n),
             _ => owner,
         };
-        let value_class = |at: usize| tokens[at] & 0x60 == 0x40;
+        let named = matches!(owner, Source::Name(_));
+        let value_class = |at: usize| {
+            tokens[at] & 0x60 == 0x40
+                || formula.implicit(at)
+                || (formula.returned(at) && (!named || tokens[at] & 0x60 == 0x60))
+        };
         for &(at, index, n) in &formula.names {
             if index.is_some_and(|i| {
                 xti.entries
@@ -170,7 +188,7 @@ impl Results {
                 for caller in [false, true] {
                     let next = Source::Caller(m, caller);
                     self.links.push((Source::Caller(n, caller), next));
-                    if formula.alias {
+                    if formula.alias || (formula.returned(at) && !value_class(at)) {
                         self.links.push((
                             Source::Intersection(n, caller),
                             Source::Intersection(m, caller),
@@ -205,6 +223,11 @@ impl Results {
                 && matches!(span, crate::formula::FormulaReferenceSpan::Area { .. })
             {
                 Usage::Implicit
+            } else if named
+                && formula.returned(at - prefix)
+                && matches!(span, crate::formula::FormulaReferenceSpan::Area { .. })
+            {
+                Usage::Returned
             } else if formula.aggregate(at) {
                 Usage::Aggregate
             } else if matches!(span, crate::formula::FormulaReferenceSpan::Area { .. }) {
@@ -281,7 +304,9 @@ impl Results {
         // can pass a reference on to either a scalar or an aggregate.
         if first != last {
             let translated = sheet == self.target && band.whole(area);
-            if let Source::Shape(n) = shape {
+            if let Source::Name(n) = owner
+                && (matches!(shape, Source::Shape(_)) || matches!(usage, Usage::Returned))
+            {
                 self.pending.push(Source::Intersection(n, !translated));
             } else if matches!(usage, Usage::Implicit) {
                 if let Source::Name(n) = owner {
@@ -302,7 +327,8 @@ impl Results {
             // A pinned PtgArea may collapse to one line. It is still an
             // area on the inverse shift, unlike a single PtgRef.
             let pinned = (first != last
-                || self.whole_lines && matches!(usage, Usage::Area | Usage::Implicit))
+                || self.whole_lines
+                    && matches!(usage, Usage::Area | Usage::Implicit | Usage::Returned))
                 && last == if band.vertical { u16::MAX } else { 255 };
             // A partial shift can reorder values, and deleting cells can
             // remove data. Whole-line deletions admit only empty lines.
@@ -389,10 +415,9 @@ impl Results {
         if self.pending.is_empty() {
             return Vec::new();
         }
-        let mut readers: HashMap<Source, Vec<Source>> = HashMap::new();
-        for (input, reader) in self.links {
-            readers.entry(input).or_default().push(reader);
-        }
+        // Group readers in place instead of allocating a vector for
+        // every input, most of which are never reached by this edit.
+        self.links.sort_unstable_by_key(|&(input, _)| input);
         let mut pending = self.pending;
         let mut affected = HashSet::new();
         let mut ranges = Ranges::default();
@@ -404,8 +429,12 @@ impl Results {
             if !affected.insert(key) {
                 continue;
             }
-            if let Some(next) = readers.remove(&key) {
-                pending.extend(next);
+            let first = self.links.partition_point(|&(input, _)| input < key);
+            for &(input, reader) in &self.links[first..] {
+                if input != key {
+                    break;
+                }
+                pending.push(reader);
             }
             if let Source::Cell(sheet, row, col) = key {
                 // An edit can clear a result without moving a stored cell,
