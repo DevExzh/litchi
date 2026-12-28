@@ -375,6 +375,14 @@ pub(super) fn estimate(items: &[BatchItem<'static>]) -> Bound {
                 if row {
                     rows += units;
                 }
+                if !row && props.get(Key::wire("numberformat")).is_some() {
+                    let added = styles.assign(delta, &mut 0);
+                    more += added;
+                    if added != 0 {
+                        additional +=
+                            2 * styles.bytes + Patch::part_change_overhead("/xl/styles.xml");
+                    }
+                }
                 dimensions(units, delta, row, page)
             },
             None if cell => {

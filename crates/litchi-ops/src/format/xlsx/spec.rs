@@ -35,14 +35,14 @@ pub(crate) static SHEET_PROPS: &[PropSpec] = &{
     props
 };
 pub(crate) use workbook::{
-    COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, ROW_PROPS, RowKey,
-    SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
+    CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, RowKey, SheetKey, TableKey,
+    WorkbookKey,
 };
 
 pub(super) const THEME_START: usize = EXCEL_PROPS.len();
 pub(super) const DIRECT_PROPERTIES: usize = THEME_START + settings::THEME_PROPS.len();
 pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("", ValueType::Text); DIRECT_PROPERTIES + 9];
+    let mut props = [PropSpec::new("", ValueType::Text); DIRECT_PROPERTIES + 12];
     let mut i = 0;
     while i < EXCEL_PROPS.len() {
         props[i] = EXCEL_PROPS[i];
@@ -59,6 +59,9 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
     props[i + 2] = PropSpec::new("workbook.backupFile", ValueType::Bool);
     props[i + 3] = PropSpec::new("workbook.codeName", ValueType::Text);
     props[i + 4] = PropSpec::new("workbook.dateCompatibility", ValueType::Bool);
+    props[i + 9] = PropSpec::new("extended.applicationVersion", ValueType::Text);
+    props[i + 10] = PropSpec::new("extended.lines", ValueType::Int);
+    props[i + 11] = PropSpec::new("extended.paragraphs", ValueType::Int);
     let mut slot = 0;
     while slot < settings::FLAG_PROPS.len() {
         props[i + 5 + slot] = settings::FLAG_PROPS[slot];
@@ -1302,6 +1305,25 @@ use crate::format::workbook::dimensions;
 pub(crate) use dimensions::COLUMN_WRITE_TABLE;
 pub(crate) static ROW_WRITE_TABLE: Table<dimensions::Setter, 4, 2> =
     dimensions::rows(Length::from_points(409));
+pub(crate) static COLUMN_PROPS: &[PropSpec] = &{
+    let p = workbook::COLUMN_PROPS;
+    let mut code = PropSpec::new("numberformat", ValueType::Text);
+    code.access.set = true;
+    code.admission.clear = true;
+    [p[0], p[1], p[2], p[3], p[4], code]
+};
+pub(crate) static ROW_PROPS: &[PropSpec] = &{
+    let p = workbook::ROW_PROPS;
+    [
+        p[0],
+        p[1],
+        p[2],
+        p[3],
+        p[4],
+        PropSpec::new("matchedTable", ValueType::Text),
+        PropSpec::new("tableSource", ValueType::Text),
+    ]
+};
 pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &{
     let mut p = dimensions::row_props(&ROW_WRITE_TABLE);
     p[0].access.add = true;
@@ -1314,6 +1336,8 @@ pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &{
         p[4],
         p[5],
         super::structure::grid::COLS.readable(),
+        ROW_PROPS[5],
+        ROW_PROPS[6],
     ]
 };
 
@@ -1451,21 +1475,12 @@ const fn feature(index: usize, props: &'static [PropSpec]) -> ElementSpec<Kind> 
 // only the range property table and its former capability gap.  XLSB retains
 // the shared range gap in its own local SPEC.
 static XLSX_ELEMENTS: [ElementSpec<Kind>; 28] = [
-    with_props(
-        &workbook::SPEC.elements[0],
-        workbook::SPEC.elements[0].props,
-    ),
+    with_props(&workbook::SPEC.elements[0], WORKBOOK_PROPS),
     with_props(&workbook::SPEC.elements[1], SHEET_PROPS),
     with_props(&workbook::SPEC.elements[2], CELL_PROPS),
     with_props(&workbook::SPEC.elements[3], RANGE_PROPS),
-    with_props(
-        &workbook::SPEC.elements[4],
-        workbook::SPEC.elements[4].props,
-    ),
-    with_props(
-        &workbook::SPEC.elements[5],
-        workbook::SPEC.elements[5].props,
-    ),
+    with_props(&workbook::SPEC.elements[4], ROW_PROPS),
+    with_props(&workbook::SPEC.elements[5], COLUMN_PROPS),
     with_props(&workbook::SPEC.elements[6], super::tables::PROPS),
     with_props(&workbook::SPEC.elements[7], super::names::PROPS),
     feature(8, super::features::COMMENT_PROPS),

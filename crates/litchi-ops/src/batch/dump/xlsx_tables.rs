@@ -51,7 +51,8 @@ impl Tables {
                             || table.sort_state.is_some()
                             || table.columns.iter().any(|c| {
                                 c.calculated_column_formula.is_some()
-                                    || c.totals_row_label.is_some()
+                                    || (c.totals_row_label.is_some()
+                                        && table.totals_row_count != Some(1))
                             });
                     } else {
                         skipped = true;
@@ -188,7 +189,7 @@ fn properties(
     if total != 0 {
         // Replay installs the cells first, so name only the functions whose
         // totals the row holds. The list also says that the row is in use.
-        let list = sheet.dump_table_totals(table, area)?;
+        let (list, labels_match) = sheet.dump_table_totals(table, area)?;
         complete = list
             .iter()
             .zip(&table.columns)
@@ -198,6 +199,16 @@ fn properties(
             .map(|f| f.map_or("none", |f| f.as_str()))
             .collect();
         props.push(Key::wire("totalsRowFunction"), list.join(","));
+        if table.columns.iter().any(|c| c.totals_row_label.is_some()) {
+            if labels_match
+                && let Some(text) = crate::format::xlsx::tables::totals::labels(table)
+                && text.len() <= 1024 * 1024
+            {
+                props.push(Key::wire("totalLabel"), text);
+            } else {
+                complete = false;
+            }
+        }
     }
     Some((area, props, complete))
 }

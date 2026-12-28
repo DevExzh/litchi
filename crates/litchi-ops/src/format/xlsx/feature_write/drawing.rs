@@ -314,7 +314,7 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        let Data::Drawing(element) = &feature.data else {
+        let Data::Drawing(element, _) = &feature.data else {
             return Err(error(
                 Code::InternalError,
                 "a drawing node holds no element",

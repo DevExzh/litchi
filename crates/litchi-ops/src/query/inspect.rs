@@ -214,6 +214,9 @@ pub(crate) trait Inspect<'f>: Navigate<'f> {
         .with_suggestion("filter rows by row properties, or select cells by column letter"))
     }
 
+    /// Retain the source of a successful column predicate on its result row.
+    fn matched_header(&self, _row: &Self::Node, _binding: &HeaderBinding) {}
+
     /// Whether a table in `scope` has a column named `key`, which makes a
     /// bare row-property key (`row[hidden=true]`) ambiguous (OfficeCLI's
     /// `RowKeyCollidesWithColumn`).
@@ -333,6 +336,10 @@ impl<'f, N: Inspect<'f>> Inspect<'f> for &N {
         (**self).bind_header(scope, keys)
     }
 
+    fn matched_header(&self, row: &Self::Node, binding: &HeaderBinding) {
+        (**self).matched_header(row, binding);
+    }
+
     fn names_column(&self, scope: &Self::Node, key: &str) -> Result<bool> {
         (**self).names_column(scope, key)
     }
@@ -369,4 +376,6 @@ pub(crate) struct HeaderBinding {
     /// The 1-based worksheet column of each key, in the order the keys were
     /// given.
     pub(crate) columns: Vec<u32>,
+    /// The reported table label and whether it came from header detection.
+    pub(crate) source: Option<(std::sync::Arc<str>, bool)>,
 }

@@ -451,20 +451,28 @@ impl super::Node<'_> {
         &self,
         table: &litchi_xlsx::Table,
         area: litchi_sheet::Rect,
-    ) -> Option<Vec<Option<litchi_xlsx::TotalsRowFunction>>> {
+    ) -> Option<(Vec<Option<litchi_xlsx::TotalsRowFunction>>, bool)> {
         let super::Item::Sheet(sheet) = self.item() else {
             return None;
         };
         let row = area.end().0 - 1;
         let mut totals = Vec::new();
+        let mut labels_match = true;
         for (i, column) in table.columns.iter().enumerate() {
             let at = litchi_xlsx::Address::at(row, area.start().column().get() + i as u32).ok()?;
             let view = sheet.grid.get()?.view(at).ok()?;
+            if column.totals_row_label.is_some() {
+                labels_match &= column.totals_row_function.is_none()
+                    && matches!(view.stored(), Some(litchi_xlsx::Cell::Value(litchi_xlsx::Value::Text(t)))
+                        if column.total_label().ok().flatten().as_deref() == Some(t.as_str())
+                            && !t.as_str().is_empty() && !t.as_str().contains('\0')
+                            && t.as_str().encode_utf16().count() <= 255);
+            }
             totals.push(column.totals_row_function.filter(|function| {
                 litchi_xlsx::sheet::settings::holds_total(view.stored(), *function)
             }));
         }
-        Some(totals)
+        Some((totals, labels_match))
     }
 
     /// The names a new workbook can take, each after those it refers to.

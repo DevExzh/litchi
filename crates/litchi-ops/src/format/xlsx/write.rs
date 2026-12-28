@@ -969,7 +969,11 @@ fn number_format_alias(value: &str) -> Option<&'static str> {
     }
 }
 
-fn admit_number_format(value: &str, key: &str, limits: &SemanticLimits) -> Result<Box<str>> {
+pub(super) fn admit_number_format(
+    value: &str,
+    key: &str,
+    limits: &SemanticLimits,
+) -> Result<Box<str>> {
     let normalized = number_format_alias(value).unwrap_or(value);
     check_format_text_staging(normalized.len(), limits)?;
     xlsx::style::stylesheet::NumberFormat::validate_code(normalized).map_err(|_| {

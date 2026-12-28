@@ -41,6 +41,7 @@ const NEAREST: usize = 5;
 
 /// One table a header-row predicate may bind to.
 struct Header {
+    label: Option<String>,
     sheet: usize,
     names: Vec<String>,
     /// Zero-based first and last columns.
@@ -90,6 +91,7 @@ fn tables(sheets: &[(usize, SheetHandle)]) -> Result<Vec<Header>> {
             };
             headers.push(Header {
                 sheet: *position,
+                label: Some(table.display_name.clone()),
                 names: table
                     .columns
                     .iter()
@@ -117,6 +119,7 @@ fn detected(sheets: &[(usize, SheetHandle)], tables: &[Header]) -> Result<Vec<He
         for block in detect(&grid, &real)? {
             headers.push(Header {
                 sheet: *position,
+                label: None,
                 names: block.names,
                 columns: (block.first_column, block.last_column),
                 rows: (block.anchor_row + 2, block.last_row + 1),
@@ -307,6 +310,10 @@ pub(super) fn bind(
         [] => Err(no_column(scope, keys, &tables, &detected)),
         [(header, columns)] => Ok(HeaderBinding {
             sheet: Position::new(header.sheet),
+            source: Some(match &header.label {
+                Some(label) => (label.as_str().into(), false),
+                None => (header.rect.a1().into(), true),
+            }),
             rows: header.rows,
             columns: columns.iter().map(|column| column + 1).collect(),
         }),

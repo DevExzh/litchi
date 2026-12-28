@@ -63,3 +63,79 @@ impl super::Node<'_> {
         }
     }
 }
+
+use crate::format::workbook::drawing::PICTURE_PROPS as FIELDS;
+use crate::node::spec::PropSpec;
+use litchi_xlsx::{Address, Rect};
+
+pub(crate) static PICTURE_PROPS: &[PropSpec] = &{
+    let mut props = [FIELDS[0]; FIELDS.len() + 2];
+    let (base, extra) = props.split_at_mut(FIELDS.len());
+    base.copy_from_slice(FIELDS);
+    extra[0] = PropSpec::new("anchoredTo", super::TEXT);
+    extra[1] = PropSpec::new("mergeAnchor", super::BOOL);
+    props
+};
+
+fn area(element: &Element) -> Option<Rect> {
+    let placement = element.placement?;
+    placement.validate().ok()?;
+    let (from, bottom, right) = match placement {
+        Placement::OneCell { from, .. } => (from, from.row + 1, from.col + 1),
+        Placement::TwoCell { from, to } => (
+            from,
+            to.row + u32::from(to.row_offset > 0),
+            to.col + u32::from(to.col_offset > 0),
+        ),
+        _ => return None,
+    };
+    Rect::at(from.row, from.col, bottom, right).ok()
+}
+
+pub(super) fn value<'a>(
+    element: &'a Element,
+    index: usize,
+    sheet: &str,
+    merged: Option<bool>,
+) -> Option<Value<'a>> {
+    if index < FIELDS.len() {
+        return picture_value(element, index);
+    }
+    if index == FIELDS.len() {
+        let rect = area(element)?;
+        let address = if rect.rows() == 1 && rect.columns() == 1 {
+            rect.start().a1()
+        } else {
+            rect.a1()
+        };
+        return Some(super::owned(format!("/{sheet}/{address}")));
+    }
+    merged.map(Value::Bool)
+}
+
+type Anchors = std::collections::HashMap<Address, Rect>;
+
+pub(super) fn merged(
+    element: &Element,
+    handle: &super::SheetHandle,
+    cache: &mut std::cell::OnceCell<Option<Anchors>>,
+) -> Option<bool> {
+    let rect = area(element)?;
+    let anchors = cache
+        .get_or_init(|| {
+            let ranges: Vec<_> = match handle {
+                super::SheetHandle::Eager { sheet, .. } => sheet.merges().ok()?.collect(),
+                super::SheetHandle::Source { sheet } => sheet.merge_ranges().ok()?,
+            };
+            Some(
+                ranges
+                    .into_iter()
+                    .map(|range| (range.start(), range))
+                    .collect(),
+            )
+        })
+        .as_ref()?;
+    Some(anchors.get(&rect.start()).is_some_and(|r| {
+        *r == rect || matches!(element.placement, Some(Placement::OneCell { .. }))
+    }))
+}

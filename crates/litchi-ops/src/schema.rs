@@ -342,7 +342,21 @@ static ODS_PICTURE_ALIASES: &[PropAlias] = &crate::format::ods::PICTURE_TABLE.pr
 static SHEET_PICTURE_ALIASES: &[PropAlias] =
     &crate::format::workbook::drawing::PICTURE_TABLE.prop_aliases();
 #[cfg(feature = "xlsx")]
-const XLSX_COLUMN_ALIASES: &[PropAlias] = &crate::format::xlsx::COLUMN_WRITE_TABLE.prop_aliases();
+static XLSX_COLUMN_ALIASES: &[PropAlias] = &{
+    let p = crate::format::xlsx::COLUMN_WRITE_TABLE.prop_aliases();
+    [
+        p[0],
+        p[1],
+        PropAlias {
+            alias: "numfmt",
+            name: "numberformat",
+        },
+        PropAlias {
+            alias: "format",
+            name: "numberformat",
+        },
+    ]
+};
 
 /// The unit a bare number of a length is read in.
 const fn bare_unit(context: LengthContext) -> &'static str {

@@ -94,6 +94,7 @@ struct Band {
     first: litchi_sheet::Column,
     last: litchi_sheet::Column,
     width: Option<litchi_xlsx::Width>,
+    format: Option<String>,
     level: u8,
     hidden: bool,
     collapsed: bool,
@@ -105,6 +106,9 @@ impl Band {
         let mut props = Props::with_capacity(1);
         if let Some(w) = self.width {
             props.push(Key::wire("width"), w.get());
+        }
+        if let Some(code) = self.format {
+            props.push(Key::wire("numberformat"), code);
         }
         if self.hidden {
             props.push(Key::wire("hidden"), true);
@@ -279,6 +283,7 @@ impl Sheets {
                         format!("/sheet[{index}]/col[{}]", col.index().a1())
                     });
             }
+            let format = node.dump_column_code(col);
             let first = col.index();
             let mut last = first;
             let same = |next: &litchi_xlsx::Column<'_>| {
@@ -289,6 +294,7 @@ impl Sheets {
                     && next.hidden() == col.hidden()
                     && next.outline() == col.outline()
                     && next.collapsed() == col.collapsed()
+                    && (!col.has_style() || node.dump_column_code(*next) == format)
             };
             while let Some(next) = cols.next_if(|c| c.index().get() == last.get() + 1 && same(c)) {
                 last = next.index();
@@ -305,6 +311,7 @@ impl Sheets {
                 first,
                 last,
                 width: col.width(),
+                format,
                 level: col.outline().get(),
                 hidden: col.hidden(),
                 collapsed: col.collapsed(),

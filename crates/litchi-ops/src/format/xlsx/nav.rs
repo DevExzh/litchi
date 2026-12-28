@@ -550,6 +550,12 @@ impl<'f> Inspect<'f> for Nav<'f> {
         self.file.0.owner.finish(|| header::bind(self, scope, keys))
     }
 
+    fn matched_header(&self, node: &Node<'f>, binding: &HeaderBinding) {
+        if let (Item::Row(row), Some(source)) = (node.item(), &binding.source) {
+            row.matched.get_or_init(|| source.clone());
+        }
+    }
+
     fn names_column(&self, scope: &Node<'f>, key: &str) -> Result<bool> {
         self.file
             .0

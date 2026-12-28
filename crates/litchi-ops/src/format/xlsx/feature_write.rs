@@ -513,6 +513,17 @@ impl Xlsx {
                 size = size.saturating_add(retained);
             }
         }
+        if let Some(commit) = super::tables::totals::apply(
+            &target,
+            (node.sheet_position(), table.index),
+            before.columns.len(),
+            props,
+            limits.max_snapshot_bytes(),
+        )? {
+            changed |= commit.diagnostics().changed();
+            size = size.saturating_add(commit.patch().retained_bytes());
+            target = commit.into_package();
+        }
         self.publish_with_limit(base, target, changed, size, limits.max_snapshot_bytes())
             .map(Some)
     }
@@ -587,7 +598,7 @@ impl Xlsx {
                     limits.max_snapshot_bytes(),
                 )?));
             },
-            Data::Drawing(_) => {
+            Data::Drawing(..) => {
                 let kind = if feature.kind == Kind::Picture {
                     ElementKind::Picture
                 } else {

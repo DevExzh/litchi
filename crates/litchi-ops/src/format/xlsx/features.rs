@@ -93,7 +93,7 @@ pub(crate) enum Data {
     Sparkline(Arc<xlsx::sheet::sparklines::Group>, usize),
     Comment(Note),
     Hyperlink(xlsx::hyperlinks::Hyperlink),
-    Drawing(Box<Element>),
+    Drawing(Box<Element>, Option<bool>),
     Cf(Box<CfData>),
     Validation(Box<xlsx::data_validation::Validation>),
     Autofilter(Box<xlsx::auto_filter::Definition>),
@@ -148,7 +148,7 @@ impl Feature {
                     .or(link.location())
                     .unwrap_or(""),
             ),
-            Data::Drawing(element) => match element.kind {
+            Data::Drawing(element, _) => match element.kind {
                 ElementKind::Shape => Cow::Borrowed(element.text.as_deref()?),
                 _ => Cow::Borrowed(element.description.as_deref()?),
             },
@@ -171,7 +171,7 @@ impl Feature {
             Data::Pivot(report) => Cow::Borrowed(&report.table.name),
             Data::Comment(note) => Cow::Owned(format!("{}: {}", note.reference, note.text)),
             Data::Hyperlink(link) => Cow::Borrowed(link.reference().as_str()),
-            Data::Drawing(element) => Cow::Borrowed(element.name.as_deref()?),
+            Data::Drawing(element, _) => Cow::Borrowed(element.name.as_deref()?),
             Data::Cf(cf) => Cow::Owned(format!(
                 "{} {}",
                 rule_type(&cf.formatting),
@@ -206,8 +206,8 @@ impl Feature {
                 key => comment_value(note, key),
             },
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
-            Data::Drawing(element) => match self.kind {
-                Kind::Picture => picture::picture_value(element, index),
+            Data::Drawing(element, merged) => match self.kind {
+                Kind::Picture => picture::value(element, index, sheet, *merged),
                 _ => shape_value(element, *SHAPE_KEYS.get(index)?),
             },
             Data::Cf(cf) => cf_value(cf, *CF_KEYS.get(index)?),
@@ -715,11 +715,19 @@ pub(super) fn list_with(
             } else {
                 ElementKind::Shape
             };
+            let mut anchors = std::cell::OnceCell::new();
             handle
                 .drawing_elements()?
                 .into_iter()
                 .filter(|element| element.kind == wanted)
-                .map(|element| Data::Drawing(Box::new(element)))
+                .map(|element| {
+                    let merged = if wanted == ElementKind::Picture {
+                        picture::merged(&element, handle, &mut anchors)
+                    } else {
+                        None
+                    };
+                    Data::Drawing(Box::new(element), merged)
+                })
                 .collect()
         },
         Kind::Cf => {
@@ -941,7 +949,8 @@ use crate::format::workbook::feature::{
 };
 mod drawings;
 mod picture;
-pub(crate) use crate::format::workbook::drawing::{PICTURE_PROPS, PICTURE_TABLE, PictureKey};
+pub(crate) use crate::format::workbook::drawing::{PICTURE_TABLE, PictureKey};
+pub(crate) use picture::PICTURE_PROPS;
 
 /// Note keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,6 +1,7 @@
 //! Worksheet ListObject creation and removal.
 
 pub(super) mod headings;
+pub(crate) mod totals;
 
 use super::feature_write::part_edit_options;
 use super::node::{Item, Node, has_content};
@@ -22,16 +23,18 @@ pub(super) fn is_table(name: &str) -> bool {
 }
 
 pub(super) static PROPS: &[PropSpec] = &{
-    let mut fields = [PropSpec::new("", ValueType::Text); 13];
+    let mut fields = [PropSpec::new("", ValueType::Text); 15];
     let mut i = 0;
     while i < fields.len() {
         fields[i] = match i {
             11 => PropSpec::new("autoExpand", ValueType::Bool),
             12 => PropSpec::new("totalsRowFunction", ValueType::Text),
+            13 => PropSpec::new("totalFunction", ValueType::Text),
+            14 => PropSpec::new("totalLabel", ValueType::Text),
             _ => crate::format::workbook::table::PROPS[i],
         };
-        fields[i].access.get = i < 11;
-        fields[i].access.set = i < 10;
+        fields[i].access.get = i < 11 || i >= 13;
+        fields[i].access.set = i < 10 || i >= 12;
         fields[i].access.add = true;
         i += 1;
     }
@@ -116,9 +119,9 @@ impl Xlsx {
                 "tables follow worksheet relationship order",
             ));
         }
-        let mut keys = [None; 13];
-        let mut text = [None; 13];
-        let mut flags = [false; 13];
+        let mut keys = [None; 15];
+        let mut text = [None; 15];
+        let mut flags = [false; 15];
         flags[4] = true;
         flags[8] = true;
         for (key, value) in node.props().iter() {
@@ -128,6 +131,7 @@ impl Xlsx {
                 .iter()
                 .position(|p| p.name.eq_ignore_ascii_case(name))
                 .ok_or_else(|| unsupported(k, "unknown table property"))?;
+            let i = if i == 13 { 12 } else { i };
             if keys[i].replace(k).is_some() {
                 return Err(Error::new(
                     Code::InvalidArgument,
@@ -216,8 +220,17 @@ impl Xlsx {
                 "totals functions require totalRow=true",
             ));
         }
+        if !flags[9] && text[14].is_some() {
+            return Err(unsupported(key(14), "totals labels require totalRow=true"));
+        }
+        let labels = text[14]
+            .map(|s| totals::parse_labels(key(14), s, area.columns() as usize))
+            .transpose()?
+            .unwrap_or_default();
         let mut titles = text[10];
-        let mut functions = text[12];
+        let functions = text[12]
+            .map(|s| totals::parse_functions(func_key, s, area.columns() as usize))
+            .transpose()?;
         for i in 0..area.columns() {
             let at = Cell::at(area.start().row().get(), area.start().column().get() + i)
                 .map_err(|_| invalid(range_key, "invalid table range"))?;
@@ -226,29 +239,21 @@ impl Xlsx {
                 None if flags[8] => headings::shown(&grid, at, date_1904)?.0,
                 None => String::new(),
             };
-            let function = match next_field(&mut functions).map(str::trim) {
-                Some(f) if f != "none" => Some(
-                    xlsx::TotalsRowFunction::parse(f)
-                        .ok_or_else(|| invalid(func_key, "unknown table totals function"))?,
-                ),
-                _ => None,
-            };
+            let function = functions.as_ref().and_then(|list| list[i as usize]);
             table.columns.push((title, function));
         }
         if titles.is_some() {
             return Err(invalid(key(10), "too many headings for the table width"));
         }
-        if functions.is_some() {
-            return Err(invalid(func_key, "too many functions for the table width"));
-        }
         let sheet = sheet.position;
         let max = limits.max_snapshot_bytes();
         let (index, edit) = base
-            .create_table(sheet, table, part_edit_options(&base, max))
+            .create_table_with_labels(sheet, table, &labels, part_edit_options(&base, max))
             .map_err(|e| {
                 let (key, invalid) = match &e {
                     xlsx::Error::Refused(r) => (
                         match r.operation() {
+                            "table_label" => key(14),
                             "table_total" => func_key,
                             "table_total_row" => key(9),
                             "table_style" => key(3),

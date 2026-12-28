@@ -27,6 +27,7 @@
 //! formatting is resolved once per node, through the workbook's format table
 //! without re-reading the source.
 
+mod column;
 mod dump;
 
 use std::borrow::Cow;
@@ -46,8 +47,8 @@ use litchi_xlsx::{self as xlsx, Address, Rect};
 use super::children::{Children, coordinate};
 use super::spec::{
     CELL_PROPS, COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey,
-    RANGE_PROPS, ROW_PROPS, RangeKey, RowKey, SHEET_PROPS, SheetKey, TABLE_PROPS, TableKey,
-    WORKBOOK_PROPS, WorkbookKey,
+    RANGE_PROPS, ROW_PROPS, RangeKey, RowKey, SHEET_PROPS, SheetKey, TableKey, WORKBOOK_PROPS,
+    WorkbookKey,
 };
 use super::{Xlsx, XlsxOwner};
 use crate::error::{Code, Error, Result};
@@ -244,6 +245,7 @@ pub(super) struct RangeItem {
 /// A row: its worksheet's grid and its zero-based index.
 #[derive(Clone)]
 pub(super) struct RowItem {
+    pub(super) matched: OnceLock<(Arc<str>, bool)>,
     pub(super) grid: Grid,
     pub(super) index: u32,
     /// Listed by a worksheet's node view, whose bulk listing shows only the
@@ -799,6 +801,7 @@ impl<'f> Node<'f> {
             grid,
             index,
             bulk,
+            matched: OnceLock::new(),
             label: OnceLock::new(),
         });
         Self::in_sheet(file, sheet, item)
@@ -1263,7 +1266,7 @@ impl<'f> Node<'f> {
                     Calculation::default()
                 };
                 let properties = if requested.is_none_or(|key| {
-                    WORKBOOK_PROPS[super::spec::DIRECT_PROPERTIES..]
+                    WORKBOOK_PROPS[super::spec::DIRECT_PROPERTIES..][..9]
                         .iter()
                         .any(|p| p.name == key)
                 }) {
@@ -1323,12 +1326,15 @@ impl<'f> Node<'f> {
                     self.range_sort(range.rect, requested)?,
                 ),
             ),
-            Item::Row(row) => (ROW_PROPS, Props::Row(row.grid.row(row.index)?)),
+            Item::Row(row) => (
+                ROW_PROPS,
+                Props::Row(row.grid.row(row.index)?, row.matched.get()),
+            ),
             Item::Column(column) => (
                 COLUMN_PROPS,
-                Props::Column(column.grid.column(column.index)?),
+                Props::Column(column.grid.column(column.index)?, &column.grid),
             ),
-            Item::Table(table) => (TABLE_PROPS, Props::Table(table.part.table())),
+            Item::Table(table) => (super::tables::PROPS, Props::Table(table.part.table())),
             Item::Chart(chart) => (
                 super::chart::CHART_CAPABILITY_PROPS,
                 Props::Chart(
@@ -1765,8 +1771,8 @@ pub(crate) enum Props<'a> {
     Cell(CellProps<'a>, crate::format::workbook::links::CellInfo),
     CellInfo(crate::format::workbook::links::CellInfo),
     Range(bool, Option<String>),
-    Row(xlsx::Row<'a>),
-    Column(xlsx::Column<'a>),
+    Row(xlsx::Row<'a>, Option<&'a (Arc<str>, bool)>),
+    Column(xlsx::Column<'a>, &'a Grid),
     Table(&'a xlsx::Table),
     NamedRange {
         name: &'a xlsx::raw::DefinedName,
@@ -1799,8 +1805,8 @@ impl fmt::Debug for Props<'_> {
             Self::Sheet { .. } => "Sheet",
             Self::Cell(..) | Self::CellInfo(_) => "Cell",
             Self::Range(..) => "Range",
-            Self::Row(_) => "Row",
-            Self::Column(_) => "Column",
+            Self::Row(..) => "Row",
+            Self::Column(..) => "Column",
             Self::Table(_) => "Table",
             Self::NamedRange { .. } => "NamedRange",
             Self::Chart(..) => "Chart",
@@ -1835,7 +1841,7 @@ impl<'a> Props<'a> {
                         6 => flags.show_objects.map(|v| Value::Token(v.as_str())),
                         7 => flags.lock_structure.map(Value::Bool),
                         8 => flags.lock_windows.map(Value::Bool),
-                        _ => None,
+                        _ => file.extended().value(slot),
                     };
                 }
                 match WORKBOOK_PROPS.get(index)?.name {
@@ -1875,8 +1881,16 @@ impl<'a> Props<'a> {
                 RangeKey::Merge => Some(Value::Bool(merge)),
                 RangeKey::Sort => sort.clone().map(|s| Value::Text(s.into())),
             },
-            Self::Row(row) => row_value(row, RowKey::at(index)?),
-            Self::Column(column) => column_value(column, ColumnKey::at(index)?),
+            Self::Row(row, matched) => match index {
+                5 => Some(text(&matched?.0)),
+                6 => matched?.1.then_some(text("detected")),
+                _ => row_value(row, RowKey::at(index)?),
+            },
+            Self::Column(column, grid) if index == 5 => {
+                grid.column_code(column).map(|s| Value::Text(s.into()))
+            },
+            Self::Column(column, _) => column_value(column, ColumnKey::at(index)?),
+            Self::Table(table) if index >= 13 => super::tables::totals::value(table, index),
             Self::Table(table) => table_value(table, TableKey::at(index)?),
             Self::Chart(ref summary, cells) => super::chart::chart_value_at(summary, cells, index),
             Self::Series(ref item) => super::chart::series_value(item, index).map(owned),
