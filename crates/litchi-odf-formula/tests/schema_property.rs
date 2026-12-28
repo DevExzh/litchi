@@ -43,10 +43,8 @@ fn w3c_content_signatures_accept_broader_safe_forms() {
 fn lambda_can_return_an_interval_with_or_without_a_domain() {
     let bound = "<bvar><ci>x</ci></bvar>";
     let interval = "<interval><cn>0</cn><ci>x</ci></interval>";
-    let generated = format!("<interval>{bound}<condition><true/></condition></interval>");
     for tail in [
         interval.to_owned(),
-        generated,
         format!("{interval}<ci>x</ci>"),
         format!("{interval}{interval}"),
     ] {
@@ -63,6 +61,7 @@ fn lambda_can_return_an_interval_with_or_without_a_domain() {
     }
     for tail in [
         "<condition><true/></condition>",
+        "<interval><bvar><ci>x</ci></bvar><condition><true/></condition></interval>",
         "<interval><cn>0</cn></interval>",
     ] {
         let xml = format!(r#"<math xmlns="{NS}"><lambda>{bound}{tail}</lambda></math>"#);
@@ -295,8 +294,7 @@ impl Grammar {
                 let upper = self.expression(depth - 1);
                 format!(r#"<interval closure="closed-open">{lower}{upper}</interval>"#)
             },
-            5 => "<interval><bvar><ci>x</ci></bvar><condition><true/></condition></interval>"
-                .to_string(),
+            5 => "<interval><cn>0</cn><ci>x</ci></interval>".to_string(),
             6 => {
                 let body = self.expression(depth - 1);
                 format!("<lambda><bvar><ci>x</ci></bvar>{body}</lambda>")
