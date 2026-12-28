@@ -365,29 +365,41 @@ mod tests;
 /// setting shares an existing add. Keep the original commands when the
 /// resulting best-effort history would exceed the limit.
 pub(super) fn limit_frames(out: &mut super::Out) {
-    let limit = SemanticLimits::default().max_snapshot_bytes();
-    if ceiling(&out.items, out.items.len(), 0) <= limit {
-        return;
-    }
-    let steps: Vec<_> = out.items.iter().map(Step::read).collect();
-    if separate(&steps).1 <= limit && atomic(&steps) <= limit {
-        return;
-    }
-    for item in &mut out.items {
-        if !is(item, &["paragraph"]) {
-            continue;
+    let limits = SemanticLimits::default();
+    let limit = limits.max_snapshot_bytes();
+    if out.items.len() <= limits.max_operations() {
+        if ceiling(&out.items, out.items.len(), 0) <= limit {
+            return;
         }
+        let steps: Vec<_> = out.items.iter().map(Step::read).collect();
+        if separate(&steps).1 <= limit && atomic(&steps) <= limit {
+            return;
+        }
+    }
+    // The first paragraph of a cell is created by the table. Its frame
+    // uses a set, which may have no other work once the frame is omitted.
+    let mut omitted = false;
+    out.items.retain_mut(|item| {
         if let Some(props) = &mut item.props {
+            let before = props.len();
             props.retain(&mut |name, _| !name.starts_with("framePr."));
-            if props.is_empty() {
-                item.props = None;
+            if props.len() != before {
+                omitted = true;
+                if props.is_empty() {
+                    item.props = None;
+                    return item.command != "set";
+                }
             }
         }
+        true
+    });
+    if !omitted {
+        return;
     }
     out.warnings.push(
         super::Error::new(
             super::Code::UnsupportedProperty,
-            "dump omitted DOCX paragraph frames to stay within the replay history limit",
+            "dump omitted DOCX paragraph frames to stay within replay limits",
         )
         .with_property_wire("framePr"),
     );

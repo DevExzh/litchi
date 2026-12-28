@@ -286,3 +286,28 @@ fn frames_never_displace_paragraphs_near_the_history_limit() {
     assert_eq!(json.matches(&text).count(), 1500);
     assert!(!json.contains("framePr."));
 }
+
+#[test]
+fn omitted_cell_frames_never_leave_empty_set_commands() {
+    let row = r#"<w:tr><w:tc><w:p><w:pPr><w:framePr w:w="4320"/></w:pPr><w:r><w:t>Test</w:t></w:r></w:p></w:tc></w:tr>"#;
+    let table = format!(
+        r#"<w:tbl><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>{}</w:tbl>"#,
+        row.repeat(960)
+    );
+    let input = XML.replace("<w:sectPr/>", &table);
+    let without = input.replace(r#"<w:framePr w:w="4320"/>"#, "");
+    let dump = |xml: &str| {
+        litchi_ops::open_bytes(bytes_with_xml(xml))
+            .unwrap()
+            .dump()
+            .unwrap()
+    };
+    let framed = dump(&input);
+    assert!(
+        framed
+            .warnings()
+            .iter()
+            .any(|e| e.property_wire() == Some("framePr"))
+    );
+    assert_eq!(framed.items(), dump(&without).items());
+}

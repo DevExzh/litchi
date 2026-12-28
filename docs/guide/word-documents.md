@@ -173,8 +173,10 @@ For a dropped initial, put the letter in its own paragraph before the
 remaining text. Set `framePr.dropCap` to `drop` or `margin` and
 `framePr.lines` to the number of lines (1 through 10). A new drop cap
 defaults to `framePr.wrap=around` when no wrapping is specified. Use JSON
-`null` to clear an attribute. Clearing the last setting removes the frame
-unless that would discard unrecognized XML.
+`null` to clear an attribute. Clear a drop cap before or alongside its
+wrapping. Clearing the last setting removes the frame unless that would
+discard unrecognized XML. A dump warns when it leaves out unsupported
+attributes or omits frames to stay within replay limits.
 
 DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
