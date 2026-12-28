@@ -115,10 +115,10 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     if bytes.is_empty() {
         return Err(invalid("the file to embed is empty").with_property_wire("src"));
     }
-    store(source, bytes, hints).map(Some)
+    store(source, bytes, hints, format).map(Some)
 }
 
-fn store(source: &str, bytes: Vec<u8>, hints: &Hints) -> Result<Content> {
+fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Result<Content> {
     // A data URI states its type; a path has a name with an extension.
     let (name, stated) = match source.strip_prefix("data:") {
         Some(rest) => {
@@ -141,6 +141,40 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints) -> Result<Content> {
         (None, None) => false,
     });
     let compound = bytes.starts_with(COMPOUND_FILE);
+    // PowerPoint embeds ordinary Office documents directly. Other files
+    // go inside a Windows Package object.
+    let slide = format == FileFormat::Pptx;
+    let office = office.filter(|o| !slide || matches!(o.0, "docx" | "xlsx" | "pptx"));
+    if slide {
+        let conflict = |key: &'static str| {
+            Error::new(
+                Code::UnsupportedProperty,
+                "the embedded file does not match this part description",
+            )
+            .with_property_wire(key)
+        };
+        if hints
+            .package
+            .is_some_and(|package| package != office.is_some())
+        {
+            return Err(conflict("oleKind"));
+        }
+        if hints
+            .content_type
+            .as_ref()
+            .is_some_and(|mime| !mime.eq_ignore_ascii_case(office.map_or(OBJECT_TYPE, |o| o.3)))
+        {
+            return Err(conflict("contentType"));
+        }
+        if let (Some(ext), Some(name)) = (&hints.extension, &name)
+            && std::path::Path::new(name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|actual| !actual.eq_ignore_ascii_case(ext))
+        {
+            return Err(conflict("embedExt"));
+        }
+    }
     let package = hints.package.unwrap_or_else(|| {
         // An older Office file is a compound file; so is a protected new one.
         office.is_some_and(|office| office.0.len() == 4)
@@ -158,7 +192,12 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints) -> Result<Content> {
         || stated
             .as_deref()
             .is_some_and(|stated| stated.eq_ignore_ascii_case(OBJECT_TYPE));
-    if !package && !(compound && (office.is_some() || object_part)) {
+    let raw = if slide {
+        compound && extension.as_deref() == Some("bin") && hints.package == Some(false)
+    } else {
+        compound && (office.is_some() || object_part)
+    };
+    if !package && !raw {
         let name =
             name.unwrap_or_else(|| format!("embedded.{}", extension.as_deref().unwrap_or("bin")));
         return Ok(Content {

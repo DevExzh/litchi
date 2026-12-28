@@ -54,6 +54,10 @@ static PARAGRAPH_GLYPHS: [&str; 5] = [
 ];
 pub(super) const REPLACEMENT_RULES: &[Rules] = &[
     Rules {
+        kinds: &[Kind::Ole],
+        rules: &[Rule::Retain("src", "progId")],
+    },
+    Rules {
         kinds: &[Kind::Paragraph],
         rules: &[
             Rule::Covers("text", &PARAGRAPH_OVERRIDES, Code::UnsupportedProperty),

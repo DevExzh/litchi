@@ -1,6 +1,7 @@
 //! Write the nonvisual identity, transform and outline of a slide drawing.
 
 mod connections;
+pub(crate) mod ole;
 mod placement;
 mod sites;
 
@@ -120,7 +121,7 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
     };
     Some(Entry {
         spec,
-        access: if spec.access.add || matches!(kind, Kind::Connector | Kind::Group) {
+        access: if spec.access.add || matches!(kind, Kind::Connector | Kind::Group | Kind::Ole) {
             Access::SetAndAdd(field)
         } else {
             Access::Set(field)
@@ -445,7 +446,20 @@ impl Pptx {
             connections,
             playback,
         } = values;
-        if seen == 0 {
+        let object = if kind == Kind::Ole && !rest.is_empty() {
+            let extra = ole::Input::prepare(
+                &rest,
+                Operation::Set,
+                request
+                    .limits(super::write::request::Owner::Payload, total)
+                    .max_staged_bytes(),
+            )?;
+            rest = Props::new();
+            Some(extra)
+        } else {
+            None
+        };
+        if seen == 0 && object.is_none() {
             return Ok(None);
         }
         // The generic shape writer accepts names, coordinates and text
@@ -652,6 +666,9 @@ impl Pptx {
                 ));
             }
             endpoints.attach(&mut native, slide, shape)?;
+            if let Some(input) = &object {
+                input.apply(&mut native, slide, shape)?;
+            }
             if let Some(name) = &name {
                 native
                     .set_shape_name(slide, shape.get(), name)

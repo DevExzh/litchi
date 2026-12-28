@@ -102,6 +102,7 @@ fn canonical(kind: Kind, key: &str) -> &str {
         Kind::Paragraph => lookup!(PARAGRAPH_WRITE_TABLE),
         Kind::Table => TABLE_WRITE_TABLE.name(key),
         Kind::Picture => lookup!(PICTURE_WRITE_TABLE),
+        Kind::Ole => lookup!(frame::ole::TABLE),
         Kind::Hyperlink => lookup!(HYPERLINK_WRITE_TABLE),
         Kind::Chart => lookup!(CHART_WRITE_TABLE),
         Kind::Presentation => lookup!(SETTINGS),
@@ -442,6 +443,7 @@ impl Request {
             kind,
             Kind::Shape
                 | Kind::Connector
+                | Kind::Ole
                 | Kind::Picture
                 | Kind::Table
                 | Kind::Media
@@ -494,6 +496,7 @@ impl Request {
             }
             match field.key {
                 "src" if kind == Kind::Picture => {},
+                "src" | "preview" if kind == Kind::Ole => {},
                 "x" | "y" | "width" | "height" => {},
                 "link" | "tooltip" => self.add(Owner::Hyperlink, bytes),
                 "name" | "alt" => self.add(Owner::Frame, bytes),
@@ -603,7 +606,9 @@ impl Request {
             } else if kind == Kind::Table && k == "colWidths" {
                 let n = field.with_text(|v| Ok(v.map_or(0, |v| v.split([',', ';']).count())))?;
                 self.add(Owner::Body, n.saturating_mul(size_of::<i64>()));
-            } else if kind == Kind::Picture && k == "src" {
+            } else if (kind == Kind::Picture && k == "src")
+                || (kind == Kind::Ole && matches!(k, "src" | "preview"))
+            {
                 // The payload reader charges the decoded file against the balance.
             } else {
                 self.add(Owner::Body, bytes);

@@ -63,6 +63,7 @@ mod effective;
 mod elements;
 mod equations;
 mod frame;
+pub(crate) use frame::ole::ALIASES as OLE_ALIASES;
 mod group;
 mod links;
 mod masters;
@@ -174,6 +175,7 @@ pub(crate) const SHAPE_ADDABLE: &[&str] = &[
     "shape",
     "group",
     "connector",
+    "ole",
     "chart",
     "smartart",
     "node",
@@ -281,14 +283,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::s
         },
         "equation" => spec::EQUATION_CAPABILITY_PROPS,
         "connector" => spec::CONNECTOR_PROPS,
-        "ole" => {
-            const {
-                &frame::properties::<{ spec::FRAME_PROPS.len() }>(
-                    spec::Kind::Ole,
-                    spec::FRAME_PROPS,
-                )
-            }
-        },
+        "ole" => frame::ole::PROPS,
         _ => return None,
     })
 }

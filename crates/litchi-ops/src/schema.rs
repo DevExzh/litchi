@@ -240,6 +240,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         return match canonical {
             "presentation" => crate::format::pptx::SETTINGS_ALIASES,
             "shape" | "placeholder" => crate::format::pptx::SHAPE_PROP_ALIASES,
+            "ole" => crate::format::pptx::OLE_ALIASES,
             "paragraph" => crate::format::pptx::PARAGRAPH_PROP_ALIASES,
             "run" => crate::format::pptx::RUN_PROP_ALIASES,
             "tc" => crate::format::pptx::CELL_PROP_ALIASES,

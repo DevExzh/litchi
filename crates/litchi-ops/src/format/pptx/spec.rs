@@ -1539,7 +1539,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[],
             SHAPE_IDS,
             &["/slide[N]/ole[@id=ID]", "/slide[N]/ole[N]"],
-            FRAME_PROPS,
+            super::frame::ole::PROPS,
         ),
         element(
             Paragraph,
