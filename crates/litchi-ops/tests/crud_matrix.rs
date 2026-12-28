@@ -1770,6 +1770,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "odp",
+        element: "group",
+        fixture: "odf/corpus/impress-basic.odp",
+        parent: "/slide[1]",
+        props: &[("shapes", "1,2")],
+        start: false,
+    },
+    Recipe {
+        format: "odp",
         element: "shape",
         fixture: "create() + add slide",
         parent: "/slide[1]",

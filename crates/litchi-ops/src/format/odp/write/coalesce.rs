@@ -104,6 +104,8 @@ struct Index {
     formats: HashMap<StoryRef, StoryWrites>,
     /// Positions of replaceable text and derived graphic styles.
     positions: HashMap<Footprint, usize>,
+    // Number of existing groups strictly before a drawing in this run.
+    group_prefix: Vec<usize>,
 }
 
 fn turns(attribute: Attribute) -> bool {
@@ -203,11 +205,16 @@ impl Index {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Append {
+    Drawings { shapes: usize, connectors: usize },
+    GroupsBefore(usize),
+}
+
 /// A pending run of coalesced sets on one base snapshot.
 pub(crate) struct Run {
     base: Odp,
-    // Consecutive appends share the page, kind and next ordinal.
-    append: Option<(usize, super::Kind, usize)>,
+    append: Option<(usize, Append)>,
     changes: Vec<Change>,
     index: Index,
     first_index: Option<usize>,
@@ -269,9 +276,8 @@ impl Run {
     }
 
     /// Append consecutive text boxes or connectors to an already open slide.
-    /// A different kind goes through ordinary dispatch so new endpoints can
-    /// resolve the shapes in the preceding run. Any refusal also takes that
-    /// path, including the original property spelling in warning mode.
+    /// Preserve mixed drawing order in one splice. A reference that needs
+    /// a pending object closes the run before ordinary dispatch.
     #[inline(never)]
     pub(crate) fn append(
         &mut self,
@@ -279,17 +285,27 @@ impl Run {
         node: &crate::NewNode<'_>,
         limits: &SemanticLimits,
         index: usize,
-        replay: bool,
     ) -> Option<crate::path::Path<'static>> {
         use super::{Item, Kind, Nav, object_kind};
         let kind = match node.kind_name() {
             "connector" => Kind::Connector,
+            "group" => Kind::Group,
             "shape"
                 if node.props().iter().all(|(key, _)| {
                     matches!(
                         key.as_str(),
-                        "name" | "x" | "y" | "width" | "height" | "text" | "rotation"
-                    ) || super::super::graphic::OUTLINE
+                        "name"
+                            | "x"
+                            | "y"
+                            | "width"
+                            | "height"
+                            | "text"
+                            | "rotation"
+                            | "fill"
+                            | "opacity"
+                            | "gradient"
+                            | "pattern"
+                    ) || super::super::graphic::PEN
                         .iter()
                         .any(|(_, s)| key.eq_ignore_ascii_case(s.name))
                         || key.eq_ignore_ascii_case("lineColor")
@@ -308,22 +324,109 @@ impl Run {
         let Item::Slide(page) = *slide.item() else {
             return None;
         };
-        let ordinal = match self.append {
-            Some((p, k, n)) if page == p && kind == k => n,
+        // Every insertion into an indexed list resolves its visible
+        // slot before subsequent positional references are interpreted.
+        if node.props().get(crate::Key::wire("zorder")).is_some()
+            || self.append.is_none()
+                && slide
+                    .scene()
+                    .page(page)?
+                    .objects()
+                    .iter()
+                    .any(|o| o.z_index().is_some())
+        {
+            return None;
+        }
+        let objects = slide.scene().page(page)?.objects();
+        let mut run = match self.append {
+            Some((p, run)) if page == p => run,
             Some(_) => return None,
-            None => {
-                let objects = slide.scene().page(page)?.objects();
-                // A self-closing page needs one expansion first.
-                if objects.is_empty() {
-                    return None;
+            None if objects.is_empty() => return None,
+            None if kind == Kind::Group => {
+                let mut groups = 0;
+                for object in objects {
+                    self.index.group_prefix.push(groups);
+                    groups += usize::from(object_kind(object) == kind);
                 }
-                objects.iter().filter(|o| object_kind(o) == kind).count()
+                Append::GroupsBefore(objects.len())
+            },
+            None => {
+                let mut shapes = 0;
+                let mut connectors = 0;
+                for object in objects {
+                    match object_kind(object) {
+                        Kind::Shape => shapes += 1,
+                        Kind::Connector => connectors += 1,
+                        _ => {},
+                    }
+                }
+                Append::Drawings { shapes, connectors }
             },
         };
+        if kind == Kind::Group {
+            let Append::GroupsBefore(boundary) = run else {
+                return None;
+            };
+            // The dump closes disjoint blocks in descending order. Their
+            // positions in the original list are still current.
+            if !node
+                .props()
+                .get(crate::Key::wire("shapes"))?
+                .as_text()?
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b',')
+            {
+                return None;
+            }
+            let group = super::group::addition(&self.base, page, node, limits).ok()?;
+            let Change::Group { members, .. } = &group else {
+                return None;
+            };
+            let (&last, rest) = members.split_last()?;
+            if last >= boundary {
+                return None;
+            }
+            let ordinal = self.index.group_prefix[last]
+                - rest
+                    .iter()
+                    .filter(|&&i| object_kind(&objects[i]) == kind)
+                    .count();
+            self.first_index.get_or_insert(index);
+            self.append = Some((page, Append::GroupsBefore(*members.first()?)));
+            self.changes.push(group);
+            return Some(super::drawing_path(&slide, kind, ordinal));
+        }
+        let Append::Drawings { shapes, connectors } = &mut run else {
+            return None;
+        };
+        let count = if kind == Kind::Connector {
+            connectors
+        } else {
+            shapes
+        };
+        let ordinal = *count;
+        *count += 1;
+        let mut area = None;
         let change = if kind == Kind::Connector {
-            super::connector::insertion(&self.base, page, node, limits, replay).ok()?
+            // A path or an ID can depend on earlier additions. A numeric
+            // position either still names the same object or is out of
+            // range on the snapshot, which also ends the run.
+            if self.append.is_some()
+                && ["from", "to"].iter().any(|k| {
+                    node.props()
+                        .get(crate::Key::wire(*k))
+                        .and_then(|v| v.as_text())
+                        .is_some_and(|s| s.parse::<usize>().is_err())
+                })
+            {
+                return None;
+            }
+            super::connector::insertion(&self.base, page, node, limits)
+                .ok()?
+                .0
         } else {
             let v = super::admit(&self.base, None, kind, node.props(), limits).ok()?;
+            area = v.area;
             let text_box =
                 super::new_text_box(v.geometry, v.name, v.text.unwrap_or_default()).ok()?;
             // The planner publishes styled boxes after plain boxes. Once it
@@ -333,10 +436,11 @@ impl Run {
                 None => None,
             };
             if v.graphic.is_empty()
+                && v.z_index.is_none()
                 && transform.is_none()
                 && !matches!(
                     self.changes.last(),
-                    Some(Change::InsertStyledTextBox { .. })
+                    Some(Change::InsertStyledTextBox { .. } | Change::InsertConnector { .. })
                 )
             {
                 Change::InsertTextBox { page, text_box }
@@ -346,7 +450,7 @@ impl Run {
                     text_box: Box::new(text_box),
                     properties: v.graphic,
                     format: v.format,
-                    z_index: None,
+                    z_index: v.z_index,
                     transform,
                 }
             }
@@ -365,8 +469,11 @@ impl Run {
         }
         self.first_index.get_or_insert(index);
         self.staged = staged;
+        if let Some(definition) = area {
+            self.changes.push(*definition);
+        }
         self.changes.push(change);
-        self.append = Some((page, kind, ordinal + 1));
+        self.append = Some((page, run));
         Some(super::drawing_path(&slide, kind, ordinal))
     }
 
@@ -422,7 +529,8 @@ impl Run {
             {
                 return true;
             }
-            Footprint::of(change).is_none_or(|footprint| self.index.overlaps(&footprint))
+            !matches!(change, Change::AreaFill { .. })
+                && Footprint::of(change).is_none_or(|footprint| self.index.overlaps(&footprint))
         })
     }
 
@@ -437,6 +545,9 @@ impl Run {
             }
             self.index.linked |= matches!(change, Change::SetShapeClick { .. });
             let Some(footprint) = Footprint::of(&change) else {
+                if matches!(change, Change::AreaFill { .. }) {
+                    self.changes.push(change);
+                }
                 continue;
             };
             let indexed = matches!(

@@ -1,5 +1,7 @@
 //! Typed, bounded ODF named drawing style resources.
 
+#[doc(hidden)]
+pub mod area;
 pub mod fill_image;
 pub mod gradient;
 pub mod hatch;

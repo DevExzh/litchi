@@ -28,7 +28,7 @@ mod text;
 pub(crate) mod views;
 pub(crate) mod write;
 
-pub(crate) use graphic::outline::dump_outline;
+pub(crate) use graphic::outline::dump_graphic;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
@@ -71,7 +71,9 @@ struct OdpState {
     /// The common styles of `styles.xml` (or the flat document), indexed
     /// on first use.
     common_styles: OnceLock<litchi_odp::scene::CommonStyles>,
+    stroke: std::sync::Mutex<Option<Box<graphic::outline::Cache>>>,
     outlines: OnceLock<Option<Box<litchi_odf_common::drawing::resources::outline::Outline>>>,
+    fills: OnceLock<Option<Box<litchi_odf_common::drawing::resources::outline::Outline>>>,
     /// Master pages, layouts and annotations, each parsed on first use.
     masters: OnceLock<Vec<litchi_odp::master::Summary>>,
     layouts: OnceLock<Vec<litchi_odp::layout::Layout>>,
@@ -201,7 +203,9 @@ impl Odp {
             markdown_slides: OnceLock::new(),
             styles: OnceLock::new(),
             common_styles: OnceLock::new(),
+            stroke: Default::default(),
             outlines: OnceLock::new(),
+            fills: OnceLock::new(),
             masters: OnceLock::new(),
             layouts: OnceLock::new(),
             annotations: OnceLock::new(),
@@ -243,7 +247,9 @@ impl Odp {
                 markdown_slides: OnceLock::new(),
                 styles: OnceLock::new(),
                 common_styles: OnceLock::new(),
+                stroke: Default::default(),
                 outlines: OnceLock::new(),
+                fills: OnceLock::new(),
                 masters: OnceLock::new(),
                 layouts: OnceLock::new(),
                 annotations: OnceLock::new(),
@@ -626,12 +632,7 @@ impl Odp {
         parent: crate::path::PathArg<'p>,
         node: crate::NewNode<'n>,
     ) -> Result<(write::WriteCommit, crate::path::Path<'static>)> {
-        self.add_with_limits(
-            parent,
-            node,
-            &crate::transaction::SemanticLimits::default(),
-            false,
-        )
+        self.add_with_limits(parent, node, &crate::transaction::SemanticLimits::default())
     }
 
     /// Add with the caller's transaction limits.
@@ -640,9 +641,8 @@ impl Odp {
         parent: crate::path::PathArg<'p>,
         node: crate::NewNode<'n>,
         limits: &crate::transaction::SemanticLimits,
-        replay: bool,
     ) -> Result<(write::WriteCommit, crate::path::Path<'static>)> {
-        write::add_with_limits(self, parent, node, limits, replay)
+        write::add_with_limits(self, parent, node, limits)
     }
 
     /// Remove the selected slides, objects, paragraphs or runs.
