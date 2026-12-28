@@ -194,23 +194,15 @@ fn plan_relationship_publications_inner(
                     }
                     // A replacement keeps the Id, and with it the Id's
                     // provenance.
-                    let source_admitted_id = existing.has_source_admitted_id();
+                    let order = existing.source_order_key().0;
                     effective.remove(&change.r_id);
-                    if source_admitted_id {
-                        effective.try_add_source_relationship(
-                            reltype.clone(),
-                            target_ref,
-                            change.r_id.clone(),
-                            target_mode,
-                        )?;
-                    } else {
-                        effective.try_add_relationship(
-                            reltype.clone(),
-                            target_ref,
-                            change.r_id.clone(),
-                            target_mode,
-                        )?;
-                    }
+                    effective.try_insert_relationship(
+                        reltype.clone(),
+                        target_ref,
+                        change.r_id.clone(),
+                        target_mode,
+                        order,
+                    )?;
                     changed = true;
                 },
                 TopologyRelationshipOperation::Remove { required_mode } => {

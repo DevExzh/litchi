@@ -238,6 +238,8 @@ pub(super) struct PayloadRecord {
     /// The attribute value exactly as written, between its quotes.
     pub(super) value: Span,
     pub(super) attribute: PayloadAttribute,
+    /// An embedded blip can also carry a link to its original file.
+    pub(super) also_linked: bool,
     pub(super) error: Option<super::raw::Error>,
 }
 
@@ -554,7 +556,7 @@ impl<'a> Common<'a> {
     /// linked picture's image, a chart frame's chart, a diagram frame's data
     /// model, an OLE frame's object or a content part. `None` for shapes
     /// whose content is inline, and when the payload element carries no
-    /// relationship. Competing relationships return a typed raw error.
+    /// relationship. For an image with both an embed and a link, select the embed.
     pub(crate) fn payload(self) -> std::result::Result<Option<Payload<'a>>, super::raw::Error> {
         let Some(payload) = self.record.payload else {
             return Ok(None);

@@ -253,8 +253,8 @@ pub(crate) fn set(
     {
         let kind = node.item().type_name();
         let own = own_name(node);
-        for (key, value) in props.iter() {
-            let key = key.as_str();
+        for assignment in super::write::assignments(props) {
+            let (key, value) = assignment?;
             operations += 1;
             bound(LimitKind::Operations, operations, limits.max_operations())?;
             match (kind, key) {
@@ -352,8 +352,9 @@ pub(crate) fn add(
     }
     let mut name = None;
     let mut command = None;
-    for (key, value) in node.props().iter() {
-        match key.as_str() {
+    for assignment in super::write::assignments(node.props()) {
+        let (key, value) = assignment?;
+        match key {
             "name" => name = super::write::text(value, "name")?,
             "command" => command = super::write::text(value, "command")?,
             other => {

@@ -657,6 +657,12 @@ Litchi refuses timing changes when a transition contains a sound or
 extension data it cannot preserve. With `--unsupported warn`, a skipped
 timing or background setting still allows other edits such as a rename.
 
+Read `transitionSpeed` on the slide for the stored speed token (`fast`,
+`med` or `slow`) and `transitionDuration` for a duration in whole
+milliseconds. A Morph transition also reports `morphMode` as `byObject`,
+`byWord` or `byChar`. These keys are read-only. Set them through
+`transition`, for example `transition=morph-byword-slow-1250`.
+
 Set `background` on a slide, `/slidelayout[1]` or `/slidemaster[1]`.
 Use a color such as `#4466AA`, `#4466AA80` or `accent1`, a linear gradient
 such as `FF0000-0000FF-45`, or `image:` followed by a local file path
@@ -697,6 +703,12 @@ Set text, click actions and extended formatting in separate requests on
 existing objects. Replacing a paragraph rebuilds its runs, and replacing
 a click action can discard custom content nested inside the action.
 Set a picture's `name` when adding it.
+
+On a PPTX slide, `mediaType` identifies a `picture`, `audio` or `video`.
+Read `contentType` for the MIME type and `fileSize` for the uncompressed
+byte count. For a video, `/slide[1]/picture[1]` describes the poster
+image and `/slide[1]/video[1]` describes the clip. The `audio` and `media`
+paths also describe the clip. Only embedded files have a type and size.
 
 For a text frame, `margin` takes
 one length or four comma-separated lengths in left, top, right, bottom order.
@@ -748,6 +760,11 @@ delete one main-sequence effect. On a shape, `set` with
 one fly-in. Use `--prop animation=none` to clear them. Chart animations
 apply to the whole chart. A dump warns when a target or timing sequence
 cannot be reproduced.
+
+For a custom motion path, use `--prop class=motion --prop path=custom
+--prop 'd=M 0 0 L 0.3 0.1 E'`. A custom path reports the same coordinates
+under `d` and `motionPath`. Preset paths report only `motionPath`.
+Use one spelling per edit. Dumps use `motionPath` for both.
 
 `/section[N]` exposes
 the section name, identifier and slide count. A slide master or layout with

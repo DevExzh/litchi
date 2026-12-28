@@ -465,7 +465,7 @@ pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 /// `compatMode` (bool): presentation in pptx.
 pub const COMPAT_MODE: PropKey<bool> = PropKey::new("compatMode");
 
-/// `contentType` (string): ole, picture in docx, ods, xls, xlsb, xlsx.
+/// `contentType` (string): audio, media, ole, picture, video in docx, ods, pptx, xls, xlsb, xlsx.
 pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
 /// `contextualSpacing` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -521,6 +521,9 @@ pub const CUSTOM_STYLE: PropKey<bool> = PropKey::new("customStyle");
 
 /// `customWidth` (bool, read only): column in xls, xlsb, xlsx.
 pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
+
+/// `d` (string): animation in pptx.
+pub const D: PropKey<Text> = PropKey::new("d");
 
 /// `data` (string): chart, table in doc, docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
@@ -729,7 +732,7 @@ pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
 /// `fieldType` (string): field in doc, docx, odm, odt, oth, rtf.
 pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
 
-/// `fileSize` (int, read only): ole, picture in docx, ods, xls, xlsb, xlsx.
+/// `fileSize` (int, read only): audio, media, ole, picture, video in docx, ods, pptx, xls, xlsb, xlsx.
 pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
 /// `fill` (color | string): cell, conditionalFormatting, heading, paragraph, placeholder, range, run, shape, tc, textbox in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -1242,7 +1245,7 @@ pub const MAX_COLOR: PropKey<Color> = PropKey::new("maxColor");
 /// `maxLength` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const MAX_LENGTH: PropKey<i64> = PropKey::new("maxLength");
 
-/// `mediaType` (string, read only): audio, frame, video in odi, odp.
+/// `mediaType` (string, read only): audio, frame, media, picture, video in odi, odp, pptx.
 pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
 /// `mergeAnchor` (bool, read only): cell in numbers, ods, xls, xlsb, xlsx.
@@ -1292,6 +1295,9 @@ pub const MITER_LIMIT: PropKey<f64> = PropKey::new("miterLimit");
 
 /// `modified` (string): document, metadata, presentation, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
+
+/// `morphMode` (string, read only): slide in pptx.
+pub const MORPH_MODE: PropKey<Text> = PropKey::new("morphMode");
 
 /// `motionPath` (string): animation in pptx.
 pub const MOTION_PATH: PropKey<Text> = PropKey::new("motionPath");
@@ -2118,6 +2124,9 @@ pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
 /// `transition` (string): slide in odp, ppt, pptx.
 pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
 
+/// `transitionDuration` (int, read only): slide in pptx.
+pub const TRANSITION_DURATION: PropKey<i64> = PropKey::new("transitionDuration");
+
 /// `transparency` (number): chart in docx, pptx, xlsb, xlsx.
 pub const TRANSPARENCY: PropKey<f64> = PropKey::new("transparency");
 
@@ -2363,6 +2372,10 @@ pub mod animation {
     /// Declared by ppt, pptx.
     pub const CLASS: PropKey<Text> = PropKey::new("class");
 
+    /// `d` (string), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const D: PropKey<Text> = PropKey::new("d");
+
     /// `delay` (int), scoped to the `animation` element.
     /// Declared by ppt, pptx.
     pub const DELAY: PropKey<i64> = PropKey::new("delay");
@@ -2436,6 +2449,14 @@ pub mod audio {
     /// Declared by pptx.
     pub const AUTO_PLAY: PropKey<bool> = PropKey::new("autoPlay");
 
+    /// `contentType` (string, read only), scoped to the `audio` element.
+    /// Declared by pptx.
+    pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
+    /// `fileSize` (int, read only), scoped to the `audio` element.
+    /// Declared by pptx.
+    pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
+
     /// `flipH` (bool, read only), scoped to the `audio` element.
     /// Declared by pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
@@ -2453,7 +2474,7 @@ pub mod audio {
     pub const LOOP: PropKey<bool> = PropKey::new("loop");
 
     /// `mediaType` (string, read only), scoped to the `audio` element.
-    /// Declared by odp.
+    /// Declared by odp, pptx.
     pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `mimeType` (string, read only), scoped to the `audio` element.
@@ -7032,6 +7053,14 @@ pub mod media {
     /// Declared by pptx.
     pub const AUTO_PLAY: PropKey<bool> = PropKey::new("autoPlay");
 
+    /// `contentType` (string, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
+    /// `fileSize` (int, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
+
     /// `flipH` (bool, read only), scoped to the `media` element.
     /// Declared by pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
@@ -7047,6 +7076,10 @@ pub mod media {
     /// `loop` (bool), scoped to the `media` element.
     /// Declared by pptx.
     pub const LOOP: PropKey<bool> = PropKey::new("loop");
+
+    /// `mediaType` (string, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `name` (string), scoped to the `media` element.
     /// Declared by odp, ppt, pptx.
@@ -8295,7 +8328,7 @@ pub mod picture {
     pub const COMPRESSION_STATE: PropKey<tokens::picture::CompressionState> = PropKey::new("compressionState");
 
     /// `contentType` (string, read only), scoped to the `picture` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// Declared by docx, ods, pptx, xls, xlsb, xlsx.
     pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
     /// `contrast` (int | number), scoped to the `picture` element.
@@ -8335,7 +8368,7 @@ pub mod picture {
     pub const FALLBACK: PropKey<Text> = PropKey::new("fallback");
 
     /// `fileSize` (int, read only), scoped to the `picture` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// Declared by docx, ods, pptx, xls, xlsb, xlsx.
     pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
     /// `flip` (string), scoped to the `picture` element.
@@ -8399,7 +8432,7 @@ pub mod picture {
     pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
 
     /// `id` (int, read only), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// Declared by docx, ppt, pptx.
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `line` (string), scoped to the `picture` element.
@@ -8429,6 +8462,10 @@ pub mod picture {
     /// `link` (string), scoped to the `picture` element.
     /// Declared by docx, odp, ppt, pptx.
     pub const LINK: PropKey<Text> = PropKey::new("link");
+
+    /// `mediaType` (string, read only), scoped to the `picture` element.
+    /// Declared by pptx.
+    pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `name` (string), scoped to the `picture` element.
     /// Declared by docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -12065,6 +12102,10 @@ pub mod slide {
     /// Declared by ppt.
     pub const MASTER_ID: PropKey<i64> = PropKey::new("masterId");
 
+    /// `morphMode` (string, read only), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const MORPH_MODE: PropKey<Text> = PropKey::new("morphMode");
+
     /// `name` (string), scoped to the `slide` element.
     /// Declared by keynote, odp, ppt, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
@@ -12089,8 +12130,12 @@ pub mod slide {
     /// Declared by odp, ppt, pptx.
     pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
 
+    /// `transitionDuration` (int, read only), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const TRANSITION_DURATION: PropKey<i64> = PropKey::new("transitionDuration");
+
     /// `transitionSpeed` (enum), scoped to the `slide` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const TRANSITION_SPEED: PropKey<tokens::slide::TransitionSpeed> = PropKey::new("transitionSpeed");
 
     /// `background.alpha` (int), scoped to the `slide` element.
@@ -13791,6 +13836,14 @@ pub mod video {
     /// Declared by pptx.
     pub const AUTO_PLAY: PropKey<bool> = PropKey::new("autoPlay");
 
+    /// `contentType` (string, read only), scoped to the `video` element.
+    /// Declared by pptx.
+    pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
+    /// `fileSize` (int, read only), scoped to the `video` element.
+    /// Declared by pptx.
+    pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
+
     /// `flipH` (bool, read only), scoped to the `video` element.
     /// Declared by pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
@@ -13808,7 +13861,7 @@ pub mod video {
     pub const LOOP: PropKey<bool> = PropKey::new("loop");
 
     /// `mediaType` (string, read only), scoped to the `video` element.
-    /// Declared by odp.
+    /// Declared by odp, pptx.
     pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `mimeType` (string, read only), scoped to the `video` element.

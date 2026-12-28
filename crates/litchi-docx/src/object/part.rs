@@ -49,11 +49,8 @@ impl crate::Package {
             None => Ok(embedded_target(opc.main_document_part()?.rels(), id)),
             Some(name) => Ok(embedded_target(opc.get_part(name)?.rels(), id)),
         })?;
-        Ok(name
-            .and_then(|name| opc.get_part(&name).ok())
-            .map(|part| EmbeddedPart {
-                content_type: part.content_type().to_owned(),
-                size: part.blob().len() as u64,
-            }))
+        let Some(name) = name else { return Ok(None) };
+        Ok(litchi_ooxml_common::embedded::part_info(opc, &name)?
+            .map(|(content_type, size)| EmbeddedPart { content_type, size }))
     }
 }

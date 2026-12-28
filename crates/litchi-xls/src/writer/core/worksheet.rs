@@ -707,7 +707,8 @@ impl Builder {
         if let Some(&(row, col)) = worksheet
             .cells
             .keys()
-            .find(|&&(row, col)| in_range(row, col))
+            .filter(|&&(row, col)| in_range(row, col))
+            .min()
         {
             return Err(Error::InvalidData(format!(
                 "array-formula cell ({row}, {col}) is already occupied"

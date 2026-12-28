@@ -5,7 +5,42 @@ use super::{
     VecDeque, office_relationship,
 };
 use litchi_drawingml::diagram::MS_DIAGRAM_DRAWING_REL;
-use litchi_opc::Relationships;
+use litchi_opc::{Relationship, Relationships};
+
+// A successful closure is a set. Only a refusal needs a second walk
+// in relationship ID order to select a stable cause.
+pub(super) fn retry_ordered<T>(visit: impl Fn(bool) -> Result<T>) -> Result<T> {
+    match visit(false) {
+        success @ Ok(_) | success @ Err(Error::Allocation { .. }) => success,
+        Err(_) => visit(true),
+    }
+}
+
+pub(super) fn relationships(
+    links: &Relationships,
+    ordered: bool,
+) -> Result<impl Iterator<Item = &Relationship>> {
+    let mut ordinary = Some(links.iter());
+    let mut sorted = Vec::new();
+    if ordered && links.len() > 1 {
+        ordinary = None;
+        sorted = by_id(links)?;
+    }
+    Ok(ordinary.into_iter().flatten().chain(sorted))
+}
+
+pub(crate) fn by_id(links: &Relationships) -> Result<Vec<&Relationship>> {
+    let mut sorted = Vec::new();
+    sorted
+        .try_reserve_exact(links.len())
+        .map_err(|source| Error::Allocation {
+            resource: "slide-copy relationships",
+            source,
+        })?;
+    sorted.extend(links.iter());
+    sorted.sort_unstable_by_key(|r| r.r_id());
+    Ok(sorted)
+}
 
 pub(super) fn walk(
     roots: Vec<PackURI>,
@@ -31,41 +66,44 @@ pub(super) fn walk(
 }
 
 pub(crate) fn dependencies<'a>(
-    roots: Vec<PackURI>,
+    roots: &[PackURI],
     limit: usize,
     same_deck: bool,
     rels: &dyn Fn(&PackURI) -> Result<&'a Relationships>,
 ) -> Result<Vec<PackURI>> {
-    let seen = walk(roots, limit, &mut |name, queue| {
-        for edge in rels(&name)?.iter().filter(|r| !r.is_external()) {
-            if !same_deck && (edge.target_query().is_some() || edge.target_fragment().is_some()) {
-                return Err(super::invalid(
-                    "opened-presentation transfer dependency has a query or fragment",
-                ));
-            }
-            if same_deck && shared(edge.reltype()) {
-                continue;
-            }
-            let target = edge.target_partname()?;
-            if same_deck && let Err(err) = rels(&target) {
-                if !matches!(err, Error::Opc(litchi_opc::OpcError::PartNotFound(_))) {
-                    return Err(err);
+    let seen = retry_ordered(|ordered| {
+        walk(roots.to_vec(), limit, &mut |name, queue| {
+            for edge in relationships(rels(&name)?, ordered)?.filter(|r| !r.is_external()) {
+                if !same_deck && (edge.target_query().is_some() || edge.target_fragment().is_some())
+                {
+                    return Err(super::invalid(
+                        "opened-presentation transfer dependency has a query or fragment",
+                    ));
                 }
-                // SmartArt can be laid out again from the data model. Discard
-                // an absent render cache only on the new, independent slide.
-                if edge.reltype() == MS_DIAGRAM_DRAWING_REL {
+                if same_deck && shared(edge.reltype()) {
                     continue;
                 }
-                return Err(Error::Relationship(format!(
-                    "cannot copy {} through {} because {} is missing",
-                    name.as_str(),
-                    edge.reltype(),
-                    target.as_str()
-                )));
+                let target = edge.target_partname()?;
+                if same_deck && let Err(err) = rels(&target) {
+                    if !matches!(err, Error::Opc(litchi_opc::OpcError::PartNotFound(_))) {
+                        return Err(err);
+                    }
+                    // SmartArt can be laid out again from the data model. Discard
+                    // an absent render cache only on the new, independent slide.
+                    if edge.reltype() == MS_DIAGRAM_DRAWING_REL {
+                        continue;
+                    }
+                    return Err(Error::Relationship(format!(
+                        "cannot copy {} through {} because {} is missing",
+                        name.as_str(),
+                        edge.reltype(),
+                        target.as_str()
+                    )));
+                }
+                queue.push_back(target);
             }
-            queue.push_back(target);
-        }
-        Ok(())
+            Ok(())
+        })
     })?;
     let mut names: Vec<_> = seen.into_iter().collect();
     names.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));

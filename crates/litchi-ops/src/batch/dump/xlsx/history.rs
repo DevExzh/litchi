@@ -431,6 +431,12 @@ pub(super) fn estimate(items: &[BatchItem<'static>]) -> Bound {
                             .map_or(0, |r| 512 * r.columns() as usize);
                     },
                     Some("comment") => n += 2048 + 8 * len,
+                    Some("chart") => {
+                        // The chart, its style and colour parts and the frame.
+                        n += 1536;
+                        more += 12 * 1024 + 32 * len;
+                        additional += 4 * more;
+                    },
                     Some("hyperlink") => n += 1536,
                     Some("namedrange") => n += 256,
                     _ => {},

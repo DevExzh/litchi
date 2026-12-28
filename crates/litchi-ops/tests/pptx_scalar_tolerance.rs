@@ -238,3 +238,38 @@ fn malformed_strict_scalars_keep_their_error_class() {
         }
     }
 }
+
+#[test]
+fn transition_readback_omits_absent_repaired_and_fractional_times() {
+    for (attrs, speed, duration) in [
+        ("", None, None),
+        (r#"spd="bad" dur="600""#, None, Some("600")),
+        (r#"spd="med" dur="2147483648""#, Some("med"), None),
+        (r#"spd="fast" dur="400" t:dur="bad""#, Some("fast"), None),
+        (r#"t:dur="0.25""#, None, None),
+        (r#"advTm="bad" t:dur="250" dur="bad""#, None, Some("250")),
+    ] {
+        let xml = format!(
+            r#"</p:cSld><p:transition xmlns:t="http://schemas.microsoft.com/office/powerpoint/2010/main" {attrs}><p:fade/></p:transition>"#
+        );
+        let bytes = rewritten("/slide[1]", "</p:cSld>", &xml);
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file =
+                open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode)).unwrap();
+            let slide = file.get("/slide[1]").unwrap();
+            for (k, expected) in [
+                ("transition", Some("fade")),
+                ("transitionSpeed", speed),
+                ("transitionDuration", duration),
+            ] {
+                let actual = slide
+                    .view()
+                    .format()
+                    .unwrap()
+                    .find(|p| p.key() == k)
+                    .map(|p| p.value().to_string());
+                assert_eq!(actual.as_deref(), expected, "{attrs} {k}");
+            }
+        }
+    }
+}

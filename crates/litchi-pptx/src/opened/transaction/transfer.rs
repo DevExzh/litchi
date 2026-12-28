@@ -185,8 +185,13 @@ impl Transfer<'_> {
             }
             relationships.push(relationship.clone());
         }
-        let mapping =
-            plan_transfer_roots(self.source, self.reserved, roots, self.max_parts, duplicate)?;
+        let mapping = plan_transfer_roots(
+            self.source,
+            self.reserved,
+            &roots,
+            self.max_parts,
+            duplicate,
+        )?;
 
         publish_transfer(self.source, candidate, &mapping)?;
         let destination_xml = candidate.get_part(&destination.part_name)?.blob();
