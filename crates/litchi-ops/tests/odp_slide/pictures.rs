@@ -44,6 +44,7 @@ fn add_embeds_once_and_preserves_accessibility() {
         );
         let bytes = next.to_bytes().unwrap();
         let content = xml(next);
+        assert!(content.contains("<svg:desc>Red &amp; blue</svg:desc>"));
         if bytes.starts_with(b"PK") {
             let zip = litchi_odf_common::core::package::Package::new(&bytes).unwrap();
             let manifest = zip.manifest();
@@ -371,4 +372,75 @@ fn crop_checks_the_header_in_a_large_deflated_member() {
         .unwrap_err();
     assert_eq!(error.code(), litchi_ops::Code::InvalidValue);
     assert_eq!(error.property_wire(), Some("cropLeft"));
+}
+
+#[test]
+fn alternative_text_is_independent_of_the_picture_title() {
+    let original = r#"<d:frame><d:image xlink:href="Pictures/test.png"/><svg:title>Caption</svg:title><svg:desc xml:lang="en">Summary</svg:desc></d:frame>"#;
+    for file in presentations(&FLAT.replace("<p:notes>", &format!("{original}<p:notes>"))) {
+        check(&file, PATH, "alt", "Summary");
+        let edited = file
+            .set(PATH, props! {Key::wire("alt")=>"Revised"})
+            .unwrap();
+        assert!(xml(&edited).contains(
+            r#"<svg:title>Caption</svg:title><svg:desc xml:lang="en">Revised</svg:desc>"#
+        ));
+        let same = edited
+            .set(PATH, props! {Key::wire("alt")=>"Revised"})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn dump_reports_omitted_text_styles_and_fills_once_per_slide() {
+    let mut file = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for _ in 0..2 {
+        file = file
+            .add(
+                FIRST,
+                NewNode::wire("shape")
+                    .prop(Key::wire("text"), "abc")
+                    .prop(Key::wire("width"), "8cm")
+                    .prop(Key::wire("height"), "3cm")
+                    .prop(Key::wire("fill"), "123456")
+                    .prop(Key::wire("italic"), true),
+            )
+            .unwrap()
+            .file;
+    }
+    let dump = file.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    for kind in [
+        "text formatting",
+        "fills",
+        "other unsupported content",
+        "on /slide[1]",
+    ] {
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|e| e.to_string().contains(kind))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn skipped_frames_still_warn_about_their_fills() {
+    let source = FLAT
+        .replace("</office:automatic-styles>",r##"<style:style style:name="G" style:family="graphic"><style:graphic-properties d:fill="solid" d:fill-color="#123456"/></style:style></office:automatic-styles>"##)
+        .replace(r#"<d:frame p:class="title">"#, r#"<d:frame d:style-name="G">"#);
+    for file in presentations(&source) {
+        let dump = file.dump().unwrap();
+        let fills: Vec<_> = dump
+            .warnings()
+            .iter()
+            .map(ToString::to_string)
+            .filter(|s| s.contains("fills"))
+            .collect();
+        assert_eq!(fills.len(), 1);
+        assert!(fills[0].ends_with("on /slide[1]"));
+    }
 }

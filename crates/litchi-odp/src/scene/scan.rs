@@ -1,6 +1,9 @@
 //! The one-pass scanner behind [`Scene::parse`](super::Scene::parse).
 
 mod inline;
+mod projection;
+use projection::Index;
+pub(super) use projection::Piece;
 
 use std::ops::Range;
 
@@ -35,7 +38,7 @@ const MAX_DEPTH: usize = 1024;
 /// Most pages, and most objects per container, the scanner records.
 const MAX_ITEMS: usize = 1 << 20;
 /// Largest `text:s` count the projection expands, as the slide parser.
-const MAX_SPACES: usize = 1_000_000;
+pub(super) const MAX_SPACES: usize = 1_000_000;
 
 /// What the element at one depth is to the scanner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +77,8 @@ enum Frame {
     Run,
     /// An element inside a tracked run or a text control.
     InRun,
+    /// An explicit space, tab or break owns both its start and end tag.
+    Control,
     /// A subtree whose text the projection excludes.
     Opaque,
     /// An object's `svg:title`.
@@ -84,48 +89,50 @@ enum Frame {
     AutomaticStyles,
 }
 
+pub(super) fn xml_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n')
+}
+
 /// The slide parser's paragraph text rules.
 #[derive(Default)]
-pub(super) struct Projection {
-    value: String,
+pub(crate) struct Projection {
+    pub(crate) value: String,
     trailing_collapsible_space: bool,
 }
 
 impl Projection {
-    pub(super) fn push_text(&mut self, text: &str) {
-        for character in text.chars() {
-            if character.is_whitespace() {
-                if !self.value.is_empty()
-                    && !self
-                        .value
-                        .chars()
-                        .next_back()
-                        .is_some_and(char::is_whitespace)
-                {
-                    self.value.push(' ');
-                    self.trailing_collapsible_space = true;
-                }
+    fn flush(&mut self) {
+        if self.trailing_collapsible_space {
+            self.value.push(' ');
+            self.trailing_collapsible_space = false;
+        }
+    }
+
+    pub(crate) fn push_text(&mut self, text: &str) {
+        for ch in text.chars() {
+            if xml_space(ch) {
+                self.trailing_collapsible_space = !self.value.is_empty();
             } else {
-                self.value.push(character);
-                self.trailing_collapsible_space = false;
+                self.flush();
+                self.value.push(ch);
             }
         }
     }
 
-    pub(super) fn push_explicit(&mut self, character: char, count: usize) {
-        self.value.extend(std::iter::repeat_n(character, count));
-        self.trailing_collapsible_space = false;
+    pub(crate) fn push_explicit(&mut self, character: char, count: usize) {
+        if count > 0 {
+            self.flush();
+            self.value.extend(std::iter::repeat_n(character, count));
+        }
     }
 
-    pub(super) fn finish(mut self) -> String {
-        if self.trailing_collapsible_space {
-            self.value.pop();
-        }
+    pub(crate) fn finish(self) -> String {
         self.value
     }
 }
 
 struct PageBuilder {
+    comments: bool,
     start: usize,
     start_tag: Range<usize>,
     name: Option<String>,
@@ -203,12 +210,16 @@ struct ParagraphBuilder {
 }
 
 struct RunBuilder {
+    protected: bool,
+    outside: bool,
+    link_depth: usize,
+    title: Option<Range<usize>>,
     kind: RunKind,
     start: usize,
     content_start: usize,
     content_end: usize,
     style_name: Option<String>,
-    href: Option<String>,
+    href: Option<std::sync::Arc<str>>,
     text: Projection,
     /// The direct children of the run element (controls included), its
     /// first one, and whether character data sits directly in it: a span
@@ -234,6 +245,10 @@ struct Child {
 impl RunBuilder {
     fn new(kind: RunKind, start: usize, content_start: usize, content_end: usize) -> Self {
         Self {
+            protected: false,
+            outside: false,
+            link_depth: 0,
+            title: None,
             kind,
             start,
             content_start,
@@ -289,6 +304,7 @@ enum RootPhase {
 }
 
 struct Scanner<'x> {
+    inline: Option<Index>,
     /// Bytes skipped before the scanned text (a byte-order mark).
     base: usize,
     reader: NsReader<&'x [u8]>,
@@ -298,6 +314,7 @@ struct Scanner<'x> {
     objects: Vec<ObjectBuilder>,
     stories: Vec<StoryBuilder>,
     paragraph: Option<ParagraphBuilder>,
+    last_href: Option<std::sync::Arc<str>>,
     table: Option<TableBuilder>,
     cells: Vec<CellBuilder>,
     alt: Option<String>,
@@ -311,6 +328,10 @@ struct Scanner<'x> {
 }
 
 pub(super) fn scan(xml: &str) -> Result<Scene> {
+    read(xml, None)
+}
+
+fn read(xml: &str, inline: Option<Index>) -> Result<Scene> {
     if xml.len() > MAX_XML_BYTES {
         return Err(invalid("ODP content exceeds the 128 MiB scene limit"));
     }
@@ -321,6 +342,7 @@ pub(super) fn scan(xml: &str) -> Result<Scene> {
     let mut reader = NsReader::from_str(body);
     reader.config_mut().check_end_names = true;
     let mut scanner = Scanner {
+        inline,
         base,
         reader,
         frames: Vec::new(),
@@ -329,6 +351,7 @@ pub(super) fn scan(xml: &str) -> Result<Scene> {
         objects: Vec::new(),
         stories: Vec::new(),
         paragraph: None,
+        last_href: None,
         table: None,
         cells: Vec::new(),
         alt: None,
@@ -341,6 +364,7 @@ pub(super) fn scan(xml: &str) -> Result<Scene> {
     };
     scanner.run()?;
     Ok(Scene {
+        inline: scanner.inline.map_or_else(Vec::new, |index| index.pieces),
         pages: scanner.pages,
         prefixes: scanner.prefixes,
         body_end: scanner.body_end,
@@ -427,6 +451,12 @@ impl Scanner<'_> {
                     Some(TEXT_NS) => Some(TEXT_NS),
                     Some(DRAW_NS) => Some(DRAW_NS),
                     Some(OFFICE_NS) => Some(OFFICE_NS),
+                    Some(ns)
+                        if ns == litchi_odf_common::namespace::OFFICEOOONS.as_bytes()
+                            && tag.local_name().as_ref() == b"annotation" =>
+                    {
+                        Some(OFFICE_NS)
+                    },
                     Some(PRESENTATION_NS) => Some(PRESENTATION_NS),
                     Some(SVG_NS) => Some(SVG_NS),
                     Some(TABLE_NS) => Some(TABLE_NS),
@@ -456,7 +486,17 @@ impl Scanner<'_> {
                         .ok_or_else(|| invalid("ODP content has an unmatched end tag"))?;
                     self.close(frame, start, start, end, false)?;
                 },
-                Event::Text(text) => self.text(&decode_text(&text)?, start, end),
+                Event::Text(text) => {
+                    if self.inline.is_some() && self.paragraph.is_some() {
+                        self.literal(
+                            std::str::from_utf8(text.as_ref())
+                                .map_err(|e| invalid(e.to_string()))?,
+                            start,
+                        );
+                    } else {
+                        self.text(&decode_text(&text)?, start, end);
+                    }
+                },
                 Event::CData(data) => {
                     let text = std::str::from_utf8(&data)
                         .map_err(|error| invalid(format!("invalid ODP CDATA: {error}")))?
@@ -521,6 +561,12 @@ impl Scanner<'_> {
             RootPhase::Rooted => {},
         }
         let parent = self.parent();
+        if local == b"annotation"
+            && ns == Some(OFFICE_NS)
+            && let Some(page) = &mut self.page
+        {
+            page.comments = true;
+        }
         // Inside a paragraph: runs, controls and opaque inline content.
         match parent {
             Some(Frame::Paragraph) => {
@@ -529,7 +575,7 @@ impl Scanner<'_> {
             Some(Frame::Run | Frame::InRun) => {
                 return self.open_run_child(ns, local, element, start, end);
             },
-            Some(Frame::Opaque) => return Ok(Frame::Opaque),
+            Some(Frame::Opaque | Frame::Control) => return Ok(Frame::Opaque),
             Some(Frame::Title | Frame::Description) => return Ok(Frame::Opaque),
             _ => {},
         }
@@ -658,6 +704,7 @@ impl Scanner<'_> {
             return Err(invalid("ODP content exceeds the scene page limit"));
         }
         self.page = Some(PageBuilder {
+            comments: false,
             start,
             start_tag: start..end,
             name: self.attribute(element, DRAW_NS, b"name")?,
@@ -1051,21 +1098,32 @@ impl Scanner<'_> {
     }
 
     fn text(&mut self, text: &str, start: usize, end: usize) {
-        match self.parent() {
+        let parent = self.parent();
+        let index = &mut self.inline;
+        let mut push = |paragraph: &mut Projection, run: &mut Projection| {
+            if let Some(index) = index {
+                paragraph.indexed(run, text, start..end, index);
+            } else {
+                paragraph.push_pair(run, text);
+            }
+        };
+        match parent {
             Some(Frame::Paragraph) => {
                 if let Some(paragraph) = &mut self.paragraph {
                     let plain = paragraph
                         .plain
                         .get_or_insert_with(|| RunBuilder::new(RunKind::Text, start, start, end));
                     plain.content_end = end;
-                    paragraph.text.push_pair(&mut plain.text, text);
+                    push(&mut paragraph.text, &mut plain.text);
                 }
             },
             Some(frame @ (Frame::Run | Frame::InRun)) => {
                 if let Some(paragraph) = &mut self.paragraph {
                     if let Some(run) = &mut paragraph.run {
-                        paragraph.text.push_pair(&mut run.text, text);
+                        push(&mut paragraph.text, &mut run.text);
                         run.direct_text |= frame == Frame::Run;
+                        run.outside |=
+                            run.link_depth == 0 && !text.trim_matches(xml_space).is_empty();
                     } else {
                         paragraph.text.push_text(text);
                     }
@@ -1205,7 +1263,22 @@ impl Scanner<'_> {
                     }
                 }
             },
+            Frame::Control => {
+                if !empty {
+                    if let Some(piece) = self.inline.as_mut().and_then(|v| v.pieces.last_mut()) {
+                        piece.source.end = end;
+                    }
+                    if let Some(plain) = self.paragraph.as_mut().and_then(|p| p.plain.as_mut()) {
+                        plain.content_end = end;
+                    }
+                }
+            },
             Frame::InRun | Frame::Opaque => {
+                if let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut())
+                    && run.link_depth == self.frames.len() + 1
+                {
+                    run.link_depth = 0;
+                }
                 // The first direct child of a run closes.
                 if self.parent() == Some(Frame::Run)
                     && let Some(child) = self
@@ -1240,6 +1313,7 @@ impl Scanner<'_> {
             Some(page.insertion)
         };
         self.pages.push(Page {
+            comments: page.comments,
             range: page.start..end,
             start_tag: page.start_tag,
             empty,
@@ -1297,6 +1371,9 @@ impl Scanner<'_> {
 
     fn close_paragraph(&mut self, content_end: usize, end: usize, empty: bool) {
         self.finish_plain();
+        if let Some(index) = &mut self.inline {
+            index.pending = None;
+        }
         let Some(paragraph) = self.paragraph.take() else {
             return;
         };

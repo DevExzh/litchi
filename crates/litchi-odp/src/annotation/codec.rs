@@ -1,15 +1,18 @@
 //! Bounded presentation annotation scanning and span-preserving XML edits.
 
+mod comment;
 use super::model::{Anchor, Info, Position};
 use super::package::rebuild;
 use super::validation::{
     MAX_ANNOTATIONS, MAX_EVENTS, MAX_FRAGMENT_BYTES, MAX_XML_BYTES, bounds, invalid,
     validate_anchor, validate_annotation,
 };
+use crate::attributes::Bindings;
 use crate::core::OwnedPackage;
+use crate::scene::Fragment;
 use litchi_core::{Error, Result};
-use litchi_odf_common::XmlStreamLimits;
 use litchi_odf_common::annotation::{Annotation, Builder};
+use litchi_odf_common::{XmlStreamLimits, namespace::OFFICEOOONS};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
@@ -43,6 +46,8 @@ struct Site {
 }
 
 struct Record {
+    open_end: usize,
+    children: Vec<std::ops::Range<usize>>,
     span: Span,
     annotation: Annotation,
     position: Position,
@@ -109,6 +114,39 @@ pub(crate) fn find(content: &str, name: &str, limits: &XmlStreamLimits) -> Resul
         .find(|item| item.annotation.name() == Some(name)))
 }
 
+/// Replace known comment fields with independent splices so that opaque
+/// children, whitespace and unedited metadata keep their source bytes.
+pub(crate) fn comment_splice(
+    xml: &str,
+    page: usize,
+    index: Option<usize>,
+    annotation: &Annotation,
+) -> Result<Vec<(std::ops::Range<usize>, Fragment)>> {
+    let limits = XmlStreamLimits::default();
+    let parsed = scan(xml, &limits)?;
+    if let Some(i) = index {
+        return parsed
+            .records
+            .get(i)
+            .ok_or_else(|| bounds(i, parsed.records.len()))?
+            .patch(xml, annotation, &limits);
+    }
+    let fragment = serialize_like(annotation, &limits, parsed.records.first())?;
+    validate_new_name(&parsed, annotation.name())?;
+    let site = site_for(&parsed, &Position::Page { index: page })?;
+    if let Some(at) = site.span.close_start {
+        return Ok(vec![(at..at, Fragment::Markup(fragment))]);
+    }
+    let range = site.span.start..site.span.end;
+    let open = xml[range.clone()]
+        .strip_suffix("/>")
+        .ok_or_else(|| invalid_error("invalid empty presentation anchor"))?;
+    Ok(vec![(
+        range,
+        Fragment::Markup(format!("{open}>{fragment}</{}>", site.span.qname)),
+    )])
+}
+
 /// Add an annotation at a validated page or shape anchor.
 pub(crate) fn add(
     package: &OwnedPackage,
@@ -122,14 +160,16 @@ pub(crate) fn add(
     let parsed = scan(content, limits)?;
     validate_new_name(&parsed, annotation.name())?;
     let site = site_for(&parsed, anchor.position())?;
-    let fragment = serialize(annotation, limits)?;
+    let fragment = serialize_like(annotation, limits, parsed.records.first())?;
     let updated = insert_child(content, site, &fragment)?;
     let index = parsed
         .records
         .iter()
-        .filter(|record| record.span.start < site.span.start)
+        .filter(|record| record.span.start < site.span.end)
         .count();
-    scan(&updated, limits)?;
+    if scan(&updated, limits)?.records.len() != parsed.records.len() + 1 {
+        return invalid("added ODP annotation is missing");
+    }
     rebuild(package, &updated).map(|bytes| (bytes, index))
 }
 
@@ -156,10 +196,12 @@ pub(crate) fn replace(
         vec![Edit {
             start: record.span.start,
             end: record.span.end,
-            replacement: serialize(annotation, limits)?,
+            replacement: serialize_like(annotation, limits, Some(record))?,
         }],
     )?;
-    scan(&updated, limits)?;
+    if scan(&updated, limits)?.records.len() != parsed.records.len() {
+        return invalid("replaced ODP annotation is missing");
+    }
     rebuild(package, &updated)
 }
 
@@ -227,6 +269,14 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
         if events > MAX_EVENTS.min(limits.max_events()) {
             return invalid("presentation XML exceeds the event limit");
         }
+        if let Some(Frame {
+            kind: FrameKind::Annotation { record },
+            ..
+        }) = frames.last()
+            && matches!(event, Event::Start(_) | Event::Empty(_))
+        {
+            records[*record].children.push(start..end);
+        }
         match event {
             Event::Start(element) => {
                 let changes =
@@ -243,6 +293,8 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
                     let position = current_position(&frames, &sites)?;
                     let record = records.len();
                     records.push(Record {
+                        open_end: end,
+                        children: Vec::new(),
                         span: Span {
                             start,
                             end: 0,
@@ -308,6 +360,8 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
                     let builder =
                         Builder::new(&element, reader.decoder(), namespaces.clone(), limits)?;
                     records.push(Record {
+                        open_end: end,
+                        children: Vec::new(),
                         span: Span {
                             start,
                             end,
@@ -357,6 +411,14 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
                     @ (FrameKind::Page { .. } | FrameKind::Shape { .. } | FrameKind::Other) => {
                         for active in &mut builders {
                             active.builder.end_element()?;
+                        }
+                        if let Some(Frame {
+                            kind: FrameKind::Annotation { record },
+                            ..
+                        }) = frames.last()
+                            && let Some(child) = records[*record].children.last_mut()
+                        {
+                            child.end = end;
                         }
                         finish_site(&kind, start, end, &mut sites);
                     },
@@ -574,6 +636,43 @@ fn validate_new_name_except(scan: &Scan, name: Option<&str>, except: usize) -> R
     Ok(())
 }
 
+// The shared writer emits office:annotation. Preserve the producer's
+// namespace on replacements and use the same dialect for new comments.
+fn serialize_like(
+    annotation: &Annotation,
+    limits: &XmlStreamLimits,
+    model: Option<&Record>,
+) -> Result<String> {
+    let mut xml = serialize(annotation, limits)?;
+    let name = model.map_or("office:annotation", |r| r.span.qname.as_str());
+    let prefix = name.split_once(':').map_or("", |(p, _)| p);
+    let uri = model
+        .and_then(|r| r.annotation.namespaces().get(prefix))
+        .map_or(OFFICE, String::as_str);
+    // The serialized children may need the old annotation prefix for
+    // Dublin Core, SVG or text. Reserve the element's name after writing them.
+    let mut scope = Bindings::default();
+    scope.enter(
+        &xml[..=xml
+            .find('>')
+            .ok_or_else(|| invalid_error("missing annotation tag"))?],
+    );
+    let prefix = scope.available(prefix, uri);
+    let (name, binding) = if prefix.is_empty() {
+        ("annotation".to_owned(), "xmlns".to_owned())
+    } else {
+        (format!("{prefix}:annotation"), format!("xmlns:{prefix}"))
+    };
+    let needs_binding = scope.uri(&prefix) != Some(uri);
+    let end = xml.len() - "office:annotation>".len();
+    xml.replace_range(end..xml.len() - 1, &name);
+    xml.replace_range(1..1 + "office:annotation".len(), &name);
+    if needs_binding {
+        xml.insert_str(1 + name.len(), &format!(r#" {binding}="{uri}""#));
+    }
+    Ok(xml)
+}
+
 pub(super) fn serialize(annotation: &Annotation, limits: &XmlStreamLimits) -> Result<String> {
     let mut annotated = annotation.clone();
     for (prefix, uri) in [
@@ -716,7 +815,9 @@ fn attribute(
 
 fn namespace(resolved: &ResolveResult<'_>) -> NamespaceKind {
     match resolved {
-        ResolveResult::Bound(Namespace(namespace)) if *namespace == OFFICE_NS => {
+        ResolveResult::Bound(Namespace(namespace))
+            if *namespace == OFFICE_NS || *namespace == OFFICEOOONS.as_bytes() =>
+        {
             NamespaceKind::Office
         },
         ResolveResult::Bound(Namespace(namespace)) if *namespace == DRAW_NS => NamespaceKind::Draw,

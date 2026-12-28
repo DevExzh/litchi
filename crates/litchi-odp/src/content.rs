@@ -3,6 +3,8 @@
 //! These values deliberately model authored presentation objects rather than
 //! executable form behavior. Package mutation is owned by [`crate::edit`].
 
+mod table;
+
 use litchi_core::{Error, Result, xml::escape_xml};
 use litchi_odf_common::core::{AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication};
 use litchi_odf_common::package::{
@@ -132,6 +134,7 @@ pub(crate) enum ObjectKind {
 
 #[derive(Clone)]
 pub(crate) enum Operation {
+    PutTable(std::sync::Arc<table::Placement>),
     AddObject {
         page: usize,
         kind: ObjectKind,
@@ -805,22 +808,18 @@ impl Paragraph {
         optional_attribute(&mut output, "text:style-name", self.style_name())?;
         output.push('>');
         for run in self.runs() {
-            if let Some(href) = run.href() {
-                output.push_str("<text:a xlink:type=\"simple\" xlink:href=\"");
-                output.push_str(&escape_xml(href));
-                output.push_str("\">");
-            }
             if let Some(style) = run.style_name() {
                 output.push_str("<text:span text:style-name=\"");
                 output.push_str(&escape_xml(style));
                 output.push_str("\">");
             }
-            output.push_str(&escape_xml(run.text()));
+            if let Some(href) = run.href() {
+                crate::scene::linked_text(&mut output, run.text(), href)?;
+            } else {
+                output.push_str(&escape_xml(run.text()));
+            }
             if run.style_name().is_some() {
                 output.push_str("</text:span>");
-            }
-            if run.href().is_some() {
-                output.push_str("</text:a>");
             }
         }
         output.push_str("</text:p>");
@@ -1017,19 +1016,29 @@ impl Table {
         &self.rows
     }
 
-    pub(crate) fn xml(&self) -> Result<String> {
+    pub(crate) fn grid_xml(
+        &self,
+        column: &str,
+        row_style: &str,
+        width: usize,
+        height: usize,
+    ) -> Result<String> {
         let mut output = format!(
-            "<draw:frame xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" draw:name=\"{}\"><table:table table:name=\"{}\"",
+            "<draw:frame xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" svg:x=\"1cm\" svg:y=\"6cm\" svg:width=\"{width}cm\" svg:height=\"{height}cm\" xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" draw:name=\"{}\"><table:table table:name=\"{}\"",
             escape_xml(&self.name),
             escape_xml(&self.name)
         );
         optional_attribute(&mut output, "table:style-name", self.style_name.as_deref())?;
         output.push('>');
         for _ in 0..self.rows[0].len() {
-            output.push_str("<table:table-column/>");
+            output.push_str(&format!(
+                r#"<table:table-column table:style-name="{column}"/>"#
+            ));
         }
         for row in &self.rows {
-            output.push_str("<table:table-row>");
+            output.push_str(&format!(
+                r#"<table:table-row table:style-name="{row_style}">"#
+            ));
             for cell in row {
                 output.push_str("<table:table-cell office:value-type=\"string\"");
                 optional_attribute(&mut output, "table:style-name", cell.style_name.as_deref())?;
@@ -2240,6 +2249,7 @@ pub(crate) fn apply(source: &crate::core::OwnedPackage, operation: &Operation) -
     let content = String::from_utf8(source.get_file("content.xml")?)
         .map_err(|cause| Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {cause}")))?;
     let (updated, resources) = match operation {
+        Operation::PutTable(place) => (place(source, &content)?, Vec::new()),
         Operation::AddObject {
             page,
             kind,

@@ -2946,7 +2946,7 @@ fn synthetic_row_header(
     Ok(payload)
 }
 
-fn append_spans(payload: &mut Vec<u8>, columns: Option<&BTreeSet<u32>>) -> Result<()> {
+pub(crate) fn append_spans(payload: &mut Vec<u8>, columns: Option<&BTreeSet<u32>>) -> Result<()> {
     let mut spans = Vec::<(u32, u32)>::new();
     if let Some(columns) = columns {
         for column in columns {

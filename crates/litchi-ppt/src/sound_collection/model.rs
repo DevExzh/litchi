@@ -52,7 +52,7 @@ pub struct Sound<'a> {
     pub extension: Option<String>,
     /// Optional built-in description from `SoundBuiltinIdAtom`.
     pub builtin_id: Option<BuiltinId>,
-    /// Borrowed WAV or AIFF bytes from `SoundDataBlob`.
+    /// The complete borrowed `SoundDataBlob`, including any bytes after the audio container.
     pub data: &'a [u8],
 }
 
