@@ -161,7 +161,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     if let [node] = nodes.as_slice()
         && node.element() == Kind::Comment
     {
-        return comments::write(node, &props, limits);
+        return comments::write(node, &props, limits, false);
     }
     if nodes.iter().any(|node| node.element() == Kind::Hyperlink) {
         let changes = plan_links(file, &nodes, &props)?;

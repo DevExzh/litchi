@@ -7,8 +7,9 @@ pub(super) fn write(
     node: &Node<'_>,
     props: &Props<'_>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<WriteCommit> {
-    let change = plan(node, props, limits)?;
+    let change = plan(node, props, limits, replay)?;
     super::commit_changes(node.file(), change.as_slice(), limits)
 }
 
@@ -16,6 +17,7 @@ pub(super) fn plan(
     node: &Node<'_>,
     props: &Props<'_>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<Option<litchi_odp::scene::Change>> {
     let file = node.file();
     let current = match node.item() {
@@ -36,7 +38,9 @@ pub(super) fn plan(
                 Error::new(Code::MissingProperty, "comments require an author")
                     .with_property_wire("author")
             })?;
-        if values.comment[1].is_none() {
+        // Only a newly authored comment gets generated initials. In a
+        // dump their absence is itself part of the source metadata.
+        if !replay && values.comment[1].is_none() {
             values.comment[1] = Some(
                 author
                     .split_whitespace()

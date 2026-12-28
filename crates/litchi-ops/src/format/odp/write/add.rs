@@ -13,6 +13,7 @@ pub(crate) fn add_with_limits(
     parent: PathArg<'_>,
     node: crate::NewNode<'_>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     file.package()?;
     let nav = Nav::new(file);
@@ -47,7 +48,7 @@ pub(crate) fn add_with_limits(
                 return Err(unsupported_target("comment insertion supports end placement"));
             }
             let ordinal=super::super::node::page_comments(file,*page)?.count();
-            let commit=comments::write(&parent,node.props(),limits)?;
+            let commit=comments::write(&parent,node.props(),limits,replay)?;
             Ok((commit,drawing_path(&parent,Kind::Comment,ordinal)))
         },
         (Item::Slide(page), "notes") => text::add_notes(&parent, *page, &node, limits),

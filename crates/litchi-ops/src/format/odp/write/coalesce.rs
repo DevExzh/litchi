@@ -294,6 +294,7 @@ impl Run {
         node: &crate::NewNode<'_>,
         limits: &SemanticLimits,
         index: usize,
+        replay: bool,
     ) -> Option<crate::path::Path<'static>> {
         use super::{Item, Kind, Nav, object_kind};
         let kind = match node.kind_name() {
@@ -352,7 +353,7 @@ impl Run {
                 return None;
             }
             let Change::WriteComment { annotation, .. } =
-                super::comments::plan(&slide, node.props(), limits).ok()??
+                super::comments::plan(&slide, node.props(), limits, replay).ok()??
             else {
                 return None;
             };

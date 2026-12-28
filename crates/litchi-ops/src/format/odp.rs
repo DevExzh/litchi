@@ -648,7 +648,7 @@ impl Odp {
         node: crate::NewNode<'n>,
         limits: &crate::transaction::SemanticLimits,
     ) -> Result<(write::WriteCommit, crate::path::Path<'static>)> {
-        write::add_with_limits(self, parent, node, limits)
+        write::add_with_limits(self, parent, node, limits, false)
     }
 
     /// Remove the selected slides, objects, paragraphs or runs.
