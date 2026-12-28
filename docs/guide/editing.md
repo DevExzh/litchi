@@ -282,6 +282,8 @@ Use `set` to change the name, caption, position, button height, column
 count or built-in light or dark style. Changing `pivotTable` keeps the
 field. Choose another field by adding a new slicer. Removing the last
 view releases its pivot slicer cache. Select the visible items in Excel.
+When several reports share a slicer cache, adding another view reuses it.
+In that case `get` omits `pivotTable` because there is no single target.
 
 ## Chart presets
 

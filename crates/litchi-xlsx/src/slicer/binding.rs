@@ -13,7 +13,7 @@ pub struct Binding {
     pub field: String,
     /// Present for a cache connected to a single report.
     pub pivot_table: Option<String>,
-    pub(crate) tab_id: Option<u32>,
+    pub(crate) connected: bool,
     pub pivot_cache_id: Option<u32>,
     pub item_count: Option<u32>,
     /// All the buttons in a tabular cache are selected.
@@ -41,7 +41,7 @@ pub struct Change {
 
 // Cache data may contain millions of item labels. Read only the attributes
 // needed by the sheet and share the result between views of the same cache.
-pub(crate) fn binding(xml: &[u8]) -> Result<(String, Binding)> {
+pub(crate) fn binding(xml: &[u8], target: Option<(u32, &str)>) -> Result<(String, Binding)> {
     let mut reader = NsReader::from_reader(xml);
     let mut name = String::new();
     let mut value = Binding::default();
@@ -61,8 +61,15 @@ pub(crate) fn binding(xml: &[u8]) -> Result<(String, Binding)> {
                 },
                 b"pivotTable" => {
                     pivots += 1;
-                    value.tab_id = attribute(&tag, b"tabId").and_then(|v| v.parse().ok());
+                    let tab = attribute(&tag, b"tabId").and_then(|v| v.parse().ok());
                     value.pivot_table = attribute(&tag, b"name");
+                    if let Some((id, name)) = target {
+                        value.connected |= tab == Some(id)
+                            && value
+                                .pivot_table
+                                .as_ref()
+                                .is_some_and(|p| crate::sheet::equivalent(p, name));
+                    }
                 },
                 b"tabular" => {
                     value.pivot_cache_id =
@@ -122,7 +129,7 @@ pub(crate) fn controls(
             continue;
         };
         optional(read(&uri, &mut |xml| {
-            let (name, b) = binding(xml)?;
+            let (name, b) = binding(xml, None)?;
             bindings.insert(key(&name), Arc::new(b));
             Ok(())
         }))?;

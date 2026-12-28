@@ -52,11 +52,8 @@ pub(super) fn connect(
     let mut uid = false;
     for cache in caches(stage)? {
         let xml = stage.blob(&cache)?;
-        let (name, binding) = crate::slicer::binding(xml)?;
-        if binding.tab_id == Some(tab)
-            && binding.pivot_table.as_deref() == Some(table.name.as_str())
-            && equivalent(&binding.field, field)
-        {
+        let (name, binding) = crate::slicer::binding(xml, Some((tab, &table.name)))?;
+        if binding.connected && equivalent(&binding.field, field) {
             return Ok((name, field.to_owned()));
         }
         uid |= memchr::memmem::find(xml, b":uid=").is_some();
@@ -162,7 +159,7 @@ pub(super) fn release(stage: &mut Staged, name: &str) -> Result<()> {
         return Ok(());
     }
     for uri in caches(stage)? {
-        let (old, binding) = crate::slicer::binding(stage.blob(&uri)?)?;
+        let (old, binding) = crate::slicer::binding(stage.blob(&uri)?, None)?;
         if equivalent(&old, name) && binding.pivot_cache_id.is_some() {
             let owner = stage.opc().main_document_part()?.partname().clone();
             links::link(stage, &owner, &uri, true, false)?;

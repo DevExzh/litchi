@@ -345,3 +345,24 @@ fn dependent_pivot_message_names_the_control_without_requiring_excel() {
         "{e}"
     );
 }
+
+#[test]
+fn a_cache_connected_to_two_reports_is_reused() {
+    let first = PIVOT.replace("\"position\":", "\"name\":\"Sales\",\"position\":");
+    let second = first.replace("Sales", "Other").replace("B2", "B20");
+    let file = run(&sales(), &format!("[{first},{second},{ADD}]"));
+    let file = markup::edited(
+        &file,
+        &[("/xl/slicerCaches/slicerCache1.xml", &|s| {
+            s.replace(
+                "</pivotTables>",
+                r#"<pivotTable tabId="2" name="Other"/></pivotTables>"#,
+            )
+        })],
+    );
+    let next = ADD
+        .replace("Regions", "Also")
+        .replace("pivottable[1]", "pivottable[2]");
+    let f = run(&file, &format!("[{next}]"));
+    assert_eq!(parts(&f, "slicerCache").len(), 1);
+}
