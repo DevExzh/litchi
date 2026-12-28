@@ -173,9 +173,9 @@ fn a_damaged_sound_does_not_hide_its_neighbours() {
     }
     let original = builder.build().unwrap().to_bytes().unwrap();
     let at = original.windows(WAV.len()).position(|w| w == WAV).unwrap();
-    for byte in [0, 4] {
+    for (byte, value) in [(0, 0), (4, 3), (4, 39)] {
         let mut ppt = original.clone();
-        ppt[at + byte] = 0;
+        ppt[at + byte] = value;
         let result = convert_ok(&ppt, FileFormat::Pptx, "damaged middle sound");
         let mut parts = wave_parts(&result.output);
         parts.sort();
@@ -205,8 +205,10 @@ fn a_damaged_sound_does_not_hide_its_neighbours() {
         let inventory = pres.sound_inventory().unwrap().unwrap();
         assert_eq!(inventory.sounds.len(), 3);
         assert_eq!(inventory.sounds[1].name, "chime.wav");
-        assert!(inventory.sounds[1].data.is_empty());
-        assert!(pres.embedded_sounds().is_err());
+        assert_eq!(inventory.sounds[1].data, &ppt[at..at + WAV.len()]);
+        if byte == 4 {
+            assert_eq!(pres.embedded_sounds().unwrap().unwrap(), inventory);
+        }
         assert!(matches!(
             convert(&ppt, FileFormat::Pptx, &Options::new().on_loss(OnLoss::Fail)),
             Err(Error::LossRefused { finding }) if finding.location == dropped.location

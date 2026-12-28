@@ -15,15 +15,17 @@ const MAX_NAME_UNITS: usize = 1_024;
 const MAX_ID_DIGITS: usize = 10;
 
 impl<'a> Collection<'a> {
-    /// Parse one strict `SoundCollectionContainer` without copying sound data.
+    /// Parse one `SoundCollectionContainer` and check the audio signatures.
+    /// The outer record bounds the borrowed sound data, even if the audio
+    /// header declares an incorrect size.
     ///
     /// # Errors
     ///
     /// Returns an error if the input cannot be read or is malformed.
     pub fn parse(record: &'a Record) -> Result<Self> {
         let collection = Self::inventory(record)?;
-        if collection.sounds.iter().any(|sound| sound.data.is_empty()) {
-            return corrupted("SoundDataBlob has an invalid RIFF/WAVE or FORM/AIFF header");
+        for sound in &collection.sounds {
+            sound.check_signature()?;
         }
         Ok(collection)
     }
@@ -81,7 +83,7 @@ impl<'a> Collection<'a> {
                 RecordType::Sound,
                 "SoundContainer",
             )?;
-            let mut parsed = parse_sound(sound.data)?;
+            let parsed = parse_sound(sound.data)?;
             if parsed.id > sound_id_seed {
                 return corrupted(format!(
                     "sound ID {} exceeds soundIdSeed {sound_id_seed}",
@@ -96,10 +98,6 @@ impl<'a> Collection<'a> {
             })?;
             if aggregate > MAX_AGGREGATE_SOUND_BYTES {
                 return corrupted("embedded sounds exceed 256 MiB aggregate");
-            }
-            // Charge the complete blob first, including any unusable bytes.
-            if !valid_audio_header(parsed.data) {
-                parsed.data = &[];
             }
             sounds.push(parsed);
         }
@@ -296,13 +294,47 @@ fn parse_cstring(
     Ok(value)
 }
 
-fn valid_audio_header(data: &[u8]) -> bool {
-    data.len() >= 12
-        && match (&data[..4], &data[8..12]) {
-            (b"RIFF", b"WAVE") => data[4..8] == ((data.len() - 8) as u32).to_le_bytes(),
-            (b"FORM", b"AIFF" | b"AIFC") => true,
-            _ => false,
+impl Sound<'_> {
+    pub(crate) fn check_signature(&self) -> Result<()> {
+        if wave_size(self.data).is_none() && !is_aiff(self.data) {
+            return corrupted("SoundDataBlob is not a RIFF/WAVE or FORM/AIFF container");
         }
+        Ok(())
+    }
+}
+
+fn is_aiff(data: &[u8]) -> bool {
+    data.len() >= 12 && &data[..4] == b"FORM" && matches!(&data[8..12], b"AIFF" | b"AIFC")
+}
+
+fn wave_size(data: &[u8]) -> Option<u32> {
+    if data.get(..4)? != b"RIFF" || data.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    Some(u32::from_le_bytes(data[4..8].try_into().ok()?))
+}
+
+/// Bound the WAV chunks for conversion without trimming the stored blob.
+/// RIFF counts the WAVE tag and its children, excluding any trailing tags.
+/// Streaming writers use zero or all ones for an unknown length.
+#[doc(hidden)]
+#[must_use]
+pub fn wave_chunks(data: &[u8]) -> Option<&[u8]> {
+    let end = match wave_size(data)? {
+        0 | u32::MAX => data.len() - 8,
+        size => size as usize,
+    };
+    data[8..].get(4..end)
+}
+
+pub(crate) fn audio_extension(data: &[u8]) -> Option<&'static str> {
+    if wave_chunks(data).is_some() {
+        Some(".WAV")
+    } else if is_aiff(data) {
+        Some(".AIF")
+    } else {
+        None
+    }
 }
 
 fn require_header(

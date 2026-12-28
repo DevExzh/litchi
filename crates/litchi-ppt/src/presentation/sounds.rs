@@ -6,7 +6,8 @@ use crate::package::{Error, Result};
 use crate::sound_collection::Collection;
 
 impl Presentation {
-    /// Return the strictly validated document-level embedded sound collection.
+    /// Read the embedded sound collection, checking record structure and audio signatures.
+    /// The raw data remains readable when a WAV declares an incorrect size.
     ///
     /// Sound bytes remain borrowed and inert. This method never decodes audio,
     /// invokes a codec, plays media, or resolves an external resource.
@@ -20,8 +21,8 @@ impl Presentation {
 
     /// List embedded sounds even when an individual audio container is damaged.
     ///
-    /// A damaged sound retains its name and identifier with an empty data slice.
-    /// Use [`Self::embedded_sounds`] to require valid audio containers throughout.
+    /// Each sound retains its name, identifier and original bytes.
+    /// Use [`Self::embedded_sounds`] to require recognized audio signatures.
     ///
     /// # Errors
     ///
