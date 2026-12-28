@@ -279,12 +279,18 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 },
                 ElementKind::Shape => added.push((shape, preceding)),
                 #[cfg(feature = "pptx")]
-                ElementKind::Table if shape.as_pptx().is_some() => added.push((shape, preceding)),
+                ElementKind::Table if shape.as_pptx().is_some() => {
+                    zooms.table();
+                    added.push((shape, preceding));
+                },
                 #[cfg(feature = "pptx")]
-                ElementKind::Picture | ElementKind::Group if zooms.capture(&shape) => {},
+                ElementKind::Picture | ElementKind::Group
+                    if zooms.capture(&shape, preceding, added.len()) => {},
                 _ => skip(&mut skipped, &shape),
             }
         }
+        #[cfg(feature = "pptx")]
+        zooms.drawings(preceding, added.len());
         // The created slide's placeholders the source slide lacks.
         for (slot, (_, used)) in placeholders.iter().enumerate().rev() {
             if !used {
@@ -441,7 +447,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     #[cfg(feature = "pptx")]
     tables.finish(out);
     #[cfg(feature = "pptx")]
-    zooms.finish(out);
+    zooms.finish(out, &tables);
     #[cfg(feature = "pptx")]
     if let Some(limit) = limit {
         out.warnings.push(

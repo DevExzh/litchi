@@ -48,7 +48,7 @@ impl Tables {
     }
 
     /// Number the tables and leave out those that a replay does not take.
-    pub(super) fn finish(mut self, out: &mut Out) {
+    pub(super) fn finish(&mut self, out: &mut Out) {
         if self.0.is_empty() {
             return;
         }
@@ -147,7 +147,16 @@ impl Tables {
         (ranks, by_rank)
     }
 
-    fn warn(self, out: &mut Out) {
+    /// Translate an input drawing position past any tables omitted on replay.
+    pub(super) fn dropped(&self) -> Vec<usize> {
+        self.0
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| (!e.kept).then_some(i))
+            .collect()
+    }
+
+    fn warn(&self, out: &mut Out) {
         let mut counts = [(0usize, None); 7];
         for entry in &self.0 {
             let omitted = !entry.kept;

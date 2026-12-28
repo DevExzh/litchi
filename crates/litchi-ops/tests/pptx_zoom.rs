@@ -473,3 +473,47 @@ fn a_zoom_yields_to_the_last_shape_when_history_is_tight() {
         }
     }
 }
+#[test]
+fn dump_keeps_captions_above_and_backgrounds_below_zooms() {
+    let mut f = deck();
+    for t in ["background", "caption", "foreground"] {
+        f = f
+            .add(
+                SOURCE,
+                NewNode::wire("shape")
+                    .with_props(wire_entries(["width=2cm", "height=1cm"]))
+                    .unwrap()
+                    .prop(Key::wire("text"), t),
+            )
+            .unwrap()
+            .file;
+    }
+    for t in [2, 3] {
+        f = f
+            .add(SOURCE, NewNode::wire("zoom").prop(Key::wire("target"), t))
+            .unwrap()
+            .file;
+    }
+    for (i, z) in [(1, 2), (2, 4)] {
+        f = f
+            .set(
+                &format!("{SOURCE}/picture[{i}]"),
+                Props::from_wire([("zorder", z)]),
+            )
+            .unwrap();
+    }
+    let dump = f.dump().unwrap().into_items();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(&dump, mode)
+            .unwrap();
+        for (i, z) in [(1, "2"), (2, "4")] {
+            assert_eq!(
+                get(replay.file(), &format!("{SOURCE}/picture[{i}]"), "zorder"),
+                z
+            );
+        }
+        assert_eq!(get(replay.file(), "/slide[1]/shape[2]", "zorder"), "3");
+    }
+}
