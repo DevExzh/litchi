@@ -8,7 +8,7 @@ const CACHE: &str = "/xl/pivotCache/pivotCacheDefinition1.bin";
 type Parts = Vec<(Kind, Vec<u8>)>;
 
 /// Write a part again with other records in the place of each record.
-fn rewrite(file: &File, part: &str, mut edit: impl FnMut(Kind, &[u8]) -> Parts) -> File {
+pub(super) fn rewrite(file: &File, part: &str, mut edit: impl FnMut(Kind, &[u8]) -> Parts) -> File {
     let mut package =
         litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
     let part = package

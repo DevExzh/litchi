@@ -43,6 +43,29 @@ impl Edit {
         Ok(path)
     }
 
+    pub(crate) fn xlsb_insertions(
+        &mut self,
+        items: &[(usize, BatchItem<'_>)],
+        run: &mut crate::format::xlsb::Insertions,
+    ) -> Result<Vec<Path<'static>>> {
+        let File::Xlsb(file) = &self.current else {
+            return Err(pending());
+        };
+        if items.len() > self.limits.max_operations().saturating_sub(self.operations) {
+            return Err(pending());
+        }
+        let budget = self
+            .limits
+            .max_snapshot_bytes()
+            .saturating_sub(self.snapshot_bytes);
+        let (commit, paths) =
+            file.insert_group(&items[0].1, run, &self.limits.with_snapshot_budget(budget))?;
+        let (step, ()) = wrap_xlsb(file, commit, ())?;
+        self.admit_published(step, Vec::new())?;
+        self.operations += paths.len();
+        Ok(paths)
+    }
+
     pub(crate) fn xlsb_group(
         &mut self,
         items: &[(usize, BatchItem<'_>)],
