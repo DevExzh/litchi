@@ -919,6 +919,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Adding shapes to older PPT files preserves the original order of document records. PPT conversions keep intact sounds when another WAV is damaged and report inconsistent G.711 headers.
 - Spreadsheet recalculation keeps space-separated numbers and numbers pasted with nonbreaking spaces as text. It also matches Excel on mixed values in conditional aggregates, blank lookup keys, error cells in statistical tests, array `TYPE` and decimal halves in `MROUND`.
 - PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports name each affected frame or control when a sound is omitted and list playback settings such as trim and volume that cannot be preserved.
 - Row and column edits in XLS and XLSX now keep merged cells and references at the last row or column aligned with Excel, and undo restores the original XLS ranges.
