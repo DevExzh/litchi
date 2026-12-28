@@ -381,3 +381,6 @@ mod roots;
 
 #[path = "doc_styles/settings.rs"]
 mod settings;
+
+#[path = "doc_styles/shading.rs"]
+mod shading;

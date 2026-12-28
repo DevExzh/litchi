@@ -887,6 +887,7 @@ pub(super) fn paragraph_layout(p: &ParagraphProperties, index: usize) -> Option<
             .foreground_color
             .map(|(r, g, b)| Value::Color(Color::rgb(r, g, b))),
         33 => Some(Value::Int(i64::from(p.shading?.pattern as u8))),
+        31 if p.shading? == Default::default() => Some(Value::Color(Color::AUTO)),
         31 => p
             .shading?
             .background_color
