@@ -90,6 +90,7 @@ pub(crate) struct WriteCommit {
 #[derive(Debug, Clone)]
 enum CellAssignment {
     Value(NativeValue),
+    Retype(crate::format::workbook::cell_type::CellType),
     Runs(super::runs::Runs),
     Clear,
     /// A formula expression without its leading `=`.

@@ -2,6 +2,7 @@
 
 use super::super::spec;
 use super::cell_format::format_error;
+use super::typed;
 use super::{
     Access, CELL_WRITE_TABLE, CellAppearance, CellAssignment, CellPlan, CellSetter, CellTarget,
     Code, Error, FileFormat, MAX_FORMULA_UNITS, NativeValue, Operation, Position, PropValue, Props,
@@ -10,6 +11,7 @@ use super::{
     invalid_scalar, native_edit_error, native_value_bytes, no_op, operation_limit,
     resolve_cell_targets, stage_format, staged_limit, validate_cell_text,
 };
+use crate::format::workbook::cell_type;
 
 /// Formatting rewrites only the cell's XF reference, so formula cells and
 /// absent coordinates are admitted alike. The patch keeps the cell contents.
@@ -116,7 +118,7 @@ pub(super) fn set_cells_with_limits(
         .path()
         .and_then(|p| p.path().steps().last())
         .is_some_and(|s| s.name().contains(':'));
-    let plan = admit_cell_property(props, limits).map_err(|e| {
+    let (plan, format) = typed::prepare(file, props, limits).map_err(|e| {
         if range_path
             && let Some(name) = e.property_wire()
             && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
@@ -259,7 +261,10 @@ pub(super) fn set_cells_with_limits(
         let native = edit.commit().map_err(native_edit_error)?;
         return finish_commit(file, native, 1, limits);
     }
-    for target in targets {
+    let mut date_format = None;
+    let mut styled = Vec::new();
+    let inferred = props.cell_number().map(|(number, _)| number);
+    for target in &targets {
         let selector = Selector::Position(Position::new(target.sheet));
         if matches!(&plan.assignment, CellAssignment::Clear) {
             // Keep an explicit BIFF8 blank record so the existing cell's
@@ -272,7 +277,38 @@ pub(super) fn set_cells_with_limits(
             continue;
         }
         let value = match &plan.assignment {
-            CellAssignment::Value(value) => value.clone(),
+            CellAssignment::Value(value) => {
+                let mut value = value.clone();
+                if let Some(number) = inferred {
+                    let code = format
+                        .as_ref()
+                        .and_then(|change| change.number_format.as_deref());
+                    let text = match code {
+                        Some(code) => code == "@",
+                        None => edit
+                            .source_cell(target.sheet, target.reference)
+                            .map_err(native_edit_error)?
+                            .is_some_and(|cell| typed::text_format(file, cell.style().get())),
+                    };
+                    if !text {
+                        value = NativeValue::Number(number);
+                    }
+                }
+                value
+            },
+            CellAssignment::Retype(kind) => {
+                let Some(cell) = edit
+                    .source_cell(target.sheet, target.reference)
+                    .map_err(native_edit_error)?
+                else {
+                    continue;
+                };
+                if matches!(cell.value(), NativeValue::Blank) {
+                    continue;
+                }
+                typed::retype(file, cell.value().clone(), *kind, &mut date_format)
+                    .map_err(|e| cell_type::spelled(props, e))?
+            },
             CellAssignment::Clear => unreachable!("clear handled above"),
             CellAssignment::Runs(_) | CellAssignment::Formula(_) => {
                 unreachable!("formula handled above")
@@ -280,6 +316,9 @@ pub(super) fn set_cells_with_limits(
             CellAssignment::Format(_) => unreachable!("format handled above"),
             CellAssignment::Noop => unreachable!("no-op handled above"),
         };
+        if format.is_some() || date_format.is_some() {
+            styled.push((target.sheet, target.reference));
+        }
         if target.present {
             edit.set_value(selector, target.reference, value)
                 .map_err(native_edit_error)?;
@@ -289,6 +328,11 @@ pub(super) fn set_cells_with_limits(
         }
     }
     let native = edit.commit().map_err(native_edit_error)?;
+    if let Some(change) = format.or(date_format)
+        && !styled.is_empty()
+    {
+        return typed::publish(file, native, &styled, &change, limits);
+    }
     finish_commit(file, native, 1, limits)
 }
 
@@ -431,6 +475,7 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                 CellSetter::Merge => unreachable!("merge is staged separately"),
                 CellSetter::Runs => unreachable!("runs are parsed separately"),
                 CellSetter::Reference => unreachable!("ref is add-only"),
+                CellSetter::Type => Err(duplicate_cell_property("type")),
                 CellSetter::Value => {
                     let native = match value {
                         Some(value) => native_scalar(value)?,
@@ -501,6 +546,7 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                         },
                         CellAssignment::Format(change) => change,
                         CellAssignment::Value(_)
+                        | CellAssignment::Retype(_)
                         | CellAssignment::Runs(_)
                         | CellAssignment::Clear
                         | CellAssignment::Formula(_) => {
@@ -586,7 +632,7 @@ fn is_format_field(key: &str) -> bool {
     matches!(
         CELL_WRITE_TABLE.lookup(key).map(|(_, entry)| entry.access),
         Some(Access::SetAndAdd(setter)) if !matches!(setter,
-            CellSetter::Runs | CellSetter::Formula | CellSetter::Merge | CellSetter::Value | CellSetter::Clear
+            CellSetter::Runs | CellSetter::Formula | CellSetter::Merge | CellSetter::Value | CellSetter::Type | CellSetter::Clear
         )
     )
 }

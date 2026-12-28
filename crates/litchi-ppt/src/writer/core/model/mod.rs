@@ -8,6 +8,7 @@
 //! format-neutral wire details.
 
 mod records;
+pub(super) use records::MediaPlan;
 mod semantic;
 mod validation;
 
@@ -348,6 +349,7 @@ pub(super) struct WritableSlide {
     pub(super) timing: Option<SlideTiming>,
     /// Slide transition effect; owns the `SSSlideInfoAtom` record when set.
     pub(super) transition: Option<TransitionInfo>,
+    pub(super) transition_sound: Option<u32>,
     /// Optional header/footer override attached directly to this slide.
     pub(super) header_footer: Option<HeaderFooter>,
 }
@@ -396,6 +398,9 @@ pub(super) struct PositionedMedia {
     pub(super) width: i32,
     pub(super) height: i32,
     pub(super) object: ExternalMediaObject,
+    pub(super) position: Option<crate::writer::MediaPosition>,
+    pub(super) preview: Option<PictureId>,
+    pub(super) hidden: bool,
 }
 
 fn group_shape_count(group: &WritableGroup) -> u32 {

@@ -86,7 +86,15 @@ impl Transaction {
         super::order::copied_drawing(drawing)?;
         let fdg = blank::find_nested(drawing, &[0xf002, 0xf008])?.ok_or_else(unsupported)?;
         let actual = super::records::check_drawing(wire::payload(drawing)?, self.working.limits)?;
-        let refs = super::scan_slide_relationships(&root)?;
+        let mut refs = super::scan_slide_relationships(&root)?;
+        // A local copy shares the document's hyperlink definitions. The
+        // original ID remains valid even when the target changes position.
+        if !refs.hyperlink_ids.is_empty() {
+            let links = self.working_presentation()?.hyperlinks()?;
+            for link in links.hyperlinks {
+                refs.hyperlink_ids.remove(&link.id);
+            }
+        }
         let count = super::read_payload_u32(fdg, 8)? as usize;
         // Some producers exclude the separate background shape from csp.
         // Count the actual FSPs and reject duplicate physical identities.
