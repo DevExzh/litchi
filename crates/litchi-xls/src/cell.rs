@@ -1,6 +1,8 @@
 //! Cell representation for XLS files
 
-use crate::formula::{FormulaContext, Rendered, SharedRendering, ptg_exp_anchor, render_cell};
+use crate::formula::{
+    FormulaContext, Rendered, SharedRendering, ptg_exp_anchor, render_cell_result,
+};
 use crate::formula_metadata::Metadata;
 use crate::formula_metadata::array::Owner as ArrayFormula;
 use crate::number_format::Formatting;
@@ -393,7 +395,12 @@ impl Cell {
                     .as_ref()?
                     .render(u16::try_from(self.row).ok()?, u16::try_from(self.col).ok()?),
                 FormulaBytes::Tokens(_, context) | FormulaBytes::Short { context, .. } => {
-                    render_cell(self.formula_bytes()?, context.as_deref())
+                    let pending = matches!(&self.value,CellValue::String(v) if v.is_empty())
+                        && parts
+                            .metadata
+                            .as_ref()
+                            .is_some_and(Metadata::always_calculate);
+                    render_cell_result(self.formula_bytes()?, context.as_deref(), pending)
                 },
             })
             .as_ref()

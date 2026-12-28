@@ -1512,7 +1512,7 @@ pub const POSTER: PropKey<Text> = PropKey::new("poster");
 /// `preserved` (bool, read only): slideMaster in pptx.
 pub const PRESERVED: PropKey<bool> = PropKey::new("preserved");
 
-/// `preset` (string): shape in keynote.
+/// `preset` (string): chart, shape in docx, keynote, pptx, xlsb, xlsx.
 pub const PRESET: PropKey<Text> = PropKey::new("preset");
 
 /// `presetId` (int): animation in ppt, pptx.
@@ -1817,6 +1817,9 @@ pub const SHD: PropKey<Text> = PropKey::new("shd");
 
 /// `sheetCount` (int, read only): workbook in numbers.
 pub const SHEET_COUNT: PropKey<i64> = PropKey::new("sheetCount");
+
+/// `shift` (string): cell in xls.
+pub const SHIFT: PropKey<Text> = PropKey::new("shift");
 
 /// `showColHeaders` (bool): pivottable in xls, xlsb, xlsx.
 pub const SHOW_COL_HEADERS: PropKey<bool> = PropKey::new("showColHeaders");
@@ -2979,6 +2982,10 @@ pub mod cell {
     /// Declared by odm, odt, oth.
     pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
+    /// `shift` (string), scoped to the `cell` element.
+    /// Declared by xls.
+    pub const SHIFT: PropKey<Text> = PropKey::new("shift");
+
     /// `strike` (bool), scoped to the `cell` element.
     /// Declared by doc, docx, odm, ods, odt, oth, xls, xlsb, xlsx.
     pub const STRIKE: PropKey<bool> = PropKey::new("strike");
@@ -3547,6 +3554,10 @@ pub mod chart {
     /// `plotvisonly` (bool), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const PLOTVISONLY: PropKey<bool> = PropKey::new("plotvisonly");
+
+    /// `preset` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const PRESET: PropKey<Text> = PropKey::new("preset");
 
     /// `progId` (string, read only), scoped to the `chart` element.
     /// Declared by ppt.
