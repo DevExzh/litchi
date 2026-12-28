@@ -6,6 +6,7 @@ pub(crate) mod objects;
 
 use super::{Cell, CellValue, Row, Sheet};
 use super::{model::Merge, validation};
+use crate::advanced::escape_attribute;
 use crate::model::hyperlink::{Actuate, Link, Show};
 use crate::model::source::CellRange;
 use crate::model::structure::Visibility;
@@ -2879,16 +2880,16 @@ pub(crate) fn write_sheet(sheet: &Sheet) -> Result<String> {
     output.push_str("\" xmlns:xlink=\"");
     output.push_str(XLINK_NAMESPACE);
     output.push_str("\" table:name=\"");
-    output.push_str(&escape_xml(&sheet.name));
+    output.push_str(&escape_attribute(&sheet.name));
     output.push('"');
     if let Some(style_name) = &sheet.style_name {
         output.push_str(" table:style-name=\"");
-        output.push_str(&escape_xml(style_name));
+        output.push_str(&escape_attribute(style_name));
         output.push('"');
     }
     if let Some(template_name) = &sheet.template_name {
         output.push_str(" table:template-name=\"");
-        output.push_str(&escape_xml(template_name));
+        output.push_str(&escape_attribute(template_name));
         output.push('\"');
     }
     write_style_usage(&mut output, &sheet.style_usage);
@@ -2918,16 +2919,16 @@ pub(crate) fn write_sheet_bounded(sheet: &Sheet, max_bytes: usize) -> Result<Str
     bounded_push(&mut output, "\" xmlns:xlink=\"", max_bytes)?;
     bounded_push(&mut output, XLINK_NAMESPACE, max_bytes)?;
     bounded_push(&mut output, "\" table:name=\"", max_bytes)?;
-    bounded_push(&mut output, &escape_xml(&sheet.name), max_bytes)?;
+    bounded_push(&mut output, &escape_attribute(&sheet.name), max_bytes)?;
     bounded_push(&mut output, "\"", max_bytes)?;
     if let Some(style_name) = &sheet.style_name {
         bounded_push(&mut output, " table:style-name=\"", max_bytes)?;
-        bounded_push(&mut output, &escape_xml(style_name), max_bytes)?;
+        bounded_push(&mut output, &escape_attribute(style_name), max_bytes)?;
         bounded_push(&mut output, "\"", max_bytes)?;
     }
     if let Some(template_name) = &sheet.template_name {
         bounded_push(&mut output, " table:template-name=\"", max_bytes)?;
-        bounded_push(&mut output, &escape_xml(template_name), max_bytes)?;
+        bounded_push(&mut output, &escape_attribute(template_name), max_bytes)?;
         bounded_push(&mut output, "\"", max_bytes)?;
     }
     write_style_usage_bounded(&mut output, &sheet.style_usage, max_bytes)?;
@@ -3254,12 +3255,12 @@ pub(super) fn write_row_with_calcext_bounded(
     }
     if let Some(value) = &row.style_name {
         bounded_push(output, " table:style-name=\"", max_bytes)?;
-        bounded_push(output, &escape_xml(value), max_bytes)?;
+        bounded_push(output, &escape_attribute(value), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
     if let Some(value) = &row.default_cell_style_name {
         bounded_push(output, " table:default-cell-style-name=\"", max_bytes)?;
-        bounded_push(output, &escape_xml(value), max_bytes)?;
+        bounded_push(output, &escape_attribute(value), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
     if row.cells.is_empty() {
@@ -3331,12 +3332,12 @@ pub(super) fn write_cell_bounded(
     }
     if let Some(value) = &cell.formula {
         bounded_push(output, " table:formula=\"", max_bytes)?;
-        bounded_push(output, &escape_xml(value), max_bytes)?;
+        bounded_push(output, &escape_attribute(value), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
     if let Some(value) = &cell.style_name {
         bounded_push(output, " table:style-name=\"", max_bytes)?;
-        bounded_push(output, &escape_xml(value), max_bytes)?;
+        bounded_push(output, &escape_attribute(value), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
     if !covered {
@@ -3349,12 +3350,7 @@ pub(super) fn write_cell_bounded(
             && *value != cell.text
         {
             bounded_push(output, " office:string-value=\"", max_bytes)?;
-            // Attribute values normalize literal tabs and line endings.
-            let value = escape_xml(value)
-                .replace('\t', "&#9;")
-                .replace('\n', "&#10;")
-                .replace('\r', "&#13;");
-            bounded_push(output, &value, max_bytes)?;
+            bounded_push(output, &escape_attribute(value), max_bytes)?;
             bounded_push(output, "\"", max_bytes)?;
         }
         if source.calcext
@@ -3421,7 +3417,7 @@ fn write_value_attributes_bounded(
             )?;
             bounded_push(output, &value.to_string(), max_bytes)?;
             bounded_push(output, "\" office:currency=\"", max_bytes)?;
-            bounded_push(output, &escape_xml(currency), max_bytes)?;
+            bounded_push(output, &escape_attribute(currency), max_bytes)?;
             bounded_push(output, "\"", max_bytes)
         },
         CellValue::Percentage(value) => {
@@ -3448,7 +3444,7 @@ fn write_value_attributes_bounded(
                 " office:value-type=\"date\" office:date-value=\"",
                 max_bytes,
             )?;
-            bounded_push(output, &escape_xml(value), max_bytes)?;
+            bounded_push(output, &escape_attribute(value), max_bytes)?;
             bounded_push(output, "\"", max_bytes)
         },
         CellValue::Time(value) => {
@@ -3457,15 +3453,15 @@ fn write_value_attributes_bounded(
                 " office:value-type=\"time\" office:time-value=\"",
                 max_bytes,
             )?;
-            bounded_push(output, &escape_xml(value), max_bytes)?;
+            bounded_push(output, &escape_attribute(value), max_bytes)?;
             bounded_push(output, "\"", max_bytes)
         },
         CellValue::Unknown { kind, value } => {
             bounded_push(output, " office:value-type=\"", max_bytes)?;
-            bounded_push(output, &escape_xml(kind), max_bytes)?;
+            bounded_push(output, &escape_attribute(kind), max_bytes)?;
             if let Some(value) = value {
                 bounded_push(output, "\" office:value=\"", max_bytes)?;
-                bounded_push(output, &escape_xml(value), max_bytes)?;
+                bounded_push(output, &escape_attribute(value), max_bytes)?;
             }
             bounded_push(output, "\"", max_bytes)
         },
@@ -3497,12 +3493,12 @@ fn write_row_inner(output: &mut String, row: &Row, bind_namespaces: bool) -> Res
     }
     if let Some(style_name) = &row.style_name {
         output.push_str(" table:style-name=\"");
-        output.push_str(&escape_xml(style_name));
+        output.push_str(&escape_attribute(style_name));
         output.push('"');
     }
     if let Some(style_name) = &row.default_cell_style_name {
         output.push_str(" table:default-cell-style-name=\"");
-        output.push_str(&escape_xml(style_name));
+        output.push_str(&escape_attribute(style_name));
         output.push('"');
     }
     if row.cells.is_empty() {
@@ -3571,12 +3567,12 @@ fn write_cell_inner(
     }
     if let Some(formula) = &cell.formula {
         output.push_str(" table:formula=\"");
-        output.push_str(&escape_xml(formula));
+        output.push_str(&escape_attribute(formula));
         output.push('"');
     }
     if let Some(style_name) = &cell.style_name {
         output.push_str(" table:style-name=\"");
-        output.push_str(&escape_xml(style_name));
+        output.push_str(&escape_attribute(style_name));
         output.push('"');
     }
     if !covered {
@@ -3688,7 +3684,7 @@ fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Res
         "<text:a xlink:type=\"simple\" xlink:href=\"",
         max_bytes,
     )?;
-    bounded_push(output, &escape_xml(&link.href), max_bytes)?;
+    bounded_push(output, &escape_attribute(&link.href), max_bytes)?;
     bounded_push(output, "\"", max_bytes)?;
     if let Some(actuate) = link.actuate {
         bounded_push(output, " xlink:actuate=\"", max_bytes)?;
@@ -3697,7 +3693,7 @@ fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Res
     }
     if let Some(target_frame_name) = &link.target_frame_name {
         bounded_push(output, " office:target-frame-name=\"", max_bytes)?;
-        bounded_push(output, &escape_xml(target_frame_name), max_bytes)?;
+        bounded_push(output, &escape_attribute(target_frame_name), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
     if let Some(show) = link.show {
@@ -3707,22 +3703,22 @@ fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Res
     }
     if let Some(name) = &link.name {
         bounded_push(output, " office:name=\"", max_bytes)?;
-        bounded_push(output, &escape_xml(name), max_bytes)?;
+        bounded_push(output, &escape_attribute(name), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
     if let Some(title) = &link.title {
         bounded_push(output, " office:title=\"", max_bytes)?;
-        bounded_push(output, &escape_xml(title), max_bytes)?;
+        bounded_push(output, &escape_attribute(title), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
     if let Some(style_name) = &link.style_name {
         bounded_push(output, " text:style-name=\"", max_bytes)?;
-        bounded_push(output, &escape_xml(style_name), max_bytes)?;
+        bounded_push(output, &escape_attribute(style_name), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
     if let Some(visited_style_name) = &link.visited_style_name {
         bounded_push(output, " text:visited-style-name=\"", max_bytes)?;
-        bounded_push(output, &escape_xml(visited_style_name), max_bytes)?;
+        bounded_push(output, &escape_attribute(visited_style_name), max_bytes)?;
         bounded_push(output, "\"", max_bytes)?;
     }
     bounded_push(output, ">", max_bytes)?;
@@ -3743,7 +3739,7 @@ fn write_value_attributes(output: &mut String, value: &CellValue) {
             output.push_str(" office:value-type=\"currency\" office:value=\"");
             output.push_str(&value.to_string());
             output.push_str("\" office:currency=\"");
-            output.push_str(&escape_xml(currency));
+            output.push_str(&escape_attribute(currency));
             output.push('"');
         },
         CellValue::Percentage(value) => {
@@ -3758,21 +3754,21 @@ fn write_value_attributes(output: &mut String, value: &CellValue) {
         },
         CellValue::Date(value) => {
             output.push_str(" office:value-type=\"date\" office:date-value=\"");
-            output.push_str(&escape_xml(value));
+            output.push_str(&escape_attribute(value));
             output.push('"');
         },
         CellValue::Time(value) => {
             output.push_str(" office:value-type=\"time\" office:time-value=\"");
-            output.push_str(&escape_xml(value));
+            output.push_str(&escape_attribute(value));
             output.push('"');
         },
         CellValue::Unknown { kind, value } => {
             output.push_str(" office:value-type=\"");
-            output.push_str(&escape_xml(kind));
+            output.push_str(&escape_attribute(kind));
             output.push('"');
             if let Some(value) = value {
                 output.push_str(" office:value=\"");
-                output.push_str(&escape_xml(value));
+                output.push_str(&escape_attribute(value));
                 output.push('"');
             }
         },

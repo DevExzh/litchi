@@ -74,7 +74,7 @@ pub(super) fn copies(xml: &str, spans: &[Span]) -> Result<Copies> {
         let id = format!("{test}\0{}", normalized.as_deref().unwrap_or(&base));
         if from_map {
             copies.insert(id, format!("{q}{raw}{q}"));
-        } else if !copies.contains_key(&id) {
+        } else if let std::collections::btree_map::Entry::Vacant(entry) = copies.entry(id) {
             let value = if test.starts_with("cell-content()") {
                 format!("cell-content(){raw}")
             } else if let Some(value) = expression(raw) {
@@ -82,7 +82,7 @@ pub(super) fn copies(xml: &str, spans: &[Span]) -> Result<Copies> {
             } else {
                 continue;
             };
-            copies.insert(id, format!("{q}of:{value}{q}"));
+            entry.insert(format!("{q}of:{value}{q}"));
         }
     }
     Ok(copies)

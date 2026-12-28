@@ -3089,6 +3089,7 @@ fn add_fragment_prefix(prefixes: &mut Vec<String>, qname: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn escape_attribute(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     litchi_core::xml::AttributeEscapes::ALL

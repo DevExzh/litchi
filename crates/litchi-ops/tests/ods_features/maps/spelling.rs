@@ -613,3 +613,24 @@ fn generated_default_style_users_on_other_sheets_survive_break_cleanup() {
         }
     }
 }
+
+#[test]
+fn generated_cell_formula_references_survive_edits_beside_an_existing_rule() {
+    for spelling in ["&#10;", "&#9;", "&#xD;"] {
+        let row = format!(
+            r#"<table:table-row><table:table-cell table:style-name="ce" office:value-type="float" office:value="5"/><table:table-cell table:formula="of:=&quot;X{spelling}Y&quot;" office:value-type="string"/></table:table-row>"#
+        );
+        let file = source(&mapped("ce", MAP), &format!("{row}{}", super::EXT));
+        let expected = prop(&file, "/S/B1", "formula").unwrap();
+        for mode in MODES {
+            let mut change = BatchItem::new("set");
+            change.path = Some("/S/B1".into());
+            change.props = Some(Props::from_props(props! {Key::wire("font.bold")=>true}).must());
+            let out = apply(&file, &change, mode);
+            assert_eq!(
+                prop(&out, "/S/B1", "formula").as_deref(),
+                Some(expected.as_str())
+            );
+        }
+    }
+}
