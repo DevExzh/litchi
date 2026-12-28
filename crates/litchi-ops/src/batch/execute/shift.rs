@@ -11,6 +11,16 @@ pub(super) fn remove(
     item.validate()?;
     fields(item, &["path", "props"])?;
     let path = PathArg::parse(required(item.path.as_deref(), "remove requires path")?)?;
+    if format == FileFormat::Xlsx
+        && let Some((key, _)) = props.iter().find(|(k, _)| !k.eq_ignore_ascii_case("shift"))
+    {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "XLSX cell removal accepts only shift",
+        )
+        .with_format(format)
+        .with_property_wire(key.as_str()));
+    }
     let [(key, value)] = props.as_slice() else {
         return Err(invalid(if format == FileFormat::Xls {
             "XLS cell removal accepts only one shift direction"
@@ -19,12 +29,7 @@ pub(super) fn remove(
         }));
     };
     if !key.as_str().eq_ignore_ascii_case("shift") {
-        return Err(invalid(if format == FileFormat::Xls {
-            "XLS cell removal accepts only shift"
-        } else {
-            "XLSX cell removal accepts only shift"
-        })
-        .with_property_wire(key.as_str()));
+        return Err(invalid("XLS cell removal accepts only shift").with_property_wire(key.as_str()));
     }
     let up = match value.as_text() {
         Some(v) if v.eq_ignore_ascii_case("up") => true,

@@ -533,3 +533,42 @@ fn upward_shift_preserves_rows_visited_on_the_way() {
         twice.file().to_bytes().unwrap()
     );
 }
+
+#[test]
+fn shift_warns_about_the_unknown_key_in_either_order() {
+    let file = new()
+        .set("/Sheet1/B3", props! {Key::wire("value")=>9})
+        .unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for props in [
+        Props::new()
+            .with(Key::wire("ExtraKey"), 1)
+            .with(Key::wire("Shift"), "up"),
+        Props::new()
+            .with(Key::wire("Shift"), "up")
+            .with(Key::wire("ExtraKey"), 1),
+    ] {
+        let mut item = remove("/Sheet1/B2");
+        item.props = Some(props);
+        let error = file.apply(item.clone()).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("ExtraKey"));
+        let single = file.apply_with(item.clone(), &warn).unwrap();
+        assert_eq!(single.value().warnings[0].property_wire(), Some("ExtraKey"));
+        assert_eq!(text(single.file(), "/Sheet1/B2").as_deref(), Some("9"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+            assert!(
+                matches!(&batch.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some("ExtraKey"))
+            );
+            assert_eq!(text(batch.file(), "/Sheet1/B2").as_deref(), Some("9"));
+        }
+    }
+    let mut conflict = remove("/Sheet1/B2");
+    conflict.props = Some(
+        Props::new()
+            .with(Key::wire("Shift"), "up")
+            .with(Key::wire("shift"), "left"),
+    );
+    assert!(file.apply_with(conflict, &warn).is_err());
+}
