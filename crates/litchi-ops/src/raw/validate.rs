@@ -14,7 +14,8 @@
         feature = "odt",
         feature = "ods",
         feature = "odp",
-        odf_objects
+        odf_objects,
+        iwork_adapter
     )),
     allow(
         unreachable_code,
@@ -22,6 +23,9 @@
         reason = "without a validating format every arm refuses"
     )
 )]
+
+#[cfg(iwork_adapter)]
+mod iwork;
 
 use std::fmt;
 #[cfg(any(
@@ -132,6 +136,10 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
         return Err(refused(file));
     };
     let report = match format {
+        #[cfg(iwork_adapter)]
+        FileFormat::Pages | FileFormat::Keynote | FileFormat::Numbers => {
+            iwork::validate(file.iwork().ok_or_else(|| refused(file))?.owner())?
+        },
         #[cfg(feature = "docx")]
         FileFormat::Docx => {
             let limits = file.ooxml_read_limits();
@@ -285,9 +293,7 @@ fn refused(file: &File) -> OpsError {
             Code::UnsupportedCapability,
             "structural validation is not available for this format",
         )
-        .with_suggestion(
-            "validation covers OOXML, ODF, RTF and the legacy binary formats; iWork packages are validated by their owners on open",
-        ),
+        .with_suggestion("validation covers OOXML, ODF, RTF, iWork and the legacy binary formats"),
     )
 }
 
