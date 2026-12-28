@@ -33,6 +33,11 @@ impl FormulaTokenizer {
         })
     }
 
+    pub(crate) fn compile_edit(formula: &str) -> Result<litchi_sheet::formula::Expr, Error> {
+        numbers::check(formula)?;
+        same_sheet::parse(formula.trim())
+    }
+
     /// What earlier versions stored for a cell formula: every reference by
     /// reference, which Excel cannot use as a value.
     fn superseded_tokens(&self, formula: &str) -> Option<Vec<u8>> {
