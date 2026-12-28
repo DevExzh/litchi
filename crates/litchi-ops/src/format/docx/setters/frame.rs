@@ -185,6 +185,5 @@ pub(super) fn check(props: &crate::Props<'_>) -> Result<()> {
 #[derive(Default)]
 pub(crate) struct Dump {
     pub(crate) present: bool,
-    pub(crate) any: bool,
     pub(crate) omitted: bool,
 }

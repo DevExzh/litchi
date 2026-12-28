@@ -353,7 +353,6 @@ fn entries<'n>(
             if let Some(frames) = dump {
                 frames.present = props.frame.is_some();
                 if let Some(frame) = &props.frame {
-                    frames.any = true;
                     frames.omitted |= frame.is_empty() || frame.has_unmodeled_attributes();
                 }
             }

@@ -481,46 +481,32 @@ fn replays(items: &[BatchItem<'_>], ordinary: usize, mode: BatchMode) -> bool {
 #[cfg(test)]
 mod tests;
 
-/// Frame markup grows the snapshots of later paragraphs, even when every
-/// setting shares an existing add. Keep the original commands when the
-/// resulting best-effort history would exceed the limit.
-pub(super) fn limit_frames(out: &mut super::Out) {
+/// Assess a complete framed candidate, including all previously selected
+/// imports. A frame is part of a required paragraph add, so a failed trial
+/// gives up only the frame properties, never the paragraph itself.
+pub(super) fn frames_fit(items: &[BatchItem<'static>], ordinary: usize, stories: usize) -> bool {
     let limits = SemanticLimits::default();
+    if items.len() > limits.max_operations() {
+        return false;
+    }
     let limit = limits.max_snapshot_bytes();
-    if out.items.len() <= limits.max_operations() {
-        if ceiling(&out.items, out.items.len(), 0) <= limit {
-            return;
-        }
-        let steps = steps(&out.items);
-        if separate(&steps).1 <= limit && atomic(&steps) <= limit {
-            return;
-        }
+    if ceiling(items, ordinary, stories) <= limit {
+        return true;
     }
-    // The first paragraph of a cell is created by the table. Its frame
-    // uses a set, which may have no other work once the frame is omitted.
-    let mut omitted = false;
-    out.items.retain_mut(|item| {
-        if let Some(props) = &mut item.props {
-            let before = props.len();
-            props.retain(&mut |name, _| !name.starts_with("framePr."));
-            if props.len() != before {
-                omitted = true;
-                if props.is_empty() {
-                    item.props = None;
-                    return item.command != "set";
-                }
-            }
-        }
-        true
-    });
-    if !omitted {
-        return;
+    let steps = steps(&items[..ordinary]);
+    let (main, alone) = separate(&steps);
+    let extra = import(main, items.len() - ordinary, stories);
+    let together = atomic(&steps);
+    if alone.saturating_add(extra) <= limit && together.saturating_add(extra) <= limit {
+        return true;
     }
-    out.warnings.push(
-        super::Error::new(
-            super::Code::UnsupportedProperty,
-            "dump omitted DOCX paragraph frames to stay within replay limits",
-        )
-        .with_property_wire("framePr"),
-    );
+    if least_separate(&steps) > limit || trial::far(alone, limit) {
+        return false;
+    }
+    crate::create(FileFormat::Docx).is_ok_and(|blank| {
+        (alone.saturating_add(extra) <= limit
+            || trial::passes(&blank, items, BatchMode::BestEffort))
+            && (together.saturating_add(extra) <= limit
+                || trial::passes(&blank, items, BatchMode::Atomic))
+    })
 }

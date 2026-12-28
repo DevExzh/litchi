@@ -292,7 +292,7 @@ fn omitted_cell_frames_never_leave_empty_set_commands() {
     let row = r#"<w:tr><w:tc><w:p><w:pPr><w:framePr w:w="4320"/></w:pPr><w:r><w:t>Test</w:t></w:r></w:p></w:tc></w:tr>"#;
     let table = format!(
         r#"<w:tbl><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>{}</w:tbl>"#,
-        row.repeat(960)
+        row.repeat(1500)
     );
     let input = XML.replace("<w:sectPr/>", &table);
     let without = input.replace(r#"<w:framePr w:w="4320"/>"#, "");

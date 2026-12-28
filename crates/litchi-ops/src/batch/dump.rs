@@ -443,7 +443,7 @@ struct Out {
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
-    docx_frames: crate::format::docx::setters::frame::Dump,
+    docx_frames: docx::Frames,
     #[cfg(feature = "docx")]
     docx_breaks: docx::Breaks,
     #[cfg(feature = "docx")]
@@ -709,7 +709,7 @@ impl Out {
             None => own_format(
                 node,
                 #[cfg(feature = "docx")]
-                &mut self.docx_frames,
+                &mut self.docx_frames.read,
             )?,
         };
         #[cfg(feature = "rtf")]
@@ -943,6 +943,10 @@ impl Out {
                 if !crate::format::docx::setters::replayable_property(&props, element, key, &value)
                 {
                     dropped.push(key);
+                    continue;
+                }
+                if element == ElementKind::Paragraph && key.starts_with("framePr.") {
+                    self.docx_frames.current.push(crate::Key::wire(key), value);
                     continue;
                 }
             }
@@ -1756,8 +1760,8 @@ fn paragraph(
     // and set.
     #[cfg(feature = "docx")]
     let (plain_docx, framed) = if let Node::Docx(docx) = node {
-        let mut format = docx.dump_format(&mut out.docx_frames)?;
-        if out.docx_frames.present {
+        let mut format = docx.dump_format(&mut out.docx_frames.read)?;
+        if out.docx_frames.read.present {
             (false, Some(format))
         } else {
             (format.next().is_none(), None)
@@ -1883,6 +1887,10 @@ fn paragraph(
                 ),
             ));
         }
+    }
+    #[cfg(feature = "docx")]
+    if out.format == FileFormat::Docx {
+        out.docx_frames.defer(path, existing);
     }
     if doc.runs {
         inlines(out, node, path, doc)?;
