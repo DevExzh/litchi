@@ -39,18 +39,6 @@ fn rewrite(file: &File, change: impl FnOnce(&str) -> String) -> File {
     litchi_ops::open_bytes(bytes).unwrap()
 }
 
-/// The replay, which has to work in both modes.
-fn replay(file: &File) -> File {
-    replay_with_warnings(file).0
-}
-
-fn slide(file: &File) -> String {
-    let bytes = file.to_bytes().unwrap();
-    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
-    let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
-    String::from_utf8(package.get_part(&name).unwrap().blob().to_vec()).unwrap()
-}
-
 fn replay_with_warnings(file: &File) -> (File, Vec<String>) {
     let dump = file.dump().unwrap();
     let warnings = messages(dump.warnings());
@@ -67,6 +55,42 @@ fn replay_with_warnings(file: &File) -> (File, Vec<String>) {
     (file, warnings)
 }
 
+fn messages(warnings: &[litchi_ops::Error]) -> Vec<String> {
+    warnings
+        .iter()
+        .filter(|e| e.property_wire() == Some("table"))
+        .map(|e| e.message().to_owned())
+        .collect()
+}
+
+fn slide(file: &File) -> String {
+    let bytes = file.to_bytes().unwrap();
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    String::from_utf8(package.get_part(&name).unwrap().blob().to_vec()).unwrap()
+}
+
+/// The replay, which has to work in both modes.
+fn replay(file: &File) -> File {
+    let items = file.dump().unwrap().into_items();
+    let run = |mode| {
+        litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(&items, mode)
+            .unwrap()
+    };
+    let single = run(BatchMode::BestEffort).into_file();
+    let file = run(BatchMode::Atomic).into_file();
+    let slide = |file: &File| {
+        let bytes = file.to_bytes().unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+        package.get_part(&name).unwrap().blob().to_vec()
+    };
+    assert!(slide(&single) == slide(&file));
+    file
+}
+
 #[test]
 fn total_height_must_fit_the_frame() {
     let limit = litchi_drawingml::coordinate::MAX_EMU / 2;
@@ -78,77 +102,76 @@ fn total_height_must_fit_the_frame() {
     }
 }
 
+/// Rows without a height are as high as their text.
+#[test]
+fn rows_without_a_height_keep_their_table() {
+    let bold = litchi_ops::props! {Key::wire("bold") => true};
+    let file = deck().set("/slide[1]/table[1]/tr[2]/tc[1]", bold).unwrap();
+    for (height, rows) in [("0", 1), ("-1", 1), ("0", 2)] {
+        let file = rewrite(&file, |xml| {
+            xml.replacen("h=\"370840\"", &format!("h=\"{height}\""), rows)
+        });
+        let output = replay(&file);
+        let cell = |path: &str| {
+            let node = output.get(format!("{TABLE}/{path}").as_str()).unwrap();
+            let text = node.view().text().unwrap();
+            text.map(|text| text.into_owned())
+        };
+        assert_eq!(cell("tr[1]/tc[1]").as_deref(), Some("a"));
+        assert_eq!(cell("tr[2]/tc[2]").as_deref(), Some("d"));
+        let xml = slide(&output);
+        assert_eq!(
+            (
+                xml.matches("b=\"1\"").count(),
+                xml.matches("h=\"1\"").count()
+            ),
+            (1, rows)
+        );
+    }
+}
+
+#[test]
+fn a_theme_text_color_does_not_take_the_cell_formatting_along() {
+    let file = rewrite(&deck(), |xml| {
+        let run = r#"<a:r><a:rPr sz="2000" b="1"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:rPr>"#;
+        let cell =
+            r#"<a:tcPr anchor="ctr"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:tcPr>"#;
+        xml.replacen("<a:r>", run, 1).replacen("<a:tcPr/>", cell, 1)
+    });
+    let (output, warnings) = replay_with_warnings(&file);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("theme or system text colors in 1 table"));
+    let xml = slide(&output);
+    for kept in ["b=\"1\"", "sz=\"2000\"", "FF0000", "anchor=\"ctr\""] {
+        assert_eq!(xml.matches(kept).count(), 1, "{kept}");
+    }
+}
+
 #[test]
 fn skipped_drawings_report_the_first_path_and_the_remaining_count() {
     let mut file = deck();
     for _ in 0..3 {
-        file = file.add(SLIDE, NewNode::wire("connector")).unwrap().file;
+        file = file
+            .add(
+                SLIDE,
+                NewNode::wire("picture")
+                    .prop(Key::wire("src"), "data:image/png;base64,iVBORw0KGgo="),
+            )
+            .unwrap()
+            .file;
     }
+    let file = rewrite(&file, |xml| xml.replace("r:embed=\"", "r:embed=\"missing"));
     let dump = file.dump().unwrap();
     let warnings: Vec<_> = dump
         .warnings()
         .iter()
-        .filter(|e| e.message().contains("connector"))
+        .filter(|e| e.message().contains("picture"))
         .collect();
     assert_eq!(warnings.len(), 1);
     assert!(
-        warnings[0].message().contains("/slide[1]/connector[1]")
+        warnings[0].message().contains("/slide[1]/picture[1]")
             && warnings[0].message().contains("and 2 more")
     );
-}
-
-/// Both modes add consecutive unlinked boxes together. When individual
-/// linked boxes fill the history, the table behind them still fits.
-#[test]
-fn tables_ahead_of_many_boxes_replay_in_both_modes() {
-    for (linked, plain, length, behind, kept) in [
-        (20, 20, 50, false, true),
-        (25, 25, 50, false, true),
-        (24, 26, 50, true, true),
-        (0, 6, 220_000, false, true),
-        (45, 5, 50, true, false),
-    ] {
-        let text = "w".repeat(length);
-        let boxes = (0..linked + plain).map(|i| {
-            let mut item = litchi_ops::BatchItem::new("add");
-            item.parent = Some(SLIDE.into());
-            item.kind = Some("shape".into());
-            let mut props = litchi_ops::Props::new()
-                .with(Key::wire("width"), "3in")
-                .with(Key::wire("height"), "1in")
-                .with(Key::wire("text"), text.as_str());
-            if i < linked {
-                props = props.with(Key::wire("link"), "https://example.org/");
-            }
-            item.props = Some(props);
-            item
-        });
-        let mut file = deck().batch(boxes, BatchMode::Atomic).unwrap().into_file();
-        if behind {
-            let table = NewNode::wire("table")
-                .prop(Key::wire("data"), "a,b;c,d")
-                .prop(Key::wire("name"), "Behind");
-            file = file.add(SLIDE, table).unwrap().file;
-        }
-        let file = rewrite(&file, |xml| {
-            xml.replace(">a<", &format!(">{}<", "x".repeat(3 << 20)))
-        });
-        let (result, warnings) = replay_with_warnings(&file);
-        assert_eq!(
-            result.get(TABLE).is_ok(),
-            kept || behind,
-            "{linked} {plain}"
-        );
-        assert_eq!(warnings.len(), usize::from(!kept));
-        let xml = slide(&result);
-        let tables = usize::from(kept) + usize::from(behind);
-        assert_eq!(xml.matches("<p:graphicFrame").count(), tables);
-        assert_eq!(xml.matches(&"x".repeat(3 << 20)).count(), tables);
-        assert_eq!(xml.matches(&text).count(), linked + plain);
-        if behind {
-            assert!(xml.contains(r#"name="Behind""#));
-        }
-    }
 }
 
 #[test]
@@ -202,14 +225,6 @@ fn table_warnings(file: &File) -> Vec<String> {
     messages(file.dump().unwrap().warnings())
 }
 
-fn messages(warnings: &[litchi_ops::Error]) -> Vec<String> {
-    warnings
-        .iter()
-        .filter(|e| e.property_wire() == Some("table"))
-        .map(|e| e.message().to_owned())
-        .collect()
-}
-
 #[test]
 fn table_warnings_distinguish_lossless_omitted_and_changed_tables() {
     let plain = deck();
@@ -218,33 +233,66 @@ fn table_warnings_distinguish_lossless_omitted_and_changed_tables() {
         .add(SLIDE, NewNode::wire("table").prop(Key::wire("data"), "x"))
         .unwrap()
         .file;
-    let lost = rewrite(&file, |xml| xml.replace(">x<", ">1,234<"));
+    let changed = rewrite(&file, |xml| xml.replace(">x<", ">1,234<"));
+    assert!(table_warnings(&changed).is_empty());
+    assert_eq!(
+        replay(&changed)
+            .get("/slide[1]/table[2]/tr[1]/tc[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("1,234")
+    );
+    // A box behind the table needs the strings of the slide again.
+    let boxed = file
+        .add(
+            SLIDE,
+            NewNode::wire("shape")
+                .prop(Key::wire("text"), "After")
+                .prop(Key::wire("width"), "3in")
+                .prop(Key::wire("height"), "1in"),
+        )
+        .unwrap()
+        .file;
+    let lost = rewrite(&boxed, |xml| {
+        xml.replace(">x<", &format!(">{}<", "x".repeat(4 << 20)))
+    });
     let warnings = table_warnings(&lost);
-    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
         warnings[0].contains("omitted 1 table") && warnings[0].contains("/slide[1]/table[2]"),
         "{warnings:?}"
     );
     let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
-    for (path, key, value, what) in [
-        (cell, "bold", "true", "formatting"),
-        (cell, "fill", "FF0000", "formatting"),
-        (cell, "border.left", "1pt solid 0000FF", "formatting"),
-        (cell, "colspan", "2", "merge"),
-        ("/slide[1]/table[1]/tr[1]", "height", "1in", "row heights"),
+    for (path, key, value) in [
+        (cell, "bold", "true"),
+        (cell, "fill", "FF0000"),
+        (cell, "border.left", "1pt solid 0000FF"),
+        (cell, "colspan", "2"),
+        ("/slide[1]/table[1]/tr[1]", "height", "1in"),
     ] {
-        let changed = lost
+        let changed = plain
             .set(path, litchi_ops::props! {Key::wire(key)=>value})
             .unwrap();
-        let warnings = table_warnings(&changed);
-        assert_eq!(warnings.len(), 2, "{key}: {warnings:?}");
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains(what) && w.contains(TABLE)),
-            "{key}: {warnings:?}"
-        );
-        assert!(replay(&changed).get(TABLE).is_ok());
+        assert!(table_warnings(&changed).is_empty(), "{key}");
+        let path = if key == "bold" {
+            "/slide[1]/table[1]/tr[1]/tc[1]/paragraph[1]/run[1]"
+        } else {
+            path
+        };
+        let get = |file: &File| {
+            file.get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(get(&replay(&changed)), get(&changed), "{key}");
     }
 }
 
@@ -277,7 +325,7 @@ fn absent_switches_stay_off_and_alt_follows_its_table() {
 }
 
 #[test]
-fn custom_style_and_cell_losses_count_each_table_once() {
+fn only_the_unsupported_custom_style_is_counted() {
     let file = deck()
         .add(
             SLIDE,
@@ -292,13 +340,25 @@ fn custom_style_and_cell_losses_count_each_table_once() {
     ).replace("<a:r>",r#"<a:r><a:rPr b="1"/>"#)
     });
     let warnings = table_warnings(&changed);
-    assert_eq!(warnings.len(), 2, "{warnings:?}");
-    for what in ["formatting", "custom style"] {
-        assert!(
-            warnings
-                .iter()
-                .any(|m| m.contains(what) && m.contains("2 tables") && m.contains(TABLE)),
-            "{warnings:?}"
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].contains("custom style")
+            && warnings[0].contains("2 tables")
+            && warnings[0].contains(TABLE)
+    );
+    let output = replay(&changed);
+    for index in 1..=2 {
+        assert_eq!(
+            output
+                .get(format!("/slide[1]/table[{index}]/tr[1]/tc[1]/paragraph[1]/run[1]").as_str())
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "bold")
+                .unwrap()
+                .to_string(),
+            "true"
         );
     }
 }
@@ -377,7 +437,7 @@ fn joining_runs_must_not_create_an_unpublishable_text_token() {
 }
 
 #[test]
-fn table_behind_a_placeholder_ignores_boxes_appended_above_it() {
+fn a_table_between_a_box_and_a_placeholder_keeps_its_order() {
     let file = litchi_ops::create(FileFormat::Pptx)
         .unwrap()
         .add(
@@ -409,6 +469,10 @@ fn table_behind_a_placeholder_ignores_boxes_appended_above_it() {
     let mut children = slide
         .view_with(litchi_ops::node::ViewOptions::DEFAULT.depth(2))
         .children();
+    assert_eq!(
+        children.next().unwrap().unwrap().kind(),
+        litchi_ops::ElementKind::Shape
+    );
     assert_eq!(
         children.next().unwrap().unwrap().kind(),
         litchi_ops::ElementKind::Table
@@ -461,6 +525,45 @@ fn table_name_and_description_must_fit_after_xml_escaping() {
 }
 
 #[test]
+fn oversized_picture_description_keeps_its_frame() {
+    let file = deck()
+        .add(
+            SLIDE,
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), "data:image/png;base64,iVBORw0KGgo=")
+                .prop(Key::wire("name"), "Photo")
+                .prop(Key::wire("alt"), "Description"),
+        )
+        .unwrap()
+        .file;
+    let file = rewrite(&file, |xml| {
+        xml.replace(
+            r#"descr="Description""#,
+            &format!("descr='{}'", "\"".repeat(11_000)),
+        )
+    });
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|warning| warning.property_wire() == Some("picture"))
+    );
+    let output = replay(&file);
+    let restored = litchi_ops::open_bytes(output.to_bytes().unwrap()).unwrap();
+    let picture = restored.get("/slide[1]/picture[1]").unwrap();
+    assert_eq!(
+        picture
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "name")
+            .unwrap()
+            .to_string(),
+        "Photo"
+    );
+}
+
+#[test]
 fn table_losses_include_frame_and_grid_markup_the_writer_cannot_emit() {
     let plain = deck();
     let mut missed = Vec::new();
@@ -495,7 +598,7 @@ fn table_losses_include_frame_and_grid_markup_the_writer_cannot_emit() {
         ),
         (
             "<a:r>",
-            r#"<a:r><a:rPr dirty="0" lang="fr" b="1"/>"#,
+            r#"<a:r><a:rPr dirty="0" lang="fr" cap="all"/>"#,
             "cell formatting",
         ),
         (
@@ -511,7 +614,7 @@ fn table_losses_include_frame_and_grid_markup_the_writer_cannot_emit() {
         (
             r#"name="Table 1""#,
             r#"name="Table 1" hidden="1""#,
-            "frame properties",
+            "hidden",
         ),
         (
             r#"name="Table 1""#,
@@ -542,7 +645,11 @@ fn table_losses_include_frame_and_grid_markup_the_writer_cannot_emit() {
         if warnings.len() != 1 || !warnings[0].contains(warning) || !warnings[0].contains(TABLE) {
             missed.push((new, warnings));
         }
-        assert!(replay(&source).get(TABLE).is_ok(), "{new}");
+        assert_eq!(
+            replay(&source).get(TABLE).is_ok(),
+            warning != "hidden",
+            "{new}"
+        );
     }
     assert!(missed.is_empty(), "{missed:?}");
 }
@@ -567,160 +674,161 @@ fn proofing_metadata_and_empty_properties_are_not_table_losses() {
     assert!(replay(&office).get("/slide[3]/table[1]").is_ok());
 }
 
-/// A producer can supply a slide whose grid already exceeds the string
-/// budget used when appending the next drawing.
-fn grids(rows: &[usize], trailing_box: bool) -> File {
-    grids_after(deck(), rows, trailing_box)
-}
-
-/// Replace the table of `source` with grids of ten columns.
-fn grids_after(mut source: File, rows: &[usize], trailing_box: bool) -> File {
-    if trailing_box {
-        source = source
-            .add(
-                SLIDE,
-                NewNode::wire("shape")
-                    .prop(Key::wire("width"), "3in")
-                    .prop(Key::wire("height"), "1in")
-                    .prop(Key::wire("text"), "After"),
-            )
-            .unwrap()
-            .file;
-    }
-    rewrite(&source, |xml| {
-        let start = xml.find("<p:graphicFrame ").unwrap();
-        let end = xml.find("</p:graphicFrame>").unwrap() + "</p:graphicFrame>".len();
-        let frame = &xml[start..end];
-        let grid = &frame[frame.find("<a:tblGrid>").unwrap()..frame.find("</a:tbl>").unwrap()];
-        let cols = r#"<a:gridCol w="200000"/>"#.repeat(10);
-        let cells = "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>λ</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>".repeat(10);
-        let row = format!(r#"<a:tr h="350000">{cells}</a:tr>"#);
-        let mut frames = String::new();
-        for (i, &n) in rows.iter().enumerate() {
-            let part = frame
-                .replace(r#"id="2""#, &format!(r#"id="{}""#, i + 20))
-                .replace("Table 1", &format!("Table {}", i + 1))
-                .replace(
-                    r#"cx="8229600" cy="741680""#,
-                    &format!(r#"cx="2000000" cy="{}""#, 350000 * n),
-                )
-                .replace(
-                    grid,
-                    &format!("<a:tblGrid>{cols}</a:tblGrid>{}", row.repeat(n)),
-                );
-            frames.push_str(&part);
-        }
-        xml.replace(frame, &frames)
-    })
-}
-
 #[test]
-fn budget_decoded_grid_strings_before_the_next_drawing() {
-    for (rows, trailing_box, omitted) in [
-        (&[1000, 2][..], false, Some(1)),
-        (&[300, 300, 300], true, Some(1)),
+fn unsupported_cell_paint_and_mixed_paragraph_spacing_are_reported() {
+    let file = deck();
+    for (from, to) in [
+        (
+            "<a:tcPr/>",
+            r#"<a:tcPr><a:lnL w="12700"><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></a:lnL></a:tcPr>"#,
+        ),
+        ("<a:r>", r#"<a:r><a:rPr><a:noFill/></a:rPr>"#),
+        (
+            "<a:p>",
+            r#"<a:p><a:pPr rtl="0"/><a:r><a:t>First</a:t></a:r></a:p><a:p><a:pPr rtl="1"><a:spcBef><a:spcPts val="1200"/></a:spcBef></a:pPr>"#,
+        ),
     ] {
-        let source = grids(rows, trailing_box);
-        let (result, warnings) = replay_with_warnings(&source);
-        let kept = rows.len() - usize::from(omitted.is_some());
-        assert!(result.get(&format!("{SLIDE}/table[{}]", kept + 1)).is_err());
-        if kept != 0 {
-            assert!(
-                result.get(&format!("{SLIDE}/table[{kept}]")).is_ok(),
-                "{rows:?}"
-            );
-        }
-        if trailing_box {
-            assert_eq!(
-                result
-                    .get("/slide[1]/shape[1]")
-                    .unwrap()
-                    .view()
-                    .text()
-                    .unwrap()
-                    .as_deref(),
-                Some("After")
-            );
-        }
-        assert_eq!(warnings.len(), usize::from(omitted.is_some()), "{rows:?}");
-        if let Some(index) = omitted {
-            assert!(
-                warnings[0].contains(&format!("omitted 1 table, first at {SLIDE}/table[{index}]"))
-            );
-        }
-    }
-}
-
-/// The deck of the grids with a text box ahead of its table.
-fn boxed(text: &str, format: &[(&'static str, &str)]) -> File {
-    let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
-    let slide = NewNode::wire("slide").prop(Key::wire("layout"), "Blank");
-    let mut node = NewNode::wire("shape")
-        .prop(Key::wire("width"), "3in")
-        .prop(Key::wire("height"), "1in")
-        .prop(Key::wire("text"), text);
-    for (key, value) in format {
-        node = node.prop(Key::wire(*key), *value);
-    }
-    let file = blank.add("/", slide).unwrap().file;
-    let file = file.add(SLIDE, node).unwrap().file;
-    let table = NewNode::wire("table").prop(Key::wire("data"), "A,B;C,D");
-    rewrite(&file.add(SLIDE, table).unwrap().file, |xml| {
-        // The grids look for the frame of a deck without a box.
-        let at = xml.find("<p:graphicFrame ").unwrap();
-        xml[..at].to_owned() + &xml[at..].replacen(r#"id="3""#, r#"id="2""#, 1)
-    })
-}
-
-/// Each line of a box repeats its formatting, which the dump writes once.
-#[test]
-fn formatting_repeated_on_every_line_counts_before_the_next_drawing() {
-    let font = [("font", "Arial"), ("color", "336699")];
-    let source = boxed(&["x"; 2000].join("\n"), &font);
-    for (rows, kept) in [(400, true), (600, false)] {
-        let file = grids_after(source.clone(), &[rows], true);
-        let (result, warnings) = replay_with_warnings(&file);
-        assert_eq!(result.get(TABLE).is_ok(), kept);
-        assert_eq!(warnings.len(), usize::from(!kept));
+        let source = rewrite(&file, |xml| xml.replacen(from, to, 1));
+        let warnings = table_warnings(&source);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("formatting") && w.contains(TABLE)),
+            "{to}: {warnings:?}"
+        );
+        assert!(replay(&source).get(TABLE).is_ok());
     }
 }
 
 #[test]
-fn a_long_formatted_placeholder_does_not_displace_a_small_table() {
-    let slide = NewNode::wire("slide")
-        .prop(Key::wire("layout"), "Title and Content")
-        .prop(Key::wire("text"), vec!["x"; 1300].join("\n"));
-    let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
-    let mut file = blank.add("/", slide).unwrap().file;
-    for (key, value) in [("font", "Arial"), ("color", "336699")] {
-        let props = litchi_ops::Props::new().with(Key::wire(key), value);
-        file = file.set("/slide[1]/shape[2]", props).unwrap();
+fn each_table_paragraph_keeps_its_line_spacing() {
+    let file = rewrite(&deck(), |xml| {
+        xml.replacen("<a:p>",r#"<a:p><a:pPr><a:lnSpc><a:spcPct val="125000"/></a:lnSpc></a:pPr><a:r><a:t>First</a:t></a:r></a:p><a:p><a:pPr><a:lnSpc><a:spcPct val="175000"/></a:lnSpc></a:pPr>"#,1)
+    });
+    let restored = replay(&file);
+    for n in 1..=2 {
+        let path = format!("{TABLE}/tr[1]/tc[1]/paragraph[{n}]");
+        let spacing = |doc: &File| {
+            doc.get(path.as_str())
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "lineSpacing")
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(spacing(&restored), spacing(&file));
     }
-    let table = NewNode::wire("table").prop(Key::wire("data"), "A,B");
-    let after = NewNode::wire("shape")
-        .prop(Key::wire("width"), "3in")
-        .prop(Key::wire("height"), "1in");
-    let file = file.add(SLIDE, table).unwrap().file;
-    let file = file.add(SLIDE, after).unwrap().file;
-    assert!(table_warnings(&file).is_empty());
-    assert!(replay(&file).get(TABLE).is_ok());
 }
 
-/// A replay adds the slides in order, so a jump to a later one always fails.
 #[test]
-fn a_failing_slide_jump_only_leaves_out_the_tables_beyond_the_limit() {
-    let link = litchi_ops::Props::new().with(Key::wire("link"), "slide[2]");
-    let source = boxed("Go", &[])
-        .add("/", NewNode::wire("slide"))
+fn a_long_typeface_does_not_invalidate_the_cell_text() {
+    for n in [1024, 1025] {
+        let file = rewrite(&deck(), |xml| {
+            xml.replace(
+                "<a:r><a:t>",
+                &format!(
+                    r#"<a:r><a:rPr><a:latin typeface="{}"/></a:rPr><a:t>"#,
+                    "f".repeat(n)
+                ),
+            )
+        });
+        assert_eq!(
+            file.dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|e| e.message().contains("cell formatting")),
+            n > 1024
+        );
+        let table = replay(&file);
+        assert_eq!(
+            table
+                .get("/slide[1]/table[1]/tr[1]/tc[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("a")
+        );
+    }
+}
+
+#[path = "pptx_dump_tables/limits.rs"]
+mod limits;
+
+#[test]
+fn identical_run_marks_share_one_cell_assignment_only_when_every_cell_matches() {
+    let source = deck()
+        .add(
+            SLIDE,
+            NewNode::wire("table").prop(Key::wire("data"), "next"),
+        )
         .unwrap()
-        .file
-        .set("/slide[1]/shape[1]", link)
-        .unwrap();
-    let dump = grids_after(source, &[300, 300, 300], true).dump().unwrap();
-    assert!(messages(dump.warnings())[0].contains("omitted 1 table,"));
-    let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
-    let commit = blank.batch(dump.items(), BatchMode::BestEffort).unwrap();
-    let failed = |r: &&litchi_ops::ItemResult| matches!(r, litchi_ops::ItemResult::Failed(_));
-    assert_eq!(commit.value().iter().filter(failed).count(), 1);
-    assert!(commit.file().get("/slide[1]/table[2]").is_ok());
+        .file;
+    let uniform = rewrite(&source, |xml| {
+        xml.replace("<a:r>", r#"<a:r><a:rPr b="1"/>"#)
+            .replace(r#"<a:rPr b="1"/><a:t>next"#, "<a:t>next")
+    });
+    let plain = rewrite(&uniform, |xml| {
+        xml.replace(r#"<a:rPr b="1"/><a:t>d"#, "<a:t>d")
+    });
+    let different = rewrite(&uniform, |xml| {
+        xml.replace(r#"<a:rPr b="1"/><a:t>d"#, r#"<a:rPr b="0"/><a:t>d"#)
+    });
+    for (file, all) in [(&uniform, true), (&plain, false), (&different, false)] {
+        let dump = file.dump().unwrap();
+        assert_eq!(dump.items().len() == 6, all);
+        let output = replay(file);
+        for (table, row, col) in [(1, 1, 1), (1, 1, 2), (1, 2, 1), (1, 2, 2), (2, 1, 1)] {
+            let path = format!("{SLIDE}/table[{table}]/tr[{row}]/tc[{col}]/paragraph[1]/run[1]");
+            let bold = output
+                .get(&path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "bold")
+                .is_some_and(|p| p.to_string() == "true");
+            assert_eq!(bold, table == 1 && (all || (row, col) != (2, 2)));
+        }
+    }
+}
+
+#[test]
+fn every_segment_of_a_multiline_run_keeps_its_format() {
+    for (first, second) in [("a\nb", "bye"), ("a", "b\nbye")] {
+        let file = rewrite(&deck(), |xml| {
+            xml.replacen("<a:r><a:t>a</a:t></a:r>",&format!(r#"<a:r><a:rPr b="1" sz="2000"/><a:t>{first}</a:t></a:r><a:r><a:rPr b="0" sz="2000"/><a:t>{second}</a:t></a:r>"#),1)
+        });
+        let output = replay(&file);
+        for i in 1..=3 {
+            let path = format!("{TABLE}/tr[1]/tc[1]/paragraph[1]/run[{i}]");
+            let run = output.get(&path).unwrap();
+            for (key, value) in [
+                ("size", "20pt"),
+                (
+                    "bold",
+                    if i == 1 || (i == 2 && first.contains('\n')) {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                ),
+            ] {
+                assert_eq!(
+                    run.view()
+                        .format()
+                        .unwrap()
+                        .find(|p| p.key() == key)
+                        .map(|p| p.to_string())
+                        .as_deref(),
+                    Some(value),
+                    "{path} {key}"
+                );
+            }
+        }
+    }
 }

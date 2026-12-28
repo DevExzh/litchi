@@ -287,6 +287,81 @@ fn picture_transform_crop_and_image_adjustments_share_one_edit() {
 }
 
 #[test]
+fn dump_shares_picture_data_across_slides_and_restores_each_frame() {
+    use litchi_ops::{BatchMode, Key};
+    let second = "/slide[2]/picture[1]";
+    for eager in [false, true] {
+        let source = with_picture(eager)
+            .add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+            )
+            .unwrap()
+            .file
+            .add(
+                "/slide[2]",
+                NewNode::wire("picture")
+                    .prop(Key::wire("src"), png(b"first"))
+                    .prop(Key::wire("alt"), "second image")
+                    .prop(Key::wire("x"), "2in")
+                    .prop(Key::wire("crop"), "5,10,15,20")
+                    .prop(Key::wire("opacity"), "0.8")
+                    .prop(Key::wire("brightness"), "25")
+                    .prop(Key::wire("link"), "https://example.org")
+                    .prop(Key::wire("tooltip"), "click"),
+            )
+            .unwrap()
+            .file;
+        let source = source
+            .set(
+                PICTURE,
+                props! {Key::wire("link")=>"slide[2]",Key::wire("tooltip")=>"go"},
+            )
+            .unwrap();
+        let source = reopen(&source, eager);
+        let dump = source.dump().unwrap();
+        let json = serde_json::to_string(&dump).unwrap();
+        assert_eq!(json.matches("base64,").count(), 1);
+        let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+        let output = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
+        let original = output.patch().inverse().apply(output.file()).unwrap();
+        assert_eq!(original.to_bytes().unwrap(), blank.to_bytes().unwrap());
+        let restored = reopen(output.file(), eager);
+        assert_eq!(media(&restored), vec![media(&source)[0].clone()]);
+        for (path, keys) in [
+            (PICTURE, "alt name link tooltip"),
+            (
+                second,
+                "alt x y width height crop opacity brightness link tooltip",
+            ),
+        ] {
+            for key in keys.split_whitespace() {
+                assert_eq!(
+                    prop(&restored, path, key),
+                    Some(prop(&source, path, key).unwrap()),
+                    "{path} {key}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_shared_picture_names_the_supplied_key() {
+    for props in [
+        [("SrC", "cid:/slide[1]/picture[99]"), ("alt", "fresh")],
+        [("alt", "fresh"), ("SrC", "cid:/slide[1]/picture[99]")],
+    ] {
+        let node = NewNode::wire("picture")
+            .with_props(litchi_ops::Props::from_wire(props))
+            .unwrap();
+        let error = open(&fixture(), false).add("/slide[1]", node).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("SrC"));
+    }
+}
+
+#[test]
 fn a_restored_slide_resolves_its_restored_image() {
     let source = reopen(&with_picture(false), false);
     let removed = source.edit(|edit| edit.remove("/slide[1]")).unwrap();

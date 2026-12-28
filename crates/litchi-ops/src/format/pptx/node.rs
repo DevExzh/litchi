@@ -24,6 +24,7 @@
 
 #[path = "visual.rs"]
 mod visual;
+pub(super) use visual::cell_merge;
 
 use super::background::Background;
 use crate::vocab::ElementKind;
@@ -1554,7 +1555,8 @@ impl<'f> Node<'f> {
                 Kind::Shape => {
                     let mut props = TreeProps::read(tree, true)?;
                     props.visual = visual::Visual::of_shape(tree.handle.view())?;
-                    props.link = super::links::of_shape(self.file, tree)?.map(|item| item.link);
+                    props.link = super::links::shape_click(self.file, tree, &mut props.run_click)?
+                        .map(|item| item.link);
                     (SHAPE_READ_PROPS, PropKind::Shape(Box::new(props)))
                 },
                 Kind::Picture | Kind::Group => {
@@ -1646,7 +1648,7 @@ impl<'f> Node<'f> {
                 let table = cell.table.table_index()?;
                 let selected = table.cell(cell.row as usize, cell.column as usize)?;
                 let merge = selected
-                    .map(|cell| visual::cell_merge(cell.xml()?))
+                    .map(|cell| cell_merge(cell.xml()?))
                     .transpose()?
                     .unwrap_or_default();
                 (
@@ -1941,6 +1943,7 @@ struct TreeProps<'a> {
     /// read on first use.
     space: std::cell::OnceCell<GroupSpace>,
     dumping: bool,
+    run_click: bool,
 }
 
 /// The inputs a [`TreeProps`] reads.
@@ -2091,6 +2094,7 @@ impl<'a> TreeProps<'a> {
             link: None,
             space: std::cell::OnceCell::new(),
             dumping: false,
+            run_click: false,
         })
     }
 
@@ -2136,6 +2140,11 @@ impl<'a> TreeProps<'a> {
     fn placed(&self, axis: usize) -> Option<Value<'a>> {
         let local = self.local_box();
         let value = (*local.get(axis)?)?;
+        // The dump builds children before their parent group. Applying
+        // its scale here would apply it again when the group is resized.
+        if self.dumping {
+            return Some(length(value));
+        }
         let space = *self.space.get_or_init(|| group_space_of(&self.tree.handle));
         if space.is_identity() {
             return Some(length(value));
@@ -2518,10 +2527,23 @@ impl<'a> Props<'a> {
     pub(crate) fn prepare_dump(&mut self, placeholder: bool) -> bool {
         match &mut self.kind {
             PropKind::Slide(_, background) => background.prepare_dump(),
+            PropKind::Frame(props) | PropKind::LinkedFrame(props) => {
+                props.dumping = true;
+                false
+            },
+            PropKind::Picture(props) => {
+                props.0.dumping = true;
+                false
+            },
             PropKind::Shape(props) => {
                 // The dump emits shapes in order. Avoid a scan of all preceding
                 // siblings for every shape and a redundant move on replay.
                 props.dumping = true;
+                // A first-run fallback is a read convenience. A shape
+                // hyperlink assignment would stamp it onto every run.
+                if props.run_click {
+                    props.link = None;
+                }
                 props.visual.prepare_dump(placeholder)
             },
             _ => false,
@@ -2660,8 +2682,9 @@ impl<'a> Props<'a> {
             },
             PropKind::Frame(props) => props.frame(FrameKey::at(index)?),
             PropKind::LinkedFrame(props) => props.linked_frame(index),
+            // A replay cannot set the details, so a dump need not look for them.
             PropKind::Picture(props) if index >= super::spec::PICTURE_DETAILS => {
-                props.1.picture_value(index)
+                (!props.0.dumping).then(|| props.1.picture_value(index))?
             },
             PropKind::Picture(props) => props.0.linked_frame(index),
             PropKind::SmartArt(props) => props.value(SmartArtKey::at(index)?),
@@ -3001,7 +3024,7 @@ pub(super) mod body_reads {
         static READS: Cell<usize> = const { Cell::new(0) };
     }
 
-    pub(super) fn note() {
+    pub(in crate::format::pptx) fn note() {
         READS.with(|reads| reads.set(reads.get() + 1));
     }
 
