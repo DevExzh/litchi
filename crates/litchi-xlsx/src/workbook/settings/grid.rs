@@ -43,6 +43,7 @@ pub enum Change<'a> {
 #[derive(Clone, Copy)]
 struct Shift<'a> {
     live: &'a [u32],
+    first_cut: u32,
     at: u32,
     count: u32,
     rows: bool,
@@ -125,6 +126,10 @@ impl Package {
         };
         let shift = Shift {
             live: &live,
+            first_cut: match change {
+                Change::DeleteLines { positions, .. } => positions[0],
+                _ => at,
+            },
             rows,
             at,
             count,

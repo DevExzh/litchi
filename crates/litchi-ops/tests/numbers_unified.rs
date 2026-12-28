@@ -564,7 +564,7 @@ fn writes_cached_formulas_through_the_unified_route() {
 }
 
 #[test]
-fn cached_formula_repeated_casefolded_keys_keep_last_pair_and_reject_interleaved_value() {
+fn cached_formula_rejects_repeated_casefolded_keys_and_interleaved_value() {
     let source = read("formula-budget-native.numbers");
     let source_bytes = source.to_bytes().expect("source bytes");
     let assignments = Props::from_props(props! {
@@ -584,14 +584,11 @@ fn cached_formula_repeated_casefolded_keys_keep_last_pair_and_reject_interleaved
         assignments.get(litchi_ops::Key::wire("cachedValue")),
         Some(litchi_ops::PropValue::Number(value)) if *value == 2.0
     ));
-    let edited = source
+    let duplicate = source
         .set("/sheet[1]/table[1]/C3", &assignments)
-        .expect("last case-folded formula/cache pair");
-    assert_eq!(
-        edited.to_bytes().expect("edited bytes"),
-        direct_cached_formula_route(&source_bytes),
-        "last case-folded formula/cache pair must win"
-    );
+        .unwrap_err();
+    assert_eq!(duplicate.code(), Code::InvalidValue);
+    assert_eq!(duplicate.property_wire(), Some("FORMULA"));
 
     let interleaved = Props::from_props(props! {
         litchi_ops::Key::wire("formula") => "=B3+1",

@@ -115,9 +115,13 @@ impl<'f> Node<'f> {
         if item.type_name() != "chart" {
             return Ok(item.values());
         }
-        if let Some(values) = item.lazy_values().get() {
-            return Ok(values);
-        }
+        item.lazy_values()
+            .get_or_init(|| self.read_chart(item).map_err(Box::new))
+            .as_deref()
+            .map_err(|error| (**error).clone())
+    }
+
+    fn read_chart(&self, item: &Item) -> Result<Box<[Option<Value<'static>>]>> {
         let leaf = item.leaf();
         let value = match self.file.owner() {
             #[cfg(feature = "pages")]
@@ -196,11 +200,74 @@ impl<'f> Node<'f> {
                 )
             })?;
         values[index] = Some(value);
-        let _ = item.lazy_values().set(values);
-        Ok(item
-            .lazy_values()
-            .get()
-            .expect("deferred chart values were just initialized"))
+        Ok(values)
+    }
+
+    /// Resolve deferred chart reads and check the node budget before
+    /// streaming JSON. No serialized data needs to be buffered.
+    ///
+    /// # Errors
+    /// Returns the same budget and read failures as rendering the view.
+    pub fn preflight_view(&self, options: ViewOptions) -> Result<()> {
+        if options.depth > crate::node::MAX_VIEW_DEPTH {
+            return Err(crate::Error::new(
+                crate::Code::MaxDepthExceeded,
+                "view depth exceeds the supported recursion limit",
+            ));
+        }
+        // Reading section children switches Pages to its complete tree.
+        // Select it before visiting body tables so the renderer can reuse them.
+        #[cfg(feature = "pages")]
+        if options.depth > 1
+            && self.at == At::ROOT
+            && self.file.pages().is_some_and(|p| !p.sections().is_empty())
+        {
+            self.file.expand_all();
+        }
+        self.preflight(
+            options.depth,
+            &mut (options.max_nodes as usize),
+            options.max_nodes,
+        )
+    }
+
+    fn preflight(&self, depth: u32, left: &mut usize, limit: u32) -> Result<()> {
+        let exceeded = || {
+            crate::Error::new(
+                crate::Code::OutputTooLarge,
+                format!("the node view exceeds its budget of {limit} nodes"),
+            )
+            .with_suggestion("lower `depth` or raise `max_nodes` in the view options")
+        };
+        *left = left.checked_sub(1).ok_or_else(exceeded)?;
+        let item = self.item();
+        if item.type_name() == "chart" {
+            Project::format(self)?;
+        }
+        if depth != 0 {
+            let kids = self.file.kids(self.at);
+            self.file.check_expansion(self.at)?;
+            // Table rows contain only cells. Numbers tables contain cells
+            // and merge ranges. All are leaves with finite scalar values.
+            if matches!(item.type_name(), "tr" | "row")
+                || (item.type_name() == "table" && self.file.format() == FileFormat::Numbers)
+            {
+                *left = left.checked_sub(kids.len()).ok_or_else(exceeded)?;
+            } else {
+                for child in kids.iter() {
+                    Self::new(self.file, child).preflight(depth - 1, left, limit)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Iwork {
+    /// First optional property omitted while rendering views of this snapshot.
+    #[must_use]
+    pub fn view_warning(&self) -> Option<&crate::Error> {
+        self.0.view_warning.get()
     }
 }
 
@@ -245,26 +312,31 @@ impl<'f> Project<'f> for Node<'f> {
 
     fn format(&self) -> Result<Format<'_>> {
         let item = self.item();
-        // A chart with mixed label sizes has no single font.size. Keep
-        // its other properties in a full view. An explicit font.size query
-        // still gets the focused reader's error.
+        // Only font.size is deferred. Keep focused reads fallible and
+        // never turn a resource or internal failure into a partial view.
         let values = match self.chart_values(item) {
             Ok(values) => values,
-            Err(error) => match error.leaf() {
-                #[cfg(feature = "keynote")]
-                crate::error::Source::Iwork(super::LeafError::KeynoteChartFont(
-                    litchi_keynote::chart::font::size::Error::InvalidSource,
-                )) => item.values(),
-                #[cfg(feature = "pages")]
-                crate::error::Source::Iwork(super::LeafError::PagesChartFont(
-                    litchi_pages::chart::font::Error::InvalidSource,
-                )) => item.values(),
-                #[cfg(feature = "numbers")]
-                crate::error::Source::Iwork(super::LeafError::NumbersChartFont(
-                    litchi_numbers::sheet::chart::font::Error::InvalidSource,
-                )) => item.values(),
-                _ => return Err(error),
+            Err(error)
+                if matches!(
+                    error.code(),
+                    crate::Code::InvalidInput
+                        | crate::Code::UnsupportedCapability
+                        | crate::Code::UnsupportedProperty
+                        | crate::Code::UnsupportedType
+                        | crate::Code::NotFound
+                ) =>
+            {
+                self.file.0.view_warning.get_or_init(|| {
+                    crate::Error::new(
+                        crate::Code::UnsupportedProperty,
+                        "Omitted font.size where a chart has no readable uniform font size",
+                    )
+                    .with_property_wire("font.size")
+                    .with_format(self.file.format())
+                });
+                item.values()
             },
+            Err(error) => return Err(error),
         };
         Ok(Format::new(item.props(), Source::Tree(values)))
     }

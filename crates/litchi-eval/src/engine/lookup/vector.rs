@@ -3,24 +3,22 @@ use std::cmp::Ordering;
 use crate::parser::Expr;
 use litchi_core::sheet::{CellValue, Result};
 
-use super::super::criteria::fold_char;
+use super::super::criteria::text_cmp;
 use super::super::{EvalCtx, evaluate_expression, to_number};
-use super::helpers::{flatten_lookup_array, is_1d, name_error, not_available};
+use super::helpers::{flatten_lookup_array, is_1d, legacy_key, name_error, not_available};
 
 /// Only keys of the same kind bound the search. Numeric cells and date
 /// serials compare together. Blanks, errors and unrelated types are gaps.
 fn lookup_cmp(a: &CellValue, b: &CellValue) -> Option<Ordering> {
     match (a, b) {
-        (CellValue::String(x), CellValue::String(y)) => {
-            Some(x.chars().map(fold_char).cmp(y.chars().map(fold_char)))
-        },
+        (CellValue::String(x), CellValue::String(y)) => Some(text_cmp(x, y)),
         (CellValue::Bool(x), CellValue::Bool(y)) => Some(x.cmp(y)),
         _ => to_number(a)?.partial_cmp(&to_number(b)?),
     }
 }
 
-/// Binary search for the last key at or below the target (at or above
-/// for descending MATCH). A vertical table has one key per row, so the
+/// Find the last key at or below the target, or the first exact match
+/// in descending order. A vertical table has one key per row, so the
 /// stride is its column count. Positions include blanks and error cells.
 pub(super) fn approximate_match(
     key: &CellValue,
@@ -28,13 +26,22 @@ pub(super) fn approximate_match(
     stride: usize,
     descending: bool,
 ) -> Option<usize> {
+    if descending {
+        // Descending MATCH stops at the first smaller key, even when a
+        // later, out-of-order entry would otherwise match.
+        let mut best = None;
+        for (i, value) in values.iter().enumerate() {
+            match lookup_cmp(value, key) {
+                Some(Ordering::Less) => break,
+                Some(Ordering::Equal) => return Some(i),
+                Some(Ordering::Greater) => best = Some(i),
+                None => {},
+            }
+        }
+        return best;
+    }
     let mut low = 0;
     let mut high = values.len() / stride;
-    let too_far = if descending {
-        Ordering::Less
-    } else {
-        Ordering::Greater
-    };
     let mut best = None;
     let mut exact = false;
     while low < high {
@@ -48,7 +55,7 @@ pub(super) fn approximate_match(
             continue;
         };
         // Once we hit the key, only another equal key can improve it.
-        if order == too_far || (exact && order != Ordering::Equal) {
+        if order == Ordering::Greater || (exact && order != Ordering::Equal) {
             high = mid;
         } else {
             best = Some(i);
@@ -76,7 +83,7 @@ pub(crate) fn eval_lookup(
         ));
     }
 
-    let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let lookup_val = legacy_key(evaluate_expression(ctx, current_sheet, &args[0])?);
 
     let Some(lookup_vector) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
         return Ok(name_error());
@@ -95,16 +102,15 @@ pub(crate) fn eval_lookup(
     if let CellValue::Error(_) = lookup_val {
         return Ok(lookup_val);
     }
-    // A calculated error is no vector, unlike a cell that contains one.
-    if !matches!(
-        args[1],
-        Expr::Reference { .. } | Expr::Range(_) | Expr::Name(_)
-    ) && let [CellValue::Error(_)] = lookup_vector.values.as_slice()
-    {
-        return Ok(lookup_vector.values[0].clone());
-    }
     let result = result_vector.as_ref().unwrap_or(&lookup_vector);
     let keys = &lookup_vector.values;
+    // A scalar expression can fail before supplying a vector. Errors
+    // stored in a range, even a one-cell range, are skipped by LOOKUP.
+    if !super::super::origin::is_reference_syntax(&args[1])
+        && let [error @ CellValue::Error(_)] = keys.as_slice()
+    {
+        return Ok(error.clone());
+    }
     if !is_1d(&lookup_vector) || !is_1d(result) || result.values.len() != keys.len() {
         return Ok(not_available());
     }

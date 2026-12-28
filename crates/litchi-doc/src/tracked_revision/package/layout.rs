@@ -171,10 +171,9 @@ impl RevisionEditor {
     // LibreOffice sometimes ends the CHPX table immediately before the
     // final CR. Only that single uncovered mark has implicit default CHPX.
     pub(super) fn implicit_final_mark(&self) -> Option<super::FcRun> {
-        let cp = self.main_ccp.checked_sub(1)?;
+        let cp = self.pieces.last()?.end.checked_sub(1)?;
         let (start, end) = self.character_interval(cp).ok()?;
-        if self.pieces.last()?.end != self.main_ccp
-            || self.chpx.last()?.end != start
+        if self.chpx.last()?.end != start
             || !matches!(
                 self.word.get(start as usize..end as usize),
                 Some([13] | [13, 0])
@@ -187,6 +186,14 @@ impl RevisionEditor {
             end,
             grpprl: Vec::new(),
         })
+    }
+
+    /// Cover the implicit trailing CR before appending any new runs or
+    /// addressing it as the owner of the final paragraph's formatting.
+    pub(crate) fn materialize_final_mark(&mut self) {
+        if let Some(mark) = self.implicit_final_mark() {
+            self.chpx.push(mark);
+        }
     }
 
     /// A single cell delimiter. For a huge PAPX the caller checks the two

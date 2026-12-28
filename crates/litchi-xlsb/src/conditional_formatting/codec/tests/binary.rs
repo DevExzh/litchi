@@ -765,7 +765,7 @@ mod tests {
         rule.operator = Some(5);
         rule.parameter = 5;
         rule.formulas.push(formula.rgce);
-        let payload = serialize_cf_rule(&rule, crate::raw::Limits::DEFAULT).unwrap();
+        let payload = serialize_cf_rule(&rule, crate::raw::Limits::DEFAULT, None).unwrap();
         assert_eq!(payload.len(), 57);
         assert_eq!(u32::from_le_bytes(payload[30..34].try_into().unwrap()), 3);
         assert_eq!(&payload[42..46], &u32::MAX.to_le_bytes());

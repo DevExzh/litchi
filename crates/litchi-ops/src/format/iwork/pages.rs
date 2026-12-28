@@ -21,7 +21,9 @@
 //! footer text, footnote text and the document properties
 //! (`set("/metadata", ..)`) write through their leaf families.
 
+mod cell;
 mod find;
+use cell::direct_cell;
 pub(super) use find::find;
 
 use std::collections::BTreeMap;
@@ -1088,72 +1090,6 @@ fn commit_comments(
     Ok(())
 }
 
-/// A one-value set of a body-table cell named by the direct path
-/// `/body/tbl[N]/tr[R]/tc[C]` (`table` for `tbl`; each of the last three
-/// steps with one positional index, `body` with none), committed without
-/// reading the table: the body lists the table's stand-in, and the leaf
-/// transaction checks the cell against the table. `None` sends any other
-/// target, and any failure, to the general route, which reports it.
-fn direct_cell(
-    file: &Iwork,
-    package: &Package,
-    target: &TargetArg<'_>,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Option<Commit> {
-    let mut entries = props.iter();
-    let (Some((key, value)), None) = (entries.next(), entries.next()) else {
-        return None;
-    };
-    let key = key.as_str();
-    if key != "text" && key != "value" {
-        return None;
-    }
-    let path = target.path()?.path();
-    let [body, table, row, column] = path.steps() else {
-        return None;
-    };
-    if !path.is_absolute()
-        || body.name() != "body"
-        || !body.predicates().is_empty()
-        || !matches!(table.name(), "tbl" | "table")
-        || row.name() != "tr"
-        || column.name() != "tc"
-    {
-        return None;
-    }
-    let [table, row, column] = [table, row, column].map(|step| step.index().map(Position::get));
-    let (table, row, column) = (table?, row?, column?);
-    bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets()).ok()?;
-    bound(LimitKind::Operations, 1, limits.max_operations()).ok()?;
-    file.checked_tree().ok()?;
-    let ordinal = crate::path::navigate::ElementKind::ordinal(Kind::Body);
-    let body_at = file
-        .kids(super::At::ROOT)
-        .iter()
-        .find(|&child| file.kind_at(child) == ordinal)?;
-    let ordinal = crate::path::navigate::ElementKind::ordinal(Kind::Table);
-    let table_at = file
-        .kids(body_at)
-        .iter()
-        .filter(|&child| file.kind_at(child) == ordinal)
-        .nth(table)?;
-    let index = file.stand_in(table_at).leaf()[0] as usize;
-    let mut chain = Chain::new(package.clone());
-    let value = table_value(key, value).ok()?;
-    let values = vec![(u32::try_from(row).ok()?, u32::try_from(column).ok()?, value)];
-    commit_cells(&mut chain, index, values).ok()?;
-    finish(
-        file,
-        chain.changed,
-        Owner::Pages(chain.package),
-        chain.patches,
-        1,
-        limits,
-    )
-    .ok()
-}
-
 /// The comment-only direct-path setter. Unlike the legacy value fast path,
 /// focused comment errors must remain terminal and must not retry the generic
 /// tree route with a fresh budget.
@@ -1243,6 +1179,7 @@ pub(crate) fn set(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     if is_metadata(target) {
+        super::write::check_assignments(props, "metadata", &[])?;
         return set_metadata(file, package, props, limits);
     }
     require_body(package)?;
@@ -1253,6 +1190,7 @@ pub(crate) fn set(
         return Ok(commit);
     }
     let nodes = resolve::<Pages>(file, target, limits.max_expanded_targets())?;
+    super::write::check_targets(props, &nodes)?;
     let mut chain = Chain::new(package.clone());
     let mut pending = Pending::default();
     let mut operations = 0_usize;
@@ -1298,6 +1236,14 @@ pub(crate) fn set(
                 ("section", "text") => {
                     pending.flush(&mut chain)?;
                     let value = super::write::text(value, "text")?.unwrap_or_default();
+                    if node
+                        .item()
+                        .value("text")
+                        .and_then(crate::node::Value::as_str)
+                        == Some(value.as_str())
+                    {
+                        continue;
+                    }
                     let error = |error| failure(LeafError::PagesText(error));
                     let commit = chain
                         .package
@@ -1363,6 +1309,9 @@ pub(crate) fn set(
                     push(&mut chain, commit.into_package(), Patch::Footnote(patch));
                 },
                 ("cell", "text" | "value") => {
+                    if super::write::same_cell(node, key, value) {
+                        continue;
+                    }
                     let value = table_value(key, value)?;
                     cells.entry(leaf[0]).or_default().push((
                         u32::try_from(leaf[1]).unwrap_or(u32::MAX),
@@ -2439,6 +2388,8 @@ fn line_count(text: &str) -> usize {
 pub(crate) struct Run {
     base: Iwork,
     pending: Pending,
+    /// Last staged value in each section’s ordered list, by paragraph.
+    last: std::collections::HashMap<(usize, usize), usize>,
     limits: SemanticLimits,
     first_index: Option<usize>,
     operations: usize,
@@ -2450,6 +2401,7 @@ impl Run {
         Self {
             base: base.clone(),
             pending: Pending::default(),
+            last: std::collections::HashMap::new(),
             limits: *limits,
             first_index: None,
             operations: 0,
@@ -2473,8 +2425,35 @@ impl Run {
             operations,
             self.limits.max_operations(),
         )?;
-        self.pending.stage(plan.section, plan.line, plan.text);
+        let Some(package) = self.base.pages() else {
+            return Err(refusal(
+                Code::InternalError,
+                "the Pages run lost its package",
+            ));
+        };
+        let key = (plan.section, plan.line);
+        let current = match self.last.get(&key) {
+            Some(&previous) => self
+                .pending
+                .0
+                .get(&plan.section)
+                .and_then(|lines| lines.get(previous))
+                .map(|(_, text)| text),
+            None => {
+                let starts = self.base.paragraph_starts(|| paragraph_starts(package));
+                let texts = crate::view::document::pages_paragraphs(&self.base, package)?;
+                starts
+                    .get(plan.section)
+                    .and_then(|start| texts.get(start + plan.line))
+            },
+        };
         self.operations = operations;
+        if current == Some(&plan.text) {
+            return Ok(false);
+        }
+        let runs = self.pending.0.entry(plan.section).or_default();
+        self.last.insert(key, runs.len());
+        runs.push((plan.line, plan.text));
         self.first_index.get_or_insert(index);
         Ok(true)
     }

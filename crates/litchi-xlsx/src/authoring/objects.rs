@@ -55,6 +55,44 @@ pub(super) struct FormatGroup<'a> {
 }
 
 impl SheetObjects {
+    pub(super) fn check_rule_formulas(&self, sheet: &Sheet) -> std::io::Result<()> {
+        use super::model::CfRule;
+        use litchi_core::FileFormat::Xlsx;
+        use litchi_sheet::formula::rule;
+        for v in &sheet.validations {
+            for f in v.formula1.iter().chain(&v.formula2) {
+                if let Some(reason) = rule::refusal(Xlsx, f) {
+                    return Err(std::io::Error::other(reason));
+                }
+            }
+        }
+        for cf in &sheet.conditional_formats {
+            let formulas = match &cf.rule {
+                CfRule::Expression(f) => std::slice::from_ref(f),
+                CfRule::CellIs { formulas, .. } => formulas.as_slice(),
+                CfRule::Top { .. } => continue,
+            };
+            if let Some(reason) = formulas.iter().find_map(|f| rule::refusal(Xlsx, f)) {
+                return Err(std::io::Error::other(reason));
+            }
+        }
+        for visual in self.visuals.values().flatten() {
+            let thresholds = match &visual.rule {
+                VisualRule::ColorScale(scale) => &scale.thresholds,
+                VisualRule::DataBar(bar) => &bar.thresholds,
+                VisualRule::IconSet(set) => &set.thresholds,
+            };
+            for value in thresholds {
+                if let Some(text) = &value.value
+                    && let Some(reason) = rule::text_refusal(Xlsx, text)
+                {
+                    return Err(std::io::Error::other(reason));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// SpreadsheetML puts all rule priorities for an sqref in one element.
     pub(super) fn format_groups<'a>(&'a self, sheet: &'a Sheet) -> Vec<FormatGroup<'a>> {
         let mut slots = BTreeMap::new();

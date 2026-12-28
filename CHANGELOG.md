@@ -11,12 +11,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - XLSB users can insert, remove and move worksheet rows and columns. Formulas keep or get their correct stored results. Edits that cannot shift a dependent reference or update a result are refused and name the obstacle.
+- Pages, Numbers and Keynote report damaged package members through `validate` and `view issues`. Matching assignments preserve package bytes, including Numbers values after type conversion. Cell comments clear independently and JSON views warn once when omitting unreadable chart font sizes.
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
 - XLSX dumps replay row and column bands, merges, notes, frozen panes, margins, print titles, page breaks, sheet protection, and supported filters, named ranges and validations. For external formulas, dumps warn and keep cached values when available. Best-effort batches accept long runs of plain cells.
 - XLS users can insert sized or hidden rows and columns, edit named range scopes and comments, add typed cells with hyperlinks, read array formula ranges, create hidden sheets and control validation dropdowns.
 - XLSX users can sort and filter PivotTables, display percentages and running totals, repeat or merge labels, and separate row groups with blank lines.
 - Subtotal captions of XLSX and XLSB PivotTables now show dates as Excel does when a column mixes dates with other values.
+- ODT and FODT users can set and replay script-specific default fonts, text and paragraph formatting, tab stops, hyphenation, line breaking, mirrored margins and gutters.
 - XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.
 - XLS cell formulas can use `TEXT`, `COUNTIF`, `SUMIF`, `INDEX`, `MATCH` and the other built-in functions of Excel 97.
 - XLSB and XLS dumps warn once per sheet about each kind of content they leave out: notes, conditional formats, data validation, hyperlinks, merged cells, panes, page settings and breaks, protection and drawings. They also name defined names they leave out.
@@ -32,6 +34,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSB users can convert the type of a cell, write rich text, merge lists of ranges together with other properties, set theme colors and fonts, lock the workbook structure or windows, set a sheet password, comments on defined names and the negative color, axis and direction of data bars. Conversions from XLSB to XLSX and XLS keep icon sets.
 - DOC users can set document defaults, final-section page layout and Word preferences on `/`, replay supported settings and recalculate sequence fields.
 - DOC users can append a section break with `add --type section`, set the preceding section’s layout and keep the final section’s settings and linked headers and footers.
+- DOC users can move and remove section breaks, replay section layouts with their headers and footers, and format paragraph marks, line spacing, character indents and text alignment. Text added after a break under `/body` starts the new section without a blank line, and text behind a break can be edited, searched and merged. A break added under a paragraph leaves its paragraph mark as an empty line in the new section. Dumps of large files keep as many sections and extra paragraph settings as a replay takes, and always the text.
 - PPTX users can set bevels, depth, lighting, material, warped text, gradient and outlined text, subscript and superscript, fill shapes and table cells with pictures, add shadow and glow to pictures, control the volume, start, repetition and trim of audio and video, and set the direction and language of speaker notes.
 - PPT users can add, edit and remove connectors that stay attached to shapes when these move, dump and replay shapes, text boxes and connectors with their stacking order, and read the `id` of shapes, placeholders, tables, groups and charts.
 - DOCX users can set, find and replay the Word text effects `textOutline`, `textFill`, `w14shadow`, `w14glow` and `w14reflection` on text and styles, add pictures with a link, effect margins, a decorative mark or an SVG image with its fallback, and change the type of a break.
@@ -551,6 +554,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
 - PPTX batches replay text boxes and append formatted runs to a paragraph faster, using less undo history.
+- **CLI behaviour changed.** In XLSX, XLSB, XLS, ODS and Numbers, `--prop value=3` now writes a number. Use `--prop type=string` or a cell already formatted as Text to keep the original digits.
 - The release CLI is smaller because document formats share sorting code for short lists of properties and cell types.
 - In DOC files, `/body/*` and `body > *` include the final section, as in DOCX, so formatting or replacing text through them is refused. Select the paragraphs with `/body > p` instead.
 - The `name` of an XLSX, DOCX or PPTX chart series that refers to a cell is the text the file stores for that cell. It was the reference itself, which `nameRef` still gives.
@@ -917,14 +921,20 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - `VLOOKUP` and `HLOOKUP` evaluate to `#N/A`, as in Excel, when the value is missing and the column or row number is too large. An error as the value to look for is then returned itself.
-- `LCM` counts a blank cell as 0, and `LOOKUP` returns an error given in place of its lookup vector, as in Excel.
+- `LCM` counts a blank cell of an area as 0, and `LOOKUP` returns an error given in place of its lookup vector, as in Excel.
 - `SUMIF` and `AVERAGEIF` accept an area to add up that has another size than the area with the criteria. As in Excel, only its first cell counts.
 - XLSX row and column edits are refused when a shape or picture links to a cell that moves, instead of leaving that link at the old cell.
+- Spreadsheet recalculation keeps space-separated numbers and numbers pasted with nonbreaking spaces as text. It also matches Excel on mixed values in conditional aggregates, blank lookup keys, error cells in statistical tests, array `TYPE` and decimal halves in `MROUND`.
+- PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports name each affected frame or control when a sound is omitted and list playback settings such as trim and volume that cannot be preserved.
+- Row and column edits in XLS and XLSX now keep merged cells and references at the last row or column aligned with Excel, and undo restores the original XLS ranges.
 - Removing a DOCX section break preserves inherited headers and footers. Batches edit fields and insert paragraphs faster, keep list numbering on replay and retain valid edits when the final section cannot be removed. Warnings identify blocked text boxes and distinct watermarks.
 - Excel opens XLSB files with `IFERROR` and `CHOOSE` and recalculates `COLUMN`, `CELL` and `SUMPRODUCT` correctly. Litchi reads nested choices and Excel array formulas, and setting the same formula again repairs older files while preserving valid references.
+- XLS, XLSX and XLSB check new and changed conditional formatting and validation formulas for errors that prevent Excel from opening a workbook. Unrelated edits preserve existing formulas. Conversions report omitted rules.
 
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
+- Deleting a PPT slide removes it from custom shows. Links follow slides through moves and copies, and a replacement slide cannot inherit a deleted slide’s incoming links. An atomic batch can remove or retarget those links in either order. Hyperlink selectors skip links that were already broken.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
+- DOC edits change the paragraph that the path names when a section break stands directly before an earlier table. They removed, moved or formatted the paragraph behind it. Swapping two paragraphs leaves the breaks of their sections in place. Swapping or moving a paragraph next to a table puts it on the side of the table that the command names.
 - DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.
 - RTF conversions write list restarts, right-to-left text and right-to-left tables in the form that Microsoft Word reads. Word no longer refuses RTF files with restarted lists.
 - Documents with dates in nanoseconds, as LibreOffice writes them, convert to DOCX files that Microsoft Word opens.
