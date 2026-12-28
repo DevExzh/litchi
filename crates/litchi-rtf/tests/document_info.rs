@@ -298,3 +298,38 @@ fn producer_line_breaks_between_alternatives() {
     let file = litchi_rtf::Package::from_bytes(word).unwrap();
     assert_eq!(file.info().title.as_deref(), Some("aα中😀"));
 }
+
+#[test]
+fn extra_groups_around_destinations_do_not_hide_the_member_or_its_source_span() {
+    use litchi_rtf::{Package, edit::InfoText};
+    for (branches, expected) in [
+        (
+            r"{\title fallback}{\*\ud{\*\extra{\title hidden}}{\title \u945?}}",
+            "α",
+        ),
+        (r"{{\title fallback}}{\*\ud{{\title \u945?}}}", "α"),
+        (
+            r"{{\*\extra{\author hidden}}{\title fallback}}{\*\ud\uc0{{\*\extra ignore}{\title \u945 x}}}",
+            "αx",
+        ),
+        (
+            r"{{\*\extra{\title hidden}}{\title fallback}}{\*\ud{\subject wrong}}",
+            "fallback",
+        ),
+    ] {
+        let source =
+            format!(r"{{\rtf1{{\info{{\upr{branches}}}{{\*\extra{{\title keep}}}}}}Body}}");
+        let file = Package::parse(&source).unwrap();
+        assert_eq!(file.info().title.as_deref(), Some(expected), "{branches}");
+        assert!(file.info().author.is_none());
+        for (value, replacement) in [(None, ""), (Some("New"), r"{\title New}")] {
+            let mut edit = file.edit_info();
+            edit.set_text(InfoText::Title, value).unwrap();
+            let expected = source.replace(&format!(r"{{\upr{branches}}}"), replacement);
+            assert_eq!(
+                edit.commit().unwrap().package().to_bytes().unwrap(),
+                expected.as_bytes()
+            );
+        }
+    }
+}

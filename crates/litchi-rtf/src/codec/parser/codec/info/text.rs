@@ -21,6 +21,23 @@ fn unstar(tokens: &[Token<'_>], at: usize) -> usize {
     ))
 }
 
+/// Anonymous groups may wrap the property. Never look through an
+/// unknown destination for a property name, even in the fallback branch.
+fn destination(tokens: &[Token<'_>], mut at: usize) -> Option<usize> {
+    loop {
+        at = next_member(tokens, at);
+        if !matches!(tokens.get(at), Some(Token::OpenBrace)) {
+            return Some(unstar(tokens, at));
+        }
+        let name = unstar(tokens, next_member(tokens, at + 1));
+        match tokens.get(name)? {
+            Token::OpenBrace => at = name,
+            Token::Control(Word::Unknown(..)) => at = group_end(tokens, at),
+            _ => return Some(name),
+        }
+    }
+}
+
 impl Parser<'_> {
     /// A plain property can follow a Unicode alternative in documents that
     /// have been edited. Keep the last value but still reject duplicate plain
@@ -40,7 +57,10 @@ impl Parser<'_> {
             if !matches!(self.tokens.get(start), Some(Token::OpenBrace)) {
                 return Ok(false);
             }
-            unstar(self.tokens, start + 1)
+            let Some(key) = destination(self.tokens, start + 1) else {
+                return Ok(false);
+            };
+            key
         } else {
             at
         };
@@ -64,7 +84,7 @@ impl Parser<'_> {
         let mut value = String::new();
         self.pos = start;
         if wrapped {
-            self.info_alternate(&mut value, skip, 1, Some(field))?;
+            self.info_alternate(&mut value, skip, 1, Some((field, key + 1)))?;
         } else {
             self.info_contents(&mut value, skip, 1)?;
         }
@@ -93,7 +113,7 @@ impl Parser<'_> {
         text: &mut String,
         skip: usize,
         depth: usize,
-        field: Option<InfoTextField>,
+        field: Option<(InfoTextField, usize)>,
     ) -> crate::Result<()> {
         let ansi = self.pos;
         self.skip_open_info_group()?;
@@ -113,13 +133,9 @@ impl Parser<'_> {
                 at += 1;
             }
             let start = match field {
-                Some(key) => {
-                    at = next_member(self.tokens, at);
-                    let name = unstar(self.tokens, at + 1);
-                    (matches!(self.tokens.get(at), Some(Token::OpenBrace))
-                        && self.tokens.get(name).and_then(info_text_field) == Some(key))
-                    .then_some(name + 1)
-                },
+                Some((key, _)) => destination(self.tokens, at)
+                    .filter(|&name| self.tokens.get(name).and_then(info_text_field) == Some(key))
+                    .map(|name| name + 1),
                 None => Some(at),
             };
             if let Some(start) = start {
@@ -134,11 +150,7 @@ impl Parser<'_> {
                 text.truncate(old);
             }
         }
-        self.pos = if field.is_some() {
-            unstar(self.tokens, ansi + 1) + 1
-        } else {
-            ansi + 1
-        };
+        self.pos = field.map_or(ansi + 1, |(_, start)| start);
         self.info_contents(text, skip, depth + 1)?;
         self.pos = end;
         Ok(())

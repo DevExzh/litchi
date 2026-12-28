@@ -460,12 +460,12 @@ fn splice(bytes: &[u8], changed: &[(Member, Option<&Value>)]) -> Result<Vec<u8>,
     let mut appended = Vec::new();
     for (member, value) in changed {
         let mut existing = layout.members.iter().filter(|(word, _)| {
-            let mut name = bytes.get(word.clone());
-            if matches!(member, Member::Text(_)) && name == Some(b"upr") {
-                name =
-                    super::header::alternate_member(bytes, word.end).and_then(|key| bytes.get(key));
-            }
-            name == Some(member.control().as_bytes())
+            let name = bytes.get(word.clone());
+            let key = member.control().as_bytes();
+            name == Some(key)
+                || (matches!(member, Member::Text(_))
+                    && name == Some(b"upr")
+                    && super::header::alternate_member(bytes, word.end, key))
         });
         let mut encoded = Vec::new();
         if let Some(value) = value {

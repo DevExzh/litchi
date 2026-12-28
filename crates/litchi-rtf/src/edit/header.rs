@@ -106,21 +106,37 @@ impl Scanner<'_> {
 
 /// The first destination in an information alternate's ANSI branch names
 /// the member. Keep the outer range even when the Unicode branch is broken.
-pub(super) fn alternate_member(bytes: &[u8], start: usize) -> Option<Range<usize>> {
+pub(super) fn alternate_member(bytes: &[u8], start: usize, key: &[u8]) -> bool {
     let mut input = Scanner { bytes, pos: start };
-    let mut opened = false;
+    let mut depth = 0usize;
+    let mut ignore = None;
     while let Some((item, range)) = input.next() {
         match item {
-            Item::Open if !opened => opened = true,
-            Item::Word { word, .. } if opened => return Some(word.0..word.1),
+            Item::Open => depth += 1,
+            Item::Close if depth <= 1 => break,
+            Item::Close => {
+                if ignore == Some(depth) {
+                    ignore = None;
+                }
+                depth -= 1;
+            },
+            _ if ignore.is_some() => {},
+            Item::Word { word, .. } if depth > 0 => {
+                if bytes.get(word.0..word.1) == Some(key) {
+                    return true;
+                }
+                // Skip other destinations as units. Their nested groups
+                // cannot name the enclosing alternate.
+                ignore = Some(depth);
+            },
             Item::Other
                 if bytes
                     .get(range)
                     .is_some_and(|s| s == b"\\*" || s.iter().all(u8::is_ascii_whitespace)) => {},
-            _ => return None,
+            _ => break,
         }
     }
-    None
+    false
 }
 
 /// Where the root group's `\info` group and its members are.
