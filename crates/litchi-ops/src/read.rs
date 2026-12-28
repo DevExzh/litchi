@@ -374,7 +374,7 @@ impl File {
             Self::Docx(handle) => {
                 let path = path.into_path()?;
                 crate::path::resolve::find(&crate::format::docx::Nav::new(handle), &path)
-                    .map(|node| node.map(Node::Docx))
+                    .map(|node| node.map(|n| Node::Docx(n.direct())))
             },
             #[cfg(feature = "doc")]
             Self::Doc(handle) => {

@@ -476,7 +476,7 @@ fn node_views_of_a_real_document_match_officecli_shapes() {
     let docx = docx(&file);
     check_golden(
         "drawing_paragraph",
-        &json(&get(docx, "/body/p[10]").unwrap(), 1),
+        &json(&file.get("/body/p[10]").unwrap(), 1),
     );
     check_golden(
         "drawing_table",

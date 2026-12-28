@@ -109,8 +109,9 @@ when the mark has formatting of its own. An empty paragraph keeps the
 formatting on its mark. Reading the paragraph does not return these keys: read
 its runs instead.
 
-To see where DOCX text gets its formatting, use `get` on the paragraph or
-run at the default depth. For example, `effective.size` might be `14pt`
+To see where DOCX text gets its formatting, use `get` or `find` on the
+paragraph or run at the default depth. Child listings and depth-zero views
+show local formatting only. For example, `effective.size` might be `14pt`
 and `effective.size.src` might be `/styles/Heading1` or `/docDefaults`.
 A paragraph uses its first run or, if empty, its mark. Direct formatting
 appears under the ordinary key on the run. Only `effective.rtl` also
