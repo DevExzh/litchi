@@ -5,9 +5,8 @@ use crate::Result;
 use crate::content_type::validate_content_type;
 use crate::error::OpcError;
 use crate::limits::SourceLimitKind;
-use crate::source_backed::content_types_plan::collapse_xml_token;
+use crate::source_backed::content_types_plan::{collapse_xml_token, override_part_name};
 use crate::source_backed::escaped_xml_attribute_len;
-use crate::xml_attributes::BytesStartExt as _;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
@@ -431,6 +430,7 @@ fn without_part_overrides_inner(
     reader.config_mut().check_end_names = true;
     let origin = ReaderOrigin::of(source.bytes());
     let mut depth = 0usize;
+    let mut removing = false;
     let mut updates = Vec::new();
     updates
         .try_reserve_exact(removals.len())
@@ -448,64 +448,46 @@ fn without_part_overrides_inner(
                 "content-types XML event range is invalid".into(),
             ));
         }
-        match event {
-            Event::Start(element) => {
-                if depth == 1
-                    && is_opc_content_types_element(is_opc_namespace, &element, b"Override")
-                {
+        if removing {
+            match &event {
+                Event::End(_) => removing = false,
+                Event::Comment(_) | Event::PI(_) => {},
+                Event::Text(text) if text.as_ref().iter().all(u8::is_ascii_whitespace) => {},
+                _ => {
                     return Err(OpcError::InvalidContentTypesManifest(
-                        "non-empty content-type Overrides are unsupported for source removal"
-                            .into(),
+                        "cannot remove a content-type override containing data".into(),
                     ));
-                }
-                depth = depth.checked_add(1).ok_or_else(|| {
-                    OpcError::InvalidContentTypesManifest(
-                        "content-types XML depth overflows".into(),
-                    )
-                })?;
-            },
-            Event::Empty(element)
+                },
+            }
+        }
+        match &event {
+            Event::Start(element) | Event::Empty(element) => {
+                let paired = matches!(event, Event::Start(_));
                 if depth == 1
-                    && is_opc_content_types_element(is_opc_namespace, &element, b"Override") =>
-            {
-                let mut part_name = None;
-                for attribute in element.checked_attributes() {
-                    let attribute = attribute.map_err(|error| {
-                        OpcError::InvalidContentTypesManifest(error.to_string())
-                    })?;
-                    if attribute.key.as_ref() == b"PartName"
-                        && matches!(
-                            reader.resolver().resolve_attribute(attribute.key).0,
-                            ResolveResult::Unbound
-                        )
-                    {
-                        let value = attribute
-                            .decoded_and_normalized_value(
-                                quick_xml::XmlVersion::Implicit1_0,
-                                reader.decoder(),
-                            )
-                            .map_err(|error| {
-                                OpcError::InvalidContentTypesManifest(error.to_string())
-                            })?;
-                        part_name = Some(
-                            PackURI::new(value.into_owned()).map_err(OpcError::InvalidPackUri)?,
-                        );
-                    }
-                }
-                if let Some(part_name) = part_name
-                    && removals
+                    && is_opc_content_types_element(is_opc_namespace, element, b"Override")
+                {
+                    let part_name = override_part_name(element, reader.decoder())?;
+                    if removals
                         .binary_search_by(|candidate| {
                             cmp_ascii_case_insensitive(candidate.as_str(), part_name.as_str())
                         })
                         .is_ok()
-                {
-                    updates.push(OwnedElementUpdate {
-                        start_tag: start..end,
-                        edit: OwnedElementEdit::Remove,
-                    });
+                    {
+                        removing = paired;
+                        updates.push(OwnedElementUpdate {
+                            start_tag: start..end,
+                            edit: OwnedElementEdit::Remove,
+                        });
+                    }
+                }
+                if paired {
+                    depth = depth.checked_add(1).ok_or_else(|| {
+                        OpcError::InvalidContentTypesManifest(
+                            "content-types XML depth overflows".into(),
+                        )
+                    })?;
                 }
             },
-            Event::Empty(_) => {},
             Event::End(_) => {
                 depth = depth.checked_sub(1).ok_or_else(|| {
                     OpcError::InvalidContentTypesManifest(

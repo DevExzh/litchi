@@ -362,6 +362,8 @@ impl<'source> ContentTypesPlan<'source> {
         let mut empty_root_end = None;
         let mut event_count = 0usize;
         let mut mapping_count = 0usize;
+        let mut removal_start = None;
+        let mut removed_events = 0usize;
         let mut removals_ranges = Vec::new();
         removals_ranges
             .try_reserve_exact(removal_selector_count)
@@ -386,7 +388,7 @@ impl<'source> ContentTypesPlan<'source> {
                 .offset(reader.buffer_position())
                 .ok_or_else(|| overlay_unavailable("content-types XML position overflows usize"))?;
             let decoder = reader.decoder();
-            let (matched_removal, reached_eof, root_start_event, root_empty_event) = {
+            let (root_start_event, root_empty_event) = {
                 let (resolved_namespace, event) = reader.read_resolved_event()?;
                 let in_content_types_namespace = matches!(
                     resolved_namespace,
@@ -395,7 +397,6 @@ impl<'source> ContentTypesPlan<'source> {
                 );
                 let root_start_event = depth == 0 && matches!(&event, Event::Start(_));
                 let root_empty_event = depth == 0 && matches!(&event, Event::Empty(_));
-                let mut matched_removal = None;
                 match &event {
                     Event::Start(element) if depth == 0 => {
                         if phase != PlanRootPhase::Prolog
@@ -420,22 +421,12 @@ impl<'source> ContentTypesPlan<'source> {
                         }
                         phase = PlanRootPhase::Empty;
                     },
-                    Event::Start(element) if depth == 1 => {
+                    Event::Start(element) | Event::Empty(element) if depth == 1 => {
                         ensure_direct_mapping(element, in_content_types_namespace)?;
                         mapping_count = checked_mapping_count(mapping_count, limits)?;
-                        if (!removals.is_empty() && element.local_name().as_ref() == b"Override")
-                            || (!default_removals.is_empty()
-                                && element.local_name().as_ref() == b"Default")
-                        {
-                            return Err(invalid_structure(
-                                "non-empty content-type mappings are unsupported for removal",
-                            ));
+                        if matches!(event, Event::Start(_)) {
+                            depth = next_depth(depth, limits)?;
                         }
-                        depth = next_depth(depth, limits)?;
-                    },
-                    Event::Empty(element) if depth == 1 => {
-                        ensure_direct_mapping(element, in_content_types_namespace)?;
-                        mapping_count = checked_mapping_count(mapping_count, limits)?;
                         if element.local_name().as_ref() == b"Override" && !removals.is_empty() {
                             let part_name = override_part_name(element, decoder)?;
                             let Some(index) = find_pack_uri(removals, &removal_order, &part_name)
@@ -449,7 +440,7 @@ impl<'source> ContentTypesPlan<'source> {
                                 )));
                             }
                             matched_removals[index] = true;
-                            matched_removal = Some(index);
+                            removal_start = Some(event_start);
                         } else if element.local_name().as_ref() == b"Default"
                             && !default_removals.is_empty()
                         {
@@ -466,7 +457,7 @@ impl<'source> ContentTypesPlan<'source> {
                                 )));
                             }
                             matched_defaults[index] = true;
-                            matched_removal = Some(removals.len() + index);
+                            removal_start = Some(event_start);
                         }
                     },
                     Event::Start(_) | Event::Empty(_) => {
@@ -509,16 +500,8 @@ impl<'source> ContentTypesPlan<'source> {
                     | Event::PI(_)
                     | Event::GeneralRef(_) => {},
                 }
-                (
-                    matched_removal,
-                    matches!(&event, Event::Eof),
-                    root_start_event,
-                    root_empty_event,
-                )
+                (root_start_event, root_empty_event)
             };
-            if reached_eof {
-                break;
-            }
             let event_end = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(|| overlay_unavailable("content-types XML position overflows usize"))?;
@@ -534,8 +517,14 @@ impl<'source> ContentTypesPlan<'source> {
                     empty_root_end = Some(event_end);
                 }
             }
-            if matched_removal.is_some() {
-                removals_ranges.push(event_start..event_end);
+            // A self-closing mapping ends here. A paired mapping ends
+            // when the closing tag returns us to the same depth.
+            if let Some(start) = removal_start {
+                removed_events += 1;
+                if depth == 1 {
+                    removals_ranges.push(start..event_end);
+                    removal_start = None;
+                }
             }
         }
 
@@ -639,7 +628,7 @@ impl<'source> ContentTypesPlan<'source> {
             limits.max_content_type_mappings() as u64,
         )?;
         let event_count = event_count
-            .checked_sub(removal_selector_count)
+            .checked_sub(removed_events)
             .and_then(|value| value.checked_add(additions.len()))
             .and_then(|value| {
                 value.checked_add(usize::from(root_is_empty && !additions.is_empty()))
@@ -840,7 +829,7 @@ fn append_overrides(
     Ok(())
 }
 
-fn override_part_name(
+pub(crate) fn override_part_name(
     element: &quick_xml::events::BytesStart<'_>,
     decoder: quick_xml::Decoder,
 ) -> Result<PackURI> {

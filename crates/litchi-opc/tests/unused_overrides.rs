@@ -155,6 +155,10 @@ fn source(matching: bool) -> Vec<u8> {
         write!(types, "<Override PartName='{name}' ContentType='{ty}'/>").unwrap();
     }
     types.push_str("</Types>");
+    with_manifest(&types)
+}
+
+fn with_manifest(types: &str) -> Vec<u8> {
     let mut zip = StreamingArchiveWriter::new(Default::default());
     zip.write_stored("[Content_Types].xml", types.as_bytes())
         .unwrap();
@@ -339,4 +343,58 @@ fn ordinary_part_creation_and_inverse_preserve_the_manifest() {
             );
         }
     }
+}
+
+const KEPT: &str = "<ct:Override PartName='/other.xml' ContentType='application/other'> <!--keep--> </ct:Override>";
+
+fn paired_types() -> litchi_opc::OwnedContentTypes {
+    let types = format!(
+        r#"<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types"><ct:Default Extension='rels' ContentType='{}'/><ct:Override PartName='/word/document.xml' ContentType='{}'/>{KEPT}<ct:Override PartName='/docProps/app.xml' ContentType='application/old'>
+<!--replace--> </ct:Override><ct:Default Extension='bin' ContentType='application/old'></ct:Default></ct:Types>"#,
+        ct::OPC_RELATIONSHIPS,
+        ct::WML_DOCUMENT
+    );
+    let limits = SourceLimits::default();
+    OpcPackage::from_bytes(&with_manifest(&types), limits)
+        .unwrap()
+        .source_content_types(limits)
+        .unwrap()
+}
+
+#[test]
+fn planned_replacement_removes_the_entire_paired_mapping() {
+    let before = paired_types();
+    let name = PackURI::new("/docProps/app.xml").unwrap();
+    let limits = SourceLimits::default();
+    let edit = ContentTypeEdit {
+        part_name: &name,
+        content_type: ct::OFC_EXTENDED_PROPERTIES,
+    };
+    let plan = before
+        .plan_edit_with_defaults(&[edit], &[], &["bin"], limits)
+        .unwrap();
+    let (len, events) = (plan.final_len(), plan.event_count());
+    let after = plan.materialize(limits).unwrap();
+    let xml = std::str::from_utf8(after.bytes()).unwrap();
+    assert!(xml.contains(KEPT));
+    assert!(!xml.contains("replace") && !xml.contains("application/old"));
+    assert_eq!(
+        after.part_content_type(&name),
+        Some(ct::OFC_EXTENDED_PROPERTIES)
+    );
+    assert_eq!(len, after.bytes().len());
+    assert_eq!(
+        events,
+        after.plan_edit(&[], &[], limits).unwrap().event_count()
+    );
+}
+
+#[test]
+fn direct_removal_keeps_unrelated_paired_mappings() {
+    let before = paired_types();
+    let name = PackURI::new("/docProps/APP.xml").unwrap();
+    let after = before.without_part_overrides_only(&[name], 4096).unwrap();
+    let xml = std::str::from_utf8(after.bytes()).unwrap();
+    assert!(xml.contains(KEPT) && xml.contains("</ct:Default>"));
+    assert!(!xml.contains("replace") && !xml.contains("/docProps/app.xml"));
 }

@@ -333,10 +333,14 @@ fn install_part(
     // A newly authored graph has no producer manifests to splice.
     // Leave its canonical views unbound, including across patch replay.
     let types = if opc.retained_content_types_xml()?.is_some() {
-        Some(
-            opc.source_content_types(limits)?
-                .with_part_overrides(&[(part, ty)], limits.max_content_types_bytes())?,
-        )
+        let source = opc.source_content_types(limits)?;
+        // try_add_part reconciles existing declarations, including its
+        // authored fallback when the original cannot be spliced.
+        if source.has_part_override(part) {
+            None
+        } else {
+            Some(source.with_part_overrides(&[(part, ty)], limits.max_content_types_bytes())?)
+        }
     } else {
         None
     };
