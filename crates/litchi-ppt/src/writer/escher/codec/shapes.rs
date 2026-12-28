@@ -165,6 +165,22 @@ fn append_shape_container_children(
             ),
         ]);
     }
+    for (id, text) in [
+        (crate::odraw::prop::Id::GroupName, &shape.name),
+        (crate::odraw::prop::Id::GroupDescription, &shape.description),
+    ] {
+        if let Some(text) = text.as_deref().filter(|s| !s.is_empty()) {
+            let bytes: Vec<_> = text
+                .encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            properties.push((
+                Property::new(id.raw() | COMPLEX, bytes.len() as u32),
+                Some(bytes),
+            ));
+        }
+    }
     properties.sort_by_key(|(property, _)| property.raw_id() & 0x3FFF);
     let mut opt = EscherBuilder::new(
         header_version::OPT,

@@ -396,6 +396,8 @@ impl Hyperlink {
 pub struct HyperlinkCollection {
     hyperlinks: Vec<Hyperlink>,
     next_id: u32,
+    pub(super) slide_ids: bool,
+    pub(super) tips: Vec<(u32, String)>,
 }
 
 impl HyperlinkCollection {
@@ -405,6 +407,7 @@ impl HyperlinkCollection {
         Self {
             hyperlinks: Vec::new(),
             next_id: 1,
+            ..Self::default()
         }
     }
 
@@ -415,6 +418,21 @@ impl HyperlinkCollection {
         hyperlink.id = id;
         self.hyperlinks.push(hyperlink);
         id
+    }
+
+    pub(super) fn screen_tips(&self) -> Result<Option<Vec<u8>>, super::WriteError> {
+        if self.tips.is_empty() {
+            return Ok(None);
+        }
+        let limits = crate::SourceLimits::default();
+        let mut records = Vec::with_capacity(self.tips.len());
+        for (id, tip) in &self.tips {
+            records.push(
+                crate::hyperlink::edit::screen_tip_record(*id, tip, &limits)
+                    .map_err(|e| super::WriteError::InvalidData(e.to_string()))?,
+            );
+        }
+        super::smart_tags::build_binary_tag("___PPT9", &records).map(Some)
     }
 
     /// Get hyperlink by ID
@@ -455,7 +473,7 @@ impl HyperlinkCollection {
     pub(crate) fn build_ex_hyperlink_records(&self) -> Result<Vec<Vec<u8>>, std::io::Error> {
         self.hyperlinks
             .iter()
-            .map(Self::build_ex_hyperlink)
+            .map(|link| self.build_ex_hyperlink(link))
             .collect()
     }
 
@@ -482,7 +500,7 @@ impl HyperlinkCollection {
 
         // ExHyperlink for ALL hyperlinks (per POI, all hyperlinks need ExHyperlink)
         for hyperlink in &self.hyperlinks {
-            let ex_hyperlink = Self::build_ex_hyperlink(hyperlink)?;
+            let ex_hyperlink = self.build_ex_hyperlink(hyperlink)?;
             children.push(ex_hyperlink);
         }
 
@@ -502,7 +520,7 @@ impl HyperlinkCollection {
 
     /// Build `ExHyperlink` container for a single hyperlink
     /// Per POI `ExHyperlink`: contains `ExHyperlinkAtom` + 2 `CStrings` (title, URL)
-    fn build_ex_hyperlink(hyperlink: &Hyperlink) -> Result<Vec<u8>, std::io::Error> {
+    fn build_ex_hyperlink(&self, hyperlink: &Hyperlink) -> Result<Vec<u8>, std::io::Error> {
         let mut container = Vec::new();
         let mut children = Vec::new();
 
@@ -523,10 +541,15 @@ impl HyperlinkCollection {
                 (t.to_string(), f.clone(), 0x10u16)
             },
             HyperlinkTarget::Slide(num) => {
-                // Per POI: linkToDocument(sheetNumber, slideNumber, alias, 0x30)
-                // URL format: "sheetNumber,slideNumber,alias"
+                // SlidePersistAtom IDs start at 256. Preserve the legacy
+                // ordinal marker for callers that request ordinal links.
+                let id = if self.slide_ids {
+                    num.saturating_add(255)
+                } else {
+                    1
+                };
                 let alias = format!("Slide {num}");
-                let url = format!("1,{num},{alias}"); // sheetNumber=1 for main presentation
+                let url = format!("{id},{num},{alias}");
                 (alias.clone(), url, 0x30u16) // Slide links: options=0x30
             },
             HyperlinkTarget::NextSlide => {

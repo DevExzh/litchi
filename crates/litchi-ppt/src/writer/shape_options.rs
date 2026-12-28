@@ -110,6 +110,12 @@ pub struct ShapeOptions {
     pub text_layout: Option<TextLayout>,
     /// The cropping of a picture shape.
     pub crop: Option<PictureCrop>,
+    /// Name shown in the selection pane.
+    pub name: Option<String>,
+    /// Alternative text of the drawing.
+    pub description: Option<String>,
+    /// Hide the drawing in the slide show.
+    pub hidden: bool,
 }
 
 impl ShapeOptions {
@@ -152,6 +158,9 @@ impl ShapeOptions {
     /// pairs.
     pub(crate) fn text_properties(&self) -> Vec<(u16, u32)> {
         let mut properties = Vec::new();
+        if self.hidden {
+            properties.push((0x03bf, 0x0002_0002));
+        }
         if let Some(crop) = self.crop {
             // 16.16 fixed-point fractions.
             let fixed =

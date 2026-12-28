@@ -152,6 +152,24 @@ impl Builder {
 }
 
 impl Builder {
+    /// Bind hyperlinks to the slide identifiers assigned on save.
+    pub fn use_slide_ids_for_hyperlinks(&mut self) {
+        self.hyperlinks.slide_ids = true;
+    }
+
+    /// Register a hyperlink and its optional PowerPoint 9 screen tip.
+    pub fn add_hyperlink_with_tip(
+        &mut self,
+        link: crate::writer::Hyperlink,
+        tip: Option<String>,
+    ) -> u32 {
+        let id = self.add_hyperlink(link);
+        if let Some(tip) = tip {
+            self.hyperlinks.tips.push((id, tip));
+        }
+        id
+    }
+
     /// Set the click action of the innermost open group.
     ///
     /// # Errors

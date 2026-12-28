@@ -295,7 +295,7 @@ pub(crate) fn build_shape_text_extensions(
     Ok(Some(tags.build()?))
 }
 
-fn build_binary_tag(name: &str, records: &[Vec<u8>]) -> Result<Vec<u8>, WriteError> {
+pub(super) fn build_binary_tag(name: &str, records: &[Vec<u8>]) -> Result<Vec<u8>, WriteError> {
     let mut binary_tag = RecordBuilder::new(0x0f, 0, record_type::PROG_BINARY_TAG);
     let mut name_atom = RecordBuilder::new(0, 0, record_type::CSTRING);
     let name_bytes = name

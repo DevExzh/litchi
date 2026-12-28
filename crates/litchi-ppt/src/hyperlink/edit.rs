@@ -1081,22 +1081,8 @@ fn append_to_list(
     Ok((wire::rebuild(list, &data)?, id.cast_unsigned()))
 }
 
-/// Add an `ExHyperlink9Container` with a screen tip to the `___PPT9` tag of
-/// the document's information list.
-fn add_screen_tip(info: &[u8], id: u32, tip: &str, limits: &SourceLimits) -> Result<Vec<u8>> {
-    ensure_serialized_record(info, limits, "DocumentInfoList hyperlink edit")?;
-    let blob = binary_tag_edit::locate(info, RecordType::DocInfoList as u16, "___PPT9", ELEMENT)?;
-    let (extension_len, extension_aggregate) = hyperlink_extension_budget(tip, limits)?;
-    let projected = blob.projected_rebuild_len(info, extension_len)?;
-    let projected_aggregate =
-        blob.projected_rebuild_aggregate(info, extension_len, extension_aggregate)?;
-    ensure_container_budget(
-        projected,
-        projected_aggregate,
-        limits,
-        "DocumentInfoList hyperlink edit",
-    )?;
-    let extension = bounded_container(
+pub(crate) fn screen_tip_record(id: u32, tip: &str, limits: &SourceLimits) -> Result<Vec<u8>> {
+    bounded_container(
         RecordType::ExternalHyperlink9 as u16,
         0,
         &[
@@ -1127,7 +1113,25 @@ fn add_screen_tip(info: &[u8], id: u32, tip: &str, limits: &SourceLimits) -> Res
         ],
         limits,
         "ExHyperlink9Container",
+    )
+}
+
+/// Add an `ExHyperlink9Container` with a screen tip to the `___PPT9` tag of
+/// the document's information list.
+fn add_screen_tip(info: &[u8], id: u32, tip: &str, limits: &SourceLimits) -> Result<Vec<u8>> {
+    ensure_serialized_record(info, limits, "DocumentInfoList hyperlink edit")?;
+    let blob = binary_tag_edit::locate(info, RecordType::DocInfoList as u16, "___PPT9", ELEMENT)?;
+    let (extension_len, extension_aggregate) = hyperlink_extension_budget(tip, limits)?;
+    let projected = blob.projected_rebuild_len(info, extension_len)?;
+    let projected_aggregate =
+        blob.projected_rebuild_aggregate(info, extension_len, extension_aggregate)?;
+    ensure_container_budget(
+        projected,
+        projected_aggregate,
+        limits,
+        "DocumentInfoList hyperlink edit",
     )?;
+    let extension = screen_tip_record(id, tip, limits)?;
     let mut records = blob
         .records()
         .iter()
