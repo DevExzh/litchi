@@ -440,3 +440,36 @@ fn newer_function_names_ignore_ascii_case() {
         );
     }
 }
+
+#[test]
+fn thai_functions_and_rtd_are_not_authored_as_future_functions() {
+    let source = fixture(None, 0.0, false);
+    for f in litchi_sheet::formula::functions::BIFF12_ONLY
+        .iter()
+        .filter(|f| f.index < 380)
+    {
+        let args = if f.name == "RTD" { "A1,B1,C1" } else { "5" };
+        for prefix in ["", "_xlfn."] {
+            let formula = format!("{prefix}{}({args})", f.name);
+            let error = set(&source, &formula).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty, "{formula}");
+            assert_eq!(error.property_wire(), Some("FoRmUlA"));
+            assert!(error.message().contains(f.name));
+        }
+    }
+}
+
+#[test]
+fn projected_bahttext_keeps_its_add_in_operand() {
+    let mut sheet = Sheet::new("Data");
+    sheet.cells.push(cell(0, 0, 0.0, Some("BAHTTEXT(5)")));
+    let book = Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    };
+    let written = book::write_projected(&book, &[], &[]).unwrap();
+    let reader = written.package.reader_ref().unwrap();
+    assert!(reader.defined_name_records().is_empty());
+    let stored = reader.xls_worksheet(0).unwrap().get_cell(0, 0).unwrap();
+    assert_eq!(stored.formula_bytes().unwrap()[0], 0x39);
+}

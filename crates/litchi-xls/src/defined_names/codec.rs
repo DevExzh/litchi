@@ -264,10 +264,9 @@ impl DefinedNameSlot {
             && self.hidden
             && !self.vba_procedure
             && self.itab == 0
-            && self
-                .name
-                .strip_prefix("_xlfn.")
-                .is_some_and(|name| crate::formula_expr::extension::signature(name).is_some())
+            && self.name.strip_prefix("_xlfn.").is_some_and(|name| {
+                crate::formula_expr::extension::stored_signature(name).is_some()
+            })
             && self.formula_tokens == [0x1c, 0x1d]
         {
             let mut binding = NameBinding::new(

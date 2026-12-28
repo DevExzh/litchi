@@ -205,7 +205,13 @@ pub(crate) fn spelling(name: &str) -> &str {
     }
 }
 
+/// Excel can save the Thai functions and RTD through hidden names. Keep
+/// reading them, but do not select that encoding for new cell formulas.
 pub(crate) fn signature(name: &str) -> Option<Signature> {
+    stored_signature(name).filter(|s| !matches!(s.params, Ftab(368..=379)))
+}
+
+pub(crate) fn stored_signature(name: &str) -> Option<Signature> {
     if let Ok(index) = LATER.binary_search_by_key(&name, |entry| entry.0) {
         let (_, min, max, params, returns) = LATER[index];
         return Some(Signature {
@@ -401,7 +407,8 @@ fn hidden_functions_have_a_sorted_distinct_index() {
         assert_eq!((f.min, f.max), (min, max), "{name}");
     }
     for f in functions::BIFF12_ONLY {
-        assert!(matches!(signature(f.name).unwrap().params, Ftab(i) if i == f.index));
+        assert!(matches!(stored_signature(f.name).unwrap().params, Ftab(i) if i == f.index));
+        assert_eq!(signature(f.name).is_some(), f.index >= 380, "{}", f.name);
     }
     assert!(signature("SUM").is_none());
 }
