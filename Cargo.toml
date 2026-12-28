@@ -219,6 +219,14 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Replay and corpus tests repeatedly scan XML and recompress snapshots.
+# Optimize those loops while keeping test assertions and overflow checks.
+[profile.test.package.memchr]
+opt-level = 2
+
+[profile.test.package.zlib-rs]
+opt-level = 2
+
 [profile.release]
 lto = true
 panic = "abort"
