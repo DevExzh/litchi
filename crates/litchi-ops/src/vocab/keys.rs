@@ -228,7 +228,7 @@ pub const BOOKMARK_NAME: PropKey<Text> = PropKey::new("bookmarkName");
 /// `bottom` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const BOTTOM: PropKey<bool> = PropKey::new("bottom");
 
-/// `brightness` (int | number): picture in ppt, pptx.
+/// `brightness` (int | number): picture in ods, ppt, pptx.
 pub const BRIGHTNESS: PropKey<i64> = PropKey::new("brightness");
 
 /// `bubbleScale` (int): chart in docx, pptx, xls, xlsb, xlsx.
@@ -474,7 +474,7 @@ pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
 /// `continue` (bool): num in doc, docx.
 pub const CONTINUE: PropKey<bool> = PropKey::new("continue");
 
-/// `contrast` (int | number): picture in ppt, pptx.
+/// `contrast` (int | number): picture in ods, ppt, pptx.
 pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
 /// `count` (int, read only): endnotes, footnotes, styles in doc, docx, pages.
@@ -492,16 +492,16 @@ pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
 /// `crop` (string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-/// `cropBottom` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `cropBottom` (number | string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-/// `cropLeft` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `cropLeft` (number | string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-/// `cropRight` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `cropRight` (number | string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-/// `cropTop` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `cropTop` (number | string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
 /// `crossBetween` (string): chart in docx, pptx, xls, xlsb, xlsx.
@@ -8172,7 +8172,7 @@ pub mod picture {
     pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 
     /// `brightness` (int | number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// Declared by ods, ppt, pptx.
     pub const BRIGHTNESS: PropKey<i64> = PropKey::new("brightness");
 
     /// `compressionState` (enum), scoped to the `picture` element.
@@ -8184,7 +8184,7 @@ pub mod picture {
     pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
     /// `contrast` (int | number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// Declared by ods, ppt, pptx.
     pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
     /// `crop` (string), scoped to the `picture` element.
@@ -8192,19 +8192,19 @@ pub mod picture {
     pub const CROP: PropKey<Text> = PropKey::new("crop");
 
     /// `cropBottom` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
     /// `cropLeft` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
     /// `cropRight` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
     /// `cropTop` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool), scoped to the `picture` element.
@@ -14477,6 +14477,12 @@ pub mod ods {
     }
     pub mod picture {
         use super::super::*;
+        /// `brightness` in `ods`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const BRIGHTNESS: PropKey<f64> = PropKey::new("brightness");
+        /// `contrast` in `ods`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CONTRAST: PropKey<f64> = PropKey::new("contrast");
         /// `opacity` in `ods`'s `picture` element.
         /// Declared by the format-qualified schema domain.
         pub const OPACITY: PropKey<f64> = PropKey::new("opacity");

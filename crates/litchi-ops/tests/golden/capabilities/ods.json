@@ -2986,7 +2986,7 @@
         "title": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "decorative": {
@@ -3027,15 +3027,15 @@
         },
         "anchorMode": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "rotation": {
           "type": "number",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "flip": {
           "type": "string",
@@ -3058,12 +3058,12 @@
         "src": {
           "type": "string",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "anchor": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": false
         },
@@ -3087,9 +3087,9 @@
         },
         "crop": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "opacity": {
           "type": "number",
@@ -3120,6 +3120,42 @@
           "add": false,
           "set": false,
           "get": false
+        },
+        "contrast": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "brightness": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropBottom": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropRight": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropTop": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -3251,9 +3287,9 @@
         },
         "rotation": {
           "type": "number",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "flip": {
           "type": "string",
@@ -3275,7 +3311,7 @@
         },
         "anchor": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": false
         },
