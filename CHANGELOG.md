@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - PPTX users can add, edit, remove and replay slide zooms in drawing order, and query slide, section and summary zooms. Retargeting a zoom replaces its old slide preview and keeps custom covers.
+- XLSX extended charts support chart and plot fills and borders, title formatting on existing Excel charts, and dump replay for reproducible charts with inline data.
 - DOCX and PPTX pictures report the embedded image’s content type and byte size. DOCX also reports the drawing ID. PPTX identifies pictures, audio and video, and reports clip details separately from the poster image.
 - XLS cell formulas can reference other sheets, use workbook and sheet names, and call newer Excel functions such as `SUMIFS`, `IFERROR`, `TEXTJOIN`, `XLOOKUP` and `EOMONTH`. Dumps keep stored values when a formula cannot be replayed.
 - XLSX dumps replay supported conditional formats, hidden names, pictures and preset shapes. They keep cached array results, including empty strings, and skip trial replays when formatted grids and links fit. Near replay limits, they preserve cell formats and validation dependencies in each working batch mode and report omitted cells, notes, page breaks, hyperlinks and themes.
@@ -576,6 +577,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Best-effort batches share undo history across consecutive PPTX shape edits and DOC paragraph additions and formatting. Each missing shape keeps its own error. Formatting an empty shape reports a change only when its bytes change.
 - Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
 - PPTX batches replay text boxes and append formatted runs to a paragraph faster, using less undo history.
 - **CLI behaviour changed.** In XLSX, XLSB, XLS, ODS and Numbers, `--prop value=3` now writes a number. Use `--prop type=string` or a cell already formatted as Text to keep the original digits.
@@ -944,6 +946,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Excel now displays the tiles and rings of treemap and sunburst charts. Editing or replaying these charts in XLSX and XLSB repairs the numeric dimension used by earlier versions.
 - ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.

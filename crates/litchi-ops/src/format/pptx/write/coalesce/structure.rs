@@ -30,7 +30,115 @@ fn slide(op: &BatchOp<'_>) -> Option<usize> {
     }
 }
 
+impl super::CachedScene {
+    /// Resolve a missing ordinal through the ordinary navigator so the
+    /// available children and path offset come from the very same scene.
+    pub(super) fn missing_shape(
+        &self,
+        file: &Pptx,
+        path: &crate::path::PathArg<'_>,
+        slide: usize,
+        kind: DirectKind,
+        ordinal: usize,
+    ) -> Option<crate::Error> {
+        if super::direct_handle(self, kind, ordinal).ok()?.is_some() {
+            return None;
+        }
+        let nav = crate::format::pptx::Nav::with_slide_scene(
+            file,
+            u32::try_from(slide).ok()?,
+            self.scene.as_ref()?,
+        );
+        crate::path::resolve::get(&nav, path)
+            .err()
+            .filter(|e| e.code() == crate::Code::PathNotFound)
+            .map(|e| e.with_format(litchi_core::FileFormat::Pptx))
+    }
+}
+
 impl Pptx {
+    /// A declined removal splice has not changed any ordinals. Only
+    /// consecutive misses before the first possible removal share the scene.
+    pub(crate) fn missing_removals(
+        &self,
+        items: &[BatchItem<'_>],
+        report: &mut dyn FnMut(crate::Error),
+    ) {
+        if !self.supports_shape_removal() || self.check_source_for_write().is_err() {
+            return;
+        }
+        let mut cached = None;
+        let mut previous: Option<(&str, crate::Error)> = None;
+        for item in items {
+            let Ok(BatchOp::Remove { target }) = BatchOp::try_from(item) else {
+                break;
+            };
+            let Some(path) = target.path() else { break };
+            // Only identical spellings share the available-child diagnostic:
+            // the offset is relative to the original path.
+            if let Some((text, error)) = &previous
+                && path.text() == Some(*text)
+            {
+                report(error.clone());
+                continue;
+            }
+            let Some((slide, kind, ordinal, None)) = direct_path(path.path()) else {
+                break;
+            };
+            if cached.is_none() {
+                let Ok(Some(scene)) = super::coalescible_scene(self, slide) else {
+                    break;
+                };
+                cached = Some((slide, scene));
+            }
+            let Some((position, scene)) = &cached else {
+                break;
+            };
+            if slide != *position {
+                break;
+            }
+            let Some(error) = scene.missing_shape(self, path, slide, kind, ordinal) else {
+                break;
+            };
+            previous = path.text().map(|text| (text, error.clone()));
+            report(error);
+        }
+    }
+
+    // Appends cannot change slide ordinals. Other parents and existing
+    // shape targets can depend on the preceding commands in the group.
+    pub(crate) fn independent_shape_refusal(
+        &self,
+        op: &BatchOp<'_>,
+        limits: &SemanticLimits,
+    ) -> Option<crate::Error> {
+        let missing = |pos| self.slides_in_catalog().is_ok_and(|count| pos >= count);
+        let path = match op {
+            BatchOp::Add { parent, node } => {
+                if !missing(slide(op)?) {
+                    return Addition::parse(node, limits).err();
+                }
+                parent
+            },
+            BatchOp::Set { target, props } => {
+                let path = target.path()?;
+                // Paragraph and run text have their own admission errors.
+                // Resolve those commands in order through the ordinary writer.
+                let (pos, DirectKind::Shape, _, None) = direct_path(path.path())? else {
+                    return None;
+                };
+                if !missing(pos) {
+                    return None;
+                }
+                super::admit_shape_props(props, limits).ok()?;
+                path
+            },
+            _ => return None,
+        };
+        // Preserve the exact missing-child diagnostic without opening a shape edit.
+        crate::path::resolve::get(&crate::format::pptx::Nav::new(self), path).err()
+    }
+
     /// Decline an invalid first item before buffering the rest of a group.
     /// The ordinary command supplies its precise refusal or warning.
     pub(crate) fn starts_shape_group(&self, item: &BatchItem<'_>, limits: &SemanticLimits) -> bool {

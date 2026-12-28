@@ -1,5 +1,8 @@
 //! Keep structural commands in wire order until the native splice succeeds.
-use super::{Applied, BatchItem, Edit, ItemResult, Result, Unsupported, Verb, apply_item};
+use super::buffer::fits;
+use super::{
+    Applied, BatchItem, BatchMode, Edit, ItemResult, Options, Result, Verb, apply_item, best_effort,
+};
 use litchi_core::FileFormat;
 
 #[cfg(feature = "xlsx")]
@@ -42,6 +45,24 @@ fn shape(item: &BatchItem<'_>) -> bool {
     candidate(item, Verb::Add) == Some(Group::Shapes)
 }
 
+fn refusal(edit: &Edit, item: &BatchItem<'_>, options: &Options) -> Option<crate::Error> {
+    let format = Some(FileFormat::Pptx);
+    let error = match super::admit(Verb::of(item), item, format) {
+        Ok(op) => edit
+            .independent_shape_refusal(&op)?
+            .with_format(FileFormat::Pptx),
+        Err(error) => error,
+    };
+    if super::fatal(&error)
+        || options.unsupported == super::Unsupported::Warn
+            && (error.code() == crate::Code::UnsupportedProperty
+                || super::style_warning(item, format, &error).is_some())
+    {
+        return None;
+    }
+    Some(super::warnings::wire_error(item, error))
+}
+
 fn text(item: &BatchItem<'_>) -> bool {
     Verb::of(item) == Verb::Set
         && item.props.as_ref().is_some_and(|props| {
@@ -53,26 +74,6 @@ fn text(item: &BatchItem<'_>) -> bool {
         })
 }
 
-// The command stream can be a lazy iterator. Stop buffering before the
-// staged byte budget runs out and let the next command start a new group.
-fn fits(item: &BatchItem<'_>, remaining: &mut usize) -> bool {
-    let bytes = size_of::<BatchItem<'_>>()
-        + item.from.as_deref().map_or(0, str::len)
-        + item.path.as_deref().map_or(0, str::len)
-        + item.parent.as_deref().map_or(0, str::len);
-    let bytes = item.props.as_ref().map_or(bytes, |props| {
-        props.iter().fold(bytes, |size, (key, value)| {
-            size.saturating_add(key.as_str().len())
-                .saturating_add(value.as_text().map_or(0, str::len))
-        })
-    });
-    let Some(left) = remaining.checked_sub(bytes) else {
-        return false;
-    };
-    *remaining = left;
-    true
-}
-
 impl<'i> Appends<'i> {
     pub(super) fn buffered(&self) -> bool {
         self.retry.len() != 0
@@ -82,10 +83,10 @@ impl<'i> Appends<'i> {
         &mut self,
         source: &mut Input<'_, 'i>,
         edit: &mut Edit,
-        limits: crate::transaction::SemanticLimits,
-        coalesce: bool,
+        options: &Options,
         results: &mut Vec<ItemResult>,
     ) -> Result<Option<Indexed<'i>>> {
+        let limits = options.edit.semantic_limits_value();
         let limit = limits.max_operations();
         loop {
             if let Some(item) = self.retry.next() {
@@ -95,11 +96,41 @@ impl<'i> Appends<'i> {
             let Some((first, item)) = source.next() else {
                 return Ok(None);
             };
-            let mut remaining = limits.max_staged_bytes();
-            let copies = copy(&item);
-            if !coalesce && !copies {
+            if first >= limit {
                 return Ok(Some((first, item)));
             }
+            let mut remaining = limits.max_staged_bytes();
+            let joins = |next: &BatchItem<'_>| {
+                shape(next) || text(next) && refusal(edit, next, options).is_some()
+            };
+            if options.mode == BatchMode::BestEffort
+                && shape(&item)
+                && source
+                    .peek()
+                    .is_some_and(|(n, next)| *n < limit && joins(next))
+                && fits(&item, &mut remaining)
+            {
+                let mut group = Vec::new();
+                let mut known = Vec::new();
+                let mut current = (first, item);
+                loop {
+                    let (index, item) = current;
+                    if let Some(error) = refusal(edit, &item, options) {
+                        known.push((index, ItemResult::Failed(error.with_item(index))));
+                    } else {
+                        group.push(item);
+                    }
+                    let Some(next) = source.next_if(|(n, next)| {
+                        *n < limit && joins(next) && fits(next, &mut remaining)
+                    }) else {
+                        break;
+                    };
+                    current = next;
+                }
+                best_effort::shapes(edit, &group, options, results, known)?;
+                continue;
+            }
+            let copies = copy(&item);
             let append = if copies { copy } else { run };
             if append(&item)
                 && source.peek().is_some_and(|(i, next)| {
@@ -116,14 +147,29 @@ impl<'i> Appends<'i> {
                 }) {
                     group.push(next);
                 }
-                if group.len() == 1 || publish(edit, &group, results)? == 0 {
+                if options.mode == BatchMode::BestEffort && !copies {
+                    best_effort::shapes(edit, &group, options, results, Vec::new())?;
+                } else if group.len() == 1 || publish(edit, &group, results)? == 0 {
                     self.first = first;
                     self.retry = group.into_iter();
                 }
                 continue;
             }
-            let pair_start = if copies { copy } else { shape };
-            if !pair_start(&item)
+            // The paired splice only fills empty shapes. A box that
+            // already supplies its text cannot start or extend a pair.
+            let pairable = |add: &BatchItem<'_>| {
+                if copies {
+                    return copy(add);
+                }
+                shape(add)
+                    && (options.mode == BatchMode::Atomic
+                        || !add.props.as_ref().is_some_and(|props| {
+                            props
+                                .iter()
+                                .any(|(key, _)| key.eq_ignore_ascii_case("text"))
+                        }))
+            };
+            if !pairable(&item)
                 || !source
                     .peek()
                     .is_some_and(|(i, next)| *i < limit && text(next))
@@ -138,7 +184,7 @@ impl<'i> Appends<'i> {
             {
                 group.push(set);
                 let Some((_, add)) = source.next_if(|(i, next)| {
-                    *i < limit && pair_start(next) && fits(next, &mut remaining)
+                    *i < limit && pairable(next) && fits(next, &mut remaining)
                 }) else {
                     break;
                 };
@@ -146,7 +192,12 @@ impl<'i> Appends<'i> {
             }
             // An unpaired final add can still start an ordinary append group.
             let paired = group.len() / 2 * 2;
-            let count = if paired >= 4 {
+            let count = if paired > 0 && options.mode == BatchMode::BestEffort && !copies {
+                // Consume the pair even if it cannot join, so the next set
+                // cannot read past a buffered, unpaired add.
+                best_effort::shapes(edit, &group[..paired], options, results, Vec::new())?;
+                paired
+            } else if paired >= 4 {
                 publish(edit, &group[..paired], results)?
             } else {
                 0
@@ -204,7 +255,7 @@ pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> Option<Group> {
     }
 }
 
-fn publish(
+pub(super) fn publish(
     edit: &mut Edit,
     group: &[BatchItem<'_>],
     results: &mut Vec<ItemResult>,
@@ -228,10 +279,14 @@ pub(super) fn apply(
     edit: &mut Edit,
     verb: Verb,
     group: &[BatchItem<'_>],
-    unsupported: Unsupported,
+    options: &Options,
     first: usize,
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
+    if options.mode == BatchMode::BestEffort {
+        return best_effort::shapes(edit, group, options, results, Vec::new());
+    }
+    let unsupported = options.unsupported;
     let mut rest = &group[publish(edit, group, results)?..];
     if rest.is_empty() {
         return Ok(());
@@ -249,8 +304,8 @@ pub(super) fn apply(
         rest = tail;
         if rest.len() > litchi_pptx::MAX_SOURCE_BACKED_SLIDE_BATCH {
             let (left, right) = rest.split_at(rest.len() / 2);
-            apply(edit, verb, left, unsupported, index, results)?;
-            return apply(edit, verb, right, unsupported, index + left.len(), results);
+            apply(edit, verb, left, options, index, results)?;
+            return apply(edit, verb, right, options, index + left.len(), results);
         }
     }
     Ok(())

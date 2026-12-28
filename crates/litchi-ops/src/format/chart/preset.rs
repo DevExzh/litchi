@@ -144,12 +144,13 @@ impl Preset {
                                 && variant.grouping == super::Grouping::Standard)
                 },
                 F(Field::TitleColor | Field::TitleSize | Field::TitleBold) => title,
+                F(Field::ChartFill) => !explicit.contains(&F(Field::ChartAreaFill)),
+                F(Field::PlotFill | Field::ChartBorder | Field::PlotBorder) => true,
                 F(_) if kind.is_extended() => false,
                 F(Field::LabelSize | Field::LabelColor) => {
                     !hidden && !explicit.contains(&F(Field::LabelFont))
                 },
                 F(Field::LegendFont) => show,
-                F(Field::ChartFill) => !explicit.contains(&F(Field::ChartAreaFill)),
                 _ => true,
             };
             if !fits {
@@ -344,8 +345,10 @@ impl ChartEdit {
                 admission::unsupported("preset", "this chart has no supported preset")
             })?;
         let kind = variant.kind;
-        if summary.extended && self.rebuild.is_none() {
-            self.rebuild_format = Some(Key::Preset);
+        if summary.extended {
+            // A preceding paint assignment can be patched on its own.
+            // Attribute a failed rebuild to the preset, not its implicit fields.
+            self.rebuild_format.get_or_insert(Key::Preset);
             self.rebuild(summary, "preset")?;
         }
         let mut plot = self.local_overrides(summary);

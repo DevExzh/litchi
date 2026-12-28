@@ -1,4 +1,8 @@
 //! Stream commands through format-specific grouping and shared admission.
+#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf"))]
+use super::best_effort;
+#[cfg(any(feature = "pptx", feature = "rtf"))]
+use super::buffer;
 #[cfg(feature = "doc")]
 use super::doc;
 #[cfg(feature = "docx")]
@@ -46,6 +50,8 @@ impl File {
             let mut items = xlsx::Input::new(source);
             #[cfg(feature = "xlsb")]
             let mut groups = xlsb::Groups::default();
+            #[cfg(feature = "doc")]
+            let mut compact_doc = false;
             #[cfg(feature = "pptx")]
             let mut appends = pptx::Appends::default();
             #[cfg(feature = "docx")]
@@ -56,7 +62,7 @@ impl File {
                     #[cfg(feature = "xlsb")]
                     File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
                     #[cfg(feature = "pptx")]
-                    File::Pptx(_) => appends.next(&mut items, edit, limits, coalesce, results)?,
+                    File::Pptx(_) => appends.next(&mut items, edit, options, results)?,
                     _ => items.next(),
                 };
                 #[cfg(not(any(feature = "xlsb", feature = "pptx")))]
@@ -208,15 +214,26 @@ impl File {
                     && (edit.rtf_replay
                         || coalesce && matches!(self, File::Rtf(_)) && rtf::paragraph_add(&item))
                 {
+                    let mut budget = limits.max_staged_bytes();
+                    let room = buffer::fits(&item, &mut budget);
                     let mut group = vec![item];
                     while let Some((_, next)) = items.next_if(|(n, next)| {
-                        *n < limits.max_operations()
+                        room && *n < limits.max_operations()
                             && Verb::of(next) == Verb::Add
                             && (edit.rtf_replay || rtf::paragraph_add(next))
+                            && buffer::fits(next, &mut budget)
                     }) {
                         group.push(next);
                     }
-                    rtf::publish(edit, &group, options, results)?;
+                    best_effort::publish(
+                        FileFormat::Rtf,
+                        edit,
+                        &group,
+                        options,
+                        results,
+                        Vec::new(),
+                        &mut rtf::attempt,
+                    )?;
                     continue;
                 }
                 #[cfg(feature = "rtf")]
@@ -248,9 +265,37 @@ impl File {
                     group.apply(edit, options, index, results)?;
                     continue;
                 }
+                #[cfg(any(feature = "doc", feature = "pptx"))]
+                if mode == BatchMode::BestEffort
+                    && best_effort::starts(self, edit, &item)
+                    && {
+                        #[cfg(feature = "pptx")]
+                        {
+                            !appends.buffered()
+                        }
+                        #[cfg(not(feature = "pptx"))]
+                        {
+                            true
+                        }
+                    }
+                    && items.peek().is_some_and(|(n, next)| {
+                        *n < limits.max_operations() && best_effort::candidate(self, next)
+                    })
+                {
+                    best_effort::direct(
+                        self,
+                        edit,
+                        item,
+                        &mut items,
+                        options,
+                        results,
+                        #[cfg(feature = "doc")]
+                        &mut compact_doc,
+                    )?;
+                    continue;
+                }
                 #[cfg(feature = "pptx")]
-                if coalesce
-                    && matches!(self, File::Pptx(_))
+                if matches!(self, File::Pptx(_))
                     && !appends.buffered()
                     && let Some(kind) = pptx::candidate(&item, verb)
                     && items
@@ -258,13 +303,17 @@ impl File {
                         .is_some_and(|(_, next)| pptx::candidate(next, verb) == Some(kind))
                     && edit.starts_pptx_shapes(&item)
                 {
+                    let mut budget = limits.max_staged_bytes();
+                    let room = coalesce || buffer::fits(&item, &mut budget);
                     let mut group = vec![item];
                     while let Some((_, next)) = items.next_if(|(n, next)| {
-                        *n < limits.max_operations() && pptx::candidate(next, verb) == Some(kind)
+                        room && *n < limits.max_operations()
+                            && pptx::candidate(next, verb) == Some(kind)
+                            && (coalesce || buffer::fits(next, &mut budget))
                     }) {
                         group.push(next);
                     }
-                    pptx::apply(edit, verb, &group, unsupported, index, results)?;
+                    pptx::apply(edit, verb, &group, options, index, results)?;
                     continue;
                 }
                 if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
@@ -464,11 +513,7 @@ impl File {
             }
             // A coalesced run reports some items' changes at its commit.
             edit.flush_pending()?;
-            for (index, changed) in edit.take_reported() {
-                if let Some(ItemResult::Applied(applied)) = results.get_mut(index) {
-                    applied.changed = changed;
-                }
-            }
+            super::report_changes(edit, results);
             Ok(())
         };
         let commit = self.edit_group(edit_options, coalesce, |edit| {
