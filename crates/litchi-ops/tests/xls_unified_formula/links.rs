@@ -172,3 +172,8 @@ fn dump_keeps_caches_and_formats_for_unwritable_formulas() {
     replay("IFERROR(Chain,0)", 6.0, false);
     replay("IFERROR(SUM({1,2}),3)", 3.0, false);
 }
+
+#[test]
+fn hidden_names_are_not_published_by_replay() {
+    replay("IFERROR(SecretTax,0)", 8.0, false);
+}

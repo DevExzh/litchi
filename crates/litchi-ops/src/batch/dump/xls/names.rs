@@ -70,7 +70,7 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
                         + 8 * name.formula.as_ref().map_or(0, String::len)
                         + 2 * name.name.len();
                     let cost = 2 * *size + 2 * start * growth;
-                    if *slots == 0 || *budget < cost || !name.can_recreate(tabs) {
+                    if *slots == 0 || *budget < cost || name.hidden || !name.can_recreate(tabs) {
                         return false;
                     }
                     *slots -= 1;
