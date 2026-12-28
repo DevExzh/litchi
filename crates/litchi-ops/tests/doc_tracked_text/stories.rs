@@ -190,3 +190,73 @@ fn native_story_ranges_cannot_erase_a_deletion() {
         );
     }
 }
+
+#[test]
+fn read_only_stories_name_the_key() {
+    for (left, right) in [("", "tail"), ("left😀", "right"), ("head", ""), ("", "")] {
+        let original = source(left, right);
+        let file = open_bytes(original.clone()).unwrap();
+        for path in [
+            "/comments/comment[1]",
+            "/comments/comment[1]/p[1]",
+            "/body/textbox[1]",
+        ] {
+            assert_eq!(text(&file, path), format!("{left}{right}"), "{path}");
+            let err = file
+                .set(path, Props::from_wire([("TeXt", "X")]))
+                .unwrap_err();
+            assert_eq!(err.property_wire(), Some("TeXt"), "{path}: {err}");
+            assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                use litchi_ops::{
+                    ItemResult,
+                    batch::{Options, Unsupported},
+                };
+                let items = [
+                    set(path, Props::from_wire([("TeXt", "X")])),
+                    set("/header[1]", Props::from_wire([("text", "changed")])),
+                ];
+                let result = file
+                    .batch_with(
+                        &items,
+                        &Options::new().mode(mode).unsupported(Unsupported::Warn),
+                    )
+                    .unwrap();
+                let ItemResult::Applied(applied) = &result.value()[0] else {
+                    panic!("expected a warning")
+                };
+                assert_eq!(applied.warnings[0].property_wire(), Some("TeXt"));
+                assert_eq!(text(result.file(), "/header[1]"), "changed");
+                check_hidden(&result.file().to_bytes().unwrap());
+            }
+        }
+        assert_eq!(file.to_bytes().unwrap(), original);
+    }
+}
+
+#[test]
+fn run_insertions_and_removals_beside_deletions_preserve_the_mark() {
+    use litchi_ops::{Key, NewNode, Placement};
+    for (left, right) in [("", "tail"), ("left😀", "right"), ("head", ""), ("", "")] {
+        let file = open_bytes(source(left, right)).unwrap();
+        for path in STORIES {
+            let p = format!("{path}/p[1]");
+            for at in [Placement::Start, Placement::End] {
+                let added = file
+                    .add(
+                        p.as_str(),
+                        NewNode::wire("run")
+                            .prop(Key::wire("text"), "Z")
+                            .prop(Key::wire("bold"), true)
+                            .at(at),
+                    )
+                    .unwrap();
+                check_hidden(&added.file.to_bytes().unwrap());
+                let removed = added.file.remove(added.path.to_string().as_str()).unwrap();
+                let removed = open_bytes(removed.to_bytes().unwrap()).unwrap();
+                assert_eq!(text(&removed, path), format!("{left}{right}"));
+                check_hidden(&removed.to_bytes().unwrap());
+            }
+        }
+    }
+}

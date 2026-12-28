@@ -74,3 +74,17 @@ pub(super) fn replace_visible(
     }
     Ok(())
 }
+
+pub(super) fn read_only(node: &super::Node<'_>) -> Option<&'static str> {
+    use super::super::spec::Kind;
+    if node.doc.parsed().deleted_ranges().is_empty() {
+        return None;
+    }
+    if node.top_kind() == Some(Kind::Comments) {
+        Some("DOC comment text is read-only")
+    } else if node.element_kind() == Kind::TextBox {
+        Some("DOC text box text is read-only")
+    } else {
+        None
+    }
+}

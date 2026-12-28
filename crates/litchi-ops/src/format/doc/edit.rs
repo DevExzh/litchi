@@ -662,6 +662,11 @@ impl Target {
                 run: Box::new(run.clone()),
             });
         }
+        if let Some(message) = tracked::read_only(node) {
+            return Err(Error::new(Code::UnsupportedCapability, message)
+                .with_format(FileFormat::Doc)
+                .with_property_wire("text"));
+        }
         Err(Error::new(
             Code::UnsupportedCapability,
             "DOC writes target ordinary main-story paragraphs and their runs",
@@ -1012,6 +1017,12 @@ impl Doc {
                 !assignment.formats.is_empty() && (paragraph_style.is_none() || character_style),
             )
             .map_err(|e| {
+                if assignment.text.is_some()
+                    && e.property_wire() == Some("text")
+                    && e.code() == Code::UnsupportedCapability
+                {
+                    return run::refused(&props, "text", e.message());
+                }
                 if numbering
                     && e.code() == Code::UnsupportedCapability
                     && let Some(key) = lists::key(&props)
