@@ -397,3 +397,50 @@ fn whitespace_paragraphs_before_formatted_items_match_single_additions() {
         }
     }
 }
+
+#[test]
+fn unknown_list_id_warns_on_ordinary_atomic_paragraphs() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let options = batch::Options::new().unsupported(batch::Unsupported::Warn);
+    for commands in [
+        vec![add(0, r#","NuMiD":400,"align":"left""#)],
+        vec![
+            add(0, r#","align":"left""#),
+            add(1, r#","align":"left","NuMiD":400"#),
+        ],
+    ] {
+        let json = format!("[{}]", commands.join(","));
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let result = blank.batch_with(&items, &options).unwrap();
+        let i = items.len() - 1;
+        let litchi_ops::ItemResult::Applied(last) = &result.value()[i] else {
+            panic!("lost paragraph")
+        };
+        assert_eq!(last.warnings[0].property_wire(), Some("NuMiD"));
+        assert_eq!(last.warnings[0].item(), Some(i));
+        assert_eq!(
+            result.file().text().unwrap().trim_end(),
+            if i == 0 { "Item 0" } else { "Item 0\nItem 1" }
+        );
+    }
+}
+
+#[test]
+fn a_failed_paragraph_group_reports_the_first_refused_command() {
+    for (source, items,index) in [
+        (br"{\rtf1\ansi\sectd{\header\pard H\par}{\*\listtable}\pard One {\b two} three\par\pard\qc Four\par\pard Five\par}".as_slice(),
+        vec![add(0,r#","align":"center""#),add(1,r#","listStyle":"bullet""#)],1),
+        (br"{\rtf1\ansi\pard Start\par}".as_slice(),
+        vec![r#"{"command":"add","parent":"/body","type":"table","props":{"rows":1,"cols":2,"data":"Cell"}}"#.to_owned(),
+             add(0,r#","align":"center""#).replace("Item 0"," "),add(1,r#","align":"center""#)],2),
+    ] {
+        let file=open_bytes(source).unwrap();
+        let json=format!("[{}]",items.join(","));
+        let ops=batch::from_bytes(json.as_bytes(),&batch::SourceLimits::default()).unwrap();
+        let mut current=file.clone();
+        for item in &ops[..index] { current=current.apply(item).unwrap().file().clone(); }
+        let single=current.apply(&ops[index]).unwrap_err();
+        let error=file.batch(&ops,BatchMode::Atomic).unwrap_err();
+        assert_eq!((error.item(),error.code(),error.message()),(Some(index),single.code(),single.message()));
+    }
+}

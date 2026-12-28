@@ -86,6 +86,13 @@ pub(super) fn apply(
     }
 }
 
+pub(super) fn paragraph_add(item: &BatchItem<'_>) -> bool {
+    item.parent.as_deref().or(item.path.as_deref()) == Some("/body")
+        && item.kind.as_deref().is_some_and(|kind| {
+            kind.eq_ignore_ascii_case("paragraph") || kind.eq_ignore_ascii_case("p")
+        })
+}
+
 fn single_add(
     edit: &mut Edit,
     item: &BatchItem<'_>,

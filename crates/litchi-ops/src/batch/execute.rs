@@ -556,10 +556,15 @@ impl File {
                     continue;
                 }
                 #[cfg(feature = "rtf")]
-                if edit.rtf_replay && verb == Verb::Add {
+                if verb == Verb::Add
+                    && (edit.rtf_replay
+                        || coalesce && matches!(self, File::Rtf(_)) && rtf::paragraph_add(&item))
+                {
                     let mut group = vec![item];
                     while let Some((_, next)) = items.next_if(|(n, next)| {
-                        *n < limits.max_operations() && Verb::of(next) == Verb::Add
+                        *n < limits.max_operations()
+                            && Verb::of(next) == Verb::Add
+                            && (edit.rtf_replay || rtf::paragraph_add(next))
                     }) {
                         group.push(next);
                     }
