@@ -37,7 +37,8 @@ pub(super) fn apply_item(
 ) -> Result<Applied> {
     let warn = unsupported == Unsupported::Warn
         && item.props.as_ref().is_some_and(|props| !props.is_empty())
-        && matches!(verb, Verb::Set | Verb::Add);
+        && (matches!(verb, Verb::Set | Verb::Add)
+            || (verb == Verb::Remove && format == Some(litchi_core::FileFormat::Xlsx)));
     // A failed earlier find must not lend its count to this command.
     let _ = edit.take_matched();
     let result = if warn {
@@ -269,7 +270,8 @@ fn apply_skipping(
     loop {
         let attempt = current.as_ref().unwrap_or(item);
         let props = attempt.props.as_ref();
-        if verb == Verb::Set && props.is_none_or(Props::is_empty) {
+        // A refused shift must never turn into an unshifted deletion.
+        if matches!(verb, Verb::Set | Verb::Remove) && props.is_none_or(Props::is_empty) {
             // OfficeCLI applies nothing and reports the skipped properties.
             return Ok(Applied {
                 path: None,

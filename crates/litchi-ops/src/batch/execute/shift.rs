@@ -38,7 +38,13 @@ pub(super) fn remove(
         #[cfg(feature = "xls")]
         FileFormat::Xls => edit.shift_xls_cells(path, up, key.as_str()),
         #[cfg(feature = "xlsx")]
-        FileFormat::Xlsx => edit.shift_cells(path, up),
+        FileFormat::Xlsx => edit.shift_cells(path, up).map_err(|error| {
+            if error.code() == Code::UnsupportedProperty {
+                error.with_property_wire(key.as_str())
+            } else {
+                error
+            }
+        }),
         _ => Err(super::pending("shift requires a spreadsheet")),
     }
 }

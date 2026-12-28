@@ -41,6 +41,14 @@ pub enum Change<'a> {
     DeleteLines { rows: bool, positions: &'a [u32] },
     /// Delete a rectangle and move its neighbors up or left within its band.
     Cells { area: Rect, up: bool },
+    /// Delete individual lines within one band at their then-current positions.
+    /// Requires a stored cell that moves on every cut. Use individual cell
+    /// deletions for shifts that need intermediate rule or object updates.
+    DeleteBand {
+        area: Rect,
+        up: bool,
+        positions: &'a [u32],
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -110,7 +118,12 @@ impl Package {
             },
             Change::Column(at, ..) => (false, at, 1, true),
             Change::Delete { rows, start, count } => (rows, start, count, false),
-            Change::DeleteLines { rows, positions } => {
+            Change::DeleteLines { rows, positions }
+            | Change::DeleteBand {
+                up: rows,
+                positions,
+                ..
+            } => {
                 live = deletions::plan(positions, if rows { ROWS } else { COLUMNS })
                     .map_err(unsupported)?;
                 (
@@ -141,14 +154,16 @@ impl Package {
             other => other,
         };
         let band = match change {
-            Change::Cells { area, .. } => Some(area),
+            Change::Cells { area, .. } | Change::DeleteBand { area, .. } => Some(area),
             _ => None,
         };
         let shift = Shift {
             band,
             live: &live,
             first_cut: match change {
-                Change::DeleteLines { positions, .. } => positions[0],
+                Change::DeleteLines { positions, .. } | Change::DeleteBand { positions, .. } => {
+                    positions[0]
+                },
                 _ => at,
             },
             rows,
@@ -172,7 +187,8 @@ impl Package {
         for rel in self.opc().get_part(owner)?.rels().iter() {
             match rel.reltype().rsplit('/').next().unwrap_or_default() {
                 "hyperlink" | "printerSettings" => {},
-                "table" | "comments" | "vmlDrawing" | "drawing" if band.is_some() => {},
+                "table" | "comments" | "vmlDrawing" | "drawing"
+                    if band.is_some() && live.is_empty() => {},
                 "table" => return Err(unsupported("cannot shift a worksheet table")),
                 "comments" | "vmlDrawing" => {
                     return Err(unsupported("cannot shift comments or VML anchors"));

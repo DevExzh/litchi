@@ -116,10 +116,8 @@ fn scan(
     let mut drop_at = None;
     let mut moving = None;
     let mut up = Up::default();
-    let band = match change {
-        Some(Change::Cells { area, .. }) => Some(area),
-        _ => None,
-    };
+    let band = change.and(shift.band);
+    let mut last_in_band = None;
     loop {
         let start = bytes.len() - reader.get_ref().len();
         let (ns, event) = reader.read_resolved_event().map_err(|_| INVALID)?;
@@ -281,6 +279,21 @@ fn scan(
             && tag.attributes_raw().windows(5).any(|w| w == b"xmlns")
         {
             return Err("cannot move cells between row-local XML namespaces");
+        }
+        if band.is_some()
+            && !shift.live.is_empty()
+            && (matches!(
+                name,
+                "conditionalFormatting"
+                    | "dataValidation"
+                    | "mergeCell"
+                    | "autoFilter"
+                    | "sortState"
+                    | "hyperlink"
+                    | "protectedRange"
+            ) || name == "f" && !matches!(attr.value(b"t")?, "" | "normal"))
+        {
+            return Err("worksheet metadata needs individual shifts");
         }
         if name == "f"
             && (!matches!(attr.value(b"t")?, "" | "normal")
@@ -486,6 +499,9 @@ fn scan(
                         }
                     });
                     let n = if shift.rows { i } else { j };
+                    if affected && !shift.live.is_empty() && band.is_some() {
+                        last_in_band = Some(last_in_band.map_or(n, |last: u32| last.max(n)));
+                    }
                     let dest = if affected { shift.point(n) } else { Some(n) };
                     if let Some(dest) = dest {
                         if n != dest {
@@ -713,6 +729,16 @@ fn scan(
         depth += usize::from(!empty);
         if depth > crate::raw::worksheet::MAX_XML_DEPTH {
             return Err(INVALID);
+        }
+    }
+    if let Some(Change::DeleteBand { positions, .. }) = change {
+        // A record strictly beyond every cut except possibly the last
+        // proves that every individual command would change the sheet.
+        for (i, &pos) in positions.iter().enumerate() {
+            if last_in_band.is_none_or(|n| n < pos + i as u32 + u32::from(i + 1 < positions.len()))
+            {
+                return Err("cannot confirm that every cell shift changes the sheet");
+            }
         }
     }
     if change.is_some() && !data {

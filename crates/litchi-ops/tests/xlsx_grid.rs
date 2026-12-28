@@ -408,3 +408,93 @@ fn physical_width_keeps_the_other_assignments_in_warning_mode() {
         }
     }
 }
+
+fn shift(path: &str, direction: &'static str) -> BatchItem<'static> {
+    let mut item = remove(path);
+    item.props = Some(Props::new().with(Key::wire("Shift"), direction));
+    item
+}
+
+#[test]
+fn consecutive_cell_shifts_match_individual_commands_and_undo() {
+    let seed = new()
+        .add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Other"))
+        .unwrap()
+        .file
+        .set("/Sheet1/A1:F7", props! {Key::wire("value")=>1})
+        .unwrap()
+        .set("/Sheet1/A6", props! {Key::wire("formula")=>"A7+$A$2+B2"})
+        .unwrap()
+        .set(
+            "/Other/A1",
+            props! {Key::wire("formula")=>"Sheet1!A2+Sheet1!A7+A7"},
+        )
+        .unwrap();
+    let before = seed.to_bytes().unwrap();
+    for (dir, addresses) in [("up", ["A4", "A2", "A2"]), ("left", ["C2", "A2", "A2"])] {
+        let items = addresses.map(|a| shift(&format!("/Sheet1/{a}"), dir));
+        let seq = items.iter().fold(seed.clone(), |f, item| {
+            f.apply(item).unwrap().file().clone()
+        });
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let run = seed.batch(items.clone(), mode).unwrap();
+            assert_eq!(run.diagnostics().commits(), 1);
+            let file = run.file();
+            if dir == "up" {
+                assert_eq!(
+                    read(file, "/Sheet1/A3", "formula").as_deref(),
+                    Some("A4+#REF!+B2")
+                );
+                assert_eq!(
+                    read(file, "/Other/A1", "formula").as_deref(),
+                    Some("Sheet1!#REF!+Sheet1!A4+A7")
+                );
+            }
+            assert_eq!(file.to_bytes().unwrap(), seq.to_bytes().unwrap());
+            assert_eq!(
+                run.patch()
+                    .inverse()
+                    .apply(file)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+        }
+    }
+}
+
+#[test]
+fn a_refused_shift_warns_without_falling_back_to_erasing_the_cell() {
+    let seed = new()
+        .set("/Sheet1/A2", props! {Key::wire("value")=>1})
+        .unwrap()
+        .set("/Sheet1/A4:B4", props! {Key::wire("merge")=>true})
+        .unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let item = shift("/Sheet1/A2", "up");
+    let before = seed.to_bytes().unwrap();
+    let result = seed.apply_with(item.clone(), &warn).unwrap();
+    assert_eq!(result.value().warnings[0].property_wire(), Some("Shift"));
+    assert!(!result.value().changed);
+    assert_eq!(before, result.file().to_bytes().unwrap());
+    assert_eq!(
+        seed.apply_with(shift("/Sheet1/A2", "sideways"), &warn)
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let mut set = BatchItem::new("set");
+        set.path = Some("/Sheet1/C5".into());
+        set.props = Some(Props::new().with(Key::wire("value"), 7));
+        let run = seed
+            .batch_with([set, item.clone()], &warn.mode(mode))
+            .unwrap();
+        assert!(
+            matches!(&run.value()[1],ItemResult::Applied(a) if !a.changed && a.warnings[0].property_wire()==Some("Shift"))
+        );
+        assert_eq!(text(run.file(), "/Sheet1/C5").as_deref(), Some("7"));
+        assert_eq!(text(run.file(), "/Sheet1/A2").as_deref(), Some("1"));
+    }
+}

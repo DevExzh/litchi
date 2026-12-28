@@ -52,7 +52,12 @@ impl Shift<'_> {
         } else {
             (a.column, b.column, &mut a.row, &mut b.row)
         };
-        if first.min(last) >= self.at && first.max(last) < self.at + self.count {
+        let erased = if self.live.is_empty() {
+            first.min(last) >= self.at && first.max(last) < self.at + self.count
+        } else {
+            first == last && self.point(first).is_none()
+        };
+        if erased {
             let (x, y) = if *x <= *y { (x, y) } else { (y, x) };
             if (lo..=hi).contains(x) {
                 *x = hi + 1;
