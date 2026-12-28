@@ -58,7 +58,7 @@ impl Package {
         };
         let input = slide(from)?;
         let mut parts = graph::dependencies(
-            vec![input.part_name.clone()],
+            std::slice::from_ref(&input.part_name),
             limits.max_parts(),
             true,
             &|name| Ok(opc.part(name)?.rels()),

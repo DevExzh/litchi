@@ -108,7 +108,7 @@ impl Deck<'_> {
                 parts.iter().map(|p| p.source.clone()).collect()
             } else {
                 graph::dependencies(
-                    vec![slide.part_name().clone()],
+                    std::slice::from_ref(slide.part_name()),
                     self.limits.max_parts(),
                     true,
                     &|name| Ok(package.get_part(name)?.rels()),

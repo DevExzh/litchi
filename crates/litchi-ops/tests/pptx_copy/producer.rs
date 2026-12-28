@@ -594,3 +594,37 @@ fn cross_deck_copy_appends_to_the_destination_relationships() {
     let prefix = old.split_once("</Relationships>").unwrap().0;
     assert!(member(&after, name).starts_with(prefix));
 }
+
+#[test]
+fn copy_names_the_first_missing_dependency_by_relationship_id() {
+    let source = rewrite(&super::deck(), "ppt/slides/_rels/slide1.xml.rels", |xml| {
+        let edge = |id, name| {
+            format!(
+                r#"<Relationship Id="rId{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/absent{name}.xml"/>"#
+            )
+        };
+        xml.replace(
+            "</Relationships>",
+            &format!("{}{}</Relationships>", edge(111, "A"), edge(109, "Z")),
+        )
+    });
+    let bytes = source.to_bytes().unwrap();
+    for _ in 0..24 {
+        let file = open_bytes(bytes.clone()).unwrap();
+        for named in [false, true] {
+            let mut copy = NewNode::copy_from("/slide[1]");
+            if named {
+                copy = copy.prop(Key::wire("name"), "Review");
+            }
+            let err = file.add("/", copy).unwrap_err();
+            assert!(
+                err.message().contains("absentZ.xml"),
+                "{err} {}",
+                err.message()
+            );
+        }
+        let items = super::commands(r#"[{"command":"add","parent":"/","from":"/slide[1]"}]"#);
+        let err = file.batch(items, super::BatchMode::Atomic).unwrap_err();
+        assert!(err.message().contains("absentZ.xml"), "{}", err.message());
+    }
+}
