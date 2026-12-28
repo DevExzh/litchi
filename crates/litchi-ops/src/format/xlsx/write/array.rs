@@ -91,7 +91,7 @@ pub(super) fn set(
         .sheet(sheet)?
         .ok_or_else(|| unsupported(key, "missing worksheet"))?;
     #[cfg(feature = "eval")]
-    let results = results(file, sheet, area, expression, limits);
+    let results = results(file, sheet, area, expression, limits, cells.staged_bytes());
     #[cfg(not(feature = "eval"))]
     let results = [];
     worksheet
@@ -149,6 +149,7 @@ fn results(
     area: Rect,
     text: Option<&str>,
     limits: &SemanticLimits,
+    staged: usize,
 ) -> Vec<xlsx::Value> {
     if limits.array_cache_bytes == 0 {
         return Vec::new();
@@ -159,7 +160,11 @@ fn results(
             sheet,
             area,
             f,
-            limits.max_staged_bytes().min(limits.array_cache_bytes),
+            limits
+                .max_staged_bytes()
+                .saturating_sub(staged)
+                .min(limits.max_snapshot_bytes() / 8)
+                .min(limits.array_cache_bytes),
             limits.array_cache_bytes != usize::MAX,
         )
     })

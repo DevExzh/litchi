@@ -437,3 +437,40 @@ fn cyclic_and_missing_inputs_stay_uncached() {
         .unwrap();
     assert_eq!(prop(&book, "cachedValue"), None);
 }
+
+#[cfg(feature = "eval")]
+#[test]
+fn array_results_respect_escaped_and_cumulative_sheet_bytes() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let escaped = blank
+        .set(
+            "/Sheet1/A1:A400",
+            props! {Key::wire("arrayformula")=>r#"REPT("&",10000)"#},
+        )
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = blank.batch(escaped.dump().unwrap().items(), mode).unwrap();
+        assert_eq!(
+            copy.file()
+                .query("cell[arrayformula=true]")
+                .unwrap()
+                .count(),
+            1
+        );
+        assert_eq!(copy.file().query("cell[cachedValue]").unwrap().count(), 0);
+    }
+    let formula = r#"REPT("x",1024)"#;
+    let book = blank
+        .set(
+            "/Sheet1/A1:A8000",
+            props! {Key::wire("arrayformula")=>formula},
+        )
+        .unwrap()
+        .set(
+            "/Sheet1/B1:B8000",
+            props! {Key::wire("arrayformula")=>formula},
+        )
+        .unwrap();
+    assert_eq!(prop(&book, "arrayref").as_deref(), Some("B1:B8000"));
+    assert_eq!(prop(&book, "cachedValue"), None);
+}

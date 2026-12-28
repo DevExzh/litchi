@@ -58,7 +58,7 @@ pub(crate) fn results(
     loaded.pending_array = Some(area);
     let start = area.start();
     let count = area.rows() as usize * area.columns() as usize;
-    if count > grid.max_cells {
+    if count > grid.max_cells || count > budget / size_of::<Value>() {
         return None;
     }
     let mut results = Vec::new();

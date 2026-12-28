@@ -49,6 +49,16 @@ impl Sheet<'_> {
                 }
             }
         }
+        // A missing result requests recalculation. Never let an optional
+        // calculated cache make an otherwise writable worksheet too large.
+        let results = if let Some(text) = expression
+            && !results.is_empty()
+            && !fits(&sheet, text, results)?
+        {
+            &[]
+        } else {
+            results
+        };
         let mut anchor = if let Some(text) = expression {
             let formula = Formula::new(text)?;
             Some(Formula::parsed(
@@ -140,4 +150,32 @@ impl crate::Worksheet {
         let ranges = crate::merge::Index::new(areas.collect())?;
         Ok(index.get_or_init(|| ranges).containing(at))
     }
+}
+
+/// Bound the serialized worksheet, including SpreadsheetML escapes, XML
+/// entities and newly materialized row, cell and payload elements. Existing
+/// records are charged in full even if the edit replaces their contents.
+fn fits(sheet: &crate::Worksheet, text: &str, values: &[Value]) -> Result<bool> {
+    use crate::raw::{strings::encode_spreadsheet_text, web::MAX_XML_BYTES};
+    use litchi_core::xml::escape_xml;
+    let source = sheet.owner.package.get_part(&sheet.data.part_uri)?;
+    let mut remaining = MAX_XML_BYTES
+        .saturating_sub(source.blob().len())
+        .saturating_sub(escape_xml(text).len() + 256);
+    for value in values {
+        if value.validate_for_write().is_err() {
+            return Ok(false);
+        }
+        let size = match value {
+            Value::Text(s) => escape_xml(&encode_spreadsheet_text(s)).len(),
+            Value::Number(n) => n.as_str().len(),
+            Value::Date(d) => d.as_str().len(),
+            Value::Bool(_) | Value::Error(_) => 32,
+        };
+        let Some(next) = remaining.checked_sub(size + 128) else {
+            return Ok(false);
+        };
+        remaining = next;
+    }
+    Ok(true)
 }
