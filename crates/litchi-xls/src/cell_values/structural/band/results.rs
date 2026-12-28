@@ -10,7 +10,7 @@ pub(super) fn empty() -> [u8; 8] {
     encode_formula_cache(&FormulaCache::Empty)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Source {
     Cell(usize, u16, u16),
     Name(u32),
@@ -415,10 +415,9 @@ impl Results {
         if self.pending.is_empty() {
             return Vec::new();
         }
-        let mut readers: HashMap<Source, Vec<Source>> = HashMap::new();
-        for (input, reader) in self.links {
-            readers.entry(input).or_default().push(reader);
-        }
+        // Group readers in place instead of allocating a vector for
+        // every input, most of which are never reached by this edit.
+        self.links.sort_unstable_by_key(|&(input, _)| input);
         let mut pending = self.pending;
         let mut affected = HashSet::new();
         let mut ranges = Ranges::default();
@@ -430,8 +429,12 @@ impl Results {
             if !affected.insert(key) {
                 continue;
             }
-            if let Some(next) = readers.remove(&key) {
-                pending.extend(next);
+            let first = self.links.partition_point(|&(input, _)| input < key);
+            for &(input, reader) in &self.links[first..] {
+                if input != key {
+                    break;
+                }
+                pending.push(reader);
             }
             if let Source::Cell(sheet, row, col) = key {
                 // An edit can clear a result without moving a stored cell,
