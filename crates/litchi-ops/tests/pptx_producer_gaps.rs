@@ -92,6 +92,23 @@ fn powerpoint_ole_frames_keep_their_attributes_when_repositioned() {
 }
 
 #[test]
+fn master_and_layout_object_coordinates_can_be_reapplied() {
+    let (deck, bytes) = input("libreoffice-core/sd/qa/unit/data/pptx/tdf103477.pptx");
+    for path in [
+        "/slidemaster[1]/ole[1]",
+        "/slidemaster[1]/slidelayout[2]/ole[1]",
+    ] {
+        let coordinates = litchi_ops::Props::from_wire([
+            ("x", "1588emu"),
+            ("y", "1588emu"),
+            ("width", "1587emu"),
+            ("height", "1587emu"),
+        ]);
+        assert!(deck.set(path, coordinates).unwrap().to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
 fn an_ole_frame_under_markup_compatibility_is_removed() {
     let (file, _) = input("libreoffice-core/sd/qa/unit/data/pptx/ole.pptx");
     let ole = file

@@ -41,9 +41,12 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     if !spec.access.get || !spec.access.set || spec.raw {
         return false;
     }
-    // A PowerPoint frame and its fallback picture have separate
-    // transforms. The native edit compares both before skipping a write.
-    if kind.name() == "ole" && matches!(spec.name, "x" | "y" | "width" | "height") {
+    // A slide frame and its fallback picture have separate transforms.
+    // Only slide edits can synchronize them. Masters and layouts keep the
+    // ordinary comparison so their reported values remain exact no-ops.
+    if matches!(node.item(), Item::Tree(tree) if tree.kind == Kind::Ole && tree.container.slide().is_some())
+        && matches!(spec.name, "x" | "y" | "width" | "height")
+    {
         return false;
     }
     // Navigation reads namespace bindings as spelled. When an element in
