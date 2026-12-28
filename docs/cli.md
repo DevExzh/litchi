@@ -254,6 +254,21 @@ the report. You can also
 [change the source, fields, values and position](guide/editing.md#changing-or-removing-a-pivot-table-in-xlsx-or-xlsb)
 or remove the pivot. These changes write the saved cells again.
 
+### XLSX pivot slicers
+
+```sh
+litchi add sales.xlsx /Report --type slicer --prop 'pivotTable=/Report/pivottable[1]' \
+  --prop field=Region --prop caption='Sales region' --prop name=Regions --prop position=H2
+litchi set sales.xlsx '/Report/slicer[1]' --prop columnCount=2 --prop rowHeight=250000
+litchi get sales.xlsx '/Report/slicer[1]'
+```
+
+`pivotTable` also accepts a pivot name on the same sheet. Its aliases are
+`pivot`, `source` and `tableName`. Use `field` or `column` when adding the
+slicer. The caption defaults to the field name. The button grid defaults
+to one column and a row height of 225425 EMU. `get` reports the cache name,
+extension `pivotCacheId` and `itemCount` for a tabular pivot slicer.
+
 ### Spreadsheet cell values
 
 In XLSX, XLSB, XLS, ODS and Numbers, `--prop value=3` writes a number
