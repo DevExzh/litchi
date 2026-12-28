@@ -53,6 +53,7 @@ fn earlier_bad_field_precedes_later_shape_errors() {
     ] {
         let file = create(format).unwrap();
         for (json, first) in [
+            (r#"[{"text":"a","FoNt.SiZe":1e900}]"#, "number out of range"),
             (r#"[{"text":"hi","ZZZ":true},123]"#, "ZZZ"),
             (r#"[{"text":"hi","bold":"bad","italic":[]}]"#, "bold"),
             (

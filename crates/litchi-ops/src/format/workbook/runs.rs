@@ -199,7 +199,7 @@ pub(crate) fn parse_json(
     }
     for item in items {
         let Run(object) = serde_json::from_str(item.get())
-            .map_err(|_| refused("each run in `runs` must be a JSON object".to_owned()))?;
+            .map_err(|error| refused(format!("invalid run in `runs`: {error}")))?;
         let mut props = crate::Props::with_capacity(object.len());
         let mut non_scalar = None;
         for (name, value) in &object {
