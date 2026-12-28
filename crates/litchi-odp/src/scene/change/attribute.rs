@@ -1,8 +1,11 @@
 //! Edit attributes of existing drawing objects.
-use super::{
-    Attribute, Object, ObjectKind, ObjectRef, Planner, Result, StartTag, unsupported,
-    zero_coordinate,
-};
+use super::{Attribute, Object, ObjectKind, ObjectRef, Planner, Result, StartTag, unsupported};
+
+fn zero_coordinate(raw: &str) -> bool {
+    let raw = raw.trim();
+    raw == "0" || litchi_odf_common::value::parse_length(raw).is_ok_and(|v| v.value() == 0.0)
+}
+
 impl<'a> Planner<'a> {
     pub(super) fn set_attribute(
         &mut self,

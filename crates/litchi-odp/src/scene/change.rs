@@ -194,11 +194,6 @@ fn missing(what: &str) -> Error {
     Error::InvalidFormat(format!("the ODP scene has no such {what}"))
 }
 
-fn zero_coordinate(raw: &str) -> bool {
-    let raw = raw.trim();
-    raw == "0" || litchi_odf_common::value::parse_length(raw).is_ok_and(|v| v.value() == 0.0)
-}
-
 struct Planner<'a> {
     source: Option<&'a crate::core::OwnedPackage>,
     roles: Option<Box<placeholders::Roles>>,
