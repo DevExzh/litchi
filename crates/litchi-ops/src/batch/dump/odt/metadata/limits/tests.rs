@@ -178,3 +178,27 @@ fn a_comment_with_many_xml_events_needs_a_trial() {
         assert!(!certainly_fits(&[item]), "{field}");
     }
 }
+
+#[test]
+fn only_a_large_comment_needs_both_trial_modes() {
+    use crate::batch::dump::trial::REPLAYS;
+
+    let blank = create(FileFormat::Odt).unwrap();
+    for (length, expected) in [(20, 0), (80_000, 2)] {
+        let commands = json!([
+            {"command": "add", "parent": "/body", "type": "paragraph"},
+            {"command": "add", "parent": "/body/p[1]", "type": "comment",
+             "props": {"text": "&".repeat(length)}}
+        ]);
+        let wire = serde_json::to_vec(&commands).unwrap();
+        let source = from_bytes(&wire, &SourceLimits::default()).unwrap();
+        let file = blank.batch(&source, BatchMode::Atomic).unwrap().into_file();
+        REPLAYS.set(0);
+        let dump = file.dump().unwrap();
+        assert_eq!(REPLAYS.get(), expected);
+        assert_eq!(
+            dump.items().last().unwrap().kind.as_deref(),
+            Some("comment")
+        );
+    }
+}
