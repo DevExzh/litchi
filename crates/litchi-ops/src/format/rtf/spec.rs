@@ -287,7 +287,7 @@ static LINE_RULE: Tokens = Tokens::new(
     &[("multiple", 0)],
 );
 
-const READ_ADD: Access = Access {
+pub(super) const READ_ADD: Access = Access {
     get: true,
     set: false,
     add: true,
@@ -702,7 +702,7 @@ pub(crate) const fn underline_name(underline: litchi_rtf::text::Underline) -> &'
     }
 }
 
-const fn prop(name: &'static str, ty: ValueType, access: Access) -> PropSpec {
+pub(super) const fn prop(name: &'static str, ty: ValueType, access: Access) -> PropSpec {
     PropSpec {
         name,
         ty,
@@ -887,14 +887,7 @@ pub(crate) static COMMENT_PROPS: &[PropSpec] = &[
     prop("date", ValueType::Text, READ_SET_ADD),
 ];
 
-/// Main-story `HYPERLINK` field properties; the cached result is the text.
-pub(crate) static HYPERLINK_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, READ_ADD),
-    prop("url", ValueType::Text, READ_ADD),
-    prop("anchor", ValueType::Text, READ_ADD),
-    prop("tooltip", ValueType::Text, READ_ADD),
-    prop("tgtFrame", ValueType::Text, Access::READ),
-];
+pub(crate) use super::links::PROPS as HYPERLINK_PROPS;
 
 /// Inline pictures and their Word compatibility copies.
 pub(crate) static PICTURE_PROPS: &[PropSpec] = &[
@@ -965,7 +958,7 @@ pub(crate) const LEVEL_PROPS: &[PropSpec] = &[
     prop("start", ValueType::Int, Access::READ),
 ];
 
-const READ_SET_ADD: Access = Access {
+pub(super) const READ_SET_ADD: Access = Access {
     get: true,
     set: true,
     add: true,
@@ -1588,8 +1581,25 @@ const fn read_gap(element: &'static str) -> GapSpec {
 
 /// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
-    "document", "p", "r", "tbl", "tr", "tc", "header", "footer", "footnote", "endnote", "comment",
-    "section", "bookmark", "field", "toc", "tab", "style", "picture",
+    "document",
+    "p",
+    "r",
+    "tbl",
+    "tr",
+    "tc",
+    "header",
+    "footer",
+    "footnote",
+    "endnote",
+    "comment",
+    "section",
+    "bookmark",
+    "field",
+    "toc",
+    "tab",
+    "style",
+    "picture",
+    "hyperlink",
 ];
 /// Elements the unified RTF writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
@@ -1652,7 +1662,6 @@ const RICH_RUN: &str = "RTF rich run preservation";
 const RICH_PARAGRAPH: &str = "RTF rich paragraph preservation";
 const TABLE_EDITOR: &str = "follow-up: native RTF table structure editor";
 const STORY_EDITOR: &str = "follow-up: native RTF story lifecycle editor";
-const FIELD_EDITOR: &str = "follow-up: native RTF field instruction editor";
 const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers and footers";
 const STYLE_EDITOR: &str = "follow-up: native RTF style application";
 const LIST_EDITOR: &str = "follow-up: native RTF list editor";
@@ -1660,7 +1669,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 22] = [
     operation_gap(
         "get",
         "metadata",
@@ -1765,13 +1774,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
         "native-source-closure",
         STORY_EDITOR,
         "text alone is spliced into the retained note, and notes with drawings, fields or page breaks refuse it; tables and bookmarks cannot be added to a note",
-    ),
-    operation_gap(
-        "set",
-        "hyperlink",
-        "native-field-editor",
-        FIELD_EDITOR,
-        "hyperlink targets and results are read-only field metadata",
     ),
     operation_gap(
         "remove",

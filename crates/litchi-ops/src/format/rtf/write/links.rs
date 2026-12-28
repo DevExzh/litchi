@@ -1,0 +1,201 @@
+//! Main-story links. Keep the field switches separate from the result runs.
+
+use super::super::links::{LINES, PROPS, UNDERLINE};
+use super::{
+    Code, Commit, Error, Props, Resources, Result, Rtf, RunFormatPatch, RunTables, SemanticLimits,
+    marks::Target, objects::refuse, publish_format, run_property, scripts::named_refusal,
+    update::unsupported,
+};
+use crate::value::{Scalar, ValueType};
+use litchi_rtf::edit::InlineObject;
+
+#[derive(Default)]
+struct Values<'a> {
+    text: Option<&'a str>,
+    url: Option<&'a str>,
+    location: Option<&'a str>,
+    tooltip: Option<&'a str>,
+    format: RunFormatPatch,
+    first: Option<&'a str>,
+    style: Option<&'a str>,
+}
+
+fn parse<'a>(
+    file: &Rtf,
+    props: &'a Props<'_>,
+    tables: &mut RunTables,
+    adding: bool,
+    current: Resources<'_>,
+) -> Result<Values<'a>> {
+    let mut v = Values::default();
+    let mut seen = 0u16;
+    for (k, _) in props.iter() {
+        let key = k.as_str();
+        if let Some(i) = PROPS.iter().position(|p| key.eq_ignore_ascii_case(p.name)) {
+            if seen & (1 << i) != 0 {
+                return Err(refuse(
+                    Code::InvalidArgument,
+                    key,
+                    "duplicate hyperlink property".into(),
+                ));
+            }
+            seen |= 1 << i;
+        }
+    }
+    for (k, value) in props.iter() {
+        let key = k.as_str();
+        let Some((i, p)) = PROPS
+            .iter()
+            .enumerate()
+            .find(|(_, p)| key.eq_ignore_ascii_case(p.name))
+        else {
+            return Err(unsupported(key, "unknown RTF link property"));
+        };
+        if !(if adding { p.access.add } else { p.access.set }) {
+            return Err(unsupported(key, "this RTF link property is read-only"));
+        }
+        v.first.get_or_insert(key);
+        let invalid = || {
+            refuse(
+                Code::InvalidValue,
+                key,
+                "invalid RTF hyperlink value".into(),
+            )
+        };
+        if i >= 6 {
+            v.style.get_or_insert(key);
+            let set = if p.name == "underline" {
+                value.with_coerced(ValueType::Token(&UNDERLINE), |line| {
+                    let Some(Scalar::Token(name)) = line else {
+                        return Err(invalid());
+                    };
+                    let index = UNDERLINE
+                        .values()
+                        .iter()
+                        .position(|n| *n == name)
+                        .ok_or_else(invalid)?;
+                    Ok(v.format.with_underline(LINES[index]))
+                })
+            } else {
+                run_property(file, v.format, current, p.name, value, tables)
+            };
+            v.format = set.map_err(|e| named_refusal(Some(key), e.with_property_wire(key)))?;
+            continue;
+        }
+        let s = value.as_text().ok_or_else(invalid)?;
+        if s.chars().any(|c| c.is_control() && !(i == 0 && c == '\t')) {
+            return Err(unsupported(
+                key,
+                "this control character cannot be written in a link",
+            ));
+        }
+        if matches!(i, 1 | 2 | 5) && s.trim().is_empty() {
+            return Err(invalid());
+        }
+        if i == 2 && v.url.is_some()
+            || i == 1 && v.location.is_some() && seen & 4 != 0
+            || matches!(i, 2 | 5) && v.location.is_some()
+        {
+            return Err(unsupported(
+                key,
+                "use docLocation with a URL or anchor for a local link",
+            ));
+        }
+        match i {
+            0 => v.text = Some(s),
+            1 => v.url = Some(s),
+            2 | 5 => v.location = Some(s),
+            3 => v.tooltip = Some(s).filter(|s| !s.is_empty()),
+            _ => unreachable!(),
+        }
+    }
+    if let Some(key) = v.style
+        && v.text.unwrap_or_default().is_empty()
+        && (adding || v.text.is_some())
+    {
+        return Err(unsupported(key, "link formatting needs display text"));
+    }
+    Ok(v)
+}
+
+pub(super) fn create(
+    file: &Rtf,
+    props: &Props<'_>,
+    tables: &mut RunTables,
+) -> Result<InlineObject> {
+    let v = parse(file, props, tables, true, Resources::default())?;
+    if v.url.or(v.location).is_none() {
+        return Err(refuse(
+            Code::MissingProperty,
+            "url",
+            "a link needs a URL or anchor".into(),
+        ));
+    }
+    let text = v.text.unwrap_or_default();
+    tables
+        .hyperlink(v.url, v.location, v.tooltip, text, v.format)
+        .map_err(|e| named_refusal(v.first, e.into()))
+}
+
+pub(super) fn set(
+    file: &Rtf,
+    targets: &[Target],
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    super::bound(
+        super::LimitKind::Operations,
+        targets.len(),
+        limits.max_operations(),
+    )?;
+    let indices: Vec<_> = targets
+        .iter()
+        .filter_map(|t| {
+            if let Target::Hyperlink(i) = t {
+                Some(*i)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let package = &file.0.package;
+    let current = indices
+        .iter()
+        .flat_map(|&i| package.hyperlink_formats(i))
+        .map(|f| Resources::of(file, f))
+        .reduce(Resources::common)
+        .unwrap_or_default();
+    let mut tables = RunTables::new(package);
+    let v = parse(file, props, &mut tables, false, current)?;
+    super::bound(
+        super::LimitKind::StagedBytes,
+        tables.staged_bytes(),
+        limits.max_staged_bytes(),
+    )?;
+    for &i in &indices {
+        let Some(field) = package.fields().get(i) else {
+            return Err(Error::new(Code::PathNotFound, "missing RTF hyperlink"));
+        };
+        let text = props
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("text"))
+            .map(|(k, _)| k.as_str());
+        let blocked =
+            !field.result_events.is_empty() || package.hyperlink_formats(i).next().is_none();
+        if blocked
+            && v.text.is_some_and(|t| t != field.result)
+            && let Some(key) = text
+        {
+            return Err(unsupported(key, "this link has no editable text result"));
+        }
+        if let Some(key) = v.style
+            && (blocked || v.text.unwrap_or(&field.result).is_empty())
+        {
+            return Err(unsupported(key, "the link needs an editable text result"));
+        }
+    }
+    let native = tables
+        .commit_hyperlinks(&indices, v.url, v.location, v.text, v.format)
+        .map_err(|e| named_refusal(v.first, e.into()))?;
+    publish_format(file, native, limits)
+}

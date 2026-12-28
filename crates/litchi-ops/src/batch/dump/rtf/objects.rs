@@ -157,7 +157,10 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 None
             } else {
                 match object {
-                    Object::Field(i) => package.fields().get(i).and_then(|f| field(f, &mut exact)),
+                    Object::Field(i) => package
+                        .fields()
+                        .get(i)
+                        .and_then(|f| field(file, i, f, &mut exact)),
                     Object::Bookmark(i) => raw
                         .bookmarks()
                         .bookmarks()
@@ -286,7 +289,7 @@ fn bookmark(name: &str) -> Option<Item> {
     Some((ElementKind::Bookmark, props))
 }
 
-fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
+fn field(file: &Rtf, i: usize, field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
     let code = field.instruction.trim();
     let text = &field.result;
     if !field.result_events.is_empty()
@@ -302,13 +305,21 @@ fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
     // Only a link that `add` spells the same way is written as one.
     let link = field.hyperlink().filter(|link| {
         let (url, anchor) = (link.external_target(), link.bookmark());
-        url.is_some() != anchor.is_some()
+        (url.is_some() || anchor.is_some())
             && InlineObject::hyperlink(url, anchor, link.screen_tip(), "")
                 .is_ok_and(|object| object.instruction() == Some(code))
     });
     let kind = if let Some(link) = link {
         push(&mut props, "url", link.external_target());
-        push(&mut props, "anchor", link.bookmark());
+        push(
+            &mut props,
+            if link.external_target().is_some() {
+                "docLocation"
+            } else {
+                "anchor"
+            },
+            link.bookmark(),
+        );
         push(&mut props, "tooltip", link.screen_tip());
         ElementKind::Hyperlink
     } else {
@@ -316,6 +327,26 @@ fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
         ElementKind::Field
     };
     push(&mut props, "text", Some(text));
+    if !text.is_empty() && field.field_type == litchi_rtf::field::FieldType::Hyperlink {
+        use crate::format::rtf::links;
+        let mut formats = file.package().hyperlink_formats(i);
+        if let Some(first) = formats.next() {
+            *exact &= formats.all(|f| f == first);
+            for (j, spec) in links::PROPS.iter().enumerate().skip(6) {
+                if let Some(value) = links::get(file, i, j) {
+                    let value = value.to_string();
+                    if kind == ElementKind::Hyperlink
+                        && (spec.name != "font"
+                            || litchi_rtf::edit::RunTables::can_append_font(&value))
+                    {
+                        push(&mut props, spec.name, Some(&value));
+                    } else {
+                        *exact = false;
+                    }
+                }
+            }
+        }
+    }
     Some((kind, props))
 }
 

@@ -314,14 +314,9 @@ fn batches_mix_destination_kinds_atomically() {
 fn unsupported_story_writes_are_typed_refusals() {
     let source = file();
     let refusal = |result: litchi_ops::Result<File>| result.unwrap_err().code();
-    let link = "/body/p[2]/hyperlink[1]";
     for (path, key, value) in [
         ("/body/tbl[1]/tr[1]/tc[1]", "vmerge", "restart"),
         ("/field[1]", "fldLock", "true"),
-        (link, "url", "https://example.org/new"),
-        (link, "anchor", "Target"),
-        (link, "tooltip", "Next"),
-        (link, "tgtFrame", "Window"),
     ] {
         assert_eq!(
             refusal(source.set(path, props! {litchi_ops::Key::wire(key) => value})),
@@ -409,7 +404,7 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
             .set
     );
     assert!(
-        !capabilities
+        capabilities
             .element(ElementKind::Hyperlink)
             .unwrap()
             .operations()
@@ -459,7 +454,7 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
     };
     assert!(!gap("add", "table"));
     assert!(!gap("add", "picture"));
-    assert!(gap("set", "hyperlink"));
+    assert!(!gap("set", "hyperlink"));
     assert!(gap("set", "style"));
     assert!(gap("set", "abstractNum"));
 }

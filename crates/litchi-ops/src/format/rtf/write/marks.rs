@@ -433,10 +433,7 @@ pub(super) fn set(
                 Ok(())
             })
         },
-        Some(Target::Hyperlink(_)) => Err(Error::new(
-            Code::UnsupportedCapability,
-            "set the instruction on the RTF field",
-        )),
+        Some(Target::Hyperlink(_)) => super::links::set(file, targets, props, limits),
         Some(Target::Field(_) | Target::Toc(_)) => {
             let mut plans = Vec::with_capacity(targets.len());
             for target in targets {

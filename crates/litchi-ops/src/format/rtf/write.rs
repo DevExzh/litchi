@@ -30,6 +30,7 @@ mod comments;
 mod destination;
 mod find;
 mod formatting;
+mod links;
 use formatting::{
     ParagraphProperties, Resources, paragraph_fields, paragraph_properties, run_format_patch,
     run_property, run_text,

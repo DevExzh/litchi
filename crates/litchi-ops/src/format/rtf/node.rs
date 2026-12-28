@@ -507,7 +507,7 @@ impl<'f> Node<'f> {
                 },
             ),
             Item::Comment { value, .. } => (spec::COMMENT_PROPS, Props::Comment(value)),
-            Item::Hyperlink(_, field) => (spec::HYPERLINK_PROPS, Props::Hyperlink(field)),
+            Item::Hyperlink(index, _) => (spec::HYPERLINK_PROPS, Props::Hyperlink(self.doc, index)),
             Item::Picture { value, .. } => (spec::PICTURE_PROPS, Props::Picture(value)),
             Item::Style(style) => (
                 spec::STYLE_PROPS,
@@ -617,7 +617,7 @@ pub(crate) enum Props<'a> {
         value: &'a Note<'a>,
     },
     Comment(&'a Annotation<'a>),
-    Hyperlink(&'a Field<'a>),
+    Hyperlink(&'a Rtf, usize),
     Picture(&'a Picture<'a>),
     Style {
         doc: &'a Rtf,
@@ -825,22 +825,7 @@ impl<'a> Props<'a> {
                     .map(|date| Value::Text(Cow::Borrowed(date))),
                 _ => None,
             },
-            Self::Hyperlink(field) => {
-                if index == 0 {
-                    return Some(Value::Text(Cow::Borrowed(field.result.as_ref())));
-                }
-                let link = field.hyperlink()?;
-                let text = |value: Option<&str>| {
-                    value.map(|value| Value::Text(Cow::Owned(value.to_owned())))
-                };
-                match index {
-                    1 => text(link.external_target()),
-                    2 => text(link.bookmark()),
-                    3 => text(link.screen_tip()),
-                    4 => text(link.target_frame()),
-                    _ => None,
-                }
-            },
+            Self::Hyperlink(file, i) => super::links::get(file, i, index),
             Self::Picture(picture) => match index {
                 0 | 1 => picture.display_twips()[index]
                     .map(Length::from_twips)
