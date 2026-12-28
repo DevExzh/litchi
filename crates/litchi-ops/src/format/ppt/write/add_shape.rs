@@ -35,6 +35,7 @@ struct Drawing {
     style: TextStyle,
     language: Option<TextLanguage>,
     order: Option<Position>,
+    click: Option<litchi_ppt::hyperlink::Click>,
 }
 
 impl Drawing {
@@ -62,6 +63,7 @@ impl Drawing {
         } else {
             Kind::Shape
         };
+        let mut click = None;
         let mut preset = None;
         let mut attachment = None;
         let (mut values, style, language) = if connector {
@@ -81,6 +83,45 @@ impl Drawing {
             values.geometry[3].get_or_insert(0);
             (values, Default::default(), None)
         } else {
+            let mut other = Props::new();
+            let mut link = Props::new();
+            let props = if props.iter().any(|(k, _)| spec::is_link_key(k.as_str())) {
+                for (key, value) in props.iter() {
+                    if spec::is_link_key(key.as_str()) {
+                        link.push(key.reborrow(), value.reborrow());
+                    } else {
+                        other.push(key.reborrow(), value.reborrow());
+                    }
+                }
+                let assignment =
+                    elements::admit_link(&link, Operation::Add, file.slide_count()?, limits)
+                        .map_err(|e| {
+                            if e.code() == Code::UnsupportedCapability {
+                                super::text::authored_key(
+                                    super::presentation::named_error(e, "link"),
+                                    props,
+                                )
+                            } else {
+                                e
+                            }
+                        })?;
+                let tooltip = assignment.tooltip.flatten();
+                let target = assignment.link.flatten();
+                if tooltip.is_some()
+                    && matches!(target, None | Some(litchi_ppt::hyperlink::Target::Jump(_)))
+                {
+                    return Err(super::text::authored_key(
+                        Error::new(Code::UnsupportedProperty, "a tooltip requires a hyperlink")
+                            .with_format(FileFormat::Ppt)
+                            .with_property_wire("tooltip"),
+                        props,
+                    ));
+                }
+                click = target.map(|target| litchi_ppt::hyperlink::Click { target, tooltip });
+                &other
+            } else {
+                props
+            };
             for (key, _) in props.iter() {
                 if !SHAPE_WRITE_TABLE
                     .lookup(key.as_str())
@@ -95,7 +136,8 @@ impl Drawing {
                     ));
                 }
             }
-            let (props, style, language) = elements::body_values(file, &[], props, limits, fonts)?;
+            let (props, style, language) =
+                elements::body_values(file, &[], Operation::Set, props, limits, fonts)?;
             (admit_shape_props(&props, element, limits)?, style, language)
         };
         bound(
@@ -157,6 +199,7 @@ impl Drawing {
             style,
             language,
             order,
+            click,
         })
     }
 
@@ -181,6 +224,9 @@ impl Drawing {
         if let Some(language) = self.language {
             edit.set_text_language(target, 0..units, language)?;
         }
+        if let Some(click) = self.click {
+            edit.set_shape_hyperlink(target, Some(&click))?;
+        }
         if let Some(position) = self.order {
             edit.set_shape_order(target, position)?;
         }
@@ -191,11 +237,12 @@ impl Drawing {
     /// numbers of its fonts, which are those of this one.
     fn stands_alone(&self) -> bool {
         use litchi_ppt::slide_order::DrawingChange::{Image, KeepImage};
-        !self
-            .values
-            .drawing
-            .iter()
-            .any(|change| matches!(change, Image { .. } | KeepImage))
+        self.click.is_none()
+            && !self
+                .values
+                .drawing
+                .iter()
+                .any(|change| matches!(change, Image { .. } | KeepImage))
     }
 }
 

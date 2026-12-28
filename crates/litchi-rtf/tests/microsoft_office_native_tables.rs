@@ -42,7 +42,7 @@ fn check(table: &Table<'_>, fruit: &str) {
         );
         assert_eq!(geometry.preferred_width().unwrap().value(), Some(5000));
         assert!(geometry.auto_fit());
-        assert_eq!(geometry.indent().unwrap().unit(), TableIndentUnit::Percent);
+        assert_eq!(geometry.indent().unwrap().unit(), TableIndentUnit::Twips);
         assert_eq!(geometry.indent().unwrap().value(), 0);
         // These are in-flow native tables; no floating-table layout is inferred.
         assert_eq!(row.positioning(), &FloatingTablePosition::default());

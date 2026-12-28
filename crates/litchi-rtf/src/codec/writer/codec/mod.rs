@@ -56,11 +56,11 @@ use super::super::{
     StyleBlock, StyleSheet, StyleType, TabAlignment, TabLeader, TabStop, Table,
     TableAutoformatFlag, TableCellBorders, TableCellMergeRole, TableCellTextFlow,
     TableCellVerticalAlignment, TableDistanceUnit, TableEdgeDistances, TableHorizontalPosition,
-    TableHorizontalReference, TableIndentUnit, TablePreferredWidth, TablePreferredWidthUnit,
-    TableRowAlignment, TableRowBandIndex, TableRowBorders, TableRowCellDefaults, TableRowGeometry,
-    TableRowHeight, TableShading, TableVerticalPosition, TableVerticalReference, TextDirection,
-    Timestamp, UnderlineStyle, UserProperty, VerticalAlignment, XmlNamespace, annotation,
-    document_variable, field, form_field, navigation_entry, section, user_property,
+    TableHorizontalReference, TablePreferredWidth, TablePreferredWidthUnit, TableRowAlignment,
+    TableRowBandIndex, TableRowBorders, TableRowCellDefaults, TableRowGeometry, TableRowHeight,
+    TableShading, TableVerticalPosition, TableVerticalReference, TextDirection, Timestamp,
+    UnderlineStyle, UserProperty, VerticalAlignment, XmlNamespace, annotation, document_variable,
+    field, form_field, navigation_entry, section, user_property,
 };
 use crate::model::document::Tree;
 use litchi_codepage::Mbcs;
@@ -145,6 +145,7 @@ impl Default for Options {
 pub struct Writer<W: Write + ?Sized> {
     /// Writer options
     options: Options,
+    pub(crate) new_list_markers: bool,
     /// Font table
     font_table: FontTable<'static>,
     /// Color table
@@ -236,17 +237,30 @@ impl<W: Write> Writer<W> {
         Self {
             writer,
             options,
+            new_list_markers: false,
             font_table: FontTable::new(),
             color_table: ColorTable::new(),
             legacy_paragraph_numbering: Vec::new(),
         }
     }
 
+    // Reuse the document serializer's formatting and escaping routines
+    // for the bounded buffers used by source edits.
+    pub(crate) fn shared(&mut self) -> &mut Writer<dyn Write + '_> {
+        self
+    }
+
     /// Serialize an immutable package snapshot.
     ///
     /// # Errors
-    /// Returns an error when writing to the underlying output fails.
+    /// Returns an error if the package is a borrowed story view or writing fails.
     pub fn write(&mut self, document: &crate::Package) -> io::Result<()> {
+        if document.borrows_tables() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "an RTF story view borrows document tables, use StoryPlaces::document to save it",
+            ));
+        }
         if self.options == Options::default()
             && let Some(source) = document.model().preserved_source()
         {
