@@ -1,19 +1,35 @@
 //! DOCX stores a note part independently of the references in the body.
 
-use super::model::{Block, Document, Inline, Note, NoteKind};
+use super::model::{Block, Document, Inline, Note, NoteKind, Notice, Place, StoryKind};
 use super::{Category, Location, Reason, Recorder, Result, Story};
 
 /// Other readers encounter notes in story order. Give DOCX the same order
 /// on input and on verification, preserving the binding of every reference.
-pub(super) fn order(document: &mut Document, rec: &mut Recorder<'_>) -> Result<()> {
+pub(super) fn order(
+    document: &mut Document,
+    notices: &[Notice],
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
     if document.footnotes.is_empty() && document.endnotes.is_empty() {
         return Ok(());
     }
     let mut foot = Order::new(document.footnotes.len());
     let mut end = Order::new(document.endnotes.len());
     visit(&mut document.body, &mut foot, &mut end);
-    foot.apply(&mut document.footnotes, Story::Footnote, rec)?;
-    end.apply(&mut document.endnotes, Story::Endnote, rec)
+    // Only the main story can retain notes. A reference lost with its
+    // container already has a finding, so its definition is not an orphan.
+    let keep = (foot.next, end.next);
+    for notice in notices {
+        if let Place::Note { story, index } = notice.place {
+            match story {
+                StoryKind::Footnote => foot.reference(index),
+                StoryKind::Endnote => end.reference(index),
+                _ => continue,
+            };
+        }
+    }
+    foot.apply(&mut document.footnotes, keep.0, Story::Footnote, rec)?;
+    end.apply(&mut document.endnotes, keep.1, Story::Endnote, rec)
 }
 
 fn visit(blocks: &mut [Block], foot: &mut Order, end: &mut Order) {
@@ -22,10 +38,10 @@ fn visit(blocks: &mut [Block], foot: &mut Order, end: &mut Order) {
             Block::Paragraph(p) => {
                 for inline in &mut p.inlines {
                     if let Inline::NoteReference { kind, index, .. } = inline {
-                        match kind {
-                            NoteKind::Footnote => foot.reference(index),
-                            NoteKind::Endnote => end.reference(index),
-                        }
+                        *index = match kind {
+                            NoteKind::Footnote => foot.reference(*index),
+                            NoteKind::Endnote => end.reference(*index),
+                        };
                     }
                 }
             },
@@ -53,19 +69,26 @@ impl Order {
         }
     }
 
-    fn reference(&mut self, index: &mut usize) {
-        if let Some(dest) = self.destination.get_mut(*index) {
+    fn reference(&mut self, index: usize) -> usize {
+        if let Some(dest) = self.destination.get_mut(index) {
             if *dest == usize::MAX {
                 *dest = self.next;
                 self.next += 1;
             }
-            *index = *dest;
+            *dest
+        } else {
+            index
         }
     }
 
-    fn apply(mut self, notes: &mut Vec<Note>, story: Story, rec: &mut Recorder<'_>) -> Result<()> {
-        let count = self.next;
-        if count < notes.len() {
+    fn apply(
+        mut self,
+        notes: &mut Vec<Note>,
+        count: usize,
+        story: Story,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
+        if self.next < notes.len() {
             for (index, dest) in self.destination.iter_mut().enumerate() {
                 if *dest == usize::MAX {
                     rec.dropped(

@@ -8,6 +8,7 @@
 mod dom;
 mod props;
 mod table_look;
+mod text_boxes;
 mod theme;
 mod unread;
 
@@ -1316,6 +1317,7 @@ impl<'p> Reader<'p, '_> {
             };
             let data = frame.find("graphicData");
             if let Some(textbox) = frame.find("txbxContent") {
+                self.box_references(frame, location)?;
                 inlines.push(Inline::TextBox {
                     text: textbox.text(),
                     floating: anchored.then(|| anchor(frame)),
@@ -1386,6 +1388,9 @@ impl<'p> Reader<'p, '_> {
         location: Place,
         inlines: &mut Vec<Inline>,
     ) -> Result<()> {
+        if node.find("txbxContent").is_some() {
+            self.box_references(node, location)?;
+        }
         if node.name() == "object" {
             self.recorder
                 .degraded(Aspect::EmbeddedObjects, location, Cause::ReplacedByPicture)?;

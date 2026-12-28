@@ -331,7 +331,7 @@ fn read_docx(
         litchi_docx::compose::read_with_resources(source, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
-    note_order::order(&mut document, recorder)?;
+    note_order::order(&mut document, &notices, recorder)?;
     bridge::count(&document, recorder);
     Ok((document, resources))
 }
@@ -399,7 +399,7 @@ fn audit_compose_shape(
         litchi_docx::compose::read_for_verification(package, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
-    note_order::order(&mut target, recorder)?;
+    note_order::order(&mut target, &notices, recorder)?;
     for (story, text) in stories.into_iter().zip(expected) {
         record_written_loss(story, &text, &written_text(&target, story), recorder)?;
     }

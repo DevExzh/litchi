@@ -73,3 +73,86 @@ fn rtf_note_symbols_follow_literal_or_explicit_separators() {
         }
     }
 }
+
+fn citation(kind: NoteKind, index: usize) -> Inline {
+    Inline::NoteReference {
+        kind,
+        index,
+        props: Default::default(),
+    }
+}
+
+fn lost_notes(result: &litchi_convert::Report) -> Vec<(litchi_convert::Story, usize)> {
+    result
+        .findings_in(litchi_convert::Category::FootnotesEndnotes)
+        .map(|finding| {
+            let litchi_convert::Location::Note { story, index } = finding.location else {
+                panic!("{finding:?}")
+            };
+            (story, index)
+        })
+        .collect()
+}
+
+#[test]
+fn flattened_text_boxes_name_each_reference_and_keep_the_body_citation() {
+    use litchi_convert::Story;
+    for (kind, story, tag) in [
+        (NoteKind::Footnote, Story::Footnote, "footnoteReference"),
+        (NoteKind::Endnote, Story::Endnote, "endnoteReference"),
+    ] {
+        for shared in [true, false] {
+            let mut model = notes(kind, &[&["Body note"], &["Box note"]]);
+            let index = usize::from(!shared);
+            if shared {
+                model.footnotes.truncate(1);
+                model.endnotes.truncate(1);
+            }
+            model.body = vec![
+                paragraph(vec![text("Main"), citation(kind, 0), text("tail")]),
+                paragraph(vec![text("BOX")]),
+            ];
+            let inside = format!(
+                r#"<w:txbxContent><w:p><w:r><w:t>A</w:t><w:{tag} w:id="{}"/><w:t>B</w:t></w:r></w:p></w:txbxContent>"#,
+                index + 1
+            );
+            for drawing in [
+                format!(
+                    r#"<w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">{inside}</wp:anchor></w:drawing>"#
+                ),
+                format!(
+                    r#"<w:pict xmlns:v="urn:schemas-microsoft-com:vml"><v:shape><v:textbox>{inside}</v:textbox></v:shape></w:pict>"#
+                ),
+            ] {
+                let input = replace_part(
+                    &docx(&model),
+                    "/word/document.xml",
+                    "<w:t>BOX</w:t>",
+                    &drawing,
+                );
+                let result = convert(&input, FileFormat::Doc, &Options::new()).unwrap();
+                assert_eq!(lost_notes(&result.report), [(story, index)]);
+                let repeated =
+                    replace_part(&input, "/word/document.xml", &drawing, &drawing.repeat(2));
+                let both = convert(&repeated, FileFormat::Doc, &Options::new()).unwrap();
+                assert_eq!(lost_notes(&both.report), [(story, index); 2]);
+                assert!(
+                    convert(
+                        &input,
+                        FileFormat::Doc,
+                        &Options::new().on_loss(OnLoss::Fail)
+                    )
+                    .is_err()
+                );
+                let back = readback(&result.output);
+                assert_eq!(bodies(&back), [["Body note"]]);
+                let Block::Paragraph(p) = &back.body[0] else {
+                    unreachable!()
+                };
+                assert!(
+                    matches!(p.inlines.as_slice(), [Inline::Text{text: before,..},Inline::NoteReference {kind:k,index:0,..},Inline::Text{text:after,..}] if before=="Main" && *k==kind && after=="tail")
+                );
+            }
+        }
+    }
+}

@@ -10,6 +10,8 @@ pub enum Aspect {
     CharacterFormatting,
     /// Paragraph formatting.
     ParagraphFormatting,
+    /// Footnote and endnote references.
+    FootnotesEndnotes,
     /// List numbering.
     Numbering,
     /// Pictures.
@@ -105,6 +107,13 @@ pub enum Place {
         /// The story.
         story: StoryKind,
         /// The paragraph's position.
+        index: usize,
+    },
+    /// A note definition referenced from a story, before any reordering.
+    Note {
+        /// Footnote or endnote.
+        story: StoryKind,
+        /// Zero-based index in that collection.
         index: usize,
     },
     /// The picture at `index` in [`Document::images`](super::Document::images).
