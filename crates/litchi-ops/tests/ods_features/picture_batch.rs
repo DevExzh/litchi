@@ -187,3 +187,76 @@ fn page_and_cell_pictures_share_an_empty_sheet_and_keep_manifest_order() {
     assert_eq!(batch.diagnostics().commits(), 1);
     assert_eq!(batch.file().to_bytes().must(), serial.to_bytes().must());
 }
+
+#[test]
+fn repeated_rows_and_cells_publish_once_in_any_anchor_order() {
+    let rows = r#"<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>"#;
+    let file = super::structure::input("", "", rows, "", "");
+    let vertical: Vec<_> = (10..110).map(|i| format!("B{i}")).collect();
+    let horizontal: Vec<_> = ('D'..='W').map(|col| format!("{col}11")).collect();
+    let mixed = horizontal
+        .iter()
+        .chain(vertical.iter().rev())
+        .cloned()
+        .collect();
+    for anchors in [vertical, horizontal, mixed] {
+        let items: Vec<_> = anchors
+            .iter()
+            .enumerate()
+            .map(|(i, anchor)| {
+                let mut item = add(if i == 0 { PNG } else { CID });
+                item.parent = Some("/S".into());
+                item.props
+                    .as_mut()
+                    .unwrap()
+                    .push(Key::wire("anchor"), anchor.clone());
+                item
+            })
+            .collect();
+        let mut serial = file.clone();
+        for item in &items {
+            serial = serial.apply(item).must().into_file();
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch(&items, mode).must();
+            assert_eq!(batch.diagnostics().commits(), 1);
+            assert_eq!(batch.file().to_bytes().must(), serial.to_bytes().must());
+            assert_eq!(
+                batch
+                    .patch()
+                    .inverse()
+                    .apply(batch.file())
+                    .must()
+                    .to_bytes()
+                    .must(),
+                file.to_bytes().must()
+            );
+        }
+    }
+}
+
+#[test]
+fn objects_only_belong_to_the_first_copy_of_nested_runs() {
+    let file = super::picture_frames::repeated(
+        6,
+        6,
+        r#"<office:annotation/><draw:rect draw:name="Stamp"/>"#,
+    );
+    let mut serial = file.clone();
+    let mut items = Vec::new();
+    for anchor in ["F7", "C4", "D4", "C3", "F3", "J4"] {
+        let mut item = add(PNG);
+        item.props
+            .as_mut()
+            .unwrap()
+            .push(Key::wire("anchor"), anchor);
+        serial = serial.apply(&item).must().into_file();
+        items.push(item);
+    }
+    let batch = file.batch(items, BatchMode::Atomic).must();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    let xml = part(batch.file(), "content.xml");
+    assert_eq!(xml.matches("<office:annotation").count(), 1);
+    assert_eq!(xml.matches("Stamp").count(), 1);
+    assert_eq!(xml, part(&serial, "content.xml"));
+}

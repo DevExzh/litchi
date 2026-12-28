@@ -1,8 +1,9 @@
-//! Insert a drawing in one logical cell. Split only its containing runs.
+//! Insert drawings into logical cells, rewriting each physical run once.
 use super::super::{
     Group, MAX_COLUMNS, MAX_ROWS, RowRun, Span, Splice, after_rows, cell_runs, invalid, row_markup,
     row_runs, run_markup, runs,
 };
+use crate::worksheet::validation::MAX_CONTENT_XML_BYTES;
 use litchi_core::Result;
 
 fn containing(runs: &[RowRun], n: u32) -> Option<&RowRun> {
@@ -30,17 +31,51 @@ pub(in crate::advanced::sheet_features) fn objects(
     })
 }
 
+// Changes are ordered by logical coordinate, then source offset. Collapse
+// the cells of each row first, then the rows of each sheet. A physical run
+// contributes either disjoint edits or one replacement of the entire run.
+fn combine(
+    xml: &str,
+    spans: &[Span],
+    runs: &[RowRun],
+    first_row: bool,
+    mut changes: &mut [(u32, Splice)],
+    remaining: &mut usize,
+    emit: &mut dyn FnMut(Splice),
+) -> Result<()> {
+    while let Some((n, _)) = changes.first() {
+        let Some(run) = containing(runs, *n) else {
+            return invalid("missing ODS drawing anchor");
+        };
+        let end = changes.partition_point(|(i, _)| i - run.first < run.repeat);
+        let (group, rest) = changes.split_at_mut(end);
+        if run.repeat == 1 {
+            for (_, change) in group {
+                emit(std::mem::take(change));
+            }
+        } else {
+            let change = within(xml, spans, run, first_row, group)?;
+            *remaining = remaining
+                .checked_sub(change.1.len())
+                .ok_or_else(expansion_limit)?;
+            emit(change);
+        }
+        changes = rest;
+    }
+    Ok(())
+}
+
+fn expansion_limit() -> litchi_core::Error {
+    super::invalid_error("ODS drawing expansion exceeds the content limit")
+}
+
 pub(in crate::advanced::sheet_features) fn within(
     xml: &str,
     spans: &[Span],
     run: &RowRun,
-    n: u32,
     first_row: bool,
-    change: Splice,
+    changes: &[(u32, Splice)],
 ) -> Result<Splice> {
-    if run.repeat == 1 {
-        return Ok(change);
-    }
     let span = &spans[run.span];
     let repeat = if span.local == "table-row" {
         "table:number-rows-repeated"
@@ -50,70 +85,86 @@ pub(in crate::advanced::sheet_features) fn within(
     let tag = &xml[span.start..span.tag_end];
     let body = &xml[span.tag_end..span.end];
     let mut plain = String::new();
-    let mut cursor = span.tag_end;
-    let (range, bytes) = change;
-    let mut shifted = range.start - span.start;
-    let mut replaced = 0;
+    let mut cursor = span.start;
+    let mut removed = Vec::new();
     for s in objects(spans, run.span) {
         plain.push_str(&xml[cursor..s.start]);
-        if s.end <= range.start {
-            shifted -= s.end - s.start;
-        } else if s.end <= range.end {
-            replaced += s.end - s.start;
-        }
+        removed.push((s.end, s.end - span.start - plain.len()));
         cursor = s.end;
     }
-    plain.push_str(&xml[cursor..span.end]);
-    let mut parts = Vec::new();
-    let mut add = |first, length, raw: &str, text: &str| {
-        if length > 0 {
-            parts.push(Group {
-                first,
-                length,
-                tag: raw.to_owned(),
-                body: text.to_owned(),
-            });
-        }
-    };
-    let first = run.first;
-    if n > first && first_row && plain.len() != body.len() {
-        add(first, 1, tag, body);
-        add(first + 1, n - first - 1, tag, &plain);
-    } else {
-        add(first, n - first, tag, &plain);
+    if !removed.is_empty() {
+        plain.push_str(&xml[cursor..span.end]);
     }
-    let mut raw = if range.start == span.start {
-        String::from_utf8_lossy(&bytes).into_owned()
-    } else if n == first && first_row {
-        [
-            &xml[span.start..range.start],
-            &String::from_utf8_lossy(&bytes),
-            &xml[range.end..span.end],
-        ]
-        .concat()
-    } else {
-        // A nested cell replacement may itself cover objects removed
-        // from the plain row. Its trailing bytes are still unchanged.
-        let mut raw = tag.to_owned() + &plain;
-        raw.replace_range(
-            shifted..shifted + range.len() - replaced,
-            &String::from_utf8_lossy(&bytes),
-        );
-        raw
-    };
-    let split = tag.len() - usize::from(tag.ends_with("/>"));
-    let rest = if range.start == span.start && range.end == span.tag_end && !body.is_empty() {
-        // A row layout edit replaces just the opening tag.
-        if n == first {
-            body.to_owned()
-        } else {
-            plain.clone()
+    let mut parts = Vec::new();
+    let mut next = run.first;
+    let mut left = MAX_CONTENT_XML_BYTES;
+    // Only the first logical copy owns drawings and annotations. In other
+    // copies translate both ends of a nested replacement past removed objects.
+    for edits in changes.chunk_by(|a, b| a.0 == b.0) {
+        let at = edits[0].0;
+        if !removed.is_empty() && next < at {
+            if first_row && next == run.first {
+                parts.push(Group {
+                    first: next,
+                    length: 1,
+                    tag: tag.to_owned(),
+                    body: body.to_owned(),
+                });
+                next += 1;
+            }
+            if next < at {
+                parts.push(Group {
+                    first: next,
+                    length: at - next,
+                    tag: tag.to_owned(),
+                    body: plain[tag.len()..].to_owned(),
+                });
+            }
         }
-    } else {
-        raw.split_off(split)
-    };
-    add(n, 1, &raw, &rest);
-    add(n + 1, run.repeat - (n - first) - 1, tag, &plain);
+        let original = removed.is_empty() || (at == run.first && first_row);
+        let source = if original {
+            &xml[span.start..span.end]
+        } else {
+            &plain
+        };
+        let offset = |pos: usize| {
+            let skip = if original {
+                0
+            } else {
+                removed.partition_point(|(end, _)| *end <= pos)
+            };
+            pos - span.start - if skip == 0 { 0 } else { removed[skip - 1].1 }
+        };
+        let mut raw = String::new();
+        let mut cursor = 0;
+        let mut split = tag.len() - usize::from(tag.ends_with("/>"));
+        for (_, (range, bytes)) in edits {
+            if range.start == span.start && range.end == span.tag_end && !body.is_empty() {
+                split = bytes.len();
+            }
+            raw.push_str(&source[cursor..offset(range.start)]);
+            raw.push_str(&String::from_utf8_lossy(bytes));
+            cursor = offset(range.end);
+        }
+        raw.push_str(&source[cursor..]);
+        left = left.checked_sub(raw.len()).ok_or_else(expansion_limit)?;
+        let rest = raw.split_off(split);
+        parts.push(Group {
+            first: at,
+            length: 1,
+            tag: raw,
+            body: rest,
+        });
+        next = at + 1;
+    }
+    if !removed.is_empty() && next - run.first < run.repeat {
+        parts.push(Group {
+            first: next,
+            length: run.repeat - (next - run.first),
+            tag: tag.to_owned(),
+            body: plain[tag.len()..].to_owned(),
+        });
+    }
     let markup = run_markup(xml, spans, run, repeat, &parts)?;
     Ok((span.start..span.end, runs::split_markup(markup)?))
 }
@@ -173,13 +224,22 @@ pub(super) fn insert_cells(
     let end = |runs: &[RowRun]| runs.last().map_or(0, |r| r.first.saturating_add(r.repeat));
     let mut next_row = end(&rows);
     let bind = |markup| super::bind(markup, xml, "table", super::TABLE);
+    let mut cell_budget = MAX_CONTENT_XML_BYTES;
+    let mut row_edits = Vec::new();
+    let mut cell_edits = Vec::new();
+    let mut columns = Vec::new();
+    let mut owner = None;
     for group in cells.chunk_by_mut(|a, b| a.row == b.row) {
         let row = group[0].row;
         let r = containing(&rows, row);
-        let columns = r
-            .map(|r| cell_runs(xml, spans, r.span))
-            .transpose()?
-            .unwrap_or_default();
+        if owner != r.map(|r| r.span) {
+            owner = r.map(|r| r.span);
+            columns = owner
+                .map(|i| cell_runs(xml, spans, i))
+                .transpose()?
+                .unwrap_or_default();
+        }
+        cell_edits.clear();
         let mut next = end(&columns);
         let mut tail = String::new();
         // A row padded by an earlier addition starts with one blank cell.
@@ -220,7 +280,7 @@ pub(super) fn insert_cells(
                     ));
                 }
             }
-            if let (Some(r), Some(c)) = (r, c) {
+            if let Some(c) = c {
                 let cell = &spans[c.span];
                 if cell.local != "table-cell" {
                     return Err(litchi_core::Error::Unsupported(
@@ -228,8 +288,7 @@ pub(super) fn insert_cells(
                     ));
                 }
                 let change = super::insert(xml, cell, cell.close_start, std::mem::take(element))?;
-                let change = within(xml, spans, c, *col, row == r.first, change)?;
-                edits.push(within(xml, spans, r, row, true, change)?);
+                cell_edits.push((*col, change));
             } else {
                 if *col > next {
                     if *col - next == 1 && ones.binary_search(&next).is_err() {
@@ -256,11 +315,20 @@ pub(super) fn insert_cells(
             }
         }
         if let Some(r) = r {
+            combine(
+                xml,
+                spans,
+                &columns,
+                row == r.first,
+                &mut cell_edits,
+                &mut cell_budget,
+                &mut |change| row_edits.push((row, change)),
+            )?;
             if !tail.is_empty() {
                 let s = &spans[r.span];
                 let at = columns.last().map_or(s.close_start, |c| spans[c.span].end);
                 let change = super::insert(xml, s, at, tail)?;
-                edits.push(within(xml, spans, r, row, true, change)?);
+                row_edits.push((row, change));
             }
         } else {
             if row > next_row {
@@ -270,6 +338,16 @@ pub(super) fn insert_cells(
             next_row = row + 1;
         }
     }
+    let mut row_budget = MAX_CONTENT_XML_BYTES;
+    combine(
+        xml,
+        spans,
+        &rows,
+        true,
+        &mut row_edits,
+        &mut row_budget,
+        &mut |change| edits.push(change),
+    )?;
     if !appended.is_empty() {
         edits.push(super::insert(
             xml,

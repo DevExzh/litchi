@@ -430,9 +430,8 @@ pub(crate) fn set(
                 &xml,
                 &spans,
                 run,
-                at,
                 true,
-                (span.start..span.tag_end, tag.into_bytes()),
+                &[(at, (span.start..span.tag_end, tag.into_bytes()))],
             )?
         } else {
             let group = Group {
