@@ -112,6 +112,15 @@ pub(super) fn verified(
     // result even when only one of the modes succeeded.
     let modes = if out.items == checked {
         accepted
+    } else if checked.len() > SemanticLimits::default().max_operations()
+        && checked.starts_with(&out.items)
+        && checked[out.items.len()..]
+            .iter()
+            .all(|i| i.path.as_deref() == Some("/"))
+    {
+        // The trailing workbook settings exceeded the item limit before
+        // history was checked. Price the prefix in its final order.
+        super::history::estimate(&out.items).check(&out)
     } else {
         trial::Modes::of(out.format, &out.items)
     };

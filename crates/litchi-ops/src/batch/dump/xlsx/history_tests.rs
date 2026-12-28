@@ -182,3 +182,26 @@ fn rows_after_their_cells_cannot_share_the_preceding_edit() {
         check_charge(&out.items, false);
     }
 }
+
+#[test]
+fn a_theme_does_not_force_a_full_scalar_grid_into_blocks() {
+    let limit = SemanticLimits::default().max_operations();
+    for cells in [limit - 2, limit - 1] {
+        let source = workbook(cells, 1, |_, _| false, 0)
+            .set(
+                "/",
+                Props::new().with(Key::wire("theme.color.accent1"), "#123456"),
+            )
+            .unwrap();
+        trial::REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        assert_eq!(dump.items().len(), limit);
+        assert_eq!(trial::REPLAYS.get(), 0);
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.to_string().contains("XLSX theme")),
+            cells == limit - 1
+        );
+    }
+}

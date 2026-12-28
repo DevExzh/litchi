@@ -628,10 +628,19 @@ impl Sheets {
             self.set(index, PROTECTION, props);
         }
         let extra = bars.len() + tables.len() + self.items.len() + self.columns.len();
+        let mut sheet_commands = extra;
         if extra + out.items.len() > SemanticLimits::default().max_operations() {
             crate::format::xlsx::write::dump::remove_default_rename(&mut out.items, 1);
+            // A workbook setting such as the theme may reuse the default
+            // rename's slot. If it still does not fit, let the scalar
+            // projection rank it instead of packing the grid for it.
+            sheet_commands -= self
+                .items
+                .iter()
+                .filter(|p| p.index == 0 && p.kind.is_none())
+                .count();
         }
-        let compact = !out.xlsx_core && blocks::prepare(out, extra);
+        let compact = !out.xlsx_core && blocks::prepare(out, sheet_commands);
         let mut labels = Vec::new();
         self.make_room(out, &mut labels);
         let required = out.items.len();
