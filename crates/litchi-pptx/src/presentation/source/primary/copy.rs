@@ -135,7 +135,7 @@ impl Package {
                 limits,
                 reserved,
             }
-            .stage(&mut candidate, to, &[from], None)?
+            .stage(&mut candidate, to, &[from], false, None)?
             .0
         };
         let plan = plan(opc, &selected, &candidate, changed)?;

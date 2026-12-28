@@ -20,6 +20,7 @@ pub(in crate::opened) fn stage(
     output: &mut OpcPackage,
     position: usize,
     copies: &[usize],
+    fixed_index: bool,
     planned: Option<&[super::Part]>,
 ) -> Result<(u32, String)> {
     if planned.is_none() {
@@ -37,7 +38,7 @@ pub(in crate::opened) fn stage(
             .map(|p| super::PartNameKey::from(p.partname()))
             .collect(),
     }
-    .stage(output, position, copies, planned)
+    .stage(output, position, copies, fixed_index, planned)
 }
 
 impl Deck<'_> {
@@ -46,6 +47,7 @@ impl Deck<'_> {
         output: &mut OpcPackage,
         position: usize,
         copies: &[usize],
+        fixed_index: bool,
         planned: Option<&[super::Part]>,
     ) -> Result<(u32, String)> {
         let package = self.package;
@@ -169,6 +171,9 @@ impl Deck<'_> {
                     TargetMode::Internal,
                 )?;
             additions.push((id, rid));
+        }
+        if fixed_index {
+            additions.reverse();
         }
         let mut xml = xml::insert_copies(main.blob(), self.slides, position, &additions)?;
         if sections::present(&xml) {

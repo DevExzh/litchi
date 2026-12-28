@@ -392,13 +392,13 @@ impl Pptx {
             }
         }
         if items[0].index.is_some() {
-            copies.reverse();
             names.reverse();
         }
         self.check_source().ok()?;
         let source = self.editable_owner().ok()?;
         let mut edit = self.native_edit(&source, limits).ok()?;
-        edit.duplicate_slides(position, &copies).ok()?;
+        edit.duplicate_slide_batch(position, &copies, items[0].index.is_some())
+            .ok()?;
         for (i, name) in names.into_iter().enumerate() {
             if let Some(name) = name {
                 edit.set_slide_name(position + i, name).ok()?;

@@ -19,9 +19,21 @@ impl Edit {
     /// Insert copies of slides selected in the pre-insertion order.
     #[doc(hidden)]
     pub fn duplicate_slides(&mut self, position: usize, copies: &[usize]) -> Result<()> {
+        self.duplicate_slide_batch(position, copies, false)
+    }
+
+    /// Allocate identities in command order, even when each insertion
+    /// targets the same index and thus precedes the previous insertion.
+    #[doc(hidden)]
+    pub fn duplicate_slide_batch(
+        &mut self,
+        position: usize,
+        copies: &[usize],
+        fixed_index: bool,
+    ) -> Result<()> {
         let source = self.copy_source()?;
         let mut candidate = self.working.clone();
-        copy_plan::duplicate::stage(&source, &mut candidate, position, copies, None)?;
+        copy_plan::duplicate::stage(&source, &mut candidate, position, copies, fixed_index, None)?;
         let result = model::capture_with_parent_snapshot(&candidate, &source)?;
         if result.slides.len() != self.slides.len() + copies.len() {
             return Err(invalid(

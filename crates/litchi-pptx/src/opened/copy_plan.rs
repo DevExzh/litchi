@@ -290,8 +290,14 @@ impl Snapshot {
             .position(|s| s.id == source.id)
             .ok_or(Error::PatchConflict)?;
         let mut candidate = self.package.as_ref().clone();
-        let (slide_id, presentation_relationship_id) =
-            duplicate::stage(self, &mut candidate, position, &[index], Some(&parts))?;
+        let (slide_id, presentation_relationship_id) = duplicate::stage(
+            self,
+            &mut candidate,
+            position,
+            &[index],
+            false,
+            Some(&parts),
+        )?;
         let captured = super::model::capture_with_parent_snapshot(&candidate, self)?;
         let target = parts
             .iter()

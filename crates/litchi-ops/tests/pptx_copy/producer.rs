@@ -520,3 +520,27 @@ fn rezipped_decks_keep_folders_when_copying_slides() {
         }
     }
 }
+
+#[test]
+fn repeated_insertions_at_one_index_assign_ids_in_command_order() {
+    let deck = super::deck();
+    let items = super::commands(
+        r#"[
+        {"command":"add","parent":"/","from":"/slide[1]","index":0,"props":{"name":"First"}},
+        {"command":"add","parent":"/","from":"/slide[3]","index":0,"props":{"name":"Second"}}
+    ]"#,
+    );
+    for mode in [super::BatchMode::Atomic, super::BatchMode::BestEffort] {
+        let mut singles = deck.clone();
+        for item in &items {
+            singles = singles.batch([item.clone()], mode).unwrap().file().clone();
+        }
+        let batch = deck.batch(items.clone(), mode).unwrap();
+        assert_eq!(
+            member(batch.file(), "ppt/presentation.xml"),
+            member(&singles, "ppt/presentation.xml")
+        );
+        assert_eq!(property(batch.file(), "/slide[1]", "name"), "Second");
+        assert_eq!(property(batch.file(), "/slide[2]", "name"), "First");
+    }
+}
