@@ -224,6 +224,15 @@ impl Trials<'_> {
                         at => at,
                     },
                     Err(at) => {
+                        // The DOCX import follows a completed prefix. When
+                        // an item there stops replay, omitting the import
+                        // cannot change the result. Publication has no index.
+                        #[cfg(feature = "docx")]
+                        if matches!(self.blank, File::Docx(_))
+                            && at.is_some_and(|i| ranks[..=i].iter().all(|&r| r == 0))
+                        {
+                            self.required[slot] = Some(false);
+                        }
                         // Best effort retains more, so it answers for the
                         // atomic mode too.
                         let sound = mode == BatchMode::Atomic && self.required[1] == Some(true);
@@ -296,6 +305,8 @@ fn the_number_of_replays_does_not_grow_with_the_items() {
     for format in [
         #[cfg(feature = "doc")]
         FileFormat::Doc,
+        #[cfg(feature = "docx")]
+        FileFormat::Docx,
         #[cfg(feature = "odt")]
         FileFormat::Odt,
         #[cfg(feature = "ods")]
@@ -393,4 +404,26 @@ mod tests {
             assert_eq!(items.len(), rest);
         }
     }
+}
+
+#[cfg(all(test, feature = "docx"))]
+#[test]
+fn a_refused_docx_prefix_needs_no_second_replay() {
+    // Best effort keeps going past the invalid items until the item limit.
+    let count = SemanticLimits::default().max_operations() + 1;
+    let mut items = vec![BatchItem::new("add"); count];
+    items.push(crate::format::docx::stories::Stories::descriptor());
+    let mut ranks = vec![0; count];
+    ranks.push(1);
+    let mut trials = Trials {
+        blank: create(FileFormat::Docx).unwrap(),
+        modes: [BatchMode::BestEffort, BatchMode::Atomic],
+        weigh: &|_, _| 1,
+        work: 0,
+        required: [None, None],
+    };
+    REPLAYS.set(0);
+    assert!(trials.refused(&items, &ranks).is_none());
+    assert_eq!(trials.required[1], Some(false));
+    assert_eq!(REPLAYS.get(), 2, "once per mode");
 }
