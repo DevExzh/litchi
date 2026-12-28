@@ -84,19 +84,46 @@ impl Theme {
         let Some(factor) = color.theme_tint.or(color.theme_shade) else {
             return HexColor::Rgb(channels);
         };
-        // With hue and saturation fixed, scale the channel distances from
-        // the old luminance by the change in available chroma.
-        let [r, g, b] = channels.map(f64::from);
-        let l = (r.min(g).min(b) + r.max(g).max(b)) * 0.5;
-        let scale = f64::from(factor) / 255.;
+        if factor == 255 {
+            return HexColor::Rgb(channels);
+        }
+        if factor == 0 {
+            return HexColor::Rgb([if color.theme_tint.is_some() { 255 } else { 0 }; 3]);
+        }
+        // Keep twice the luminance so odd channel sums retain the half step.
+        // Quantize the position of the middle channel within the hue sector
+        // before scaling the chroma, as in Word's saved color values.
+        let [r, g, b] = channels.map(u32::from);
+        let low = r.min(g).min(b);
+        let high = r.max(g).max(b);
+        let sum = high + low;
+        let distance = high - low;
+        let factor = u32::from(factor);
         let target = if color.theme_tint.is_some() {
-            255. - (255. - l) * scale
+            510 * 255 - (510 - sum) * factor
         } else {
-            l * scale
+            sum * factor
         };
-        let ratio = target.min(255. - target) / l.min(255. - l).max(f64::EPSILON);
-        // Word truncates the transformed channels when storing w:val.
-        HexColor::Rgb(channels.map(|v| (target + (f64::from(v) - l) * ratio) as u8))
+        let saturation = 510 * distance / sum.min(510 - sum).max(1);
+        let chroma = target.min(510 * 255 - target) * saturation;
+        let result = channels.map(|v| {
+            let pos = 255 * (u32::from(v) - low) / distance.max(1);
+            let offset = i64::from(chroma) * (2 * i64::from(pos) - 255);
+            let value = i64::from(target) * 510 * 255 + offset;
+            (value / (510 * 510 * 255)) as u8
+        });
+        // Retain the producer's last channel bits only within the HSL
+        // quantization interval. A changed theme can leave stale RGB behind.
+        if distance != 0
+            && let HexColor::Rgb(saved) = color.value
+            && saved
+                .into_iter()
+                .zip(result)
+                .all(|(a, b)| a.abs_diff(b) <= 1)
+        {
+            return color.value;
+        }
+        HexColor::Rgb(result)
     }
 }
 

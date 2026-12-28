@@ -235,3 +235,21 @@ fn fonts_and_colors_come_from_the_same_theme_elements() {
         Some((HexColor::Rgb([0x4f, 0x81, 0xbd]), Source::Direct))
     );
 }
+
+#[test]
+fn transformed_colors_match_words_saved_rgb() {
+    use litchi_docx::color::Theme::Accent1;
+    for (rgb, shade, tint, expected) in [
+        ("4F81BD", Some(0xbf), None, [0x36, 0x5f, 0x91]),
+        ("4F81BD", Some(0x7f), None, [0x24, 0x3f, 0x60]),
+        ("5B9BD5", Some(0xbf), None, [0x2e, 0x74, 0xb5]),
+        ("ED7D31", Some(0xbf), None, [0xc4, 0x59, 0x11]),
+        ("5B9BD5", None, Some(0x99), [0x9c, 0xc2, 0xe5]),
+    ] {
+        let theme = THEME.replace("4F81BD", rgb);
+        assert_eq!(
+            color(theme.as_bytes(), "", Accent1, shade, tint),
+            HexColor::Rgb(expected)
+        );
+    }
+}
