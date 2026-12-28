@@ -119,8 +119,9 @@ impl Preset {
             self.legend
         };
         let show = legend.get_or_insert(position).is_some();
-        let hidden = explicit.contains(&Key::DataLabels)
-            && labels.is_some_and(|l| !(l.value || l.category || l.series || l.percent));
+        let assigned = labels.filter(|_| explicit.contains(&Key::DataLabels));
+        let hidden = assigned.is_some_and(|l| !(l.value || l.category || l.series || l.percent));
+        let positioned = assigned.is_some_and(|l| l.position.is_some());
         let mut fields = Vec::with_capacity(15);
         for pair in self.properties.split_ascii_whitespace() {
             let (name, text) = pair.split_once('=').expect("preset assignment");
@@ -137,8 +138,7 @@ impl Preset {
                 Key::LabelPos => {
                     !hidden
                         && !variant.three_d
-                        && !(explicit.contains(&Key::DataLabels)
-                            && labels.is_some_and(|l| l.position.is_some()))
+                        && !positioned
                         && (kind == Kind::Pie
                             || matches!(kind, Kind::Bar | Kind::Column)
                                 && variant.grouping == super::Grouping::Standard)

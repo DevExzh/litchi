@@ -271,6 +271,7 @@ fn preset_overrides_survive_reapplication() {
         for (name, key, value) in [
             ("magazine", "dataLabels", "none"),
             ("magazine", "dataLabels", "category"),
+            ("magazine", "dataLabels", "insideEnd"),
             ("magazine", "labelPos", "center"),
             ("dashboard", "gapWidth", "120"),
             ("dark", "gridlines", "CC0000:2"),
@@ -287,6 +288,9 @@ fn preset_overrides_survive_reapplication() {
                 one.to_bytes().unwrap() == two.to_bytes().unwrap(),
                 "{parent} {key}"
             );
+            if value == "insideEnd" {
+                assert_eq!(prop(&two, &path, "labelPos").as_deref(), Some(value));
+            }
             if ["labelPos", "gapWidth", "varyColors"].contains(&key) {
                 assert_eq!(
                     prop(&two, &path, key).as_deref(),
