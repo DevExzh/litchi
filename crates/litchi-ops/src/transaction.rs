@@ -2750,17 +2750,17 @@ impl Edit {
                 };
                 (node, handle) = (replanned, current);
             }
-            match &mut self.pending {
+            let changed = match &mut self.pending {
                 RunState::Keynote(run) => run.stage_set(node, _props, _index)?,
                 _ => {
                     let mut run = crate::format::iwork::keynote::Run::new(&handle, &self.limits);
                     let staged = run.stage_set(node, _props, _index);
                     self.begin(RunState::Keynote(run))?;
-                    staged?;
+                    staged?
                 },
-            }
+            };
             self.operations += 1;
-            return Ok(Some(true));
+            return Ok(Some(changed));
         }
         // Closure edits cannot look ahead to distinguish a single
         // paragraph format from a group of sets sharing one style.
