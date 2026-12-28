@@ -170,16 +170,44 @@ fn remove(path: &str) -> BatchItem<'_> {
     item
 }
 
+// An unusual document uses the original XML deletion. A paragraph
+// removal does not move a surviving marker or remove it as a side effect.
+fn removed_body(file: &File, path: &str, remaining: &str) {
+    let expected = source(remaining).to_bytes().unwrap();
+    let item = remove(path);
+    assert_eq!(
+        file.apply(&item).unwrap().file().to_bytes().unwrap(),
+        expected
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch([&item], mode).unwrap();
+        assert_eq!(commit.file().to_bytes().unwrap(), expected);
+    }
+}
+
 #[test]
-fn a_rebound_end_never_survives_alone() {
+fn legacy_paragraph_removal_is_a_plain_deletion() {
+    let note = NOTE.replace("office:name=", r#"x:info="keep" office:name="#);
+    let first = format!(r#"<text:p xmlns:x="urn:producer">a{note}b</text:p>"#);
+    let second = format!("<text:p>c{END}d</text:p>");
+    let file = source(&format!("{first}{second}"));
+    removed_body(&file, P, &second);
+    removed_body(&file, Q, &first);
+}
+
+#[test]
+fn legacy_removal_keeps_a_rebound_end_but_reversing_it_is_refused() {
     for alias in ["meta", "dc", "j"] {
         let file = source(&format!(
             r#"<text:p>a{NOTE}b</text:p><text:p xmlns:{alias}="{OFFICE}">c<{alias}:annotation-end {alias}:name="9"/>d</text:p>"#
         ));
         assert!(prop(&file, C, "range").is_none());
-        for path in [P, C, Q] {
-            refused(&file, remove(path), "range");
-        }
+        let last = format!(
+            r#"<text:p xmlns:{alias}="{OFFICE}">c<{alias}:annotation-end {alias}:name="9"/>d</text:p>"#
+        );
+        removed_body(&file, P, &last);
+        removed_body(&file, C, &format!("<text:p>ab</text:p>{last}"));
+        removed_body(&file, Q, &format!("<text:p>a{NOTE}b</text:p>"));
         let mut item = BatchItem::new("move");
         item.path = Some(Q.into());
         item.index = Some(0);
@@ -195,9 +223,12 @@ fn local_state_must_not_travel_to_the_other_endpoint() {
     let file = source(&format!(
         r#"<text:p xmlns:j="{EXT}">a{note}b</text:p><text:p>c{END}d</text:p>"#
     ));
-    for path in [P, Q] {
-        refused(&file, remove(path), "range");
-    }
+    removed_body(&file, P, &format!("<text:p>c{END}d</text:p>"));
+    removed_body(
+        &file,
+        Q,
+        &format!(r#"<text:p xmlns:j="{EXT}">a{note}b</text:p>"#),
+    );
     let removed = file.remove(C).unwrap();
     let raw = String::from_utf8(removed.to_bytes().unwrap()).unwrap();
     assert!(!raw.contains("annotation"));
@@ -286,8 +317,8 @@ fn inherited_producer_bindings_cannot_escape_their_scope() {
             let file = source(&format!(
                 "{start}a{note}b{end}<text:p{dest}>c{close}d</text:p>"
             ));
-            refused(&file, remove(P), "range");
-            refused(&file, remove(Q), "range");
+            removed_body(&file, P, &format!("<text:p{dest}>c{close}d</text:p>"));
+            removed_body(&file, Q, &format!("{start}a{note}b{end}"));
             refused(
                 &file,
                 set(C, &[("text", "Updated"), ("Done", "true")]),
