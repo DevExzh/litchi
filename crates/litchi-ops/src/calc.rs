@@ -83,6 +83,10 @@ use crate::{Code, File, Result};
 #[cfg(feature = "xlsx")]
 pub(crate) mod array;
 mod attempts;
+#[cfg(feature = "xlsb")]
+mod outdated;
+#[cfg(feature = "xlsb")]
+pub(crate) use outdated::{Trust, compare, results};
 #[cfg(test)]
 mod tests;
 
@@ -733,6 +737,8 @@ struct Grid<'f> {
     has_grid: Vec<bool>,
     sheets: Vec<OnceLock<Sheet>>,
     recalculate: bool,
+    #[cfg(feature = "xlsb")]
+    outdated: outdated::Outdated<'f>,
     date1904: bool,
     country_code: Option<u16>,
     max_cells: usize,
@@ -778,6 +784,8 @@ impl<'f> Grid<'f> {
             has_grid,
             sheets,
             recalculate,
+            #[cfg(feature = "xlsb")]
+            outdated: Default::default(),
             date1904,
             country_code: view.current_country_code(),
             max_cells: options.max_cells,
@@ -847,6 +855,16 @@ impl<'f> Grid<'f> {
                 }
                 if self.recalculate && !volatile {
                     *cached_value = None;
+                }
+                #[cfg(feature = "xlsb")]
+                if self
+                    .outdated
+                    .contains((index, row, column), cached.as_ref())
+                {
+                    *cached_value = None;
+                    if let Some(adapted) = self.outdated.adapt(formula) {
+                        *formula = adapted;
+                    }
                 }
                 if volatile && cached_value.is_none() {
                     // Never let the engine call the clock or a random source.

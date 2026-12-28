@@ -1,0 +1,1 @@
+- `line-edit-formulas.xlsb` has formulas whose results depend on the rows and columns of other sheets, calculated and saved by Excel. Source project: Litchi. Upstream path: this directory. License: Apache-2.0.

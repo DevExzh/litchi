@@ -9,7 +9,7 @@ use super::{
 };
 use crate::format::docx::props::{border_value, shading_fill, shading_pattern};
 use crate::node::Value;
-use crate::value::{Color, ColorContext, Scalar, Tokens};
+use crate::value::{Scalar, Tokens};
 use crate::{Props, Result};
 
 pub(crate) static ALIGN: Tokens = Tokens::new(
@@ -103,7 +103,7 @@ impl Character {
 
 /// A clear background without a foreground. Word writes `w:color="auto"`
 /// into such shading, which draws nothing.
-fn plain(shading: direct::Shading) -> bool {
+pub(in super::super) fn plain(shading: direct::Shading) -> bool {
     shading.pattern == direct::ShadingPattern::Clear
         && matches!(shading.color, None | Some(direct::HexColor::Auto))
         && shading.theme_color.is_none()
@@ -183,23 +183,13 @@ pub(super) fn set_shading(
     slot: &mut Option<direct::Shading>,
     value: Option<Scalar<'_>>,
 ) -> Result<()> {
-    let raw = text(value)?;
-    if raw.is_none_or(|raw| raw.contains(';')) {
-        let mut paragraph = direct::Paragraph::default();
-        Setter::ParagraphShading.apply_paragraph(&mut paragraph, value)?;
-        *slot = paragraph.shading;
-        return Ok(());
-    }
-    let color = raw
-        .map(|raw| {
-            Color::parse(raw, ColorContext::Word)
-                .map_err(|_| invalid("expected a shading color or pattern;fill;color"))
-        })
-        .transpose()?;
-    set_fill(slot, color.map(Scalar::Color))
+    super::shading::set(slot, text(value)?)
 }
 
-fn set_fill(slot: &mut Option<direct::Shading>, value: Option<Scalar<'_>>) -> Result<()> {
+pub(super) fn set_fill(
+    slot: &mut Option<direct::Shading>,
+    value: Option<Scalar<'_>>,
+) -> Result<()> {
     if let Some(Scalar::Color(color)) = value
         && matches!(slot.and_then(shading_fill), Some(Value::Color(current)) if current == color)
     {
@@ -230,6 +220,21 @@ pub(crate) fn check(props: &Props<'_>, kind: crate::ElementKind) -> Result<()> {
     check_effects(props)?;
     if props.len() < 2 {
         return Ok(());
+    }
+    if matches!(kind, Run | Style) && props.get(crate::Key::wire("shd")).is_some() {
+        let mut seen = false;
+        for (key, _) in props.iter() {
+            if key.eq_ignore_ascii_case("shd")
+                || key.eq_ignore_ascii_case("shading")
+                || kind == Run && key.eq_ignore_ascii_case("fill")
+            {
+                if seen {
+                    return Err(super::unsupported("conflicting shading properties")
+                        .with_property_wire(key.as_str()));
+                }
+                seen = true;
+            }
+        }
     }
     let has = |name| props.get(crate::Key::wire(name)).is_some();
     let overlaps = |name| match name {
