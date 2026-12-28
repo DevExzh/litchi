@@ -18,9 +18,9 @@ use litchi_opc::{BlobPart, CompressedPartTransfer, OpcPackage, PackURI, Part, Ta
 use sha2::{Digest, Sha256};
 
 use super::copy_plan::{
-    available_copy_name_avoiding, collect_owned_closure, has_signature_infrastructure, reject_mce,
-    reject_unknown_non_part_members, resolve_slide, validate_registered_layout,
-    validate_slide_surface,
+    available_copy_name_avoiding, collect_owned_closure, has_signature_infrastructure,
+    next_relationship_id, next_slide_id, reject_mce, reject_unknown_non_part_members,
+    resolve_slide, validate_registered_layout, validate_slide_ids, validate_slide_surface,
 };
 use super::model::{Limits, PartDigests, Slide, Snapshot, invalid};
 use super::patch::Patch as OpenedPatch;
@@ -2657,82 +2657,6 @@ fn intersect_limits(left: Limits, right: Limits) -> Result<Limits> {
         )
     })
     .ok_or_else(|| invalid("cross-slide copy limits are invalid"))
-}
-
-fn validate_slide_ids(slides: &[Slide]) -> Result<()> {
-    if slides
-        .iter()
-        .any(|slide| !(256..=2_147_483_647).contains(&slide.id))
-    {
-        return refusal(
-            SlideCopyRefusal::AmbiguousTopology,
-            "an existing slide ID is outside the PresentationML range",
-        );
-    }
-    Ok(())
-}
-
-fn next_slide_id(slides: &[Slide]) -> Result<u32> {
-    let mut used = Vec::new();
-    used.try_reserve_exact(slides.len())
-        .map_err(|source| Error::Allocation {
-            resource: "cross-slide used slide IDs",
-            source,
-        })?;
-    used.extend(slides.iter().map(|slide| slide.id));
-    used.sort_unstable();
-    let mut candidate = used.last().copied().unwrap_or(255).max(255);
-    if candidate < 2_147_483_647 {
-        return candidate
-            .checked_add(1)
-            .ok_or_else(|| invalid("cross-slide slide ID overflow"));
-    }
-    candidate = 256;
-    for value in used {
-        if value == candidate {
-            candidate = candidate
-                .checked_add(1)
-                .ok_or_else(|| invalid("cross-slide slide ID overflow"))?;
-        } else if value > candidate {
-            return Ok(candidate);
-        }
-    }
-    if candidate <= 2_147_483_647 {
-        Ok(candidate)
-    } else {
-        refusal(
-            SlideCopyRefusal::AmbiguousTopology,
-            "the PresentationML slide-ID space is exhausted",
-        )
-    }
-}
-
-fn next_relationship_id(relationships: &litchi_opc::Relationships) -> Result<String> {
-    let mut used = Vec::new();
-    used.try_reserve_exact(relationships.len())
-        .map_err(|source| Error::Allocation {
-            resource: "cross-slide used relationship IDs",
-            source,
-        })?;
-    used.extend(relationships.iter().filter_map(|relationship| {
-        relationship
-            .r_id()
-            .strip_prefix("rId")
-            .and_then(|value| value.parse::<u32>().ok())
-    }));
-    used.sort_unstable();
-    used.dedup();
-    let mut candidate = 1u32;
-    for value in used {
-        if value == candidate {
-            candidate = candidate
-                .checked_add(1)
-                .ok_or_else(|| invalid("cross-slide relationship-ID space is exhausted"))?;
-        } else if value > candidate {
-            break;
-        }
-    }
-    Ok(format!("rId{candidate}"))
 }
 
 fn reject_protected(

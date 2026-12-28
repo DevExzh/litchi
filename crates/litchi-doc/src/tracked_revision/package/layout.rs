@@ -11,17 +11,12 @@ use super::{
 };
 use crate::tracked_revision::codec::{papx_table_state, parse_bte};
 
-struct PrivateRange {
-    first: u32,
-    last: u32,
-    pieces: Vec<(u32, u32)>,
-}
-
 impl RevisionEditor {
-    /// A private physical interval for an ordinary main-story range.
+    /// The physical intervals of all pieces, in order, if an ordinary
+    /// main-story range is private.
     /// This includes fast saves only when the CLX has no piece modifiers,
     /// every piece owns distinct bytes and the target lies in one piece.
-    fn private_text_range(&self, start: u32, end: u32) -> Result<Option<PrivateRange>> {
+    fn private_text_range(&self, start: u32, end: u32) -> Result<Option<Vec<(u32, u32)>>> {
         self.private_range_in_story(start, end, self.main_ccp)
     }
 
@@ -30,7 +25,7 @@ impl RevisionEditor {
         start: u32,
         end: u32,
         limit: u32,
-    ) -> Result<Option<PrivateRange>> {
+    ) -> Result<Option<Vec<(u32, u32)>>> {
         if u16_at(&self.word, 8)? != 0 || start >= end || end > limit {
             return Ok(None);
         }
@@ -46,14 +41,7 @@ impl RevisionEditor {
             return Ok(None);
         }
         let spans = self.fc_intervals(start, end)?;
-        let &[(first, last)] = spans.as_slice() else {
-            return Ok(None);
-        };
-        Ok(Some(PrivateRange {
-            first,
-            last,
-            pieces,
-        }))
+        Ok((spans.len() == 1).then_some(pieces))
     }
 
     pub(crate) fn crosses_section(&self, start: u32, end: u32) -> bool {
@@ -94,7 +82,7 @@ impl RevisionEditor {
         {
             return Ok(false);
         }
-        let Some(range) = self.private_range_in_story(start, end, limit)? else {
+        let Some(pieces) = self.private_range_in_story(start, end, limit)? else {
             return Ok(false);
         };
         // The FKP builder extends the preceding run across gaps. Staged
@@ -105,13 +93,8 @@ impl RevisionEditor {
             if left == right {
                 continue;
             }
-            let index = range.pieces.partition_point(|&(_, limit)| limit <= left);
-            if left > right
-                || range
-                    .pieces
-                    .get(index)
-                    .is_some_and(|&(first, _)| first < right)
-            {
+            let index = pieces.partition_point(|&(_, limit)| limit <= left);
+            if left > right || pieces.get(index).is_some_and(|&(first, _)| first < right) {
                 return Ok(false);
             }
         }
@@ -119,25 +102,6 @@ impl RevisionEditor {
             super::properties::validate_section_streams(&self.word, &self.table)?;
         }
         Ok(true)
-    }
-
-    /// A PAPX boundary inside a piece is interpreted as a paragraph end
-    /// ([MS-DOC] 2.4.2). Require the entire paragraph, including its CR,
-    /// in one piece and one private run. Physical gaps before or after the
-    /// paragraph are safe only when they contain no other live text.
-    fn layout_range(&self, start: u32, end: u32, before: &[u8]) -> Result<Option<(u32, u32)>> {
-        let Some(PrivateRange {
-            first,
-            last,
-            pieces,
-        }) = self.private_text_range(start, end)?
-        else {
-            return Ok(None);
-        };
-        Ok(self
-            .private_layout(first, last, &pieces)
-            .filter(|run| run.grpprl == before)
-            .map(|_| (first, last)))
     }
 
     fn private_layout(
@@ -225,13 +189,13 @@ impl RevisionEditor {
         };
         // The piece ownership check covers all stories. A single CP can
         // never contain an interior section boundary.
-        let Some(range) = self.private_text_range(first, first + 1)? else {
+        let Some(pieces) = self.private_text_range(first, first + 1)? else {
             return Ok(false);
         };
         let mut changes = Vec::with_capacity(rows.len());
         for (mark, after) in rows {
             let (begin, limit) = self.character_interval(*mark)?;
-            if self.private_layout(begin, limit, &range.pieces).is_none() {
+            if self.private_layout(begin, limit, &pieces).is_none() {
                 return Ok(false);
             }
             changes.push((*mark, begin, limit, after.as_slice()));
@@ -252,10 +216,10 @@ impl RevisionEditor {
         if pieces.is_empty() {
             self.check_layout_bounds()?;
             let limit = self.pieces.last().map_or(0, |p| p.end);
-            let Some(range) = self.private_range_in_story(start, start + 1, limit)? else {
+            let Some(found) = self.private_range_in_story(start, start + 1, limit)? else {
                 return Ok(false);
             };
-            *pieces = range.pieces;
+            *pieces = found;
         }
         if self.cp_tables.iter().any(|t| {
             t.index == super::PLCFSED
@@ -274,32 +238,49 @@ impl RevisionEditor {
         // Word takes the PAPX at the mark ([MS-DOC] 2.4.6.1), while
         // LibreOffice also consumes the PAPX covering each text piece.
         // Update all the private copies together, preserving piece ends.
-        let original = self.paragraph_papx_at(mark)?;
-        let mut cp = start;
-        while cp <= mark {
-            let Some(piece) = super::containing_piece(&self.pieces, cp) else {
+        // A copy that differs from the one at the mark has no effect in
+        // Word, so it is brought in line instead of refused.
+        let mut parts = Vec::new();
+        for (begin, limit) in self.fc_intervals(start, mark + 1)? {
+            // A PAPX boundary inside a piece is interpreted as a paragraph
+            // end ([MS-DOC] 2.4.2).
+            let Some(run) = super::containing_papx(&self.papx, begin).filter(|r| r.end >= limit)
+            else {
                 return Ok(false);
             };
-            let end = piece.end.min(mark + 1);
-            let begin = self.fc_at_cp(cp)?;
-            let (_, limit) = self.character_interval(end - 1)?;
-            let Some(run) = self.private_layout(begin, limit, pieces) else {
-                return Ok(false);
-            };
-            if run.grpprl != original.grpprl {
+            parts.push((run.start, run.end, begin, limit));
+        }
+        let (_, mark_end) = self.character_interval(mark)?;
+        // Replaced text leaves the pieces before and after it in one run.
+        parts.sort_unstable();
+        for group in parts.chunk_by(|a, b| a.0 == b.0) {
+            let (run_start, run_end, begin, _) = group[0];
+            let from = pieces.partition_point(|&(_, b)| b <= run_start);
+            let live = pieces[from..]
+                .iter()
+                .take_while(|&&(a, _)| a < run_end)
+                .map(|&(a, b)| (a.max(run_start), b.min(run_end)));
+            if !live.eq(group.iter().map(|&(_, _, a, b)| (a, b))) {
                 return Ok(false);
             }
-            // A run inside the paragraph keeps its end past the piece.
-            let limit = if end <= mark { run.end } else { limit };
+            // A run without the mark keeps its end past the piece.
+            let limit = if group.iter().any(|part| part.3 == mark_end) {
+                if group.last().is_some_and(|part| part.3 != mark_end) {
+                    return Ok(false);
+                }
+                mark_end
+            } else {
+                run_end
+            };
             spans.push((start, begin, limit, slot));
-            cp = end;
         }
         Ok(true)
     }
 
     /// Append only the pages intersecting the selected paragraph and a
     /// replacement PlcfBtePapx. The old pages may contain shared offsets.
-    /// Return false for a target without unique, uniform PAPX coverage.
+    /// The text can lie in several pieces, as after a change of a part of it.
+    /// Return false for a target without unique PAPX coverage.
     pub(crate) fn replace_paragraph_layout(
         &mut self,
         start: u32,
@@ -308,13 +289,21 @@ impl RevisionEditor {
         after: &[u8],
     ) -> Result<bool> {
         self.check_layout_bounds()?;
-        let Some((begin, limit)) = self.layout_range(start, end, before)? else {
-            return Ok(false);
-        };
         if before == after {
             return Ok(true);
         }
-        self.write_layouts(&[(start, begin, limit, after)], &[], None)
+        let mut spans = Vec::new();
+        if start >= end
+            || end > self.main_ccp
+            || !self.plan_paragraph_layout(0, start, end - 1, &mut Vec::new(), &mut spans)?
+        {
+            return Ok(false);
+        }
+        let changes = spans
+            .iter()
+            .map(|&(start, begin, limit, _)| (start, begin, limit, after))
+            .collect::<Vec<_>>();
+        self.write_layouts(&changes, &[], None)
     }
 
     fn check_layout_bounds(&self) -> Result<()> {
@@ -534,17 +523,26 @@ mod tests {
     fn shared_text_or_conflicting_piece_layout_has_no_unique_target() {
         let mut edit = editor();
         let original = edit.paragraph_grpprl(3).unwrap();
+        let after = [&original[..], &[0x05, 0x24, 1]].concat();
         let mut alias = edit.pieces[0].clone();
         alias.start = 4;
         alias.end = 8;
         edit.pieces.push(alias);
         assert!(!edit.can_format_run(0, 3).unwrap());
-        assert!(edit.layout_range(0, 4, &original).unwrap().is_none());
+        assert!(
+            !edit
+                .replace_paragraph_layout(0, 4, &original, &after)
+                .unwrap()
+        );
         edit.pieces.pop();
         let middle = edit.fc_at_cp(2).unwrap();
         super::super::properties::split_papx(&mut edit.papx, middle);
         edit.papx[0].grpprl.extend_from_slice(&[0x05, 0x24, 1]);
-        assert!(edit.layout_range(0, 4, &original).unwrap().is_none());
+        assert!(
+            !edit
+                .replace_paragraph_layout(0, 4, &original, &after)
+                .unwrap()
+        );
     }
     #[test]
     fn run_effect_requires_a_modern_unencrypted_single_piece_range() {
