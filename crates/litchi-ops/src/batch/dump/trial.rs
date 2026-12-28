@@ -251,16 +251,10 @@ impl Trials<'_> {
     }
 }
 
-/// Let a new file take the items. If that reaches a limit, the error holds the
-/// item that did, if it was one.
+/// Whether a new file takes the items in one step without reaching a limit.
 #[cfg(feature = "pptx")]
-pub(super) fn run(
-    format: FileFormat,
-    items: &[BatchItem<'static>],
-    mode: BatchMode,
-) -> Result<(), Option<usize>> {
-    let blank = create(format).map_err(|_| None)?;
-    replay(&blank, &mut items.iter(), mode).map(|_| ())
+pub(super) fn fits(format: FileFormat, items: &[BatchItem<'static>]) -> bool {
+    create(format).is_ok_and(|blank| replay(&blank, &mut items.iter(), BatchMode::Atomic).is_ok())
 }
 
 fn replay(

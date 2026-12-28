@@ -185,7 +185,20 @@ pub(crate) use workbook::{
 use crate::format::workbook::dimensions::{self, COLUMN_CAPABILITY_PROPS};
 pub(super) static ROW_WRITE_TABLE: Table<dimensions::Setter, 4, 2> =
     dimensions::rows(Length::from_twips(8192));
-static ROW_CAPABILITY_PROPS: &[PropSpec] = &dimensions::row_props(&ROW_WRITE_TABLE);
+static ROW_CAPABILITY_PROPS: &[PropSpec] = &{
+    let mut p = dimensions::row_props(&ROW_WRITE_TABLE);
+    p[0].access.add = true;
+    p[1].access.add = true;
+    [
+        p[0],
+        p[1],
+        p[2],
+        p[3],
+        p[4],
+        p[5],
+        super::feature_write::grid::COLS.readable(),
+    ]
+};
 
 pub(super) static COLUMN_EXTRA: Table<(), 2, 2> = Table::new(
     [
@@ -217,7 +230,13 @@ pub(super) static COLUMN_EXTRA: Table<(), 2, 2> = Table::new(
 pub(crate) static COLUMN_PROPS: &[PropSpec] = &{
     let p = COLUMN_CAPABILITY_PROPS;
     let [format, fit] = COLUMN_EXTRA.readable();
-    [p[0], p[1], p[2], p[3], p[4], format, fit, p[5]]
+    let mut width = p[0];
+    let mut hidden = p[1];
+    let mut name = write_only("name", ValueType::Text);
+    width.access.add = true;
+    hidden.access.add = true;
+    name.access.add = true;
+    [width, hidden, p[2], p[3], p[4], format, fit, p[5], name]
 };
 
 pub(crate) static COLUMN_ALIASES: &[crate::registry::PropAlias] = &{
@@ -699,7 +718,7 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 40, 29> = Table::new(
     ],
 );
 
-const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
+pub(super) const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     let mut spec = PropSpec::new(name, ty);
     spec.access.get = false;
     spec

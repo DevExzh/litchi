@@ -233,24 +233,45 @@ pub(super) fn weigh(
 
 /// What a replay retains for one slide.
 #[derive(Default)]
-pub(super) struct Share {
+struct Share {
     size: Size,
     /// The strings that the last drawing reads.
     read: usize,
+    history: usize,
+    /// The second patches of tables that came with a place, which `weigh`
+    /// leaves to its tolerance.
+    placed: usize,
+    items: usize,
+}
+
+/// What a slide takes at most in either mode.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Bound {
     pub(super) history: usize,
+    /// Whether it can have too many strings for its last drawing.
+    pub(super) crowded: bool,
+    pub(super) items: usize,
 }
 
-impl Share {
-    /// Whether the slide has too many strings for its last drawing.
-    pub(super) fn crowded(&self) -> bool {
-        over(self.read.saturating_mul(SHARE))
-    }
+/// Bounds for each slide that a replay of `items` adds. In contrast to
+/// `weigh`, they are never below what the replay retains, so a dump within
+/// them needs no trial.
+pub(super) fn bounds(items: &[BatchItem<'static>]) -> Vec<Bound> {
+    // The measure is about a tenth too low at the most.
+    let above = |bytes: usize| bytes.saturating_add(bytes / 4);
+    let mut both = [BatchMode::BestEffort, BatchMode::Atomic]
+        .map(|mode| shares(&mut items.iter(), mode).into_iter());
+    let [best, atomic] = &mut both;
+    best.zip(atomic)
+        .map(|(best, atomic)| Bound {
+            history: above(best.history.max(atomic.history).saturating_add(best.placed)),
+            crowded: over(above(best.read.saturating_mul(SHARE))),
+            items: best.items,
+        })
+        .collect()
 }
 
-pub(super) fn shares(
-    items: &mut dyn Iterator<Item = &BatchItem<'static>>,
-    mode: BatchMode,
-) -> Vec<Share> {
+fn shares(items: &mut dyn Iterator<Item = &BatchItem<'static>>, mode: BatchMode) -> Vec<Share> {
     let atomic = mode == BatchMode::Atomic;
     let mut repeated = Before::default();
     let mut slides: Vec<Share> = Vec::new();
@@ -274,6 +295,8 @@ pub(super) fn shares(
                 },
                 read: 0,
                 history: PRESENTATION + LISTED * (slides.len() + 1),
+                placed: 0,
+                items: 1,
             });
             continue;
         }
@@ -284,6 +307,7 @@ pub(super) fn shares(
         let Some(slide) = slides.get_mut(number.wrapping_sub(1)) else {
             continue;
         };
+        slide.items += 1;
         let mut retained = 0usize;
         if kind == Some("animation") {
             slide.size.xml += EFFECT;
@@ -297,8 +321,9 @@ pub(super) fn shares(
                 .saturating_add(before * slide.size.xml)
                 .saturating_add(added.xml + PATCH);
             slide.size.xml = slide.size.xml.saturating_add(added.xml);
-            // Only tables came with a place before; their second patch is
-            // within the tolerance of the measure.
+            if kind == Some("table") && property(item, "zorder").is_some() {
+                slide.placed = slide.placed.saturating_add(2 * slide.size.xml + PATCH);
+            }
             let moved = kind == Some("group")
                 || matches!(kind, Some("shape" | "picture" | "connector"))
                     && property(item, "zorder").is_some();

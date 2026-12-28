@@ -115,11 +115,15 @@ impl Omissions {
         });
     }
 
-    /// The items that set the links, and how many bytes all of these edits
-    /// retain for the clicks that they repeat on the runs of a box.
-    pub(super) fn resolve_links(&mut self, numbers: &[usize]) -> (Vec<BatchItem<'static>>, usize) {
+    /// The items that set the links, and how many bytes these edits retain on
+    /// each source slide for the clicks that they repeat on the runs of a box.
+    pub(super) fn resolve_links(
+        &mut self,
+        numbers: &[usize],
+    ) -> (Vec<BatchItem<'static>>, Vec<usize>) {
         let mut items = Vec::new();
-        let mut repeated = 0usize;
+        // The links of each slide, and the bytes of their clicks.
+        let mut clicks = vec![(0usize, 0usize); numbers.len()];
         let slide = |index: usize| numbers.get(index).copied().filter(|&n| n != 0);
         for mut link in std::mem::take(&mut self.links) {
             if slide(link.source).is_none() {
@@ -136,9 +140,16 @@ impl Omissions {
             item.path = Some(link.path.into());
             item.props = Some(link.props);
             items.push(item);
-            repeated = repeated.saturating_add(link.run_bytes);
+            if let Some((count, bytes)) = clicks.get_mut(link.source) {
+                *count += 1;
+                *bytes = bytes.saturating_add(link.run_bytes);
+            }
         }
-        repeated = repeated.saturating_mul(2 * items.len());
+        // Each of them can retain all clicks of its slide twice.
+        let repeated = clicks
+            .into_iter()
+            .map(|(count, bytes)| bytes.saturating_mul(2 * count))
+            .collect();
         (items, repeated)
     }
 }

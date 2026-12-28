@@ -3,24 +3,23 @@
 //! Text boxes, placeholders, animations and tables without formatting come
 //! first. Everything else (other drawings, their order, separate runs and
 //! links, cell formatting, and layouts found by their type) changes the paths
-//! of its neighbours, so a slide has all of it or none. A dump that comes near
-//! a limit is tried with all slides in full. If a replay does not take that,
-//! the first part is settled alone, and the slides that cost the least are
-//! written in full as far as there is room.
-use super::{Choice, Code, Error, FileFormat, Node, Out, Result, history, slides};
-use crate::batch::dump::trial::{self, Replay};
-use crate::{BatchMode, transaction::SemanticLimits};
-
-/// How many times over the limit the measure must be to skip the first trial.
-/// It is coarse, and below that the dump can still replay.
-const FAR: usize = 2;
-
-/// The part of the room to leave free in each trial after the first one.
-const MARGINS: [usize; 2] = [8, 2];
-
-const MODES: [BatchMode; 2] = [BatchMode::BestEffort, BatchMode::Atomic];
+//! of its neighbours, so a slide has all of it or none.
+//!
+//! A replay near a limit takes seconds, so the additions are never tried. All
+//! slides are in full if the bounds of the measure leave room for that. If
+//! not, the first part is settled alone, and the slides that cost the least
+//! are written in full as far as the bounds allow.
+use super::history::{self, Bound};
+use super::{Choice, Code, Error, FileFormat, Node, Out, Result, Written, slides};
+use crate::transaction::SemanticLimits;
 
 pub(super) fn settle(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    settle_within(out, root, format, limit)
+}
+
+/// `limit` is the room in the history for a dump with additions.
+fn settle_within(out: &mut Out, root: &Node<'_>, format: FileFormat, limit: usize) -> Result<()> {
     if format != FileFormat::Pptx {
         slides(out, root, format, &Choice::default())?;
         return Ok(());
@@ -45,116 +44,97 @@ pub(super) fn settle(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Resu
         animations(out, all.limit);
         return Ok(());
     }
-    let limits = SemanticLimits::default();
-    let limit = limits.max_snapshot_bytes();
-    let (mode, stopped) = (BatchMode::BestEffort, false);
-    let weight = history::weigh(&mut out.items.iter(), Replay { mode, stopped });
-    let weight = weight.saturating_add(all.repeated);
-    let mut tried = false;
-    if all.limit.is_none() && out.items.len() <= limits.max_operations() {
-        tried = history::near(weight);
-        if !tried
-            || weight / FAR <= limit
-                && MODES
-                    .iter()
-                    .all(|&mode| trial::run(format, &out.items, mode).is_ok())
-        {
-            all.tables.warn(out);
-            return Ok(());
-        }
+    let full = bounds(out, &all);
+    let crowded = full.iter().any(|slide| slide.crowded);
+    if all.limit.is_none() && !crowded && within(&full, limit) {
+        all.tables.warn(out);
+        return Ok(());
     }
 
     // Without the additions first.
-    let full = MODES.map(|mode| history::shares(&mut out.items.iter(), mode));
-    let numbers = all.numbers;
     out.items.clone_from(&head);
     out.warnings.truncate(start);
     let mut plain = slides(out, root, format, &Choice::default())?;
     plain.tables.finish(out);
     animations(out, plain.limit);
-    let items = std::mem::replace(&mut out.items, head.clone());
-    let warnings = out.warnings.split_off(start);
 
-    // Best effort retains more. It only counts if it takes at least these.
-    let weight = history::weigh(&mut items.iter(), Replay { mode, stopped });
-    let best = !history::near(weight) || trial::run(format, &items, mode).is_ok();
-    let modes = &MODES[usize::from(!best)..];
-    let full = &full[usize::from(!best)];
-    let shares = history::shares(&mut items.iter(), modes[0]);
-    let used = shares
-        .iter()
-        .fold(0usize, |sum, slide| sum.saturating_add(slide.history));
-    let mut order: Vec<_> = (0..count)
+    let first = bounds(out, &plain);
+    if !within(&first, limit) {
+        return Ok(());
+    }
+    let mut total = sum(&first);
+    let bound = |bounds: &[Bound], number: Option<&usize>| {
+        let at = number.and_then(|number| number.checked_sub(1));
+        at.and_then(|at| bounds.get(at)).copied()
+    };
+    let mut costs: Vec<_> = (0..count)
         .filter_map(|at| {
-            let share = full.get(numbers.get(at)?.checked_sub(1)?)?;
-            let number = plain.numbers.get(at).copied().unwrap_or(0);
-            let before = shares.get(number.wrapping_sub(1)).map_or(0, |s| s.history);
-            Some((at, share.history.saturating_sub(before)))
+            // Such a slide has too many strings, whatever the others leave.
+            let slide = bound(&full, all.numbers.get(at)).filter(|slide| !slide.crowded)?;
+            let before = bound(&first, plain.numbers.get(at)).unwrap_or_default();
+            let history = slide.history.saturating_sub(before.history);
+            Some((history, at, slide.items.saturating_sub(before.items)))
         })
         .collect();
-    order.sort_unstable_by_key(|&(at, cost)| (cost, at));
-    let mut choice = Choice {
-        full: Vec::new(),
+    costs.sort_unstable();
+    let mut full = vec![false; count];
+    for (history, at, items) in costs {
+        total.history = total.history.saturating_add(history);
+        total.items += items;
+        if !room(&total, limit) {
+            break;
+        }
+        full[at] = true;
+    }
+    if !full.contains(&true) {
+        return Ok(());
+    }
+    let choice = Choice {
+        full,
         dropped: plain.tables.dropped(),
         animated: Some(plain.limit.is_none()),
     };
-    // All slides in full were refused already.
-    let mut most = order.len();
-    if tried && choice.dropped.is_empty() {
-        most = most.saturating_sub(1);
-    }
-    for margin in MARGINS {
-        let mut room = limit.saturating_sub(used);
-        room -= room / margin;
-        let fits = order[..most.min(order.len())]
-            .iter()
-            .take_while(|(_, cost)| {
-                let left = room.checked_sub(*cost);
-                room = left.unwrap_or(0);
-                left.is_some()
-            });
-        most = fits.count();
-        if most == 0 {
-            break;
-        }
-        choice.full = vec![false; count];
-        for (at, _) in &order[..most] {
-            choice.full[*at] = true;
-        }
-        let written = slides(out, root, format, &choice)?;
-        let refused = if out.items.len() > limits.max_operations() {
-            Some(None)
-        } else {
-            modes
-                .iter()
-                .find_map(|&mode| trial::run(format, &out.items, mode).err())
-        };
-        let Some(at) = refused else {
-            written.tables.warn(out);
-            animations(out, plain.limit);
-            return Ok(());
-        };
-        // A slide can have too many strings although the history has room.
-        let place = at.map(|at| {
-            let shares = history::shares(&mut out.items[..=at].iter(), modes[0]);
-            (
-                shares.len(),
-                shares.last().is_some_and(|slide| slide.crowded()),
-            )
-        });
-        if let Some((number, true)) = place
-            && let Some(slide) = written.numbers.iter().position(|&n| n == number)
-        {
-            order.retain(|&(at, _)| at != slide);
-        } else {
-            most -= 1;
-        }
-        out.items.clone_from(&head);
+    let items = std::mem::replace(&mut out.items, head);
+    let warnings = out.warnings.split_off(start);
+    let written = slides(out, root, format, &choice)?;
+    if within(&bounds(out, &written), limit) {
+        written.tables.warn(out);
+        animations(out, plain.limit);
+    } else {
+        out.items = items;
         out.warnings.truncate(start);
+        out.warnings.extend(warnings);
     }
-    out.items = items;
-    out.warnings.extend(warnings);
     Ok(())
+}
+
+/// What each slide of the replay takes at most.
+fn bounds(out: &Out, written: &Written) -> Vec<Bound> {
+    let mut bounds = history::bounds(&out.items);
+    for (number, repeated) in written.numbers.iter().zip(&written.repeated) {
+        let slide = number.checked_sub(1).and_then(|at| bounds.get_mut(at));
+        if let Some(slide) = slide {
+            slide.history = slide.history.saturating_add(*repeated);
+        }
+    }
+    bounds
+}
+
+fn sum(slides: &[Bound]) -> Bound {
+    let mut total = Bound::default();
+    for slide in slides {
+        total.history = total.history.saturating_add(slide.history);
+        total.items += slide.items;
+    }
+    total
+}
+
+fn room(total: &Bound, limit: usize) -> bool {
+    total.history <= limit && total.items < SemanticLimits::default().max_operations()
+}
+
+fn within(slides: &[Bound], limit: usize) -> bool {
+    room(&sum(slides), limit)
 }
 
 fn animations(out: &mut Out, limit: Option<&str>) {
@@ -173,103 +153,176 @@ fn animations(out: &mut Out, limit: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BatchItem, ElementKind, Key, NewNode, Props};
+    use crate::batch::dump::trial;
+    use crate::{BatchItem, BatchMode, ElementKind, File, Key, NewNode, Props};
 
-    /// The first slide has a table with a large text ahead of linked boxes,
-    /// so moving its links behind the drawings exceeds the history. One box
-    /// is also behind the title.
+    fn add(parent: &str, kind: ElementKind, props: &[(&'static str, &str)]) -> BatchItem<'static> {
+        let mut item = BatchItem::new("add");
+        item.parent = Some(parent.to_owned().into());
+        item.kind = Some(kind.as_str().to_owned().into());
+        item.props = Some(props.iter().fold(Props::new(), |all, (key, value)| {
+            all.with(Key::wire(*key), (*value).to_owned())
+        }));
+        item
+    }
+
+    fn replay(items: &[BatchItem<'static>], mode: BatchMode) -> (File, usize) {
+        let blank = crate::create(FileFormat::Pptx).unwrap();
+        let commit = blank.batch(items, mode).unwrap();
+        let bytes = commit.diagnostics().snapshot_bytes();
+        (commit.into_file(), bytes)
+    }
+
+    /// Slides with a table ahead of so many linked boxes, and a connector.
+    /// The first box of the first slide is behind the title.
+    fn deck(boxes: &[usize], data: &str) -> File {
+        let mut items = Vec::new();
+        for (number, boxes) in boxes.iter().enumerate() {
+            let slide = format!("/slide[{}]", number + 1);
+            items.push(add("/", ElementKind::Slide, &[("layout", "Title Only")]));
+            items.push(add(&slide, ElementKind::Table, &[("data", data)]));
+            let props = [
+                ("text", "Note"),
+                ("link", "https://example.org/"),
+                ("width", "1in"),
+                ("height", "1in"),
+            ];
+            items.extend((0..*boxes).map(|_| add(&slide, ElementKind::Shape, &props)));
+            let connector = add(&slide, ElementKind::Connector, &[]);
+            items.push(connector);
+        }
+        let (file, _) = replay(&items, BatchMode::Atomic);
+        let back = Props::new().with(Key::wire("zorder"), "back");
+        file.set("/slide[1]/shape[2]", back).unwrap()
+    }
+
+    fn within_limit(file: &File, limit: usize) -> Out {
+        let mut out = Out::new(FileFormat::Pptx);
+        settle_within(&mut out, &file.root().unwrap(), FileFormat::Pptx, limit).unwrap();
+        out
+    }
+
     #[test]
     fn additions_beyond_the_limit_leave_the_first_part_complete() {
-        let add = |parent: &str, kind: ElementKind, props: &[(&'static str, String)]| {
-            let mut item = BatchItem::new("add");
-            item.parent = Some(parent.to_owned().into());
-            item.kind = Some(kind.as_str().to_owned().into());
-            item.props = Some(props.iter().fold(Props::new(), |all, (key, value)| {
-                all.with(Key::wire(*key), value.clone())
-            }));
-            item
-        };
-        let mut items = Vec::new();
-        for (number, (boxes, length)) in [(100, 1 << 20), (2, 1)].into_iter().enumerate() {
-            let slide = format!("/slide[{}]", number + 1);
-            items.push(add(
-                "/",
-                ElementKind::Slide,
-                &[("layout", "Title Only".into())],
-            ));
-            let data = format!("{},b;c,d", "x".repeat(length));
-            items.push(add(&slide, ElementKind::Table, &[("data", data)]));
-            for _ in 0..boxes {
-                let link = "https://example.org/".to_owned();
-                let size = "1in".to_owned();
-                let props = [
-                    ("text", "Note".to_owned()),
-                    ("link", link),
-                    ("width", size.clone()),
-                    ("height", size),
-                ];
-                items.push(add(&slide, ElementKind::Shape, &props));
-            }
-        }
-        let blank = crate::create(FileFormat::Pptx).unwrap();
-        let mut file = blank.batch(&items, BatchMode::Atomic).unwrap().into_file();
-        let back = Props::new().with(Key::wire("zorder"), "back");
-        file = file.set("/slide[1]/shape[3]", back).unwrap();
-        for slide in ["/slide[1]", "/slide[2]"] {
-            file = file.add(slide, NewNode::wire("connector")).unwrap().file;
-        }
-        trial::REPLAYS.set(0);
-        let dump = file.dump().unwrap();
-        assert!((1..=12).contains(&trial::REPLAYS.get()));
-        let count = |kind: &str| {
-            let kinds = dump.items().iter().filter_map(|item| item.kind.as_deref());
+        let file = deck(&[12, 2], "a,b;c,d");
+        let count = |out: &Out, kind: &str| {
+            let kinds = out.items.iter().filter_map(|item| item.kind.as_deref());
             kinds.filter(|k| *k == kind).count()
         };
-        assert_eq!((count("table"), count("shape")), (2, 102));
-        let links = dump.items().iter().filter(|item| {
-            let props = item.props.as_ref();
-            props.is_some_and(|props| props.get(Key::wire("link")).is_some())
-        });
-        assert_eq!(links.count(), 102);
-        // The cheap slide still has all of its drawings.
-        let connectors = dump
-            .items()
-            .iter()
-            .filter(|item| item.kind.as_deref() == Some("connector"));
-        let parents: Vec<_> = connectors
-            .filter_map(|item| item.parent.as_deref())
-            .collect();
-        assert_eq!(parents, ["/slide[2]"]);
-        for (reason, path) in [
-            ("replay limits", "/slide[1]/connector[1]"),
-            ("drawing order", "/slide[1]/"),
-        ] {
-            assert!(dump.warnings().iter().any(|warning| {
-                let text = warning.message();
-                text.contains(reason) && text.contains(path)
-            }));
+        trial::REPLAYS.set(0);
+        let all = within_limit(&file, usize::MAX);
+        // One byte less than all slides take.
+        let some = sum(&history::bounds(&all.items)).history - 1;
+        for (limit, connectors) in [(usize::MAX, 2), (some, 1), (1, 0)] {
+            let out = within_limit(&file, limit);
+            assert_eq!((count(&out, "table"), count(&out, "shape")), (2, 14));
+            let links = out.items.iter().filter(|item| {
+                let props = item.props.as_ref();
+                props.is_some_and(|props| props.get(Key::wire("link")).is_some())
+            });
+            assert_eq!(links.count(), 14);
+            // The cheap slide has all of its drawings first.
+            assert_eq!(count(&out, "connector"), connectors);
+            for (reason, path) in [
+                ("replay limits", "/slide[1]/connector[1]"),
+                ("drawing order", "/slide[1]/"),
+            ] {
+                let named = out.warnings.iter().any(|warning| {
+                    let text = warning.message();
+                    text.contains(reason) && text.contains(path)
+                });
+                assert_eq!(named, connectors < 2);
+            }
+            assert_eq!(trial::REPLAYS.get(), 0);
+            for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+                replay(&out.items, mode);
+            }
         }
-        for mode in MODES {
-            trial::run(FileFormat::Pptx, dump.items(), mode).unwrap();
+    }
+
+    #[test]
+    fn cell_formatting_yields_before_the_texts() {
+        let bold = Props::new().with(Key::wire("bold"), true);
+        let file = deck(&[1], "a,b;c,d");
+        let file = file.set("/slide[1]/table[1]/tr[1]/tc[1]", bold).unwrap();
+        for (limit, kept) in [(usize::MAX, true), (1, false)] {
+            let out = within_limit(&file, limit);
+            let warned = out
+                .warnings
+                .iter()
+                .any(|warning| warning.message().contains("cell formatting"));
+            assert_eq!(warned, !kept);
+            let (output, _) = replay(&out.items, BatchMode::Atomic);
+            let cell = output.get("/slide[1]/table[1]/tr[1]/tc[1]").unwrap();
+            assert_eq!(cell.view().text().unwrap().as_deref(), Some("a"));
+            let run = output.get("/slide[1]/table[1]/tr[1]/tc[1]/paragraph[1]/run[1]");
+            let run = run.unwrap();
+            let mut format = run.view().format().unwrap();
+            assert_eq!(format.any(|p| p.key() == "bold"), kept);
+        }
+    }
+
+    /// Without a trial, only the bounds keep a replay within the history.
+    #[test]
+    fn bounds_are_not_below_what_a_replay_retains() {
+        let cells = ["a,b,c"; 8].join(";");
+        let run = |text: &str| [("text", text.to_owned()), ("bold", "true".to_owned())];
+        for (boxes, data) in [
+            (&[1][..], "a,b"),
+            (&[1], &cells),
+            (&[9], "a,b"),
+            (&[1, 3], &cells),
+        ] {
+            let mut file = deck(boxes, data);
+            let mut more = Vec::new();
+            for number in 1..=boxes.len() {
+                let slide = format!("/slide[{number}]");
+                for order in ["back", "1", "2"] {
+                    let props = [("data", data), ("zorder", order)];
+                    more.push(add(&slide, ElementKind::Table, &props));
+                }
+                let mut fill = BatchItem::new("set");
+                fill.path = Some(format!("{slide}/table[1]/tr[1]/tc[1]").into());
+                fill.props = Some(Props::new().with(Key::wire("fill"), "FF0000"));
+                more.push(fill);
+                let picture = [
+                    ("src", "data:image/png;base64,iVBORw0KGgo="),
+                    ("alt", "'<&"),
+                ];
+                more.push(add(&slide, ElementKind::Picture, &picture));
+            }
+            file = file.batch(&more, BatchMode::Atomic).unwrap().into_file();
+            for text in ["one", "two"] {
+                let props = run(text)
+                    .into_iter()
+                    .fold(Props::new(), |all, (key, value)| {
+                        all.with(Key::wire(key), value)
+                    });
+                let node = NewNode::wire("run").with_props(props).unwrap();
+                let added = file.add("/slide[1]/shape[1]/paragraph[1]", node);
+                file = added.unwrap().file;
+            }
+            let out = within_limit(&file, usize::MAX);
+            let bound = sum(&history::bounds(&out.items)).history;
+            for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+                let (_, retained) = replay(&out.items, mode);
+                assert!(retained <= bound, "{boxes:?} {mode:?} {retained} {bound}");
+                assert!(
+                    bound < 3 * retained,
+                    "{boxes:?} {mode:?} {retained} {bound}"
+                );
+            }
         }
     }
 
     #[test]
     fn descriptions_weigh_what_their_escapes_take() {
-        let weigh = |alt: &str| {
-            let mut slide = BatchItem::new("add");
-            slide.kind = Some("slide".into());
-            let mut picture = BatchItem::new("add");
-            picture.parent = Some("/slide[1]".into());
-            picture.kind = Some("picture".into());
-            let props = Props::new().with(Key::wire("src"), "cid:/slide[1]/picture[1]");
-            picture.props = Some(props.with(Key::wire("alt"), alt.to_owned()));
-            let mut items = vec![picture; 216];
-            items[0] = slide;
-            let (mode, stopped) = (BatchMode::BestEffort, false);
-            history::weigh(&mut items.iter(), Replay { mode, stopped })
+        let bound = |alt: &str| {
+            let picture = [("src", "cid:/slide[1]/picture[1]"), ("alt", alt)];
+            let mut items = vec![add("/slide[1]", ElementKind::Picture, &picture); 216];
+            items[0] = add("/", ElementKind::Slide, &[]);
+            sum(&history::bounds(&items)).history
         };
-        assert!(!history::near(weigh(&"x".repeat(1400))));
-        assert!(history::near(weigh(&"'".repeat(1400))));
+        assert!(bound(&"'".repeat(1400)) > 4 * bound(&"x".repeat(1400)));
     }
 }

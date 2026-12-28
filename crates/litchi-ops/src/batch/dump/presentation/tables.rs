@@ -263,7 +263,7 @@ fn alone(items: &[BatchItem<'static>], add: Option<usize>) -> bool {
     slide.props = Some(Props::new().with(Key::wire("layout"), "Blank"));
     let mut table = items[at].clone();
     table.parent = Some("/slide[1]".into());
-    trial::run(FileFormat::Pptx, &[slide, table], BatchMode::Atomic).is_ok()
+    trial::fits(FileFormat::Pptx, &[slide, table])
 }
 
 /// The items that do not belong to a table.

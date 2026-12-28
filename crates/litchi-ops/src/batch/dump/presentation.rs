@@ -53,9 +53,9 @@ struct Written {
     numbers: Vec<usize>,
     /// Anything that a dump without full slides lacks.
     more: bool,
-    /// Bytes that the deferred links repeat on the runs of their boxes, for
-    /// all of the links.
-    repeated: usize,
+    /// Bytes that the replay retains on each source slide for the deferred
+    /// links that the runs of their boxes repeat.
+    repeated: Vec<usize>,
     /// The limit that leaves the animations out.
     limit: Option<&'static str>,
 }

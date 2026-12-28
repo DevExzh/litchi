@@ -5,8 +5,7 @@
 //! `cols` check; seed texts `c1`…`c20`) at a start, end or position
 //! placement or beside a sibling row; `set height` resizes it; `remove`
 //! deletes it. The frame's height follows the sum of the row heights, as
-//! OfficeCLI keeps it, and vertical merges stay consistent: a row is not
-//! inserted inside one, and removing a row shrinks the merges it is part of.
+//! OfficeCLI keeps it, and vertical merges grow or shrink when rows change inside them.
 //!
 //! `add(/slide[N], table, {rows, cols, data, x, y, width, height, name})`
 //! inserts a table (OfficeCLI's defaults: three by three, `data` rows split
@@ -19,7 +18,9 @@
 //! Source owners are promoted to an eager package, as column writes are.
 
 mod dump;
+mod scale;
 pub(crate) use dump::run_props;
+pub(super) use scale::grid_matches;
 
 use std::sync::Arc;
 
@@ -150,6 +151,18 @@ fn style_id(name: &str) -> Result<String> {
     ))
 }
 
+pub(super) fn insertion_error(err: crate::Error, props: &Props<'_>) -> crate::Error {
+    if err.code() == Code::UnsupportedProperty
+        && let crate::error::Source::Pptx(litchi_pptx::Error::Refused(refusal)) = err.leaf()
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(refusal.operation()))
+    {
+        return err.with_property_wire(key.as_str());
+    }
+    err
+}
+
 pub(super) fn dimension_error(error: litchi_pptx::Error, property: &'static str) -> crate::Error {
     let error = super::write::native_error(error);
     if error.code() == Code::InvalidValue {
@@ -267,6 +280,9 @@ impl Pptx {
         let shape = table.handle.position().get();
         let source = self.editable_owner_for_write()?;
         let mut native = self.native_edit(&source, limits)?;
+        options
+            .scale(&table, &mut native, slide, shape, limits)
+            .map_err(|e| super::write::request::spelled(props, e))?;
         let grid = if options.needs_grid() {
             table.table_grid()?
         } else {
@@ -593,15 +609,17 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        let (commit, inserted) = self.change_rows(
-            &table,
-            Change::Insert {
-                position,
-                height,
-                texts,
-            },
-            limits,
-        )?;
+        let (commit, inserted) = self
+            .change_rows(
+                &table,
+                Change::Insert {
+                    position,
+                    height,
+                    texts,
+                },
+                limits,
+            )
+            .map_err(|err| insertion_error(err, node.props()))?;
         let inserted = inserted
             .ok_or_else(|| error(Code::InternalError, "missing grid insertion position"))?;
         let text = format!("{parent_path}/tr[{}]", inserted.get() + 1);
