@@ -81,8 +81,13 @@ impl Docx {
         styled: Option<&HashMap<ElementPath, Option<String>>>,
     ) -> Result<Option<Plan>> {
         // Root properties publish through their own writer.
-        if target.path().is_none() || props.is_empty() || Self::is_property_set(target, props)
-            || target.path().is_some_and(|p| matches!(p.path().steps(), [step] if step.name().eq_ignore_ascii_case("revision"))) {
+        if target.path().is_none()
+            || props.is_empty()
+            || Self::is_property_set(target, props)
+            || target
+                .path()
+                .is_some_and(super::super::review::selection::is_review)
+        {
             return Ok(None);
         }
         let result = (|| {
