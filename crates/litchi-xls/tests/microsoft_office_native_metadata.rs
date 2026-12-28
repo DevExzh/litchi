@@ -265,7 +265,7 @@ fn native_formula_owners_keep_cse_shared_dynamic_and_data_table_storage() {
         number(dynamic, row, col, value);
         let cell = dynamic.get_cell(row, col).unwrap();
         assert!(cell.is_array_formula());
-        assert_eq!(cell.formula(), None); // Legacy renderer cannot express these UDF-backed owners.
+        assert!(cell.formula().is_some());
         assert!(cell.formula_bytes().is_some());
         assert!(!cell.array_formula().unwrap().tokens().is_empty());
     }
