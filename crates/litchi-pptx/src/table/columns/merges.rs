@@ -60,3 +60,64 @@ impl Grid {
         Ok(attrs)
     }
 }
+
+use crate::table::Merge;
+
+impl super::CellInfo {
+    fn markers(&self) -> Merge {
+        Merge {
+            grid_span: self.grid_span,
+            row_span: self.row_span,
+            h_merge: self.h_merge,
+            v_merge: self.v_merge,
+        }
+    }
+}
+
+impl Grid {
+    pub(super) fn validate_merges(&self, operation: &'static str) -> Result<()> {
+        let damaged = || {
+            crate::Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                operation,
+                "the table's merge spans and covered cells disagree",
+            )
+        };
+        // Each column remembers the first row free of an earlier rectangle.
+        // Check the bounds and overlap before walking a span from the file.
+        let mut until = vec![0; self.columns.len()];
+        for (r, row) in self.rows.iter().enumerate() {
+            for (c, cell) in row.cells.iter().enumerate() {
+                if until[c] > r {
+                    continue;
+                }
+                let anchor = cell.markers();
+                if anchor.h_merge || anchor.v_merge || anchor.grid_span == 0 || anchor.row_span == 0
+                {
+                    return Err(damaged());
+                }
+                if anchor.grid_span == 1 && anchor.row_span == 1 {
+                    continue;
+                }
+                let width = anchor.grid_span as usize;
+                let height = anchor.row_span as usize;
+                if width > until.len() - c
+                    || height > self.rows.len() - r
+                    || until[c..c + width].iter().any(|&end| end > r)
+                {
+                    return Err(damaged());
+                }
+                until[c..c + width].fill(r + height);
+                for y in 0..anchor.row_span {
+                    for x in 0..anchor.grid_span {
+                        let actual = self.rows[r + y as usize].cells[c + x as usize].markers();
+                        if !anchor.accepts(x, y, actual) {
+                            return Err(damaged());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}

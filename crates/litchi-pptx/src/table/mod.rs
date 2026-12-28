@@ -2,6 +2,7 @@
 
 pub(crate) mod border;
 mod layout;
+mod merge;
 pub use border::{CellBorder, CellEdge};
 pub use layout::Layout;
 
@@ -58,7 +59,7 @@ impl GridNode {
 }
 
 /// Semantic merge attributes shared by table edit admission and grid surgery.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Merge {
     pub(crate) grid_span: u32,
     pub(crate) row_span: u32,

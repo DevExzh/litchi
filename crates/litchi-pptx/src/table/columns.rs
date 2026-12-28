@@ -108,12 +108,12 @@ struct CellInfo {
 impl CellInfo {
     /// Whether the cell is a horizontal merge's first or covered cell.
     const fn horizontal(&self) -> bool {
-        self.grid_span > 1 || self.h_merge
+        self.grid_span != 1 || self.h_merge
     }
 
     /// Whether the cell is a vertical merge's first or covered cell.
     const fn vertical(&self) -> bool {
-        self.row_span > 1 || self.v_merge
+        self.row_span != 1 || self.v_merge
     }
 }
 
@@ -250,11 +250,13 @@ impl Grid {
 
     /// Refuse a merged table whose rows do not hold one cell per column.
     fn require_regular(&self, operation: &'static str) -> Result<()> {
-        if (self.merged() || self.vertically_merged())
-            && self
-                .rows
-                .iter()
-                .any(|row| row.cells.len() != self.columns.len())
+        if !self.merged() && !self.vertically_merged() {
+            return Ok(());
+        }
+        if self
+            .rows
+            .iter()
+            .any(|row| row.cells.len() != self.columns.len())
         {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -262,7 +264,7 @@ impl Grid {
                 "a merged table's rows do not hold one cell per grid column",
             ));
         }
-        Ok(())
+        self.validate_merges(operation)
     }
 }
 
