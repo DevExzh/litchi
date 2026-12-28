@@ -1,0 +1,177 @@
+//! Cached OpenFormula results travel with the same splices as their references.
+
+use super::{File, Must, NewNode, part, prop, structure::packed};
+use litchi_ops::{BatchItem, BatchMode, Placement};
+
+fn cell(formula: &str, n: u32) -> String {
+    let f = if formula.is_empty() {
+        String::new()
+    } else {
+        format!(r#" table:formula="of:={formula}""#)
+    };
+    format!(
+        r#"<table:table-cell{f} office:value-type="float" office:value="{n}" calcext:value-type="float"><text:p>{n}</text:p></table:table-cell>"#
+    )
+}
+
+fn sheet(refs: &str, names: &str) -> File {
+    let rows = (1..=6)
+        .map(|i| {
+            format!(
+                "<table:table-row>{}{}{}{}</table:table-row>",
+                cell("", i),
+                cell("", 10 * i),
+                cell("ROW()", i),
+                cell("COLUMN()", 4)
+            )
+        })
+        .collect::<String>();
+    packed(&format!(r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="Data"><table:table-column table:number-columns-repeated="4"/>{rows}</table:table><table:table table:name="Refs">{refs}</table:table>{names}</office:spreadsheet></office:body></office:document-content>"#)).must()
+}
+
+fn pos(i: usize) -> Placement<'static> {
+    Placement::Position(litchi_core::Position::new(i))
+}
+
+fn cache(file: &File, path: &str) -> Option<String> {
+    prop(file, path, "cachedValue")
+}
+
+#[test]
+fn insert_updates_plain_numeric_results_and_preserves_unaffected_bytes() {
+    let stable = cell("SUM([Data.A1:.A6])", 21).replace(" office:value=", "   office:value=");
+    let refs = format!(
+        "<table:table-row>{}{}{}{}{stable}</table:table-row>",
+        cell("MATCH(4;[Data.A1:.A6];0)", 4),
+        cell("INDEX([Data.A1:.A6];4)", 4),
+        cell("ROWS([Data.A1:.A6])", 6),
+        cell("COUNTBLANK([Data.A1:.A6])", 0)
+    );
+    let file = sheet(&refs, "");
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(2)))
+        .must()
+        .file;
+    for (path, n) in [
+        ("/Refs/A1", "5"),
+        ("/Refs/B1", "3"),
+        ("/Refs/C1", "7"),
+        ("/Refs/D1", "1"),
+        ("/Data/C4", "4"),
+    ] {
+        assert_eq!(cache(&changed, path).as_deref(), Some(n), "{path}");
+    }
+    let xml = part(&changed, "content.xml");
+    assert!(xml.contains(&stable.replace("A6", "A7")));
+    assert!(xml.contains(&cell("COLUMN()", 4)));
+    assert!(xml.contains(&cell("MATCH(4;[Data.A1:.A7];0)", 5)));
+    let cut = file.remove("/Data/row[3]").must();
+    assert_eq!(cache(&cut, "/Refs/A1").as_deref(), Some("3"));
+    assert_eq!(cache(&cut, "/Refs/B1").as_deref(), Some("5"));
+    assert_ne!(cache(&cut, "/Refs/E1").as_deref(), Some("21"));
+    let moved = file.move_to("/Data/row[1]", pos(4)).must();
+    assert_eq!(cache(&moved, "/Refs/A1").as_deref(), Some("3"));
+}
+
+#[test]
+fn indirect_reads_names_intersections_and_chains_lose_both_caches() {
+    let names = r#"<table:named-expressions><table:named-expression table:name="NOff" table:base-cell-address="$Data.$A$1" table:expression="of:=OFFSET([$Data.$B$1];4;0)"/><table:named-range table:name="Values" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$2:.$A$6"/></table:named-expressions>"#;
+    let refs = format!(
+        "<table:table-row>{}{}{}{}</table:table-row><table:table-row>{}{}{}{}</table:table-row>",
+        cell("[.B1]+1", 51),
+        cell("SUM(NOff)", 50),
+        cell("INDIRECT(&quot;Data.B5&quot;)", 50),
+        cell("SUM([.A1:.C1])", 151),
+        cell("[Data.A2:.A6]*1", 2),
+        cell("ABS(Values)", 2),
+        cell("ROW([Data.A2])", 2),
+        cell("SUM(Values)", 20)
+    );
+    let file = sheet(&refs, names);
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(1)))
+        .must()
+        .file;
+    for path in [
+        "/Refs/A1", "/Refs/B1", "/Refs/C1", "/Refs/D1", "/Refs/A2", "/Refs/B2",
+    ] {
+        assert_eq!(cache(&changed, path), None, "{path}");
+    }
+    let xml = part(&changed, "content.xml");
+    assert!(!xml.contains("151"));
+    assert!(xml.contains(&cell("SUM(Values)", 20)));
+    assert_eq!(cache(&changed, "/Refs/C2").as_deref(), Some("3"));
+}
+
+#[test]
+fn column_changes_matrix_followers_and_repeated_cells() {
+    let matrix=cell("TRANSPOSE([Data.A1:.D1])",1).replace(" table:formula",r#" table:number-matrix-columns-spanned="1" table:number-matrix-rows-spanned="4" table:formula"#);
+    let repeats = cell("COLUMNS([Data.A1:.D1])", 4).replace(
+        " table:formula",
+        r#" table:number-columns-repeated="3" table:formula"#,
+    );
+    let refs = format!(
+        r#"<table:table-row>{matrix}{}</table:table-row><table:table-row>{}</table:table-row><table:table-row>{}</table:table-row><table:table-row>{}</table:table-row><table:table-row table:number-rows-repeated="3">{repeats}</table:table-row>"#,
+        cell("[.A2]+1", 11),
+        cell("", 10),
+        cell("", 1),
+        cell("", 4)
+    );
+    let file = sheet(&refs, "");
+    let changed = file
+        .add("/Data", NewNode::wire("col").at(pos(1)))
+        .must()
+        .file;
+    let xml = part(&changed, "content.xml");
+    let refs = xml.split("table:name=\"Refs\"").nth(1).unwrap();
+    assert!(!refs.contains(">10<") && !refs.contains(">11<"), "{refs}");
+    assert!(refs.contains("number-rows-repeated=\"3\""));
+    assert_eq!(cache(&changed, "/Refs/C7").as_deref(), Some("5"));
+    assert_eq!(cache(&changed, "/Data/E1").as_deref(), Some("5"));
+    assert_eq!(
+        cache(&file.remove("/Data/col[C]").must(), "/Data/C1").as_deref(),
+        Some("3")
+    );
+}
+
+#[test]
+fn ordered_inserts_match_single_edits_and_undo_exactly() {
+    let file = sheet(
+        &format!(
+            "<table:table-row>{}{}</table:table-row>",
+            cell("ROWS([Data.A1:.A6])", 6),
+            cell("[.A1]+1", 7)
+        ),
+        "",
+    );
+    let add = |i| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/Data".into());
+        item.kind = Some("row".into());
+        item.index = Some(i);
+        item
+    };
+    let items = [1, 3, 4].map(add);
+    let mut single = file.clone();
+    for item in items.clone() {
+        single = single.apply(item).must().file().clone();
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let group = file.batch(items.clone(), mode).must();
+        assert_eq!(
+            part(group.file(), "content.xml"),
+            part(&single, "content.xml")
+        );
+        assert_eq!(cache(group.file(), "/Refs/A1").as_deref(), Some("9"));
+        assert_eq!(
+            group
+                .patch()
+                .inverse()
+                .apply(group.file())
+                .must()
+                .to_bytes()
+                .must(),
+            file.to_bytes().must()
+        );
+    }
+}
