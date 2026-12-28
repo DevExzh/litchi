@@ -228,38 +228,64 @@ impl Shift<'_> {
                     Ok((n, base + span.start..base + span.end))
                 };
                 let (r, c) = (axis("row")?, axis("col")?);
-                Ok((
-                    self.inside(r.0, c.0, r.0, c.0),
-                    if self.rows { r } else { c },
-                ))
-            };
-            let (inside, (old, span)) = marker("from").map_err(unsupported)?;
-            let project = |n, inside| {
-                if inside {
-                    self.point(n)
-                        .ok_or_else(|| unsupported("deleted drawing anchor"))
+                let off = if self.rows { "rowOff" } else { "colOff" };
+                let offset = children.child(off).map(|_| axis(off)).transpose()?;
+                Ok(if self.rows {
+                    (c.0, r, offset)
                 } else {
-                    Ok(n)
+                    (r.0, c, offset)
+                })
+            };
+            let (first, (old, span), start_offset) = marker("from").map_err(unsupported)?;
+            let (lo, hi) = self.bounds().ok_or_else(super::invalid)?;
+            if !(lo..=hi).contains(&first) {
+                continue;
+            }
+            let new = self.boundary(old);
+            let clipped = self.point(old).is_none();
+            let mut reset = |offset: Option<(u32, std::ops::Range<usize>)>| {
+                if let Some((n, range)) = offset
+                    && n != 0
+                {
+                    edits.push((range, "0".to_owned()));
                 }
             };
-            let new = project(old, inside)?;
-            if old != new {
-                edits.push((span, new.to_string()));
-            }
             if anchor.name == b"twoCellAnchor" {
-                let (last, (edge, tail)) = marker("to").map_err(unsupported)?;
+                let (last, (edge, tail), end_offset) = marker("to").map_err(unsupported)?;
+                // The trailing marker is the far boundary. Excel leaves
+                // a resizable drawing spanning other strips in place.
+                if mode != b"oneCell" && last > hi + 1 {
+                    continue;
+                }
                 let end = if mode == b"oneCell" {
+                    if clipped {
+                        if start_offset.as_ref().map(|v| v.0) != end_offset.as_ref().map(|v| v.0) {
+                            return Err(unsupported("cannot preserve drawing size at the cut"));
+                        }
+                        reset(end_offset);
+                    }
                     edge.checked_sub(old - new)
                         .ok_or_else(|| unsupported("invalid drawing anchor"))?
                 } else {
-                    project(edge, last)?
+                    if self.point(edge).is_none() {
+                        reset(end_offset);
+                    }
+                    self.boundary(edge)
                 };
-                if end < new {
-                    return Err(unsupported("reversed drawing anchor"));
+                if end < new || (end == new && clipped && self.point(edge).is_none()) {
+                    return Err(unsupported("collapsed drawing anchor"));
+                }
+                if clipped {
+                    reset(start_offset);
                 }
                 if edge != end {
                     edits.push((tail, end.to_string()));
                 }
+            } else if clipped {
+                reset(start_offset);
+            }
+            if old != new {
+                edits.push((span, new.to_string()));
             }
         }
         splice(bytes, edits.0)
@@ -336,6 +362,24 @@ mod tests {
             drawing
                 .replace(">5<", ">3<")
                 .replace(">10<", ">8<")
+                .as_bytes()
+        );
+    }
+
+    #[test]
+    fn resizable_anchor_stays_whole_across_a_partial_shift() {
+        let drawing = r#"<wsDr><twoCellAnchor><from><col>1</col><row>2</row><rowOff>20</rowOff></from><to><col>5</col><row>6</row></to><pic/></twoCellAnchor></wsDr>"#;
+        assert_eq!(
+            up().anchors(drawing.as_bytes()).unwrap(),
+            drawing.as_bytes()
+        );
+        let within = drawing.replace("<col>5", "<col>3");
+        assert_eq!(
+            up().anchors(within.as_bytes()).unwrap(),
+            within
+                .replace(">2<", ">1<")
+                .replace(">20<", ">0<")
+                .replace(">6<", ">4<")
                 .as_bytes()
         );
     }
