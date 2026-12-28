@@ -24,7 +24,11 @@ impl<'a> Stack<'a> {
             // Group members may follow as a separate, optional block.
             for line in [false, true] {
                 for o in objects {
-                    if o.kind() != ObjectKind::Group && is_connector(o) == line {
+                    if is_connector(o) == line
+                        && (o.kind() != ObjectKind::Group
+                            || o.children().len() < 2
+                            || !scene.can_ungroup(xml, o))
+                    {
                         stack.leaves.push((o, false));
                     }
                 }
@@ -60,10 +64,32 @@ impl<'a> Stack<'a> {
                     object,
                     leaves: start..self.leaves.len(),
                 });
-            } else {
+            } else if !fallback {
                 self.leaves.push((object, depth > 0));
             }
         }
+    }
+
+    // Reserve a command for every closing wrapper. Only entire optional
+    // subtrees may leave the list, before any positions have been assigned.
+    pub(super) fn fit_groups(&mut self, room: usize) -> bool {
+        let mut groups: usize = self.levels.iter().map(Vec::len).sum();
+        let mut omitted = false;
+        while groups > 0 && self.leaves.len() + groups > room {
+            let start = self.levels[0].last().expect("outer group").leaves.start;
+            self.leaves.truncate(start);
+            for level in &mut self.levels {
+                while level
+                    .last()
+                    .is_some_and(|group| group.leaves.start >= start)
+                {
+                    level.pop();
+                    groups -= 1;
+                }
+            }
+            omitted = true;
+        }
+        omitted
     }
 
     // A missing drawing can turn an in-order sparse list into one

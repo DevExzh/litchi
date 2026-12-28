@@ -182,6 +182,11 @@ fn group_overflow_keeps_the_required_drawing_order_and_targets() {
             ["Box", "Box", "Arrow", "Forward", "Pair"]
         );
         assert_eq!(objects[4].children().len(), 2);
+        // The operation limit can cut the second slide's group additions,
+        // never a member out of a retained group.
+        let pairs = scene.pages()[1].objects();
+        assert!(!pairs.is_empty());
+        assert!(pairs.iter().all(|p| p.children().len() == 2));
         assert!(objects[0].id().is_some());
         assert_eq!(
             scene.connector_routing(&raw, &objects[3]).targets[0].as_deref(),
@@ -278,5 +283,73 @@ fn many_forward_connections_keep_every_label_target_and_final_slide() {
         }
         assert_eq!(objects[164].text(), story);
         assert_eq!(scene.pages()[1].objects()[0].text(), "EndMarker");
+    }
+}
+
+#[test]
+fn crowded_decks_keep_the_original_command_prefix() {
+    // With fewer slots than stacking edits, the original projection emits
+    // boxes first, then connectors, each in XML order. Extra paint comes last.
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    let mut seed = 63u32;
+    for room in [0, 1, 7] {
+        let mut first = String::new();
+        let mut expected = [Vec::new(), Vec::new()];
+        for i in 0..16 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let line = seed >> 31 != 0;
+            let name = format!("Object{i}");
+            let drawing = if line { LINE } else { BOX };
+            first.push_str(&drawing.replace(
+                if line {
+                    r#"d:name="Arrow""#
+                } else {
+                    r#"d:name="Box""#
+                },
+                &format!(
+                    r#"d:name="{name}" d:z-index="{}" d:style-name="color""#,
+                    seed % 6
+                ),
+            ));
+            expected[usize::from(line)].push(name);
+        }
+        let padding = r#"<d:frame svg:width="3cm" svg:height="2cm"/>"#.repeat(limit - 20 - room);
+        let story = BOX.replace(">x<", ">EndMarker<");
+        let file = two_slides(&first, &format!("{padding}{story}"));
+        let source=String::from_utf8(file.to_bytes().unwrap()).unwrap().replace("<office:automatic-styles>", r##"<office:automatic-styles><style:style style:name="color" style:family="graphic"><style:graphic-properties d:fill="solid" d:fill-color="#123456" d:stroke="solid" svg:stroke-color="#654321"/></style:style>"##);
+        let file = litchi_ops::open_bytes(source.into_bytes()).unwrap();
+        let dump = file.dump().unwrap();
+        let property = |i: usize, name: &'static str| {
+            dump.items()[i]
+                .props
+                .as_ref()
+                .unwrap()
+                .get(litchi_ops::Key::wire(name))
+                .and_then(|v| v.as_text())
+        };
+        for (i, name) in expected.iter().flatten().enumerate() {
+            assert_eq!(property(i + 2, "name"), Some(name.as_str()));
+            assert_eq!(
+                property(
+                    i + 2,
+                    if i < expected[0].len() {
+                        "line"
+                    } else {
+                        "color"
+                    }
+                ),
+                Some("#654321")
+            );
+        }
+        assert_eq!(property(limit - room - 1, "text"), Some("EndMarker"));
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("stacking order"))
+        );
+        if room == 0 {
+            assert!(dump.warnings().iter().any(|w| w.message().contains("fill")));
+        }
+        assert_eq!(dump.items().len(), limit);
     }
 }

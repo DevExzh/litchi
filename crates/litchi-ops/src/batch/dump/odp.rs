@@ -173,17 +173,29 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
             out.add("/", ElementKind::Slide, props)
         }
         let mut targets = Targets::default();
-        let stack = stack::Stack::new(scene, xml, page.objects(), base);
+        let mut stack = stack::Stack::new(scene, xml, page.objects(), base);
+        if let Some(plan) = &fallback
+            && stack.fit_groups(limit.saturating_sub(out.items.len() + plan.additions.len()))
+        {
+            fallback::warn_groups(out, index);
+        }
         let mut runs = [0usize; 2];
         let mut group_start = None;
         if base {
-            let mut seen_line = false;
+            // Required objects are emitted in source order within each kind.
+            // Optional groups follow all required boxes and connectors.
+            let mut previous = 0;
             for object in page.objects() {
-                if object.z_index().is_some() || seen_line && !is_connector(object) {
+                let kind = match object.kind() {
+                    ObjectKind::Group => 2,
+                    ObjectKind::Line | ObjectKind::Connector => 1,
+                    _ => 0,
+                };
+                if object.z_index().is_some() || kind < previous {
                     warn(out, "stacking order beyond replay limits", &path);
                     break;
                 }
-                seen_line |= is_connector(object);
+                previous = kind;
             }
         }
         let len = stack.leaves.len();
@@ -327,7 +339,7 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
                             file,
                             &style,
                             &mut paint,
-                            outlines,
+                            outlines || required && line,
                             fills && !line,
                             line.then_some(&mut effects),
                         );
@@ -432,8 +444,17 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
                 if let Some(Value::Text(t)) = shape {
                     put(&mut props, "shape", PropValue::Text(t));
                 }
-                if required && object.style_name().is_some() {
-                    fallback::pen(file, object, &mut props);
+                // The original connector add puts color and width between
+                // the preset and endpoints. Reuse the resolved stroke.
+                if required
+                    && object.style_name().is_some()
+                    && let Some(paint) = direct
+                {
+                    for key in ["color", "lineWidth"] {
+                        if let Some(value) = paint.get(Key::canonical(key)) {
+                            put(&mut props, key, value.clone());
+                        }
+                    }
                 }
                 for (i, end) in ends.into_iter().enumerate() {
                     if let Some((n, site)) = end {

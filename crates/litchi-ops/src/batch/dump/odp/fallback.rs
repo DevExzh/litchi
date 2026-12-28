@@ -1,8 +1,8 @@
-//! The boxes-first ODP list is the compatibility floor. Its admission
-//! charges and command order are independent of every proposed addition.
+//! Preserve the original boxes-first command list. Only additions after
+//! that list participate in the trial's search for optional items.
 use super::super::{BatchItem, trial};
-use super::{Object, Out, PropValue, Props, Value, connector, put, warn};
-use crate::{format::odp::Odp, transaction::SemanticLimits, value::LengthContext};
+use super::{Out, Props, warn};
+use crate::transaction::SemanticLimits;
 use std::ops::Range;
 
 #[derive(Default)]
@@ -10,23 +10,8 @@ pub(super) struct Fallback {
     xml: usize,
     package: usize,
     retained: usize,
-    additions: Vec<BatchItem<'static>>,
+    pub(super) additions: Vec<BatchItem<'static>>,
     groups: Vec<(Range<usize>, usize)>,
-}
-
-// These two connector properties follow the preset and precede its ends
-// in the original add. The other stroke fields belong to an optional set.
-pub(super) fn pen(file: &Odp, object: &Object, props: &mut Props<'static>) {
-    let cache = connector::Properties::default();
-    for (offset, key) in ["color", "lineWidth"].into_iter().enumerate() {
-        match cache.get(file, object, connector::COLOR + offset) {
-            Some(Value::Text(t)) => put(props, key, PropValue::Text(t)),
-            Some(Value::Length(l)) if l.coerced_in(LengthContext::LineWidth).is_some() => {
-                put(props, key, PropValue::Length(l))
-            },
-            _ => {},
-        }
-    }
 }
 
 impl Fallback {
@@ -147,7 +132,7 @@ impl Fallback {
     }
 }
 
-fn warn_groups(out: &mut Out, page: usize) {
+pub(super) fn warn_groups(out: &mut Out, page: usize) {
     warn(
         out,
         "groups and their members beyond replay limits",
