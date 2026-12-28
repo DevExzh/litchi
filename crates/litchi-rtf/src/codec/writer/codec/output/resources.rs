@@ -527,7 +527,11 @@ impl<W: Write + ?Sized> Writer<W> {
         self.write_control_word("leveltext", None)?;
         self.write_hex_byte(count)?;
         for ch in text.chars() {
-            if u32::from(ch) <= u8::MAX.into() && (ch.is_control() || !ch.is_ascii()) {
+            // Word reads the named \bullet control in a length-prefixed
+            // level as a null character. Spell the marker as one UTF-16 unit.
+            if self.new_list_markers && ch == '•' {
+                self.write_str(r"\u8226 ?")?;
+            } else if u32::from(ch) <= u8::MAX.into() && (ch.is_control() || !ch.is_ascii()) {
                 self.write_hex_byte(ch as u8)?;
             } else {
                 let mut buffer = [0; 4];

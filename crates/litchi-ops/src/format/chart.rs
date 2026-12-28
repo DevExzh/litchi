@@ -35,6 +35,7 @@ mod compatibility_tests;
 pub(crate) mod defaults;
 pub(super) mod formatting;
 mod plot;
+mod preset;
 mod series;
 #[cfg(all(test, feature = "docx", feature = "pptx", feature = "xlsx"))]
 mod type_changes;
@@ -344,6 +345,7 @@ pub(crate) enum FormatKey {
     UnderflowBin,
     QuartileMethod,
     ParentLabelLayout,
+    Preset,
     Series(u8),
     SecondaryAxis,
 }
@@ -579,6 +581,7 @@ pub(crate) struct ChartTable<S, const N: usize, const A: usize> {
 use formatting::extra_alias;
 
 fn format_index(key: &str) -> Option<usize> {
+    let key = if preset::is_key(key) { "preset" } else { key };
     const ORDER: [usize; FORMAT_PROPS.len()] = {
         let mut names = [""; FORMAT_PROPS.len()];
         let mut i = 0;
@@ -764,6 +767,7 @@ const CORE_FORMATS: &[(FormatKey, PropSpec)] = &[
         FormatKey::ParentLabelLayout,
         read_write("parentLabelLayout", ValueType::Text),
     ),
+    (FormatKey::Preset, write_only("preset", ValueType::Text)),
 ];
 
 /// Keep the published formatting indices. New axis shortcuts follow the
@@ -1226,6 +1230,7 @@ impl AddProps {
         self.requested.push(key);
         let appearance = &mut self.appearance;
         match key {
+            FormatKey::Preset => return self.preset(value),
             FormatKey::Formatting(field) => {
                 return formatting::assign(self.formatting.get_or_insert_default(), field, value);
             },
@@ -1509,7 +1514,7 @@ impl AddProps {
                 series.color = entry.color;
             }
         }
-        let mut data = self.data.ok_or_else(|| {
+        let mut data = self.data.take().ok_or_else(|| {
             Error::new(Code::MissingProperty, "a chart needs data")
                 .with_property_wire("data")
                 .with_suggestion("pass data=Name:1,2,3;Other:4,5,6")
@@ -1531,6 +1536,7 @@ impl AddProps {
             data = vec![Series::new("Series 1", values)];
         }
         let mut spec = Spec::new(variant);
+        self.finish_preset(&mut spec, data.len());
         if let Some(title) = self.title {
             spec = spec.with_title(title);
         }
@@ -1669,7 +1675,7 @@ fn title_text(title: Option<&TitleText>) -> Option<String> {
 
 /// The fill color of a series' shape properties.
 fn series_color(series: &litchi_drawingml::chart::Series) -> Option<String> {
-    let bytes = series.shape_properties.as_ref()?.as_xml();
+    let bytes = series.color_properties()?.as_xml();
     let xml = String::from_utf8_lossy(bytes);
     if xml.contains("alpha") {
         use super::chart_attr::get;
@@ -1993,7 +1999,7 @@ pub(crate) fn format_value(spec: &Spec, key: FormatKey) -> Option<crate::node::V
     let int = |value: u32| Value::Int(i64::from(value));
     let number = |value: f64| Value::number(value);
     Some(match key {
-        FormatKey::Axis(_) | FormatKey::Formatting(_) => return None,
+        FormatKey::Axis(_) | FormatKey::Formatting(_) | FormatKey::Preset => return None,
         FormatKey::Colors => {
             let colors: Vec<String> = if appearance.colors.is_empty() {
                 spec.series()
@@ -2325,6 +2331,13 @@ impl ChartEdit {
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
         let variant = self.rebuild.as_ref().map(Spec::variant).or(summary.variant);
+        if key == FormatKey::Preset {
+            if self.requested.contains(&key) {
+                return Err(Assigned::duplicate("preset", property));
+            }
+            self.requested.push(key);
+            return self.preset(summary, value);
+        }
         if defaults::skip_set(variant, key, value)? {
             return Ok(());
         }
@@ -2635,6 +2648,10 @@ impl ChartEdit {
         if let Some(change) = self.formatting {
             let chart = edit.value();
             change.check_chart(chart, chart.title.is_some(), chart.legend.is_some())?;
+            if change.gap.is_some() || change.labels.is_some() || change.vary.is_some() {
+                edit.set_group_style(change.gap, change.labels, change.vary)
+                    .map_err(|error| native(error, "preset"))?;
+            }
             edit.format(&change.format)
                 .map_err(|error| native(error, change.property()))?;
         }
@@ -2702,6 +2719,12 @@ impl ChartEdit {
                 None => edit.set_series_data(source.index, source.target, &cache.points, None),
             }
             .map_err(|e| (source.key, e))?;
+        }
+        if let Some(style) = &self.formatting {
+            for (i, &color) in style.slices.iter().enumerate() {
+                edit.format_series(None, SeriesFormat::SliceColor(i as u32, color))
+                    .map_err(|e| ("preset", e))?;
+            }
         }
         for &(index, key, change) in &self.formats {
             edit.format_series(index, change).map_err(|e| (key, e))?;

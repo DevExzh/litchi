@@ -18,6 +18,9 @@ pub(super) fn emit(
         return Ok(());
     };
     let mut references = Vec::new();
+    let mut template_priority = false;
+    let mut preceding = out.items.len();
+    let mut adds_alias = false;
     // The first style and key that the replay will not have.
     let mut skipped = None;
     let mut skip = |style, key| {
@@ -58,10 +61,15 @@ pub(super) fn emit(
             && s.paragraph_sprms().is_none_or(<[u8]>::is_empty)
             && s.base_style.is_none()
             && s.next_style == s.index
+            && !s.flags.quick_format
+            && !s.flags.semi_hidden
+            && !s.flags.unhide_when_used
+            && !s.flags.locked
             && s.post_2000
                 .as_ref()
-                .is_none_or(|p| p.linked_style.is_none())
+                .is_none_or(|p| p.linked_style.is_none() && p.priority == 0)
         {
+            template_priority |= s.post_2000.is_some();
             continue;
         }
         let id = style_id(&node)?;
@@ -97,7 +105,7 @@ pub(super) fn emit(
             } else {
                 Command::Add
             },
-            &["basedOn", "next", "linked"],
+            &["basedOn", "next", "linked", "direction"],
         )?;
         let separate = props.get(Key::wire("font.hAnsi")) != props.get(Key::wire("font"));
         // The reader accepts duplicate display names and disambiguates
@@ -129,6 +137,13 @@ pub(super) fn emit(
         if let Some((original, _)) = default {
             out.set(&format!("/styles/{original}"), props);
         } else {
+            if !unnamed && !adds_alias && sheet.header().stdf_size == 18 {
+                adds_alias = !s
+                    .name
+                    .chars()
+                    .filter(|c| c.is_alphanumeric())
+                    .eq(id.chars());
+            }
             out.add("/styles", ElementKind::Style, props);
         }
         if s.aliases.iter().any(|alias| *alias != id) {
@@ -148,6 +163,31 @@ pub(super) fn emit(
             known.push(id.clone());
             references.push((s, id));
         }
+    }
+    // Adding an id as an alias extends every short prefix with zero.
+    // Avoid introducing new assignments on a second dump of that replay.
+    if adds_alias {
+        out.items.retain_mut(|item| {
+            if preceding > 0 {
+                preceding -= 1;
+                return true;
+            }
+            if let Some(props) = &mut item.props {
+                props.retain(&mut |key, value| {
+                    key != "uiPriority" || !matches!(value, crate::PropValue::Int(0))
+                });
+                // A template can have just a reference, emitted below.
+                return !props.is_empty();
+            }
+            true
+        });
+    }
+    // Any priority extends all template slots with zero. Preserve the
+    // extended prefix even when neither template has other assignments.
+    if template_priority && references.is_empty() {
+        let mut props = Props::new();
+        props.push(Key::wire("uiPriority"), 0_i64);
+        out.set("/styles/Normal", props);
     }
     for (s, id) in references {
         let mut props = Props::new();
@@ -191,11 +231,6 @@ fn lost(s: &StyleDefinition) -> Option<&'static str> {
     let f = &s.flags;
     Some(match () {
         () if s.invariant_id != 0xffe => "customStyle",
-        () if s.post_2000.as_ref().is_some_and(|p| p.priority != 0) => "uiPriority",
-        () if f.quick_format => "qFormat",
-        () if f.semi_hidden => "semiHidden",
-        () if f.unhide_when_used => "unhideWhenUsed",
-        () if f.locked => "locked",
         () if f.hidden => "hidden",
         () if f.auto_redefine => "autoRedefine",
         () => return None,
