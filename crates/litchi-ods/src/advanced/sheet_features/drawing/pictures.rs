@@ -21,25 +21,29 @@ pub(crate) fn insert(
     if !direct.iter().map(|p| p.cell).is_sorted() {
         return invalid("picture anchors are out of order");
     }
-    let mut rows = 0;
-    let mut previous = Vec::with_capacity(frames.len());
-    for (_, placement) in frames {
-        previous.push(rows);
-        if let Some((row, _)) = placement.cell {
-            rows = rows.max(row.saturating_add(1));
-        }
-    }
+    // Dumps already arrive in sheet order. Only out-of-order commands
+    // need a second order and a prefix sum for their intermediate paths.
     let mut order: Vec<_> = (0..frames.len()).collect();
-    order.sort_unstable_by_key(|&i| (frames[i].1.cell, i));
+    let mut previous = Vec::new();
+    let mut counts = Vec::new();
+    if !frames.iter().map(|(_, p)| p.cell).is_sorted() {
+        let mut rows = 0;
+        previous.reserve(frames.len());
+        for (_, placement) in frames {
+            previous.push(rows);
+            if let Some((row, _)) = placement.cell {
+                rows = rows.max(row.saturating_add(1));
+            }
+        }
+        litchi_core::private::sort_by_key(&mut order, |&i| frames[i].1.cell);
+        counts.resize(frames.len() + 1, 0usize);
+    }
     let mut edits = Vec::new();
     let mut header = String::new();
     let mut positions = vec![(0, 0); frames.len()];
     let mut cells = Vec::new();
     let mut size = 0usize;
     let mut count = 0;
-    // The prefix sum over wire indexes counts just the frames that already
-    // existed when this command returned its path. Formatting uses the final index.
-    let mut counts = vec![0usize; frames.len() + 1];
     for group in order.chunk_by(|&a, &b| frames[a].1.cell == frames[b].1.cell) {
         let cell = frames[group[0]].1.cell;
         let before = direct.partition_point(|p| p.cell <= cell);
@@ -56,19 +60,24 @@ pub(crate) fn insert(
                 return invalid("ODS picture markup exceeds the package limit");
             }
             markup.push_str(&element);
-            let mut at = i;
-            let mut index = before;
-            while at > 0 {
-                index += counts[at];
-                at &= at - 1;
+            let final_index = before + count;
+            let mut index = final_index;
+            if !counts.is_empty() {
+                // Count earlier commands among the pictures before this one.
+                index = before;
+                let mut at = i;
+                while at > 0 {
+                    index += counts[at];
+                    at &= at - 1;
+                }
+                at = i + 1;
+                while at < counts.len() {
+                    counts[at] += 1;
+                    at += at & at.wrapping_neg();
+                }
             }
-            positions[i] = (index, before + count);
+            positions[i] = (index, final_index);
             count += 1;
-            at = i + 1;
-            while at < counts.len() {
-                counts[at] += 1;
-                at += at & at.wrapping_neg();
-            }
         }
         match cell {
             Some((row, column)) => cells.push(anchor::Insertion {
@@ -76,7 +85,7 @@ pub(crate) fn insert(
                 column,
                 element: markup,
                 index: group[0],
-                previous_rows: previous[group[0]],
+                previous_rows: previous.get(group[0]).copied().unwrap_or(0),
             }),
             // Expand an empty table only once, including both page and cell anchors.
             None if spans[table].tag_end == spans[table].end => {

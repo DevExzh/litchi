@@ -185,12 +185,9 @@ pub(super) fn insert_cells(
         // A row padded by an earlier addition starts with one blank cell.
         // Appending a one-column gap writes an explicit repeat of one;
         // splitting a larger gap leaves the repeat implicit.
-        let mut wire: Vec<_> = group
-            .iter()
-            .map(|c| (c.index, c.column, c.previous_rows))
-            .collect();
-        wire.sort_unstable();
-        if r.is_none() && wire[0].2 > row {
+        let mut wire: Vec<_> = group.iter().collect();
+        litchi_core::private::sort_by_key(&mut wire, |c| c.index);
+        if r.is_none() && wire[0].previous_rows > row {
             if group[0].column != 0 {
                 tail.push_str("<table:table-cell/>");
             }
@@ -198,7 +195,8 @@ pub(super) fn insert_cells(
         }
         let mut ones = Vec::new();
         let mut width = next;
-        for (_, col, _) in wire {
+        for cell in wire {
+            let col = cell.column;
             if row >= MAX_ROWS || col >= MAX_COLUMNS {
                 return invalid("the anchor is outside the worksheet");
             }
