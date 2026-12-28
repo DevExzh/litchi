@@ -150,13 +150,17 @@ fn results(
     text: Option<&str>,
     limits: &SemanticLimits,
 ) -> Vec<xlsx::Value> {
+    if limits.array_cache_bytes == 0 {
+        return Vec::new();
+    }
     text.and_then(|f| {
         crate::calc::array::results(
             &crate::File::Xlsx(file.clone()),
             sheet,
             area,
             f,
-            limits.max_staged_bytes(),
+            limits.max_staged_bytes().min(limits.array_cache_bytes),
+            limits.array_cache_bytes != usize::MAX,
         )
     })
     .unwrap_or_default()

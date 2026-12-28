@@ -5,6 +5,11 @@ use crate::format::xlsx::{BatchStage, Outcomes};
 use crate::{BatchItem, File};
 
 impl Edit {
+    #[cfg(feature = "eval")]
+    pub(crate) fn array_cache_budget(&mut self, bytes: usize) {
+        self.limits.array_cache_bytes = bytes;
+    }
+
     pub(crate) fn shift_cells(
         &mut self,
         path: crate::path::PathArg<'_>,

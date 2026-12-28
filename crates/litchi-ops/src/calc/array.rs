@@ -14,10 +14,47 @@ pub(crate) fn results(
     area: Rect,
     formula: &str,
     mut budget: usize,
+    later: bool,
 ) -> Option<Vec<Value>> {
     let (expr, projected) = plan(formula, area)?;
     let grid = Grid::new(file, &Options::new(), true).ok()?;
     let mut loaded = grid.load(sheet).ok()?;
+    // Recalculation clears formula caches in the engine grid. Inspect the
+    // source records separately before trusting the evaluator's answer.
+    let mut remaining = grid.max_cells;
+    let mut pending = references(&expr)?;
+    let mut formulas = grid.max_depth;
+    while let Some(input) = pending.pop() {
+        if overlap(input, area) {
+            return None;
+        }
+        remaining = remaining
+            .checked_sub((input.rows() as usize).checked_mul(input.columns() as usize)?)?;
+        for row in input.start().row().get()..input.end().0 {
+            for col in input.start().column().get()..input.end().1 {
+                let coord = (row + 1, col + 1);
+                if loaded.is_result_follower(coord.0, coord.1) {
+                    return None;
+                }
+                if let Ok(i) = loaded
+                    .formulas
+                    .binary_search_by_key(&(row, col), |(r, c, _)| (*r, *c))
+                {
+                    let stored = &loaded.formulas[i].2;
+                    if stored.cached.is_none() || stored.volatile {
+                        return None;
+                    }
+                    formulas = formulas.checked_sub(1)?;
+                    let nested = inputs(&stored.text)?;
+                    if later && !nested.is_empty() {
+                        return None;
+                    }
+                    pending.extend(nested);
+                }
+                loaded.cells.get(&coord)?;
+            }
+        }
+    }
     loaded.pending_array = Some(area);
     let start = area.start();
     let count = area.rows() as usize * area.columns() as usize;
@@ -104,4 +141,44 @@ pub(crate) fn plan(formula: &str, area: Rect) -> Option<(Expr, bool)> {
     }
     let parsed = litchi_eval::parser::parse_expression("", &normalize(formula))?;
     scalar_inputs(&parsed).then_some((expr, false))
+}
+
+pub(crate) fn inputs(text: &str) -> Option<Vec<Rect>> {
+    references(&text::parse(text).ok()?)
+}
+
+fn references(expr: &Expr) -> Option<Vec<Rect>> {
+    use litchi_sheet::formula::SheetScope;
+    let mut inputs = Vec::new();
+    let mut known = true;
+    expr.walk(&mut |e| {
+        if let Expr::Reference(r) = e {
+            let (a, b) = match r.target {
+                Target::Cell(at) => (at, at),
+                Target::Area(a, b) => (a, b),
+                _ => {
+                    known = false;
+                    return;
+                },
+            };
+            known &= matches!(r.scope, SheetScope::Local);
+            if let Ok(start) = litchi_xlsx::Address::at(a.row, a.column)
+                && let Ok(rect) = Rect::new(start, b.row + 1, b.column + 1)
+            {
+                inputs.push(rect);
+            } else {
+                known = false;
+            }
+        } else if matches!(e, Expr::Name(_) | Expr::Structured(_)) {
+            known = false;
+        }
+    });
+    known.then_some(inputs)
+}
+
+pub(crate) fn overlap(a: Rect, b: Rect) -> bool {
+    a.start().row().get() < b.end().0
+        && a.start().column().get() < b.end().1
+        && b.start().row().get() < a.end().0
+        && b.start().column().get() < a.end().1
 }

@@ -60,6 +60,48 @@ impl<'a, 'i> Input<'a, 'i> {
         }
     }
 
+    /// Only look ahead through a bounded tail of direct array assignments.
+    /// These commands never join a row or scalar group. An unknown tail
+    /// leaves calculation to Excel, including for an earlier literal input.
+    #[cfg(feature = "eval")]
+    pub(super) fn array_budget(
+        &mut self,
+        formula: &str,
+        limits: crate::transaction::SemanticLimits,
+    ) -> usize {
+        let mut bytes = 0usize;
+        while let Some((i, item)) = self.source.peek() {
+            bytes = bytes.saturating_add(input_bytes(item));
+            if *i >= limits.max_operations()
+                || self.cells.len() >= 32
+                || bytes > limits.max_staged_bytes()
+                || array_target(item).is_none()
+            {
+                return 0;
+            }
+            self.cells
+                .push_back(self.source.next().expect("peeked array"));
+        }
+        if self.cells.is_empty() {
+            return usize::MAX;
+        }
+        let Some(inputs) = crate::calc::array::inputs(formula) else {
+            return 0;
+        };
+        for (_, item) in &self.cells {
+            let Some(target) = array_target(item) else {
+                return 0;
+            };
+            if inputs
+                .iter()
+                .any(|r| crate::calc::array::overlap(*r, target))
+            {
+                return 0;
+            }
+        }
+        limits.max_snapshot_bytes() / (self.cells.len() + 1) / 8
+    }
+
     #[inline(never)]
     pub(super) fn try_group(
         &mut self,
@@ -300,4 +342,17 @@ fn single(
         Err(error) => return Err(error),
     });
     Ok(())
+}
+
+#[cfg(feature = "eval")]
+fn array_target(item: &BatchItem<'_>) -> Option<litchi_xlsx::Rect> {
+    let props = item.props.as_ref()?;
+    if Verb::of(item) != Verb::Set
+        || props.len() != 1
+        || props.get(crate::Key::wire("arrayformula")).is_none()
+    {
+        return None;
+    }
+    let (_, at) = item.path.as_deref()?.rsplit_once('/')?;
+    litchi_xlsx::Rect::from_a1(at).ok()
 }

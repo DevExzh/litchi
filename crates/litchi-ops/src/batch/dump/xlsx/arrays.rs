@@ -61,10 +61,39 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, start: usize, sheet: usize) 
         write += 1;
     }
     out.items.truncate(write);
+    #[cfg(feature = "eval")]
+    producers_first(&mut arrays);
     for (area, formula) in arrays {
         out.set(
             &format!("/sheet[{sheet}]/{area}"),
             Props::new().with(Key::wire("arrayformula"), formula),
         );
+    }
+}
+
+/// Small dependency graphs can be ordered in place. The batch checks
+/// readiness independently for cycles, unknown inputs and larger sets.
+#[cfg(feature = "eval")]
+fn producers_first(arrays: &mut [(litchi_xlsx::Rect, crate::PropValue<'static>)]) {
+    use crate::calc::array::{inputs, overlap};
+    if arrays.len() > 32 || arrays.len() < 2 {
+        return;
+    }
+    let mut reads: Vec<_> = arrays
+        .iter()
+        .map(|(_, f)| f.as_text().and_then(inputs).unwrap_or_default())
+        .collect();
+    for i in 0..arrays.len() {
+        let Some(ready) = (i..arrays.len()).find(|&k| {
+            reads[k].iter().all(|input| {
+                !arrays[i..]
+                    .iter()
+                    .any(|(output, _)| overlap(*input, *output))
+            })
+        }) else {
+            break;
+        };
+        arrays.swap(i, ready);
+        reads.swap(i, ready);
     }
 }

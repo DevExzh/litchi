@@ -355,3 +355,85 @@ fn array_warning_retry_keeps_the_add_rectangle() {
         }
     }
 }
+
+#[cfg(feature = "eval")]
+#[test]
+fn replay_calculates_producers_before_consumers() {
+    let book = inputs()
+        .set("/Sheet1/C1", props! {Key::wire("arrayformula")=>"3+4"})
+        .unwrap()
+        .set("/Sheet1/B1:B2", props! {Key::wire("arrayformula")=>"C1*2"})
+        .unwrap();
+    assert_eq!(prop(&book, "cachedValue").as_deref(), Some("14"));
+    let dump = book.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(prop(copy.file(), "cachedValue").as_deref(), Some("14"));
+        assert_eq!(
+            copy.file()
+                .get("/Sheet1/B2")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("14")
+        );
+    }
+}
+
+#[cfg(feature = "eval")]
+#[test]
+fn unknown_or_later_inputs_do_not_generate_a_cache() {
+    use litchi_ops::{BatchItem, Props};
+    let mut item = BatchItem::new("set");
+    item.path = Some("/Sheet1/B1:B2".into());
+    item.props = Some(Props::new().with(Key::wire("arrayformula"), "C1*2"));
+    let mut later = BatchItem::new("set");
+    later.path = Some("/Sheet1/C1".into());
+    later.props = Some(Props::new().with(Key::wire("value"), 7));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let book = inputs()
+            .set("/Sheet1/C1", props! {Key::wire("value")=>3})
+            .unwrap();
+        let copy = book.batch([item.clone(), later.clone()], mode).unwrap();
+        assert_eq!(prop(copy.file(), "cachedValue"), None);
+    }
+    for props in [
+        props! {Key::wire("formula")=>"3+4"},
+        props! {Key::wire("arrayformula")=>"SOMEUNKNOWN(A1)"},
+    ] {
+        let book = inputs()
+            .set("/Sheet1/C1", props)
+            .unwrap()
+            .apply(item.clone())
+            .unwrap();
+        assert_eq!(prop(book.file(), "cachedValue"), None);
+    }
+}
+
+#[cfg(feature = "eval")]
+#[test]
+fn cyclic_and_missing_inputs_stay_uncached() {
+    use litchi_ops::{BatchItem, Props};
+    let items = [("/Sheet1/C1", "B1+1"), ("/Sheet1/B1:B2", "C1*2")].map(|(path, text)| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::new().with(Key::wire("arrayformula"), text));
+        item
+    });
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = inputs().batch(&items, mode).unwrap();
+        assert_eq!(result.file().query("cell[cachedValue]").unwrap().count(), 0);
+    }
+    let book = inputs()
+        .set(
+            "/Sheet1/B1:B2",
+            props! {Key::wire("arrayformula")=>"Z1:Z2*2"},
+        )
+        .unwrap();
+    assert_eq!(prop(&book, "cachedValue"), None);
+}
