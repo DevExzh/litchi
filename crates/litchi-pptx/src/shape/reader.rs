@@ -1670,6 +1670,7 @@ impl<'a> Scanner<'a> {
                 record.payload = Some(PayloadRecord {
                     value: Span { start: 0, len: 0 },
                     attribute: PayloadAttribute::Id,
+                    also_linked: false,
                     error: Some(super::raw::Error::Ambiguous),
                 });
             }
@@ -1856,7 +1857,7 @@ impl<'a> Scanner<'a> {
             let link = self.relationship(element, b"link", resolver, PayloadAttribute::Link);
             let payload = match (embed, link) {
                 (Some(mut payload), Some(_)) => {
-                    payload.error = Some(super::raw::Error::Ambiguous);
+                    payload.also_linked = true;
                     Some(payload)
                 },
                 (embed, link) => embed.or(link),
@@ -1895,6 +1896,7 @@ impl<'a> Scanner<'a> {
             active.payload = Some(PayloadRecord {
                 value: Span { start: 0, len: 0 },
                 attribute: PayloadAttribute::Id,
+                also_linked: false,
                 error: Some(super::raw::Error::Ambiguous),
             });
         } else {
@@ -1931,6 +1933,7 @@ impl<'a> Scanner<'a> {
             Some(PayloadRecord {
                 value: Span { start: 0, len: 0 },
                 attribute: attribute_kind,
+                also_linked: false,
                 error: Some(error),
             })
         };
@@ -1969,6 +1972,7 @@ impl<'a> Scanner<'a> {
             found = Some(PayloadRecord {
                 value: span_between(start, end).ok()?,
                 attribute: attribute_kind,
+                also_linked: false,
                 error: None,
             });
         }

@@ -65,7 +65,7 @@ impl<'a> Reference<'a> {
     #[must_use]
     pub fn picture(shape: crate::shape::Shape<'a>) -> Option<Self> {
         use crate::shape::raw;
-        let id = match raw::payload(shape).ok()? {
+        let id = match shape.common().payload().ok()? {
             Some(p) if p.attribute() == raw::PayloadAttribute::Embed => p.relationship_id().ok()?,
             Some(_) => return None,
             None => svg_image(shape)?.into(),

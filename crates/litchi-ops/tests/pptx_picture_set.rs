@@ -77,6 +77,44 @@ fn with_picture(eager: bool) -> File {
 }
 
 #[test]
+fn an_embedded_picture_keeps_its_details_when_also_linked() {
+    let bytes = with_picture(false).to_bytes().unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    let part = package.get_part_mut(&name).unwrap();
+    part.rels_mut().add_relationship(
+        litchi_opc::constants::relationship_type::IMAGE.into(),
+        "https://example.test/image.png".into(),
+        "linked".into(),
+        true,
+    );
+    let xml = String::from_utf8(part.blob().to_vec()).unwrap();
+    assert!(xml.contains("r:embed="));
+    let both = xml.replace("r:embed=", r#"r:link="linked" r:embed="#);
+    let competing = both.replace("<a:blip ", "<a:blip/><a:blip ");
+    assert_ne!(both, competing);
+    for (changed, expected) in [
+        (both, Some("13")),
+        (xml.replace("r:embed=", "r:link="), None),
+        (competing, None),
+    ] {
+        package
+            .get_part_mut(&name)
+            .unwrap()
+            .set_blob(changed.into_bytes());
+        let bytes = litchi_opc::PackageWriter::to_bytes(&package).unwrap();
+        for eager in [false, true] {
+            let file = open(&bytes, eager);
+            assert_eq!(prop(&file, PICTURE, "fileSize").as_deref(), expected);
+            assert_eq!(
+                prop(&file, PICTURE, "contentType").as_deref(),
+                expected.map(|_| "image/png")
+            );
+        }
+    }
+}
+
+#[test]
 fn picture_frames_are_set() {
     for eager in [false, true] {
         let file = with_picture(eager);
