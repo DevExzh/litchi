@@ -1,5 +1,5 @@
 //! Admit and coerce properties against the target's original styles.
-use super::super::registry::{FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, Setter};
+use super::super::registry::{FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, Setter};
 use super::{Kind, Node, Values, bound, rgb, unsupported_target};
 use crate::{
     Code, Error, PropValue, Result,
@@ -35,6 +35,7 @@ pub(super) fn admit(
     let mut current = None;
     let mut same_style = !matches!(kind, Kind::Cell | Kind::Notes);
     let mut position = false;
+    let mut kerning = false;
     let mut all_scripts = false;
     let mut crop = super::super::crop::Crop::default();
     let mut crop_key = None;
@@ -51,6 +52,8 @@ pub(super) fn admit(
             | Kind::Shape
             | Kind::Placeholder
             | Kind::Paragraph
+            | Kind::Notes
+            | Kind::Comment
             | Kind::Run
             | Kind::Table
             | Kind::Connector
@@ -66,7 +69,7 @@ pub(super) fn admit(
                 Err(error) => Err(error),
             },
             Kind::Group => GROUP_WRITE_TABLE.resolve(key),
-            Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
+
             _ => {
                 return Err(unsupported_target(
                     "this ODP element has no writable properties",
@@ -120,6 +123,7 @@ pub(super) fn admit(
                             litchi_odf_common::drawing::GraphicAttribute::WritingMode
                         )
                 );
+                let mut same_position = false;
                 if let Some(node) = target
                     && !matches!(kind, Kind::Cell | Kind::Notes)
                     && matches!(
@@ -139,7 +143,12 @@ pub(super) fn admit(
                     // from the current paragraph and run styles.
                     values.reads_style |= kind != Kind::Run;
                     let equal = agrees(&mut current, node, index, value)?;
+                    if !equal && kind==Kind::Run {
+                        check_inline(node,key)?;
+                    }
                     same_style &= equal;
+                    same_position =
+                        equal && matches!(setter, Setter::Style(TextAttribute::Position));
                     // Preserve an existing RFC language tag verbatim, including
                     // variants outside the language/script/country writer.
                     if equal
@@ -156,6 +165,15 @@ pub(super) fn admit(
                         let Some(Scalar::Text(font)) = value else {
                             unreachable!("ODP font coercion requires text")
                         };
+                        if kind == Kind::Run
+                            && !font.is_empty()
+                            && !TextAttribute::Asian.accepts(font)
+                        {
+                            return Err(Error::new(
+                                Code::UnsupportedProperty,
+                                "the font name cannot be stored on an ODP run",
+                            ));
+                        }
                         all_scripts |= entry.spec.name == "font";
                         if values.format.font.as_deref().is_some_and(|old| old != font) {
                             return Err(Error::new(
@@ -169,9 +187,43 @@ pub(super) fn admit(
                         if attr == TextAttribute::Position && std::mem::replace(&mut position, true)
                         {
                             return Err(Error::new(
-                                Code::InvalidArgument,
+                                Code::UnsupportedProperty,
                                 "conflicting baseline properties",
                             ));
+                        }
+                        // Clearing a subscript that is already off must keep a
+                        // superscript even when another property changes.
+                        if same_position {
+                            return Ok(());
+                        }
+                        if attr == TextAttribute::Kerning && std::mem::replace(&mut kerning, true) {
+                            return Err(Error::new(
+                                Code::UnsupportedProperty,
+                                "specify either kern or kerning",
+                            ));
+                        }
+                        if let Some(node) = target
+                            && matches!(kind, Kind::Cell | Kind::Notes)
+                        {
+                            let equal = agrees(&mut current, node, index, value)?;
+                            let text = props.iter().find(|(k, _)| k.eq_ignore_ascii_case("text"));
+                            if equal && text.is_none() {
+                                return Ok(());
+                            }
+                            if let Some((cell, _)) =
+                                current.as_ref().and_then(super::super::node::Props::cell)
+                                && (cell.is_repeated()
+                                    || cell.is_covered()
+                                    || cell.story().paragraphs().is_empty()
+                                        && text
+                                            .and_then(|(_, v)| v.as_text())
+                                            .is_none_or(str::is_empty))
+                            {
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "the cell needs an independent text paragraph",
+                                ));
+                            }
                         }
                         super::super::text::stage(
                             &mut values.format,
@@ -179,6 +231,57 @@ pub(super) fn admit(
                             entry.spec.name,
                             value.expect("style properties cannot be cleared"),
                         )?;
+                    },
+                    Setter::Slide(i) => {
+                        let Some(Scalar::Text(text)) = value else {
+                            unreachable!("slide content")
+                        };
+                        bound(
+                            LimitKind::StagedBytes,
+                            text.len(),
+                            limits.max_staged_bytes(),
+                        )?;
+                        let slide = values.slide.get_or_insert_default();
+                        match i {
+                            2 => slide.title = Some(text.to_owned()),
+                            3 => slide.layout = Some(super::super::slide::layout(file, text)?),
+                            5 => slide.text = Some(text.to_owned()),
+                            _ => slide.notes = Some(text.to_owned()),
+                        }
+                    },
+                    Setter::Comment(i) => {
+                        let Some(Scalar::Text(text)) = value else {
+                            unreachable!("comment property")
+                        };
+                        bound(
+                            LimitKind::StagedBytes,
+                            text.len(),
+                            limits.max_staged_bytes(),
+                        )?;
+                        if i == 2 && litchi_core::metadata::Timestamp::parse_exact(text).is_none() {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "a comment date is an XML dateTime such as 2026-10-17T09:30:00Z",
+                            ));
+                        }
+                        values.comment[i] = Some(text.to_owned());
+                    },
+                    Setter::Span(i) => {
+                        let Some(Scalar::Int(n)) = value else {
+                            unreachable!("cell span coercion")
+                        };
+                        if !(1..=65_535 - i64::from(i == 2)).contains(&n) {
+                            return Err(Error::new(Code::InvalidValue, "invalid cell span"));
+                        }
+                        if values.span[usize::from(i % 2)]
+                            .replace((n as u16 + u16::from(i == 2), key.to_owned()))
+                            .is_some()
+                        {
+                            return Err(Error::new(
+                                Code::UnsupportedProperty,
+                                "a cell span was assigned twice",
+                            ));
+                        }
                     },
                     Setter::Table(key) => super::super::table::stage(
                         &mut values.table,
@@ -362,6 +465,21 @@ pub(super) fn admit(
                             text.len(),
                             limits.max_staged_bytes(),
                         )?;
+                        if kind == Kind::Run && target.is_none() && text.contains(['\n', '\r']) {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "run text cannot contain a line break",
+                            ));
+                        }
+                        if let Some(node)=target && let super::Item::Run(owner,p,r)=node.item()
+                            && let Some(item)=node.scene().story(owner).and_then(|s|s.paragraphs().get(*p)).and_then(|p|p.runs().get(*r))
+                            && item.kind()==litchi_odp::scene::RunKind::Field
+                        {
+                            return Err(Error::new(Code::UnsupportedProperty,"ODP field runs (page numbers, dates) are computed and cannot be set"));
+                        }
+                        if kind==Kind::Run && let Some(node)=target && node.text_member()?.as_deref()!=Some(text){
+                            check_inline(node,key)?;
+                        }
                         values.text = Some(text.to_owned());
                     },
                     Setter::Page(setting) => {
@@ -458,13 +576,33 @@ pub(super) fn admit(
             })
             .map_err(|error| {
                 use crate::vocab::{TokenEnum, tokens::connector::Shape};
-                let error = if kind == Kind::Connector
+                let error = if kind == Kind::Run
+                    && error.code() == Code::InvalidValue
+                    && value.as_text().is_some_and(|s| match entry.spec.name {
+                        "underline" => {
+                            crate::vocab::tokens::Underline::ALL
+                                .iter()
+                                .any(|t| t.as_str().eq_ignore_ascii_case(s))
+                                || s.eq_ignore_ascii_case("dbl")
+                        },
+                        "color" | "highlight" => {
+                            crate::value::Color::parse(s, crate::value::ColorContext::Drawing)
+                                .is_ok_and(|c| matches!(c.base(), crate::value::Base::Rgb(_)))
+                        },
+                        _ => false,
+                    }) {
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "ODP runs support single underline and opaque RGB colours",
+                    )
+                } else if kind == Kind::Connector
                     && entry.spec.name == "shape"
                     && value.as_text().is_some_and(|s| {
                         Shape::ALL
                             .iter()
                             .any(|v| v.as_str().eq_ignore_ascii_case(s))
-                    }) {
+                    })
+                {
                     Error::new(
                         Code::UnsupportedProperty,
                         "ODP cannot fix the number of bends in this connector preset",
@@ -482,7 +620,11 @@ pub(super) fn admit(
             })?;
     }
     if seen == 0
-        && (target.is_some() || !matches!(kind, Kind::Paragraph | Kind::Slide | Kind::Connector))
+        && (target.is_some()
+            || !matches!(
+                kind,
+                Kind::Paragraph | Kind::Run | Kind::Notes | Kind::Slide | Kind::Connector
+            ))
     {
         return Err(Error::new(
             Code::InvalidArgument,
@@ -598,14 +740,18 @@ fn agrees<'a>(
             if Some(v.as_scalar()) == value {
                 return true;
             }
-            // A stroke reported in hundredths of a point may have a more
-            // precise metric width in the source.
-            if node.element() == Kind::Connector
+            // Points can round a more precise source length, including
+            // font sizes PowerPoint stores in inches.
+            if matches!(node.element(), Kind::Run | Kind::Connector)
                 && let (Scalar::Length(old), Some(Scalar::Length(requested))) =
                     (v.as_scalar(), value)
             {
                 let shown = old
-                    .display(crate::value::LengthStyle::LineWidth)
+                    .display(if node.element() == Kind::Run {
+                        crate::value::LengthStyle::Points
+                    } else {
+                        crate::value::LengthStyle::LineWidth
+                    })
                     .to_string();
                 return Length::parse(&shown).ok() == Some(requested);
             }
@@ -619,4 +765,19 @@ fn clears_timer(value: &PropValue<'_>) -> bool {
             let s = s.trim();
             s.is_empty() || s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("false")
         })
+}
+
+fn check_inline(node: &Node<'_>, key: &str) -> Result<()> {
+    if let super::Item::Run(at, p, r) = node.item()
+        && let Some(item) = node
+            .scene()
+            .story(at)
+            .and_then(|s| s.paragraphs().get(*p))
+            .and_then(|p| p.runs().get(*r))
+        && (item.kind() == litchi_odp::scene::RunKind::Link || key.eq_ignore_ascii_case("text"))
+        && !item.accepts_link_edit()
+    {
+        return Err(super::protected_link(key));
+    }
+    Ok(())
 }

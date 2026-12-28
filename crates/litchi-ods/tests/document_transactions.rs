@@ -377,3 +377,68 @@ fn real_calc_fixture_reopens_after_resource_transfer_and_inverse() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn stored_conditional_format_edits_replay_both_directions() -> Result<()> {
+    use litchi_ods::advanced::sheet_features::FormatStyle;
+    use litchi_ods::document::{Commit, Patch};
+    use litchi_ods::model::conditional_format::{Condition, Format, Rule};
+    fn check(source: &Package, commit: &Commit) -> Result<()> {
+        let result = commit.package();
+        for (before, after, patch) in [
+            (source, result, commit.patch().clone()),
+            (result, source, commit.patch().inverse()),
+        ] {
+            let bytes = patch.to_deterministic_json()?;
+            let restored = Patch::from_deterministic_json(&bytes, Limits::default())?;
+            assert_eq!(restored.to_deterministic_json()?, bytes);
+            assert_eq!(
+                before.apply(&restored)?.package().as_bytes(),
+                after.as_bytes()
+            );
+        }
+        Ok(())
+    }
+    let mut builder = Builder::new();
+    for sheet in ["A", "B"] {
+        builder.add_sheet(Sheet::new(sheet)?)?;
+        builder.set_cell(sheet, 0, 0, Cell::empty())?;
+    }
+    let original = builder.build()?;
+    let style = FormatStyle {
+        background: Some("#ff0000".into()),
+        ..Default::default()
+    };
+    let rule = |name: &str, test: &str| {
+        let address = format!("{name}.A1");
+        Format::new(
+            vec![address.clone()],
+            vec![Rule::Condition(
+                Condition::new(test, "Default").with_base_cell_address(address),
+            )],
+        )
+    };
+    let mut first = original.edit()?;
+    first.add_sheet_format("A", &rule("A", ">1")?, &style)?;
+    let added = first.commit()?;
+    check(&original, &added)?;
+    let mut both = added.package().edit()?;
+    both.add_sheet_formats("B", &[rule("B", ">2")?, rule("B", "<9")?], &style)?;
+    let both = both.commit()?;
+    check(added.package(), &both)?;
+    for mixed in [false, true] {
+        for remove in [false, true] {
+            let mut edit = both.package().edit()?;
+            if mixed {
+                edit.add_sheet_format("A", &rule("A", "<6")?, &style)?;
+            }
+            if remove {
+                edit.remove_sheet_format("B", 0)?;
+            } else {
+                edit.set_sheet_format("B", 0, &rule("B", ">5")?, &style)?;
+            }
+            check(both.package(), &edit.commit()?)?;
+        }
+    }
+    Ok(())
+}

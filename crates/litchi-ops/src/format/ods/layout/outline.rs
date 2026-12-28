@@ -157,6 +157,52 @@ impl Changes<'_> {
 }
 
 impl super::super::node::Node<'_> {
+    pub(crate) fn has_conditional_formats(&self) -> bool {
+        let Some(layout) = self.file().layout_index() else {
+            return false;
+        };
+        let index = self.sheet_position() as usize;
+        let (declared, maps) = layout.conditional_formats(index);
+        if declared || !maps || !self.file().maps_allowed() {
+            return declared;
+        }
+        let mapped = |name: &str| {
+            self.file()
+                .cell_formats(name)
+                .and_then(|styles| styles.resolve(name))
+                .is_some_and(|s| s.has_maps())
+        };
+        self.sheet().is_ok_and(|sheet| {
+            sheet.rows.iter().any(|row| {
+                let mut col = 0;
+                row.cells.iter().any(|cell| {
+                    let mut at = col;
+                    col += cell.repeat();
+                    if let Some(style) = cell
+                        .style_name
+                        .as_deref()
+                        .or(row.default_cell_style_name.as_deref())
+                    {
+                        return mapped(style);
+                    }
+                    while at < col {
+                        if self
+                            .file()
+                            .column_default(index, at)
+                            .ok()
+                            .flatten()
+                            .is_some_and(mapped)
+                        {
+                            return true;
+                        }
+                        at = layout.next_column_boundary(index, at);
+                    }
+                    false
+                })
+            })
+        })
+    }
+
     pub(crate) fn dump_bands(
         &self,
         skipped: &mut bool,

@@ -116,11 +116,37 @@ fn indexes_pages_objects_and_stories() {
 
 fn apply(xml: &str, changes: &[Change]) -> String {
     let scene = Scene::parse(xml).unwrap();
-    plan(xml, &scene, changes).unwrap().assemble(xml)
+    plan(xml, &scene, changes)
+        .unwrap()
+        .assemble(xml, &mut Default::default())
+        .unwrap()
 }
 
 fn title(object: usize) -> StoryRef {
     StoryRef::object(ObjectRef::new(0, object))
+}
+
+#[test]
+fn removing_a_span_escapes_only_a_new_character_data_delimiter() {
+    let xml = sample()
+        .replace("Hello ", "<![CDATA[Hello]]>]]")
+        .replace(" world", "> world<!-- ]]> -->");
+    let saved = apply(
+        &xml,
+        &[Change::RemoveRun {
+            story: title(0),
+            paragraph: 0,
+            run: 1,
+        }],
+    );
+    assert_eq!(
+        saved,
+        xml.replace(
+            r#"<text:span text:style-name="T1">big</text:span>>"#,
+            "&gt;"
+        )
+    );
+    let _ = xml_minifier::audit::verify_source(saved.as_bytes(), Default::default()).unwrap();
 }
 
 #[test]
@@ -559,7 +585,7 @@ fn link_click_and_line_break_changes_splice_their_markup() {
         }],
     );
     assert!(linked.contains(
-        r#"<text:p><text:a xlink:type="simple" xlink:href="https://e.example/">See </text:a>"#
+        r#"<text:p><text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="https://e.example/">See </text:a>"#
     ));
     // Line breaks.
     let added = apply(
@@ -748,5 +774,35 @@ fn scene_scan_envelope_matrix() {
             ),
             Err(error) => format!("{error:?}"),
         },
+    );
+}
+
+#[test]
+fn repeated_link_targets_share_storage_and_titles_stay_local() {
+    let xml=elements().replace(r#"<text:a xlink:type="simple" xlink:href="https://a.example/" office:title="A">a</text:a>"#,
+    r#"<text:a xlink:href="https://a.example/" office:title="A">a</text:a><text:span><text:a xlink:href="https://a.example/" office:title="B &amp; C">b</text:a></text:span>"#);
+    let scene = Scene::parse(&xml).unwrap();
+    let runs = scene.pages()[0].objects()[0].story().unwrap().paragraphs()[0].runs();
+    assert_eq!(parts::link_title(&xml, &runs[1]).as_deref(), Some("A"));
+    assert_eq!(parts::link_title(&xml, &runs[2]).as_deref(), Some("B & C"));
+    assert!(std::ptr::eq(
+        runs[1].href().unwrap(),
+        runs[2].href().unwrap()
+    ));
+}
+
+#[test]
+fn plain_text_maps_contiguous_words_without_a_piece_per_space() {
+    let text = "word ".repeat(30_000) + "end";
+    let xml = elements().replace(" and b</text:p>", &format!("{text}</text:p>"));
+    let scene = Scene::parse_for_find(&xml).unwrap();
+    let para = &scene.pages()[0].objects()[0].story().unwrap().paragraphs()[0];
+    let run = para.runs().last().unwrap();
+    assert_eq!(run.text(), text);
+    let pieces = scene.sources(run);
+    assert_eq!(pieces.len(), 1);
+    assert_eq!(
+        &xml[pieces[0].source.clone()],
+        &para.text()[pieces[0].display.clone()]
     );
 }

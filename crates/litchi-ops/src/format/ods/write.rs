@@ -444,6 +444,10 @@ pub(super) fn finish(
 fn publish(file: &Ods, edit: Edit, operations: usize, limits: &SemanticLimits) -> Result<Commit> {
     let commit = edit.commit().map_err(odf_error)?;
     let changed = commit.diagnostics().changed();
+    let calc_only = commit
+        .diagnostics()
+        .calc_only()
+        .then(|| commit.displaced_rules().to_owned());
     let (package, patch) = commit.into_parts();
     let before = file.materialized()?.as_bytes().len();
     let snapshot_bytes = if changed {
@@ -463,6 +467,9 @@ fn publish(file: &Ods, edit: Edit, operations: usize, limits: &SemanticLimits) -
     } else {
         file.clone()
     };
+    if changed && let Some(displaced) = calc_only {
+        let _ = after.cache().calc_only.set(displaced);
+    }
     Ok(Commit {
         before: file.clone(),
         after,
@@ -512,6 +519,27 @@ fn set_targets(
 }
 
 impl Ods {
+    pub(super) fn maps_allowed(&self) -> bool {
+        *self.cache().map_names.get_or_init(|| {
+            let Ok(xml) = self.format_xml() else {
+                return false;
+            };
+            if !xml.contains(":map") && !xml.contains(":conditional-format") {
+                return false;
+            }
+            let common = match self.owner() {
+                OdsOwner::Eager { workbook, .. } => workbook.styles_xml(),
+                #[cfg(any(unix, windows))]
+                OdsOwner::Source { spreadsheet, .. } => match spreadsheet.styles_xml() {
+                    Ok(styles) => styles,
+                    Err(_) => return false,
+                },
+                OdsOwner::Flat(_) => None,
+            };
+            litchi_ods::advanced::sheet_features::map_namespaces(xml, common)
+        })
+    }
+
     pub(super) fn cell_formats(&self, name: &str) -> Option<&litchi_ods::advanced::CellFormats> {
         use litchi_ods::advanced::CellFormats;
         let cache = self.cache();

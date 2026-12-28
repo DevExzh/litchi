@@ -32,13 +32,7 @@ impl Wave {
 /// chunks can occur before the format, between chunks and after the audio.
 pub(super) fn inspect(bytes: &[u8]) -> Option<Wave> {
     let word = |b: &[u8]| Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?));
-    if bytes.get(..4)? != b"RIFF"
-        || bytes.get(8..12)? != b"WAVE"
-        || word(&bytes[4..])? as usize != bytes.len() - 8
-    {
-        return None;
-    }
-    let mut chunks = &bytes[12..];
+    let mut chunks = litchi_ppt::sound_collection::wave_chunks(bytes)?;
     let mut format = None;
     let mut samples = None;
     while !chunks.is_empty() {
@@ -83,16 +77,18 @@ pub(super) fn inspect(bytes: &[u8]) -> Option<Wave> {
                         return None;
                     }
                 }
-                let linear = matches!(code, 1 | 3);
-                if linear
-                    && ((code == 3 && !matches!(bits, 32 | 64))
+                // A-law and mu-law each store one byte per channel per frame.
+                let g711 = matches!(code, 6 | 7);
+                let known = matches!(code, 1 | 3) || g711;
+                if known
+                    && ((g711 && bits != 8)
+                        || (code == 3 && !matches!(bits, 32 | 64))
                         || channels.checked_mul(bits.div_ceil(8))? != block
                         || rate.checked_mul(u32::from(block))? != byte_rate)
                 {
                     return None;
                 }
-                // G.711 also stores one complete channel frame per block.
-                format = Some((byte_rate, block, linear || matches!(code, 6 | 7)));
+                format = Some((byte_rate, block, known));
             },
             b"data" => {
                 let (byte_rate, block, known) = format?;

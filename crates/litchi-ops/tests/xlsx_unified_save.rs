@@ -857,3 +857,6 @@ mod replay;
 
 #[path = "xlsx_unified_save/limits.rs"]
 mod limits;
+
+#[path = "xlsx_unified_save/sheet_options.rs"]
+mod sheet_options;

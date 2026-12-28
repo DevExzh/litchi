@@ -28,6 +28,9 @@ pub(crate) static SHEET_PROPS: &[PropSpec] = &{
         props[i + j] = print::DETAILS[j];
         j += 1;
     }
+    let page = super::layout::PAGE.readable();
+    props[i] = page[0];
+    props[i + 1] = page[1];
     props[i + j] = super::sort::TABLE.readable()[0];
     props
 };

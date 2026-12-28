@@ -49,8 +49,16 @@ impl<'a> Planner<'a> {
         let mut range = frame.start_tag.end..frame.start_tag.end;
         for (name, child) in children {
             if name == local && old.is_some() {
-                range = child;
-                break;
+                let tag = parts::start_tag(self.xml, child.clone())
+                    .ok_or_else(|| missing("frame description"))?;
+                return self.replace_element(
+                    child,
+                    tag,
+                    &super::Encoded {
+                        markup: escape_attribute(value),
+                        plain: true,
+                    },
+                );
             }
             if matches!(name.as_str(), "desc" | "contour-path" | "contour-polygon") {
                 break;

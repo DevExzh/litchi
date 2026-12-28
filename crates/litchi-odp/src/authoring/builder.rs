@@ -24,8 +24,8 @@ use litchi_odf_common::{
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use self::transition::{
-    DEFAULT_DRAWING_PAGE_STYLE, DEFAULT_DRAWING_PAGE_STYLE_NAME, generate_transition_styles,
-    push_transition_style, slide_style_name,
+    DEFAULT_DRAWING_PAGE_STYLE, DEFAULT_DRAWING_PAGE_STYLE_NAME, add_placeholder_styles,
+    generate_transition_styles, push_transition_style, slide_style_name,
 };
 use self::validation::{
     push_drawing_attributes, validate_drawing_shape_parent,
@@ -772,7 +772,7 @@ impl Builder {
             .filter(|text| !text.is_empty())
             .map(|text| {
                 format!(
-                    r#"<presentation:notes><draw:frame draw:layer="layout" presentation:class="notes"><draw:text-box>{}</draw:text-box></draw:frame></presentation:notes>"#,
+                    r#"<presentation:notes><draw:frame draw:layer="layout" presentation:class="notes" presentation:style-name="Default-notes" svg:x="1cm" svg:y="12cm" svg:width="16cm" svg:height="10cm"><draw:text-box>{}</draw:text-box></draw:frame></presentation:notes>"#,
                     generate_text_paragraphs(text, None)
                 )
             })
@@ -835,7 +835,7 @@ impl Builder {
 
             // Add title frame if title exists
             if let Some(ref title) = slide.title {
-                body.push_str(r#"<draw:frame draw:style-name="gr1" draw:text-style-name="P1" draw:layer="layout" presentation:class="title" svg:width="25.199cm" svg:height="3.506cm" svg:x="1.4cm" svg:y="0.962cm"><draw:text-box>"#);
+                body.push_str(r#"<draw:frame presentation:style-name="Default-title" draw:text-style-name="P1" draw:layer="layout" presentation:class="title" svg:width="25.199cm" svg:height="3.506cm" svg:x="1.4cm" svg:y="0.962cm"><draw:text-box>"#);
                 body.push_str(&generate_text_paragraphs(title, Some("P1")));
                 body.push_str("</draw:text-box></draw:frame>");
             }
@@ -847,7 +847,7 @@ impl Builder {
                 } else {
                     "2.0cm"
                 };
-                body.push_str(r#"<draw:frame draw:style-name="gr2" draw:text-style-name="P2" draw:layer="layout" presentation:class="object" svg:width="25.199cm" svg:height="10cm" svg:x="1.4cm" svg:y=""#);
+                body.push_str(r#"<draw:frame presentation:style-name="Default-outline1" draw:text-style-name="P2" draw:layer="layout" presentation:class="outline" svg:width="25.199cm" svg:height="10cm" svg:x="1.4cm" svg:y=""#);
                 body.push_str(y_position);
                 body.push_str(r#""><draw:text-box>"#);
                 body.push_str(&generate_text_paragraphs(&slide.text, Some("P2")));
