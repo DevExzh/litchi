@@ -118,6 +118,7 @@ fn patch(
     site: &Site,
     change: &Change,
     jump: Option<&Jump>,
+    image: Option<&str>,
     edits: &mut Vec<(Range<usize>, Vec<u8>)>,
 ) -> Result<()> {
     use Tag::*;
@@ -155,6 +156,17 @@ fn patch(
         }
         Ok(())
     };
+    if let Some(image) = image {
+        for (tag, key) in [PreviewImage, PictureImage]
+            .into_iter()
+            .zip(&site.image_keys)
+        {
+            if key.is_empty() {
+                return Err(refused("target"));
+            }
+            set(tag, key, image, "target")?;
+        }
+    }
     if let Some(jump) = jump {
         if site.link_key.is_empty() {
             return Err(refused("target"));
@@ -318,7 +330,8 @@ impl Edit {
             }
         }
         let next = if !ids.is_empty() {
-            let before = candidate.get_part(owner)?.blob();
+            let payload = candidate.get_part(owner)?.blob_arc();
+            let before = payload.as_slice();
             let mut edits = Vec::new();
             let mut matched = BTreeSet::new();
             let mut growth = 0usize;
@@ -331,11 +344,22 @@ impl Edit {
                 }
                 if let Some(c) = changes.first() {
                     let start = edits.len();
+                    let jump = c.target.and_then(|i| jumps.get(&i));
+                    let refresh =
+                        !site.cover && jump.is_some_and(|j| Some(j.id) != site.frame.target);
+                    if refresh && image.is_empty() {
+                        image = preview(
+                            &mut candidate,
+                            owner,
+                            super::conformance_image_relationship(conformance),
+                        )?;
+                    }
                     patch(
                         before,
                         &site,
                         c,
-                        c.target.and_then(|i| jumps.get(&i)),
+                        jump,
+                        refresh.then_some(image.as_str()),
                         &mut edits,
                     )?;
                     for (_, replacement) in &edits[start..] {

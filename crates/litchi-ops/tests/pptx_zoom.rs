@@ -322,3 +322,83 @@ fn consecutive_shapes_end_before_a_different_drawing() {
         }
     }
 }
+
+fn slide_xml(f: &File, n: usize) -> String {
+    let bytes = f.to_bytes().unwrap();
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let path = litchi_opc::PackURI::new(format!("/ppt/slides/slide{n}.xml")).unwrap();
+    String::from_utf8(package.get_part(&path).unwrap().blob().to_vec()).unwrap()
+}
+
+fn rewrite_slide(f: &File, n: usize, change: impl FnOnce(&str) -> String) -> File {
+    let bytes = f.to_bytes().unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let path = litchi_opc::PackURI::new(format!("/ppt/slides/slide{n}.xml")).unwrap();
+    let part = package.get_part_mut(&path).unwrap();
+    part.set_blob(change(std::str::from_utf8(part.blob()).unwrap()).into_bytes());
+    let mut bytes = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
+    litchi_ops::open_bytes(bytes).unwrap()
+}
+
+fn native() -> File {
+    litchi_ops::open_bytes(
+        include_bytes!(
+            "../../../test-data/microsoft-office/powerpoint/powerpoint-master-motion.pptx"
+        )
+        .to_vec(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn retargeting_replaces_the_preview_but_preserves_an_author_cover() {
+    let original = native();
+    let path = "/slide[2]/zoom[1]";
+    for cover in [false, true] {
+        let file = if cover {
+            rewrite_slide(&original, 2, |s| {
+                s.replace("<pslz:zmPr ", r#"<pslz:zmPr imageType="cover" "#)
+            })
+        } else {
+            original.clone()
+        };
+        let same = file.set(path, wire_entries(["target=6"])).unwrap();
+        assert!(file.to_bytes().unwrap() == same.to_bytes().unwrap());
+        let edited = file
+            .edit(|e| e.set(path, wire_entries(["slide=4"])))
+            .unwrap();
+        let xml = slide_xml(edited.file(), 2);
+        assert_eq!(
+            xml.matches(r#"<a:blip r:embed="rId2""#).count(),
+            if cover { 2 } else { 0 }
+        );
+        let bytes = edited.file().to_bytes().unwrap();
+        let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let part = package
+            .get_part(&litchi_opc::PackURI::new("/ppt/slides/slide2.xml").unwrap())
+            .unwrap();
+        let image = part
+            .rels()
+            .iter()
+            .find(|r| r.target_ref().contains("/zoom"));
+        assert_eq!(image.is_some(), !cover);
+        if let Some(image) = image {
+            assert_eq!(
+                xml.matches(&format!("r:embed=\"{}\"", image.r_id()))
+                    .count(),
+                2
+            );
+        }
+        assert!(
+            edited
+                .patch()
+                .inverse()
+                .apply(edited.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+    }
+}

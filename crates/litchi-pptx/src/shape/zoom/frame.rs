@@ -66,6 +66,10 @@ pub(crate) enum Tag {
     Object,
     Props,
     Preview,
+    PreviewFill,
+    PictureFill,
+    PreviewImage,
+    PictureImage,
     Fallback,
     Picture,
     PicNonVisual,
@@ -86,6 +90,8 @@ pub(crate) struct Site {
     pub block: Range<usize>,
     pub tags: Vec<(Tag, Range<usize>)>,
     pub link_key: Vec<u8>,
+    pub image_keys: [Vec<u8>; 2],
+    pub cover: bool,
     pub ambiguous: bool,
     pub creation: Option<u32>,
 }
@@ -201,6 +207,7 @@ pub(crate) fn scan(xml: &[u8], visit: &mut dyn FnMut(Site) -> Result<()>) -> Res
                 Object
             },
             (Object, SLIDE_NS | MAIN, b"zmPr") => {
+                site.cover = attr(b"imageType").as_deref() == Some("cover");
                 f.return_to_parent = litchi_drawingml::lexical::boolean(
                     attr(b"returnToParent").as_deref().unwrap_or("true"),
                 );
@@ -209,7 +216,8 @@ pub(crate) fn scan(xml: &[u8], visit: &mut dyn FnMut(Site) -> Result<()>) -> Res
                 });
                 Props
             },
-            (Props, MAIN, b"spPr") => Preview,
+            (Props, MAIN | SLIDE_NS, b"spPr") => Preview,
+            (Props, MAIN | SLIDE_NS, b"blipFill") => PreviewFill,
             (parent, super::codec::PML | super::codec::PML_STRICT, local) => {
                 match (parent, local) {
                     (Choice, b"graphicFrame") => Frame,
@@ -227,6 +235,7 @@ pub(crate) fn scan(xml: &[u8], visit: &mut dyn FnMut(Site) -> Result<()>) -> Res
                         PicName
                     },
                     (Picture, b"spPr") => PicProps,
+                    (Picture, b"blipFill") => PictureFill,
                     _ => Other,
                 }
             },
@@ -252,23 +261,36 @@ pub(crate) fn scan(xml: &[u8], visit: &mut dyn FnMut(Site) -> Result<()>) -> Res
                     (PicProps, b"xfrm") => PicTransform,
                     (PicTransform, b"off") => PicOffset,
                     (PicTransform, b"ext") => PicExtent,
-                    (PicName, b"hlinkClick") => {
-                        for a in e.checked_attributes() {
-                            let a = a.map_err(|_| invalid())?;
-                            let (space, key) = reader.resolver().resolve_attribute(a.key);
-                            if key.as_ref() == b"id"
-                                && matches!(space,ResolveResult::Bound(Namespace(uri)) if uri==super::codec::REL.as_bytes() || uri==super::codec::REL_STRICT.as_bytes())
-                            {
-                                site.link_key = a.key.as_ref().to_vec();
-                            }
-                        }
-                        Click
-                    },
+                    (PicName, b"hlinkClick") => Click,
+                    (PreviewFill, b"blip") => PreviewImage,
+                    (PictureFill, b"blip") => PictureImage,
                     _ => Other,
                 }
             },
             _ => Other,
         };
+        if matches!(tag, Click | PreviewImage | PictureImage) {
+            let (name, dest) = match tag {
+                Click => (b"id".as_slice(), &mut site.link_key),
+                _ => (
+                    b"embed".as_slice(),
+                    &mut site.image_keys[usize::from(tag == PictureImage)],
+                ),
+            };
+            for a in e.checked_attributes() {
+                let a = a.map_err(|_| invalid())?;
+                let (space, key) = reader.resolver().resolve_attribute(a.key);
+                if matches!(space,ResolveResult::Bound(Namespace(uri)) if uri==super::codec::REL.as_bytes() || uri==super::codec::REL_STRICT.as_bytes())
+                {
+                    if key.as_ref() == name {
+                        *dest = a.key.as_ref().to_vec();
+                    } else if tag != Click && key.as_ref() == b"link" {
+                        dest.clear();
+                        break;
+                    }
+                }
+            }
+        }
         if !matches!(tag, Other | Slide | Common | Tree | Block) {
             if site.tags.iter().any(|(t, _)| *t == tag) {
                 site.ambiguous = true

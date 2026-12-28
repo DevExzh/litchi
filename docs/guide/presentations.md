@@ -154,7 +154,14 @@ The default frame measures 8 cm × 4.5 cm and is centered on the slide.
 Set `name`, `x`, `y`, `width` and `height` to customize it.
 `returnToParent` controls the return to the source slide. `transitionDur`
 sets the transition time in milliseconds and defaults to 1000.
-New frames use a neutral preview and a linked picture for older viewers.
+New frames use a plain light-gray preview and a linked picture for older
+viewers. Changing the destination replaces the old slide preview with the
+same neutral picture. An image marked as a custom cover stays in place.
+
+Add zooms last. PowerPoint stores each zoom and its fallback together in
+compatibility markup. Once a slide contains that markup, Litchi can still
+edit zooms and change the stacking order, but some edits to other drawings
+on the slide are unavailable, including adding new shapes and pictures.
 
 Query `zoom` to list frames. The read-only `type` identifies `slide`,
 `section` and `summary` zooms. Only slide zooms can be edited, removed
