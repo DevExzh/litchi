@@ -420,9 +420,13 @@ fn unsupported_add_keys_and_invalid_run_spacing_identify_the_target() {
                     .prop(Key::wire(key), "Heading"),
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedProperty);
+        if matches!(key, "numId" | "numLevel") {
+            assert_eq!(error.code(), Code::InvalidValue);
+        } else {
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert!(error.message().contains("paragraph"), "{error}");
+        }
         assert_eq!(error.property_wire(), Some(key));
-        assert!(error.message().contains("paragraph"), "{error}");
     }
     let error = source
         .set(

@@ -42,7 +42,7 @@ mod stories;
 mod styles;
 pub use lists::{ListDefinition, ListEdits, ListLevelUpdate};
 pub use stories::{FieldInsert, StoryParagraph};
-pub use styles::{StyleEdits, StyleUpdate};
+pub use styles::{StyleEdits, StyleSetting, StyleUpdate};
 
 use properties::MarkChange;
 pub use properties::{

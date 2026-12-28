@@ -10,7 +10,11 @@ use std::ops::Range;
 type Formula = [Range<usize>; 2];
 
 /// Where the formulas of a record are; none for a record without any.
-fn formulas(record: Kind, payload: &[u8], limits: Limits) -> Result<Vec<Formula>> {
+pub(in crate::sheet::settings) fn formulas(
+    record: Kind,
+    payload: &[u8],
+    limits: Limits,
+) -> Result<Vec<Formula>> {
     let mut cursor = Cursor::new(payload, "formula record", limits);
     let mut count = 1;
     let mut future = false;

@@ -125,6 +125,10 @@ mod marks;
 mod watermark;
 pub(crate) static WATERMARK_ALIASES: &[crate::registry::PropAlias] =
     &watermark::TABLE.prop_aliases();
+pub(crate) static STYLE_ALIASES: &[crate::registry::PropAlias] =
+    &parts::STYLE_REGISTRY.prop_aliases();
+pub(crate) static CELL_ALIASES: &[crate::registry::PropAlias] = &spec::CELL_REGISTRY.prop_aliases();
+pub(crate) static RUN_ALIASES: &[crate::registry::PropAlias] = &spec::RUN_REGISTRY.prop_aliases();
 pub(crate) static TABLE_ALIASES: &[crate::registry::PropAlias] =
     &spec::TABLE_REGISTRY.prop_aliases();
 pub(crate) static PARAGRAPH_ALIASES: &[crate::registry::PropAlias] =

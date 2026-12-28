@@ -65,13 +65,26 @@ impl StyleSheet {
     /// `None` if the slot has no character group that can be decoded.
     #[must_use]
     pub fn character_settings(&self, index: u16) -> Option<(CharacterProperties, bool, bool)> {
+        let (properties, underline, color, _) = self.character_settings_with_position(index)?;
+        Some((properties, underline, color))
+    }
+
+    /// As [`Self::character_settings`], also indicating whether the style
+    /// specifies a vertical position, including an explicit baseline.
+    #[must_use]
+    pub fn character_settings_with_position(
+        &self,
+        index: u16,
+    ) -> Option<(CharacterProperties, bool, bool, bool)> {
         let style = self.get(index)?;
         let source = style.character_properties()?;
+        let mut position = false;
         let mut bytes = std::borrow::Cow::Borrowed(source);
         let (mut underline, mut color) = (false, false);
         for s in modifiers(source)? {
             underline |= s.opcode == op::SPRM_C_KUL;
             color |= s.opcode == op::SPRM_C_ICO;
+            position |= s.opcode == op::SPRM_C_ISS;
             // One-byte operands of the toggle class only.
             if s.opcode >> 13 == 0 && matches!(s.operand_byte(), Some(0x80 | 0x81)) {
                 bytes.to_mut()[s.offset + 2] =
@@ -79,7 +92,7 @@ impl StyleSheet {
             }
         }
         let settings = CharacterProperties::from_sprm(&bytes).ok()?;
-        Some((settings, underline, color))
+        Some((settings, underline, color, position))
     }
 }
 

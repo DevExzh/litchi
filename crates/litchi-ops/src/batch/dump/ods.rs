@@ -14,6 +14,9 @@ pub(super) struct Layout {
 impl Layout {
     pub(super) fn collect(&mut self, out: &mut Out, node: &Node<'_>, index: usize) {
         self.pictures.collect(node, index);
+        if node.has_conditional_formats() {
+            out.skip_sheet_format(index, "ODS conditional formatting");
+        }
         let mut skipped = false;
         let mut omitted_filter = false;
         if let Some(props) = node.dump_bands(&mut skipped, &mut omitted_filter, &mut self.xml_bytes)
@@ -193,7 +196,7 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
             &mut out.items,
             &mut ranks,
             true,
-            &history,
+            &|items, _| history(items),
             &mut |_, rank, item| {
                 let (sheet, index) = owners[rank as usize - 1];
                 let name = item

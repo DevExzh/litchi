@@ -323,7 +323,12 @@ impl Controls {
         Ok(())
     }
 
-    fn row(&mut self, words: &[Word<'_>], patch: &TableFormat) -> Result<(), Error> {
+    fn row(
+        &mut self,
+        words: &[Word<'_>],
+        patch: &TableFormat,
+        current: Option<i32>,
+    ) -> Result<(), Error> {
         self.distances(words, &ROW_PADDING, patch.padding);
         self.distances(words, &ROW_SPACING, [patch.spacing; 4]);
         self.borders(&ROW_BORDERS, patch.borders)?;
@@ -341,11 +346,14 @@ impl Controls {
             );
         }
         if let Some(n) = patch.indent
-            && (number(words, "tblind") != Some(n) || number(words, "tblindtype") != Some(1))
+            && !match number(words, "tblindtype") {
+                None | Some(0..=2) => current == Some(n),
+                _ => number(words, "tblind").unwrap_or_default() == n,
+            }
         {
             self.set(
                 &["tblind", "tblindtype"],
-                &format!("\\tblind{n}\\tblindtype1"),
+                &format!("\\tblind{n}\\tblindtype3"),
             );
         }
         if let Some(n) = patch.height {
@@ -395,6 +403,57 @@ impl Controls {
     }
 }
 
+// The text starts one left padding inside the edge of a left-aligned row.
+// Move all cell boundaries with that edge.
+fn left_edge(alignment: Option<Align>, indent: Option<i32>, gap: u16) -> Option<i32> {
+    indent
+        .filter(|_| matches!(alignment, None | Some(Align::Left)))
+        .map(|n| n.saturating_sub(i32::from(gap)))
+}
+
+impl TableFormat {
+    // A fallback indent depends on the padding that will be written, even
+    // on centered and right-aligned rows whose grid does not move.
+    fn padded_geometry(&self, row: &Row<'_>) -> crate::table::TableRowGeometry {
+        let mut padding = row.padding().clone();
+        for (edge, distance) in [
+            (&mut padding.left, self.padding[2]),
+            (&mut padding.right, self.padding[3]),
+        ] {
+            if let Some(n) = distance {
+                edge.unit = Some(crate::table::TableDistanceUnit::Twips);
+                edge.value = Some(n);
+            }
+        }
+        row.geometry().with_row_padding(&padding)
+    }
+
+    /// Grid origin required by this indent, including any simultaneous
+    /// change to the left padding or alignment.
+    #[must_use]
+    pub fn row_left_edge(&self, row: &Row<'_>) -> Option<i32> {
+        let padding = self.padded_geometry(row).effective_left_padding();
+        left_edge(
+            self.alignment.or(row.layout().alignment),
+            self.indent,
+            padding,
+        )
+    }
+
+    /// Left edge of a new row whose columns span `width` twips, if both
+    /// edges fit the RTF table geometry limits.
+    #[must_use]
+    pub fn added_left_edge(
+        alignment: Option<Align>,
+        indent: Option<i32>,
+        width: i32,
+    ) -> Option<i32> {
+        let left = left_edge(alignment, indent, 108).unwrap_or(0);
+        let limit = crate::MAX_TABLE_GEOMETRY_TWIPS;
+        (left >= -limit && width >= 0 && left.saturating_add(width) <= limit).then_some(left)
+    }
+}
+
 struct Rewrite<'a> {
     edit: &'a Edit,
     patch: &'a TableFormat,
@@ -423,12 +482,25 @@ impl Rewrite<'_> {
     ) -> Result<(), Error> {
         let (start, words) = definition.split_first().ok_or_else(ambiguous)?;
         let patch = self.patch;
+        if patch.indent.is_some() && row.geometry().has_unresolved_indent() {
+            return Err(Error::unsupported_source(
+                "unrecognized RTF table indent unit",
+            ));
+        }
         let mut row_edit = Controls::default();
         if selected.is_empty() {
-            row_edit.row(words, patch)?;
+            row_edit.row(
+                words,
+                patch,
+                patch.padded_geometry(row).indent().map(|i| i.value()),
+            )?;
         }
-        let left = number(words, "trleft").unwrap_or(0);
-        let mut previous = left;
+        let original = number(words, "trleft").unwrap_or(0);
+        let left = patch.row_left_edge(row).unwrap_or(original);
+        if left != original {
+            row_edit.set(&["trleft"], &format!(r"\trleft{left}"));
+        }
+        let mut previous = original;
         let mut edge = left;
         let mut cells = words.split_inclusive(|w| matches!(w.control, C::CellX(_)));
         for i in 0..row.cell_count() {
@@ -503,7 +575,9 @@ impl Rewrite<'_> {
         } else {
             None
         };
-        if !patch.columns.is_empty() || (edge != previous && twips) {
+        if !patch.columns.is_empty()
+            || (twips && edge.checked_sub(left) != previous.checked_sub(original))
+        {
             let sum = edge.checked_sub(left).ok_or_else(ambiguous)?;
             if !(1..=crate::MAX_TABLE_GEOMETRY_TWIPS).contains(&sum)
                 || total.is_some_and(|n| n != sum)

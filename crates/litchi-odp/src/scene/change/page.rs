@@ -57,6 +57,15 @@ impl Scene {
     /// The direct settings of a page, without resolving its master.
     #[must_use]
     pub fn page_settings(&self, xml: &str, styles: &AutomaticStyles, page: &Page) -> PageSettings {
+        self.settings_and_master(xml, styles, page).0
+    }
+
+    fn settings_and_master(
+        &self,
+        xml: &str,
+        styles: &AutomaticStyles,
+        page: &Page,
+    ) -> (PageSettings, bool) {
         let tag = page
             .style_name()
             .and_then(|name| styles.get(FAMILY, name))
@@ -92,10 +101,13 @@ impl Scene {
         let opacity = get(&p.draw, "opacity");
         // A disabled or translucent fill cannot be described by an opaque
         // RGB value. Impress also paints a lone fill-color as a solid fill.
-        let background = if matches!(
+        // PowerPoint writes false for an explicit page fill. This flag
+        // controls the master background, not the page's own colour.
+        let master = !matches!(
             presentation("background-visible").as_deref(),
             Some("false" | "0")
-        ) || get(&p.draw, "opacity-name").is_some()
+        );
+        let background = if get(&p.draw, "opacity-name").is_some()
             || opacity.as_deref().is_some_and(|v| {
                 v.strip_suffix('%').and_then(|n| n.parse::<f64>().ok()) != Some(100.)
             }) {
@@ -108,19 +120,22 @@ impl Scene {
                 _ => None,
             }
         };
-        PageSettings {
-            hidden: Some(presentation("visibility").as_deref() == Some("hidden")),
-            background,
-            transition: transition.map(str::to_owned),
-            advance_click: Some(!auto),
-            advance_time: if auto {
-                presentation("duration").map_or(Some(0), |v| {
-                    u32::try_from(Duration::decode(&v).ok()?.as_millis()).ok()
-                })
-            } else {
-                Some(0)
+        (
+            PageSettings {
+                hidden: Some(presentation("visibility").as_deref() == Some("hidden")),
+                background,
+                transition: transition.map(str::to_owned),
+                advance_click: Some(!auto),
+                advance_time: if auto {
+                    presentation("duration").map_or(Some(0), |v| {
+                        u32::try_from(Duration::decode(&v).ok()?.as_millis()).ok()
+                    })
+                } else {
+                    Some(0)
+                },
             },
-        }
+            master,
+        )
     }
 }
 
@@ -129,13 +144,22 @@ impl Planner<'_> {
         &self,
         new: &PageSettings,
         old: PageSettings,
+        master: bool,
     ) -> Result<Vec<(String, Option<String>)>> {
         let prefixes = &self.scene.prefixes;
         let mut out = Vec::new();
-        if let Some(fill) = new.background.filter(|_| new.background != old.background) {
+        if let Some(fill) = new.background.filter(|fill| {
+            new.background != old.background
+                || master == fill.is_some() && self.scene.prefixes.presentation.is_some()
+        }) {
             let draw = self.prefix(prefixes.draw.as_ref(), "drawing")?;
             if let Some(p) = &prefixes.presentation {
-                push_property(&mut out, p, "background-visible", Some("true"));
+                push_property(
+                    &mut out,
+                    p,
+                    "background-visible",
+                    Some(if fill.is_some() { "false" } else { "true" }),
+                );
             }
             push_property(&mut out, draw, "opacity", None);
             push_property(&mut out, draw, "opacity-name", None);
@@ -222,8 +246,8 @@ impl<'a> Pages<'a> {
         for change in &planner.drawings {
             if let Change::SetPageSettings { page, settings } = change {
                 let page = planner.page(*page)?;
-                let old = planner.scene.page_settings(planner.xml, styles, page);
-                let changes = planner.page_overrides(settings, old)?;
+                let (old, master) = planner.scene.settings_and_master(planner.xml, styles, page);
+                let changes = planner.page_overrides(settings, old, master)?;
                 if changes.is_empty() {
                     continue;
                 }
@@ -292,6 +316,44 @@ impl<'a> Pages<'a> {
             )?);
             planner.tag(&page.start_tag, format!("{draw}:style-name"), Some(name));
         }
+        Ok(())
+    }
+}
+
+/// Optional content placed on a newly inserted slide.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SlideContent {
+    /// Named presentation page layout. An empty name requests a blank layout.
+    pub layout: Option<String>,
+    /// Text of the title placeholder.
+    pub title: Option<String>,
+    /// Text of the outline placeholder.
+    pub text: Option<String>,
+    /// Text of the speaker notes frame.
+    pub notes: Option<String>,
+}
+
+impl Planner<'_> {
+    pub(super) fn slide_body(
+        &self,
+        out: &mut String,
+        content: &SlideContent,
+        draw: &str,
+    ) -> Result<()> {
+        out.push('>');
+        if let Some(title) = &content.title {
+            out.push_str(&self.placeholder("title", title, ["1cm", "1cm", "22cm", "3cm"])?);
+        }
+        if let Some(body) = &content.text {
+            out.push_str(&self.placeholder("outline", body, ["1cm", "5cm", "22cm", "12cm"])?);
+        }
+        if let Some(notes) = &content.notes {
+            let p = self.presentation_prefix();
+            let frame = self.placeholder("notes", notes, ["1cm", "12cm", "16cm", "10cm"])?;
+            out.push_str(&format!("<{p}:notes>{frame}</{p}:notes>"));
+        }
+        out.push_str(&format!("</{draw}:page>"));
         Ok(())
     }
 }

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use litchi_xlsb::cell_values::CellError;
 use litchi_xlsb::sheet::Selector as NativeSelector;
+use litchi_xlsb::sheet::settings::FormulaResult as Cache;
 
 use super::super::Xlsb;
 use super::{
@@ -20,14 +21,6 @@ use crate::calc::{ErrorValue, Status as Calc, Value};
 use crate::refresh::{Field, Options, Status, Summary, formula_report, workbook_summary};
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::{File, Result};
-
-/// The stored form of a computed result.
-enum Cache {
-    Number(f64),
-    Boolean(bool),
-    Error(CellError),
-    Text(String),
-}
 
 /// Refresh `file`, whose XLSB handle is `handle`. `None` means nothing was
 /// written.
@@ -174,7 +167,7 @@ fn refuse(field: &mut Field) {
 
 /// The stored form of a computed value; `None` for a value an XLSB
 /// formula record cannot cache.
-fn cache_value(value: &Value) -> Option<Cache> {
+pub(in crate::format::xlsb) fn cache_value(value: &Value) -> Option<Cache> {
     Some(match value {
         Value::Empty => Cache::Text(String::new()),
         Value::Bool(value) => Cache::Boolean(*value),

@@ -6,6 +6,8 @@
 //! returns `None`, so malformed or unsupported expressions remain lossless.
 
 mod grouping;
+mod position;
+pub(crate) use position::ShiftFormula;
 mod stream;
 use grouping::Operand;
 pub(crate) use grouping::Rendered;
@@ -345,12 +347,23 @@ fn decode_sup_book_url(encoded: &str) -> Option<String> {
 }
 
 pub(crate) fn render_cell(tokens: &[u8], context: Option<&FormulaContext>) -> Option<Rendered> {
+    render_cell_result(tokens, context, false)
+}
+
+/// A shift leaves an empty result pending calculation. In this case a
+/// deleted reference is the only way to show what the formula now uses.
+/// Keep the existing cached-value fallback for saved error results.
+pub(crate) fn render_cell_result(
+    tokens: &[u8],
+    context: Option<&FormulaContext>,
+    pending: bool,
+) -> Option<Rendered> {
     if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
         return None;
     }
-    FormulaDecoder::new(tokens, context, None)
-        .with_equals_sign()
-        .render_cell()
+    let mut decoder = FormulaDecoder::new(tokens, context, None).with_equals_sign();
+    decoder.pending = pending;
+    decoder.render_cell()
 }
 
 /// Render a BIFF8 formula token stream in A1 notation.
@@ -629,6 +642,9 @@ pub(crate) fn render_shared_with_numbers(
         return None;
     }
     let mut decoder = FormulaDecoder::new(tokens, context, Some((row, column))).with_equals_sign();
+    // Rules can contain a deleted cell or area after a shift. Unlike
+    // worksheet cells they have no cached error to show in its place.
+    decoder.pending = true;
     decoder.numbers = numbers;
     decoder.render()
 }
@@ -677,6 +693,7 @@ struct FormulaDecoder<'a> {
     /// Locate references without a workbook context: names and 3-D sheet
     /// prefixes render as placeholders and 3-D references are recorded.
     scan: ReferenceScan,
+    pending: bool,
     references_3d: Vec<Formula3dSpan>,
     /// A defined name or `INDIRECT` was read during the workbook scan.
     indirect: bool,
@@ -738,6 +755,7 @@ impl<'a> FormulaDecoder<'a> {
             numbers: None,
             references: Vec::new(),
             scan: ReferenceScan::Render,
+            pending: false,
             references_3d: Vec::new(),
             indirect: false,
             references_relative: Vec::new(),
@@ -759,18 +777,22 @@ impl<'a> FormulaDecoder<'a> {
 
         let mut previous_number = NumberSpelling::default();
         while self.pos < self.data.len() {
-            let opcode = self.byte()?;
-            if opcode < 0x20 {
-                self.decode_base(opcode, &mut previous_number)?;
-            } else {
-                self.decode_classified(opcode)?;
-            }
+            self.decode_next(&mut previous_number)?;
         }
 
         if self.operands.len() != 1 {
             return Err(());
         }
         Ok(())
+    }
+
+    fn decode_next(&mut self, previous: &mut NumberSpelling) -> Result<(), ()> {
+        let opcode = self.byte()?;
+        if opcode < 0x20 {
+            self.decode_base(opcode, previous)
+        } else {
+            self.decode_classified(opcode)
+        }
     }
 
     fn render_cell(&mut self) -> Option<Rendered> {
@@ -990,6 +1012,10 @@ impl<'a> FormulaDecoder<'a> {
                     _ => 8,
                 })?;
                 self.push_text("_")
+            },
+            0x2a | 0x2b if self.pending => {
+                self.skip(if base == 0x2a { 4 } else { 8 })?;
+                self.push_text("#REF!")
             },
             0x28 if self.scan == ReferenceScan::Workbook => self.skip(6),
             0x21 => {
@@ -1430,7 +1456,7 @@ fn write_quoted_char(out: &mut impl fmt::Write, character: char) -> Result<(), (
     .map_err(|_error| ())
 }
 
-fn resolve_shared_reference(
+pub(crate) fn resolve_shared_reference(
     row: u16,
     column_flags: u16,
     origin: Option<(u16, u16)>,

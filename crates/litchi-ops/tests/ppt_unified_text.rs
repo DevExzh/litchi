@@ -354,3 +354,42 @@ fn unlocked_encrypted_presentations_refuse_text_writes() {
         Code::DocumentProtected
     );
 }
+
+#[test]
+fn date_field_text_refusal_explains_the_dependency() {
+    refused_text(
+        "poi/test-data/slideshow/datetime.ppt",
+        Code::UnsupportedCapability,
+        "DateTimeMCAtom",
+    );
+}
+
+#[test]
+fn straight_line_text_refusal_explains_the_target() {
+    refused_text(
+        "unified-ops/acceptance-fixtures/connectors.ppt",
+        Code::UnsupportedType,
+        "straight connectors",
+    );
+}
+
+fn refused_text(path: &str, code: Code, reason: &str) {
+    each_owner(&fixture(path), |source| {
+        let error = source
+            .set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("text") => "Replacement" },
+            )
+            .expect_err("unsupported shape text");
+        assert_eq!(error.code(), code);
+        assert!(error.message().contains(reason), "{error}");
+        let items = [set_item("/slide[1]/shape[1]", "Replacement")];
+        let atomic = source.batch(&items, BatchMode::Atomic).unwrap_err();
+        assert_eq!(atomic.message(), error.message());
+        let partial = source.batch(&items, BatchMode::BestEffort).unwrap();
+        assert!(
+            matches!(&partial.value()[0], litchi_ops::ItemResult::Failed(item)
+            if item.message() == error.message() && item.code() == code)
+        );
+    });
+}

@@ -201,7 +201,7 @@ fn broken_member_cannot_be_reused_or_dumped() {
 use super::prop;
 const SHAPE: &str = "/Sheet1/shape[1]";
 
-fn repeated(rows: u32, cols: u32, objects: &str) -> File {
+pub(super) fn repeated(rows: u32, cols: u32, objects: &str) -> File {
     modify(&anchored(), |xml| {
         let mut xml = xml.replacen(
             "office:version=",

@@ -499,6 +499,22 @@ const WRITER_BOX: Recipe = Recipe {
 const RECIPES: &[Recipe] = &[
     Recipe {
         format: "rtf",
+        element: "footnote",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("text", "Note"), ("size", "9pt")],
+        start: true,
+    },
+    Recipe {
+        format: "rtf",
+        element: "endnote",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("text", "Note"), ("align", "right")],
+        start: true,
+    },
+    Recipe {
+        format: "rtf",
         element: "header",
         fixture: "create()",
         parent: "/",
@@ -926,6 +942,30 @@ const RECIPES: &[Recipe] = &[
         fixture: "seed",
         parent: "/body/p[1]",
         props: &[("src", PNG), ("alt", "Logo")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "comment",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("text", "Review"), ("author", "Ada")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "section",
+        fixture: "seed",
+        parent: "/",
+        props: &[("columns", "2")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "break",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("breakType", "column")],
         start: false,
     },
     Recipe {
@@ -1710,6 +1750,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "odf/corpus/calc-two-sheets.ods",
         parent: "/sheet1",
         props: &[("col", "2")],
+        start: false,
+    },
+    Recipe {
+        format: "odp",
+        element: "comment",
+        fixture: "create()",
+        parent: "/slide[1]",
+        props: &[("author", "Ann"), ("text", "Note")],
         start: false,
     },
     Recipe {
