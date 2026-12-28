@@ -460,3 +460,20 @@ fn a_nested_deletion_needs_an_inline_insertion_owner() {
     assert_eq!(error.code(), Code::UnsupportedCapability);
     assert!(doc_xml(&original).contains(&deletion));
 }
+
+#[test]
+fn the_first_selected_unpaired_mark_names_its_own_side() {
+    let body = r#"<w:p><w:pPr><w:rPr><w:moveTo w:id="1" w:author="Ada"/></w:rPr></w:pPr></w:p>
+        <w:p><w:pPr><w:rPr><w:moveFrom w:id="2" w:author="Ben"/></w:rPr></w:pPr></w:p>"#;
+    let file = open(body, false);
+    for (path, name) in [
+        ("/revision", "Paragraph Mark Move To"),
+        ("/revision[2]", "Paragraph Mark Move From"),
+    ] {
+        let error = file
+            .set(path, Props::from_wire([("action", "reject")]))
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains(name), "{error}");
+    }
+}

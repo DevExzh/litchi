@@ -1497,6 +1497,7 @@ fn parse_selected(
                     && !has_field_or_control_ancestor(&frames)
                     && !frames.iter().any(|f| f.wrapper.is_some())
                 {
+                    paragraphs.check_pending(wanted)?;
                     // Keep the candidate out of the group inventory until its
                     // range closes. Unrelated standalone marks stay untouched.
                     let metadata = parse_metadata(
@@ -1875,6 +1876,9 @@ fn parse_selected(
         return Err(invalid(
             "tracked revisions with custom XML range closures are outside the authoring owner",
         ));
+    }
+    if let Some((wanted, true)) = focus {
+        paragraphs.check_pending(wanted)?;
     }
     build_groups(wrappers, ranges, limits)
 }

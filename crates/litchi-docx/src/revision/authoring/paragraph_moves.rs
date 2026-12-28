@@ -29,6 +29,23 @@ pub(super) struct ParagraphMoves {
 }
 
 impl ParagraphMoves {
+    // A range can claim its mark only until the next paragraph mark.
+    // Check the pending one before replacing it, in document order.
+    pub(super) fn check_pending(
+        &self,
+        wanted: &std::collections::HashSet<usize>,
+    ) -> crate::Result<()> {
+        if let Some((_, side, span, _)) = &self.mark
+            && wanted.contains(&span.start)
+        {
+            return Err(super::invalid(match side {
+                Side::From => "Paragraph Mark Move From has no matching move range",
+                Side::To => "Paragraph Mark Move To has no matching move range",
+            }));
+        }
+        Ok(())
+    }
+
     pub(super) fn record(&mut self, owner: usize, side: Side, span: Span, metadata: Metadata) {
         self.mark = Some((owner, side, span, metadata));
     }
