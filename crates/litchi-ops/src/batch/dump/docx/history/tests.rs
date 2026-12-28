@@ -1,3 +1,4 @@
+use super::trial::REPLAYS;
 use super::*;
 use serde_json::{Value, json};
 
@@ -216,18 +217,17 @@ fn a_smart_tag_after_plain_paragraphs_needs_no_trial() {
     commands.push(
         json!({"command":"import","path":"/","type":"wordStories","props":{"block/2001":xml}}),
     );
-    let items = parse(&commands);
+    let mut items = parse(&commands);
     let bytes = "block/2001".len() + xml.len();
     assert!(ceiling(&items, ordinary, bytes) > SemanticLimits::default().max_snapshot_bytes());
-    assert!(fits(&items, ordinary, bytes, &|mode| panic!(
-        "unexpected {mode:?} trial"
-    )));
+    REPLAYS.set(0);
+    assert!(fits(&mut items, ordinary, bytes, Selection::Independent));
+    assert_eq!(REPLAYS.get(), 0);
     assert!(crate::batch::execute::permits_stories(&items[..ordinary]));
 }
 
 #[test]
 fn formatted_cells_and_list_paragraphs_keep_their_story_without_a_trial() {
-    use super::super::super::trial::REPLAYS;
     use crate::tests::{content_type, minimal_ooxml};
     let runs = r#"<w:r><w:rPr><w:b/></w:rPr><w:t>w0</w:t></w:r><w:r><w:t>x</w:t></w:r>"#.repeat(3);
     let paragraph = format!(

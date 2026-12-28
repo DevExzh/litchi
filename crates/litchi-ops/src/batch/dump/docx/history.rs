@@ -6,7 +6,8 @@
 //! looks at the length of the properties, then one with the conditions and the
 //! markup of the append code. Only where they pass the limit do the items run
 //! once in the mode concerned.
-use super::super::BatchItem;
+use super::super::{BatchItem, trial};
+use super::Selection;
 use crate::batch::execute::{BatchOp, Verb, admit};
 use crate::batch::{BatchMode, ItemResult};
 use crate::format::docx::append::{Item, cell::Cell};
@@ -385,14 +386,14 @@ fn least_separate(steps: &[Step]) -> usize {
     spent
 }
 
-/// Use both bounds before consulting `uncertain`. The original anchors can
-/// try just the mode concerned. Extra blocks defer that decision to the
-/// shared trial, which tests the import and its publication together.
+/// Decide each mode separately. Only an uncertain mode needs a trial. In
+/// particular, if the required prefix already exceeds the best-effort
+/// limit, the import cannot affect that result.
 pub(super) fn fits(
-    items: &[BatchItem<'_>],
+    items: &mut Vec<BatchItem<'static>>,
     ordinary: usize,
     stories: usize,
-    uncertain: &dyn Fn(BatchMode) -> bool,
+    selection: Selection,
 ) -> bool {
     let limit = SemanticLimits::default().max_snapshot_bytes();
     if ceiling(items, ordinary, stories) <= limit {
@@ -400,15 +401,64 @@ pub(super) fn fits(
     }
     let steps = steps(&items[..ordinary]);
     let (main, alone) = separate(&steps);
-    let import = import(main, items.len() - ordinary, stories);
-    (atomic(&steps).saturating_add(import) <= limit || uncertain(BatchMode::Atomic))
-        && (alone.saturating_add(import) <= limit
-            || least_separate(&steps) > limit
-            || uncertain(BatchMode::BestEffort))
+    let together = atomic(&steps);
+    let count = items.len();
+    let extra = import(main, count - ordinary, stories);
+    let near = trial::Modes {
+        atomic: together.saturating_add(extra) > limit,
+        best_effort: alone.saturating_add(extra) > limit && least_separate(&steps) <= limit,
+    };
+    if !near.atomic && !near.best_effort {
+        return true;
+    }
+    if selection == Selection::Anchors {
+        return (!near.atomic || replays(items, ordinary, BatchMode::Atomic))
+            && (!near.best_effort || replays(items, ordinary, BatchMode::BestEffort));
+    }
+    // With a mixed import, retrying after a refusal would also have to
+    // prove the original anchors fit, at different positions. Spend the
+    // trial on those anchors alone. Keep the same work bound for an
+    // independent import whose prefix alone would need a separate trial.
+    if selection == Selection::All || trial::far(together, limit) {
+        return false;
+    }
+    let mut ranks = vec![0; count];
+    ranks[count - 1] = 1;
+    trial::settle(
+        FileFormat::Docx,
+        items,
+        &mut ranks,
+        near,
+        &|items, replay| {
+            // Only the final import is optional. Every subset weighed by
+            // the trial is a prefix, possibly ending with the setting.
+            let len = items.count();
+            let spent = if len < ordinary {
+                match replay.mode {
+                    BatchMode::Atomic => atomic(&steps[..len]),
+                    BatchMode::BestEffort => separate(&steps[..len]).1,
+                }
+            } else {
+                match replay.mode {
+                    BatchMode::Atomic => together,
+                    BatchMode::BestEffort => alone,
+                }
+            };
+            if !replay.stopped && len == count {
+                spent.saturating_add(extra)
+            } else if len > ordinary {
+                spent.saturating_add(import(main, len - ordinary, 0))
+            } else {
+                spent
+            }
+        },
+        &mut |_, _, _| {},
+    );
+    items.len() == count
 }
 
 /// Run the items as the replay does and see whether the import succeeds.
-pub(super) fn replays(items: &[BatchItem<'_>], ordinary: usize, mode: BatchMode) -> bool {
+fn replays(items: &[BatchItem<'_>], ordinary: usize, mode: BatchMode) -> bool {
     let Ok(blank) = crate::create(FileFormat::Docx) else {
         return false;
     };

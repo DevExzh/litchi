@@ -25,11 +25,15 @@ const WORK: usize = 2;
 /// first. The measure is coarse, and below that they can still replay.
 const FAR: usize = 2;
 
+pub(super) fn far(bytes: usize, limit: usize) -> bool {
+    bytes / FAR > limit
+}
+
 /// What a replay does with the items to weigh.
 #[derive(Clone, Copy)]
 #[cfg_attr(
-    not(feature = "pptx"),
-    allow(dead_code, reason = "other formats measure both modes alike")
+    not(any(feature = "pptx", feature = "docx")),
+    allow(dead_code, reason = "only DOCX and PPTX measure the modes separately")
 )]
 pub(super) struct Replay {
     pub(super) mode: BatchMode,
@@ -41,6 +45,21 @@ pub(super) struct Replay {
 /// history limit. It grows with each item.
 pub(super) type Weigh<'a> =
     &'a dyn Fn(&mut dyn Iterator<Item = &BatchItem<'static>>, Replay) -> usize;
+
+/// Which replay modes still need a decision after the format's bounds.
+pub(super) struct Modes {
+    pub(super) atomic: bool,
+    pub(super) best_effort: bool,
+}
+
+impl From<bool> for Modes {
+    fn from(near: bool) -> Self {
+        Self {
+            atomic: near,
+            best_effort: near,
+        }
+    }
+}
 
 /// Leave optional items out of `items` until a new file of `format` takes
 /// the rest.
@@ -70,7 +89,7 @@ pub(super) fn settle(
     format: FileFormat,
     items: &mut Items,
     ranks: &mut Vec<u32>,
-    near: bool,
+    near: impl Into<Modes>,
     weigh: Weigh<'_>,
     omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
 ) {
@@ -81,9 +100,23 @@ pub(super) fn settle(
         kept = room;
         cut(items, ranks, kept, omit);
     }
-    if !near || kept == 0 {
+    let near = near.into();
+    if !(near.atomic || near.best_effort) || kept == 0 {
         return;
     }
+    try_replays(format, items, ranks, near, weigh, omit, kept);
+}
+
+fn try_replays(
+    format: FileFormat,
+    items: &mut Items,
+    ranks: &mut Vec<u32>,
+    near: Modes,
+    weigh: Weigh<'_>,
+    omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
+    mut kept: usize,
+) {
+    let limits = SemanticLimits::default();
     let Ok(blank) = create(format) else { return };
     let all = |mode| {
         let stopped = false;
@@ -91,8 +124,11 @@ pub(super) fn settle(
     };
     // The mode that retains more is the likelier one to refuse, so the other
     // need not run in vain. If both retain the same, one step is faster.
-    let mut modes = [BatchMode::Atomic, BatchMode::BestEffort];
-    if all(BatchMode::BestEffort) > all(BatchMode::Atomic) {
+    let mut modes = [
+        near.atomic.then_some(BatchMode::Atomic),
+        near.best_effort.then_some(BatchMode::BestEffort),
+    ];
+    if near.atomic && near.best_effort && all(BatchMode::BestEffort) > all(BatchMode::Atomic) {
         modes.reverse();
     }
     let mut trials = Trials {
@@ -192,7 +228,7 @@ struct Trials<'a> {
     weigh: Weigh<'a>,
     /// What the refused replays have retained so far.
     work: usize,
-    modes: [BatchMode; 2],
+    modes: [Option<BatchMode>; 2],
     /// Whether the required items alone stay within the limits, atomically and
     /// in best effort.
     required: [Option<bool>; 2],
@@ -208,12 +244,15 @@ impl Trials<'_> {
             let items = items.iter().zip(ranks);
             items.filter(|(_, rank)| **rank == 0).map(|(item, _)| item)
         };
-        for mode in self.modes {
+        for mode in self.modes.into_iter().flatten() {
             let slot = usize::from(mode == BatchMode::BestEffort);
             let stopped = false;
             // Where even these stop, a replay of all items would be in vain.
             if self.required[slot].is_none()
-                && (self.weigh)(&mut required(), Replay { mode, stopped }) / FAR > limit
+                && far(
+                    (self.weigh)(&mut required(), Replay { mode, stopped }),
+                    limit,
+                )
             {
                 self.required[slot] = Some(replay(&self.blank, &mut required(), mode).is_ok());
             }
@@ -417,7 +456,7 @@ fn a_refused_docx_prefix_needs_no_second_replay() {
     ranks.push(1);
     let mut trials = Trials {
         blank: create(FileFormat::Docx).unwrap(),
-        modes: [BatchMode::BestEffort, BatchMode::Atomic],
+        modes: [Some(BatchMode::BestEffort), Some(BatchMode::Atomic)],
         weigh: &|_, _| 1,
         work: 0,
         required: [None, None],
@@ -426,4 +465,29 @@ fn a_refused_docx_prefix_needs_no_second_replay() {
     assert!(trials.refused(&items, &ranks).is_none());
     assert_eq!(trials.required[1], Some(false));
     assert_eq!(REPLAYS.get(), 2, "once per mode");
+}
+
+#[cfg(all(test, feature = "docx"))]
+#[test]
+fn only_the_uncertain_docx_mode_runs() {
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let mut paragraph = BatchItem::new("add");
+        paragraph.parent = Some("/body".into());
+        paragraph.kind = Some("paragraph".into());
+        let mut items = vec![super::meta(), paragraph];
+        REPLAYS.set(0);
+        settle(
+            FileFormat::Docx,
+            &mut items,
+            &mut vec![0, 1],
+            Modes {
+                atomic: mode == BatchMode::Atomic,
+                best_effort: mode == BatchMode::BestEffort,
+            },
+            &|_, replay| if replay.mode == mode { 1 } else { usize::MAX },
+            &mut |_, _, _| {},
+        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(REPLAYS.get(), 1, "{mode:?}");
+    }
 }

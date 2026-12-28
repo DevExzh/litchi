@@ -662,41 +662,19 @@ pub(super) fn publish(out: &mut Out) -> Option<bool> {
         );
     }
     out.items.push(stories.item());
-    if selection != Selection::Anchors {
-        let count = out.items.len();
-        // Independent blocks may follow commands for content whose parts
-        // could not be imported. Use the batch grammar before testing size.
-        if selection == Selection::Independent
-            && !crate::batch::execute::permits_stories(&out.items[..ordinary])
-        {
-            return Some(false);
-        }
-        let near = !history::fits(&out.items, ordinary, bytes, &|_| false);
-        if near || count > limits.max_operations() {
-            let mut ranks = vec![0; count];
-            ranks[count - 1] = 1;
-            super::trial::settle(
-                litchi_core::FileFormat::Docx,
-                &mut out.items,
-                &mut ranks,
-                near,
-                &|items, _| items.count(),
-                &mut |_, _, _| {},
-            );
-            if out.items.len() != count {
-                return Some(selection == Selection::All);
-            }
-        }
-        return None;
+    // Independent blocks may follow commands for content whose parts
+    // could not be imported. Check the batch grammar before testing size.
+    if selection == Selection::Independent
+        && !crate::batch::execute::permits_stories(&out.items[..ordinary])
+    {
+        return Some(false);
     }
-    // When the ordinary commands alone pass the operation limit, writing them
-    // again without the stories only makes their number larger.
-    let fits = ordinary > limits.max_operations()
+    // Rebuilding without the original anchors would only increase the
+    // number of items if the ordinary commands alone pass the limit.
+    let fits = (selection == Selection::Anchors && ordinary > limits.max_operations())
         || (ordinary + 1 + even <= limits.max_operations()
-            && history::fits(&out.items, ordinary, bytes, &|mode| {
-                history::replays(&out.items, ordinary, mode)
-            }));
-    (!fits).then_some(false)
+            && history::fits(&mut out.items, ordinary, bytes, selection));
+    (!fits).then_some(selection == Selection::All)
 }
 
 const TOKEN: usize = 4 * 1024 * 1024;

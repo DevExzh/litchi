@@ -80,6 +80,7 @@ impl Stories {
         let enabled = selection != Selection::None;
         let mut index = 1;
         let mut selected = Vec::new();
+        let mut has_anchors = false;
         let body = nav::load_body(doc)?;
         for block in body.iter() {
             let section = block.kind() == BlockKind::SectionProperties;
@@ -117,6 +118,7 @@ impl Stories {
             }
             if selected_block {
                 losses.additional |= flags == 0;
+                has_anchors |= flags != 0;
                 let layout = flags & (SECTION | HEADER) != 0;
                 for (n, flag) in [FOOTNOTE, ENDNOTE, COMMENT].into_iter().enumerate() {
                     stories.notes[n] |= flags & flag != 0;
@@ -136,10 +138,10 @@ impl Stories {
         }
         // Use the original history check when no additional block joined
         // the anchors. A separate import never includes the parts.
-        stories.selection = if selection == Selection::All && !losses.additional {
-            Selection::Anchors
-        } else {
-            selection
+        stories.selection = match selection {
+            Selection::All if !losses.additional => Selection::Anchors,
+            Selection::All if !has_anchors => Selection::Independent,
+            _ => selection,
         };
         if !selected.is_empty()
             && losses.kinds[DRAWING.trailing_zeros() as usize].0 != 0
