@@ -5110,7 +5110,7 @@ pub(crate) fn remove_automatic_styles(
         removals.insert(matches[0]);
     }
     let mut used = None;
-    sheet_features::maps::references(&xml, &mut |at, _, _, value| {
+    sheet_features::maps::references(&xml, &mut |at, value| {
         if used.is_none()
             && requested.contains(value)
             && !removals
@@ -5149,7 +5149,7 @@ fn refuse_package_style_references(
             ))
         })?;
         let mut used = None;
-        sheet_features::maps::references(xml, &mut |_, _, _, value| {
+        sheet_features::maps::references(xml, &mut |_, value| {
             if used.is_none() && requested.contains(value) {
                 used = Some(value.to_owned());
             }

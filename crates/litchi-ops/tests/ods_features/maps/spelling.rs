@@ -680,3 +680,73 @@ fn generated_identical_map_occurrences_keep_independent_spellings() {
         }
     }
 }
+
+#[test]
+fn explicit_style_removal_ignores_scalar_lookalikes_in_both_parts() {
+    for (name, attrs, props) in [
+        (
+            "ce1",
+            r#"office:value-type="string" office:string-value="ce1""#,
+            "",
+        ),
+        (
+            "ce1",
+            r#"office:value-type="string" office:string-value="ce&#49;""#,
+            "",
+        ),
+        ("float", r#"office:value-type="float" office:value="5""#, ""),
+        ("Sheet1", "", ""),
+        ("ce1", "", r#"fo:font-family="ce1""#),
+        ("ce1", "", r#"fo:font-family="ce&#x31;""#),
+        ("ce1", r#"table:formula="ce1""#, ""),
+        (
+            "true",
+            r#"office:value-type="boolean" office:boolean-value="true""#,
+            "",
+        ),
+        ("ce1", "", r#"svg:font-family="ce&#49;""#),
+    ] {
+        let definition = mapped(name, "");
+        let row = format!(
+            r#"<table:table-row><table:table-cell {attrs}><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">ce1</text:p></table:table-cell></table:table-row>"#
+        );
+        let seed = source(&definition, &row);
+        let content = xml(&seed).replace(r#"table:name="S""#, r#"table:name="Sheet1""#);
+        let styles = part(&seed, "styles.xml").replace(
+            "</office:styles>",
+            &format!(r#"<style:style style:name="Font" style:family="table-cell"><style:text-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" {props}/></style:style></office:styles>"#),
+        );
+        let f = raw_parts(&content, &styles);
+        let package = litchi_ods::Package::from_bytes(&f.to_bytes().must()).unwrap();
+        let mut edit = package.edit().unwrap();
+        edit.remove_automatic_styles(&[name.to_owned()]).unwrap();
+        let result = edit.commit().unwrap();
+        let out = litchi_ops::open_bytes(result.package().as_bytes().to_vec()).must();
+        assert_eq!(xml(&out), content.replace(&definition, ""));
+        assert_eq!(part(&out, "styles.xml"), styles);
+    }
+}
+
+#[test]
+fn explicit_style_removal_respects_encoded_references_and_unknown_attributes() {
+    for key in [
+        "table:style-name",
+        "table:default-cell-style-name",
+        "office:unknown",
+    ] {
+        let attrs = format!("{key} = 'ce&#49;'");
+        let row = if key == "table:default-cell-style-name" {
+            format!("<table:table-row {attrs}><table:table-cell/></table:table-row>")
+        } else {
+            format!("<table:table-row><table:table-cell {attrs}/></table:table-row>")
+        };
+        let f = source(&mapped("ce1", ""), &row);
+        let package = litchi_ods::Package::from_bytes(&f.to_bytes().must()).unwrap();
+        let mut edit = package.edit().unwrap();
+        assert!(
+            edit.remove_automatic_styles(&["ce1".into()]).is_err(),
+            "{key}"
+        );
+        assert_eq!(edit.as_bytes(), package.as_bytes());
+    }
+}

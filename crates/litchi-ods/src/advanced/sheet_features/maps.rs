@@ -38,12 +38,31 @@ pub(super) fn cell_style(xml: &str, spans: &[Span], i: usize) -> Result<Option<S
     }
 }
 
-// Decode each value once. Keep even unfamiliar attributes conservative
-// when deciding whether a style definition can be released.
-pub(in crate::advanced) fn references(
-    xml: &str,
-    visit: &mut dyn FnMut(usize, &[u8], &str, &str),
-) -> Result<()> {
+// Explicit removal must ignore scalar values that happen to spell a
+// style name. Unknown attributes still protect the style. Automatic
+// cleanup calls visit_attributes directly and keeps ambiguous matches.
+pub(in crate::advanced) fn references(xml: &str, visit: &mut dyn FnMut(usize, &str)) -> Result<()> {
+    visit_attributes(xml, &mut |at, _, key, value| {
+        if !matches!(
+            key,
+            "office:value-type"
+                | "office:value"
+                | "office:string-value"
+                | "office:boolean-value"
+                | "office:date-value"
+                | "office:time-value"
+                | "office:currency"
+                | "table:name"
+                | "table:formula"
+        ) && !key.starts_with("fo:")
+            && !key.starts_with("svg:")
+        {
+            visit(at, value);
+        }
+    })
+}
+
+fn visit_attributes(xml: &str, visit: &mut dyn FnMut(usize, &[u8], &str, &str)) -> Result<()> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
     loop {
@@ -86,7 +105,7 @@ pub(super) fn unused(
         if candidates.is_empty() {
             return Ok(Vec::new());
         }
-        references(xml, &mut |at, _, key, value| {
+        visit_attributes(xml, &mut |at, _, key, value| {
             if let Some(&i) = candidates.get(value)
                 && !(own && key == "style:name" && spans[i].start == at)
             {

@@ -222,7 +222,7 @@ impl Styles {
         }
         let content = package.content_xml();
         for (xml, grid) in [(content, true), (package.styles_xml().unwrap_or(""), false)] {
-            super::references(xml, &mut |_, tag, key, value| {
+            super::visit_attributes(xml, &mut |_, tag, key, value| {
                 let assignment = match tag {
                     b"table:table-cell" | b"table:covered-table-cell" => key == "table:style-name",
                     b"table:table-row" | b"table:table-column" => {
