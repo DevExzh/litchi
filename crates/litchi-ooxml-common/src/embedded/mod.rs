@@ -5,6 +5,8 @@
 //! borrowed payload views without taking on parser or graph-traversal details.
 
 mod codec;
+mod content;
+pub use content::{ObjectContent, PLACEHOLDER, is_prog_id};
 mod model;
 
 #[cfg(test)]

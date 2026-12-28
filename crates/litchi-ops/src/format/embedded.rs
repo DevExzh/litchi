@@ -6,10 +6,9 @@
 //! bytes, and opens it with the program that Windows has for the name.
 
 use litchi_core::FileFormat;
-use litchi_docx::document::ObjectContent;
+use litchi_ooxml_common::embedded::ObjectContent;
 
 use crate::error::{Code, Error, Result};
-use crate::transaction::SemanticLimits;
 
 const OBJECT_TYPE: &str = "application/vnd.openxmlformats-officedocument.oleObject";
 /// The ProgID of a wrapped file, and its class {0003000C-0000-0000-C000-000000000046}.
@@ -54,7 +53,8 @@ static OFFICE: &[Office] = &[
 /// type that its extension and content type say, and with a directory that
 /// can be read. Like there, what the file holds is its owner's business; Word
 /// does not load it with the document. Files with macros stay out.
-pub(in crate::format::docx) fn admits(ext: &str, content_type: &str, bytes: &[u8]) -> bool {
+#[cfg(feature = "docx")]
+pub(super) fn admits(ext: &str, content_type: &str, bytes: &[u8]) -> bool {
     let known = if ext == "bin" {
         content_type == OBJECT_TYPE
     } else {
@@ -84,7 +84,7 @@ pub(super) struct Content {
 }
 
 fn invalid(message: &'static str) -> Error {
-    Error::new(Code::InvalidValue, message).with_format(FileFormat::Docx)
+    Error::new(Code::InvalidValue, message)
 }
 
 pub(super) fn content_type(text: &str) -> Result<String> {
@@ -107,12 +107,11 @@ pub(super) fn extension(text: &str) -> Result<String> {
 }
 
 /// Read the file that `hints` names; `None` without one.
-pub(super) fn read(hints: &Hints) -> Result<Option<Content>> {
+pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Option<Content>> {
     let Some(source) = &hints.source else {
         return Ok(None);
     };
-    let limit = SemanticLimits::default().max_staged_bytes();
-    let bytes = super::super::picture::read_source(source, limit)?;
+    let bytes = super::picture_source::read(source, limit, format)?.0;
     if bytes.is_empty() {
         return Err(invalid("the file to embed is empty").with_property_wire("src"));
     }
