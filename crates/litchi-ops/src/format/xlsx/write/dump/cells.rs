@@ -146,7 +146,7 @@ fn write(
             };
             qualify(e, group, props)
         })?;
-        apply_operation(&mut edit, &target, &op, &fill, &border).map_err(|mut e| {
+        apply_operation(file, &mut edit, &target, &op, &fill, &border).map_err(|mut e| {
             // Admission already checked the type and any supplied value.
             // Only the stored content can refuse this conversion now.
             if matches!(op.payload, Some(CellOperation::Retype(_)))

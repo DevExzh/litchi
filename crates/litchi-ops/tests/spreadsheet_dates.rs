@@ -1,0 +1,239 @@
+//! Typed dates use the addressed cell's number format and workbook epoch.
+#![cfg(all(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
+use litchi_core::FileFormat::{Ods, Xls, Xlsb, Xlsx};
+use litchi_ops::{BatchMode, Code, File, Key, NewNode, Props, create, import::Options, open_bytes};
+
+const A: &str = "/Sheet1/A1";
+const B: &str = "/Sheet1/B1";
+const C: &str = "/Sheet1/C1";
+
+fn read(book: &File, path: &str, key: &str) -> String {
+    let cell = book.get(path).unwrap();
+    let view = cell.view();
+    if key == "text" {
+        return view.text().unwrap().unwrap().into_owned();
+    }
+    view.format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.value().to_string())
+        .unwrap_or_default()
+}
+
+fn typed(value: &str) -> Props<'_> {
+    Props::from_wire([("value", value), ("type", "date")])
+}
+
+#[test]
+fn each_cell_uses_its_own_original_format() {
+    for format in [Xlsx, Xlsb, Xls] {
+        let file = create(format)
+            .unwrap()
+            .set(
+                A,
+                Props::from_wire([("value", "old"), ("numberformat", "0.00")]),
+            )
+            .unwrap()
+            .set(
+                C,
+                Props::from_wire([("value", "old"), ("numberformat", "dd/mm/yyyy")]),
+            )
+            .unwrap();
+        let before = file.to_bytes().unwrap();
+        let edit = file
+            .edit(|tx| tx.set("/Sheet1/A1:C1", typed("2024-03-05")))
+            .unwrap();
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        let book = open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        for (at, code) in [(A, "0.00"), (B, "yyyy-mm-dd"), (C, "dd/mm/yyyy")] {
+            assert_eq!(read(&book, at, "numberformat"), code, "{format:?} {at}");
+        }
+        assert_eq!(read(&book, B, "display"), "2024-03-05");
+        for order in [false, true] {
+            let mut pairs = [
+                ("value", "2024-03-05"),
+                ("type", "date"),
+                ("numberformat", "0.00"),
+            ];
+            if order {
+                pairs.reverse();
+            }
+            let changed = book.set(B, Props::from_wire(pairs)).unwrap();
+            assert_eq!(read(&changed, B, "numberformat"), "0.00");
+            assert_eq!(
+                changed
+                    .set(B, typed("2024-03-05"))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                changed.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn iso_values_survive_add_batch_replay_and_repeat() {
+    for format in [Xlsx, Xlsb, Xls, Ods] {
+        let fresh = create(format).unwrap();
+        let mut book = fresh
+            .add(
+                "/Sheet1",
+                NewNode::wire("cell")
+                    .prop(Key::wire("ref"), "A1")
+                    .prop(Key::wire("type"), "date")
+                    .prop(Key::wire("value"), "2024-03-05"),
+            )
+            .unwrap()
+            .file;
+        for (at, value) in [(B, "2024-03-05T12:30:00.125"), (C, "12:30:00")] {
+            book = book.set(at, typed(value)).unwrap();
+        }
+        let book = open_bytes(book.to_bytes().unwrap()).unwrap();
+        if format != Ods {
+            assert_eq!(read(&book, B, "numberformat"), "yyyy-mm-dd hh:mm:ss");
+            assert_eq!(read(&book, C, "numberformat"), "hh:mm:ss");
+        }
+        if format == Xlsx {
+            assert_eq!(read(&book, A, "text"), "2024-03-05");
+            assert_eq!(read(&book, A, "type"), "Date");
+        }
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let dump = book.dump().unwrap();
+            let copy = fresh.batch(dump.items(), mode).unwrap();
+            for path in [A, B, C] {
+                for key in ["text", "type", "numberformat"] {
+                    assert_eq!(
+                        read(copy.file(), path, key),
+                        read(&book, path, key),
+                        "{format:?} {path} {key}"
+                    );
+                }
+            }
+        }
+        let error = book
+            .set(
+                A,
+                Props::from_wire([("Type", "date"), ("value", "2024-02-30")]),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("Type"));
+    }
+}
+
+#[test]
+fn serials_use_the_workbook_calendar() {
+    for (epoch, iso, serial) in [
+        (false, "1900-02-28", 59.0),
+        (false, "1900-03-01", 61.0),
+        (true, "1904-01-01", 0.0),
+        (true, "2024-03-05T12:00:00.125", 43894.5 + 0.125 / 86400.0),
+    ] {
+        let mut book = create(Xlsb).unwrap();
+        if epoch {
+            book = book
+                .set("/", Props::from_wire([("workbook.date1904", true)]))
+                .unwrap();
+        }
+        let book = book.set(A, typed(iso)).unwrap();
+        assert_eq!(read(&book, A, "text").parse::<f64>().unwrap(), serial);
+    }
+}
+
+#[test]
+fn import_keeps_the_destination_format() {
+    for format in [Xlsx, Xlsb] {
+        let book = create(format)
+            .unwrap()
+            .set(A, Props::from_wire([("numberformat", "0.00")]))
+            .unwrap();
+        let commit = book
+            .import(
+                "/Sheet1",
+                b"2024-03-05,2024-03-05T00:00:00",
+                &Options::csv(),
+            )
+            .unwrap();
+        assert_eq!(read(commit.file(), A, "numberformat"), "0.00");
+        assert_eq!(
+            read(commit.file(), B, "numberformat"),
+            "yyyy-mm-dd hh:mm:ss"
+        );
+    }
+}
+
+#[test]
+fn retype_uses_each_stored_value() {
+    for format in [Xlsx, Xlsb, Xls] {
+        let book = create(format)
+            .unwrap()
+            .edit(|tx| {
+                for (at, text) in [
+                    (A, "2024-03-05"),
+                    (B, "00:00:00"),
+                    (C, "2024-03-05T00:00:00"),
+                ] {
+                    tx.set(at, Props::from_wire([("value", text)]))?;
+                }
+                Ok(())
+            })
+            .unwrap()
+            .into_file();
+        let book = book
+            .set("/Sheet1/A1:C1", Props::from_wire([("type", "date")]))
+            .unwrap();
+        for (at, code) in [
+            (A, "yyyy-mm-dd"),
+            (B, "hh:mm:ss"),
+            (C, "yyyy-mm-dd hh:mm:ss"),
+        ] {
+            assert_eq!(read(&book, at, "numberformat"), code, "{format:?} {at}");
+        }
+    }
+}
+
+#[test]
+fn staged_dates_and_pivot_members_follow_the_workbook_calendar() {
+    let commands = br#"[
+        {"command":"set","path":"/","props":{"workbook.date1904":true}},
+        {"command":"set","path":"/Sheet1/A1","props":{"value":"When"}},
+        {"command":"set","path":"/Sheet1/B1","props":{"value":"Count"}},
+        {"command":"set","path":"/Sheet1/A2","props":{"type":"date","value":"2024-03-05"}},
+        {"command":"set","path":"/Sheet1/B2","props":{"value":3}},
+        {"command":"set","path":"/Sheet1/A3","props":{"value":"2024-03-06","type":"date"}},
+        {"command":"set","path":"/Sheet1/B3","props":{"value":5}},
+        {"command":"set","path":"/Sheet1/A2","props":{"type":"date","value":"2024-03-07"}},
+        {"command":"set","path":"/Sheet1/A2","props":{"type":"date","value":"2024-03-05"}},
+        {"command":"add","parent":"/Sheet1","type":"pivot","props":{"source":"A1:B3","rows":"When","values":"Count:sum","position":"E3"}}
+    ]"#;
+    let items = litchi_ops::batch::from_bytes(commands, &Default::default()).unwrap();
+    for format in [Xlsx, Xlsb] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = create(format).unwrap().batch(&items, mode).unwrap();
+            let file = open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+            if format == Xlsb {
+                // The cached-value view of a sheet with pivots omits styles.
+                let package =
+                    litchi_xlsb::Package::from_bytes(&edit.file().to_bytes().unwrap()).unwrap();
+                let grid = package.workbook().unwrap().grid(0usize).unwrap().unwrap();
+                let source = grid.cell_at("A2").unwrap().unwrap().style_id();
+                assert_ne!(source, 0);
+                assert_eq!(grid.cell_at("E4").unwrap().unwrap().style_id(), source);
+            } else {
+                for at in ["/Sheet1/A2", "/Sheet1/E4"] {
+                    assert_eq!(read(&file, at, "display"), "2024-03-05", "{format:?} {at}");
+                }
+            }
+            assert_eq!(read(&file, "/Sheet1/E4", "text"), "43894");
+        }
+    }
+}
