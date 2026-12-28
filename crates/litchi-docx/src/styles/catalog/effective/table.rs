@@ -94,12 +94,12 @@ fn axis(
 }
 
 impl Resolver {
-    pub(super) fn table<'a>(&'a self, out: &mut Resolved<'a>, cell: Cell<'_>) {
+    pub(super) fn table<'a>(&'a self, out: &mut Resolved<'a>, cell: Cell<'_>) -> Option<()> {
         let Some(c) = self.catalog.as_ref() else {
-            return;
+            return Some(());
         };
         let t = cell.table;
-        let chain = self.chain(t.style.as_deref(), Type::Table);
+        let chain = self.chain(t.style.as_deref(), Type::Table)?;
         let base = out.toggles();
         self.apply(out, chain, None);
         let regions = |i: usize| {
@@ -143,5 +143,6 @@ impl Resolver {
                 }
             }
         }
+        Some(())
     }
 }

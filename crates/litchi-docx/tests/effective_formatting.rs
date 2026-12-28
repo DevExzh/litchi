@@ -52,3 +52,24 @@ fn column_bands_win_at_intersections() {
         }
     }
 }
+
+#[test]
+fn truncated_ancestry_cannot_fabricate_a_default() {
+    let mut styles = String::from(
+        r#"<w:style w:type="paragraph" w:styleId="S0"><w:rPr><w:sz w:val="50"/></w:rPr></w:style>"#,
+    );
+    for i in 1..100 {
+        styles.push_str(&format!(
+            r#"<w:style w:type="paragraph" w:styleId="S{i}"><w:basedOn w:val="S{}"/></w:style>"#,
+            i - 1
+        ));
+    }
+    let r = resolver(r#"<w:sz w:val="20"/>"#, &styles, "");
+    assert_eq!(r.style("S63", None).unwrap().size.unwrap().0.0, 50);
+    for name in ["S64", "S99"] {
+        assert!(r.style(name, None).is_none());
+        let mut p = Paragraph::default();
+        p.style = Some(name.into());
+        assert_eq!(r.resolve(&p, None, None, None).size, None);
+    }
+}

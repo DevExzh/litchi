@@ -153,7 +153,7 @@ pub struct Resolver {
 }
 #[derive(Default)]
 struct Style {
-    chain: OnceLock<Vec<usize>>,
+    chain: OnceLock<Option<Vec<usize>>>,
     props: OnceLock<Box<Defaults>>,
     table: OnceLock<Box<table::Regions>>,
 }
@@ -192,32 +192,36 @@ impl Resolver {
         }
     }
 
-    fn chain(&self, id: Option<&str>, kind: Type) -> &[usize] {
+    fn chain(&self, id: Option<&str>, kind: Type) -> Option<&[usize]> {
         let Some(c) = self.catalog.as_ref() else {
-            return &[];
+            return Some(&[]);
         };
         let start = id
             .and_then(|s| self.ids.get(s).copied())
             .filter(|&i| c.entries[i].kind().unwrap_or_default() == kind)
             .or(self.default[kind as usize - 1]);
-        let Some(first) = start else { return &[] };
-        self.styles[first].chain.get_or_init(|| {
-            let mut chain = Vec::new();
-            let mut at = start;
-            while let Some(i) = at {
-                let entry = &c.entries[i];
-                if chain.len() >= 64
-                    || chain.contains(&i)
-                    || entry.kind().unwrap_or_default() != kind
-                {
-                    break;
+        let Some(first) = start else { return Some(&[]) };
+        self.styles[first]
+            .chain
+            .get_or_init(|| {
+                let mut chain = Vec::new();
+                let mut at = start;
+                while let Some(i) = at {
+                    let entry = &c.entries[i];
+                    if chain.contains(&i) || entry.kind().unwrap_or_default() != kind {
+                        break;
+                    }
+                    // An unseen ancestor may override any fallback, including defaults.
+                    if chain.len() == 64 {
+                        return None;
+                    }
+                    chain.push(i);
+                    at = entry.based_on().and_then(|s| self.ids.get(s).copied());
                 }
-                chain.push(i);
-                at = entry.based_on().and_then(|s| self.ids.get(s).copied());
-            }
-            chain.reverse();
-            chain
-        })
+                chain.reverse();
+                Some(chain)
+            })
+            .as_deref()
     }
 
     fn layer(&self, c: &Catalog, i: usize) -> &Defaults {
@@ -248,18 +252,19 @@ impl Resolver {
         }
     }
 
-    /// Resolve the named style itself, without direct formatting.
+    /// Resolve the named style itself, without direct formatting. Unknown styles
+    /// and chains exceeding 64 styles have no result.
     #[must_use]
     pub fn style(&self, id: &str, numbers: Option<&Numbering>) -> Option<Resolved<'_>> {
         let e = &self.catalog.as_ref()?.entries[*self.ids.get(id)?];
         let mut out = self.base();
-        let chain = self.chain(Some(id), e.kind().unwrap_or_default());
+        let chain = self.chain(Some(id), e.kind().unwrap_or_default())?;
         if e.kind() == Some(Type::Character)
             && let Some(link) = e.link().and_then(|id| self.ids.get(id))
             && let Some(catalog) = &self.catalog
             && catalog.entries[*link].kind() == Some(Type::Paragraph)
         {
-            for &i in self.chain(e.link(), Type::Paragraph) {
+            for &i in self.chain(e.link(), Type::Paragraph)? {
                 out.paragraph(
                     &self.layer(catalog, i).paragraph,
                     Source::Style(catalog.entries[i].id()),
@@ -283,7 +288,8 @@ impl Resolver {
     }
 
     /// Resolve one run in its paragraph. For an empty paragraph pass the
-    /// paragraph mark as the run. Table positions are zero based.
+    /// paragraph mark as the run. Table positions are zero based. If a chain
+    /// exceeds 64 styles, the result is empty.
     #[must_use]
     pub fn resolve<'a>(
         &'a self,
@@ -293,16 +299,19 @@ impl Resolver {
         numbers: Option<&Numbering>,
     ) -> Resolved<'a> {
         let mut out = self.base();
-        if let Some(cell) = cell {
-            self.table(&mut out, cell);
+        if let Some(cell) = cell
+            && self.table(&mut out, cell).is_none()
+        {
+            return Resolved::default();
         }
-        let chain = self.chain(p.style.as_deref(), Type::Paragraph);
-        self.apply(&mut out, chain, numbers);
-        self.apply(
-            &mut out,
+        let (Some(chain), Some(character)) = (
+            self.chain(p.style.as_deref(), Type::Paragraph),
             self.chain(r.and_then(|r| r.style.as_deref()), Type::Character),
-            None,
-        );
+        ) else {
+            return Resolved::default();
+        };
+        self.apply(&mut out, chain, numbers);
+        self.apply(&mut out, character, None);
         // An explicitly applied list overrides the paragraph style's spacing
         // and alignment. Direct paragraph properties still win.
         if let Some(num) = p.numbering {
