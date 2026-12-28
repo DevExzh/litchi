@@ -6,8 +6,6 @@ use crate::codec::formula::pieces::pieces;
 use litchi_core::sheet::shift::{Sensitivity, sensitivity};
 use std::collections::{BTreeMap, HashMap};
 
-mod numeric;
-
 #[derive(Clone, Copy, Default)]
 struct Area {
     sheet: usize,
@@ -76,7 +74,8 @@ pub(super) struct Results {
     sheets: HashMap<String, usize>,
     names: HashMap<(usize, String), usize>,
     formulas: Vec<Formula>,
-    cells: Vec<(Area, usize)>,
+    matrix_end: u32,
+    members: Readers,
     here: Area,
     nested_end: usize,
     next_row: u32,
@@ -84,7 +83,6 @@ pub(super) struct Results {
     target: usize,
     moved: bool,
     inserted_data: bool,
-    matrices: Vec<usize>,
     removed: Vec<(u32, u32)>,
 }
 
@@ -124,6 +122,7 @@ impl Results {
                     ..Area::default()
                 };
                 self.next_row = 0;
+                self.matrix_end = 0;
                 if index == grid.table {
                     self.target = index;
                 }
@@ -145,7 +144,11 @@ impl Results {
                 if f.is_none() && s.end == s.tag_end && attr("office:value-type").is_none() {
                     return;
                 }
-                self.cells.push((self.here, index));
+                // Only cells following a matrix anchor can be its members.
+                // Keep their physical runs, not a dense grid of cell values.
+                if f.is_none() && self.here.lo[0] < self.matrix_end {
+                    self.members.add(self.here, index);
+                }
                 if let Change::Line {
                     rows,
                     action: Action::Remove(n),
@@ -164,8 +167,8 @@ impl Results {
                     let mut at = self.here;
                     at.hi[0] = last(at.hi[0], "table:number-matrix-rows-spanned");
                     at.hi[1] = last(at.hi[1], "table:number-matrix-columns-spanned");
-                    if at.hi != self.here.hi && self.matrices.last() != Some(&at.sheet) {
-                        self.matrices.push(at.sheet);
+                    if at.hi != self.here.hi {
+                        self.matrix_end = self.matrix_end.max(at.hi[0].saturating_add(1));
                     }
                     self.formulas.push(Formula {
                         span: index,
@@ -469,7 +472,6 @@ impl Results {
         }
         self.inserted_data = added.iter().any(|row| !row.cells.is_empty());
         self.moved |= self.inserted_data;
-        let multiple = !added.is_empty() && !matches!(added,[r] if r.repeat()==1);
         let mut inputs = Vec::new();
         let mut links = HashMap::new();
         let mut pending = Vec::new();
@@ -505,7 +507,6 @@ impl Results {
         for (area, index) in inputs {
             readers.add(area, index);
         }
-        let mut members = None;
         let mut followers = Vec::new();
         let mut seen = vec![false; self.formulas.len()];
         while let Some(i) = pending.pop() {
@@ -521,44 +522,25 @@ impl Results {
             }
             pending.append(&mut dynamic);
             readers.visit(f.at, &mut pending);
-            let value = if f.matrix {
-                // Matrix followers look like ordinary constants on disk.
-                // Index them once even when many matrices need refreshing.
-                members
-                    .get_or_insert_with(|| {
-                        let mut cells = Readers::default();
-                        for &(area, span) in &self.cells {
-                            let s = &grid.spans[span];
-                            if !grid.xml[s.start..s.tag_end].contains("table:formula") {
-                                cells.add(area, span);
-                            }
-                        }
-                        cells
-                    })
-                    .visit(f.at, &mut followers);
-                None
-            } else if multiple || self.inserted_data {
-                None
-            } else {
-                self.number(grid, f, change)
-            };
-            grid.cache(f.span, Some(f.edit), value, edits)?;
+            if f.matrix {
+                self.members.visit(f.at, &mut followers);
+            }
+            grid.clear_result(f.span, Some(f.edit), edits)?;
         }
         followers.sort_unstable();
         followers.dedup();
         for span in followers {
-            grid.cache(span, None, None, edits)?;
+            grid.clear_result(span, None, edits)?;
         }
         Ok(())
     }
 }
 
 impl Grid<'_> {
-    fn cache(
+    fn clear_result(
         &self,
         index: usize,
         edit: Option<usize>,
-        number: Option<f64>,
         edits: &mut Vec<Splice>,
     ) -> Result<()> {
         let s = &self.spans[index];
@@ -571,38 +553,9 @@ impl Grid<'_> {
             .and_then(|e| std::str::from_utf8(&e.1).ok())
             .unwrap_or(original);
         let (name, mut attrs, empty) = sf::tag_parts(tag)?;
-        let mut value = None;
         let old_len = attrs.len();
-        if let Some(n) = number
-            && attrs
-                .iter()
-                .any(|(k, v)| k == "office:value-type" && v == "float")
-            && let Some((_, current)) = attrs.iter_mut().find(|(k, _)| k == "office:value")
-        {
-            if current.parse::<f64>() == Ok(n)
-                && self.spans[index + 1..]
-                    .iter()
-                    .take_while(|p| p.start < s.end)
-                    .filter(|p| {
-                        p.parent == Some(index)
-                            && sf::is_element(p, sf::TEXT, "p")
-                            && p.tag_end < p.end
-                    })
-                    .all(|p| {
-                        self.xml[p.tag_end..p.close_start]
-                            .trim()
-                            .parse::<f64>()
-                            .is_ok_and(|v| v == n)
-                    })
-            {
-                return Ok(());
-            }
-            *current = n.to_string();
-            value = Some(current.clone());
-        } else {
-            attrs.retain(|(key, _)| !key.starts_with("office:") && key != "calcext:value-type");
-        }
-        if value.is_some() || old_len != attrs.len() {
+        attrs.retain(|(key, _)| !key.starts_with("office:") && key != "calcext:value-type");
+        if old_len != attrs.len() {
             // A replacement start tag must be compact even if the input
             // used additional spaces around its attributes.
             let new = sf::render_tag(&name, &attrs, empty);
@@ -617,16 +570,7 @@ impl Grid<'_> {
             .take_while(|p| p.start < s.end)
             .filter(|p| p.parent == Some(index) && sf::is_element(p, sf::TEXT, "p"))
         {
-            if let Some(v) = value.take()
-                && p.tag_end != p.end
-            {
-                let mut paragraph = self.xml[p.start..p.tag_end].to_owned();
-                paragraph.push_str(&v);
-                paragraph.push_str(&self.xml[p.close_start..p.end]);
-                put(edits, p.start..p.end, paragraph);
-            } else {
-                put(edits, p.start..p.end, String::new());
-            }
+            put(edits, p.start..p.end, String::new());
         }
         Ok(())
     }

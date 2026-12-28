@@ -38,7 +38,7 @@ fn cache(file: &File, path: &str) -> Option<String> {
 }
 
 #[test]
-fn insert_updates_plain_numeric_results_and_preserves_unaffected_bytes() {
+fn lookups_and_dimensions_clear_while_direct_sums_keep_their_display() {
     let stable = cell("SUM([Data.A1:.A6])", 21).replace(">21<", ">21.00<");
     let refs = format!(
         "<table:table-row>{}{}{}{}{stable}</table:table-row>",
@@ -52,25 +52,19 @@ fn insert_updates_plain_numeric_results_and_preserves_unaffected_bytes() {
         .add("/Data", NewNode::wire("row").at(pos(2)))
         .must()
         .file;
-    for (path, n) in [
-        ("/Refs/A1", "5"),
-        ("/Refs/B1", "3"),
-        ("/Refs/C1", "7"),
-        ("/Refs/D1", "1"),
-        ("/Data/C4", "4"),
-    ] {
-        assert_eq!(cache(&changed, path).as_deref(), Some(n), "{path}");
+    for path in ["/Refs/A1", "/Refs/B1", "/Refs/C1", "/Refs/D1", "/Data/C4"] {
+        assert_eq!(cache(&changed, path), None, "{path}");
     }
     let xml = part(&changed, "content.xml");
     assert!(xml.contains(&stable.replace("A6", "A7")));
     assert!(xml.contains(&cell("COLUMN()", 4)));
-    assert!(xml.contains(&cell("MATCH(4;[Data.A1:.A7];0)", 5)));
+    assert!(xml.contains(r#"table:formula="of:=MATCH(4;[Data.A1:.A7];0)""#));
     let cut = file.remove("/Data/row[3]").must();
-    assert_eq!(cache(&cut, "/Refs/A1").as_deref(), Some("3"));
-    assert_eq!(cache(&cut, "/Refs/B1").as_deref(), Some("5"));
-    assert_ne!(cache(&cut, "/Refs/E1").as_deref(), Some("21"));
+    assert_eq!(cache(&cut, "/Refs/A1"), None);
+    assert_eq!(cache(&cut, "/Refs/B1"), None);
+    assert_eq!(cache(&cut, "/Refs/E1"), None);
     let moved = file.move_to("/Data/row[1]", pos(4)).must();
-    assert_eq!(cache(&moved, "/Refs/A1").as_deref(), Some("3"));
+    assert_eq!(cache(&moved, "/Refs/A1"), None);
 }
 
 #[test]
@@ -100,7 +94,7 @@ fn indirect_reads_names_intersections_and_chains_lose_both_caches() {
     let xml = part(&changed, "content.xml");
     assert!(!xml.contains("151"));
     assert!(xml.contains(&cell("SUM(Values)", 20)));
-    assert_eq!(cache(&changed, "/Refs/C2").as_deref(), Some("3"));
+    assert_eq!(cache(&changed, "/Refs/C2"), None);
 }
 
 #[test]
@@ -126,12 +120,9 @@ fn column_changes_matrix_followers_and_repeated_cells() {
     let refs = xml.split("table:name=\"Refs\"").nth(1).unwrap();
     assert!(!refs.contains(">10<") && !refs.contains(">11<"), "{refs}");
     assert!(refs.contains("number-rows-repeated=\"3\""));
-    assert_eq!(cache(&changed, "/Refs/C7").as_deref(), Some("5"));
-    assert_eq!(cache(&changed, "/Data/E1").as_deref(), Some("5"));
-    assert_eq!(
-        cache(&file.remove("/Data/col[C]").must(), "/Data/C1").as_deref(),
-        Some("3")
-    );
+    assert_eq!(cache(&changed, "/Refs/C7"), None);
+    assert_eq!(cache(&changed, "/Data/E1"), None);
+    assert_eq!(cache(&file.remove("/Data/col[C]").must(), "/Data/C1"), None);
 }
 
 #[test]
@@ -139,8 +130,8 @@ fn ordered_inserts_match_single_edits_and_undo_exactly() {
     let file = sheet(
         &format!(
             "<table:table-row>{}{}</table:table-row>",
-            cell("ROWS([Data.A1:.A6])", 6),
-            cell("[.A1]+1", 7)
+            cell("INDEX([Data.A1:.A6];4;1)", 4),
+            cell("[.A1]+1", 5)
         ),
         "",
     );
@@ -151,7 +142,14 @@ fn ordered_inserts_match_single_edits_and_undo_exactly() {
         item.index = Some(i);
         item
     };
-    let items = [1, 3, 4].map(add);
+    // The first insert makes INDEX select text, the second selects a blank.
+    let original = part(&file, "content.xml").replacen(
+        &cell("", 3),
+        r#"<table:table-cell office:value-type="string"><text:p>text</text:p></table:table-cell>"#,
+        1,
+    );
+    let file = packed(&original).must();
+    let items = [1, 3].map(add);
     let mut single = file.clone();
     for item in items.clone() {
         single = single.apply(item).must().file().clone();
@@ -162,7 +160,7 @@ fn ordered_inserts_match_single_edits_and_undo_exactly() {
             part(group.file(), "content.xml"),
             part(&single, "content.xml")
         );
-        assert_eq!(cache(group.file(), "/Refs/A1").as_deref(), Some("9"));
+        assert_eq!(cache(group.file(), "/Refs/A1"), None);
         assert_eq!(
             group
                 .patch()
@@ -190,7 +188,7 @@ fn a_changed_result_on_an_interior_sheet_reaches_a_three_dimensional_sum() {
         .add("/Data", NewNode::wire("row").at(pos(2)))
         .must()
         .file;
-    assert_eq!(cache(&changed, "/Mid/A1").as_deref(), Some("3"));
+    assert_eq!(cache(&changed, "/Mid/A1"), None);
     assert_eq!(cache(&changed, "/More/A2"), None);
     assert_eq!(cache(&changed, "/More/B2"), None);
 }
@@ -217,35 +215,66 @@ fn a_relative_name_and_a_repeated_lookup_cannot_share_an_assumed_value() {
 }
 
 #[test]
-fn a_lookup_with_the_same_result_keeps_its_numeric_spelling_and_display() {
-    let stable = cell("MATCH(1;[$Data.$A$1:.$A$6];0)", 1)
-        .replace("office:value=\"1\"", "office:value=\"1.0\"")
-        .replace(">1<", ">1.00<");
-    let file = sheet(&format!("<table:table-row>{stable}</table:table-row>"), "");
+fn compound_calls_never_publish_a_partial_result() {
+    let refs = format!(
+        "<table:table-row>{}{}{}</table:table-row>",
+        cell("ROWS([Data.A1:.A5])*COLUMNS([Data.A1:.C1])", 15),
+        cell("ROWS([Data.A1:.A9])/ROWS([Data.B1:.B3])", 3),
+        cell("[.A1]+1", 16)
+    );
+    let file = sheet(&refs, "");
     let changed = file
-        .add("/Data", NewNode::wire("row").at(pos(3)))
+        .add("/Data", NewNode::wire("row").at(pos(1)))
         .must()
         .file;
-    assert!(part(&changed, "content.xml").contains(&stable.replace("$A$6", "$A$7")));
+    for path in ["/Refs/A1", "/Refs/B1", "/Refs/C1"] {
+        assert_eq!(cache(&changed, path), None, "{path}");
+    }
+    let xml = part(&changed, "content.xml");
+    let refs = xml.split("table:name=\"Refs\"").nth(1).unwrap();
+    assert!(
+        !refs.contains("office:value") && !refs.contains("<text:p>"),
+        "{refs}"
+    );
 }
 
 #[test]
-fn a_recalculated_value_corrects_stale_display_and_preserves_other_columns() {
-    let old = cell("MATCH(1;[Data.A1:.A6];0)", 1).replace(">1<", ">42<");
+fn formatted_results_lose_both_representations_and_retain_styles() {
+    let decimal = cell("INDEX([Data.A1:.A6];4)", 4)
+        .replace(">4<", ">4.00<")
+        .replace(
+            " table:formula",
+            r#" table:style-name="decimals" table:formula"#,
+        );
+    let units = cell("MATCH(1;[$Data.$A$1:.$A$6];0)", 1)
+        .replace(">1<", ">001 pcs<")
+        .replace(
+            " table:formula",
+            r#" table:style-name="units" table:formula"#,
+        );
     let still = cell("ROW()", 1).replace(" office:value=", "   office:value=");
-    let refs = format!("<table:table-row>{old}{still}</table:table-row>");
-    let file = sheet(&refs, "");
+    let file = sheet(
+        &format!("<table:table-row>{decimal}{units}{still}</table:table-row>"),
+        "",
+    );
     let changed = file
         .add("/Data", NewNode::wire("row").at(pos(2)))
         .must()
         .file;
-    assert_eq!(cache(&changed, "/Refs/A1").as_deref(), Some("1"));
-    assert!(part(&changed, "content.xml").contains(&still));
+    for path in ["/Refs/A1", "/Refs/B1"] {
+        assert_eq!(cache(&changed, path), None, "{path}");
+    }
+    let xml = part(&changed, "content.xml");
+    for style in ["decimals", "units"] {
+        assert!(xml.contains(&format!(r#"table:style-name="{style}""#)));
+    }
+    assert!(!xml.contains("001 pcs") && !xml.contains("4.00"));
+    assert!(xml.contains(&still));
     let moved = file
         .add("/Refs", NewNode::wire("row").at(pos(0)))
         .must()
         .file;
-    assert_eq!(cache(&moved, "/Refs/B2").as_deref(), Some("2"));
+    assert_eq!(cache(&moved, "/Refs/C2"), None);
 }
 
 #[test]
