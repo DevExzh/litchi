@@ -254,3 +254,21 @@ fn docx_revision_paths_do_not_allocate_per_unmarked_paragraph() {
         assert!(large <= small + 8, "{small} allocations grew to {large}");
     }
 }
+
+#[cfg(feature = "docx")]
+#[test]
+fn revision_reader_resolves_fragment_prefixes_once_per_element() {
+    // Standalone paragraph fragments may inherit their Word prefix. The
+    // namespace reader allocates the unresolved prefix on each lookup.
+    let count = |child: &str| {
+        let xml = format!("<w:p>{}</w:p>", child.repeat(1024));
+        let reader = litchi_docx::revision::Reader::new(Default::default());
+        allocations(|| reader.main_xml(xml.as_bytes()).unwrap())
+    };
+    let empty = count("<w:r/>");
+    let paired = count("<w:r></w:r>");
+    assert!(
+        paired <= empty + 4,
+        "{paired} allocations for paired tags versus {empty} for empty tags"
+    );
+}

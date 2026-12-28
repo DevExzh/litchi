@@ -2,7 +2,6 @@
 
 use super::Revision;
 use litchi_core::{selector::limits, xml::ReaderOrigin};
-use quick_xml::events::BytesStart;
 use std::{collections::HashMap, fmt::Write as _};
 
 #[derive(Default)]
@@ -21,35 +20,32 @@ pub(super) struct Locations<'a> {
 }
 
 impl<'a> Locations<'a> {
-    pub(super) fn new(xml: &'a [u8], remaining: usize) -> Option<Self> {
-        // Only skip address bookkeeping. The revision reader still validates
-        // the complete XML, including markers that lack a required ID.
-        if let Ok(text) = std::str::from_utf8(xml)
-            && (!text.contains("id")
-                || !["ins", "del", "Change", "move", "cell"]
-                    .iter()
-                    .any(|name| text.contains(name)))
-        {
-            return None;
-        }
-        Some(Self {
+    pub(super) fn new(xml: &'a [u8], remaining: usize) -> Self {
+        Self {
             source: &xml[ReaderOrigin::of(xml).skipped()..],
             stack: Vec::new(),
             remaining,
-        })
+        }
     }
 
     // Reuse one slot per depth. Runs of equal names (paragraphs, rows,
     // cells, runs) need no map. Only mixed siblings use the spill table.
-    pub(super) fn enter(&mut self, depth: usize, offset: u64, tag: &BytesStart<'_>, word: bool) {
+    pub(super) fn enter(
+        &mut self,
+        depth: usize,
+        offset: u64,
+        name_len: usize,
+        local_len: usize,
+        word: bool,
+    ) {
         if depth > self.stack.len() || depth > limits::MAX_STEPS {
             return;
         }
         let Ok(at) = usize::try_from(offset) else {
             return;
         };
-        let end = at + 1 + tag.name().as_ref().len();
-        let Some(name) = self.source.get(end - tag.local_name().as_ref().len()..end) else {
+        let end = at + 1 + name_len;
+        let Some(name) = self.source.get(end - local_len..end) else {
             return;
         };
         if depth == 0 && (!word || name != b"document") {
