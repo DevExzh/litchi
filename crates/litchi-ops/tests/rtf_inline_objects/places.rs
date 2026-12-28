@@ -421,3 +421,50 @@ fn fields_of_text_boxes_and_objects_do_not_count() {
         assert_eq!(removed.to_bytes().unwrap(), source);
     }
 }
+
+#[test]
+fn staged_notes_comments_and_breaks_count_each_axis_in_command_order() {
+    let file = open_bytes(br"{\rtf1\ansi\pard One\par Two\par Three\par}").unwrap();
+    let adds = [
+        (1, false, "comment"),
+        (1, false, "footnote"),
+        (1, false, "endnote"),
+        (1, false, "pagebreak"),
+        (1, true, "pagebreak"),
+        (2, false, "pagebreak"),
+        (3, true, "comment"),
+        (2, true, "comment"),
+        (3, true, "comment"),
+        (1, false, "comment"),
+        (3, false, "comment"),
+        (2, false, "footnote"),
+        (1, true, "footnote"),
+        (2, false, "footnote"),
+        (2, false, "pagebreak"),
+    ]
+    .map(|(p, start, kind)| {
+        let props = if kind == "pagebreak" {
+            ("breakType", "column")
+        } else {
+            ("text", "Test")
+        };
+        at(&format!("/body/p[{p}]"), start, item(kind, &[props]))
+    });
+    let batch = file.batch(&adds, BatchMode::Atomic).unwrap();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    let mut single = file;
+    for (command, result) in adds.iter().zip(batch.value()) {
+        let next = single.apply(command).unwrap();
+        let ItemResult::Applied(applied) = result else {
+            panic!("{result:?}")
+        };
+        assert_eq!(applied.path, next.value().path);
+        single = next.file().clone();
+    }
+    for query in ["footnote", "endnote", "comment", "break"] {
+        assert_eq!(
+            batch.file().query(query).unwrap().count(),
+            single.query(query).unwrap().count()
+        );
+    }
+}

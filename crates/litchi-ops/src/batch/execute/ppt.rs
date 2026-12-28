@@ -39,9 +39,22 @@ fn joins(item: &BatchItem<'_>) -> Option<(Append, usize)> {
         .try_fold(0, |size, (key, value)| {
             let key = key.as_str();
             let text = match append {
-                Append::Slides => value
-                    .as_text()
-                    .filter(|_| matches!(key, "name" | "layout" | "title" | "text"))?,
+                Append::Slides
+                    if !matches!(
+                        key,
+                        "name"
+                            | "layout"
+                            | "title"
+                            | "text"
+                            | "transition"
+                            | "advanceClick"
+                            | "advanceTime"
+                            | "background"
+                            | "hidden"
+                    ) =>
+                {
+                    return None;
+                },
                 // An end named by a number can depend on the connectors
                 // in front of it.
                 Append::Drawings

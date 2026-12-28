@@ -26,6 +26,20 @@ pub(super) fn admit(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Values> {
+    if matches!(kind, Kind::Shape | Kind::Placeholder | Kind::Connector)
+        && let Some((key, expanded, includes_dash)) =
+            super::super::graphic::outline::compound(props, kind == Kind::Connector)?
+    {
+        return admit(file, target, kind, &expanded, limits).map_err(|error| {
+            if error.property_wire() == Some("lineWidth")
+                || error.property_wire() == Some("lineDash") && includes_dash
+            {
+                error.with_property_wire(key)
+            } else {
+                error
+            }
+        });
+    }
     let operation = if target.is_some() {
         Operation::Set
     } else {
@@ -39,6 +53,7 @@ pub(super) fn admit(
     let mut all_scripts = false;
     let mut crop = super::super::crop::Crop::default();
     let mut crop_key = None;
+    let mut paint = super::fill::Paint::default();
     let mut outline = super::super::graphic::outline::Edit::default();
     let mut clear_time = false;
     let mut seen = 0_u128;
@@ -95,7 +110,29 @@ pub(super) fn admit(
         }
         seen |= bit;
         // Clearing is a distinct request even on a slide timed at zero.
-        let value = if entry.spec.name == "advanceTime" && clears_timer(value) {
+        let clear_dash = matches!(entry.spec.name, "lineDash" | "lineDashPattern")
+            && value
+                .as_text()
+                .is_some_and(|s| s.eq_ignore_ascii_case("none"));
+        let opacity;
+        let value = if (matches!(kind, Kind::Shape | Kind::Placeholder)
+            && entry.spec.name == "opacity"
+            || kind != Kind::Picture && entry.spec.name == "lineOpacity")
+            && let Some(fraction) = percentage(value)
+        {
+            opacity = PropValue::Number(fraction);
+            &opacity
+        } else if matches!(kind, Kind::Shape | Kind::Placeholder)
+            && value.is_null()
+            && matches!(
+                entry.spec.name,
+                "gradient" | "image" | "pattern" | "fillRect"
+            )
+        {
+            &PropValue::Text(std::borrow::Cow::Borrowed("none"))
+        } else if clear_dash && entry.spec.name == "lineDash" {
+            &PropValue::Text(std::borrow::Cow::Borrowed("solid"))
+        } else if entry.spec.name == "advanceTime" && clears_timer(value) {
             clear_time = true;
             &PropValue::Int(0)
         } else if kind == Kind::Slide
@@ -337,27 +374,78 @@ pub(super) fn admit(
                     },
                     Setter::Graphic(attr) => {
                         use litchi_odf_common::drawing::GraphicAttribute as Attr;
+                        if matches!(
+                            attr,
+                            Attr::Fill
+                                | Attr::FillGradientName
+                                | Attr::FillHatchName
+                                | Attr::FillImageName
+                                | Attr::Repeat
+                        ) {
+                            let Some(Scalar::Text(s)) = value else {
+                                unreachable!("ODP area paint")
+                            };
+                            if attr == Attr::Repeat
+                                && let Some(node) = target
+                            {
+                                values.reads_style = true;
+                                if !props.iter().any(|(k, _)| {
+                                    ["width","height","image","imageFill","gradient","pattern","fill"].iter().any(|key|k.eq_ignore_ascii_case(key))
+                                }) && agrees(&mut current, node, index, value)?
+                                {
+                                    return Ok(());
+                                }
+                            }
+                            let attr = if attr == Attr::Fill
+                                && s.contains(['-', ';', ','])
+                                && crate::value::Color::parse(
+                                    s,
+                                    crate::value::ColorContext::Drawing,
+                                )
+                                .is_err()
+                                && super::super::slide::other_background(s)
+                            {
+                                Attr::FillGradientName
+                            } else {
+                                attr
+                            };
+                            paint.stage(file, key, attr, s, &mut values.graphic, limits)?;
+                            if attr != Attr::Fill {
+                                return Ok(());
+                            }
+                        }
+                        if attr == Attr::Opacity {
+                            paint.opacity = Some(key);
+                        }
                         let before = values.graphic.len();
-                        let line = kind != Kind::Connector
-                            && matches!(
-                                attr,
-                                Attr::Stroke
-                                    | Attr::StrokeWidth
-                                    | Attr::StrokeOpacity
-                                    | Attr::StrokeLineCap
-                                    | Attr::StrokeLineJoin
-                                    | Attr::StrokeDash
-                                    | Attr::MarkerStart
-                                    | Attr::MarkerEnd
-                            );
+                        let line = matches!(
+                            attr,
+                            Attr::Stroke | Attr::StrokeWidth | Attr::StrokeOpacity
+                                | Attr::StrokeLineCap | Attr::StrokeLineJoin | Attr::StrokeDash
+                                | Attr::MarkerStart | Attr::MarkerEnd
+                                | Attr::MarkerStartWidth | Attr::MarkerEndWidth
+                        );
                         let equal = if line && let Some(node) = target {
                             values.reads_style = true;
                             agrees(&mut current, node, index, value)?
                         } else {
                             false
                         };
-                        if line {
-                            outline.record(key, attr, value, equal);
+                        if clear_dash {
+                            let dashed = if let Some(node) = target && let Some(object) = node.object() {
+                                node.scene().connector_effects(file.content_xml()?, object,
+                                    file.automatic_styles()?, file.common_styles()?)[0]
+                            } else { false };
+                            outline.clear_dash(key, dashed)?;
+                            if !dashed { return Ok(()); }
+                        } else if line {
+                            // A connector colour keeps its stored opacity.
+                            outline.record(
+                                key,
+                                attr,
+                                value,
+                                equal || kind == Kind::Connector && attr == Attr::Stroke,
+                            )?;
                         }
                         if equal {
                             return Ok(());
@@ -371,24 +459,13 @@ pub(super) fn admit(
                                 attr,
                                 value.expect("graphic properties cannot be cleared"),
                                 line,
-                            )
-                            .map_err(|error| {
-                                if error.code() == Code::InvalidValue
-                                    && kind == Kind::Connector
-                                    && let Some(Scalar::Text(color)) = value
-                                    && crate::value::Color::parse(
-                                        color,
-                                        crate::value::ColorContext::Drawing,
-                                    )
-                                    .is_ok()
-                                {
-                                    return Error::new(
-                                        Code::UnsupportedProperty,
-                                        "ODP connector strokes require opaque RGB",
-                                    );
-                                }
-                                error
-                            })?;
+                            )?;
+                        }
+                        if line
+                            && kind == Kind::Connector
+                            && !file.scene()?.can_style_connector(file.is_flat())
+                        {
+                            return Err(style_refusal());
                         }
                         if line
                             && !file.scene()?.can_write_outline(
@@ -419,17 +496,9 @@ pub(super) fn admit(
                                 return Err(style_refusal());
                             }
                             if !writable
-                                || kind == Kind::Connector
                                 || key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
                             {
                                 values.reads_style = true;
-                                // Compare connector colors in the same spelling as get.
-                                // The stroke writer already normalized the caller's RGB.
-                                let value = if kind == Kind::Connector && key == Attr::Stroke {
-                                    values.graphic.last().map(|(_, s)| Scalar::Text(s))
-                                } else {
-                                    value
-                                };
                                 if agrees(&mut current, node, index, value)? {
                                     values.graphic.truncate(before);
                                 } else if !writable {
@@ -513,10 +582,37 @@ pub(super) fn admit(
                     Setter::Connector(i) => {
                         values.connector.get_or_insert_default().stage(i, value)?
                     },
+                    Setter::Members => {
+                        values.members = Some(match value {
+                            Some(Scalar::Text(s)) => s.to_owned(),
+                            Some(Scalar::List(items)) => items.join(","),
+                            _ => unreachable!("group members"),
+                        });
+                    },
+                    Setter::Ungroup => {
+                        if matches!(value, Some(Scalar::Bool(true))) {
+                            let scene = file.scene()?;
+                            let xml = file.content_xml()?;
+                            if props.len() != 1
+                                || target.and_then(Node::object).is_none_or(|g|
+                                    !scene.can_ungroup(xml, g)
+                                        || !scene.can_reparent(xml, &mut g.children().iter()))
+                            {
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "ungroup needs a plain group and no other assignments",
+                                ));
+                            }
+                            values.ungroup = true;
+                        }
+                    },
                     Setter::Name => {
                         let Some(Scalar::Text(name)) = value else {
                             unreachable!("ODP name coercion returned a non-text scalar");
                         };
+                        if kind == Kind::Group && target.is_none() && !name.chars().all(litchi_core::xml::is_xml_char) {
+                            return Err(Error::new(Code::InvalidValue, "a group name must be valid XML text"));
+                        }
                         values.name = Some(name.to_owned());
                     },
                     Setter::X | Setter::Y | Setter::Width | Setter::Height => {
@@ -607,7 +703,7 @@ pub(super) fn admit(
                         Code::UnsupportedProperty,
                         "ODP cannot fix the number of bends in this connector preset",
                     )
-                } else if matches!(entry.spec.name, "opacity" | "lineOpacity") && percentage(value)
+                } else if matches!(entry.spec.name, "opacity" | "lineOpacity") && percentage(value).is_some()
                 {
                     Error::new(
                         Code::UnsupportedProperty,
@@ -665,6 +761,7 @@ pub(super) fn admit(
             values.format.attributes = requested.attributes;
         }
     }
+    paint.finish(file, target, &mut values)?;
     outline.finish(target, &mut values.graphic)?;
     if let Some(key) = crop_key {
         let before = values.graphic.len();
@@ -698,21 +795,18 @@ pub(super) fn admit(
 }
 
 // OfficeCLI also accepts percentage opacity. Keep invalid numbers strict.
-fn percentage(value: &PropValue<'_>) -> bool {
-    use crate::PropValue::*;
-    match value {
-        Int(n) => (2..=100).contains(n),
-        Number(n) => (2.0..=100.0).contains(n),
-        Text(s) => {
+fn percentage(value: &PropValue<'_>) -> Option<f64> {
+    let (n, min) = match value {
+        PropValue::Int(n) => (*n as f64, 2.),
+        PropValue::Number(n) => (*n, 2.),
+        PropValue::Text(s) => {
             let s = s.trim();
-            let min = if s.ends_with('%') { 0.0 } else { 2.0 };
-            s.strip_suffix('%')
-                .unwrap_or(s)
-                .parse::<f64>()
-                .is_ok_and(|n| (min..=100.0).contains(&n))
+            let min = if s.ends_with('%') { 0. } else { 2. };
+            (s.strip_suffix('%').unwrap_or(s).parse::<f64>().ok()?, min)
         },
-        _ => false,
-    }
+        _ => return None,
+    };
+    (min..=100.).contains(&n).then_some(n / 100.)
 }
 
 pub(super) fn style_refusal() -> Error {
@@ -740,9 +834,18 @@ fn agrees<'a>(
             if Some(v.as_scalar()) == value {
                 return true;
             }
+            let drawing = node.element() == Kind::Connector
+                || matches!(node.element(), Kind::Shape | Kind::Placeholder)
+                    && index >= super::super::spec::SHAPE_BASE.len();
+            if drawing
+                && let (Scalar::Text(old), Some(Scalar::Text(new))) = (v.as_scalar(), value)
+                && let Some(rgb) = old.strip_prefix('#')
+            {
+                return rgb.eq_ignore_ascii_case(new.strip_prefix('#').unwrap_or(new));
+            }
             // Points can round a more precise source length, including
             // font sizes PowerPoint stores in inches.
-            if matches!(node.element(), Kind::Run | Kind::Connector)
+            if (node.element() == Kind::Run || drawing)
                 && let (Scalar::Length(old), Some(Scalar::Length(requested))) =
                     (v.as_scalar(), value)
             {

@@ -287,11 +287,45 @@ pub(super) fn set(
                 )
                 .with_property_wire(key.as_str().to_owned())
             })?;
+        if matches!(target, Target::Table(_)) && index == 3 && patch.indent.is_some() {
+            return Err(super::appearance::unsupported(
+                key.as_str(),
+                "the RTF table indent was assigned twice",
+            ));
+        }
         value
             .with_coerced(spec.ty, |v| {
                 assign(file, &mut patch, &targets, index, v.ok_or_else(invalid)?)
             })
-            .map_err(|e| e.with_property_wire(spec.name))?;
+            .map_err(|e| e.with_property_wire(key.as_str()))?;
+    }
+    if patch.indent.is_some() {
+        let key = props
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("indent"))
+            .ok_or_else(invalid)?
+            .0;
+        for target in &targets {
+            let Target::Table(t) = *target else {
+                return Err(invalid());
+            };
+            let table = file.0.package.tables().get(t).ok_or_else(invalid)?;
+            for row in table.rows() {
+                let geometry = row.geometry();
+                if geometry.has_unresolved_indent() {
+                    return Err(super::appearance::unsupported(
+                        key.as_str(),
+                        "cannot change an unrecognized RTF table indent unit",
+                    ));
+                }
+                if patch.row_left_edge(row).is_some_and(|left| left < -31680) {
+                    return Err(super::appearance::unsupported(
+                        key.as_str(),
+                        "RTF row edge outside table limits",
+                    ));
+                }
+            }
+        }
     }
     let edit = file
         .0

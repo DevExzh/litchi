@@ -1160,8 +1160,8 @@ pub(in crate::codec::lexer::codec) fn match_control_word<'a>(
         "indmirror" => ControlWord::MirrorIndents(flag(param, repair)),
 
         // Paragraph additional properties
-        "keep" => ControlWord::KeepTogether,
-        "keepn" => ControlWord::KeepNext,
+        "keep" => ControlWord::KeepTogether(param_bool),
+        "keepn" => ControlWord::KeepNext(param_bool),
         "sbys" => ControlWord::SideBySide(param_bool),
         "pagebb" => ControlWord::PageBreakBefore(param_bool),
         "widctlpar" => ControlWord::WidowControl,

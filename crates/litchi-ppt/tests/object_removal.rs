@@ -395,3 +395,35 @@ fn notes_and_object_cleanup_share_one_publication() {
         256
     );
 }
+
+#[test]
+fn a_slide_can_be_removed_after_its_title_changed_in_the_same_edit() {
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/slideshow/WithLinks.ppt"
+    ))
+    .unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_slide_title(FIRST, "Changed").unwrap();
+    edit.remove_slide(FIRST).unwrap();
+    let commit = edit.commit().unwrap();
+    let undo = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert!(undo.package().to_bytes().unwrap() == source.to_bytes().unwrap());
+    let limits = PatchLimits::new(
+        BlobLimits::new(100, 1 << 24, 1 << 26),
+        1 << 20,
+        64,
+        16,
+        4096,
+        8 << 20,
+    );
+    let patch = commit.patch().to_durable(limits).unwrap();
+    let replay = source.apply_durable(&patch).unwrap();
+    assert!(replay.package().to_bytes().unwrap() == commit.package().to_bytes().unwrap());
+    let undo = replay.package().apply_durable(&patch.inverse()).unwrap();
+    let text = |package: &Package| {
+        let view = package.presentation().unwrap();
+        let slide = view.slide_at(0).unwrap().unwrap();
+        slide.text().unwrap().to_owned()
+    };
+    assert_eq!(text(undo.package()), text(&source));
+}

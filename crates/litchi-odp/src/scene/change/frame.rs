@@ -223,16 +223,33 @@ pub(in crate::scene) fn embed(bytes: Vec<u8>, changes: &[super::Change]) -> Resu
     let mut pictures = Vec::new();
     for change in changes {
         if let super::Change::SetGraphicProperties { properties, .. }
-        | super::Change::InsertStyledTextBox { properties, .. } = change
+        | super::Change::InsertStyledTextBox { properties, .. }
+        | super::Change::InsertConnector { properties, .. } = change
         {
             resources.include(properties);
         }
-        if let super::Change::InsertPicture {
+        if let super::Change::AreaFill {
+            fill,
+            old,
+            flat,
+            angles,
+            ..
+        } = change
+        {
+            resources.area(fill.as_ref(), old, *flat, *angles);
+        }
+        if let super::Change::AreaFill {
+            picture: Some(PictureSource::Embedded { path, bytes }),
+            ..
+        }
+        | super::Change::InsertPicture {
             source: PictureSource::Embedded { path, bytes },
             ..
         } = change
         {
-            pictures.push((path.as_str(), bytes.as_slice()));
+            if pictures.last().is_none_or(|&(p, _)| p != path.as_str()) {
+                pictures.push((path.as_str(), bytes.as_slice()));
+            }
         }
     }
     let bytes = resources.publish(bytes)?;
@@ -252,7 +269,10 @@ pub(crate) fn audited_parts(operations: &[crate::content::Operation]) -> &'stati
             && changes.iter().any(|c| {
                 matches!(
                     c,
-                    super::Change::InsertPicture {
+                    super::Change::AreaFill {
+                        picture: Some(PictureSource::Embedded { .. }),
+                        ..
+                    } | super::Change::InsertPicture {
                         source: PictureSource::Embedded { .. },
                         ..
                     }
