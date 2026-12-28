@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX cells and ranges accept classic array formulas. Replace or remove the whole array at once. Litchi stores verified results when they fit and requests recalculation otherwise. Dumps preserve cached values and warn when they cannot replay an array.
+- Set `arrayformula` on an XLSX cell or range to enter a classic array formula. Replace or clear the whole array at once. Litchi stores verified results when they fit and requests recalculation otherwise. Dumps keep cached values and warn when they cannot replay the formula.
 - DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
 - PPTX slides report transition speed, duration and Morph mode. Custom animation paths also appear under `d` and keep their original spelling when reapplied.
 - XLSX extended charts support chart and plot fills and borders, title formatting on existing Excel charts, and dump replay for reproducible charts with inline data.
