@@ -556,3 +556,20 @@ fn omitted_picture_does_not_move_warnings_or_tips() {
         assert_eq!(actions.screen_tips[&authoring::ClickSite::shape(0, i)], tip);
     }
 }
+
+#[test]
+fn empty_group_and_table_frames_keep_the_original_encoding() {
+    // Whole-file FNV-1a digests for unnamed frames without actions or flags.
+    for (name, expected) in [
+        ("plain-group", 0x5e63_e179_e9f7_0e74),
+        ("plain-grid", 0xe146_258f_3271_8d42),
+    ] {
+        let hash = binary(name)
+            .output
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+            });
+        assert_eq!(hash, expected, "{name}");
+    }
+}

@@ -127,49 +127,30 @@ fn append_shape_container_children(
     sp.add_data(Sp::with_flags(shape_id, flags).as_bytes());
     output.extend_from_slice(&sp.build()?);
 
-    let mut properties: Vec<(Property, Option<Vec<u8>>)> = build_shape_properties(shape)
-        .into_iter()
-        .map(|property| (property, None))
-        .collect();
-    if let Some(geometry) = &shape.freeform_geometry {
+    let mut properties = build_shape_properties(shape);
+    let arrays = if let Some(geometry) = &shape.freeform_geometry {
         let rect = geometry.coordinate_space();
         let (vertices, segments) = geometry.encode_arrays()?;
         properties.extend([
-            (
-                Property::new(prop_id::GEOM_LEFT, rect.left.cast_unsigned()),
-                None,
-            ),
-            (
-                Property::new(prop_id::GEOM_TOP, rect.top.cast_unsigned()),
-                None,
-            ),
-            (
-                Property::new(prop_id::GEOM_RIGHT, rect.right.cast_unsigned()),
-                None,
-            ),
-            (
-                Property::new(prop_id::GEOM_BOTTOM, rect.bottom.cast_unsigned()),
-                None,
-            ),
-            (
-                Property::new(prop_id::SHAPE_PATH, geometry.path_type() as u32),
-                None,
-            ),
-            (
-                Property::new(prop_id::VERTICES | COMPLEX, vertices.len() as u32),
-                Some(vertices),
-            ),
-            (
-                Property::new(prop_id::SEGMENT_INFO | COMPLEX, segments.len() as u32),
-                Some(segments),
-            ),
+            Property::new(prop_id::GEOM_LEFT, rect.left.cast_unsigned()),
+            Property::new(prop_id::GEOM_TOP, rect.top.cast_unsigned()),
+            Property::new(prop_id::GEOM_RIGHT, rect.right.cast_unsigned()),
+            Property::new(prop_id::GEOM_BOTTOM, rect.bottom.cast_unsigned()),
+            Property::new(prop_id::SHAPE_PATH, geometry.path_type() as u32),
+            Property::new(prop_id::VERTICES | COMPLEX, vertices.len() as u32),
+            Property::new(prop_id::SEGMENT_INFO | COMPLEX, segments.len() as u32),
         ]);
-    }
-    output.extend_from_slice(&encode_properties(
+        Some((vertices, segments))
+    } else {
+        None
+    };
+    append_properties(
+        output,
         properties,
+        arrays,
         shape.name.as_deref(),
         shape.description.as_deref(),
-    )?);
+    )?;
 
     match anchor_kind {
         ShapeAnchor::Child(anchor_data) => {
@@ -292,49 +273,60 @@ fn append_shape_container_children(
 pub(crate) fn frame_properties(
     frame: &crate::writer::shape_options::GroupFrame,
 ) -> Result<Vec<u8>, Error> {
-    // PowerPoint writes an explicit fHidden use flag on group headers.
-    let flags = 0x0002_0000 | (u32::from(frame.hidden) << 1);
-    encode_properties(
-        vec![(Property::new(0x03bf, flags), None)],
-        frame.name.as_deref(),
-        frame.description.as_deref(),
-    )
+    let name = frame.name.as_deref().filter(|s| !s.is_empty());
+    let description = frame.description.as_deref().filter(|s| !s.is_empty());
+    let mut output = Vec::new();
+    if frame.hidden || name.is_some() || description.is_some() {
+        // PowerPoint writes an explicit fHidden use flag on group headers.
+        let flags = 0x0002_0000 | (u32::from(frame.hidden) << 1);
+        append_properties(
+            &mut output,
+            vec![Property::new(0x03bf, flags)],
+            None,
+            name,
+            description,
+        )?;
+    }
+    Ok(output)
 }
 
-fn encode_properties(
-    mut properties: Vec<(Property, Option<Vec<u8>>)>,
+fn append_properties(
+    output: &mut Vec<u8>,
+    mut properties: Vec<Property>,
+    arrays: Option<(Vec<u8>, Vec<u8>)>,
     name: Option<&str>,
     description: Option<&str>,
-) -> Result<Vec<u8>, Error> {
-    for (id, text) in [
-        (crate::odraw::prop::Id::GroupName, name),
-        (crate::odraw::prop::Id::GroupDescription, description),
-    ] {
+) -> Result<(), Error> {
+    use crate::odraw::prop::Id;
+    let strings = [(Id::GroupName, name), (Id::GroupDescription, description)];
+    for (id, text) in strings {
         if let Some(text) = text.filter(|s| !s.is_empty()) {
-            let bytes: Vec<_> = text
-                .encode_utf16()
-                .chain([0])
-                .flat_map(u16::to_le_bytes)
-                .collect();
-            properties.push((
-                Property::new(id.raw() | COMPLEX, bytes.len() as u32),
-                Some(bytes),
-            ));
+            let length = (text.encode_utf16().count() + 1) * 2;
+            properties.push(Property::new(id.raw() | COMPLEX, length as u32));
         }
     }
-    properties.sort_by_key(|(property, _)| property.raw_id() & 0x3FFF);
-    let mut opt = EscherBuilder::new(
+    properties.sort_by_key(|property| property.raw_id() & 0x3FFF);
+    InPlaceRecord::write(
+        output,
         header_version::OPT,
         properties.len() as u16,
         record_type::OPT,
-    );
-    for (property, _) in &properties {
-        opt.add_data(property.as_bytes());
-    }
-    for (_, complex_data) in &properties {
-        if let Some(data) = complex_data {
-            opt.add_data(data);
-        }
-    }
-    opt.build()
+        |output| {
+            output.extend_from_slice(properties.as_slice().as_bytes());
+            // Complex values follow their property order: vertices, segments,
+            // then the two group strings. Write directly into the shape buffer.
+            if let Some((vertices, segments)) = arrays {
+                output.extend_from_slice(&vertices);
+                output.extend_from_slice(&segments);
+            }
+            for (_, text) in strings {
+                if let Some(text) = text.filter(|s| !s.is_empty()) {
+                    for unit in text.encode_utf16().chain([0]) {
+                        output.extend_from_slice(&unit.to_le_bytes());
+                    }
+                }
+            }
+            Ok(())
+        },
+    )
 }

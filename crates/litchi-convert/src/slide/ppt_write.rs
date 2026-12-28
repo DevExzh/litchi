@@ -1042,8 +1042,9 @@ impl Writer<'_, '_, '_> {
                         i32::try_from(child.3.max(1)).unwrap_or(i32::MAX),
                     )
                     .map_err(write_error)?;
-                let frame = self.group_frame(shape, site);
-                self.builder.set_group_frame(frame).map_err(write_error)?;
+                if let Some(frame) = self.group_frame(shape, site) {
+                    self.builder.set_group_frame(frame).map_err(write_error)?;
+                }
                 for child_shape in children {
                     let child_location = self.drawing_location(container);
                     self.shape(slide, child_shape, Space::IDENTITY, child_location)?;
@@ -1073,7 +1074,9 @@ impl Writer<'_, '_, '_> {
                     return Ok(());
                 };
                 self.frame_losses(shape, location, false)?;
-                converted.set_frame(self.group_frame(shape, site));
+                if let Some(frame) = self.group_frame(shape, site) {
+                    converted.set_frame(frame);
+                }
                 for (column, width) in table.columns.iter().enumerate() {
                     let _ = converted.set_column_width(column, emu_to_points(*width).max(1));
                 }
@@ -1814,7 +1817,14 @@ impl Writer<'_, '_, '_> {
         &mut self,
         shape: &Shape,
         site: ClickSite,
-    ) -> litchi_ppt::writer::shape_options::GroupFrame {
+    ) -> Option<litchi_ppt::writer::shape_options::GroupFrame> {
+        if !shape.hidden
+            && shape.click.is_none()
+            && shape.name.as_deref().is_none_or(str::is_empty)
+            && shape.description.as_deref().is_none_or(str::is_empty)
+        {
+            return None;
+        }
         let mut frame = litchi_ppt::writer::shape_options::GroupFrame::default();
         frame.name.clone_from(&shape.name);
         frame.description.clone_from(&shape.description);
@@ -1823,7 +1833,7 @@ impl Writer<'_, '_, '_> {
             .click
             .as_ref()
             .and_then(|link| self.interaction(link, site));
-        frame
+        Some(frame)
     }
 
     fn interaction(&mut self, link: &Link, site: ClickSite) -> Option<litchi_ppt::Interaction> {
