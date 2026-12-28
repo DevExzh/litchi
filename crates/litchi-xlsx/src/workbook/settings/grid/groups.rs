@@ -6,9 +6,12 @@ use litchi_sheet::{Cell, Rect};
 use quick_xml::{NsReader, events::Event};
 use std::collections::HashMap;
 
+type Follower = (std::ops::Range<usize>, std::ops::Range<usize>);
+
 #[derive(Default)]
 struct Group {
-    master: Option<(Rect, String)>,
+    master: Option<(Rect, Cell, String)>,
+    members: Vec<(Cell, Option<Follower>)>,
     edits: Edits,
     changed: bool,
 }
@@ -56,7 +59,7 @@ fn scan(
         let (ns, event) = reader.read_resolved_event().map_err(|_| SHARED)?;
         let empty = matches!(event, Event::Empty(_));
         let tag = match event {
-            Event::Eof => return Ok(groups),
+            Event::Eof => break,
             Event::Start(t) | Event::Empty(t) => t,
             _ => continue,
         };
@@ -86,12 +89,13 @@ fn scan(
         let range = &xml[span(b"ref")?];
         if !range.is_empty() {
             let area = Rect::from_a1(range).map_err(|_| SHARED)?;
-            if group.master.is_some() || area.start() != at || body.is_empty() || body.contains('<')
+            if group.master.is_some() || !area.contains(at) || body.is_empty() || body.contains('<')
             {
                 return Err(SHARED);
             }
             group.master = Some((
                 area,
+                at,
                 quick_xml::escape::unescape(body)
                     .map_err(|_| SHARED)?
                     .into_owned(),
@@ -99,24 +103,6 @@ fn scan(
         } else if !body.is_empty() {
             return Err(SHARED);
         }
-        let (area, input) = group.master.as_ref().ok_or(SHARED)?;
-        if !area.contains(at) {
-            return Err(SHARED);
-        }
-        let (r, c) = (at.row().get(), at.column().get());
-        let delta = (
-            (r - area.start().row().get()) as i32,
-            (c - area.start().column().get()) as i32,
-        );
-        let offset = Offsets {
-            first: delta,
-            corner: delta,
-            ..Offsets::default()
-        };
-        let translated = Shift::formula(input, "", Some(false), &[(shift, offset)])?;
-        let expr = translated.as_deref().unwrap_or(input);
-        group.changed |= (local && shift.moves((r, c, r, c)))
-            || Shift::formula(expr, sheet, Some(local), &[(shift, Offsets::default())])?.is_some();
         // Strip only sharing metadata. Preserve all other formula attributes.
         for key in ["t", "si", "ref"] {
             let value = span(key.as_bytes())?;
@@ -125,21 +111,65 @@ fn scan(
                 group.edits.remove(start + from..value.end + 1);
             }
         }
-        if range.is_empty() {
-            let text = litchi_core::xml::escape_xml(expr);
-            let name = tag.name();
-            let name = std::str::from_utf8(name.as_ref()).map_err(|_| SHARED)?;
+        let follower = if range.is_empty() {
+            let name = start + 1..start + 1 + tag.name().as_ref().len();
             let end = bytes.len() - reader.get_ref().len();
-            let replacement = format!(">{text}</{name}>");
-            size = size.saturating_add(replacement.len());
-            if size > max {
-                return Err("expanded shared formulas exceed the part size limit");
+            Some((open - 1 - usize::from(empty)..end, name))
+        } else {
+            None
+        };
+        group.members.push((at, follower));
+    }
+    // A producer can put the master after some or all of its followers.
+    for group in groups.values_mut() {
+        let (area, origin, input) = group.master.as_ref().ok_or(SHARED)?;
+        for (at, follower) in group.members.drain(..) {
+            if !area.contains(at) {
+                return Err(SHARED);
             }
-            group
-                .edits
-                .push((open - 1 - usize::from(empty)..end, replacement));
+            let (r, c) = (at.row().get(), at.column().get());
+            let expr = crate::raw::formula::translate(
+                input,
+                origin.row().get(),
+                origin.column().get(),
+                r,
+                c,
+            );
+            group.changed |= (local && shift.moves((r, c, r, c)))
+                || Shift::formula(&expr, sheet, Some(local), &[(shift, Offsets::default())])?
+                    .is_some();
+            if let Some((span, name)) = follower {
+                let name = xml.get(name).ok_or(SHARED)?;
+                let text = litchi_core::xml::escape_xml(&expr);
+                let replacement = format!(">{text}</{name}>");
+                size = size.saturating_add(replacement.len());
+                if size > max {
+                    return Err("expanded shared formulas exceed the part size limit");
+                }
+                group.edits.push((span, replacement));
+            }
         }
     }
+    Ok(groups)
+}
+
+#[test]
+fn followers_can_precede_a_master_inside_its_range() {
+    let xml=br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="2"><c r="B2"><f t="shared" si="7"/></c></row><row r="4"><c r="C4"><f t="shared" ref="B2:C5" si="7">LOG10 (B5)+$C4+D$6</f></c></row><row r="5"><c r="C5"><f t="shared" si="7"/></c></row></sheetData></worksheet>"#;
+    let shift = Shift {
+        band: Some(Rect::from_a1("A1").unwrap()),
+        cuts: &[],
+        rows: true,
+        at: 0,
+        count: 1,
+        first_cut: 0,
+        live: &[],
+        insert: false,
+    };
+    let expanded = expand(xml, shift, "Data", true, 4096).unwrap().unwrap();
+    let text = std::str::from_utf8(&expanded).unwrap();
+    assert!(text.contains("LOG10 (A3)+$C2+C$6"), "{text}");
+    assert!(text.contains("LOG10 (B6)+$C5+D$6"), "{text}");
 }
 
 #[test]
