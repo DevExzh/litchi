@@ -24,7 +24,7 @@ const STRICT_SML: &str = "http://purl.oclc.org/ooxml/spreadsheetml/main";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const STRICT_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
 const INTEGRATION_URI: &str = "{BBE1A952-AA13-448E-AADC-164F8A28A991}";
-const MAX_REWRITE_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_REWRITE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_REFERENCES: usize = 65_536;
 const MAX_DEPTH: usize = 256;
 
@@ -463,21 +463,6 @@ fn rewrite_or_insert(
     mut admit: impl FnMut(usize) -> Result<()>,
 ) -> Result<Vec<u8>> {
     let (core, rel) = root_namespaces(xml)?;
-    edit_extension(xml, core, uri, limits, &mut admit, &mut |_| {
-        integration_fragment(core, rel, uri, family_ns, list, item, ids, limits)
-    })
-}
-
-// Only the selected extension is replaced. Keep siblings, prefixes and
-// unknown payloads even when the list was originally empty.
-pub(crate) fn edit_extension(
-    xml: &[u8],
-    core: &str,
-    uri: &str,
-    limits: &SourceLimits,
-    admit: &mut dyn FnMut(usize) -> Result<()>,
-    change: &mut dyn FnMut(Option<&[u8]>) -> Result<Vec<u8>>,
-) -> Result<Vec<u8>> {
     let mut inside = false;
     let mut insert = None;
     let mut close = None;
@@ -589,10 +574,10 @@ pub(crate) fn edit_extension(
             return Err(invalid("Slicer Cache integration XML is too deep"));
         }
     }
+    let mut bytes = integration_fragment(core, rel, uri, family_ns, list, item, ids, limits)?;
     let (range, fragment) = if let (Some(start), Some(end)) = (start, end) {
-        (start..end, change(Some(&xml[start..end]))?)
+        (start..end, bytes)
     } else {
-        let mut bytes = change(None)?;
         if let Some(at) = insert {
             (at..at, bytes)
         } else if let Some((at, name)) = empty {

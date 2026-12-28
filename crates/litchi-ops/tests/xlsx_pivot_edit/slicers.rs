@@ -598,3 +598,35 @@ fn new_part_reports_its_position_in_relationship_order() {
     );
     assert_eq!(added.path.to_string(), VIEW.replace("/Report", "/sheet[2]"));
 }
+
+#[test]
+fn an_empty_prefixed_extension_list_preserves_opaque_siblings() {
+    let file = run(&sales(), &format!("[{PIVOT}]"));
+    let file = markup::edited(
+        &file,
+        &[("/xl/workbook.xml", &|xml| {
+            xml.replace("</workbook>",r#"<m:extLst xmlns:m="http://schemas.openxmlformats.org/spreadsheetml/2006/main" /> <!--opaque--></workbook>"#)
+        })],
+    );
+    let before = part(&file, "/xl/workbook.xml");
+    assert!(before.contains("<!--opaque-->"));
+    let added = run(&file, &format!("[{ADD}]"));
+    let book = part(&added, "/xl/workbook.xml");
+    assert_eq!(book.matches("<m:extLst").count(), 1);
+    assert!(book.contains("</m:extLst> <!--opaque-->"));
+    assert_eq!(added.query("slicer").unwrap().count(), 1);
+}
+
+#[test]
+fn a_private_list_with_the_same_name_does_not_hide_the_cache_link() {
+    const EXTRA: &str = r#"<u:slicerCaches xmlns:u="urn:private"/>"#;
+    let file = markup::edited(
+        &sample(),
+        &[("/xl/workbook.xml", &|s| {
+            s.replace("<x14:slicerCaches>", &format!("{EXTRA}<x14:slicerCaches>"))
+        })],
+    );
+    let removed = file.remove(VIEW).unwrap();
+    assert!(part(&removed, "/xl/workbook.xml").contains(EXTRA));
+    assert!(parts(&removed, "/slicerCaches/").is_empty());
+}
