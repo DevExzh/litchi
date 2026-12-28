@@ -815,11 +815,7 @@ impl Writer<'_, '_, '_> {
                         continue;
                     }
                     let reference = self.note_format(paragraph.props.style, props, location)?;
-                    let end = if main {
-                        self.note_format(paragraph.props.style, &paragraph.mark, location)?
-                    } else {
-                        Default::default()
-                    };
+                    let end = self.note_format(paragraph.props.style, &paragraph.mark, location)?;
                     if let Some(id) = self.note(*kind, *index, location, reference, end)? {
                         items.push(ParagraphItem::Reference(id));
                         paragraph_offset += 1;

@@ -387,6 +387,7 @@ impl Reader<'_, '_, '_> {
         }
         let mut fields = FieldState::default();
         let mut mark = RunProps::default();
+        let mut has_note = false;
         let runs = paragraph.iter_runs();
         let run_count = runs.len();
         // Most paragraphs have one run. Long sequences can coalesce.
@@ -415,14 +416,14 @@ impl Reader<'_, '_, '_> {
                     )?;
                 }
                 let mut run_props = self.direct_format(style_index, run.properties());
+                has_note |=
+                    run.properties().is_spec && run.text().map_err(read_error)?.contains('\u{2}');
                 if index + 1 == run_count {
                     // References are special characters with their own styles.
                     // The following paragraph mark belongs to the host text.
-                    if run.properties().is_spec
-                        && run
-                            .text()
-                            .map_err(read_error)?
-                            .ends_with(['\u{2}', '\u{5}'])
+                    if has_note
+                        || (run.properties().is_spec
+                            && run.text().map_err(read_error)?.ends_with('\u{5}'))
                     {
                         if let Some(end) = self.document.paragraph_mark_for_conversion(paragraph) {
                             mark = self.direct_format(style_index, &end);

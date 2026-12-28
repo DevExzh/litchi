@@ -488,11 +488,12 @@ impl Builder {
             })?;
         let mut paragraph_cps = 0u32;
         let mut last_chpx = None;
+        let mut note_end = None;
         for item in paragraph.items() {
             let run = match item {
                 crate::writer::core::model::Item::Run(run) => run,
                 crate::writer::core::model::Item::Reference(reference) => {
-                    self.write_reference(
+                    note_end = self.write_reference(
                         reference,
                         text_fc_start,
                         text_stream,
@@ -500,7 +501,6 @@ impl Builder {
                         font_builder,
                     )?;
                     paragraph_cps += 1;
-                    last_chpx = None;
                     continue;
                 },
             };
@@ -625,7 +625,9 @@ impl Builder {
             .ok_or_else(|| {
                 WriteError::InvalidData("DOC table paragraph FC overflows".to_string())
             })?;
-        if let Some(index) = last_chpx {
+        if let Some(end) = note_end {
+            chpx_entries.push((fc_end - 2, fc_end, end.encode(false, font_builder)?));
+        } else if let Some(index) = last_chpx {
             chpx_entries[index].1 = fc_end;
         } else {
             chpx_entries.push((fc_end - 2, fc_end, Vec::new()));

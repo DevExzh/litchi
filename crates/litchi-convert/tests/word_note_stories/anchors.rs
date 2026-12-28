@@ -204,3 +204,65 @@ fn truncated_nested_row_names_the_note_it_cannot_place() {
     assert_eq!(actual.len(), 1);
     assert_eq!(actual["kept"], (Footnote, "Later".into()));
 }
+
+#[test]
+fn cell_terminators_keep_the_host_mark_separate_from_every_reference() {
+    use litchi_docx::compose::RunProps;
+    let red = litchi_core::RGBColor::new(255, 0, 0);
+    let mut doc = Document::default();
+    let mut cells = Vec::new();
+    for kind in [Footnote, Endnote] {
+        for multiple in [false, true] {
+            for last in [false, true] {
+                let mut inlines = vec![text("Host"), reference(&mut doc, kind, "one")];
+                if multiple {
+                    inlines.push(reference(&mut doc, kind, "two"));
+                }
+                if multiple && last {
+                    inlines.push(text("tail"));
+                }
+                let mut blocks = vec![Block::Paragraph(Paragraph {
+                    inlines,
+                    mark: RunProps {
+                        size: Some(34),
+                        italic: Some(true),
+                        color: Some(Some(red)),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })];
+                if !last {
+                    blocks.push(paragraph(vec![text("Inside")]));
+                }
+                cells.push(blocks);
+            }
+        }
+    }
+    doc.body.push(table(cells));
+    let bytes = convert(&docx(&doc), FileFormat::Doc, &Options::new())
+        .unwrap()
+        .output;
+    let back = readback(&bytes);
+    let Block::Table(t) = &back.body[0] else {
+        panic!("missing host table")
+    };
+    assert_eq!(t.rows[0].cells.len(), 8);
+    for (index, cell) in t.rows[0].cells.iter().enumerate() {
+        let Block::Paragraph(host) = &cell.blocks[0] else {
+            unreachable!()
+        };
+        assert_eq!(
+            (host.mark.size, host.mark.italic, host.mark.color),
+            (Some(34), Some(true), Some(Some(red))),
+            "cell {index}"
+        );
+        for inline in &host.inlines {
+            if let Inline::NoteReference { props, .. } = inline {
+                assert_ne!(props.size, Some(34));
+            }
+        }
+        if let Some(Block::Paragraph(next)) = cell.blocks.get(1) {
+            assert_ne!(next.mark.size, Some(34));
+        }
+    }
+}
