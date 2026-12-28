@@ -557,3 +557,44 @@ fn unrelated_shapes_and_unsupported_slicer_styles_still_warn() {
             .any(|i| i.kind.as_deref() == Some("slicer"))
     );
 }
+
+#[test]
+fn new_part_reports_its_position_in_relationship_order() {
+    use litchi_opc::{OpcPackage, PackURI, PackageWriter};
+    let mut package =
+        OpcPackage::from_bytes(&table_slicer().to_bytes().unwrap(), Default::default()).unwrap();
+    let sheet = package
+        .get_part_mut(&PackURI::new("/xl/worksheets/sheet2.xml").unwrap())
+        .unwrap();
+    let id = sheet
+        .rels()
+        .iter()
+        .find(|r| r.reltype().ends_with("/slicer"))
+        .unwrap()
+        .r_id()
+        .to_owned();
+    let rel = sheet.rels_mut().remove(&id).unwrap();
+    sheet.rels_mut().add_relationship(
+        rel.reltype().into(),
+        rel.target_ref().into(),
+        "rId90".into(),
+        false,
+    );
+    let xml = String::from_utf8(sheet.blob().to_vec()).unwrap();
+    sheet.set_blob(xml.replace(&id, "rId90").into_bytes());
+    let file = litchi_ops::open_bytes(PackageWriter::to_bytes(&package).unwrap()).unwrap();
+    let added = file
+        .add(
+            "/Report",
+            litchi_ops::NewNode::wire("slicer")
+                .prop(Key::wire("pivotTable"), PATH)
+                .prop(Key::wire("field"), "Channel")
+                .prop(Key::wire("name"), "Channels"),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&added.file, &added.path.to_string(), "name").as_deref(),
+        Some("Channels")
+    );
+    assert_eq!(added.path.to_string(), VIEW.replace("/Report", "/sheet[2]"));
+}

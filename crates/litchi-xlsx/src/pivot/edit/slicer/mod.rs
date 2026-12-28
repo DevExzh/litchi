@@ -190,10 +190,12 @@ impl Package {
         )?)
         .map_err(malformed)?;
         let tables = table_caches(stage)?;
+        let mut sizes = Vec::new();
         let mut index = 0;
         let mut owned = None;
         for uri in parts(stage, &owner)? {
             let views = parse_slicers_limited(stage.blob(&uri)?, &stage.opc().read_limits())?;
+            sizes.push(views.slicers.len());
             index += views.slicers.len();
             if views
                 .slicers
@@ -203,7 +205,7 @@ impl Package {
                 owned = Some((uri, index));
             }
         }
-        let index = if let Some((uri, index)) = owned {
+        let added = if let Some((uri, index)) = owned {
             let xml = stage.blob(&uri)?;
             let root = Element::parse(xml)?;
             let updated = links::append(xml, &root, &item)?;
@@ -214,13 +216,23 @@ impl Package {
             let xml = format!(r#"<slicers xmlns="{}">{item}</slicers>"#, links::X14);
             let uri = parts::part(stage, "/xl/slicers/slicer", SLICERS_CONTENT_TYPE, xml)?;
             links::link(stage, &owner, &uri, false, true)?;
-            index
+            // A new relationship can sort before the table's existing
+            // relationship. The public path follows that order.
+            if sizes.is_empty() {
+                0
+            } else {
+                let preceding = parts(stage, &owner)?
+                    .iter()
+                    .take_while(|p| **p != uri)
+                    .count();
+                sizes.into_iter().take(preceding).sum()
+            }
         };
         let at = change
             .position
             .unwrap_or(Address::at(1, 7 + 4 * (index as u32 % 4093))?);
         frame::add(&mut edit, sheet, &view.name, at)?;
-        Ok((Commit::new(edit.staged.commit()?), index))
+        Ok((Commit::new(edit.staged.commit()?), added))
     }
 
     /// Change a slicer by zero-based worksheet and view index. Passing no
