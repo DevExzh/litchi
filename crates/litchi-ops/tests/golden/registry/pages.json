@@ -808,13 +808,6 @@
     },
     {
       "subject": "view",
-      "mode": "issues",
-      "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "iWork packages have no structural validator for the issues view to render"
-    },
-    {
-      "subject": "view",
       "mode": "forms",
       "code": "unsupported_capability",
       "followUp": "form-fields",

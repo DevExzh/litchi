@@ -536,8 +536,12 @@ fn retarget_replies<P: TableLeaf>(
             .message_infos
             .get_mut(index)
             .ok_or(Fault::Invalid)?;
+        // A new root can already mirror its author. The first reply must
+        // complete that mirror just as subsequent replies do.
         let mirrored = info.field_infos.iter().any(|field| {
-            field.path.path.first() == Some(&REPLIES_FIELD) && !field.object_references.is_empty()
+            !field.object_references.is_empty()
+                && (field.path.path.first() == Some(&REPLIES_FIELD)
+                    || (before.is_empty() && field.path.path == [3]))
         });
         if mirrored {
             // The header mirrors each reply reference in its own FieldInfo
@@ -618,20 +622,10 @@ fn mirror_reply_fields(
                 .iter()
                 .filter(|field| field.path.path.first() == Some(&REPLIES_FIELD))
                 .count();
-            let indexed = info
-                .field_infos
-                .iter()
-                .rev()
-                .find(|field| field.path.path.first() == Some(&REPLIES_FIELD))
-                .is_some_and(|field| field.path.path.len() == 2);
-            let path = if indexed {
-                vec![
-                    REPLIES_FIELD,
-                    u32::try_from(ordinal).map_err(|_| Fault::Invalid)?,
-                ]
-            } else {
-                vec![REPLIES_FIELD]
-            };
+            let path = vec![
+                REPLIES_FIELD,
+                u32::try_from(ordinal).map_err(|_| Fault::Invalid)?,
+            ];
             let mut field = FieldInfo::new(FieldPath { path }, limits).map_err(map_core_error)?;
             field.r#type = Some(FieldType::ObjectReference);
             field.object_references.push(new);
