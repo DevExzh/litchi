@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOC styles now support editing and replaying gallery visibility, priority, locking, vertical alignment, shading, line spacing, grid snapping and paragraph direction.
 - PPTX tables support resizing and splitting merged cells, inserting and deleting rows and columns through merges, proportional table resizing, and setting cell text together with borders and paragraph formatting.
 - Excel now displays ODS comparison and formula rules, including overlapping and disjoint ranges. Rule edits preserve shared formatting and the original formula text, even in repeated conditions. Moving or removing a rule restores the original cell style. Litchi warns when an edit removes another rule’s Excel formatting.
 - DOCX cells accept `shd` and `shading` as aliases for `fill`. Runs and styles also accept `shd`. Cell text and vertical alignment can change together. Dumps preserve cell shading when it fits alongside the table layout.
