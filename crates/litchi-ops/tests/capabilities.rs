@@ -464,7 +464,15 @@ fn ordinary_reports_hide_native_selection_fields() {
                 docx::drawing_property(element, property);
             } else if element.name() == "picture" {
                 let name = property.name();
-                let add = !matches!(name, "relId" | "floating" | "anchor.x" | "anchor.y");
+                let add = !matches!(
+                    name,
+                    "id" | "contentType"
+                        | "fileSize"
+                        | "relId"
+                        | "floating"
+                        | "anchor.x"
+                        | "anchor.y"
+                );
                 let set = add
                     && !matches!(
                         name,

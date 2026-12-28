@@ -2305,9 +2305,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             book.owner().reader_ref()?.get_ref().get_ref().len()
         };
         omissions::xls(out, book, sheets, &sheet_settings);
-        omissions::xls_names(out, book);
         xls::workbook(out, root, sheet_settings, source, layout, book, sheets)?;
         xls::filters::emit(out, book, filters, source);
+        xls::names::emit(out, book, source);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
@@ -2608,6 +2608,9 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
         } else {
             let warnings = out.warnings.len();
             let (kind, formula, builtin) = source.dump_content();
+            if formula.is_some() && !source.standalone_formula() {
+                out.xls_runs.formulas = true;
+            }
             let format = source.dump_format(&mut out.omitted_cell_styles);
             let mut props =
                 out.props_from(cell, ElementKind::Cell, Command::Set, EXCLUDE, Some(format))?;

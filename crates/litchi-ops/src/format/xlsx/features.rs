@@ -1035,6 +1035,7 @@ fn runs_json(runs: &[xlsx::workbook::comments::TextRun]) -> String {
             if let Some(name) = &font.name {
                 item.insert("font".into(), name.clone().into());
             }
+            item.sort_keys();
             serde_json::Value::Object(item)
         })
         .collect();
