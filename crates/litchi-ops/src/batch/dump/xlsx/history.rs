@@ -440,6 +440,12 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                     // The frame, view and links have fixed overhead too.
                     Some("slicer") => n += 8192 + growth / 4 + 4 * len,
                     Some("comment") => n += 2048 + 8 * len,
+                    Some("chart") => {
+                        // The chart, its style and colour parts and the frame.
+                        n += 1536;
+                        more += 12 * 1024 + 32 * len;
+                        additional += 4 * more;
+                    },
                     Some("hyperlink") => n += 1536,
                     Some("namedrange") => n += 256,
                     _ => {},

@@ -8,6 +8,7 @@ pub mod frames;
 mod model;
 mod pivot;
 pub mod relationship;
+pub mod replay;
 
 pub use codec::{decode, read, write, write_with_external_data_id};
 

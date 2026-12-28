@@ -171,7 +171,7 @@
     {"id": "corpus-docx-breadth", "keys": ["corpus:docx|*|*|*|*"], "disposition": "deferred", "reason": "Remaining DOCX example properties include tracked edits on host elements, paragraph frames and cell merges that would remove other cells."},
     {"id": "xlsx-combined-sheet-settings", "keys": ["corpus:xlsx|set|sheet|unsupported_property|"], "disposition": "planned", "reason": "The worksheet example combines print area, titles, inch margins, paper and page fit in one set and mixes display options with an auto-filter."},
     {"id": "xlsx-new-workbook-theme", "keys": ["corpus:xlsx|set|workbook|unsupported_capability|"], "disposition": "planned", "reason": "The workbook example sets theme colors and fonts on a new workbook and needs the first edit to supply a default theme."},
-    {"id": "corpus-xlsx-breadth", "keys": ["corpus:xlsx|*|*|*|*"], "disposition": "deferred", "reason": "XLSX P1/P2 elements and formatting breadth the help schemas do not list"},
+    {"id": "corpus-xlsx-breadth", "keys": ["corpus:xlsx|*|*|*|*"], "disposition": "deferred", "reason": "XLSX elements and formatting outside the help schemas. Extended charts support chart and plot fills and borders. Manual plot layout and title effects remain deferred."},
     {"id": "corpus-pptx-breadth", "keys": ["corpus:pptx|*|*|*|*"], "disposition": "deferred", "reason": "PPTX P1/P2 elements and formatting breadth the help schemas do not list"}
   ],
   "corpusScripts": [

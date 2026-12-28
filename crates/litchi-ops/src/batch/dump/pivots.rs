@@ -172,18 +172,25 @@ fn apply(out: &mut Out, plans: &[Plan], room: xlsx::Room) -> bool {
     }
     let count: usize = plans.iter().map(|p| 1 + p.views.len()).sum();
     let growth = plans.iter().map(|p| p.growth).max().unwrap_or(0);
-    let locks = out
+    // Charts are already admitted, but the worksheet bound predates
+    // their addition. Price the combined commands before keeping reports.
+    let charts = out
+        .items
+        .last()
+        .is_some_and(|i| i.kind.as_deref() == Some("chart"));
+    let trailing = out
         .items
         .iter()
         .rev()
         .take_while(|i| {
-            i.props.as_ref().is_some_and(|p| {
-                p.get(Key::wire("protect")).is_some()
-                    || p.get(Key::wire("workbook.lockStructure")).is_some()
-            })
+            i.kind.as_deref() == Some("chart")
+                || i.props.as_ref().is_some_and(|p| {
+                    p.get(Key::wire("protect")).is_some()
+                        || p.get(Key::wire("workbook.lockStructure")).is_some()
+                })
         })
         .count();
-    let before = out.items.len() - locks;
+    let before = out.items.len() - trailing;
 
     for p in plans {
         out.add(&p.prefix, ElementKind::PivotTable, p.props.clone());
@@ -195,7 +202,7 @@ fn apply(out: &mut Out, plans: &[Plan], room: xlsx::Room) -> bool {
     out.items[before..].rotate_right(count);
 
     // Only keep a backup if the additions could reach the limit.
-    let original = (!room.fits(count, growth, locks)).then(|| {
+    let original = (charts || !room.fits(count, growth, trailing)).then(|| {
         let mut saved = out.items.clone();
         saved.drain(before..before + count);
         saved

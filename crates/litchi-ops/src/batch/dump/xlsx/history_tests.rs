@@ -314,3 +314,66 @@ fn slicer_beside_formatted_cells_with_distinct_styles_uses_imports() {
         );
     }
 }
+
+#[test]
+fn a_chart_on_a_formatted_grid_does_not_run_a_trial() {
+    for cells in [8, 1600] {
+        let file = workbook(cells, 8, |_, _| true, 0)
+            .add(
+                "/Sheet1",
+                crate::NewNode::wire("chart")
+                    .prop(Key::wire("chartType"), "funnel")
+                    .prop(Key::wire("data"), "A:3,2,1"),
+            )
+            .unwrap()
+            .file;
+        trial::REPLAYS.set(0);
+        let dump = file.dump().unwrap();
+        assert_eq!(dump.items().len(), cells + 3);
+        assert_eq!(dump.items().last().unwrap().kind.as_deref(), Some("chart"));
+        assert_eq!(trial::REPLAYS.get(), 0);
+    }
+}
+
+#[test]
+fn chart_history_includes_companion_parts_in_later_endpoints() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    for _ in 0..30 {
+        out.add(
+            "/sheet[1]",
+            crate::ElementKind::Chart,
+            Props::from_wire([("chartType", "funnel"), ("data", "A:3,2,1")]),
+        );
+    }
+    check_charge(&out.items, false);
+}
+
+#[test]
+fn charts_and_slicers_share_the_formatted_grid_budget() {
+    let file = with_slicer(workbook(1600, 8, |_, _| true, 0))
+        .add(
+            "/Sheet1",
+            crate::NewNode::wire("chart")
+                .prop(Key::wire("chartType"), "funnel")
+                .prop(Key::wire("data"), "A:3,2,1"),
+        )
+        .unwrap()
+        .file;
+    trial::REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("slicer"))
+    );
+    assert_eq!(dump.items().last().unwrap().kind.as_deref(), Some("chart"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(replay.file().query("slicer").unwrap().count(), 1);
+        assert_eq!(replay.file().query("chart").unwrap().count(), 1);
+    }
+}
