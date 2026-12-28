@@ -316,3 +316,152 @@ fn relationship_edits_preserve_vendor_attributes_with_the_same_local_name() {
         assert!(xml.contains(r#"vnd:embed="keep-embed""#));
     });
 }
+
+const XLS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../test-data/ole/xls/SimpleWithColours.xls"
+);
+
+fn embedding<'a>(
+    package: &'a litchi_pptx::Package,
+    slide: usize,
+    id: &str,
+) -> &'a dyn litchi_opc::Part {
+    package
+        .presentation()
+        .unwrap()
+        .slide(slide)
+        .unwrap()
+        .unwrap()
+        .embedded_part(id)
+        .unwrap()
+}
+
+#[test]
+fn office_files_keep_their_native_types_and_bytes_on_add_and_set() {
+    for (path, id, mime) in [
+        (
+            "ole/xls/SimpleWithColours.xls",
+            "Excel.Sheet.8",
+            "application/vnd.ms-excel",
+        ),
+        (
+            "ole/doc/documentProperties.doc",
+            "Word.Document.8",
+            "application/msword",
+        ),
+        (
+            "ole/ppt/empty.ppt",
+            "PowerPoint.Show.8",
+            "application/vnd.ms-powerpoint",
+        ),
+        (
+            "microsoft-office/excel/excel-recorded-macro.xlsm",
+            "Excel.SheetMacroEnabled.12",
+            "application/vnd.ms-excel.sheet.macroEnabled.12",
+        ),
+        (
+            "ooxml/xlsb/date.xlsb",
+            "Excel.SheetBinaryMacroEnabled.12",
+            "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+        ),
+        (
+            "microsoft-office/word/word-recorded-macro.dotm",
+            "Word.DocumentMacroEnabled.12",
+            "application/vnd.ms-word.template.macroEnabled.12",
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-passive-macro.pptm",
+            "PowerPoint.ShowMacroEnabled.12",
+            "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
+        ),
+    ] {
+        let src = format!("{}/../../test-data/{path}", env!("CARGO_MANIFEST_DIR"));
+        let payload = std::fs::read(&src).unwrap();
+        let extension = path.rsplit_once('.').unwrap().1;
+        let props = || Props::from_wire([("src", src.as_str())]);
+        for file in [
+            add(&slide(), &src),
+            add(&slide(), TEXT).set(OBJECT, props()).unwrap(),
+        ] {
+            assert_eq!(value(&file, "progId"), id, "{path}");
+            assert_eq!(value(&file, "contentType"), mime);
+            let bytes = file.to_bytes().unwrap();
+            let package = litchi_pptx::Package::from_bytes(&bytes).unwrap();
+            let part = embedding(&package, 0, &value(&file, "relId"));
+            assert_eq!(
+                part.partname().as_str().rsplit_once('.').unwrap().1,
+                extension
+            );
+            assert!(part.blob() == payload);
+            assert!(file.set(OBJECT, props()).unwrap().to_bytes().unwrap() == bytes);
+        }
+    }
+}
+
+#[test]
+fn a_data_uri_can_restore_a_package_with_a_legacy_extension() {
+    use base64::Engine as _;
+    let bytes = std::fs::read(XLS).unwrap();
+    let uri = format!(
+        "data:application/octet-stream;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    );
+    let file = slide()
+        .add(
+            "/slide[1]",
+            NewNode::wire("ole")
+                .prop(Key::wire("oleKind"), "package")
+                .prop(Key::wire("contentType"), "application/vnd.ms-excel")
+                .prop(Key::wire("embedExt"), "xls")
+                .prop(Key::wire("src"), uri.as_str()),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(value(&file, "progId"), "Excel.Sheet.8");
+    let package = litchi_pptx::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let rid = value(&file, "relId");
+    let s = package.presentation().unwrap().slide(0).unwrap().unwrap();
+    assert!(
+        s.part()
+            .part()
+            .rels()
+            .get(&rid)
+            .unwrap()
+            .reltype()
+            .ends_with("/package")
+    );
+    let part = embedding(&package, 0, &rid);
+    assert!(part.partname().as_str().ends_with(".xls"));
+    assert_eq!(part.content_type(), "application/vnd.ms-excel");
+    assert!(part.blob() == bytes);
+}
+
+#[test]
+fn copying_a_slide_gives_its_native_workbook_an_independent_part() {
+    let file = add(&slide(), XLS)
+        .add("/", NewNode::copy_from("/slide[1]"))
+        .unwrap()
+        .file;
+    let package = litchi_pptx::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let copy = "/slide[2]/ole[1]";
+    let rid = file
+        .get(copy)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == "relId")
+        .unwrap()
+        .value()
+        .to_string();
+    let first = embedding(&package, 0, &value(&file, "relId"));
+    let second = embedding(&package, 1, &rid);
+    assert_ne!(first.partname(), second.partname());
+    assert!(first.blob() == second.blob());
+    assert!(second.blob() == std::fs::read(XLS).unwrap());
+    let changed = file.set(copy, Props::from_wire([("src", TEXT)])).unwrap();
+    let reopened = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(value(&reopened, "progId"), "Excel.Sheet.8");
+    assert_eq!(reopened.query("ole[progId=Package]").unwrap().count(), 1);
+}

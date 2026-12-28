@@ -128,9 +128,12 @@ LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `bor
 ## Embedded files in PPTX
 
 Add an `ole` to a slide with a local file path or a base64 `data:` URI in
-`src` (also `path`). PowerPoint opens an embedded DOCX, XLSX or PPTX in
-its Office application. Other files go inside an OLE Package. Supply a
-`preview` image for the slide or keep the neutral page icon.
+`src` (also `path`). Word, Excel and PowerPoint files keep their native
+format, including older binary files, macro-enabled files and templates.
+Other files go inside an OLE Package. Supply a `preview` image for the
+slide or keep the neutral page icon. The file, preview and other properties
+share the default 16 MiB staging limit. A Package also needs space for its
+compound-file wrapper.
 
 ```sh
 litchi add deck.pptx "/slide[1]" --type ole --prop src=sales.xlsx --prop name=Sales --prop preview=sales.png --prop x=2cm --prop y=3cm --prop width=10cm --prop height=6cm
