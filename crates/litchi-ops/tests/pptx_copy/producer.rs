@@ -440,3 +440,16 @@ fn an_unrelated_ole_preview_does_not_block_a_pasted_sound() {
     let xml = member(&copy, "ppt/slides/slide4.xml");
     assert!(xml.contains("p:audio") && xml.contains("playFrom"));
 }
+
+#[test]
+fn readback_compares_only_the_selected_occurrence() {
+    let deck = fixture("unified-ops/acceptance-fixtures/modern-comments.pptx");
+    for n in 1..=2 {
+        let from = format!("/slide[2]/shape[{n}]");
+        let copy = deck.add("/slide[3]", NewNode::copy_from(&from)).unwrap();
+        assert_eq!(
+            deck.get(&from).unwrap().view().text().unwrap(),
+            copy.get(&copy.path).unwrap().view().text().unwrap()
+        );
+    }
+}

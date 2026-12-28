@@ -342,10 +342,21 @@ impl Transfer<'_> {
             // Check every copied root and descendant in source order. An ID
             // alone cannot prove the destination still recognizes the text body.
             let published = crate::shape::Scene::read(&xml, self.limits.shape())?;
-            let expected = source_scene.iter().filter_map(|shape| {
-                let id = *shape_id_mapping.get(&shape.id()?)?;
-                Some((Some(id), shape.text()))
-            });
+            // A producer can reuse an ID on an unrelated sibling. The
+            // selected subtree occupies a contiguous pre-order range.
+            let (first, len) = if duplicate {
+                (shape.common().index(), shape_id_mapping.len())
+            } else {
+                (0, source_scene.len())
+            };
+            let expected = source_scene
+                .iter()
+                .skip(first)
+                .take(len)
+                .filter_map(|shape| {
+                    let id = *shape_id_mapping.get(&shape.id()?)?;
+                    Some((Some(id), shape.text()))
+                });
             let actual = published
                 .iter()
                 .skip(destination_len)
