@@ -201,6 +201,19 @@ Word's Track Changes setting is on. Ordinary untracked content writes are
 refused while tracking is on. Document and write protection still apply to
 review.
 
+DOC text views, paragraph and run reads, searches and Markdown show inserted
+text and omit tracked deletions, as in DOCX. Run numbers count visible runs.
+Use `query revision` to list changes in the main story and `get /revision[1]`
+to inspect the first change. The revision's `text` includes any deleted
+characters. Its `type` is `ins`, `del`, `moveFrom`, `moveTo` or `format`.
+The `author` and `date` come from the document when available. The `start`
+and `end` positions count stored UTF-16 units from zero, including deletions.
+
+Set `action=accept` or `action=reject` on `/revision[N]` to review an ordinary
+DOC insertion or deletion. Read the paths again after a change. DOCX export
+can retain these revisions with their authors and dates. A DOC dump replays
+the visible text and warns that it omits the revision history.
+
 In DOC and DOCX, `/comments/comment[N]` exposes a read-only `anchoredTo`
 path. A ranged comment points to the paragraph containing the range start.
 A point comment points to the paragraph containing its reference. In DOC, a

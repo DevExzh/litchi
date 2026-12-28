@@ -433,7 +433,7 @@ pub(in crate::format::doc) fn saved_run(
     let index = saved
         .native_paragraph()?
         .and_then(|paragraph| {
-            paragraph.iter_runs().position(|run| {
+            super::super::tracked::runs(paragraph).position(|run| {
                 run.cp_range()
                     .is_some_and(|run| run.contains(range.start()))
             })
@@ -505,9 +505,12 @@ pub(in crate::format::doc) fn run_place(
     let at = match placement {
         None | Some(Placement::End) => content.end(),
         Some(Placement::Start) => content.start(),
-        Some(Placement::Position(at)) if at.get() == paragraph.iter_runs().len() => content.end(),
-        Some(Placement::Position(at)) => paragraph
-            .iter_runs()
+        Some(Placement::Position(at))
+            if at.get() == super::super::tracked::run_count(doc, paragraph) =>
+        {
+            content.end()
+        },
+        Some(Placement::Position(at)) => super::super::tracked::runs(paragraph)
             .nth(at.get())
             .and_then(litchi_doc::Run::cp_range)
             .ok_or_else(missing)?

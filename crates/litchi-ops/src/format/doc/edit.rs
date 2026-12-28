@@ -28,6 +28,7 @@ pub(super) mod slot;
 pub(super) mod story;
 pub(super) mod story_text;
 mod style;
+mod tracked;
 use run::{Format, fill};
 pub(super) use run::{color, unsupported as unsupported_property};
 pub(super) use section_start::unbroken;
@@ -1233,13 +1234,14 @@ impl Doc {
                 }
                 if let Some(text) = &assignment.text {
                     match target {
-                        Target::Paragraph { slot, .. } => {
-                            edit.replace_displayed_paragraph(*slot, text)?;
+                        Target::Paragraph { view, slot, .. } => {
+                            tracked::replace(self, &mut edit, *view, *slot, text, &props)?;
                             operations += 1;
                         },
                         Target::Run { run, .. } => {
                             if run.text()? != text {
-                                edit.replace_text(leaf, text)?;
+                                edit.replace_text(leaf, text)
+                                    .map_err(|e| tracked::text_error(e, &props))?;
                                 operations += 1;
                             }
                         },
@@ -1512,8 +1514,7 @@ impl Doc {
                 .ok_or_else(effect_target_error)?,
         )
         .ok_or_else(effect_target_error)?;
-        let (index, run) = saved
-            .iter_runs()
+        let (index, run) = super::tracked::runs(&saved)
             .enumerate()
             .find(|(_, run)| run.cp_range().is_some_and(|range| range.encloses(added)))
             .ok_or_else(effect_target_error)?;
@@ -1753,11 +1754,10 @@ fn run_offset(
         .with_format(FileFormat::Doc)
     };
     let at_index = |index: Position| -> Result<u32> {
-        if index.get() == native.iter_runs().len() {
+        if index.get() == super::tracked::run_count(doc, native) {
             return Ok(content.len());
         }
-        native
-            .iter_runs()
+        super::tracked::runs(native)
             .nth(index.get())
             .and_then(litchi_doc::Run::cp_range)
             .and_then(|r| r.start().checked_sub(content.start()))
