@@ -26,11 +26,19 @@ impl WorksheetHandler {
             },
             b"map" => {
                 // Number formats also use maps, with value() conditions.
-                if !self.columns.layout.maps
-                    && let Ok(attrs) = std::str::from_utf8(tag.attributes_raw())
-                {
-                    self.columns.layout.maps =
-                        attrs.contains("cell-content") || attrs.contains("is-true-formula");
+                if !self.columns.layout.maps {
+                    self.columns.layout.maps = optional_attribute_resolved(
+                        resolver,
+                        decoder,
+                        tag,
+                        ns::STYLENS.as_bytes(),
+                        b"condition",
+                    )
+                    .ok()
+                    .flatten()
+                    .is_some_and(|value| {
+                        crate::advanced::sheet_features::maps::condition(&value).is_some()
+                    });
                 }
                 return;
             },

@@ -24,23 +24,24 @@ fn padding(grid: &Grid<'_>, run: &RowRun, styles: &mut Styles, row: bool) -> Res
     } = *grid;
     let s = &spans[run.span];
     let tag = &xml[s.start..s.tag_end];
-    if !tag.contains("xmlns:cfpad=") {
+    if !tag.contains("xmlns:cfpad") {
         return Ok(false);
     }
-    if !row {
-        if s.local != "table-cell" || !tag.ends_with("/>") {
-            return Ok(false);
+    let (_, attrs, empty) = super::super::tag_parts(tag)?;
+    let mut marked = false;
+    for (key, value) in attrs {
+        match key.as_str() {
+            "xmlns:cfpad" => marked = value == "urn:litchi:ods:padding",
+            ROWS if row => {},
+            COLS if !row => {},
+            "table:style-name" if !row && styles.padding_map(&value) => {},
+            _ => return Ok(false),
         }
-        let mut bare = repeated(tag, COLS, 1)?;
-        if let Some(name) = attribute(xml, s, b"table:style-name")? {
-            if !styles.padding_map(&name) {
-                return Ok(false);
-            }
-            bare = set_attr(&bare, "table:style-name", None)?;
-        }
-        return Ok(bare == blank_cell());
     }
-    if s.parent != Some(table) || repeated(tag, ROWS, 1)? != blank_row() {
+    if !row {
+        return Ok(marked && empty && s.local == "table-cell");
+    }
+    if !marked || empty || s.parent != Some(table) {
         return Ok(false);
     }
     let mut cursor = s.tag_end;
@@ -166,7 +167,7 @@ pub(super) fn project(
             Mode::Write
         }
     };
-    if cutoff > 0 && (upper >= limit || xml.contains("-spanned=") || xml.contains("-repeated=")) {
+    if cutoff > 0 && (upper >= limit || xml.contains("-spanned") || xml.contains("-repeated")) {
         let mut costs = vec![0; rules.maps.len() + 1];
         walk(
             grid,
@@ -436,50 +437,25 @@ fn walk(
                         .map(|x| x.2.as_str())
                 })
                 .unwrap_or("");
-            let key = "table:style-name";
-            let current = if let Some(cell) = cell {
-                let span = &spans[cell.span];
-                if let Some(cells) = &mut edits.cells {
-                    // Record only populated intervals while reading the assignment.
-                    // A style name can itself contain "value" or "formula".
-                    let (_, attrs, _) = super::super::tag_parts(&xml[span.start..span.tag_end])?;
-                    if attrs.iter().any(|(k, _)| value_field(k))
-                        || cell_text((xml, spans, cell.span)).next().is_some()
-                    {
-                        cells.push(((first, col, end, next), cell.span));
-                    }
-                    attrs.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
-                } else {
-                    attribute(xml, span, key.as_bytes())?
-                }
-            } else {
-                None
-            }
-            .unwrap_or_default();
             if measure {
                 let mut count = u64::from(next - col) * u64::from(end - first);
                 let occupied = if let Some(s) = s {
-                    let tag = &xml[s.start..s.tag_end];
-                    if tag.contains("-spanned=") {
-                        for key in [
-                            b"table:number-columns-spanned".as_slice(),
-                            b"table:number-rows-spanned",
-                        ] {
-                            if let Some(value) = attribute(xml, s, key)? {
-                                let span = value.trim().parse::<u32>().map_err(|_| {
-                                    super::super::invalid_error("invalid ODS merge span")
-                                })?;
-                                count = count.saturating_mul(u64::from(span));
-                            }
+                    let (_, attrs, empty) = super::super::tag_parts(&xml[s.start..s.tag_end])?;
+                    let mut occupied = parent.is_some() || s.local != "table-cell" || !empty;
+                    for (key, value) in attrs {
+                        if matches!(
+                            key.as_str(),
+                            "table:number-columns-spanned" | "table:number-rows-spanned"
+                        ) {
+                            let span = value.trim().parse::<u32>().map_err(|_| {
+                                super::super::invalid_error("invalid ODS merge span")
+                            })?;
+                            count = count.saturating_mul(u64::from(span));
+                            occupied = true;
                         }
+                        occupied |= key == "table:style-name" || value_field(&key);
                     }
-                    parent.is_some()
-                        || !current.is_empty()
-                        || s.local != "table-cell"
-                        || !tag.ends_with("/>")
-                        || tag.contains("office:")
-                        || tag.contains("formula")
-                        || tag.contains("-spanned=")
+                    occupied
                 } else {
                     false
                 };
@@ -500,6 +476,26 @@ fn walk(
                 }
                 continue;
             }
+            let key = "table:style-name";
+            let current = if let Some(cell) = cell {
+                let span = &spans[cell.span];
+                if let Some(cells) = &mut edits.cells {
+                    // Record only populated intervals while reading the assignment.
+                    // A style name can itself contain "value" or "formula".
+                    let (_, attrs, _) = super::super::tag_parts(&xml[span.start..span.tag_end])?;
+                    if attrs.iter().any(|(k, _)| value_field(k))
+                        || cell_text((xml, spans, cell.span)).next().is_some()
+                    {
+                        cells.push(((first, col, end, next), cell.span));
+                    }
+                    attrs.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
+                } else {
+                    attribute(xml, span, key.as_bytes())?
+                }
+            } else {
+                None
+            }
+            .unwrap_or_default();
             let mut maps = String::new();
             if let Mode::Coverage(covered) = &mut mode {
                 let mut remaining = styles.actual(&current, default);

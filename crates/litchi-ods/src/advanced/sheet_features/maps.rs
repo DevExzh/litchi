@@ -71,7 +71,7 @@ pub(super) fn references(xml: &str, visit: &mut dyn FnMut(usize, &[u8], &str, &s
     }
 }
 
-pub(in crate::advanced) fn condition(value: &str) -> Option<String> {
+pub(crate) fn condition(value: &str) -> Option<String> {
     let value = value.trim();
     let value = value.strip_prefix("of:").unwrap_or(value);
     if let Some(test) = value.strip_prefix("cell-content()") {
@@ -661,7 +661,11 @@ pub(crate) fn refresh(
     let mut requests = Vec::new();
     let mut originals = BTreeMap::new();
     let previous = if matches!(update, Update::Changed(_))
-        && (tables.len() > 1 || old.contains(":map") && !old.contains(":conditional-format "))
+        && (tables.len() > 1
+            || old.contains(":map")
+                && !spans
+                    .iter()
+                    .any(|s| is_element(s, CALCEXT, "conditional-format")))
     {
         let prev = scan(old)?;
         for i in children(&prev, spreadsheet(&prev)?, TABLE, "table") {

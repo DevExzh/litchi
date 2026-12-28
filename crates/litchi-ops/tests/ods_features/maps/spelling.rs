@@ -506,3 +506,48 @@ fn generated_named_styles_reuse_only_equal_family_parent_and_properties() {
         }
     }
 }
+
+#[test]
+fn generated_encoded_map_predicates_warn_on_dump() {
+    for expression in [
+        "cell&#45;content()&gt;1",
+        "is-true-&#102;ormula([.B1]&gt;3)",
+    ] {
+        for quote in ["'", "\""] {
+            let rule = MAP
+                .replace("cell-content()&gt;1", expression)
+                .replace('"', quote);
+            let f = source(
+                &mapped("ce", &rule),
+                r#"<table:table-row><table:table-cell office:value-type="float" office:value="5" table:style-name="ce"/></table:table-row>"#,
+            );
+            assert_eq!(f.query("cf").must().count(), 1);
+            assert!(
+                f.dump()
+                    .must()
+                    .warnings()
+                    .iter()
+                    .any(|w| w.message().contains("conditional formatting"))
+            );
+        }
+    }
+}
+
+#[test]
+fn generated_spaced_merge_counts_charge_the_same_projection_budget() {
+    for sep in ["=", " = ", "\t=\n"] {
+        let rows = format!(
+            r#"<table:table-row><table:table-cell table:number-columns-spanned{sep}"2" table:number-rows-spanned{sep}"1048576"/></table:table-row>"#
+        );
+        let f = source("", &rows);
+        let mut add = commands()[0].clone();
+        add.props = Some(
+            Props::from_props(props! {Key::wire("ref")=>"C1:E1048576",Key::wire("value")=>"1"})
+                .must(),
+        );
+        let out = f.apply(&add).must();
+        assert_eq!(out.value().warnings.len(), 1);
+        assert_eq!(out.file().query("cf").must().count(), 1);
+        assert!(!xml(out.file()).contains("<style:map"));
+    }
+}
