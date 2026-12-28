@@ -336,3 +336,28 @@ fn unavailable_breaks_never_hide_a_legacy_assignment() {
         }
     }
 }
+
+#[test]
+fn registered_break_spellings_report_the_supplied_name() {
+    use super::comment_namespaces::{refused, source};
+    let xml = String::from_utf8(source("<text:p>body</text:p>").to_bytes().unwrap()).unwrap();
+    let file = super::open_bytes(
+        xml.replace(
+            "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0",
+            "urn:custom",
+        )
+        .into_bytes(),
+    )
+    .unwrap();
+    for alias in ["br", "break", "pagebreak", "Br"] {
+        refused(&file, add(P, alias, &[]), alias);
+        for property in ["TyPe", "bReakType"] {
+            refused(&file, add(P, alias, &[(property, "column")]), property);
+            refused(
+                &file,
+                add(P, alias, &[("text", "one\ntwo"), (property, "column")]),
+                property,
+            );
+        }
+    }
+}

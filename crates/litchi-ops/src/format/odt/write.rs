@@ -963,7 +963,7 @@ fn set_parts(
                 operations += props.iter().len();
             },
             (Kind::Break, Some(Part::Break(id, after, column))) => {
-                breaks::check(source.body()?, props)?;
+                breaks::check(source.body()?, props, "breakType")?;
                 operations += breaks::set(&mut edit, id, after, column, props)?;
             },
             (Kind::Tab, Some(Part::Tab(paragraph, index))) => {

@@ -33,12 +33,15 @@ pub(in crate::format::odt) fn positions(parent: LeafNode<'_>, writing: bool) -> 
     result
 }
 
-pub(super) fn check(body: litchi_odt::body::Body<'_>, props: &Props<'_>) -> Result<()> {
+pub(super) fn check(body: litchi_odt::body::Body<'_>, props: &Props<'_>, kind: &str) -> Result<()> {
     if body.has_rebound_prefixes() {
         let name = props
             .iter()
-            .next()
-            .map_or("pagebreak", |(key, _)| key.as_str());
+            .find(|(key, _)| {
+                key.eq_ignore_ascii_case("type") || key.eq_ignore_ascii_case("breakType")
+            })
+            .or_else(|| props.iter().next())
+            .map_or(kind, |(key, _)| key.as_str());
         return Err(super::comment::rebound(name));
     }
     Ok(())
@@ -105,7 +108,7 @@ pub(super) fn add(
     node: &super::NewNode<'_>,
     limits: &super::SemanticLimits,
 ) -> Result<(super::Commit, super::Path<'static>)> {
-    check(file.body()?, node.props())?;
+    check(file.body()?, node.props(), node.kind_name())?;
     let column = parse(node.props(), true)?;
     let after = match node.placement() {
         None | Some(super::Placement::End | super::Placement::Into(_, None)) => true,

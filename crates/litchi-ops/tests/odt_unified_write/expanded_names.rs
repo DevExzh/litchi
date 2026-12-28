@@ -103,7 +103,7 @@ fn exercise(bytes: Vec<u8>, name: &str) {
     let mut apply = |item: BatchItem<'_>| {
         let done = file
             .apply(&item)
-            .unwrap_or_else(|e| panic!("{name} {item:?}: {e}"));
+            .unwrap_or_else(|e| panic!("{name} {item:?}: {}", e.message()));
         let path = done.value().path.as_deref().map(ToString::to_string);
         let after = done.into_file();
         let bytes = after.to_bytes().unwrap();
@@ -127,6 +127,20 @@ fn exercise(bytes: Vec<u8>, name: &str) {
     let p = append();
     let q = append();
     let end = q.strip_prefix("/body/p[").unwrap().trim_end_matches(']');
+    let extra = [append(), append(), append()];
+    // Start with a paragraph edit so minimal flat documents get a slot
+    // for their first generated style before adding standalone breaks.
+    let (before, _) = apply(set(&p, &[("breakBefore", "column")]));
+    check(&before, &p, &[("breakBefore", "column")]);
+    let (after, _) = apply(set(&q, &[("breakAfter", "page")]));
+    check(&after, &q, &[("breakAfter", "page")]);
+    for (alias, r) in ["br", "break", "pagebreak"].into_iter().zip(extra) {
+        let (page, path) = apply(add(&r, alias, &[("type", "page")]));
+        let path = path.unwrap();
+        check(&page, &path, &[("breakType", "page")]);
+        let (column, _) = apply(set(&path, &[("breakType", "column")]));
+        check(&column, &path, &[("breakType", "column")]);
+    }
     let (result, path) = apply(add(
         &p,
         "comment",
