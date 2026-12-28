@@ -168,23 +168,16 @@ pub(super) fn append_replaced_length_delimited_field(
     replacement: u32,
     options: DecodeOptions,
 ) -> Result<(), DecodeError> {
-    let local_value_start = index_field
-        .value_start
-        .checked_sub(index_field.start)
-        .ok_or_else(DecodeError::invalid)?;
-    let local_value_end = index_field
-        .value_end
-        .checked_sub(index_field.start)
-        .ok_or_else(DecodeError::invalid)?;
-    if local_value_end > source.len() || local_value_start > local_value_end {
+    // The span was decoded against the whole row payload passed here.
+    // Other fields may precede the index.
+    let start = index_field.value_start;
+    let end = index_field.value_end;
+    if end > source.len() || start > end {
         return Err(DecodeError::invalid());
     }
-    let original_index_len = local_value_end
-        .checked_sub(local_value_start)
-        .ok_or_else(DecodeError::invalid)?;
     let (new_payload_len, _, _) = nested_varint_rewrite_sizes(
         source.len(),
-        original_index_len,
+        end - start,
         encoded_varint_len(u64::from(replacement)),
     )?;
     if new_payload_len > options.max_message_bytes {
@@ -198,9 +191,9 @@ pub(super) fn append_replaced_length_delimited_field(
         output,
         u64::try_from(new_payload_len).map_err(|_| DecodeError::invalid())?,
     );
-    output.extend_from_slice(&source[..local_value_start]);
+    output.extend_from_slice(&source[..start]);
     encode_varint(output, u64::from(replacement));
-    output.extend_from_slice(&source[local_value_end..]);
+    output.extend_from_slice(&source[end..]);
     Ok(())
 }
 
