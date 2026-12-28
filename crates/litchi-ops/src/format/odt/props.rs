@@ -269,6 +269,18 @@ impl<'a> Props<'a> {
         }
         if index <= 42 && leaf.node.is_numbered() {
             42
+        } else if index <= 47
+            && let Some(first) = leaf.effective().and_then(|style| {
+                let paragraph = style.resolved_properties().0;
+                // pageBreakBefore already reports a leading page break.
+                if paragraph.column_break(false) == Some(true) {
+                    Some(47)
+                } else {
+                    paragraph.column_break(true).map(|_| 48)
+                }
+            })
+        {
+            first
         } else if leaf.effective().is_some_and(Style::has_extended_text) {
             super::spec::PARAGRAPH_CHARACTER
         } else {
@@ -497,12 +509,22 @@ fn styled_value<'a>(
         (Kind::Paragraph | Kind::Heading, 27) => {
             return super::write::tabs::value(leaf.effective()?.inherited_tab_stops()?);
         },
-        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=41) => {
+        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=41 | 47 | 48) => {
             let style = leaf.effective()?;
             let paragraph = groups
                 .paragraph
                 .get_or_insert_with(|| read_paragraph(style));
-            return paragraph_value(paragraph, index);
+            if index == 10
+                && paragraph.page_break_before() != paragraph.explicit_page_break_before()
+                && leaf.node.body().has_rebound_prefixes()
+            {
+                return paragraph.explicit_page_break_before().map(Value::Bool);
+            }
+            let value = paragraph_value(paragraph, index)?;
+            if matches!(index, 47 | 48) && leaf.node.body().has_rebound_prefixes() {
+                return None;
+            }
+            return Some(value);
         },
         _ => return None,
     };
@@ -720,6 +742,9 @@ pub(super) fn paragraph_value<'a>(
             .map(|value| Value::Text(Cow::Owned(value.to_string()))),
         9 => paragraph.keep_next().map(Value::Bool),
         10 => paragraph.page_break_before().map(Value::Bool),
+        47 | 48 => paragraph
+            .column_break(index == 48)
+            .map(|column| Value::Token(if column { "column" } else { "page" })),
         11 | 40 | 41 => rgb(paragraph.shading()),
         24 => paragraph.keep_lines().map(Value::Bool),
         25 => paragraph.widow_control().map(Value::Bool),

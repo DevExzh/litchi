@@ -15,14 +15,27 @@ pub(super) fn add_text_props<'a>(
     if matches!(
         format,
         Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
-    ) && crate::format::odt::write::add_kind(kind) == Some(crate::format::odt::Kind::Comment)
-    {
-        if let Some(edit) = _edit
-            && edit.legacy_odt_comments()?
-        {
-            crate::format::odt::write::comment::original(props, true)?;
-        } else {
-            return Ok(inline_text_props(props));
+    ) {
+        use crate::format::odt::{Kind, write};
+        match write::add_kind(kind) {
+            Some(Kind::Comment) => {
+                if let Some(edit) = _edit
+                    && edit.legacy_odt_marks()?
+                {
+                    write::comment::original(props, true)?;
+                } else {
+                    return Ok(inline_text_props(props));
+                }
+            },
+            // A break has no text. Defer to the named break refusal before
+            // checking controls, including during speculative admission.
+            Some(Kind::Break)
+                if has_text_controls(props)
+                    && _edit.map_or(Ok(true), super::Edit::legacy_odt_marks)? =>
+            {
+                return Ok(std::borrow::Cow::Borrowed(props));
+            },
+            _ => {},
         }
     }
     if matches!(
