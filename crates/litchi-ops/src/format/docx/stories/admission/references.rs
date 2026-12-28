@@ -158,6 +158,7 @@ impl<'a> Graph<'a> {
         let mut move_marker = false;
         let capture = matches!(mode, Mode::Capture(..));
         loop {
+            let start = reader.buffer_position() as usize;
             let event = reader.read_event().ok()?;
             // Word places these empty boundaries between paragraphs too.
             if move_marker && depth != 0 && !matches!(event, Event::End(_)) {
@@ -212,6 +213,7 @@ impl<'a> Graph<'a> {
             if depth == 0 {
                 move_marker = name.starts_with("move");
             }
+            let start = start - copied + rewrite.len();
             instruction = uri == WORD && name == "instrText" && matches!(event, Event::Start(_));
             let mut record = None;
             let mut anchor = false;
@@ -306,32 +308,39 @@ impl<'a> Graph<'a> {
             if rule.is_some() && !(rid || name == "hyperlink" && anchor || name == "fill") {
                 return None;
             }
-            if move_marker && record.is_none() {
+            if !capture && move_marker && record.is_none() {
                 return None;
             }
-            if !capture && uri == WORD {
-                // Capture checks the pair before handing out any dump.
-                // Older batches could carry just one end in a paragraph.
-                // Only they lack standalone markers and a complete pair.
-                if kind == "block"
-                    && let Some(id) = record
-                    && name.starts_with("move")
-                {
-                    let partner = match name {
-                        "moveFromRangeStart" => Some("moveFromRangeEnd"),
-                        "moveFromRangeEnd" => Some("moveFromRangeStart"),
-                        "moveToRangeStart" => Some("moveToRangeEnd"),
-                        "moveToRangeEnd" => Some("moveToRangeStart"),
-                        _ => None,
-                    };
-                    if let Some(partner) = partner {
+            if uri == WORD && kind == "block" && name.starts_with("move") {
+                let partner = match name {
+                    "moveFromRangeStart" => Some("moveFromRangeEnd"),
+                    "moveFromRangeEnd" => Some("moveFromRangeStart"),
+                    "moveToRangeStart" => Some("moveToRangeEnd"),
+                    "moveToRangeEnd" => Some("moveToRangeStart"),
+                    _ => None,
+                };
+                if let Some(partner) = partner {
+                    // The range can cross blocks. Save offsets in the
+                    // rewritten XML, including changes to namespace URLs.
+                    if let Mode::Capture(stories, _) = &mut mode {
+                        let empty = matches!(event, Event::Empty(_))
+                            || reader.read_to_end(tag.name()).ok()?.is_empty();
+                        let end = reader.buffer_position() as usize - copied + rewrite.len();
+                        stories.boundary(name, record, start..end, empty);
+                        continue;
+                    }
+                    // Older batches may carry just one end inside a
+                    // paragraph. The new standalone elements require pairs.
+                    if let Some(id) = record {
                         let unique = self.mark(key, format!("move/{name}/{id}"), DEFINED | USED);
-                        if move_marker || matches!(mode, Mode::Check(None)) {
+                        if move_marker {
                             unique?;
                             self.mark(key, format!("move/{partner}/{id}"), USED)?;
                         }
                     }
                 }
+            }
+            if !capture && uri == WORD {
                 if name == "bookmarkStart" {
                     self.mark(key, format!("bookmark/{owner}/{}", record?), DEFINED | USED)?;
                 } else if name == "bookmarkEnd" {

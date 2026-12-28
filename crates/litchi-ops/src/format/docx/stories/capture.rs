@@ -9,6 +9,8 @@ use base64::Engine;
 use litchi_docx::BlockKind;
 use litchi_opc::PreparedTopology;
 
+mod moves;
+
 /// Keep the original set of anchors if a larger import would displace it.
 /// If their parts are damaged, blocks without parts can still travel together.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -22,6 +24,7 @@ pub(crate) enum Selection {
 
 #[derive(Default)]
 pub(crate) struct Stories {
+    moves: moves::Moves,
     pub(crate) selection: Selection,
     pub(crate) even: bool,
     pub(crate) headers: bool,
@@ -166,6 +169,7 @@ impl Stories {
             }
             stories.xml(key, xml, number)?;
         }
+        stories.finish_moves(losses, &body);
         if stories.props.is_empty() {
             return Ok(None);
         }

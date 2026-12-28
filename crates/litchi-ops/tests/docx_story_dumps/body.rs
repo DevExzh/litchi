@@ -215,3 +215,44 @@ fn a_failed_extra_block_keeps_both_ends_of_a_bookmarked_move() {
         assert!(!s.contains("entryMacro"));
     });
 }
+
+#[test]
+fn faulty_move_boundaries_do_not_displace_other_blocks() {
+    let bookmark = r#"<w:bookmarkStart w:id="8" w:name="Here"/><w:r><w:t>marked</w:t></w:r><w:bookmarkEnd w:id="8"/>"#;
+    let control =
+        "<w:sdt><w:sdtContent><w:p><w:r><w:t>inside</w:t></w:r></w:p></w:sdtContent></w:sdt>";
+    let start = r#"<w:moveFromRangeStart w:id="5" w:author="A" w:name="a"/>"#;
+    let end = r#"<w:moveFromRangeEnd w:id="5"/>"#;
+    let good = r#"<w:moveToRangeStart w:id="6" w:author="B" w:name="b"/><w:p><w:ins w:id="2" w:author="B"><w:r><w:t>inserted</w:t></w:r></w:ins></w:p><w:moveToRangeEnd w:id="6"/>"#;
+    for broken in [
+        format!("<w:p>{bookmark}{start}</w:p>"),
+        format!("<w:p>{bookmark}</w:p>{end}"),
+        format!("<w:p>{bookmark}</w:p>{start}{start}{end}"),
+        format!("<w:p>{bookmark}</w:p><w:moveFromRangeStart/>"),
+        format!("<w:p>{bookmark}</w:p><w:moveFromRangeEnd w:id=\"bad\"/>"),
+        format!("<w:p>{bookmark}</w:p><w:moveFromRangeEnd w:id=\"5\"><w:r/></w:moveFromRangeEnd>"),
+    ] {
+        let file = body(&format!("{broken}{good}{control}"));
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("tracked changes")),
+            "{broken}"
+        );
+        both(&file, |s| {
+            for kept in [
+                "bookmarkStart",
+                "marked",
+                "inside",
+                "inserted",
+                "moveToRangeStart",
+                "moveToRangeEnd",
+                "<w:ins ",
+            ] {
+                assert!(s.contains(kept), "{broken} lost {kept}");
+            }
+            assert!(!s.contains("moveFromRange"), "{broken}");
+        });
+    }
+}
