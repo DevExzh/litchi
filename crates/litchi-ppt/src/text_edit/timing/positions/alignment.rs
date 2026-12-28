@@ -70,53 +70,78 @@ impl Positions {
     pub(super) fn align(old: &[u16], new: &[u16]) -> Self {
         let mut map = Self::default();
         let (before, after) = (paragraphs(old), paragraphs(new));
-        let mut occurrences = HashMap::<&[u16], (Vec<usize>, Vec<usize>)>::new();
-        for (i, line) in before.iter().enumerate() {
-            occurrences.entry(&old[line.clone()]).or_default().0.push(i);
+        // Index the source occurrences as queues. The second entry
+        // counts remaining copies in the destination. Only identical
+        // lines share a queue, including their paragraph mark.
+        let mut lines = HashMap::with_capacity(before.len());
+        let mut next = vec![before.len(); before.len()];
+        let mut copies = vec![0; before.len() + 1];
+        for (i, line) in before.iter().enumerate().rev() {
+            let (head, _) = lines
+                .entry(&old[line.clone()])
+                .or_insert((before.len(), 0usize));
+            next[i] = *head;
+            copies[i] = copies[*head] + 1;
+            *head = i;
         }
-        for (j, line) in after.iter().enumerate() {
-            if let Some((_, dest)) = occurrences.get_mut(&new[line.clone()]) {
-                dest.push(j);
+        for line in &after {
+            if let Some((_, count)) = lines.get_mut(&new[line.clone()]) {
+                *count += 1;
             }
         }
         let mut taken = vec![false; after.len()];
         let mut matched = vec![None; before.len()];
-        for (from, to) in occurrences.values() {
-            let (mut x, mut y) = (from.as_slice(), to.as_slice());
-            while let (Some(&i), Some(&j)) = (x.first(), y.first()) {
-                // Repeated copies keep their order. On a local replacement,
-                // prefer the copy still in place if there is a surplus.
-                if x.len() > y.len() && i < j && x[..=x.len() - y.len()].binary_search(&j).is_ok() {
-                    x = &x[1..];
-                } else if y.len() > x.len()
-                    && j < i
-                    && y[..=y.len() - x.len()].binary_search(&i).is_ok()
-                {
-                    y = &y[1..];
-                } else {
-                    matched[i] = Some(j);
-                    taken[j] = true;
-                    x = &x[1..];
-                    y = &y[1..];
-                }
+        for (j, line) in after.iter().enumerate() {
+            let text = &new[line.clone()];
+            let Some((i, count)) = lines.get_mut(text) else {
+                continue;
+            };
+            if *i == before.len() {
+                continue;
             }
+            // If a local edit replaced one repeated copy, keep the
+            // others at their positions without changing their order.
+            if *i < j
+                && copies.get(j).is_some_and(|n| *n >= *count)
+                && old[before[j].clone()] == *text
+            {
+                *i = j;
+            }
+            *count -= 1;
+            if j < *i
+                && *count >= copies[*i]
+                && after.get(*i).is_some_and(|p| new[p.clone()] == *text)
+            {
+                continue;
+            }
+            matched[*i] = Some(j);
+            taken[j] = true;
+            *i = next[*i];
         }
-        let mut left = gaps(&before, matched.iter().map(Option::is_some));
-        let mut right = gaps(&after, taken.into_iter());
-        if left.iter().filter(|g| !g.is_empty()).count()
-            == right.iter().filter(|g| !g.is_empty()).count()
-        {
-            left.retain(|g| !g.is_empty());
-            right.retain(|g| !g.is_empty());
-        }
-        for (line, found) in before.into_iter().zip(matched) {
+        for (line, &found) in before.iter().zip(&matched) {
             if let Some(j) = found {
-                map.copy(line, after[j].start);
+                map.copy(line.clone(), after[j].start);
             }
         }
-        for (x, y) in left.into_iter().zip(right) {
-            if !x.is_empty() && !y.is_empty() {
+
+        // Intact lines can divide the remaining text differently on
+        // the two sides. Compare the remainder in source order and
+        // translate surviving runs back to their actual positions.
+        let left = gaps(&before, matched.iter().map(Option::is_some));
+        let right = gaps(&after, taken.into_iter());
+        if left.len() == right.len() {
+            for (x, y) in left.into_iter().zip(right) {
                 map.align_words(old, new, x, y, false);
+            }
+        } else if !left.is_empty() && !right.is_empty() {
+            let (a, x) = compact(old, left);
+            let (b, y) = compact(new, right);
+            let mut edits = Self::default();
+            edits.align_words(&a, &b, 0..a.len(), 0..b.len(), false);
+            for span in edits.spans {
+                for (i, j) in span.old.zip(span.new) {
+                    map.copy(x[i]..x[i] + 1, y[j]);
+                }
             }
         }
         map.spans.sort_unstable_by_key(|span| span.old.start);
@@ -283,14 +308,28 @@ fn gaps(parts: &[Range<usize>], matched: impl Iterator<Item = bool>) -> Vec<Rang
     let mut start = 0;
     for (line, taken) in parts.iter().zip(matched) {
         if taken {
-            gaps.push(start..line.start);
+            if start < line.start {
+                gaps.push(start..line.start);
+            }
             start = line.end;
         }
     }
-    if let Some(last) = parts.last() {
+    if let Some(last) = parts.last()
+        && start < last.end
+    {
         gaps.push(start..last.end);
     }
     gaps
+}
+
+// An unmatched blank line has no words to carry across a moved
+// paragraph. Its mark would otherwise steal a neighbouring line's end.
+fn compact(text: &[u16], gaps: Vec<Range<usize>>) -> (Vec<u16>, Vec<usize>) {
+    gaps.into_iter()
+        .filter(|g| text[g.clone()].iter().any(|&u| u != MARK))
+        .flatten()
+        .map(|i| (text[i], i))
+        .unzip()
 }
 
 struct Part<'a> {

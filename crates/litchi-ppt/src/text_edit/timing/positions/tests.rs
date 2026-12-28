@@ -648,3 +648,36 @@ fn long_unspaced_edits_keep_the_interior_runs() {
         }
     }
 }
+
+#[test]
+fn moving_a_bullet_keeps_the_edits_on_both_sides_of_its_old_position() {
+    let old = units(&[
+        "First bullet: apples",
+        "Second bullet: pears",
+        "Third bullet: tea",
+    ]);
+    let new = units(&[
+        "Second bullet: pears",
+        "First bullet: plum",
+        "Third bullet: pie",
+    ]);
+    assert_eq!(
+        follow(&old, &new, &[(0, 21), (21, 42), (42, 60), (6, 12)]),
+        [
+            Some((21, 40)),
+            Some((0, 21)),
+            Some((40, 58)),
+            Some((27, 33))
+        ]
+    );
+}
+
+#[test]
+fn removing_an_empty_line_cannot_split_an_effect_on_the_preceding_lines() {
+    let old = units(&["Alpha", "Beta", "End", ""]);
+    let new = units(&["Alpha Beta", "End"]);
+    assert_eq!(
+        follow(&old, &new, &[(6, 14), (11, 15)]),
+        [Some((6, 14)), Some((11, 15))]
+    );
+}
