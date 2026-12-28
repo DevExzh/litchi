@@ -330,20 +330,18 @@ fn install_part(
     use litchi_opc::{BlobPart, TargetMode};
     let limits = opc.read_limits();
     let path = part.relative_ref(owner.base_uri());
-    // A newly authored graph has no producer manifests to splice.
-    // Leave its canonical views unbound, including across patch replay.
-    let types = if opc.retained_content_types_xml()?.is_some() {
-        let source = opc.source_content_types(limits)?;
-        // try_add_part reconciles existing declarations, including its
-        // authored fallback when the original cannot be spliced.
+    // The typed addition is authoritative. An exact source splice is
+    // optional: the manifest accepted at ingress need not be spliceable.
+    // try_add_part already handles any override for this name.
+    let types = opc.retained_content_types_xml()?.and_then(|_| {
+        let source = opc.source_content_types(limits).ok()?;
         if source.has_part_override(part) {
-            None
-        } else {
-            Some(source.with_part_overrides(&[(part, ty)], limits.max_content_types_bytes())?)
+            return None;
         }
-    } else {
-        None
-    };
+        source
+            .with_part_overrides(&[(part, ty)], limits.max_content_types_bytes())
+            .ok()
+    });
     opc.try_add_part(Box::new(BlobPart::new(part.clone(), ty.to_owned(), xml)))?;
     if opc.retained_relationships_xml(owner)?.is_some() {
         let rels = opc.source_relationships(owner, limits)?;
@@ -363,9 +361,12 @@ fn install_part(
         };
         links.try_add_relationship(kind.to_owned(), path, id.to_owned(), TargetMode::Internal)?;
     }
-    if let Some(types) = types {
-        let current = opc.source_content_types(limits)?;
-        opc.try_replace_content_types(current.bytes(), &types, limits)?;
+    if let Some(types) = types
+        && let Ok(current) = opc.source_content_types(limits)
+    {
+        // Replacement validates before mutation. On failure the writer
+        // still publishes the typed graph under its normal limits.
+        let _ = opc.try_replace_content_types(current.bytes(), &types, limits);
     }
     Ok(())
 }

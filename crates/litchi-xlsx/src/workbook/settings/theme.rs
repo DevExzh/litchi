@@ -321,8 +321,8 @@ fn install(staged: &mut Staged, main: &dyn litchi_opc::Part, xml: Vec<u8>) -> Re
     // the workbook's intended theme owner ambiguous.
     if dangling
         && opc
-            .source_content_types(opc.read_limits())?
-            .has_part_override(&name)
+            .source_content_types(opc.read_limits())
+            .map_or(true, |types| types.has_part_override(&name))
     {
         return Err(ambiguous());
     }
