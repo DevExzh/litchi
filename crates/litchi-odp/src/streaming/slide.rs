@@ -130,7 +130,7 @@ pub(super) fn emit_slide(
 
     if let Some(title) = title {
         output.write_bytes(
-            br#"<draw:frame draw:style-name="gr1" draw:text-style-name="P1" draw:layer="layout" presentation:class="title" svg:width="25.199cm" svg:height="3.506cm" svg:x="1.4cm" svg:y="0.962cm"><draw:text-box>"#,
+            br#"<draw:frame presentation:style-name="Default-title" draw:text-style-name="P1" draw:layer="layout" presentation:class="title" svg:width="25.199cm" svg:height="3.506cm" svg:x="1.4cm" svg:y="0.962cm"><draw:text-box>"#,
         )?;
         emit_text_paragraphs(output, title, "P1")?;
         output.write_bytes(b"</draw:text-box></draw:frame>")?;
@@ -139,7 +139,7 @@ pub(super) fn emit_slide(
     if !body.is_empty() {
         let y = if title.is_some() { "5.0cm" } else { "2.0cm" };
         output.write_bytes(
-            br#"<draw:frame draw:style-name="gr2" draw:text-style-name="P2" draw:layer="layout" presentation:class="object" svg:width="25.199cm" svg:height="10cm" svg:x="1.4cm" svg:y=""#,
+            br#"<draw:frame presentation:style-name="Default-outline1" draw:text-style-name="P2" draw:layer="layout" presentation:class="outline" svg:width="25.199cm" svg:height="10cm" svg:x="1.4cm" svg:y=""#,
         )?;
         output.write_bytes(y.as_bytes())?;
         output.write_bytes(b"\"><draw:text-box>")?;

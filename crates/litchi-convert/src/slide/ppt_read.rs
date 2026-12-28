@@ -1691,7 +1691,7 @@ impl Reader<'_, '_, '_> {
         let target = format!("/ppt/media/sound{id}.wav");
         if !self.media.parts.contains_key(&target) {
             if self.sounds.is_none() {
-                self.sounds = self.presentation.embedded_sounds().ok().flatten();
+                self.sounds = self.presentation.sound_inventory().ok().flatten();
             }
             let Some(sound) = self.sounds.as_ref().and_then(|sounds| sounds.get(id)) else {
                 return Ok(None);

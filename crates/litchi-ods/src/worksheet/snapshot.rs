@@ -168,6 +168,7 @@ impl Snapshot {
         Edit {
             before: self.clone(),
             draft: self.sheets.to_vec(),
+            keep_map_rows: false,
         }
     }
 }
@@ -177,6 +178,7 @@ impl Snapshot {
 pub struct Edit {
     before: Snapshot,
     draft: Vec<Sheet>,
+    pub(crate) keep_map_rows: bool,
 }
 
 impl Edit {
@@ -303,11 +305,14 @@ impl Edit {
             return Ok(Some(0));
         }
         let mut candidate = self.draft.clone();
-        candidate[index].set_cells_prevalidated(
+        // A map split can leave equal data on both sides of a row
+        // boundary that still owns a single picture or annotation.
+        candidate[index].set_cells_in_runs(
             effective
                 .into_iter()
                 .map(|change| (change.row, change.column, change.cell))
                 .collect(),
+            !self.keep_map_rows,
         )?;
         self.publish(candidate)?;
         Ok(Some(changed))

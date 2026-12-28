@@ -511,6 +511,19 @@ mod tests {
         let args = vec![num_expr(4.0), num_expr(6.0)];
         let result = eval_lcm(ctx, "Sheet1", &args).unwrap();
         assert_eq!(result, CellValue::Int(12));
+        // A blank cell counts as 0 only in an area of several cells.
+        engine.set_cell("Sheet1", 1, 1, CellValue::Int(6));
+        for (first, last, want) in [(1, 1, 12), (1, 2, 0), (2, 2, 4)] {
+            let area = Expr::Range(crate::parser::ast::RangeRef {
+                sheet: "Sheet1".to_string(),
+                start_row: first,
+                start_col: 1,
+                end_row: last,
+                end_col: 1,
+            });
+            let result = eval_lcm(ctx, "Sheet1", &[num_expr(4.0), area]).unwrap();
+            assert_eq!(result, CellValue::Int(want));
+        }
     }
 
     #[test]

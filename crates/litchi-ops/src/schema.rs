@@ -198,8 +198,14 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         return &crate::format::field_code::instruction::FIELD_ALIASES;
     }
     #[cfg(feature = "docx")]
-    if adapter == Adapter::Docx && canonical == "tbl" {
-        return crate::format::docx::TABLE_ALIASES;
+    if adapter == Adapter::Docx {
+        match canonical {
+            "tbl" => return crate::format::docx::TABLE_ALIASES,
+            "tc" => return crate::format::docx::CELL_ALIASES,
+            "r" => return crate::format::docx::RUN_ALIASES,
+            "style" => return crate::format::docx::STYLE_ALIASES,
+            _ => {},
+        }
     }
     #[cfg(feature = "docx")]
     if adapter == Adapter::Docx && canonical == "p" {
@@ -285,6 +291,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Ods {
         return match canonical {
             "cell" | "range" => ODS_CELL_ALIASES,
+            "picture" => ODS_PICTURE_ALIASES,
             "run" => SHEET_RUN_ALIASES,
             _ => &[],
         };
@@ -329,6 +336,8 @@ const XLSX_ROW_ALIASES: &[PropAlias] = &crate::format::xlsx::ROW_WRITE_TABLE.pro
 #[cfg(any(feature = "xlsx", feature = "ods"))]
 static SHEET_RUN_ALIASES: &[PropAlias] =
     &crate::format::workbook::runs::RUN_WRITE_TABLE.prop_aliases();
+#[cfg(feature = "ods")]
+static ODS_PICTURE_ALIASES: &[PropAlias] = &crate::format::ods::PICTURE_TABLE.prop_aliases();
 #[cfg(any(feature = "xlsb", feature = "xlsx"))]
 static SHEET_PICTURE_ALIASES: &[PropAlias] =
     &crate::format::workbook::drawing::PICTURE_TABLE.prop_aliases();

@@ -60,6 +60,7 @@ pub(crate) struct Archive {
     inner: Arc<family::Package>,
     xml_limits: XmlStreamLimits,
     resource_count: std::sync::OnceLock<usize>,
+    drawing_prefixes: std::sync::OnceLock<bool>,
 }
 
 impl fmt::Debug for Archive {
@@ -199,11 +200,18 @@ impl Archive {
         Ok((archive, workbook))
     }
 
+    pub(crate) fn standard_drawing_prefixes(&self) -> bool {
+        *self.drawing_prefixes.get_or_init(|| {
+            crate::advanced::sheet_features::drawing::standard_prefixes(self.content_xml())
+        })
+    }
+
     fn validated(package: family::Package, xml_limits: XmlStreamLimits) -> Self {
         Self {
             inner: Arc::new(package),
             xml_limits,
             resource_count: std::sync::OnceLock::new(),
+            drawing_prefixes: std::sync::OnceLock::new(),
         }
     }
 
