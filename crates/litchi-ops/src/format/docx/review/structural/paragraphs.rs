@@ -14,7 +14,14 @@ pub(super) fn surviving_paragraphs(
     mut starts: Vec<(usize, R)>,
     edits: &[(Range<usize>, Vec<u8>)],
 ) -> HashMap<usize, R> {
-    starts.sort_unstable_by_key(|entry| entry.0);
+    // If an ordinary mark and a moved mark coincide, keep the move's
+    // stricter requirement on the contents of the outgoing paragraph.
+    starts.sort_unstable_by_key(|&(at, kind)| {
+        (
+            at,
+            matches!(kind, R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo),
+        )
+    });
     let mut edits = edits.iter().peekable();
     let (mut removed, mut added) = (0, 0);
     starts
@@ -50,6 +57,17 @@ pub(super) fn merge_paragraphs(
         let mut target = first;
         let mut preceding = Vec::new();
         while let Some(&revision) = merge.get(&index.elements[last].start) {
+            // The move splices have already removed the outgoing runs.
+            // A restored deletion or an untracked run must not become part
+            // of the next paragraph when we remove the moved mark.
+            if matches!(revision, R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo)
+                && !index.only_anchors(last)
+            {
+                return Err(unsupported_kind(
+                    revision,
+                    "the moved paragraph still contains content outside the moved runs",
+                ));
+            }
             let Some(boundary) = index.following_paragraph(last, revision)? else {
                 // Deleting an entire final paragraph in a cell leaves the
                 // preceding paragraph as the cell's required final paragraph.
@@ -163,6 +181,24 @@ pub(super) fn role(local: &[u8]) -> Option<&'static str> {
 impl Index<'_> {
     fn blank(&self, range: Range<usize>) -> bool {
         self.xml[range].iter().all(u8::is_ascii_whitespace)
+    }
+
+    fn only_anchors(&self, p: usize) -> bool {
+        let mut content = self.paragraph_content(p);
+        for i in self.children(p) {
+            let node = &self.elements[i];
+            if node.end <= content.start {
+                continue;
+            }
+            if node.kind != "anchor"
+                || !self.blank(content.start..node.start)
+                || !self.blank(node.head..node.tail)
+            {
+                return false;
+            }
+            content.start = node.end;
+        }
+        self.blank(content)
     }
 
     fn inline_control(&self, p: usize, block: usize, out: &mut Vec<u8>) {

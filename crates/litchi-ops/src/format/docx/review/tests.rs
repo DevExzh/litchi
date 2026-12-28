@@ -619,3 +619,72 @@ fn removing_a_whole_final_cell_paragraph_cannot_consume_the_next_cell() {
         .unwrap_err();
     assert!(error.message().contains("Paragraph Mark Delete"), "{error}");
 }
+
+fn moved_paragraph(side: &str, start: u32, extra: &str) -> String {
+    let run = marker(side, start + 2, "<w:r><w:t>S</w:t></w:r>");
+    format!(
+        r#"<w:p><w:pPr><w:rPr><w:{side} w:id="{start}" w:author="Ada" w:date="{DATE}"/></w:rPr></w:pPr><w:{side}RangeStart w:id="{id}" w:author="Ada" w:date="{DATE}" w:name="pair"/>{run}{extra}</w:p><w:{side}RangeEnd w:id="{id}"/>"#,
+        id = start + 1
+    )
+}
+
+#[test]
+fn a_paragraph_move_never_puts_surplus_runs_into_its_neighbour() {
+    let deleted = marker("del", 7, "<w:r><w:delText>cut</w:delText></w:r>");
+    let plain = "<w:r><w:t>plain</w:t></w:r>";
+    for (from, to, action, side) in [
+        ("", deleted.as_str(), "reject", "Paragraph Mark Move To"),
+        ("", plain, "reject", "Paragraph Mark Move To"),
+        (plain, "", "accept", "Paragraph Mark Move From"),
+    ] {
+        let first = moved_paragraph("moveFrom", 1, from);
+        let second = moved_paragraph("moveTo", 4, to);
+        let body = format!(
+            "{first}<w:p><w:r><w:t>mid</w:t></w:r></w:p>{second}<w:p><w:r><w:t>q</w:t></w:r></w:p>"
+        );
+        let file = open(&body, false);
+        let bytes = file.to_bytes().unwrap();
+        for path in ["/revision", "/revision[1]", "/revision[4]"] {
+            let error = file
+                .set(path, Props::from_wire([("action", action)]))
+                .unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability);
+            assert!(error.message().contains(side), "{error}");
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config { cases: 48, failure_persistence: None, ..Default::default() })]
+    #[test]
+    fn bulk_review_keeps_each_unrelated_paragraph(
+        accept in proptest::bool::ANY,
+        reverse in proptest::bool::ANY,
+        neighbours in proptest::collection::vec("[a-z]{1,8}", 3..8)
+    ) {
+        let mark = marker(if accept {"del"} else {"ins"}, 8, "");
+        let start = r#"<w:bookmarkStart w:id="10" w:name="book"/>"#;
+        let end = r#"<w:bookmarkEnd w:id="10"/>"#;
+        let left = format!("<w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr>{start}<w:r><w:t>A</w:t></w:r></w:p>");
+        let para = |text:&str| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+        let (mut first,mut second) = (moved_paragraph("moveFrom",1,""),moved_paragraph("moveTo",4,""));
+        if reverse { std::mem::swap(&mut first,&mut second); }
+        let mut body = format!("{left}{end}{}",para("B"));
+        let mut expected = vec!["AB"];
+        for (n, text) in neighbours.iter().enumerate() {
+            if n==0 || n==2 {
+                body.push_str(if n==0 {&first} else {&second});
+                if (n==0)==(reverse==accept) {expected.push("S");}
+                body.push_str(r#"<w:proofErr w:type="spellStart"/>"#);
+            }
+            body.push_str(&para(text));
+            expected.push(text);
+        }
+        let source = open(&body,reverse);
+        let file = put(&source,"/revision","action", if accept {"accept"} else {"reject"});
+        let result = reopened(&file);
+        proptest::prop_assert_eq!(result.query("revision").unwrap().count(),0);
+        proptest::prop_assert_eq!(result.text().unwrap(),expected.join("\n"));
+    }
+}
