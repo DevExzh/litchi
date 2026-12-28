@@ -170,27 +170,72 @@ impl Pptx {
             .filter(|h| h.zoom().is_some())
             .count();
         let props = node.props();
-        let mut c = input(props, Operation::Add, limits)?;
-        if c.target.is_none() {
-            return Err(error(
-                Code::InvalidValue,
-                "a slide zoom requires a target slide number",
-            )
-            .with_property_wire("target"));
-        }
-        let (w, h) = self.slide_size()?;
-        let width = *c.bounds[2].get_or_insert(2_880_000);
-        let height = *c.bounds[3].get_or_insert(1_620_000);
-        c.bounds[0].get_or_insert((w - width) / 2);
-        c.bounds[1].get_or_insert((h - height) / 2);
+        let c = addition(props, limits, self.slide_size()?)?;
         let commit = self.write_zoom(&[(source, None)], Some(&c), Some(props), limits)?;
-        Ok((
-            commit,
-            Path::from_steps([
-                Step::new("slide").with(Predicate::Index(Position::new(source))),
-                Step::new("zoom").with(Predicate::Index(Position::new(index))),
-            ]),
-        ))
+        Ok((commit, path(source, index)))
+    }
+
+    /// Group a run of positional zoom additions. Decline a failed group
+    /// so ordinary dispatch can report the exact command and spelling.
+    pub(in crate::format::pptx) fn direct_zooms(
+        &self,
+        items: &[crate::batch::BatchItem<'_>],
+        limits: &SemanticLimits,
+    ) -> Option<(Commit, Paths)> {
+        use crate::batch::BatchOp;
+        let size = self.slide_size().ok()?;
+        let source = self.editable_owner_for_write().ok()?;
+        let mut edit = self.native_edit(&source, limits).ok()?;
+        let mut paths = Vec::new();
+        let mut pending = Vec::new();
+        let mut owner = None;
+        let mut ordinal = 0;
+        let mut left = limits.max_staged_bytes();
+        for item in items {
+            let BatchOp::Add { parent, node } = BatchOp::try_from(item).ok()? else {
+                break;
+            };
+            if !kind(node.kind_name()) || !matches!(node.placement(), None | Some(Placement::End)) {
+                break;
+            }
+            let [step] = parent.path().steps() else { break };
+            let [Predicate::Index(position)] = step.predicates() else {
+                break;
+            };
+            if !parent.path().is_absolute() || !step.name().eq_ignore_ascii_case("slide") {
+                break;
+            }
+            let slide = position.get();
+            if owner != Some(slide) {
+                if let Some(old) = owner {
+                    if slide <= old {
+                        break;
+                    }
+                    edit.append_slide_zooms(old, &pending).ok()?;
+                    pending.clear();
+                }
+                ordinal = self
+                    .slide_scene(slide)
+                    .ok()??
+                    .roots()
+                    .filter(|h| h.zoom().is_some())
+                    .count();
+                owner = Some(slide);
+            }
+            let c = addition(node.props(), limits, size).ok()?;
+            left =
+                left.checked_sub(size_of::<Change>() + c.name.as_ref().map_or(0, String::len))?;
+            paths.push(Some(Box::new(path(slide, ordinal))));
+            ordinal += 1;
+            pending.push(c);
+        }
+        if paths.len() < 2 || paths.len() > limits.max_expanded_targets() {
+            return None;
+        }
+        edit.append_slide_zooms(owner?, &pending).ok()?;
+        let mut commit = self.commit_native(source, edit).ok()?;
+        commit.operations = paths.len();
+        Some((commit, paths))
     }
 
     pub(super) fn edit_zoom(
@@ -279,7 +324,11 @@ impl Pptx {
             .with_property_wire(spelled("target")));
         }
         for &(slide, id) in targets {
-            edit.edit_slide_zoom(slide, id, change).map_err(|e| {
+            match id {
+                Some(id) => edit.edit_slide_zoom(slide, id, change),
+                None => edit.append_slide_zooms(slide, change.map_or(&[], std::slice::from_ref)),
+            }
+            .map_err(|e| {
                 if let Some(r) = e.refusal()
                     && props.is_some()
                 {
@@ -315,4 +364,39 @@ impl Node<'_> {
         }
         Ok(Some((target, props)))
     }
+}
+
+type Paths = Vec<Option<Box<Path<'static>>>>;
+
+pub(crate) fn kind(name: &str) -> bool {
+    Kind::Zoom
+        .spec()
+        .aliases
+        .iter()
+        .any(|k| name.eq_ignore_ascii_case(k))
+}
+
+fn path(slide: usize, index: usize) -> Path<'static> {
+    Path::from_steps([
+        Step::new("slide").with(Predicate::Index(Position::new(slide))),
+        Step::new("zoom").with(Predicate::Index(Position::new(index))),
+    ])
+}
+
+fn addition(props: &Props<'_>, limits: &SemanticLimits, size: (i64, i64)) -> Result<Change> {
+    let mut c = input(props, Operation::Add, limits)?;
+    if c.target.is_none() {
+        return Err(error(
+            Code::InvalidValue,
+            "a slide zoom requires a target slide number",
+        )
+        .with_property_wire("target"));
+    }
+    let (w, h) = size;
+    let width = *c.bounds[2].get_or_insert(2_880_000);
+    let height = *c.bounds[3].get_or_insert(1_620_000);
+    c.bounds[0].get_or_insert((w - width) / 2);
+    c.bounds[1].get_or_insert((h - height) / 2);
+
+    Ok(c)
 }

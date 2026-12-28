@@ -191,6 +191,25 @@ pub(super) fn weigh(
                 });
                 history = history.saturating_add(PRESENTATION + LISTED * slides.len());
             },
+            // Zooms also modify the destination when it lacks a creation ID.
+            Some("zoom") => {
+                let number = item.parent.as_deref().and_then(slide_number).unwrap_or(0);
+                if let Some(slide) = slides.get_mut(number.wrapping_sub(1)) {
+                    slide.xml += 3000 + 2 * added.xml;
+                    slide.strings += 3000 + 2 * added.strings;
+                    fullest = fullest.max(slide.strings);
+                    history = history.saturating_add(2 * slide.xml + PATCH);
+                }
+                if let Some(n) = item
+                    .props
+                    .as_ref()
+                    .and_then(|p| p.get(crate::Key::wire("target")))
+                    .and_then(|v| v.to_string().parse::<usize>().ok())
+                    && let Some(dest) = slides.get(n.wrapping_sub(1))
+                {
+                    history = history.saturating_add(2 * dest.xml + PATCH);
+                }
+            },
             // The animations follow all slides.
             Some("animation") => {
                 let number = item.parent.as_deref().and_then(slide_number).unwrap_or(0);

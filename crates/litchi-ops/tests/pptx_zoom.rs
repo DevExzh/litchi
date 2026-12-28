@@ -123,9 +123,9 @@ fn forward_targets_and_staged_changes_in_both_modes() {
             .unwrap();
         let mut a = BatchItem::new("set");
         a.path = Some(FIRST.into());
-        a.props = Some(wire_entries(OTHER));
+        a.props = Some(Props::from_wire(OTHER.map(|p| p.split_once('=').unwrap())));
         let mut b = a.clone();
-        b.props = Some(wire_entries(VALUES));
+        b.props = Some(Props::from_wire(VALUES.map(|p| p.split_once('=').unwrap())));
         let batch = replay.file().batch([a, b], mode).unwrap();
         for prop in VALUES {
             let k = prop.split_once('=').unwrap().0;

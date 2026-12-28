@@ -77,7 +77,7 @@ pub(crate) enum Kind {
     Media,
     /// An Office Math equation.
     Equation,
-    /// A slide or section zoom (gap).
+    /// A slide, section or summary zoom.
     Zoom,
     /// A 3D model (gap).
     Model3d,
@@ -1233,11 +1233,10 @@ const fn element_gap(
 }
 
 const ALTERNATE: &str =
-    "zoom and 3D-model frames sit in markup-compatibility content the scene reads as its fallback";
+    "3D-model frames sit in markup-compatibility content the scene reads as its fallback";
 const NOTES_PARTS: &str =
     "notes slides are read through /slide[N]/notes; their parts have no adapter node";
 
-static ZOOM_GAP: GapSpec = element_gap("zoom", "not supported yet", ALTERNATE);
 static MODEL3D_GAP: GapSpec = element_gap("model3d", "not supported yet", ALTERNATE);
 pub(super) use super::animation::KEYS as ANIMATION_PROPS;
 pub(super) const SECTION_PROPS: &[PropSpec] = &[
@@ -1640,14 +1639,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/slide[N]/shape[N]/equation[N]", "/slide[N]/equation[N]"],
             EQUATION_PROPS,
         ),
-        gap(
+        element(
             Zoom,
             "zoom",
-            &["slidezoom", "zoom"],
+            &["slide-zoom", "slidezoom", "zoom"],
             &[Slide],
             &[],
+            &[],
             &["/slide[N]/zoom[N]"],
-            &ZOOM_GAP,
+            super::zoom::KEYS,
         ),
         gap(
             Model3d,

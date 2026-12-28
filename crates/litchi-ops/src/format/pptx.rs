@@ -92,6 +92,7 @@ mod text_structure;
 mod theme;
 mod views;
 pub(crate) mod write;
+pub(crate) mod zoom;
 
 pub(crate) use children::Children;
 pub(crate) use nav::Nav;
@@ -127,6 +128,7 @@ pub(super) fn eager_package_from_source(
 /// The elements `set` writes (the capability report's `set` flag).
 pub(crate) const SETTABLE: &[&str] = &[
     "animation",
+    "zoom",
     "slide",
     "shape",
     "placeholder",
@@ -171,6 +173,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 /// The non-slide elements `add` creates when the owner admits shape adds.
 pub(crate) const SHAPE_ADDABLE: &[&str] = &[
     "animation",
+    "zoom",
     "shape",
     "group",
     "connector",
@@ -205,6 +208,7 @@ pub(crate) const SHAPE_ADDABLE: &[&str] = &[
 /// removal.
 pub(crate) const REMOVABLE: &[&str] = &[
     "animation",
+    "zoom",
     "shape",
     "placeholder",
     "picture",
@@ -349,6 +353,7 @@ struct PptxState {
     unsigned_promotion: OnceLock<Mutex<Option<Arc<pptx::Package>>>>,
     /// Office Math of the last slide selected on this immutable revision.
     equations: Mutex<Option<Arc<equations::Index>>>,
+    zoom_targets: OnceLock<std::collections::HashMap<u32, usize>>,
     /// The last table a coalesced cell batch read on this handle: its slide,
     /// scene position and cells, so a batch's first plan and
     /// its run read the table once.
@@ -618,6 +623,7 @@ impl Pptx {
             revision: None,
             unsigned_promotion: OnceLock::new(),
             equations: Mutex::new(None),
+            zoom_targets: OnceLock::new(),
             cells: Mutex::new(None),
             notes: Mutex::new(None),
         }))
@@ -680,6 +686,7 @@ impl Pptx {
             revision: None,
             unsigned_promotion: OnceLock::new(),
             equations: Mutex::new(None),
+            zoom_targets: OnceLock::new(),
             cells: Mutex::new(None),
             notes: Mutex::new(None),
         }))
@@ -733,6 +740,7 @@ impl Pptx {
             resumed: false,
             unsigned_promotion: OnceLock::new(),
             equations: Mutex::new(None),
+            zoom_targets: OnceLock::new(),
             cells: Mutex::new(None),
             notes: Mutex::new(None),
         }));

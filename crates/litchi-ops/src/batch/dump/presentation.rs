@@ -7,6 +7,8 @@ use super::{
 mod history;
 #[cfg(feature = "pptx")]
 mod tables;
+#[cfg(feature = "pptx")]
+mod zoom;
 
 #[derive(Default)]
 struct Omissions {
@@ -23,6 +25,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let mut skipped = Vec::new();
     #[cfg(feature = "pptx")]
     let mut tables = tables::Tables::default();
+    #[cfg(feature = "pptx")]
+    let mut zooms = zoom::Zooms::default();
     #[cfg(feature = "pptx")]
     let mut animations = Vec::new();
     #[cfg(feature = "pptx")]
@@ -137,6 +141,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 effects: 0,
             });
         }
+        #[cfg(feature = "pptx")]
+        zooms.slide(&child);
         out.add("/", ElementKind::Slide, props);
         let path = format!("/slide[{slides}]");
         let mut slide_props = out.props(
@@ -274,6 +280,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 ElementKind::Shape => added.push((shape, preceding)),
                 #[cfg(feature = "pptx")]
                 ElementKind::Table if shape.as_pptx().is_some() => added.push((shape, preceding)),
+                #[cfg(feature = "pptx")]
+                ElementKind::Picture | ElementKind::Group if zooms.capture(&shape) => {},
                 _ => skip(&mut skipped, &shape),
             }
         }
@@ -432,6 +440,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     };
     #[cfg(feature = "pptx")]
     tables.finish(out);
+    #[cfg(feature = "pptx")]
+    zooms.finish(out);
     #[cfg(feature = "pptx")]
     if let Some(limit) = limit {
         out.warnings.push(

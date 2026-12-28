@@ -151,6 +151,7 @@ pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> bool {
                     k.eq_ignore_ascii_case("shape")
                         || k.eq_ignore_ascii_case("textbox")
                         || crate::format::pptx::animation::kind(k)
+                        || crate::format::pptx::zoom::kind(k)
                 }) && !item.props.as_ref().is_some_and(|props| {
                     // A linked box needs its own relationship edit. Leave it
                     // in the stream so groups on both sides can still join.

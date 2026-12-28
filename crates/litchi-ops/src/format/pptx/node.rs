@@ -1426,7 +1426,7 @@ impl<'f> Node<'f> {
                 },
                 None => None,
             },
-            Kind::Table | Kind::Chart | Kind::Video | Kind::Audio | Kind::Media => {
+            Kind::Zoom | Kind::Table | Kind::Chart | Kind::Video | Kind::Audio | Kind::Media => {
                 self.format_member()?.get(index)
             },
             Kind::SmartArt => match SmartArtKey::at(index) {
@@ -1593,6 +1593,10 @@ impl<'f> Node<'f> {
                         ),
                         playback: super::media::playback(tree),
                     })),
+                ),
+                Kind::Zoom => (
+                    super::zoom::KEYS,
+                    PropKind::Zoom(super::zoom::Values::read(self.file, tree)?),
                 ),
                 Kind::SmartArt => (
                     SMARTART_PROPS,
@@ -1869,6 +1873,7 @@ fn optional<T: Default>(result: std::result::Result<T, impl Into<Error>>) -> Res
 }
 
 enum PropKind<'a> {
+    Zoom(super::zoom::Values<'a>),
     Section(&'a SectionItem),
     Animation(&'a litchi_pptx::animations::Playback),
     Root {
@@ -2637,6 +2642,7 @@ impl<'a> Props<'a> {
             },
             PropKind::Frame(props) => props.frame(FrameKey::at(index)?),
             PropKind::LinkedFrame(props) => props.linked_frame(index),
+            PropKind::Zoom(props) => props.value(index),
             PropKind::SmartArt(props) => props.value(SmartArtKey::at(index)?),
             PropKind::DiagramNode(item) => match NodeKey::at(index)? {
                 NodeKey::Level => item
