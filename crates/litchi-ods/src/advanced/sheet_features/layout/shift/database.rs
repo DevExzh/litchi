@@ -9,7 +9,7 @@ use crate::advanced::{Result, TABLE, replace_attribute_value};
 use litchi_core::xml::escape_xml;
 
 pub(super) fn replace(tag: &str, key: &str, value: &str) -> Result<String> {
-    replace_attribute_value(tag, key, &escape_xml(value))
+    replace_attribute_value(tag, key, &crate::advanced::escape_attribute(value))
 }
 
 impl Grid<'_> {

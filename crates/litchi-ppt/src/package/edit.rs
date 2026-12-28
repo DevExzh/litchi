@@ -12,6 +12,9 @@
 mod connector;
 mod slides;
 
+#[doc(hidden)]
+pub use crate::slide_order::navigation::SlideRemovals;
+
 use super::{Error as PackageError, OpenOptions, Package};
 pub use crate::document_structure::CustomTableStylesPlacement;
 pub use crate::external_media::Playback;
@@ -199,6 +202,11 @@ impl fmt::Display for Error {
                     reason,
                 },
             )) => formatter.write_str(reason),
+            Self::Native(slide_order::Error::Refused(
+                reason @ (slide_order::Refusal::SlideLink { .. }
+                | slide_order::Refusal::DanglingOrdinal { .. }
+                | slide_order::Refusal::SlideRange { .. }),
+            )) => reason.fmt(formatter),
             Self::Native(_) => formatter.write_str("PPT native edit operation failed"),
             Self::InvalidLimit {
                 kind,
@@ -1311,7 +1319,7 @@ impl Edit {
 
     /// Publish this edit as a new immutable package.
     pub fn commit(self) -> Result<Commit> {
-        self.commit_with(slide_order::Transaction::commit)
+        self.commit_with(None, slide_order::Transaction::commit)
     }
 
     /// Publish this edit while reporting deterministic, content-free phase
@@ -1324,11 +1332,12 @@ impl Edit {
         self,
         observer: impl FnMut(slide_order::DiagnosticEvent),
     ) -> Result<Commit> {
-        self.commit_with(|inner| inner.commit_profiled(observer))
+        self.commit_with(None, |inner| inner.commit_profiled(observer))
     }
 
-    fn commit_with(
+    pub(crate) fn commit_with(
         self,
+        removals: Option<(&mut SlideRemovals, usize)>,
         native: impl FnOnce(slide_order::Transaction) -> slide_order::Result<slide_order::Commit>,
     ) -> Result<Commit> {
         ensure_source_version(&self.package, self.expected_source)?;
@@ -1352,7 +1361,7 @@ impl Edit {
             ))
         })?;
         inner.drop_slide_grids()?;
-        inner.release_objects()?;
+        inner.release_objects(removals)?;
         let verified = inner.verified_shapes();
         let repairs = inner.edit_report.clone();
         let native_commit = native(inner);

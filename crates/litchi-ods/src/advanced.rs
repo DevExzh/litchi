@@ -723,6 +723,7 @@ pub(crate) fn edit_logical_rows(
         .is_some_and(|x| x.contains(":map") && x.contains(":base-cell-address"))
         || spans.iter().any(|s| {
             is_element(s, STYLE, "map")
+                || sheet_features::drawing::grid_object(s)
                 || is_element(s, CALCEXT, "conditional-formats")
                 || is_element(s, TABLE, "table")
                     && xml[s.start..s.tag_end].contains("table:print-ranges")
@@ -1824,6 +1825,7 @@ pub(crate) fn move_sheet(
     if package.package().has_file("settings.xml")?
         || spans.iter().any(|s| {
             is_element(s, TABLE, "database-ranges")
+                || sheet_features::drawing::grid_object(s)
                 || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
         })
     {
@@ -1941,6 +1943,7 @@ pub(crate) fn copy_sheet(
         || package.styles_xml().is_some_and(|x| x.contains(":map"))
         || spans.iter().any(|s| {
             is_element(s, TABLE, "database-ranges")
+                || sheet_features::drawing::grid_object(s)
                 || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
                 || copy_at.is_none()
                     && (is_element(s, STYLE, "map")
@@ -2022,11 +2025,13 @@ pub(crate) fn copy_sheet(
     if !mapped {
         return splice_content(source, insertion..insertion, replacement, max_output);
     }
-    if let Some((range, tag)) = grid.copied_title(destination_name)? {
-        // The sheet name has changed length. The tail of the table has not.
-        let end = replacement.len() - (selected_span.end - range.end);
-        replacement.splice(end - range.len()..end, tag);
+    // Titles and end markers use offsets in the original table. Apply
+    // them together, before either replacement changes the fragment length.
+    if let Some(title) = grid.copied_title(destination_name)? {
+        let at = edits.partition_point(|(range, _)| range.start < title.0.start);
+        edits.insert(at, title);
     }
+    grid.copy_anchors(&mut edits, &mut replacement)?;
     let replacement = sheet_features::layout::compact(
         String::from_utf8(replacement).map_err(|_| invalid_error("invalid ODS sheet encoding"))?,
     )?;
@@ -3080,6 +3085,15 @@ fn add_fragment_prefix(prefixes: &mut Vec<String>, qname: &[u8]) -> Result<()> {
         prefixes.push(prefix);
     }
     Ok(())
+}
+
+#[inline(never)]
+pub(crate) fn escape_attribute(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    litchi_core::xml::AttributeEscapes::ALL
+        .decimal()
+        .write_string(&mut out, value);
+    out
 }
 
 fn escape_sheet_name_attribute(value: &str) -> String {
@@ -5093,23 +5107,19 @@ pub(crate) fn remove_automatic_styles(
         }
         removals.insert(matches[0]);
     }
-    for (index, span) in spans.iter().enumerate() {
-        if removals.contains(&index)
-            || removals
+    let mut used = None;
+    sheet_features::maps::references(&xml, &mut |at, value| {
+        if used.is_none()
+            && requested.contains(value)
+            && !removals
                 .iter()
-                .any(|owner| is_descendant(&spans, index, *owner))
+                .any(|&i| (spans[i].start..spans[i].end).contains(&at))
         {
-            continue;
+            used = Some(value.to_owned());
         }
-        let opening = &xml[span.start..span.tag_end];
-        for name in &requested {
-            let escaped = escape_xml(name);
-            if opening.contains(&format!("style-name=\"{escaped}\""))
-                || opening.contains(&format!("style-name='{escaped}'"))
-            {
-                return invalid(format!("ODS automatic style '{name}' is still referenced"));
-            }
-        }
+    })?;
+    if let Some(name) = used {
+        return invalid(format!("ODS automatic style '{name}' is still referenced"));
     }
     let edits = removals
         .into_iter()
@@ -5136,15 +5146,16 @@ fn refuse_package_style_references(
                 "ODS automatic style removal cannot inspect non-UTF-8 part '{path}'"
             ))
         })?;
-        for name in requested {
-            let escaped = escape_xml(name);
-            if xml.contains(&format!("style-name=\"{escaped}\""))
-                || xml.contains(&format!("style-name='{escaped}'"))
-            {
-                return invalid(format!(
-                    "ODS automatic style '{name}' is referenced by retained part '{path}'"
-                ));
+        let mut used = None;
+        sheet_features::maps::references(xml, &mut |_, value| {
+            if used.is_none() && requested.contains(value) {
+                used = Some(value.to_owned());
             }
+        })?;
+        if let Some(name) = used {
+            return invalid(format!(
+                "ODS automatic style '{name}' is referenced by retained part '{path}'"
+            ));
         }
     }
     Ok(())
@@ -5634,14 +5645,14 @@ fn write_style_open(
     write!(
         output,
         "<style:style xmlns:style=\"{STYLE}\" xmlns:fo=\"{FO}\" style:name=\"{}\" style:family=\"{family}\"",
-        escape_xml(name)
+        escape_attribute(name)
     )
     .map_err(|_error| invalid_error("ODS style formatting failed"))?;
     if let Some(parent) = parent {
         write!(
             output,
             " style:parent-style-name=\"{}\"",
-            escape_xml(parent)
+            escape_attribute(parent)
         )
         .map_err(|_error| invalid_error("ODS style formatting failed"))?;
     }
@@ -5649,7 +5660,7 @@ fn write_style_open(
         write!(
             output,
             " style:data-style-name=\"{}\"",
-            escape_xml(data_style)
+            escape_attribute(data_style)
         )
         .map_err(|_error| invalid_error("ODS style formatting failed"))?;
     }
@@ -5768,7 +5779,7 @@ fn push_optional_attribute(output: &mut String, name: &str, value: Option<&str>)
         output.push(' ');
         output.push_str(name);
         output.push_str("=\"");
-        output.push_str(&escape_xml(value));
+        output.push_str(&escape_attribute(value));
         output.push('"');
     }
 }
@@ -6514,6 +6525,11 @@ fn set_sheet_container(
     let existing = children(&spans, table, namespace, local);
     if existing.len() > 1 {
         return invalid("ODS sheet extension container is duplicated");
+    }
+    if !markup.is_empty() && is_self_closing_span(&xml, &spans[table])? {
+        let s = &spans[table];
+        let bytes = expanded_self_closing_owner(xml.as_bytes(), s, markup.as_bytes(), max_output)?;
+        return splice_content(source, s.start..s.end, bytes, max_output);
     }
     let range = existing.first().copied().map_or_else(
         || {

@@ -366,6 +366,25 @@ pub struct Properties {
     pub accessibility_description: Option<String>,
 }
 
+impl crate::Package {
+    /// Check comment references and the data files declared as stored.
+    ///
+    /// # Errors
+    /// Reports missing members, invalid metadata or a resource failure.
+    pub fn validate_package_references(&self) -> litchi_core::Result<()> {
+        litchi_iwa_table::structure::data_files::validate(self)
+    }
+
+    /// Retain the position of a malformed comment for the validation report.
+    #[doc(hidden)]
+    pub fn validate_package_references_at(
+        &self,
+        object: &mut Option<u64>,
+    ) -> litchi_core::Result<()> {
+        litchi_iwa_table::structure::data_files::validate_at(self, object)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -609,3 +609,92 @@ fn a_dump_restores_the_details_of_a_transition() {
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert!(error.suggestion().unwrap().contains("prism"));
 }
+
+#[test]
+fn newly_inserted_slides_accept_formatted_drawings_and_exact_undo() {
+    use litchi_ops::Key;
+    let source = open_source(empty_fixture());
+    let before = source.to_bytes().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let mut shape = BatchItem::new("add");
+        shape.parent = Some("/slide[1]".into());
+        shape.kind = Some("shape".into());
+        shape.props = Some(
+            Props::new()
+                .with(Key::wire("width"), "5cm")
+                .with(Key::wire("height"), "3cm")
+                .with(Key::wire("text"), "Title")
+                .with(Key::wire("bold"), true),
+        );
+        let result = source
+            .batch([add_item("Blank"), shape.clone(), shape], mode)
+            .unwrap();
+        let bytes = result.file().to_bytes().unwrap();
+        let reopened = open_source(bytes.clone());
+        for i in [1, 2] {
+            let path = format!("/slide[1]/shape[{i}]");
+            assert_eq!(
+                slide_property(&reopened, &path, "bold").as_deref(),
+                Some("true")
+            );
+        }
+        assert_eq!(
+            result.patch().apply(&source).unwrap().to_bytes().unwrap(),
+            bytes
+        );
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+    }
+}
+
+#[test]
+fn a_formatted_box_on_an_old_slide_can_follow_an_insertion() {
+    use litchi_ops::Key;
+    let source = open_source(fixture());
+    let before = source.to_bytes().unwrap();
+    let shape = |slide| {
+        let mut add = BatchItem::new("add");
+        add.parent = Some(format!("/slide[{slide}]").into());
+        add.kind = Some("shape".into());
+        add.props = Some(
+            Props::new()
+                .with(Key::wire("text"), "formatted")
+                .with(Key::wire("bold"), true)
+                .with(Key::wire("width"), "2in")
+                .with(Key::wire("height"), "1in"),
+        );
+        add
+    };
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for (a, b) in [(1, 4), (4, 1)] {
+            let result = source
+                .batch([add_item("Blank"), shape(a), shape(b)], mode)
+                .unwrap();
+            let reopened = open_source(result.file().to_bytes().unwrap());
+            for path in ["/slide[1]/shape[2]", "/slide[4]/shape[1]"] {
+                assert_eq!(
+                    slide_property(&reopened, path, "bold").as_deref(),
+                    Some("true")
+                );
+            }
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(result.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                before
+            );
+        }
+    }
+}

@@ -282,3 +282,46 @@ fn slides_of_a_new_presentation_hold_no_grid_spacing() {
     assert_eq!(types(&live_record(&bytes, 3)), [false, false, false]);
     assert_eq!(types(&live_record(&bytes, 4)), [false, true, true]);
 }
+
+#[test]
+fn adding_non_outline_content_preserves_a_late_object_list() {
+    use litchi_ppt::{Anchor, RecordType, writer::ShapeKind};
+
+    // Start with the older placement and a clear fNonOutlineData flag.
+    let mut bytes = std::fs::read(test_data().join("ole/ppt/graph-freeform.ppt")).unwrap();
+    let slide_list = [15, 0, 240, 15, 28, 0, 0, 0, 0, 0, 243, 3, 20, 0, 0, 0];
+    let at = bytes
+        .windows(slide_list.len())
+        .position(|w| w == slide_list)
+        .unwrap();
+    bytes[at + 20] &= !4;
+
+    let source = Package::from_bytes(&bytes).unwrap();
+    let original = source.presentation().unwrap();
+    let before = &original.live_document_ref().unwrap().children;
+    assert_eq!(before[before.len() - 2].record_type, RecordType::ExObjList);
+    let mut edit = source.edit().unwrap();
+    edit.append_shape(
+        Position::new(0),
+        ShapeKind::TextBox,
+        Anchor::small(10, 20, 500, 400).unwrap(),
+        "Added".into(),
+    )
+    .unwrap();
+    let commit = edit.commit().unwrap();
+    let saved = commit.package().presentation().unwrap();
+    let after = &saved.live_document_ref().unwrap().children;
+    assert_eq!(before.len(), after.len());
+    for (old, new) in before.iter().zip(after) {
+        assert_eq!(old.record_type_raw, new.record_type_raw);
+        if old.record_type == RecordType::SlideListWithText && old.instance == 0 {
+            let mut expected = old.data.to_vec();
+            expected[12] |= 4;
+            assert_eq!(&*new.data, expected);
+        } else if old.record_type != RecordType::PPDrawingGroup {
+            assert_eq!(old, new);
+        }
+    }
+    let restored = commit.package().apply(&commit.patch().inverse()).unwrap();
+    assert_eq!(restored.package().to_bytes().unwrap(), bytes);
+}

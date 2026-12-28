@@ -8,7 +8,9 @@
 //! edit for consecutive new slides. Batches coalesce the same way
 //! ([`super::coalesce`]).
 
+mod cell;
 mod find;
+use cell::direct_cell;
 pub(crate) use find::find;
 
 use std::collections::BTreeMap;
@@ -685,7 +687,7 @@ impl Pending {
         line: usize,
         value: String,
         index: usize,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let missing = || refusal(Code::PathNotFound, "the paragraph is no longer in its text");
         self.touch(file, text, Touched::Lines(line, line))?;
         let group = self
@@ -697,6 +699,9 @@ impl Pending {
             Some((Staged::Text(current), at)) => {
                 let mut lines = current.split(is_break).collect::<Vec<_>>();
                 let slot = lines.get_mut(line).ok_or_else(missing)?;
+                if *slot == value {
+                    return Ok(false);
+                }
                 *slot = &value;
                 *current = join_paragraphs(&lines, current.matches(is_break));
                 *at = index;
@@ -705,6 +710,9 @@ impl Pending {
                 if line >= group.count() {
                     return Err(missing());
                 }
+                if group.line(line) == Some(&value) {
+                    return Ok(false);
+                }
                 group.set_line(line, value);
                 *at = index;
             },
@@ -712,11 +720,14 @@ impl Pending {
                 if line >= group.count() {
                     return Err(missing());
                 }
+                if group.line(line) == Some(&value) {
+                    return Ok(false);
+                }
                 group.set_line(line, value);
                 self.texts.insert(text, (Staged::Paragraphs, index));
             },
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Whether setting `key` to `value` on `node` would bring a staged
@@ -1035,6 +1046,9 @@ impl Pending {
             );
             return Ok(());
         }
+        if super::super::write::same_cell(node, key, value) {
+            return Ok(());
+        }
         let cell = table_cell_value(key, value)?;
         self.cells.insert(
             (
@@ -1056,18 +1070,32 @@ impl Pending {
         key: &str,
         value: &PropValue<'_>,
         index: usize,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let item = node.item();
         let [slide, _, line, drawable] = item.leaf().map(|value| value as usize);
         match (item.type_name(), key) {
             ("slide", "hidden") => {
                 let hidden = super::super::write::boolean(value, "hidden")?;
+                let current =
+                    self.hidden
+                        .get(&slide)
+                        .map(|(value, _)| *value)
+                        .or_else(|| match item.value("hidden") {
+                            Some(crate::node::Value::Bool(value)) => Some(*value),
+                            _ => None,
+                        });
+                if current == Some(hidden) {
+                    return Ok(false);
+                }
                 self.hidden.insert(slide, (hidden, index));
             },
             ("placeholder" | "notes" | "shape", "text") => {
                 let text = Text::of(node)
                     .ok_or_else(|| refusal(Code::InternalError, "the text is missing"))?;
                 let value = super::super::write::text(value, "text")?.unwrap_or_default();
+                if self.staged(text).as_deref().or_else(|| item.text()) == Some(&value) {
+                    return Ok(false);
+                }
                 self.touch(file, text, Touched::Whole)?;
                 self.stage_text(text, value, index);
             },
@@ -1075,7 +1103,7 @@ impl Pending {
                 let text = Text::of(node)
                     .ok_or_else(|| refusal(Code::InternalError, "the text is missing"))?;
                 let value = paragraph_text(value)?;
-                self.stage_paragraph(file, text, line, value, index)?;
+                return self.stage_paragraph(file, text, line, value, index);
             },
             ("tc", "comment") => self.stage_cell(file, node, key, value, index)?,
             ("chart", "font.size") => {
@@ -1112,9 +1140,22 @@ impl Pending {
                     "height" => geometry.height = points(value, "height", true)?,
                     _ => geometry.rotation = Some(degrees(value)?),
                 }
+                // Coordinates are rounded to EMUs in a view. Do not feed
+                // an unchanged frame through a second conversion.
+                if geometry == current {
+                    return Ok(false);
+                }
                 self.frames.insert((slide, drawable), (geometry, index));
             },
             ("run", "bold" | "italic" | "underline" | "size" | "color" | "font.latin") => {
+                if let Some(current) = item.value(key)
+                    && let Some(property) = item.props().iter().find(|p| p.name == key)
+                    && value
+                        .with_coerced(property.ty, |v| Ok(v == Some(current.as_scalar())))
+                        .unwrap_or(false)
+                {
+                    return Ok(false);
+                }
                 self.stage_run_style(file, node, key, value, index)?;
             },
             ("run", _) => return Err(run_refusal(key)),
@@ -1134,7 +1175,7 @@ impl Pending {
             ) => return Err(key_refusal(node, key)),
             _ => return Err(element_refusal("set", node)),
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Stage the removal of one drawable.
@@ -1471,71 +1512,6 @@ fn table_cell_value(key: &str, value: &PropValue<'_>) -> Result<TableCellValue> 
     })
 }
 
-/// A one-value set of a slide-table cell named by the direct path
-/// `/slide[N]/table[M]/tr[R]/tc[C]` (exactly those step names, each with one
-/// positional index), committed without reading the table: the slide's part
-/// locates the table's drawable through its stand-in, and the leaf writer
-/// checks the cell against the table. `None` sends any other target, and any
-/// failure, to the general route, which reports it (the leaf refuses a cell
-/// outside the table, `InvalidSpan`, so the general route reports the
-/// missing path).
-fn direct_cell(
-    file: &Iwork,
-    package: &Package,
-    target: &TargetArg<'_>,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Option<Commit> {
-    let mut entries = props.iter();
-    let (Some((key, value)), None) = (entries.next(), entries.next()) else {
-        return None;
-    };
-    let key = key.as_str();
-    if key != "text" && key != "value" {
-        return None;
-    }
-    let path = target.path()?.path();
-    let [slide, table, row, column] = path.steps() else {
-        return None;
-    };
-    if !path.is_absolute()
-        || slide.name() != "slide"
-        || table.name() != "table"
-        || row.name() != "tr"
-        || column.name() != "tc"
-    {
-        return None;
-    }
-    let [slide, table, row, column] =
-        [slide, table, row, column].map(|step| step.index().map(Position::get));
-    let (slide, table, row, column) = (slide?, table?, row?, column?);
-    bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets()).ok()?;
-    bound(LimitKind::Operations, 1, limits.max_operations()).ok()?;
-    file.checked_tree().ok()?;
-    let slide_at = file.kids(super::super::At::ROOT).get(slide)?;
-    let ordinal = crate::path::navigate::ElementKind::ordinal(super::Kind::Table);
-    let table_at = file
-        .kids(slide_at)
-        .iter()
-        .filter(|&child| file.kind_at(child) == ordinal)
-        .nth(table)?;
-    let mut pending = Pending::default();
-    let [slide, _, _, drawable] = file.stand_in(table_at).leaf().map(|value| value as usize);
-    let cell = table_cell_value(key, value).ok()?;
-    pending.cells.insert(
-        (
-            slide,
-            drawable,
-            u32::try_from(row).ok()?,
-            u32::try_from(column).ok()?,
-        ),
-        (cell, 0),
-    );
-    publish(file, package, pending, 1, limits)
-        .ok()
-        .map(|(commit, _)| commit)
-}
-
 /// The comment-only direct-path setter. Focused comment errors remain
 /// terminal instead of falling back to the generic tree route.
 fn direct_comment(
@@ -1614,6 +1590,7 @@ pub(crate) fn set(
         return Ok(commit);
     }
     let nodes = resolve::<Keynote>(file, target, limits.max_expanded_targets())?;
+    super::super::write::check_targets(props, &nodes)?;
     let mut pending = Pending::default();
     let mut operations = 0_usize;
     for node in &nodes {
