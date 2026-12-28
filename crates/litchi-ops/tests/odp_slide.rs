@@ -5,6 +5,8 @@
 mod comments;
 #[path = "odp_slide/connectors.rs"]
 mod connectors;
+#[path = "odp_slide/fills.rs"]
+mod fills;
 #[path = "odp_slide/links.rs"]
 mod links;
 #[path = "odp_slide/outline.rs"]
@@ -921,3 +923,6 @@ fn list_comment_replacement_leaves_no_stale_list_item() {
         check(&changed, path, "text", "New");
     }
 }
+
+#[path = "odp_slide/group_history.rs"]
+mod group_history;

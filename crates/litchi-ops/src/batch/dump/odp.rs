@@ -1,18 +1,30 @@
 //! Replay top-level ODP drawings. Shape references must point at the new
 //! slide's positions, since its XML identifiers are allocated on attachment.
+mod fallback;
+mod replay;
+mod stack;
 use super::{Code, ElementKind, Error, Out, Props, Result};
 use crate::{
     Key, PropValue,
     format::odp::{Node, connector, placement},
     node::Value,
-    value::{Length, LengthContext, compare::DIMENSION_TOLERANCE},
+    value::{Length, compare::DIMENSION_TOLERANCE},
 };
+use fallback::Fallback;
 use litchi_odp::scene::{Object, ObjectKind, parts::ConnectorRouting};
 use std::collections::HashMap;
 
 #[inline(never)]
 fn put(props: &mut Props<'static>, key: &'static str, value: PropValue<'static>) {
     props.push(Key::canonical(key), value);
+}
+
+fn note_omissions(lost: &mut [bool; 7], effects: [bool; 5]) {
+    let [dash, head, tail, shadow, opacity] = effects;
+    lost[0] |= dash;
+    lost[1] |= head || tail;
+    lost[2] |= shadow;
+    lost[3] |= opacity;
 }
 
 fn is_connector(object: &Object) -> bool {
@@ -98,6 +110,11 @@ fn put_end(props: &mut Props<'static>, index: usize, target: usize, site: Option
 }
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
+    replay::presentation(out, root)
+}
+
+fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) -> Result<()> {
+    let base = fallback.is_some();
     let file = root.file();
     file.check_source()?;
     let scene = root.scene();
@@ -110,16 +127,25 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     }
     let xml = file.content_xml()?;
     let mut names = std::collections::HashSet::new();
-    let mut budget = Budget::default();
+    // One overflow item proves the full list cannot fit. It is discarded
+    // together with the rest of that projection before building the fallback.
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
     let decorations = connector::Decorations::default();
     let has_styles = memchr::memmem::find(xml.as_bytes(), b":style-name").is_some();
-    let mut outlines = None;
+    let mut paint_flags = None;
     for (index, page) in scene.pages().iter().enumerate() {
+        if out.items.len() > limit {
+            return file.check_source();
+        }
         let path = format!("/slide[{}]", index + 1);
         let mut lost = [false; 7];
         let mut styled_text = false;
         let mut styled_shape = false;
-        let mut omitted = page.notes().is_some() || page.style_name().is_some();
+        let mut lost_fill = false;
+        let mut last_style = None;
+        let mut paint = Props::new();
+        let mut omitted = page.style_name().is_some();
+        let mut placeholders = false;
         let mut props = Props::new();
         if let Some(name) = page
             .name()
@@ -137,7 +163,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             put(&mut props, "name", name.into());
             omitted = true;
         }
-        if !budget.admit(out, &props, true) {
+        if let Some(plan) = &mut fallback
+            && !plan.admit(out, &props, true)
+        {
             break;
         }
         if index == 0 {
@@ -146,13 +174,56 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             out.add("/", ElementKind::Slide, props)
         }
         let mut targets = Targets::default();
-        let mut number = 0usize;
-        let mut runs = [0u8; 2];
-        // Attachments may refer to later shapes. Publish the boxes first.
-        let objects = page.objects();
-        let boxes = objects.iter().filter(|o| !is_connector(o));
-        let lines = objects.iter().filter(|o| is_connector(o));
-        for object in boxes.chain(lines) {
+        let mut stack = stack::Stack::new(scene, xml, page.objects(), base);
+        if let Some(plan) = &fallback
+            && stack.fit_groups(limit.saturating_sub(out.items.len() + plan.additions.len()))
+        {
+            fallback::warn_groups(out, index);
+        }
+        let mut runs = [0usize; 2];
+        let mut group_start = None;
+        if base {
+            // Required objects are emitted in source order within each kind.
+            // Optional groups follow all required boxes and connectors.
+            let mut previous = 0;
+            for object in page.objects() {
+                let kind = match object.kind() {
+                    ObjectKind::Group => 2,
+                    ObjectKind::Line | ObjectKind::Connector => 1,
+                    _ => 0,
+                };
+                if object.z_index().is_some() || kind < previous {
+                    warn(out, "stacking order beyond replay limits", &path);
+                    break;
+                }
+                previous = kind;
+            }
+        }
+        let len = stack.leaves.len();
+        let mut prefix = vec![0usize; len + 1];
+        let mut late = Vec::new();
+        let mut number = 0;
+        let mut connectors = 0;
+        let mut moves = Vec::new();
+        for step in 0..len * 2 {
+            let i = if step < len {
+                step
+            } else if let Some(&slot) = late.get(step - len) {
+                slot
+            } else {
+                break;
+            };
+            let (object, grouped) = stack.leaves[i];
+            let required = base && !grouped;
+            if base && grouped {
+                group_start.get_or_insert(out.items.len());
+            }
+            if out.items.len() > limit {
+                if base {
+                    break;
+                }
+                return file.check_source();
+            }
             // The scene already indexes these references. Reading the style
             // definitions here would make plain text dumps pay for formatting.
             styled_text = styled_text
@@ -168,26 +239,34 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                                 })
                         })
                     });
+            placeholders |= object.class().is_some();
             let line = is_connector(object);
             // Frames with unusable geometry also lose their fills.
             let shape_style = !line && object.style_name().is_some();
-            styled_shape |= shape_style;
             let mut ends = [None; 2];
+            let mut reverse_markers = false;
             let mut shape = None;
             let points = if line {
-                if lost[..4].contains(&false) {
-                    for (seen, active) in lost
-                        .iter_mut()
-                        .zip(decorations.get(file, scene, xml, object))
-                    {
-                        *seen |= active;
-                    }
-                }
                 let route = scene.connector_routing(xml, object);
+                // A forward attachment needs its target on the slide first.
+                // Defer just this connector and return it to its own slot
+                // before any group consumes positional references.
+                if !required
+                    && step < len
+                    && route
+                        .targets
+                        .iter()
+                        .flatten()
+                        .any(|id| !targets.ids.contains_key(id.as_str()))
+                {
+                    late.push(i);
+                    continue;
+                }
                 lost[4] |= route.kind.as_deref() == Some("lines");
                 lost[5] |= route.skew;
                 shape = connector::preset(object, route.kind.as_deref());
                 let Some(mut coords) = connector::points(scene, xml, object) else {
+                    note_omissions(&mut lost, decorations.get(file, scene, xml, object));
                     omitted = true;
                     continue;
                 };
@@ -207,6 +286,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     }
                 }
                 let [x, y, u, v] = coords;
+                // Bounds replay starts at the upper left. When both axes
+                // run backwards (or one is flat), only the ends trade places.
+                reverse_markers = ends == [None; 2] && x >= u && y >= v && (x != u || y != v);
                 lost[6] |= ends == [None; 2] && (x > u || y > v);
                 Some(coords)
             } else if object.children().is_empty()
@@ -219,23 +301,99 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             };
             let turned = (!line).then(|| turned_box(object)).flatten();
             let Some(bounds) = turned.or(points).and_then(connector::bounds) else {
+                lost_fill |= shape_style;
                 omitted = true;
                 continue;
             };
             if object.transform().is_some() && turned.is_none()
                 || bounds[2..].iter().any(|v| *v > i64::from(i32::MAX))
             {
+                lost_fill |= shape_style;
                 omitted = true;
                 continue;
             }
-            let mut props = Props::with_capacity(13);
+            let direct = if object.style_name().or(object.text_style_name()).is_some()
+                && let (outlines, fills) = *paint_flags.get_or_insert_with(|| {
+                    let has =
+                        |needle: &[u8]| memchr::memmem::find(xml.as_bytes(), needle).is_some();
+                    (
+                        has(b":stroke") || has(b":marker-"),
+                        has(b":fill") || has(b":opacity"),
+                    )
+                })
+                && (line || outlines || fills)
+                && let Some(family) = scene.graphic_family(xml, object)
+            {
+                // Cache the reference pair before resolving either style.
+                // A graphic and a presentation style can share a name.
+                let source = (
+                    line,
+                    required,
+                    family,
+                    object.style_name(),
+                    object.text_style_name(),
+                );
+                if last_style != Some(source) {
+                    paint = Props::new();
+                    let mut effects = if line {
+                        decorations.get(file, scene, xml, object)
+                    } else {
+                        [false; 5]
+                    };
+                    if let Ok(styles) = file.automatic_styles()
+                        && let Some(style) = scene.graphic_properties(xml, styles, object)
+                    {
+                        lost_fill |= crate::format::odp::dump_graphic(
+                            file,
+                            &style,
+                            &mut paint,
+                            outlines || required && line,
+                            fills && !line,
+                            required && shape_style,
+                            line.then_some(&mut effects),
+                        );
+                        styled_shape |= shape_style
+                            && !object
+                                .style_name()
+                                .and_then(|n| styles.get(family, n))
+                                .is_some_and(|base| style.only_paint(xml, base));
+                    } else {
+                        lost_fill |= shape_style;
+                    }
+                    if line {
+                        note_omissions(&mut lost, effects);
+                    }
+                    last_style = Some(source);
+                }
+                Some(&paint)
+            } else {
+                if line && lost[..4].contains(&false) {
+                    note_omissions(&mut lost, decorations.get(file, scene, xml, object));
+                }
+                styled_shape |= shape_style;
+                None
+            };
+            // Reserve the actual projection. A marker or dash pattern can
+            // otherwise double the storage of every item in a large dump.
+            let label = object.text();
+            let mut props = Props::with_capacity(
+                4 + direct.map_or(0, Props::len)
+                    + usize::from(!label.is_empty())
+                    + usize::from(object.name().is_some())
+                    + usize::from(turned.is_some())
+                    + usize::from(shape.is_some())
+                    + ends
+                        .iter()
+                        .flatten()
+                        .map(|(_, site)| 1 + usize::from(site.is_some()))
+                        .sum::<usize>(),
+            );
             for (key, v) in ["x", "y", "width", "height"].into_iter().zip(bounds) {
                 put(&mut props, key, PropValue::Length(Length::from_emu(v)));
             }
             if let Some(name) = object.name().filter(|s| !s.is_empty()) {
                 put(&mut props, "name", name.to_owned().into());
             }
-            let label = object.text();
             if !label.is_empty() {
                 put(&mut props, "text", label.into());
             }
@@ -244,56 +402,137 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             {
                 put(&mut props, "rotation", PropValue::Number(angle));
             }
-            // Only an emitted shape with a drawing style can use an outline.
-            if shape_style
-                && *outlines.get_or_insert_with(|| {
-                    memchr::memmem::find(xml.as_bytes(), b":stroke").is_some()
-                        || memchr::memmem::find(xml.as_bytes(), b":marker-").is_some()
-                })
-            {
-                crate::format::odp::dump_outline(file, xml, object, &mut props);
+            let mut extra = Props::new();
+            if let Some(direct) = direct {
+                for (key, value) in direct.iter() {
+                    if required && line && matches!(key.as_str(), "color" | "lineWidth") {
+                        continue;
+                    }
+                    let key = if reverse_markers {
+                        match key.as_str() {
+                            "headEnd" => Key::canonical("tailEnd"),
+                            "tailEnd" => Key::canonical("headEnd"),
+                            "headEndWidth" => Key::canonical("tailEndWidth"),
+                            "tailEndWidth" => Key::canonical("headEndWidth"),
+                            _ => key.clone(),
+                        }
+                    } else {
+                        key.clone()
+                    };
+                    if required
+                        && (line
+                            || !shape_style
+                            || matches!(
+                                key.as_str(),
+                                "fill"
+                                    | "pattern"
+                                    | "gradient"
+                                    | "opacity"
+                                    | "headEndWidth"
+                                    | "tailEndWidth"
+                                    | "lineDashPattern"
+                            ))
+                    {
+                        extra.push(key, value.clone());
+                    } else {
+                        props.push(key, value.clone());
+                    }
+                }
             }
-            // The first insertion can expand an empty page or publish
-            // the preceding run. Subsequent appends of that kind share a splice.
-            let count = &mut runs[usize::from(line)];
-            if !budget.admit(out, &props, *count < 2) {
-                return file.check_source();
+            if required && let Some(plan) = &mut fallback {
+                let count = &mut runs[usize::from(line)];
+                // Charge the same properties at the same point as the
+                // original writer, before attaching connector metadata.
+                if !plan.admit(out, &props, *count < 2) {
+                    return file.check_source();
+                }
+                *count += 1;
+                plan.paint(&path, line, *count, extra);
             }
-            *count = count.saturating_add(1);
-            if !line {
-                number += 1;
+            if line {
+                if let Some(Value::Text(t)) = shape {
+                    put(&mut props, "shape", PropValue::Text(t));
+                }
+                // The original connector add puts color and width between
+                // the preset and endpoints. Reuse the resolved stroke.
+                if required
+                    && object.style_name().is_some()
+                    && let Some(paint) = direct
+                {
+                    for key in ["color", "lineWidth"] {
+                        if let Some(value) = paint.get(Key::canonical(key)) {
+                            put(&mut props, key, value.clone());
+                        }
+                    }
+                }
+                for (i, end) in ends.into_iter().enumerate() {
+                    if let Some((n, site)) = end {
+                        put_end(&mut props, i, n, site);
+                    }
+                }
+            }
+            number += 1;
+            prefix[i + 1] = 1;
+            if line {
+                connectors += 1;
+                if step >= len {
+                    moves.push((i, connectors));
+                }
+                out.add(&path, ElementKind::Connector, props);
+            } else {
                 if let (Some(id), Some(rect)) = (object.id(), points) {
                     targets.insert(id, number, rect);
                 }
                 omitted |= object.kind() != ObjectKind::Frame;
                 out.add(&path, ElementKind::Shape, props);
-                continue;
             }
-            let cache = connector::Properties::default();
-            for (index, key) in [
-                (connector::SHAPE, "shape"),
-                (connector::COLOR, "color"),
-                (connector::WIDTH, "lineWidth"),
-            ] {
-                let value = if index == connector::SHAPE {
-                    shape.take()
-                } else {
-                    cache.get(file, object, index)
-                };
-                let Some(value) = value else { continue };
-                match value {
-                    Value::Text(t) => put(&mut props, key, PropValue::Text(t)),
-                    Value::Length(l) if l.coerced_in(LengthContext::LineWidth).is_some() => {
-                        put(&mut props, key, PropValue::Length(l))
-                    },
-                    _ => omitted = true,
+        }
+        for i in 0..len {
+            prefix[i + 1] += prefix[i];
+        }
+        for (i, ordinal) in moves {
+            if out.items.len() > limit {
+                if base {
+                    break;
                 }
+                return file.check_source();
             }
-            for (i, end) in ends.into_iter().enumerate() {
-                let Some((n, site)) = end else { continue };
-                put_end(&mut props, i, n, site);
+            let mut item = super::BatchItem::new("move");
+            item.path = Some(format!("{path}/connector[{ordinal}]").into());
+            item.index = Some(prefix[i] as i32);
+            out.items.push(item);
+        }
+        if !base && stack.keep_indices(&prefix) {
+            // Publish explicit indices only after every insertion and move.
+            // An index on an earlier add could change later member positions.
+            let mut counts = [0; 2];
+            for (i, &(object, _)) in stack.leaves.iter().enumerate() {
+                if prefix[i] == prefix[i + 1] {
+                    continue;
+                }
+                let line = is_connector(object);
+                counts[usize::from(line)] += 1;
+                let Some(z) = object.z_index().and_then(|v| v.trim().parse::<u32>().ok()) else {
+                    continue;
+                };
+                let value = PropValue::Int(i64::from(z));
+                if out.items.len() > limit {
+                    return file.check_source();
+                }
+                let kind = if line { "connector" } else { "shape" };
+                let mut props = Props::new();
+                put(&mut props, "zorder", value);
+                out.set(
+                    &format!("{path}/{kind}[{}]", counts[usize::from(line)]),
+                    props,
+                );
             }
-            out.add(&path, ElementKind::Connector, props);
+        }
+        let incomplete = stack.close(&path, &prefix, out, limit);
+        if let (Some(plan), Some(start)) = (&mut fallback, group_start) {
+            plan.groups(out, start, index, incomplete);
+        } else {
+            omitted |= incomplete;
         }
         for (skip, what) in lost.into_iter().zip([
             "connector dash patterns",
@@ -313,19 +552,25 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         }
         // One diagnostic per slide keeps styled decks from emitting a second
         // generic warning for every page that also carries a drawing style.
-        let what = match (styled_text, styled_shape, omitted) {
-            (false, false, false) => continue,
-            (false, false, true) => "unsupported content or formatting",
-            (true, false, false) => "text formatting",
-            (true, false, true) => "text formatting and other unsupported content",
-            (false, true, false) => "shape styles including fills",
-            (false, true, true) => "shape styles including fills and other unsupported content",
-            (true, true, false) => "text formatting and shape styles including fills",
-            (true, true, true) => {
-                "text formatting, shape styles including fills and other unsupported content"
-            },
-        };
-        warn(out, what, &path);
+        let mut what = String::new();
+        for (lost, label) in [
+            (styled_text, "text formatting"),
+            (styled_shape, "shape styles"),
+            (lost_fill, "fills"),
+            (page.notes().is_some(), "speaker notes"),
+            (placeholders, "placeholder roles"),
+            (omitted, "other unsupported content"),
+        ] {
+            if lost {
+                if !what.is_empty() {
+                    what.push_str(", ");
+                }
+                what.push_str(label);
+            }
+        }
+        if !what.is_empty() {
+            warn(out, &what, &path);
+        }
     }
     file.check_source()
 }
@@ -336,52 +581,4 @@ fn warn(out: &mut Out, what: &str, path: &str) {
         Code::UnsupportedProperty,
         format!("ODP dump omitted {what} on {path}"),
     ));
-}
-
-// Replay retains a before and after package at each splice. Charge the blank
-// ZIP, the growing document, and the expanded XML of authored text separately.
-#[derive(Default)]
-struct Budget {
-    xml: usize,
-    package: usize,
-    retained: usize,
-}
-
-impl Budget {
-    #[inline(never)]
-    fn admit(&mut self, out: &mut Out, props: &Props<'_>, new_step: bool) -> bool {
-        let limits = crate::transaction::SemanticLimits::default();
-        let mut text = 0;
-        for (_, v) in props.iter() {
-            if let Some(value) = v.as_text() {
-                for byte in value.bytes() {
-                    text += match byte {
-                        b'&' | b'<' | b'>' | b'"' => 6,
-                        b'\t' | b'\n' | b'\r' | b' ' => 24,
-                        _ => 1,
-                    };
-                }
-            }
-        }
-        // Allow for a route, references, and a new automatic style. The
-        // repeated tag and attribute names compress within the ZIP member.
-        self.xml += 1280 + text;
-        self.package += 160 + text;
-        self.retained += if new_step {
-            2 * (4096 + self.package)
-        } else {
-            2 * (160 + text)
-        };
-        if out.items.len() >= limits.max_operations()
-            || self.xml + 8192 > litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES
-            || self.retained > limits.max_snapshot_bytes()
-        {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                "ODP dump omitted remaining drawings and slides to stay within replay limits",
-            ));
-            return false;
-        }
-        true
-    }
 }

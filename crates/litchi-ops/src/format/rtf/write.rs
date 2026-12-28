@@ -26,6 +26,7 @@ use super::paragraph::named as name_eq;
 mod appearance;
 pub(crate) mod append;
 pub(crate) mod coalesce;
+mod comments;
 mod destination;
 mod find;
 mod formatting;
@@ -33,18 +34,22 @@ use formatting::{
     ParagraphProperties, Resources, paragraph_fields, paragraph_properties, run_format_patch,
     run_property, run_text,
 };
+pub(super) mod lists;
 mod marks;
+pub(crate) use marks::section::section_values;
 mod metadata;
 mod objects;
 mod picture;
 pub(crate) mod removal;
 mod scripts;
+mod sections;
 mod story;
 pub(super) mod table;
 mod update;
 
 // Staging charges describe semantic work. Keep the existing charges when
 // more optional fields fit on the same operation. Table bytes are charged once.
+const PARAGRAPH_TEXT_BYTES: usize = 1 + size_of::<usize>() + size_of::<String>();
 const RUN_PATCH_BYTES: usize = 16;
 const RUN_UPDATE_BYTES: usize = RUN_PATCH_BYTES + 2 * size_of::<Position>();
 const RUN_TEXT_BYTES: usize = RUN_UPDATE_BYTES + size_of::<String>();
@@ -181,6 +186,11 @@ pub(crate) fn add_command(
     replay: bool,
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
+    if sections::accepts(&parent, &node) {
+        let mut sections = sections::Sections::default();
+        let path = sections.push(file, &node, limits)?;
+        return Ok((sections.commit(file, limits, 0)?, path));
+    }
     if story::adds(&parent, &node) {
         let mut stories = story::Stories::new(file)?;
         let path = stories.add(&parent, &node, limits, replay, 0)?;
@@ -238,7 +248,7 @@ pub(crate) fn add_command(
     let mut tables = RunTables::new(&file.0.package);
     let properties = paragraph_fields(props, Some((file, &mut run, &mut tables)))?;
     let styled = !properties.appearance.is_empty();
-    let appearance = appearance::parse(file, &properties, &mut tables)?;
+    let mut appearance = appearance::parse(file, &properties, &mut tables)?;
     let text = properties.text.unwrap_or_default();
     if !run.is_empty() && text.is_empty() {
         return Err(Error::new(
@@ -250,14 +260,23 @@ pub(crate) fn add_command(
     }
     let count = file.0.package.paragraph_count();
     let position = add_position(file, count, node.placement())?;
+    if lists::requested(&properties) {
+        let previous = lists::previous(file, position, &properties);
+        lists::Planner::default().plan(
+            file,
+            &mut tables,
+            &properties,
+            None,
+            previous,
+            &mut appearance,
+        )?;
+    }
 
     bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let staged_bytes = text
         .len()
-        .checked_add(1)
-        .and_then(|bytes| bytes.checked_add(size_of::<usize>()))
-        .and_then(|bytes| bytes.checked_add(size_of::<String>()))
+        .checked_add(PARAGRAPH_TEXT_BYTES)
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     bound(
         LimitKind::StagedBytes,
@@ -658,7 +677,18 @@ fn set_properties(
     };
     let positions = positions.as_slice();
     let properties = paragraph_properties(&props)?;
-    if !properties.appearance.is_empty() {
+    if lists::requested(&properties) {
+        return lists::set(file, positions, &properties, limits);
+    }
+    if !properties.appearance.is_empty()
+        || properties.pagination.is_some()
+            && file
+                .0
+                .package
+                .body()
+                .paragraphs()
+                .any(appearance::dependent)
+    {
         return appearance::set(file, positions, &properties, limits);
     }
     let ParagraphProperties {
@@ -1151,6 +1181,12 @@ pub(crate) fn remove_with_limits<'p>(
             return marks::remove(file, targets.as_slice(), limits);
         },
         MutationTargets::Destination(targets) => {
+            if matches!(
+                targets.as_slice().first(),
+                Some(destination::Target::Comment(_))
+            ) {
+                return comments::change(file, targets.as_slice(), None, limits);
+            }
             return table::structure::remove(file, targets.as_slice(), limits);
         },
         MutationTargets::Run(targets) => {

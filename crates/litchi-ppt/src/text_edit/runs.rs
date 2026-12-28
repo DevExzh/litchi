@@ -207,14 +207,35 @@ impl TextRuns {
         slide: &crate::Slide<'_>,
         index: Option<usize>,
     ) -> (Option<i16>, Option<i32>) {
+        let selected = index.map(|i| i..i.saturating_add(1));
+        self.indentation_for(presentation, slide, selected.as_ref())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn indentation_for(
+        &self,
+        presentation: &crate::Presentation,
+        slide: &crate::Slide<'_>,
+        selected: Option<&std::ops::Range<usize>>,
+    ) -> Option<(Option<i16>, Option<i32>)> {
+        let range = match selected {
+            Some(r) if r.is_empty() => return None,
+            Some(r) => {
+                let mut parts = paragraphs(&self.text);
+                let (_, first) = parts.nth(r.start)?;
+                if r.len() == 1 {
+                    first
+                } else {
+                    first.start..parts.nth(r.len() - 2)?.1.end
+                }
+            },
+            None => self.paragraph_range(None)?,
+        };
         let defaults = crate::slide_order::effective::Defaults::for_slide(presentation, slide);
         if self.unknown_levels {
-            return (None, None);
+            return Some((None, None));
         }
         let styles = defaults.text(self.text_type);
-        let Some(range) = self.paragraph_range(index) else {
-            return (None, None);
-        };
         let mut at = range.start;
         let mut common = None;
         while at < range.end {
@@ -244,7 +265,7 @@ impl TextRuns {
             }
             at = para.map_or(range.end, |(end, _, _)| *end);
         }
-        common.unwrap_or_default()
+        Some(common.unwrap_or_default())
     }
 
     /// The body's text; paragraphs end at `\r`.
@@ -758,7 +779,11 @@ pub(crate) fn rewrite(
     rewrite_textbox(slide, shape_id, edit).map(|slide| (slide, None))
 }
 
-fn rewrite_textbox(slide: &[u8], shape_id: u32, edit: BodyEdit<'_>) -> Result<Option<Vec<u8>>> {
+pub(crate) fn rewrite_textbox(
+    slide: &[u8],
+    shape_id: u32,
+    edit: BodyEdit<'_>,
+) -> Result<Option<Vec<u8>>> {
     let drawing = find_ppt_record(slide, RecordType::PPDrawing as u16, 0)?
         .ok_or(Error::Refused(Refusal::ShapeNotFound))?;
     let mut matches = 0usize;
@@ -891,8 +916,11 @@ fn rewrite_outline(
     rebuild(document, &data).map(Some).map_err(Into::into)
 }
 
+/// A rewritten body, and its text before and after the change.
+type Spliced = (Vec<u8>, (Vec<u16>, Vec<u16>));
+
 /// The UTF-16 length of a body's text.
-fn text_units(records: &[&[u8]]) -> Result<usize> {
+pub(crate) fn text_units(records: &[&[u8]]) -> Result<usize> {
     for record in records {
         let kind = record_type(record)?;
         if kind == RecordType::TextCharsAtom as u16 {
@@ -914,6 +942,40 @@ pub(crate) fn replace_run(
     value: &str,
     limits: InteractionLimits,
 ) -> Result<Option<Vec<u8>>> {
+    splice_body(records, range, value, limits).map(|r| r.map(|(bytes, _)| bytes))
+}
+
+pub(crate) fn splice(
+    source: &[u8],
+    document: &[u8],
+    (persist_id, id): (u32, u32),
+    range: std::ops::Range<usize>,
+    text: &str,
+    limits: InteractionLimits,
+    notices: super::timing::Notices<'_>,
+) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>)> {
+    let texts = std::cell::OnceCell::new();
+    let (mut slide, document) = rewrite(source, document, persist_id, id, &|records| {
+        let Some((bytes, change)) = splice_body(records, range.clone(), text, limits)? else {
+            return Ok(None);
+        };
+        texts
+            .set(change)
+            .map_err(|_| Error::Refused(Refusal::AmbiguousTextbox))?;
+        Ok(Some(bytes))
+    })?;
+    if let Some(texts) = texts.get() {
+        super::timing::single(source, &mut slide, id, texts, notices)?;
+    }
+    Ok((slide, document))
+}
+
+fn splice_body(
+    records: &[&[u8]],
+    range: std::ops::Range<usize>,
+    value: &str,
+    limits: InteractionLimits,
+) -> Result<Option<Spliced>> {
     let body = parse_body(records.iter().copied(), limits)?;
     let old = body.text.encode_utf16().collect::<Vec<_>>();
     let selected = old
@@ -978,7 +1040,7 @@ pub(crate) fn replace_run(
         &encoded,
         &change,
     )
-    .map(Some)
+    .map(|data| Some((data, (old, units))))
 }
 
 /// Apply a direct style without disturbing other atoms or shortening the

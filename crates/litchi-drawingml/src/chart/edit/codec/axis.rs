@@ -25,7 +25,9 @@ fn validate(change: &AxisChange) -> Result<()> {
         C::Font(size, _, name) => {
             size.is_none_or(|n| (100..=400000).contains(&n)) && name.as_deref().is_none_or(text_ok)
         },
-        C::Line(Some(line)) => line.width.is_none_or(|n| (0.0..=1584.0).contains(&n)),
+        C::Line(Some(line)) | C::MajorGridlineStyle(line) | C::MinorGridlineStyle(line) => {
+            line.width.is_none_or(|n| (0.0..=1584.0).contains(&n))
+        },
         C::CrossesAt(n) => n.is_finite(),
         _ => true,
     };
@@ -239,10 +241,23 @@ impl Patch {
                 };
                 self.font(axis, &font)
             },
-            C::Line(line) => {
+            C::Line(_) | C::MajorGridlineStyle(_) | C::MinorGridlineStyle(_) => {
                 use crate::chart::edit::formatting::{Color, Fill};
                 self.drawing()?;
-                let sp = self.child(axis, "spPr")?;
+                let (owner, line) = match change {
+                    C::MajorGridlineStyle(line) | C::MinorGridlineStyle(line) => {
+                        self.worksheet = false;
+                        let key = if matches!(change, C::MajorGridlineStyle(_)) {
+                            "majorGridlines"
+                        } else {
+                            "minorGridlines"
+                        };
+                        (self.child(axis, key)?, Some(line))
+                    },
+                    C::Line(line) => (axis, line.as_ref()),
+                    _ => unreachable!(),
+                };
+                let sp = self.child(owner, "spPr")?;
                 if let Some(line) = line {
                     let width = line.width.map(|w| (w * 12_700.0).round() as u32);
                     self.line(sp, Fill::Solid(Color::Rgb(line.color)), width, line.dash)

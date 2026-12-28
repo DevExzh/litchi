@@ -7,6 +7,15 @@ mod master_background;
 #[path = "ppt_property_roundtrip/tabs.rs"]
 mod tabs;
 
+#[path = "ppt_property_roundtrip/paragraphs.rs"]
+mod paragraphs;
+
+#[path = "ppt_property_roundtrip/timing.rs"]
+mod timing;
+
+#[path = "ppt_property_roundtrip/effect_edits.rs"]
+mod effect_edits;
+
 #[path = "ppt_property_roundtrip/repeated_keys.rs"]
 mod repeated_keys;
 
@@ -870,7 +879,8 @@ fn text_ruler_keeps_relative_indent_and_refuses_unselected_paragraphs() {
     let failure = many
         .set(para, wire_entries(&["marginLeft=24pt"][..]))
         .unwrap_err();
-    assert_eq!(failure.code(), Code::UnsupportedCapability);
+    assert_eq!(failure.code(), Code::UnsupportedProperty);
+    assert_eq!(failure.property_wire(), Some("marginLeft"));
     assert_eq!(many.to_bytes().unwrap(), original);
     let both = set(&many, RECT, &["marginLeft=24pt", "indent=3pt"]);
     assert_eq!(props(&both, para)["indent"], "3pt");
@@ -962,7 +972,11 @@ fn an_empty_title_cannot_publish_invisible_ruler_changes() {
             file.set(path, wire_entries(&["marginLeft=18pt"][..]))
                 .unwrap_err()
                 .code(),
-            Code::UnsupportedCapability
+            if path.ends_with("paragraph[1]") {
+                Code::UnsupportedProperty
+            } else {
+                Code::UnsupportedCapability
+            }
         );
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
