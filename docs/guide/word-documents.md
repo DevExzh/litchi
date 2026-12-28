@@ -109,6 +109,27 @@ when the mark has formatting of its own. An empty paragraph keeps the
 formatting on its mark. Reading the paragraph does not return these keys: read
 its runs instead.
 
+To see where DOCX text gets its formatting, use `get` on the paragraph or
+run at the default depth. For example, `effective.size` might be `14pt`
+and `effective.size.src` might be `/styles/Heading1` or `/docDefaults`.
+A paragraph uses its first run or, if empty, its mark. Direct formatting
+appears under the ordinary key on the run. Only `effective.rtl` also
+reports a direct value and its path.
+
+The read-only `effective.*` keys cover size, bold, italic, color, underline,
+rtl and the font slots `font.ascii`, `font.hAnsi`, `font.eastAsia` and
+`font.cs`. Theme references resolve to typefaces and colors when available.
+On a style, read `effective.alignment`, `effective.direction`,
+`effective.highlight`, `effective.lineSpacing`, `effective.spaceBefore`,
+`effective.spaceAfter` and `effective.strike`. Append `.src` to any of
+these keys to identify the layer that supplied it. A selector such as
+`r[effective.bold=true]` finds runs that inherit bold.
+
+Runs with patterned shading also expose `shading.val`, `shading.fill`
+and `shading.color`. On an empty paragraph, `kern` reads the mark's
+kerning threshold in half-points. Use `markRPr.kern` to address the mark
+on any paragraph.
+
 A DOCX path can also name an element by the identifier stored in the file:
 `/body/p[@paraId=X]`, `/comments/comment[@commentId=N]`,
 `/footnote[@footnoteId=N]`, `/endnote[@endnoteId=N]`, `/bookmarkEnd[@id=N]`,

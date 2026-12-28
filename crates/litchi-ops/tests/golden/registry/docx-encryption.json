@@ -2371,6 +2371,134 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "kern": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.size.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.ascii": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.ascii.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.eastAsia.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.hAnsi": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.hAnsi.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.cs": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.cs.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.bold": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.bold.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.italic": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.italic.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.color.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.underline": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.underline.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.rtl": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.rtl.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -2966,12 +3094,154 @@
           "set": true,
           "get": true
         },
+        "shading.val": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading.fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
           "add": true,
           "set": true,
           "get": false
+        },
+        "effective.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.size.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.ascii": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.ascii.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.eastAsia.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.hAnsi": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.hAnsi.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.cs": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.font.cs.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.bold": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.bold.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.italic": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.italic.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.color.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.underline": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.underline.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.rtl": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.rtl.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -7220,6 +7490,92 @@
           "clearable": true,
           "add": true,
           "set": true,
+          "get": true
+        },
+        "effective.alignment": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.alignment.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.direction": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.direction.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.highlight": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.highlight.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.lineSpacing": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.lineSpacing.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.spaceBefore": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.spaceBefore.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.spaceAfter": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.spaceAfter.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.strike": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "effective.strike.src": {
+          "type": "string",
+          "add": false,
+          "set": false,
           "get": true
         }
       },
