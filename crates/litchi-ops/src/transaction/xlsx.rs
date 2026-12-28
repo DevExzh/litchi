@@ -5,6 +5,25 @@ use crate::format::xlsx::{BatchStage, Outcomes};
 use crate::{BatchItem, File};
 
 impl Edit {
+    pub(crate) fn import_xlsx_cells(
+        &mut self,
+        path: crate::path::PathArg<'_>,
+        props: &crate::Props<'_>,
+    ) -> crate::Result<()> {
+        self.flush_pending()?;
+        let limits = self.limits.with_snapshot_budget(
+            self.limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        self.execute(|file| {
+            let File::Xlsx(handle) = file else {
+                return Err(super::pending());
+            };
+            wrap_xlsx(handle, handle.import_cells(&path, props, &limits)?, ())
+        })
+    }
+
     pub(crate) fn shift_cells(
         &mut self,
         path: crate::path::PathArg<'_>,

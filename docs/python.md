@@ -418,6 +418,10 @@ with open("presentation.pptx", "rb") as f:
 - **`File.add_dynamic(parent, type, props=None, ...)`**: `add` for a kind known only at run time
 - **`File.remove(target)`**, **`File.move(path, to=None, index=, after=, before=)`**, **`File.swap(path, path2)`**: Structural edits; each returns the new `File`
 - **`File.edit(fn=None)`**: A transaction: an `Edit` (a context manager), or run `fn(edit)` and return its `Commit`
+- Use `deck.add("/", from_="/slide[1]", props={"name": "Summary"})` to copy
+  a PPTX slide. Both `File.add` and `Edit.add` also accept a top-level
+  drawing path with a slide as the parent. In a batch dictionary use
+  `"from"` in place of `"type"`. See [PPTX copies](cli.md#copy-slides-and-drawings-in-a-pptx-presentation).
 - **`File.batch(items, mode=BatchMode.Atomic)`** and **`File.apply(item)`** return
   a `Commit` with one `ItemResult` per command. Its `warnings` list contains
   an `ItemWarning` for each notice, with `code`, `message`, `property`,
