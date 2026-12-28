@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use litchi_core::RGBColor;
 use litchi_opc::{OpcPackage, PackURI};
 
+use super::ClickSite;
 use super::model::{
     Align, Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Bullet, Cell, Color,
     ColorScheme, Comment, Container, Crop, CustomShow, Dash, Deck, Direction, Effect, FieldKind,
@@ -20,6 +21,7 @@ use super::model::{
     TransitionEffect, Xfrm,
 };
 use super::tree::Element;
+mod drawing_details;
 mod media;
 pub use media::read_slide_content_with_media;
 mod table_style;
@@ -631,7 +633,7 @@ impl Reader<'_> {
                 let text = if modern {
                     comment
                         .child("txBody")
-                        .map(|body| self.body(body, None, None).text())
+                        .map(|body| self.body(body, None, None, None).text())
                         .unwrap_or_default()
                 } else {
                     comment
@@ -687,7 +689,7 @@ impl Reader<'_> {
         for shape in tree.children_named("sp") {
             let ph = shape.path(&["nvSpPr", "nvPr", "ph"]);
             if ph.and_then(|ph| ph.attr("type")) == Some("body") {
-                let body = self.body(shape.child("txBody")?, None, None);
+                let body = self.body(shape.child("txBody")?, None, None, None);
                 return (!body.is_empty()).then_some(body);
             }
         }
@@ -786,6 +788,13 @@ impl Reader<'_> {
             (Some(kind), Some(inherited)) => inherited.find(kind, ph_index).cloned(),
             _ => None,
         };
+        let site = match location {
+            Location::Shape {
+                container: Container::Slide(index),
+                ..
+            } => Some(ClickSite::shape(index, id)),
+            _ => None,
+        };
         let mut shape = match element.name.as_str() {
             "sp" => Shape::new(
                 id,
@@ -843,7 +852,12 @@ impl Reader<'_> {
                 } else {
                     match image {
                         Some(image) => Shape::new(id, ShapeKind::Picture { image, crop }),
-                        None => return Ok(None),
+                        None => {
+                            if let Some(props) = c_nv_pr {
+                                self.click_details(props, None, location, site);
+                            }
+                            return Ok(None);
+                        },
                     }
                 }
             },
@@ -902,6 +916,12 @@ impl Reader<'_> {
         shape.click = c_nv_pr
             .and_then(|c| c.child("hlinkClick"))
             .and_then(|link| self.link(link, owner));
+        if self.media.shared.is_some() {
+            self.drawing_effects(element, location);
+        }
+        if let Some(props) = c_nv_pr {
+            self.click_details(props, shape.click.as_ref(), location, site);
+        }
         if matches!(element.name.as_str(), "grpSp" | "graphicFrame") {
             return Ok(Some(shape));
         }
@@ -956,7 +976,12 @@ impl Reader<'_> {
         }
         if let Some(body) = element.child("txBody") {
             let level_style = self.effective_style(ph_type.as_deref(), from.as_ref(), context);
-            let mut text = self.body(body, Some(&level_style), Some(owner));
+            let mut text = self.body(
+                body,
+                Some(&level_style),
+                Some(owner),
+                Some((location, site)),
+            );
             if body
                 .child("bodyPr")
                 .is_some_and(|b| b.attributes.is_empty() && b.children.is_empty())
@@ -1024,7 +1049,19 @@ impl Reader<'_> {
                     cells.push(Cell {
                         text: cell
                             .child("txBody")
-                            .map(|body| self.body(body, None, Some(owner)))
+                            .map(|body| {
+                                let site = match location {
+                                    Location::Shape {
+                                        container: Container::Slide(slide),
+                                        ..
+                                    } => Some(ClickSite {
+                                        cell: Some((converted.rows.len(), cells.len())),
+                                        ..ClickSite::shape(slide, id)
+                                    }),
+                                    _ => None,
+                                };
+                                self.body(body, None, Some(owner), Some((location, site)))
+                            })
                             .unwrap_or_default(),
                         fill: properties.and_then(|p| self.fill_of(p, owner)),
                         grid_span: if cell.attr_bool("hMerge") == Some(true) {
@@ -1700,10 +1737,11 @@ impl Reader<'_> {
     /// A text body; `style` supplies inherited per-level formatting that
     /// fills what runs and paragraphs leave unstated.
     fn body(
-        &self,
+        &mut self,
         element: &Element,
         style: Option<&ListStyle>,
         owner: Option<&PackURI>,
+        target: Option<(Location, Option<ClickSite>)>,
     ) -> TextBody {
         let mut body = TextBody {
             props: element
@@ -1735,10 +1773,23 @@ impl Reader<'_> {
                     "fld" => (false, field_kind(run.attr("type").unwrap_or_default())),
                     _ => continue,
                 };
-                let mut run_props = run
-                    .child("rPr")
+                let local_props = run.child("rPr");
+                let mut run_props = local_props
                     .map(|r| self.run_props(r, owner))
                     .unwrap_or_default();
+                if let Some((location, site)) = target
+                    && let Some(props) = local_props
+                {
+                    self.click_details(
+                        props,
+                        run_props.link.as_ref(),
+                        location,
+                        site.map(|site| ClickSite {
+                            run: Some((body.paragraphs.len(), runs.len())),
+                            ..site
+                        }),
+                    );
+                }
                 fill_run(&mut run_props, &level_run);
                 runs.push(Run {
                     text: run.child("t").map(|t| t.text.clone()).unwrap_or_default(),

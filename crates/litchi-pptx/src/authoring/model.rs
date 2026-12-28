@@ -932,6 +932,14 @@ pub struct CustomShow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Subject {
+    /// A hyperlink or mouse-over action.
+    Hyperlinks,
+    /// Hyperlink hover text.
+    ScreenTips,
+    /// Alpha effects outside solid fills.
+    Transparency,
+    /// Outline properties not carried by the authoring model.
+    Outlines,
     /// Shapes and their geometry.
     Shapes,
     /// Text.

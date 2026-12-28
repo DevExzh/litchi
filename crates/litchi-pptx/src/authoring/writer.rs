@@ -12,9 +12,10 @@ use std::fmt::Write as _;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part as _};
 
+use super::ClickSite;
 use super::model::{
     Anchor, Arrow, ArrowHead, ArrowSize, Autofit, BodyProps, Cell, Color, Dash, Deck, Direction,
-    Fill, Geometry, Image, Layout, LayoutRole, Line, Link, ListStyle, Master, MediaKind, Paragraph,
+    Fill, Geometry, Image, Layout, LayoutRole, Line, Link, ListStyle, Master, MediaKind,
     PathCommand, PlaceholderKind, SchemeSlot, Shape, ShapeKind, Speed, Table, TextBody, Theme,
     Transition, TransitionEffect, Xfrm,
 };
@@ -482,7 +483,7 @@ impl Writer<'_> {
                 let mut notes_part = PartDraft::new(notes_name, ct::PML_NOTES_SLIDE);
                 notes_part.relate(rt::NOTES_MASTER, "../notesMasters/notesMaster1.xml", false);
                 notes_part.relate(rt::SLIDE, format!("../slides/slide{number}.xml"), false);
-                let body = self.text_body(notes, &mut notes_part, "p:txBody")?;
+                let body = self.text_body(notes, &mut notes_part, "p:txBody", None)?;
                 notes_part.body = format!(
                     "{DECL}<p:notes {NS}><p:cSld><p:spTree>{}{}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>",
                     group_header(),
@@ -704,8 +705,9 @@ impl Writer<'_> {
     ) -> Result<()> {
         let id = ids.take(shape.id);
         let name = shape.name.clone().unwrap_or_else(|| format!("Shape {id}"));
+        let site = ClickSite::shape(self.current_slide, shape.id);
         let mut click = match &shape.click {
-            Some(link) => link_xml("a:hlinkClick", link, part),
+            Some(link) => link_xml(link, part, self.shared.screen_tips.get(&site)),
             None if matches!(&shape.kind, ShapeKind::Opaque {
                 what: super::model::Opaque::Media, payload: Some(payload), ..
             } if payload.media_kind == Some(MediaKind::Audio)) =>
@@ -742,7 +744,7 @@ impl Writer<'_> {
             ShapeKind::Shape { text_box } => {
                 let sp_pr = self.sp_pr(shape, part)?;
                 let text = match &shape.text {
-                    Some(body) => self.text_body(body, part, "p:txBody")?,
+                    Some(body) => self.text_body(body, part, "p:txBody", Some(site))?,
                     None if *text_box || shape.placeholder.is_some() => empty_body(),
                     None => String::new(),
                 };
@@ -851,7 +853,7 @@ impl Writer<'_> {
             },
             ShapeKind::Table(table) => {
                 let xfrm = shape.xfrm.unwrap_or_default();
-                let body = self.table(table, part)?;
+                let body = self.table(table, part, site)?;
                 let _ = write!(
                     xml,
                     "<p:graphicFrame><p:nvGraphicFramePr>{c_nv_pr}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr>{nv_pr}</p:nvGraphicFramePr><p:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\">{body}</a:graphicData></a:graphic></p:graphicFrame>",
@@ -1072,14 +1074,14 @@ impl Writer<'_> {
         })
     }
 
-    fn table(&mut self, table: &Table, part: &mut PartDraft) -> Result<String> {
+    fn table(&mut self, table: &Table, part: &mut PartDraft, site: ClickSite) -> Result<String> {
         let mut xml = String::from("<a:tbl><a:tblPr firstRow=\"1\" bandRow=\"1\"/><a:tblGrid>");
         for width in &table.columns {
             let _ = write!(xml, "<a:gridCol w=\"{}\"/>", width.max(&0));
         }
         xml.push_str("</a:tblGrid>");
         let columns = table.columns.len();
-        for (height, cells) in &table.rows {
+        for (row, (height, cells)) in table.rows.iter().enumerate() {
             let _ = write!(xml, "<a:tr h=\"{}\">", height.max(&0));
             for column in 0..columns {
                 let default = Cell {
@@ -1104,7 +1106,15 @@ impl Writer<'_> {
                 let body = if cell.text.paragraphs.is_empty() {
                     "<a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang=\"en-US\"/></a:p></a:txBody>".to_owned()
                 } else {
-                    self.text_body(&cell.text, part, "a:txBody")?
+                    self.text_body(
+                        &cell.text,
+                        part,
+                        "a:txBody",
+                        Some(ClickSite {
+                            cell: Some((row, column)),
+                            ..site
+                        }),
+                    )?
                 };
                 let mut properties = String::new();
                 for (index, border) in cell.borders.iter().enumerate() {
@@ -1132,24 +1142,34 @@ impl Writer<'_> {
         body: &TextBody,
         part: &mut PartDraft,
         element: &str,
+        site: Option<ClickSite>,
     ) -> Result<String> {
         let mut xml = format!("<{element}>{}<a:lstStyle/>", body_pr(&body.props));
         if body.paragraphs.is_empty() {
             xml.push_str("<a:p><a:endParaRPr lang=\"en-US\"/></a:p>");
         }
-        for paragraph in &body.paragraphs {
-            xml.push_str(&self.paragraph(paragraph, part));
+        for (p, paragraph) in body.paragraphs.iter().enumerate() {
+            let mut converted = super::text::paragraph(paragraph, part);
+            if let Some(site) = site
+                && !self.shared.screen_tips.is_empty()
+            {
+                for (r, run) in converted.runs.iter_mut().enumerate() {
+                    if let Some(link) = &mut run.properties.hyperlink {
+                        link.tooltip = self
+                            .shared
+                            .screen_tips
+                            .get(&ClickSite {
+                                run: Some((p, r)),
+                                ..site
+                            })
+                            .cloned();
+                    }
+                }
+            }
+            let _ = dml_rich::write_paragraphs(&mut xml, std::slice::from_ref(&converted));
         }
         let _ = write!(xml, "</{element}>");
         Ok(xml)
-    }
-
-    fn paragraph(&mut self, paragraph: &Paragraph, part: &mut PartDraft) -> String {
-        let converted = super::text::paragraph(paragraph, part);
-        let mut xml = String::new();
-        // Every value the model holds is a valid DrawingML value.
-        let _ = dml_rich::write_paragraphs(&mut xml, std::slice::from_ref(&converted));
-        xml
     }
 }
 
@@ -1491,36 +1511,19 @@ fn body_pr(props: &BodyProps) -> String {
     xml
 }
 
-fn link_xml(element: &str, link: &Link, part: &mut PartDraft) -> String {
-    match link {
-        Link::Url(url) => {
-            let id = part.hyperlink(url);
-            format!("<{element} r:id=\"{id}\"/>")
-        },
-        Link::Slide(index) => {
-            let id = part.relate(
-                rt::SLIDE,
-                format!("../slides/slide{}.xml", index + 1),
-                false,
-            );
-            format!("<{element} r:id=\"{id}\" action=\"ppaction://hlinksldjump\"/>")
-        },
-        Link::NextSlide => {
-            format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=nextslide\"/>")
-        },
-        Link::PreviousSlide => {
-            format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=previousslide\"/>")
-        },
-        Link::FirstSlide => {
-            format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=firstslide\"/>")
-        },
-        Link::LastSlide => {
-            format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=lastslide\"/>")
-        },
-        Link::EndShow => {
-            format!("<{element} r:id=\"\" action=\"ppaction://hlinkshowjump?jump=endshow\"/>")
-        },
+fn link_xml(link: &Link, part: &mut PartDraft, tip: Option<&String>) -> String {
+    let link = super::text::hyperlink(link, part);
+    let id =
+        litchi_drawingml::text::body::raw::hyperlink_relationship_id(&link).unwrap_or_default();
+    let mut xml = format!(r#"<a:hlinkClick r:id="{id}""#);
+    if let Some(action) = link.action {
+        let _ = write!(xml, r#" action="{action}""#);
     }
+    if let Some(tip) = tip {
+        let _ = write!(xml, r#" tooltip="{}""#, escape(tip));
+    }
+    xml.push_str("/>");
+    xml
 }
 
 fn list_style(element: &str, style: &ListStyle, sizes: &[u32; 9]) -> String {

@@ -6,6 +6,8 @@ use std::collections::HashMap;
 /// Embedded parts indexed by source name, and the actions referring to them.
 #[derive(Debug, Default)]
 pub struct MediaAssets {
+    /// Screen tips for slide drawing clicks, independent of their destinations.
+    pub screen_tips: HashMap<ClickSite, String>,
     /// Each referenced resource is stored once, even across slides.
     pub parts: HashMap<String, Data>,
     /// Sound actions keyed by slide index and shape ID (zero for the slide).
@@ -39,4 +41,30 @@ pub enum SoundTrigger {
     },
     /// A trigger without a matching target operation, such as animation audio.
     Unsupported,
+}
+
+/// Where a click occurs on a slide. Shape and run clicks can coexist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ClickSite {
+    /// Zero-based slide index.
+    pub slide: usize,
+    /// Drawing identifier in the slide tree.
+    pub shape: u32,
+    /// Zero-based row and column for a table cell.
+    pub cell: Option<(usize, usize)>,
+    /// Zero-based paragraph and run for a text link.
+    pub run: Option<(usize, usize)>,
+}
+
+impl ClickSite {
+    /// The click on the drawing itself.
+    #[must_use]
+    pub const fn shape(slide: usize, shape: u32) -> Self {
+        Self {
+            slide,
+            shape,
+            cell: None,
+            run: None,
+        }
+    }
 }
