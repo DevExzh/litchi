@@ -282,6 +282,7 @@ fn decode_with_origin(
 mod choose;
 #[cfg(test)]
 mod class_tests;
+pub(crate) mod extension;
 pub(crate) mod legacy;
 mod operators;
 pub(crate) mod rule;
@@ -1462,9 +1463,22 @@ impl Encoder<'_> {
                 self.out.rgce.extend_from_slice(&[0, 0]);
             },
         }
-        let class = slot.function_class(Class::Value);
-        for argument in arguments {
-            self.emit(argument, slot.named_argument(class))?;
+        let signature = match function {
+            Function::Named(name) => extension::signature(extension::spelling(name)),
+            Function::Custom(_) => None,
+        };
+        // A reference returned through an operator inside SUM is consumed
+        // as an array. Directly inside SUM the reference itself is retained.
+        let class = match signature.map_or(Class::Value, |f| f.returns) {
+            Class::Reference if slot.reference_class() == Class::Value => slot.array_class(),
+            returns => slot.function_class(returns),
+        };
+        for (i, argument) in arguments.iter().enumerate() {
+            let place = signature.map_or_else(
+                || slot.named_argument(class),
+                |f| f.argument(slot, class, i),
+            );
+            self.emit(argument, place)?;
         }
         self.push(0x02 | class_bits(class));
         self.push(u8::try_from(arguments.len() + 1).unwrap_or(0));
