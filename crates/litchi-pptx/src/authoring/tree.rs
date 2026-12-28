@@ -387,7 +387,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_navigation_parts_need_namespace_tracking() {
+    fn skip_namespace_tracking_for_theme_colors() {
         assert!(!needs_relationships(br#"<a:schemeClr val="hlink"/>"#));
         let tree = Element::parse(br#"<p:custShowLst xmlns:p="p" xmlns:rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
             <p:custShow><p:sldLst><p:sld rel:id="ref"/></p:sldLst></p:custShow>
@@ -399,7 +399,7 @@ mod tests {
     fn picture_references_respect_local_bindings_without_clicks() {
         let tree = Element::parse(br#"<root xmlns:r="urn:other" xmlns:rel="http://purl.oclc.org/ooxml/officeDocument/relationships">
           <a:blip r:embed="wrong" rel:link="first"/>
-          <a:blip xmlns:img="http://schemas.openxmlformats.org/officeDocument/relationships" img:embed="second"/>
+          <a:blip xmlns:img="http://schemas.openxmlformats.org/officeDocument/2006/relationships" img:embed="second"/>
         </root>"#).unwrap();
         assert_eq!(tree.children[0].attr("r:embed"), None);
         assert_eq!(tree.children[0].attr("r:link"), Some("first"));
