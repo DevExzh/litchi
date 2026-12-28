@@ -207,3 +207,76 @@ fn word_limits_and_warning_retries_are_independent_of_key_order() {
         }
     }
 }
+
+const WORD: &[u8] = include_bytes!("../../../test-data/rtf/document-info/word.rtf");
+const LIBREOFFICE: &[u8] = include_bytes!("../../../test-data/rtf/document-info/libreoffice.rtf");
+
+#[test]
+fn unicode_info_survives_metadata_query_dump_and_edit() {
+    for (input, title, author) in [(WORD, "aα中😀", "Me"), (LIBREOFFICE, "Report 中", "Anna Ł")]
+    {
+        let file = open_bytes(input).unwrap();
+        let meta = file.metadata().unwrap().unwrap();
+        assert_eq!(meta.title.as_deref(), Some(title));
+        assert_eq!(meta.author.as_deref(), Some(author));
+        assert_eq!(root(&file)["title"], title);
+        assert_eq!(file.query("document[title]").unwrap().count(), 1);
+        assert_eq!(
+            file.set("/", wire_props! {"title"=>title,"author"=>author})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(FileFormat::Rtf)
+                .unwrap()
+                .batch(file.dump().unwrap().items(), mode)
+                .unwrap();
+            assert_eq!(root(replay.file()), root(&file));
+        }
+        let edited = file
+            .edit(|e| e.set("/", wire_props! {"title"=>"New"}).map(|_| ()))
+            .unwrap();
+        let bytes = edited.file().to_bytes().unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert!(text.contains(r"{\title New}"));
+        assert!(!text.contains(r"{\upr{\title"));
+        assert_eq!(root(edited.file())["author"], author);
+        assert_eq!(
+            edited
+                .patch()
+                .inverse()
+                .apply(edited.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input
+        );
+        let cleared = file
+            .set(
+                "/",
+                wire_props! {"title"=>litchi_ops::props::PropValue::Null},
+            )
+            .unwrap();
+        let bytes = cleared.to_bytes().unwrap();
+        assert!(
+            !std::str::from_utf8(&bytes)
+                .unwrap()
+                .contains(r"{\upr{\title")
+        );
+        assert!(root(&open_bytes(bytes).unwrap()).get("title").is_none());
+    }
+}
+
+#[cfg(feature = "conversion")]
+#[test]
+fn unicode_document_info_reaches_conversions() {
+    let file = open_bytes(LIBREOFFICE).unwrap();
+    for target in [FileFormat::Docx, FileFormat::Odt] {
+        let output = file.convert_to(target).unwrap().output;
+        let meta = open_bytes(output).unwrap().metadata().unwrap().unwrap();
+        assert_eq!(meta.title.as_deref(), Some("Report 中"), "{target:?}");
+        assert_eq!(meta.author.as_deref(), Some("Anna Ł"), "{target:?}");
+    }
+}
