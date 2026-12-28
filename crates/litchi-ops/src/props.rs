@@ -983,6 +983,7 @@ impl<'a> Props<'a> {
     #[cfg(any(
         feature = "doc",
         feature = "docx",
+        feature = "odp",
         feature = "odt",
         feature = "pptx",
         feature = "rtf",
