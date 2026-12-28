@@ -107,7 +107,7 @@ fn corner(text: &str) -> Option<(usize, bool)> {
     ((1..=3).contains(&letters)
         && (digits > 0 || row == column)
         && end == word(text)
-        && bytes.get(end) != Some(&b'('))
+        && !text[end..].trim_start().starts_with('('))
     .then_some((end, digits == 0))
 }
 

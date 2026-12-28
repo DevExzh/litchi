@@ -8,6 +8,7 @@ mod codec;
 mod model;
 mod package;
 mod pictures;
+mod sounds;
 #[cfg(test)]
 mod tests;
 

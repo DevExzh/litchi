@@ -37,7 +37,7 @@ mod formula_transfer;
 pub(crate) mod names;
 mod package;
 pub(crate) mod resources;
-mod scalar_sst;
+pub(crate) mod scalar_sst;
 pub mod structure;
 pub(crate) mod workbook;
 pub mod worksheet;

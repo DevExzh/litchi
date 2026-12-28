@@ -443,6 +443,17 @@ fn cell_spans_cover_a_rectangle_without_dropping_cell_text() {
                 .is_err()
         );
         let original = merged.to_bytes().unwrap();
+        assert!(
+            merged
+                .set(
+                    "/slide[1]/table[1]/tr[2]/tc[1]",
+                    props! {Key::wire("gridSpan")=>2}
+                )
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == original
+        );
         assert_eq!(
             merged.set(path, span()).unwrap().to_bytes().unwrap(),
             original
@@ -475,6 +486,14 @@ fn table_failures_identify_the_requested_fill_or_span() {
             .unwrap_err();
         assert_eq!(err.property_wire(), Some("bodyFill"));
         assert!(err.message().contains("no body rows"));
+        let err = file
+            .set(
+                cell,
+                props! {Key::wire("GridSpan")=>0,Key::wire("text")=>"invalid"},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some("GridSpan"));
         let merged = file.set(cell, props! {Key::wire("colspan") => 2}).unwrap();
         for (key, count) in [
             ("colspan", 3),
@@ -491,7 +510,7 @@ fn table_failures_identify_the_requested_fill_or_span() {
                 .set(cell, props! {Key::wire(key) => count})
                 .unwrap_err();
             assert_eq!(err.property_wire(), Some(key));
-            assert!(err.to_string().contains("overlaps"), "{err}");
+            assert!(err.to_string().contains("extends past"), "{err}");
         }
         let err = file
             .set(
@@ -662,5 +681,220 @@ fn slide_cell_coordinates_expand_to_row_and_cell_steps() {
             .unwrap();
         assert_eq!(text(&reopen(&edited, eager), canonical), "new");
         assert_eq!(text(&edited, "/slide[1]/table[1]/cell[2,1]"), "a2");
+    }
+}
+#[test]
+fn resize_each_axis_without_resetting_the_other() {
+    use litchi_ops::Key;
+    let path = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let right = "/slide[1]/table[1]/tr[1]/tc[2]";
+    let bottom = "/slide[1]/table[1]/tr[2]/tc[1]";
+    for eager in [false, true] {
+        let original = open(&fixture(), eager);
+        let mut file = original.clone();
+        for (key, n, w, h) in [
+            ("gridSpan", 2, true, false),
+            ("merge.down", 2, true, true),
+            ("merge.right", 0, false, true),
+            ("colspan", 2, true, true),
+            ("rowspan", 1, true, false),
+            ("gridspan", 1, false, false),
+        ] {
+            let set = |f: &File| f.set(path, props! {Key::wire(key)=>n}).unwrap();
+            let saved = set(&file);
+            let bytes = saved.to_bytes().unwrap();
+            file = open(&bytes, eager);
+            assert_eq!(prop(&file, path, "colspan").is_some(), w);
+            assert_eq!(prop(&file, path, "rowspan").is_some(), h);
+            assert_eq!(prop(&file, right, "hmerge").is_some(), w);
+            assert_eq!(prop(&file, bottom, "vmerge").is_some(), h);
+            assert!(set(&file).to_bytes().unwrap() == bytes);
+        }
+        for keys in [
+            ["gridSpan", "merge.right"],
+            ["merge.right", "gridSpan"],
+            ["colspan", "gridSpan"],
+        ] {
+            assert!(
+                file.set(path, props! {Key::wire(keys[0])=>2, Key::wire(keys[1])=>1})
+                    .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn overlaps_name_the_requested_axis_and_warning_mode_keeps_the_rest() {
+    use litchi_ops::{
+        BatchItem, BatchMode, Key, Props,
+        batch::{Options, Unsupported},
+    };
+    let file = open(&fixture(), false);
+    let path = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let file = file
+        .set(
+            "/slide[1]/table[1]/tr[1]/tc[2]",
+            props! {Key::wire("rowspan")=>2},
+        )
+        .unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(Props::from_wire([("GridSpan", "2"), ("text", "kept")]));
+    let err = file.apply(&item).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("GridSpan"));
+    let mut edge = item.clone();
+    edge.path = Some("/slide[1]/table[1]/tr[1]/tc[2]".into());
+    edge.props = Some(Props::from_wire([
+        ("Border.Left", "1pt solid 223344"),
+        ("text", "visible"),
+    ]));
+    let edited = file.apply_with(&edge, &warn).unwrap();
+    assert_eq!(
+        edited.value().warnings[0].property_wire(),
+        Some("Border.Left")
+    );
+    assert_eq!(
+        text(edited.file(), "/slide[1]/table[1]/tr[1]/tc[2]"),
+        "visible"
+    );
+    let saved = file.apply_with(&item, &warn).unwrap();
+    assert_eq!(text(saved.file(), path), "kept");
+    assert_eq!(saved.value().warnings[0].property_wire(), Some("GridSpan"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let items = [("rowspan", "2"), ("merge.down", "1")].map(|(key, n)| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(Props::from_wire([(key, n)]));
+            item
+        });
+        let batch = file.batch(items, mode).unwrap();
+        let undone = batch.patch().inverse().apply(batch.file()).unwrap();
+        assert!(undone.to_bytes().unwrap() == file.to_bytes().unwrap());
+        assert_eq!(prop(batch.file(), path, "rowspan"), None);
+        assert_eq!(
+            prop(batch.file(), "/slide[1]/table[1]/tr[2]/tc[1]", "vmerge"),
+            None
+        );
+    }
+}
+
+#[test]
+fn inserting_and_removing_inside_a_rectangle_updates_both_edges() {
+    use litchi_core::Position;
+    use litchi_ops::Key;
+    let file = open(&fixture(), false);
+    let anchor = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let merged = file
+        .set(
+            anchor,
+            props! {Key::wire("rowspan")=>2,Key::wire("gridspan")=>2},
+        )
+        .unwrap();
+    let insert = |file: &File, kind| {
+        file.add(
+            TABLE,
+            NewNode::wire(kind).at(Placement::Position(Position::new(1))),
+        )
+        .unwrap()
+        .file
+    };
+    let wide = insert(&merged, "col");
+    let tall = insert(&wide, "tr");
+    for (path, key) in [
+        ("/slide[1]/table[1]/tr[1]/tc[2]", "rowspan"),
+        ("/slide[1]/table[1]/tr[2]/tc[1]", "colspan"),
+    ] {
+        assert_eq!(prop(&tall, path, key).as_deref(), Some("3"));
+    }
+    for marker in ["vmerge", "hmerge"] {
+        assert_eq!(
+            prop(&tall, "/slide[1]/table[1]/tr[2]/tc[2]", marker).as_deref(),
+            Some("true")
+        );
+    }
+    for n in 1..=3 {
+        let smaller = tall.remove(format!("{TABLE}/col[{n}]").as_str()).unwrap();
+        let smaller = smaller.remove(format!("{TABLE}/tr[{n}]").as_str()).unwrap();
+        let split = smaller
+            .set(
+                anchor,
+                props! {Key::wire("colspan")=>1,Key::wire("rowspan")=>1},
+            )
+            .unwrap();
+        assert_eq!(prop(&split, anchor, "rowspan"), None);
+    }
+}
+
+#[test]
+fn table_extents_scale_unequal_rows_and_columns() {
+    use litchi_ops::props::wire_entries;
+    for eager in [true, false] {
+        let file = open(&fixture(), eager);
+        let file = file
+            .set(TABLE, wire_entries(["colWidths=1cm,3cm", "rowHeight=1cm"]))
+            .unwrap();
+        let file = file
+            .set("/slide[1]/table[1]/tr[2]", wire_entries(["height=2cm"]))
+            .unwrap();
+        let resized = file
+            .set(TABLE, wire_entries(["width=8cm", "height=6cm"]))
+            .unwrap();
+        let file = reopen(&resized, eager);
+        for (part, key, expected) in [
+            ("", "width", "8cm"),
+            ("", "height", "6cm"),
+            ("/col[1]", "width", "2cm"),
+            ("/col[2]", "width", "6cm"),
+            ("/tr[1]", "height", "2cm"),
+            ("/tr[2]", "height", "4cm"),
+        ] {
+            assert_eq!(
+                prop(&file, &format!("{TABLE}{part}"), key).as_deref(),
+                Some(expected)
+            );
+        }
+        let same = file
+            .set(TABLE, wire_entries(["height=6cm", "width=8cm"]))
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+        for keys in [
+            ["height=6cm", "rowHeight=2cm"],
+            ["width=8cm", "colWidths=2cm,3cm"],
+        ] {
+            for pair in [keys, [keys[1], keys[0]]] {
+                assert!(file.set(TABLE, wire_entries(pair)).is_err());
+            }
+        }
+    }
+}
+
+#[path = "pptx_table_rows/merges.rs"]
+mod merges;
+
+#[test]
+fn dump_restores_table_dimensions_and_text() {
+    use litchi_ops::{BatchMode, Key};
+    for eager in [false, true] {
+        let file = open(&fixture(), eager)
+            .set(
+                TABLE,
+                props! { Key::wire("style")=>"medium2-accent1",Key::wire("colWidths")=>"1in,2in" },
+            )
+            .unwrap();
+        let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+        let replay = blank
+            .batch(file.dump().unwrap().into_items(), BatchMode::Atomic)
+            .unwrap();
+        let restored = reopen(replay.file(), eager);
+        assert_eq!(text(&restored, "/slide[1]/table[1]/tr[2]/tc[2]"), "b2");
+        for key in ["height", "width", "colWidths", "rowHeight", "name"] {
+            assert_eq!(
+                prop(&restored, TABLE, key),
+                prop(&file, TABLE, key),
+                "{key}"
+            );
+        }
     }
 }

@@ -141,7 +141,7 @@ fn the_root_refuses_other_keys_by_name() {
 }
 
 #[test]
-fn warn_skips_the_other_root_keys_and_writes_the_metadata() {
+fn root_theme_and_metadata_are_applied_together() {
     let warn = Options::new().unsupported(Unsupported::Warn);
     for format in FORMATS {
         let file = create(format).expect("create");
@@ -156,21 +156,11 @@ fn warn_skips_the_other_root_keys_and_writes_the_metadata() {
         let commit = file
             .apply_with(&item, &warn)
             .unwrap_or_else(|error| panic!("{format:?}: {error}"));
-        let skipped: Vec<_> = commit
-            .value()
-            .warnings
-            .iter()
-            .map(|warning| warning.property_wire())
-            .collect();
-        if matches!(format, FileFormat::Docx | FileFormat::Pptx) {
-            assert!(skipped.is_empty());
-            assert_eq!(
-                root_value(commit.file(), "theme.color.dk1").as_deref(),
-                Some("#1A1A1A")
-            );
-        } else {
-            assert_eq!(skipped, [Some("theme.color.dk1")], "{format:?}");
-        }
+        assert!(commit.value().warnings.is_empty());
+        assert_eq!(
+            root_value(commit.file(), "theme.color.dk1").as_deref(),
+            Some("#1A1A1A")
+        );
         assert_eq!(metadata(commit.file()).title.as_deref(), Some("T"));
         assert_eq!(metadata(commit.file()).author.as_deref(), Some("Jane"));
         assert!(commit.diagnostics().changed(), "{format:?}");

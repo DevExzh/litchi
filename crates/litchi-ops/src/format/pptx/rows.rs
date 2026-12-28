@@ -5,8 +5,7 @@
 //! `cols` check; seed texts `c1`…`c20`) at a start, end or position
 //! placement or beside a sibling row; `set height` resizes it; `remove`
 //! deletes it. The frame's height follows the sum of the row heights, as
-//! OfficeCLI keeps it, and vertical merges stay consistent: a row is not
-//! inserted inside one, and removing a row shrinks the merges it is part of.
+//! OfficeCLI keeps it, and vertical merges grow or shrink when rows change inside them.
 //!
 //! `add(/slide[N], table, {rows, cols, data, x, y, width, height, name})`
 //! inserts a table (OfficeCLI's defaults: three by three, `data` rows split
@@ -17,6 +16,9 @@
 //! style switches.
 //!
 //! Source owners are promoted to an eager package, as column writes are.
+
+mod scale;
+pub(super) use scale::grid_matches;
 
 use std::sync::Arc;
 
@@ -147,6 +149,18 @@ fn style_id(name: &str) -> Result<String> {
     ))
 }
 
+pub(super) fn insertion_error(err: crate::Error, props: &Props<'_>) -> crate::Error {
+    if err.code() == Code::UnsupportedProperty
+        && let crate::error::Source::Pptx(litchi_pptx::Error::Refused(refusal)) = err.leaf()
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(refusal.operation()))
+    {
+        return err.with_property_wire(key.as_str());
+    }
+    err
+}
+
 pub(super) fn dimension_error(error: litchi_pptx::Error, property: &'static str) -> crate::Error {
     let error = super::write::native_error(error);
     if error.code() == Code::InvalidValue {
@@ -264,6 +278,9 @@ impl Pptx {
         let shape = table.handle.position().get();
         let source = self.editable_owner_for_write()?;
         let mut native = self.native_edit(&source, limits)?;
+        options
+            .scale(&table, &mut native, slide, shape, limits)
+            .map_err(|e| super::write::request::spelled(props, e))?;
         let grid = if options.needs_grid() {
             table.table_grid()?
         } else {
@@ -590,15 +607,17 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        let (commit, inserted) = self.change_rows(
-            &table,
-            Change::Insert {
-                position,
-                height,
-                texts,
-            },
-            limits,
-        )?;
+        let (commit, inserted) = self
+            .change_rows(
+                &table,
+                Change::Insert {
+                    position,
+                    height,
+                    texts,
+                },
+                limits,
+            )
+            .map_err(|err| insertion_error(err, node.props()))?;
         let inserted = inserted
             .ok_or_else(|| error(Code::InternalError, "missing grid insertion position"))?;
         let text = format!("{parent_path}/tr[{}]", inserted.get() + 1);
@@ -797,5 +816,81 @@ impl Pptx {
             .after
             .verify_inserted_drawing(&path, Kind::Table, id, 0)?;
         Ok((commit, path))
+    }
+}
+
+impl super::Node<'_> {
+    pub(crate) fn dump_table_index(&self) -> Option<&litchi_pptx::table::shape::TableIndex> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        tree.table_index().ok()
+    }
+
+    /// The table add verb trims each field and uses unescaped delimiters.
+    pub(crate) fn table_data(&self, add: &mut Props<'static>, data: String) -> Option<()> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        let table = tree.table_index().ok()?;
+        let options = TableOptions::parse(add, Operation::Add, &SemanticLimits::default()).ok()?;
+        let cols = options.cols? as usize;
+        let rows = options.rows?;
+        let max = i128::from(litchi_drawingml::coordinate::MAX_EMU);
+        if options
+            .row_height
+            .is_some_and(|h| h <= 0 || i128::from(h) * i128::from(rows) > max)
+            || options.widths.is_some_and(|w| {
+                w.len() != cols
+                    || w.iter().any(|&v| v <= 0)
+                    || w.iter().map(|&n| i128::from(n)).sum::<i128>() > max
+            })
+            || tree.table_grid().ok()??.iter().any(|&n| n as usize != cols)
+        {
+            return None;
+        }
+        // add defaults to a header and banded rows even if the source
+        // has no tblPr. The other switches default to off.
+        for name in ["firstRow", "bandedRows"] {
+            if add.get(crate::Key::wire(name)).is_none() {
+                add.push(crate::Key::wire(name), false);
+            }
+        }
+        if let Some(style) = table.properties().ok()?.and_then(|p| p.style_id.as_deref())
+            && let Ok(style) = style_id(style)
+        {
+            add.push(crate::Key::wire("style"), style);
+        }
+        if table.grid().ok()?.len() != rows as usize
+            || (0..rows as usize).any(|row| table.cell_count(row).ok() != Some(cols))
+        {
+            return None;
+        }
+        add.push(crate::Key::wire("data"), data);
+        Some(())
+    }
+
+    /// The cell texts as `data` spells them, if it can.
+    pub(crate) fn table_text(&self) -> Option<String> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        let table = tree.table_index().ok()?;
+        let mut data = String::new();
+        for row in 0..table.grid().ok()?.len() {
+            for col in 0..table.cell_count(row).ok()? {
+                let value = table.cell(row, col).ok()??.text().ok()?;
+                if value.contains([',', ';', '\r', '\n']) || value.trim() != value {
+                    return None;
+                }
+                if col > 0 {
+                    data.push(',');
+                } else if row > 0 {
+                    data.push(';');
+                }
+                data.push_str(&value);
+            }
+        }
+        Some(data)
     }
 }

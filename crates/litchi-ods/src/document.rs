@@ -12,6 +12,8 @@ mod bands;
 mod structure;
 pub use structure::ColumnEdit;
 mod chart;
+mod conditional;
+use crate::advanced::sheet_features::maps::Projection;
 mod drawing;
 
 use std::{
@@ -1022,6 +1024,10 @@ impl Package {
             package: Arc::clone(&before.package),
             before,
             steps: Vec::new(),
+            projection: Projection::default(),
+            map_names: OnceLock::new(),
+            added_rules: Vec::new(),
+            same_assignments: false,
             spliced_parts: BTreeSet::new(),
         })
     }
@@ -1224,6 +1230,11 @@ pub struct Edit {
     candidate: Arc<Vec<u8>>,
     package: Arc<Archive>,
     steps: Vec<Step>,
+    projection: Projection,
+    map_names: OnceLock<bool>,
+    // Staging step and first newly added position on its sheet.
+    added_rules: Vec<(usize, usize)>,
+    same_assignments: bool,
     spliced_parts: BTreeSet<String>,
 }
 
@@ -1254,6 +1265,17 @@ impl Edit {
                 self.before.xml_limits,
             )?;
             let mut edit = snapshot.edit();
+            edit.keep_map_rows = self
+                .before
+                .workbook
+                .get()
+                .is_some_and(|w| w.layout_index().has_rules())
+                || self
+                    .steps
+                    .iter()
+                    .any(|s| s.op.starts_with("conditional-format."));
+            edit.keep_map_rows = edit.keep_map_rows && self.maps_allowed();
+            let mapped = edit.keep_map_rows;
             update(&mut edit)?;
             let commit = edit.commit()?;
             if !commit.changed() {
@@ -1261,6 +1283,9 @@ impl Edit {
             }
             let provenance_spliced = commit.content_provenance_spliced();
             let target = commit.into_snapshot();
+            self.same_assignments = mapped
+                && self.steps.is_empty()
+                && conditional::same_assignments(snapshot.sheets(), target.sheets());
             let package = target.package_owner();
             Ok(Some((
                 package,
@@ -1888,8 +1913,18 @@ impl Edit {
         if edits.is_empty() {
             return Ok(());
         }
+        let insertions = edits
+            .iter()
+            .filter(|e| matches!(e, LogicalRowOperation::Insert { .. }))
+            .count();
         let bytes = crate::advanced::edit_logical_rows(
-            &self.candidate,
+            &self.rule_source(
+                sheet,
+                u32::try_from(insertions)
+                    .ok()
+                    .filter(|&n| n != 0)
+                    .map(crate::advanced::sheet_features::maps::Insert::Rows),
+            )?,
             sheet,
             edits,
             self.before.limits.package_bytes,
@@ -2151,11 +2186,18 @@ impl Edit {
         number_format: Option<&str>,
     ) -> FamilyResult<String> {
         let xml = self.package.content_xml();
-        let formats = crate::advanced::CellFormats::read(
+        let mut formats = crate::advanced::CellFormats::read(
             xml,
             self.package.styles_xml(),
             self.before.xml_limits,
         )?;
+        if base
+            .and_then(|name| formats.resolve(name))
+            .is_some_and(|style| style.has_maps())
+            && !self.maps_allowed()
+        {
+            formats.keep_producer_maps();
+        }
         let (name, markup) = formats.derive(xml, base, cell, text, attrs, number_format)?;
         if let Some(markup) = markup {
             let bytes = crate::advanced::insert_automatic_styles(
@@ -2348,15 +2390,7 @@ impl Edit {
         format: &crate::model::conditional_format::Format,
         style: &crate::advanced::sheet_features::FormatStyle,
     ) -> FamilyResult<usize> {
-        let (bytes, position) = crate::advanced::sheet_features::add_format(
-            &self.candidate,
-            sheet,
-            format,
-            style,
-            self.before.limits.package_bytes,
-        )?;
-        self.stage_feature("conditional-format.add", sheet, bytes)?;
-        Ok(position)
+        self.add_sheet_formats(sheet, std::slice::from_ref(format), style)
     }
 
     /// Replace the conditional format at `index` of a sheet.
@@ -2372,15 +2406,22 @@ impl Edit {
         format: &crate::model::conditional_format::Format,
         style: &crate::advanced::sheet_features::FormatStyle,
     ) -> FamilyResult<()> {
+        let mut notice = Projection {
+            skipped: !self.maps_allowed(),
+            ..Default::default()
+        };
         let bytes = crate::advanced::sheet_features::set_format(
-            &self.candidate,
+            &self.rule_source(sheet, None)?,
             sheet,
             index,
             format,
             style,
             self.before.limits.package_bytes,
+            &mut notice,
         )?;
-        Ok(self.stage_feature("conditional-format.set", sheet, bytes)?)
+        self.stage_feature("conditional-format.set", sheet, bytes)?;
+        self.projection.merge(notice);
+        Ok(())
     }
 
     /// Remove the conditional format at `index` of a sheet.
@@ -2389,13 +2430,20 @@ impl Edit {
     ///
     /// Returns an error for a missing format, bounds, or splice failure.
     pub fn remove_sheet_format(&mut self, sheet: &str, index: usize) -> FamilyResult<()> {
+        let mut notice = Projection {
+            skipped: !self.maps_allowed(),
+            ..Default::default()
+        };
         let bytes = crate::advanced::sheet_features::remove_format(
-            &self.candidate,
+            &self.rule_source(sheet, None)?,
             sheet,
             index,
             self.before.limits.package_bytes,
+            &mut notice,
         )?;
-        Ok(self.stage_feature("conditional-format.remove", sheet, bytes)?)
+        self.stage_feature("conditional-format.remove", sheet, bytes)?;
+        self.projection.merge(notice);
+        Ok(())
     }
 
     /// Add one content validation bound to cells of a sheet; returns its
@@ -2567,23 +2615,7 @@ impl Edit {
         spec: &crate::advanced::sheet_features::DrawingSpec,
         resource: Option<(Resource, Collision)>,
     ) -> FamilyResult<usize> {
-        let mut candidate = self.clone();
-        match (&spec.image, resource) {
-            (Some(path), Some((resource, collision))) if *path == resource.path => {
-                candidate.put_resource(resource, collision)?;
-            },
-            (None, None) => {},
-            _ => return invalid_family("ODS drawing image and resource disagree"),
-        }
-        let (bytes, position) = crate::advanced::sheet_features::add_drawing(
-            &candidate.candidate,
-            sheet,
-            spec,
-            candidate.before.limits.package_bytes,
-        )?;
-        candidate.stage_spliced("drawing.add", &spec.name, bytes)?;
-        *self = candidate;
-        Ok(position)
+        self.add_sheet_drawing_at(sheet, spec, resource, &Default::default())
     }
 
     /// Change the frame, end cell, name or alternative text of the drawing
@@ -2600,12 +2632,16 @@ impl Edit {
         index: usize,
         change: &crate::advanced::sheet_features::DrawingChange,
     ) -> FamilyResult<()> {
+        if change.end_cell.is_some() && !self.package.standard_drawing_prefixes() {
+            return Err(crate::advanced::sheet_features::drawing::unsupported_prefixes().into());
+        }
         let bytes = crate::advanced::sheet_features::set_drawing(
             &self.candidate,
             sheet,
-            kind,
-            index,
+            (kind, index),
             change,
+            &Default::default(),
+            self.package.standard_drawing_prefixes(),
             self.before.limits.package_bytes,
         )?;
         self.stage_spliced_family("drawing.set", sheet, bytes)
@@ -2623,24 +2659,29 @@ impl Edit {
         kind: crate::advanced::sheet_features::DrawingKind,
         index: usize,
     ) -> FamilyResult<()> {
-        let mut candidate = self.clone();
-        let (bytes, image) = crate::advanced::sheet_features::remove_drawing(
-            &candidate.candidate,
+        let (bytes, images, standard) = crate::advanced::sheet_features::remove_drawing(
+            &self.candidate,
             sheet,
             kind,
             index,
-            candidate.before.limits.package_bytes,
+            self.package.standard_drawing_prefixes(),
+            self.before.limits.package_bytes,
         )?;
-        candidate.stage_spliced("drawing.remove", sheet, bytes)?;
-        if let Some(path) = image
-            && !path.contains("://")
-            && candidate.package.package().has_file(&path)?
-            && refuse_referenced_removal(&candidate.package, &path).is_ok()
-        {
-            candidate.remove_resource(&path)?;
+        if !standard {
+            let mut candidate = self.clone();
+            candidate.stage_spliced("drawing.remove", sheet, bytes)?;
+            if let Some(path) = images.first()
+                && !path.contains("://")
+                && candidate.package.package().has_file(path)?
+                && refuse_referenced_removal(&candidate.package, path).is_ok()
+            {
+                candidate.remove_resource(path)?;
+            }
+            *self = candidate;
+            return Ok(());
         }
-        *self = candidate;
-        Ok(())
+        let bytes = litchi_odf_common::package::edit::prune_pictures(bytes, &images)?;
+        self.stage_structure("drawing.remove", sheet, bytes)
     }
 
     /// Replace or remove the typed sparkline-group catalog of one sheet.
@@ -3221,7 +3262,7 @@ impl Edit {
         Ok(self.commit_core(policy)?)
     }
 
-    pub(crate) fn commit_core(self, policy: SecurityWritePolicy) -> CoreResult<Commit> {
+    pub(crate) fn commit_core(mut self, policy: SecurityWritePolicy) -> CoreResult<Commit> {
         // Resource admission belongs to the first operation on an edit, not
         // to edit construction.  This also covers an untouched edit whose
         // first operation is commit, before a no-op snapshot is published.
@@ -3232,9 +3273,11 @@ impl Edit {
             return Ok(Commit {
                 snapshot: self.before,
                 patch,
+                displaced: String::new(),
                 diagnostics: Diagnostics::unchanged(self.steps.len()),
             });
         }
+        self.project_rules()?;
         let operation_count = self.steps.len();
         let content_provenance_spliced = self.spliced_parts.contains("content.xml");
         enforce_security_policy(&self.before, policy, &self.steps, &self.candidate)?;
@@ -3257,7 +3300,9 @@ impl Edit {
             diagnostics: Diagnostics::for_changed_commit(
                 operation_count,
                 content_provenance_spliced,
+                self.projection.skipped || !self.projection.displaced.is_empty(),
             ),
+            displaced: self.projection.displaced,
         })
     }
 
@@ -3559,6 +3604,7 @@ impl Patch {
         Ok(Commit {
             snapshot: target,
             patch: self.clone(),
+            displaced: String::new(),
             diagnostics: Diagnostics::patch_replay(self.changed()),
         })
     }
@@ -3840,6 +3886,7 @@ pub struct Commit {
     snapshot: Package,
     patch: Patch,
     diagnostics: Diagnostics,
+    displaced: String,
 }
 
 /// The bounded publication route observed by one unified ODS commit.
@@ -3868,6 +3915,7 @@ pub struct Diagnostics {
     changed: bool,
     candidate_reopened: bool,
     publication_route: PublicationRoute,
+    calc_only: bool,
 }
 
 impl Diagnostics {
@@ -3876,15 +3924,21 @@ impl Diagnostics {
             operation_count,
             changed: false,
             candidate_reopened: false,
+            calc_only: false,
             publication_route: PublicationRoute::NoOp,
         }
     }
 
-    const fn for_changed_commit(operation_count: usize, content_provenance_spliced: bool) -> Self {
+    const fn for_changed_commit(
+        operation_count: usize,
+        content_provenance_spliced: bool,
+        calc_only: bool,
+    ) -> Self {
         Self {
             operation_count,
             changed: true,
             candidate_reopened: true,
+            calc_only,
             publication_route: if content_provenance_spliced {
                 PublicationRoute::ProvenanceSplice
             } else {
@@ -3898,6 +3952,7 @@ impl Diagnostics {
             operation_count: 0,
             changed,
             candidate_reopened: changed,
+            calc_only: false,
             publication_route: PublicationRoute::PatchReplay,
         }
     }
@@ -3920,6 +3975,12 @@ impl Diagnostics {
         self.candidate_reopened
     }
 
+    /// Whether a conditional format was retained only in the Calc catalog.
+    #[must_use]
+    pub const fn calc_only(self) -> bool {
+        self.calc_only
+    }
+
     /// Publication route observed by the unified transaction.
     #[must_use]
     pub const fn publication_route(self) -> PublicationRoute {
@@ -3938,6 +3999,12 @@ impl Commit {
     #[must_use]
     pub const fn patch(&self) -> &Patch {
         &self.patch
+    }
+
+    /// Rules and ranges whose previous Excel maps no longer fit the sheet.
+    #[must_use]
+    pub fn displaced_rules(&self) -> &str {
+        &self.displaced
     }
 
     /// Content-free commit diagnostics suitable for benchmark attribution.
@@ -4283,60 +4350,75 @@ fn operation_direction(operation: &PatchOperation) -> Option<&str> {
 }
 
 fn known_operation(operation: &str) -> bool {
-    matches!(
-        operation,
-        "worksheet.edit"
-            | "definition.edit"
-            | "annotation.edit"
-            | "rdf.edit"
-            | "metadata.edit"
-            | "protection.edit"
-            | "data-pilot.edit"
-            | "tracked-change.edit"
-            | "chart.edit"
-            | "resource.put"
-            | "resource.remove"
-            | "cell.rich-text"
-            | "cell.formula"
-            | "cell.style"
-            | "row.insert"
-            | "row.remove"
-            | "row.logical-batch"
-            | "column.insert"
-            | "column.remove"
-            | "sheet.layout"
-            | "sheet.view"
-            | "sheet.insert"
-            | "sheet.remove"
-            | "sheet.move"
-            | "sheet.copy"
-            | "sheet.transfer"
-            | "style.put"
-            | "style-graph.put"
-            | "style-graph.replace"
-            | "style-graph.remove"
-            | "conditional-format.edit"
-            | "sparkline.edit"
-            | "drawing.put"
-            | "drawing.remove"
-            | "drawing-frame.put"
-            | "drawing-group.put"
-            | "drawing-geometry.put"
-            | "drawing-polygon.put"
-            | "chart-object.put"
-            | "form.edit"
-            | "form.bindings"
-            | "form.rich"
-            // The package routes of the former part families.
-            | "content-validation.edit"
-            | "content-validation.patch"
-            | "database-range.edit"
-            | "scenario.edit"
-            | "table-template.edit"
-            | "dde.edit"
-            | "sheet-metadata.edit"
-            | "settings.set"
-    )
+    static OPERATIONS: &[&str] = &[
+        "annotation.edit",
+        "cell.formula",
+        "cell.rich-text",
+        "cell.style",
+        "chart-object.put",
+        "chart.edit",
+        "column.insert",
+        "column.logical",
+        "column.remove",
+        "conditional-format.add",
+        "conditional-format.edit",
+        "conditional-format.remove",
+        "conditional-format.set",
+        "content-validation.add",
+        "content-validation.edit",
+        "content-validation.patch",
+        "content-validation.remove",
+        "content-validation.set",
+        "data-pilot.edit",
+        "data-style.patch",
+        "database-range.auto-filter",
+        "database-range.edit",
+        "dde.edit",
+        "definition.edit",
+        "drawing-frame.put",
+        "drawing-geometry.put",
+        "drawing-group.put",
+        "drawing-polygon.put",
+        "drawing.add",
+        "drawing.format",
+        "drawing.put",
+        "drawing.remove",
+        "drawing.set",
+        "extended-style-graph.put",
+        "extended-style-graph.replace",
+        "form.bindings",
+        "form.edit",
+        "form.rich",
+        "metadata.edit",
+        "page-break.set",
+        "protection.edit",
+        "rdf.edit",
+        "resource.put",
+        "resource.remove",
+        "row.insert",
+        "row.logical-batch",
+        "row.remove",
+        "scenario.edit",
+        "settings.set",
+        "sheet-metadata.edit",
+        "sheet.copy",
+        "sheet.insert",
+        "sheet.layout",
+        "sheet.move",
+        "sheet.remove",
+        "sheet.rename",
+        "sheet.transfer",
+        "sheet.view",
+        "sparkline.edit",
+        "style-graph.put",
+        "style-graph.remove",
+        "style-graph.replace",
+        "style.put",
+        "table-template.edit",
+        "tracked-change.edit",
+        "worksheet.edit",
+    ];
+    OPERATIONS.contains(&operation)
 }
 
 fn patch_effects(steps: &[Step]) -> Vec<String> {

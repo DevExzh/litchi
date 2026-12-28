@@ -14,6 +14,7 @@ use crate::{
 };
 use litchi_core::edit::RefusalKind;
 use litchi_ooxml_common::excel_key;
+use litchi_opc::PackURI;
 use litchi_sheet::{
     Cell, Rect,
     pivot::{self, Create, Display, Grid},
@@ -115,8 +116,15 @@ impl Package {
             target.worksheet(),
             None,
         )?;
-        let data = cells(&book, ordinal, &grid.areas, &[], grid.cells)?;
-        stage.replace_worksheet(&uri, data)?;
+        cells(
+            &mut stage,
+            &uri,
+            &book,
+            ordinal,
+            &grid.areas,
+            &[],
+            grid.cells,
+        )?;
         let (id, cache) = parts::cache(&mut stage, &source)?;
         let table = view::encode(
             &name,
@@ -223,19 +231,24 @@ fn within(areas: &[Rect], m: &crate::merged_cells::MergedCell) -> bool {
     })
 }
 
+/// Clear the cells of the `old` areas and write those of the new ones.
 fn cells(
+    stage: &mut Staged,
+    uri: &PackURI,
     book: &Workbook,
     ordinal: usize,
     areas: &[Rect],
     old: &[Rect],
     output: Vec<pivot::OutputCell>,
-) -> Result<Vec<u8>> {
+) -> Result<()> {
     let before = book.cell_values(ordinal)?;
     let mut clear = Vec::new();
+    let mut strings = false;
     for cell in before.cells() {
         let r = cell.reference();
         let at = Cell::at(r.row(), r.column())?;
         if old.iter().any(|a| a.contains(at)) {
+            strings |= matches!(cell.value(), Value::SharedStringIndex(_));
             clear.push(r);
         } else if areas.iter().any(|a| a.contains(at)) && !matches!(cell.value(), Value::Blank) {
             return Err(pivot::Error::Occupied(at).into());
@@ -265,18 +278,22 @@ fn cells(
         draft.insert(r, StyleIndex::new(style.unwrap_or(format))?, value)?;
     }
     let (_, patch) = draft.finish()?;
-    let data = patch.after();
+    let mut data = patch.after().to_vec();
     if !old.is_empty()
         && book
             .grid(book.catalog_position_for_worksheet(ordinal)?)?
             .is_some_and(|g| g.worksheet().merged_cells().iter().any(|m| within(old, m)))
     {
         let limits = book.raw_limits_value();
-        let mut block = Workbook::inspect_merge_block(data, limits)?;
+        let mut block = Workbook::inspect_merge_block(&data, limits)?;
         block.ranges.retain(|m| !within(old, m));
-        let (start, end) = block.edit_span(data, limits)?;
+        let (start, end) = block.edit_span(&data, limits)?;
         let replacement = Workbook::serialize_merge_block(&block.ranges, limits)?;
-        return Ok(crate::part_edit::splice(data, start..end, &replacement));
+        data = crate::part_edit::splice(&data, start..end, &replacement);
     }
-    Ok(data.to_vec())
+    stage.replace_worksheet(uri, data)?;
+    if strings {
+        stage.recount_strings(book)?;
+    }
+    Ok(())
 }

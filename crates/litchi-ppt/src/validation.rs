@@ -17,6 +17,7 @@ use litchi_ole_common::protection::is_protected_component;
 use std::{collections::HashMap, error::Error as StdError, fmt, sync::Arc};
 
 mod refused;
+mod sounds;
 
 const CFB: &str = "ppt.cfb.ingress";
 const HIERARCHY: &str = "ppt.storage.hierarchy";
@@ -905,6 +906,7 @@ pub fn validate_source(source: Arc<dyn ReadAt>, limits: Limits) -> Result<Valida
 
     if let Some(records) = records.as_deref() {
         let observation = inspect_records(records)?;
+        sounds::check(records, &mut issues, limits.report)?;
         if observation.document_count == 0 {
             push_issue(
                 &mut issues,
