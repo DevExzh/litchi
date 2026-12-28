@@ -44,6 +44,7 @@ impl Element {
         // attributes of every freeform vertex twice is expensive.
         let mut plain = Reader::from_reader(bytes);
         let mut scoped = needs_relationships(bytes).then(|| NsReader::strict(bytes));
+        let mut fixed = None;
         let mut stack: Vec<Element> = Vec::new();
         // Depth inside a discarded markup-compatibility branch.
         let mut skipping: usize = 0;
@@ -65,7 +66,20 @@ impl Element {
                     if elements > MAX_ELEMENTS || stack.len() >= MAX_DEPTH {
                         return Err(TreeError);
                     }
-                    let element = open(&start, scoped.as_ref())?;
+                    // Most slides declare every prefix on the root. Keep those
+                    // bindings but stop tracking scope on each vertex and run.
+                    if elements == 1
+                        && let Some(reader) = scoped.as_ref()
+                        && memchr::memmem::find(
+                            &bytes[reader.buffer_position() as usize..],
+                            b"xmlns",
+                        )
+                        .is_none()
+                    {
+                        plain = (**reader).clone();
+                        fixed = scoped.take();
+                    }
+                    let element = open(&start, scoped.as_ref().or(fixed.as_ref()))?;
                     if element.prefix == "mc" && element.name == "AlternateContent" {
                         let has_fallback = has_fallback(
                             bytes,
@@ -102,7 +116,7 @@ impl Element {
                     if elements > MAX_ELEMENTS {
                         return Err(TreeError);
                     }
-                    let element = open(&start, scoped.as_ref())?;
+                    let element = open(&start, scoped.as_ref().or(fixed.as_ref()))?;
                     if element.prefix == "mc" {
                         continue;
                     }
@@ -305,6 +319,7 @@ fn open(start: &BytesStart<'_>, reader: Option<&NsReader<&[u8]>>) -> Result<Elem
         // Canonicalize only bound relationships. In particular, a rebound
         // literal r: prefix must not select an unrelated image or slide.
         if let Some(reader) = reader
+            && key.len() >= 4
             && let Some((_, local)) = key.split_once(':')
             && let Some(canonical) = match local {
                 "id" if navigation => Some("r:id"),
@@ -404,6 +419,12 @@ mod tests {
         assert_eq!(tree.children[0].attr("r:embed"), None);
         assert_eq!(tree.children[0].attr("r:link"), Some("first"));
         assert_eq!(tree.children[1].attr("r:embed"), Some("second"));
+    }
+
+    #[test]
+    fn root_picture_binding_survives_alternate_content() {
+        let tree = Element::parse(br#"<root xmlns:mc="m" xmlns:x="http://purl.oclc.org/ooxml/officeDocument/relationships"><mc:AlternateContent><mc:Choice><a:blip x:embed="skip"/></mc:Choice><mc:Fallback><a:blip x:embed="keep"/></mc:Fallback></mc:AlternateContent></root>"#).unwrap();
+        assert_eq!(tree.children[0].attr("r:embed"), Some("keep"));
     }
 
     #[test]
