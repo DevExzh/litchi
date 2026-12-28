@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dumps preserve these settings when replay limits allow and warn about omissions.
+- DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
 - XLS cell formulas can reference other sheets, use workbook and sheet names, and call newer Excel functions such as `SUMIFS`, `IFERROR`, `TEXTJOIN`, `XLOOKUP` and `EOMONTH`. Dumps keep stored values when a formula cannot be replayed.
 - XLSX dumps replay supported conditional formats, hidden names, pictures and preset shapes. They keep cached array results, including empty strings, and skip trial replays when formatted grids and links fit. Near replay limits, they preserve cell formats and validation dependencies in each working batch mode and report omitted cells, notes, page breaks, hyperlinks and themes.
 - Copy slides and top-level drawings within a PPTX presentation with `add --from`, JSON `from` or Python’s `from_` argument. Slide copies keep SmartArt, editable charts and anchored comments.
