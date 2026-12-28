@@ -825,3 +825,20 @@ fn a_control_joins_the_first_table_paragraph_when_its_scope_is_unchanged() {
     let xml = doc_xml(&put(&source, "/revision", "action", "accept"));
     assert!(xml.contains("<w:tc><w:p><w:sdt><w:sdtContent><w:r><w:t>A</w:t></w:r></w:sdtContent></w:sdt><w:r><w:t>B</w:t></w:r></w:p>"),"{xml}");
 }
+
+#[test]
+fn bookmarks_around_a_control_paragraph_remain_around_its_runs() {
+    let start = r#"<w:bookmarkStart w:id="5" w:name="q"/>"#;
+    let end = r#"<w:bookmarkEnd w:id="5"/>"#;
+    let run = "<w:r><w:t>A</w:t></w:r>";
+    let a = marked_paragraph("del", run);
+    let file = open(
+        &format!(
+            "<w:sdt><w:sdtContent>{start}{a}{end}</w:sdtContent></w:sdt><w:p><w:r><w:t>B</w:t></w:r></w:p>"
+        ),
+        false,
+    );
+    let result = put(&file, "/revision", "action", "accept");
+    let xml = doc_xml(&result);
+    assert!(xml.contains(&format!("<w:p><w:sdt><w:sdtContent>{start}{run}{end}</w:sdtContent></w:sdt><w:r><w:t>B</w:t></w:r></w:p>")),"{xml}");
+}

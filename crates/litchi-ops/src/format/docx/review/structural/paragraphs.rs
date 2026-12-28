@@ -61,7 +61,7 @@ pub(super) fn merge_paragraphs(
             // A restored deletion or an untracked run must not become part
             // of the next paragraph when we remove the moved mark.
             if matches!(revision, R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo)
-                && !index.only_anchors(last)
+                && !index.only_anchors(last, index.paragraph_content(last))
             {
                 return Err(unsupported_kind(
                     revision,
@@ -180,10 +180,12 @@ impl Index<'_> {
         self.xml[range].iter().all(u8::is_ascii_whitespace)
     }
 
-    fn only_anchors(&self, p: usize) -> bool {
-        let mut content = self.paragraph_content(p);
-        for i in self.children(p) {
+    fn only_anchors(&self, parent: usize, mut content: Range<usize>) -> bool {
+        for i in self.children(parent) {
             let node = &self.elements[i];
+            if node.start >= content.end {
+                break;
+            }
             if node.end <= content.start {
                 continue;
             }
@@ -263,8 +265,8 @@ impl Index<'_> {
         let p = self.child(content, "p").ok_or_else(unsupported)?;
         let c = &self.elements[content];
         let node = &self.elements[p];
-        if !self.blank(c.head..node.start)
-            || !self.blank(node.end..c.tail)
+        if !self.only_anchors(content, c.head..node.start)
+            || !self.only_anchors(content, node.end..c.tail)
             || self.blank(self.paragraph_content(p))
             || [sdt, content, p]
                 .iter()
@@ -279,10 +281,11 @@ impl Index<'_> {
         let elements = &self.elements;
         let mut block = p;
         let mut owner = &elements[p];
-        if elements
-            .get(owner.after)
-            .is_none_or(|next| next.parent_start != owner.parent_start)
-            && let Some(parent) = owner.parent
+        if let Some(parent) = owner.parent
+            && matches!(elements[parent].kind, "sdtContent" | "customXml")
+            && elements[owner.after..elements[parent].after]
+                .iter()
+                .all(|n| n.kind == "anchor")
         {
             match elements[parent].kind {
                 "sdtContent" => {
