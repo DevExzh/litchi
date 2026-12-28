@@ -40,6 +40,37 @@ fn w3c_content_signatures_accept_broader_safe_forms() {
 }
 
 #[test]
+fn lambda_can_return_an_interval_with_or_without_a_domain() {
+    let bound = "<bvar><ci>x</ci></bvar>";
+    let interval = "<interval><cn>0</cn><ci>x</ci></interval>";
+    let generated = format!("<interval>{bound}<condition><true/></condition></interval>");
+    for tail in [
+        interval.to_owned(),
+        generated,
+        format!("{interval}<ci>x</ci>"),
+        format!("{interval}{interval}"),
+    ] {
+        let xml = format!(r#"<math xmlns="{NS}"><lambda>{bound}{tail}</lambda></math>"#);
+        let formula = create(&xml).unwrap();
+        assert_eq!(
+            open(formula.as_bytes())
+                .unwrap()
+                .formula()
+                .content_xml()
+                .unwrap(),
+            xml
+        );
+    }
+    for tail in [
+        "<condition><true/></condition>",
+        "<interval><cn>0</cn></interval>",
+    ] {
+        let xml = format!(r#"<math xmlns="{NS}"><lambda>{bound}{tail}</lambda></math>"#);
+        assert!(create(&xml).is_err(), "{xml}");
+    }
+}
+
+#[test]
 fn independent_recursive_grammar_satisfies_parse_package_and_reopen_properties() {
     let mut grammar = Grammar::new(0x6a09_e667_f3bc_c909);
     for case in 0..1_024_usize {
@@ -268,7 +299,7 @@ impl Grammar {
                 .to_string(),
             6 => {
                 let body = self.expression(depth - 1);
-                format!("<lambda><bvar><ci>x</ci></bvar><apply><plus/>{body}</apply></lambda>")
+                format!("<lambda><bvar><ci>x</ci></bvar>{body}</lambda>")
             },
             7 => self.collection("set", depth),
             8 => self.collection("list", depth),

@@ -535,18 +535,17 @@ fn validate_exact_content_expressions(element: &Element, expected: usize) -> Res
 fn validate_lambda(element: &Element) -> Result<()> {
     validate_no_character_data(element)?;
     let children: Vec<_> = element.children().collect();
-    let mut index = consume_bound_variables(&children, 0);
-    index = consume_domain_qualifier(&children, index);
-    if children.len() != index.saturating_add(1)
-        || !children
-            .get(index)
-            .is_some_and(|child| is_content_expression(child))
+    // MathML 3 §4.4.1.3 reserves the last child for the body. An interval
+    // in that position is an expression, even though it can also qualify a domain.
+    if let Some((body, prefix)) = children.split_last()
+        && is_content_expression(body)
+        && consume_domain_qualifier(prefix, consume_bound_variables(prefix, 0)) == prefix.len()
     {
-        return Err(invalid(
-            "MathML lambda permits bound variables, one optional domain qualifier, and one body expression",
-        ));
+        return Ok(());
     }
-    Ok(())
+    Err(invalid(
+        "MathML lambda permits bound variables, one optional domain qualifier, and one body expression",
+    ))
 }
 
 fn validate_list_or_set(element: &Element) -> Result<()> {
