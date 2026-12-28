@@ -3847,7 +3847,7 @@ fn reachable(adapter: Adapter, index: u16) -> bool {
         let mut depth = 1;
         stack[0] = root;
         seen[usize::from(root)] = true;
-        let mut found = false;
+        let mut found = adapter.format() == FileFormat::Rtf && target == usize::from(root);
         while depth > 0 {
             depth -= 1;
             let at = usize::from(stack[depth]);

@@ -607,7 +607,7 @@ fn dispatch(
         shift::remove(fmt, edit, item, props)?;
         return Ok(None);
     }
-    let op = admit(verb, item, format)?;
+    let op = admit_on(verb, item, format, Some(edit))?;
     edit.apply(op)
 }
 
@@ -617,6 +617,15 @@ pub(super) fn admit<'a>(
     verb: Verb,
     item: &'a BatchItem<'_>,
     format: Option<FileFormat>,
+) -> Result<BatchOp<'a>> {
+    admit_on(verb, item, format, None)
+}
+
+fn admit_on<'a>(
+    verb: Verb,
+    item: &'a BatchItem<'_>,
+    format: Option<FileFormat>,
+    edit: Option<&Edit>,
 ) -> Result<BatchOp<'a>> {
     item.validate()?;
     match verb {
@@ -671,7 +680,7 @@ pub(super) fn admit<'a>(
                 required(item.kind.as_deref(), "add requires type")?
             };
             let props = match item.props.as_ref() {
-                Some(props) => Some(text::add_text_props(format, kind, props)?),
+                Some(props) => Some(text::add_text_props(format, kind, props, edit)?),
                 None => None,
             };
             let at = placement(item, false)?;

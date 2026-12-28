@@ -569,6 +569,34 @@ A dump keeps one paragraph per note with the formatting that all its text
 shares, and warns when a note or link has more. A note or link with more
 than 1 MiB of text is left out with a warning.
 
+### Comments
+
+Add a `comment` under a paragraph and edit it at a path such as
+`/body/p[1]/comment[1]`. You can set `text`, `author`, `initials`, `date`
+(an ISO date or date and time) and `done` (also accepted as `resolved`).
+To reply, pass the original comment's numeric `id` as `parentId` on add.
+`anchoredTo` reports the path containing the start marker.
+
+By default a comment marks a point at the end of its paragraph. Pass
+`range=true` to cover the paragraph. `runStart` and `runEnd` count the runs
+before each marker, with zero at the paragraph start. For example, adding
+a comment under `/body/p[1]` with `runStart=1`, `endParagraph=2` and
+`runEnd=3` covers the rest of the first paragraph after its first run and
+the first three runs of the second. Removing the comment removes both
+markers and keeps the text they enclose. A dump keeps one unformatted
+paragraph per comment. When a range cannot be represented exactly, replay
+keeps a point comment and the dump warns. Dumps omit headings, including
+their comments and breaks, with a warning.
+
+If an element changes a namespace prefix or uses a local alias for a
+comment namespace, you can still add a plain comment and edit its text.
+Extended comment fields and ranges are unavailable. Removing a paragraph
+leaves any comment marker in a different paragraph in place. This can leave
+an end marker without its start.
+
+LibreOffice keeps reply threads and the resolved state. Word 2024 imports
+ODT replies as separate comments and discards the resolved state on save.
+
 ## DOCX pictures
 
 Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`
@@ -812,6 +840,31 @@ is refused.
 DOC dumps recreate headers, footers, fields, links, notes, breaks and
 contents tables. A warning names what a dump leaves out. If the commands for
 them would exceed the limits of one replay, the dump omits them and says so.
+
+## RTF document properties
+
+Read or edit the properties at `/`. To select a document by author, use
+`document[author=Ada]`. Use JSON `null` in a batch to clear a property.
+
+```sh
+litchi set report.rtf / --prop author=Ada --prop 'title=Annual report' --prop 'keywords=sales, annual'
+litchi get report.rtf / --depth 0
+```
+
+| Property | Values |
+|---|---|
+| `title`, `subject`, `author`, `category`, `lastModifiedBy` | Single-line text |
+| `description` | The comment shown in Word's document properties |
+| `extended.manager`, `extended.company` | Single-line text, also settable as `manager` and `company` |
+| `keywords` | A list or text separated by commas or semicolons |
+| `revisionNumber` | A whole number from 1 to 31681, returned as text |
+| `created`, `modified` | RFC 3339 or zone-less ISO 8601 dates and times from 1900 through 2411, to the minute |
+
+Word keeps 255 UTF-16 units per text property, including the separators
+between keywords, and 256 for `description`. RTF carries no time zone.
+Litchi converts offsets to UTC, treats zone-less times as UTC and returns
+times with a `Z` suffix. Changing a property leaves `modified` alone unless
+you set it. Dumps warn when a value cannot be replayed.
 
 ## Headers and footers in RTF documents
 

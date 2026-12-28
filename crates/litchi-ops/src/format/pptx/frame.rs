@@ -192,6 +192,33 @@ pub(super) const fn properties<const N: usize>(kind: Kind, props: &[PropSpec]) -
     result
 }
 
+// OPC checks the encoded value. Both frame setters use DrawingML's
+// double-quoted attribute spelling, even for single-quoted source XML.
+pub(crate) fn fits_attribute(value: &str) -> bool {
+    let limit = litchi_opc::SourceLimits::default().max_xml_attribute_bytes();
+    value.len() <= limit / 6 || attribute_bytes(value) <= limit
+}
+
+pub(crate) fn fits_property(key: &str, value: &crate::PropValue<'_>) -> bool {
+    let Some(text) = value.as_text() else {
+        return true;
+    };
+    match key {
+        "font" | "font.latin" | "font.ea" | "font.cs" | "lang" => {
+            !text.is_empty() && text.len() <= litchi_pptx::opened::MAX_TYPEFACE_BYTES
+        },
+        _ => fits_attribute(text),
+    }
+}
+
+pub(crate) fn attribute_bytes(value: &str) -> usize {
+    litchi_core::xml::AttributeEscapes::ALL
+        .decimal()
+        .pieces(value)
+        .map(str::len)
+        .sum()
+}
+
 pub(super) fn identity(value: &str, limits: &SemanticLimits) -> Result<String> {
     super::write::validate_text(value)?;
     if value.len() > 65_536 {

@@ -1551,6 +1551,17 @@ impl Edit {
                 "opened-presentation picture resource must use a /ppt/media/ part name",
             ));
         }
+        self.insert_picture(selected, name.as_ref(), preferred, Some(resource), bounds)
+    }
+
+    fn insert_picture(
+        &mut self,
+        selected: Slide,
+        name: &str,
+        preferred: PackURI,
+        resource: Option<&crate::media_parts::Resource>,
+        bounds: (i64, i64, i64, i64),
+    ) -> Result<u32> {
         let owner = self.working.get_part(&selected.part_name)?;
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
@@ -1560,24 +1571,23 @@ impl Edit {
             self.semantic_limits().media_parts(),
             self.working.read_limits(),
         )?;
-        let part_name = available_transfer_name(&preferred, &transfer_reservations(&self.working))?;
         let mut candidate = self.working.clone();
-        candidate.try_add_part(Box::new(BlobPart::new(
-            part_name.clone(),
-            resource.content_type.clone(),
-            resource.data.as_slice().to_vec(),
-        )))?;
+        let part_name = if let Some(resource) = resource {
+            let name = available_transfer_name(&preferred, &transfer_reservations(&self.working))?;
+            candidate.try_add_part(Box::new(BlobPart::new(
+                name.clone(),
+                resource.content_type.clone(),
+                resource.data.as_slice().to_vec(),
+            )))?;
+            name
+        } else {
+            preferred
+        };
         let target = part_name.relative_ref(selected.part_name.base_uri());
         let relationship_id = candidate
             .get_part_mut(&selected.part_name)?
             .relate_to(&target, conformance_image_relationship(conformance));
-        let fragment = picture_fragment(
-            name.as_ref(),
-            bounds,
-            shape_id,
-            &relationship_id,
-            conformance,
-        );
+        let fragment = picture_fragment(name, bounds, shape_id, &relationship_id, conformance);
         let xml = super::xml::append_shape_with_limit(
             candidate.get_part(&selected.part_name)?.blob(),
             fragment.as_bytes(),

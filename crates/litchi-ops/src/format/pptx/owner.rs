@@ -266,7 +266,10 @@ impl Pptx {
 
     // Inspect only slide relationships. Neither the notes XML nor its
     // dependencies are needed to report a page omitted from the dump.
-    fn slide_relationships(&self, position: usize) -> Option<&litchi_opc::Relationships> {
+    pub(super) fn slide_relationships(
+        &self,
+        position: usize,
+    ) -> Option<&litchi_opc::Relationships> {
         match &self.0.owner {
             PptxOwner::Eager(package) => Some(
                 super::eager_slide_part(self, package, position)

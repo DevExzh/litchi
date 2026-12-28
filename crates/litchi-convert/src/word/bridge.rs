@@ -57,6 +57,7 @@ pub(crate) fn record(notices: &[Notice], recorder: &mut Recorder<'_>) -> Result<
             Aspect::Text => Category::Text,
             Aspect::CharacterFormatting => Category::CharacterFormatting,
             Aspect::ParagraphFormatting => Category::ParagraphFormatting,
+            Aspect::FootnotesEndnotes => Category::FootnotesEndnotes,
             Aspect::Numbering => Category::Numbering,
             Aspect::Images => Category::Images,
             Aspect::Shapes => Category::Shapes,
@@ -74,6 +75,10 @@ pub(crate) fn record(notices: &[Notice], recorder: &mut Recorder<'_>) -> Result<
         };
         let location = match notice.place {
             Place::Paragraph { story: kind, index } => Location::Paragraph {
+                story: story(kind),
+                index,
+            },
+            Place::Note { story: kind, index } => Location::Note {
                 story: story(kind),
                 index,
             },
