@@ -167,8 +167,8 @@ impl Tables {
             if p.preferred_indent != expected.preferred_indent {
                 self.omit("table indent");
             }
-            // Justification source and cell override flags track provenance.
-            // The command supplies the resolved values, independent of source.
+            // The command supplies the resolved justification. A cleared
+            // cell side, in contrast, must still override the table line.
             expected.legacy_physical_justification = p.legacy_physical_justification;
             expected.modern_logical_justification = p.modern_logical_justification;
             expected.cell_properties.clear();
@@ -215,9 +215,12 @@ impl Tables {
                     self.omit("cell formatting");
                 }
                 expected.cell_properties.push(projected);
+                let mut edits = Props::new();
+                self.clears(cell_props, &expected, &mut edits);
                 for para in cell.paragraphs_including_nested() {
-                    self.paragraph(node, para, r, c);
+                    self.paragraph(node, para, &mut edits);
                 }
+                self.cell_edit(edits, r, c);
             }
             if p != &expected {
                 self.omit("row or table formatting");
@@ -265,7 +268,95 @@ impl Tables {
         Some((props, bytes))
     }
 
-    fn paragraph(&mut self, node: &Node<'_>, para: &litchi_doc::Paragraph, r: usize, c: usize) {
+    fn clears(
+        &mut self,
+        cell: &CellProperties,
+        table: &TableProperties,
+        edits: &mut Props<'static>,
+    ) {
+        let d = cell.direct_style;
+        if d.shading && cell.shading.is_none() && !cell.shading_inherits_from_style {
+            self.omit("cleared cell shading");
+        }
+        let b = &cell.borders;
+        let t = cell.border_type_overrides;
+        let h = table.border_horizontal.is_some();
+        let v = table.border_vertical.is_some();
+        // A missing border with a direct flag suppresses an inherited line.
+        // Without a matching table line the cell setter cannot store nil.
+        let mut side = |key: &'static str,
+                        direct,
+                        line: Option<litchi_doc::parts::tap::BorderStyle>,
+                        kind,
+                        inherited: bool| {
+            use litchi_doc::parts::tap::BorderType::None as Off;
+            if (direct && line.is_none_or(|b| b.border_type == Off)) || kind == Some(Off) {
+                if inherited && self.room_for_cell() {
+                    edits.push(Key::wire(key), "none");
+                } else {
+                    self.omit(key);
+                }
+            }
+        };
+        side(
+            "border.top",
+            d.border_top,
+            b.top,
+            t.top,
+            h || table.border_top.is_some(),
+        );
+        side(
+            "border.left",
+            d.border_left,
+            b.left,
+            t.left,
+            v || table.border_left.is_some(),
+        );
+        side(
+            "border.bottom",
+            d.border_bottom,
+            b.bottom,
+            t.bottom,
+            h || table.border_bottom.is_some(),
+        );
+        side(
+            "border.right",
+            d.border_right,
+            b.right,
+            t.right,
+            v || table.border_right.is_some(),
+        );
+        side(
+            "border.tl2br",
+            d.border_diagonal_down,
+            b.diagonal_down,
+            None,
+            false,
+        );
+        side(
+            "border.tr2bl",
+            d.border_diagonal_up,
+            b.diagonal_up,
+            None,
+            false,
+        );
+    }
+
+    // Each set retains both endpoints of a growing document. Bound the
+    // queue before allocating paths and property maps for thousands of cells.
+    fn room_for_cell(&self) -> bool {
+        let n = self.formatting.len();
+        n.saturating_mul(n)
+            .saturating_mul(super::limits::BODY_EDIT_BYTES)
+            <= SemanticLimits::default().max_snapshot_bytes()
+    }
+
+    fn paragraph(
+        &mut self,
+        node: &Node<'_>,
+        para: &litchi_doc::Paragraph,
+        props: &mut Props<'static>,
+    ) {
         let p = para.properties();
         if p.style_index.unwrap_or_default() != 0 {
             self.omit("paragraph style");
@@ -295,20 +386,13 @@ impl Tables {
         if ch.style_index.is_some() {
             self.omit("character style");
         }
-        // Each additional set retains both endpoints of a growing document.
-        // Limit the queue before allocating a path and a property map.
-        let n = self.formatting.len();
-        if n.saturating_mul(n)
-            .saturating_mul(super::limits::BODY_EDIT_BYTES)
-            > SemanticLimits::default().max_snapshot_bytes()
-        {
+        if !self.room_for_cell() || para.text().is_ok_and(str::is_empty) {
             if ch != &CharacterProperties::default() {
                 self.omit("character formatting");
             }
             return;
         }
         let mut expected = CharacterProperties::default();
-        let mut props = Props::new();
         if let Some(v) = ch.is_bold {
             props.push(Key::wire("bold"), v);
             expected.is_bold = Some(v);
@@ -330,13 +414,14 @@ impl Tables {
         if ch != &expected {
             self.omit("character formatting");
         }
+    }
+
+    fn cell_edit(&mut self, props: Props<'static>, r: usize, c: usize) {
         if props.is_empty() {
             return;
         }
-        if para.text().is_ok_and(str::is_empty)
-            || self.formatting.len() >= SemanticLimits::default().max_operations()
-        {
-            self.omit("character formatting");
+        if self.formatting.len() >= SemanticLimits::default().max_operations() {
+            self.omit("cell formatting");
             return;
         }
         let mut item = BatchItem::new("set");
@@ -363,7 +448,7 @@ impl Tables {
             // per-cell edits on a large table already near the history cap.
             if out.items.len() > start + count && !super::limits::certainly_fits(&out.items) {
                 out.items.truncate(start + count);
-                self.omit("character formatting");
+                self.omit("cell borders or character formatting");
             }
             if out.items.len() > start + count || !super::limits::certainly_fits(&out.items) {
                 // Insert backwards to preserve paragraph positions. Keep earlier
@@ -379,7 +464,7 @@ impl Tables {
                     &|items, _| super::limits::retained(items),
                     &mut |_, _, item| {
                         self.omit(if item.path.is_some() {
-                            "character formatting"
+                            "cell borders or character formatting"
                         } else {
                             "tables beyond replay limits"
                         })

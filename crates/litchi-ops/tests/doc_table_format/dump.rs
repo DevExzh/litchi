@@ -252,3 +252,100 @@ fn tables_in_a_formatted_body_survive_a_conservative_history_estimate() {
             .any(|item| item.kind.as_deref() == Some("table"))
     );
 }
+
+#[test]
+fn cleared_cell_lines_stay_off_over_direct_and_styled_borders() {
+    use litchi_ops::Props;
+    let mut b = Builder::new();
+    let mut style = StyleDefinition::new(StyleKind::Table, "Boxed");
+    style.property_sets[0] = vec![0x13, 0xd6, 48];
+    for _ in 0..6 {
+        style.property_sets[0].extend([255, 0, 0, 0, 8, 1, 0, 0]);
+    }
+    b.add_style(style).unwrap();
+    b.add_table(2, 2).unwrap();
+    let file = open_bytes(b.build().unwrap().to_bytes().unwrap()).unwrap();
+    let table = "/body/tbl[1]";
+    for setting in [("border.all", "single;8;FF0000"), ("style", "Boxed")] {
+        let lined = file.set(table, Props::from_wire([setting])).unwrap();
+        for (mask, key) in [
+            (1, "border.top"),
+            (2, "border.left"),
+            (4, "border.bottom"),
+            (8, "border.right"),
+            (15, "border.all"),
+        ] {
+            for token in ["nil", "none"] {
+                let source = lined
+                    .set(super::CELL, Props::from_wire([(key, token)]))
+                    .unwrap();
+                let dump = source.dump().unwrap();
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let back = create(FileFormat::Doc)
+                        .unwrap()
+                        .batch(dump.items(), mode)
+                        .unwrap();
+                    let package =
+                        litchi_doc::Package::from_bytes(&back.file().to_bytes().unwrap()).unwrap();
+                    let rows = package.document().tables().unwrap()[0].rows().unwrap();
+                    let cells = rows[0].cells().unwrap();
+                    let d = cells[1].properties().unwrap().direct_style;
+                    assert_eq!(
+                        [d.border_top, d.border_left, d.border_bottom, d.border_right],
+                        [1, 2, 4, 8].map(|side| mask & side != 0),
+                        "{setting:?} {key} {token}"
+                    );
+                    assert!(rows[0].properties().unwrap().border_right.is_some());
+                    assert!(!cells[0].properties().unwrap().direct_style.border_right);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn cleared_shading_and_diagonals_are_named_when_the_table_cannot_supply_them() {
+    use litchi_doc::parts::tap::{BorderStyle, BorderType, CellBorders, CellShading};
+    use litchi_ops::Props;
+    let line = Some(BorderStyle {
+        border_type: BorderType::Single,
+        width: 8,
+        color: None,
+        spacing: 0,
+        shadow: false,
+        frame: false,
+    });
+    let mut b = Builder::new();
+    let t = b.add_table(1, 2).unwrap();
+    b.set_table_row_formatting(
+        t,
+        0,
+        TableRow {
+            cells: vec![
+                TableCell {
+                    shading: Some(CellShading::default()),
+                    borders: CellBorders {
+                        diagonal_down: line,
+                        diagonal_up: line,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                2
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let file = open_bytes(b.build().unwrap().to_bytes().unwrap()).unwrap();
+    let file = file
+        .set(
+            super::CELL,
+            Props::from_wire([("border.tl2br", "nil"), ("border.tr2bl", "none")]),
+        )
+        .unwrap();
+    let report = warnings(&file);
+    for group in ["cell shading", "border.tl2br", "border.tr2bl"] {
+        assert!(report.contains(group), "{group}: {report}");
+    }
+}
