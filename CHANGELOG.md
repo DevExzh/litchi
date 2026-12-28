@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX, PPTX, XLSX and XLSB charts support manual plot, title and legend placement. XLSX dumps replay reproducible layouts with inline data.
 - DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
 - PPTX slides report transition speed, duration and Morph mode. Custom animation paths also appear under `d` and keep their original spelling when reapplied.
 - XLSX extended charts support chart and plot fills and borders, title formatting on existing Excel charts, and dump replay for reproducible charts with inline data.
@@ -17,6 +18,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS cell formulas can reference other sheets, use workbook and sheet names, and call newer Excel functions such as `SUMIFS`, `IFERROR`, `TEXTJOIN`, `XLOOKUP` and `EOMONTH`. Dumps keep stored values when a formula cannot be replayed.
 - XLSX dumps replay supported conditional formats, hidden names, pictures and preset shapes. They keep cached array results, including empty strings, and skip trial replays when formatted grids and links fit. Near replay limits, they preserve cell formats and validation dependencies in each working batch mode and report omitted cells, notes, page breaks, hyperlinks and themes.
 - Copy slides and top-level drawings within a PPTX presentation with `add --from`, JSON `from` or Python’s `from_` argument. Slide copies keep SmartArt, editable charts and anchored comments.
+- DOCX paragraphs, runs and styles expose inherited formatting and its source through `effective.*` keys. Runs also report patterned shading, and empty paragraphs report kerning.
 - DOC styles now support editing and replaying gallery visibility, priority, locking, vertical alignment, shading, line spacing, grid snapping and paragraph direction.
 - DOCX, PPTX, XLSX and XLSB charts accept seven named style presets on add and set. Explicit properties override the preset in either order.
 - XLSX workbooks gain an Office theme on the first colour or font edit. Sheets accept paper size and fit-to-page dimensions alongside margins, print titles and view settings. Dumps replay theme colours, fonts and page setup.
@@ -35,6 +37,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS users can insert sized or hidden rows and columns, edit named range scopes and comments, add typed cells with hyperlinks, read array formula ranges, create hidden sheets and control validation dropdowns.
 - XLSX users can sort and filter PivotTables, display percentages and running totals, repeat or merge labels, and separate row groups with blank lines.
 - Subtotal captions of XLSX and XLSB PivotTables now show dates as Excel does when a column mixes dates with other values.
+- ODT users can add, query and edit page and column breaks at paragraph boundaries. Dumps warn when replay limits omit breaks or when page styles or numbering restarts cannot be preserved.
+- ODT users can edit comments and replies across paragraphs. Dumps warn when a range becomes a point or replay limits prevent keeping a comment.
 - ODT and FODT users can set and replay script-specific default fonts, text and paragraph formatting, tab stops, hyphenation, line breaking, mirrored margins and gutters.
 - XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.
 - XLS cell formulas can use `TEXT`, `COUNTIF`, `SUMIF`, `INDEX`, `MATCH` and the other built-in functions of Excel 97.

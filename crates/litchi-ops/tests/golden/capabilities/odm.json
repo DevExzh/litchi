@@ -579,6 +579,10 @@
         {
           "element": "tab",
           "pathSegment": "tab"
+        },
+        {
+          "element": "break",
+          "pathSegment": "break"
         }
       ],
       "properties": {
@@ -866,6 +870,26 @@
         },
         "numId": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "breakBefore": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "breakAfter": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
           "add": true,
           "set": true,
           "get": true
@@ -1052,6 +1076,10 @@
         {
           "element": "tab",
           "pathSegment": "tab"
+        },
+        {
+          "element": "break",
+          "pathSegment": "break"
         }
       ],
       "properties": {
@@ -1339,6 +1367,26 @@
         },
         "numId": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "breakBefore": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "breakAfter": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
           "add": true,
           "set": true,
           "get": true
@@ -3234,10 +3282,64 @@
         "author": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "date": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "initials": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "done": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "parentId": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "runStart": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "range": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "runEnd": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "endParagraph": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "anchoredTo": {
           "type": "string",
           "add": false,
           "set": false,
@@ -5456,6 +5558,59 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "odm",
+      "element": "break",
+      "parent": [
+        "paragraph",
+        "heading"
+      ],
+      "elementAliases": [
+        "br",
+        "pagebreak"
+      ],
+      "operations": {
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/break[M]"
+        ]
+      },
+      "properties": {
+        "breakType": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -5479,13 +5634,6 @@
       "code": "unsupported_capability",
       "followUp": "follow-up: ODT tracked changes as revision nodes",
       "reason": "the ODT body index skips text:tracked-changes"
-    },
-    {
-      "subject": "element",
-      "element": "break",
-      "code": "unsupported_capability",
-      "followUp": "ODT body index",
-      "reason": "the ODT body index does not model this element yet"
     },
     {
       "subject": "element",
