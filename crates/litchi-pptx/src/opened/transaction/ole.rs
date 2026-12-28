@@ -15,6 +15,7 @@ use crate::{Error, Result};
 
 pub(super) struct Frame<'a> {
     pub(super) name: &'a str,
+    pub(super) preview_id: u32,
     pub(super) alt: Option<&'a str>,
     pub(super) label: &'a str,
     pub(super) bounds: (i64, i64, i64, i64),
@@ -60,7 +61,7 @@ impl Frame<'_> {
             cy = cy,
             uri = uri,
             object_id = object_id,
-            preview = picture_xml(self.bounds, self.name, image_id, None),
+            preview = picture_xml(self.bounds, self.name, image_id, self.preview_id, None),
             prog_id = self.prog_id,
             label = self.label,
         )
@@ -70,6 +71,7 @@ fn picture_xml(
     (x, y, cx, cy): (i64, i64, i64, i64),
     name: &str,
     image_id: &str,
+    preview_id: u32,
     standalone: Option<Conformance>,
 ) -> String {
     let bindings = standalone.map_or_else(String::new, |kind| {
@@ -78,10 +80,11 @@ fn picture_xml(
     });
     format!(
         concat!(
-            r#"<p:pic{bindings}><p:nvPicPr><p:cNvPr id="0" name="{name}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+            r#"<p:pic{bindings}><p:nvPicPr><p:cNvPr id="{preview_id}" name="{name}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
             r#"<p:blipFill><a:blip r:embed="{image_id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
             r#"<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
         ),
+        preview_id = preview_id,
         bindings = bindings,
         name = escape_attribute(name),
         image_id = image_id,
@@ -199,18 +202,23 @@ impl Edit {
         prog_id: &str,
         preview: Option<&Resource>,
     ) -> Result<(u32, usize)> {
+        let slide = self.resolve_slide(slide.into())?.part_name;
         self.check_embedding(Some(content), Some(prog_id), preview)?;
         validate_bounds(bounds, "ole")?;
         validate_shape_text(name, self.source_ref()?.limits, "object name")?;
         if let Some(alt) = alt {
             validate_shape_text(alt, self.source_ref()?.limits, "object description")?;
         }
-        let slide = self.resolve_slide(slide.into())?.part_name;
         let xml = self.working.get_part(&slide)?.blob();
         let limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, limits)?;
-        let shape_id = super::shape_id_floor(&scene, xml)?
-            .checked_add(1)
+        // Removal proves uniqueness across the raw tree, including the
+        // hidden preview. Keep the frame highest for later visible shapes.
+        let mut highest = 1;
+        let reference = super::visit_shape_ids(xml, |id| highest = highest.max(id), |_| {})?;
+        let shape_id = highest
+            .max(reference.unwrap_or(1))
+            .checked_add(2)
             .ok_or_else(|| invalid("OLE shape ID overflow"))?;
         let ordinal = scene
             .roots()
@@ -234,6 +242,7 @@ impl Edit {
             conformance_image_relationship(conformance),
         )?;
         let frame = Frame {
+            preview_id: shape_id - 1,
             name,
             alt,
             label: prog_id,
@@ -266,8 +275,8 @@ impl Edit {
         prog_id: Option<&str>,
         preview: Option<&Resource>,
     ) -> Result<bool> {
-        self.check_embedding(content, prog_id, preview)?;
         let slide = self.resolve_slide(slide.into())?.part_name;
+        self.check_embedding(content, prog_id, preview)?;
         let owner = self.working.get_part(&slide)?;
         let xml = owner.blob();
         let limits = self.semantic_limits().shape();
@@ -417,7 +426,7 @@ impl Edit {
                         + obj.element.start;
                     splice.replace(
                         close..close,
-                        picture_xml((x, y, cx, cy), "", &new_id, Some(conformance)),
+                        picture_xml((x, y, cx, cy), "", &new_id, 0, Some(conformance)),
                     );
                 }
                 changed = true;

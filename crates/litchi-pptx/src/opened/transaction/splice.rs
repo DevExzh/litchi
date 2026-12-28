@@ -6,7 +6,7 @@ use std::ops::Range;
 /// Replacements of byte ranges of one slide, applied in one pass.
 #[derive(Default)]
 pub(super) struct Splice {
-    edits: Vec<(Range<usize>, String)>,
+    pub(super) edits: Vec<(Range<usize>, String)>,
 }
 
 impl Splice {

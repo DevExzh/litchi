@@ -723,7 +723,7 @@ impl SourceSlide {
             };
             match self.owner.package.part(&name) {
                 Ok(part) => Ok(Some(part)),
-                Err(litchi_opc::OpcError::PartNotFound(_)) => Ok(None),
+                Err(OpcError::PartNotFound(_)) => Ok(None),
                 Err(error) => Err(error.into()),
             }
         })

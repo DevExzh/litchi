@@ -434,6 +434,7 @@ impl Edit {
         let fragment = super::ole::Frame {
             name: &name,
             alt: None,
+            preview_id: 0,
             label: "Equation",
             bounds: (x, y, cx, cy),
             prog_id: target.prog_id(),
