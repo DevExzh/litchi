@@ -258,3 +258,25 @@ fn formatted_cells_and_list_paragraphs_keep_their_story_without_a_trial() {
         }
     }
 }
+
+#[test]
+fn mixed_stories_need_only_the_uncertain_best_effort_replay() {
+    // Repeated tab stops keep the actual edits small while the upper
+    // bound reserves a full stop list for each. The final paragraphs
+    // share one atomic step but push the separate bound over the limit.
+    let paragraph = json!({"command":"add","parent":"/body","type":"paragraph"});
+    let mut commands = vec![json!({"command":"meta","dumpVersion":2}), paragraph.clone()];
+    let tabs = json!({"command":"set","path":"/body/p[1]","props":{"tabs":"720:left"}});
+    commands.extend(std::iter::repeat_n(tabs, 243));
+    commands.extend(std::iter::repeat_n(paragraph, 8));
+    let ordinary = commands.len();
+    let link = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:hyperlink w:anchor="here"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>"#;
+    let tag = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:smartTag w:uri="u" w:element="e"><w:r><w:t>tag</w:t></w:r></w:smartTag></w:p>"#;
+    commands.push(json!({"command":"import","path":"/","type":"wordStories","props":{"block/10":link,"block/11":tag}}));
+    let mut items = parse(&commands);
+    let bytes = link.len() + tag.len() + "block/10block/11".len();
+    REPLAYS.set(0);
+    assert!(fits(&mut items, ordinary, bytes, Selection::All));
+    assert_eq!(REPLAYS.get(), 1);
+    assert_eq!(items.last().unwrap().command, "import");
+}

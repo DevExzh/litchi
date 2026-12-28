@@ -418,11 +418,12 @@ pub(super) fn fits(
         return (!near.atomic || replays(items, ordinary, BatchMode::Atomic))
             && (!near.best_effort || replays(items, ordinary, BatchMode::BestEffort));
     }
-    // With a mixed import, retrying after a refusal would also have to
-    // prove the original anchors fit, at different positions. Spend the
-    // trial on those anchors alone. Keep the same work bound for an
-    // independent import whose prefix alone would need a separate trial.
-    if selection == Selection::All || trial::far(together, limit) {
+    // After an atomic refusal a mixed import would need another trial
+    // for the original anchors at different positions. Spend that trial
+    // on the anchors alone. An independent import also yields if even
+    // its prefix would need a separate atomic trial. A best-effort
+    // refusal in the prefix doesn't disqualify the import.
+    if near.atomic && (selection == Selection::All || trial::far(together, limit)) {
         return false;
     }
     let mut ranks = vec![0; count];
