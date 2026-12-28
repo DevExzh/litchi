@@ -646,9 +646,21 @@ later does not change that copy; a spreadsheet program refreshes it. Add a
 `/Sheet1/chart[1]/series[1]`, and scales and gridlines at
 `/Sheet1/chart[1]/axis[1]`. Renaming a worksheet updates the ranges.
 
+For `waterfall`, `funnel`, `boxWhisker`, `histogram`, `pareto`, `treemap`
+and `sunburst`, use `chartFill` or `chartareafill` for the whole chart and
+`plotFill` or `plotareafill` for its plot. Both accept an opaque colour such as
+`FAFAFA`, a gradient such as `FFFFFF-CCDDFF:45`, or `none`. Use
+`chartArea.border=4472C4:2` and `plotArea.border=A5A5A5:1:dash` for borders.
+The width is in points. Read them as `chartborder` and `plotborder` and
+set either to `none` to remove it. On a chart with a title, use
+`title.font=Georgia`, `title.size=16pt`, `title.color=114477` and
+`title.bold=true`.
+
 An XLSB dump replays the charts that `add` can build with exactly the same
 content. It warns once per sheet about others, such as charts from another
-program or with values from formulas. An XLSX dump omits charts.
+program or with values from formulas. An XLSX dump also replays extended
+charts with inline data when it can reproduce their markup and placement.
+It warns about other charts.
 
 ## Excel rule formulas
 

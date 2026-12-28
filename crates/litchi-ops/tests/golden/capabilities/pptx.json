@@ -723,6 +723,29 @@
           "set": true,
           "get": true
         },
+        "transitionDuration": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "transitionSpeed": {
+          "type": "enum",
+          "values": [
+            "fast",
+            "med",
+            "slow"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "morphMode": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "notes": {
           "type": "string",
           "add": false,
@@ -3455,6 +3478,7 @@
     {
       "format": "pptx",
       "element": "chart",
+      "note": "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Other chart settings depend on the family and available axes.",
       "parent": [
         "slide",
         "group",
@@ -4116,13 +4140,13 @@
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "plotborder": {
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "roundedCorners": {
           "type": "bool",
@@ -7552,6 +7576,12 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "d": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         }
       },

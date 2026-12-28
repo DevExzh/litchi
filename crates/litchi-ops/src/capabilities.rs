@@ -3123,6 +3123,14 @@ impl Element {
                 "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
             ),
             ElementKind::Ptab => Some("Only tabs in direct paragraph runs are listed."),
+            #[cfg(feature = "docx")]
+            ElementKind::Chart if self.adapter == Adapter::Docx => Some(crate::format::chart::NOTE),
+            #[cfg(feature = "pptx")]
+            ElementKind::Chart if self.adapter == Adapter::Pptx => Some(crate::format::chart::NOTE),
+            #[cfg(feature = "xlsx")]
+            ElementKind::Chart if self.adapter == Adapter::Xlsx => Some(crate::format::chart::NOTE),
+            #[cfg(feature = "xlsb")]
+            ElementKind::Chart if self.adapter == Adapter::Xlsb => Some(crate::format::chart::NOTE),
             _ => None,
         }
     }
@@ -3839,7 +3847,7 @@ fn reachable(adapter: Adapter, index: u16) -> bool {
         let mut depth = 1;
         stack[0] = root;
         seen[usize::from(root)] = true;
-        let mut found = false;
+        let mut found = adapter.format() == FileFormat::Rtf && target == usize::from(root);
         while depth > 0 {
             depth -= 1;
             let at = usize::from(stack[depth]);

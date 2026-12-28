@@ -46,6 +46,10 @@ pub(super) fn check_clear(
     let allowed: &[&str] = match local {
         "vMerge" | "hMerge" | "gridBefore" | "gridAfter" => &["val"],
         "wBefore" | "wAfter" | "tblCellSpacing" => &["w", "type"],
+        "framePr" => &[
+            "w", "h", "x", "y", "hSpace", "vSpace", "hAnchor", "vAnchor", "wrap", "dropCap",
+            "lines",
+        ],
         "cnfStyle" => &crate::properties::conditional::FLAGS,
         "shd" => &[
             "val",
