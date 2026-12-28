@@ -17,6 +17,19 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 `Sheet1!B2` form is accepted too). Cells take `value` and `formula`
 properties.
 
+In XLSX, set `arrayformula` to an expression without a leading `=` to
+enter a classic Excel array. For example, set `arrayformula=A1:A3*2` on
+`/Sheet1/B1:B3`, or use `/Sheet1/B1` with `ref=B1:B3`. For a single
+cell, omit `ref`. You can also add a `cell` with these properties if the
+entire range is vacant. The anchor reports `arrayformula=true`, the
+expression in `formula` and the range in `arrayref`. Use the entire range
+to replace the formula, set `clear=true` or remove the cells. Litchi
+preserves existing dynamic arrays with Excel cell metadata.
+
+With the `eval` feature, Litchi stores results for scalar expressions and
+elementwise arithmetic on matching ranges. Other expressions are left for
+Excel to calculate when it opens the workbook.
+
 ODS files store formulas in the OpenFormula syntax, with brackets around
 references and `;` between arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`.
 You can write a formula in this syntax or the way Excel shows it:

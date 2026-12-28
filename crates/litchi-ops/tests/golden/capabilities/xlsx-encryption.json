@@ -916,8 +916,8 @@
         },
         "arrayformula": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "arrayref": {
@@ -1438,7 +1438,7 @@
         "ref": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         }
       },
@@ -1989,7 +1989,13 @@
         "ref": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": false
+        },
+        "arrayformula": {
+          "type": "string",
+          "add": false,
+          "set": true,
           "get": false
         },
         "sortHeader": {
