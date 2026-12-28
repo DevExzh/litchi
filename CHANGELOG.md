@@ -575,6 +575,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Best-effort batches share undo history across consecutive PPTX shape edits and DOC paragraph additions and formatting. Each missing shape keeps its own error. Formatting an empty shape reports a change only when its bytes change.
 - Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
 - PPTX batches replay text boxes and append formatted runs to a paragraph faster, using less undo history.
 - **CLI behaviour changed.** In XLSX, XLSB, XLS, ODS and Numbers, `--prop value=3` now writes a number. Use `--prop type=string` or a cell already formatted as Text to keep the original digits.
