@@ -867,3 +867,17 @@ fn conflicting_table_binding_cannot_hide_new_cells_or_end_markers() {
 mod numbering;
 #[path = "picture_frames/relocation.rs"]
 mod relocation;
+
+#[test]
+fn alternative_images_share_one_position_in_dump_warnings() {
+    let file = modify(&anchored(), |s| {
+        s.replace(
+            "</draw:frame>",
+            r#"<draw:image xlink:href="./Pictures/image1.png"/></draw:frame>"#,
+        )
+    });
+    let package = litchi_ods::document::Package::from_bytes(&file.to_bytes().must()).unwrap();
+    let index = package.workbook().unwrap();
+    assert_eq!(file.query("picture").must().count(), 1);
+    assert_eq!(index.layout_index().drawing_counts(0).0, 1);
+}
