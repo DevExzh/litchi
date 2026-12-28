@@ -99,7 +99,11 @@ impl<'a, 'i> Input<'a, 'i> {
                 return 0;
             }
         }
-        limits.max_snapshot_bytes() / (self.cells.len() + 1) / 8
+        // Each remaining edit retains the earlier caches on both sides
+        // of its snapshot and patch. Divide the available room among
+        // the edits as well as the snapshots that retain each result.
+        let steps = self.cells.len() + 1;
+        limits.max_snapshot_bytes() / steps / steps / 8
     }
 
     #[inline(never)]

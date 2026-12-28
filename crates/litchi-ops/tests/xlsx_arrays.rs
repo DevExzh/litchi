@@ -583,3 +583,36 @@ fn an_array_cannot_be_positioned_relative_to_a_sibling() {
         );
     }
 }
+
+#[cfg(feature = "eval")]
+#[test]
+fn later_arrays_can_retain_the_sheet_within_the_batch_budget() {
+    use litchi_ops::{BatchItem, EditOptions, Props, transaction::SemanticLimits};
+    let limits = SemanticLimits::builder()
+        .max_snapshot_bytes(3 * 1024 * 1024)
+        .unwrap()
+        .build()
+        .unwrap();
+    let items: Vec<_> = ('A'..='N')
+        .map(|column| {
+            let mut item = BatchItem::new("set");
+            item.path = Some(format!("/Sheet1/{column}1:{column}20").into());
+            item.props = Some(Props::new().with(Key::wire("arrayformula"), r#"REPT("x",1024)"#));
+            item
+        })
+        .collect();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch_with_options(&items, mode, EditOptions::new().semantic_limits(limits))
+            .unwrap();
+        assert_eq!(
+            replay
+                .file()
+                .query("cell[arrayformula=true]")
+                .unwrap()
+                .count(),
+            items.len()
+        );
+    }
+}
