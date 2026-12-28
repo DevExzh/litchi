@@ -14,7 +14,10 @@ pub(crate) struct ShiftFormula {
     pub offsets: Vec<FormulaReferenceSpan>,
     pub three: Vec<Formula3dSpan>,
     pub origin: bool,
-    pub addresses: Vec<Range<usize>>,
+    pub names: Vec<(usize, Option<u16>, u32)>,
+    addresses: Vec<Range<usize>>,
+    aggregates: Vec<Range<usize>>,
+    pub alias: bool,
 }
 
 impl ShiftFormula {
@@ -31,10 +34,38 @@ impl ShiftFormula {
             let at = decoder.pos;
             decoder.decode_next(&mut previous).ok()?;
             let token = &tokens[at..decoder.pos];
-            if token[0] >= 0x20 && matches!(token[0] & 31, 1 | 2) {
-                let id = u16::from_le_bytes(token.last_chunk().copied()?);
+            let base = if token[0] < 0x20 {
+                token[0]
+            } else {
+                token[0] & 31 | 0x20
+            };
+            if matches!(base, 0x23 | 0x39) {
+                let xti = (base == 0x39).then(|| u16::from_le_bytes([token[1], token[2]]));
+                result
+                    .names
+                    .push((at, xti, u32::from_le_bytes(*token.last_chunk()?)));
+            }
+            let sum = base == 0x19 && token[1] & 0x10 != 0;
+            if sum || matches!(base, 0x21 | 0x22) {
+                let id = if sum {
+                    4
+                } else {
+                    u16::from_le_bytes(*token.last_chunk()?)
+                };
                 let count = starts.len() + 1 - decoder.operands.len();
                 let first = starts.len() - count;
+                // Only *direct* arguments ignore new blanks. In
+                // SUM(INDEX(A1:A6,4)) the inner call still observes them.
+                if matches!((vertical, id), (true, 9 | 77) | (false, 8 | 76))
+                    || matches!(id, 0 | 4..=7 | 12 | 36 | 37 | 46 | 169 | 183 | 193 | 194 | 227 | 269 | 318..=323 | 361..=367)
+                {
+                    for i in first..starts.len() {
+                        let arg = starts[i]..starts.get(i + 1).copied().unwrap_or(at);
+                        if direct_reference(&tokens[arg.clone()]) {
+                            result.aggregates.push(arg);
+                        }
+                    }
+                }
                 // ROW and COLUMN with no argument read the formula cell.
                 // CELL, GET.CELL, OFFSET and INDIRECT can depend on it too.
                 let axis = matches!((vertical, id), (true, 8 | 76) | (false, 9 | 77));
@@ -58,6 +89,8 @@ impl ShiftFormula {
         if decoder.operands.len() != 1 {
             return None;
         }
+        result.alias = direct_reference(tokens);
+        result.aggregates.sort_unstable_by_key(|r| r.start);
         // An address argument can itself contain calls. Collapse overlapping
         // intervals before querying each reference or visiting named inputs.
         result.addresses.sort_unstable_by_key(|r| r.start);
@@ -74,13 +107,35 @@ impl ShiftFormula {
         Some(result)
     }
 
-    pub(crate) fn positional(&self, span: FormulaReferenceSpan) -> bool {
-        let at = match span {
-            FormulaReferenceSpan::Cell { row, .. } => row,
-            FormulaReferenceSpan::Area { first_row, .. } => first_row,
-        };
-        self.addresses
-            .get(self.addresses.partition_point(|r| r.end <= at))
-            .is_some_and(|range| range.contains(&at))
+    pub(crate) fn positional(&self, at: usize) -> bool {
+        contains(&self.addresses, at)
     }
+
+    pub(crate) fn aggregate(&self, at: usize) -> bool {
+        contains(&self.aggregates, at)
+    }
+}
+
+fn contains(ranges: &[Range<usize>], at: usize) -> bool {
+    ranges
+        .get(ranges.partition_point(|r| r.end <= at))
+        .is_some_and(|range| range.contains(&at))
+}
+
+// PtgName, PtgNameX, PtgArea, PtgAreaN or PtgArea3d with optional parentheses.
+fn direct_reference(tokens: &[u8]) -> bool {
+    let Some(&op) = tokens.first() else {
+        return false;
+    };
+    let len = match op & 0x1f {
+        3 => 5,
+        25 => 7,
+        5 | 13 => 9,
+        27 => 11,
+        _ => return false,
+    };
+    op >= 0x20
+        && tokens
+            .get(len..)
+            .is_some_and(|tail| tail.iter().all(|&b| b == 0x15))
 }

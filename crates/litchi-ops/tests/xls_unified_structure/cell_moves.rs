@@ -5,7 +5,7 @@ use litchi_ops::{
     batch::{Options, Unsupported},
 };
 
-fn shift(path: &'static str, direction: &'static str) -> BatchItem<'static> {
+pub(super) fn shift(path: &'static str, direction: &'static str) -> BatchItem<'static> {
     let add = matches!(direction, "down" | "right");
     let mut item = BatchItem::new(if add { "add" } else { "remove" });
     if add {
@@ -641,7 +641,7 @@ fn position_book() -> Vec<u8> {
     written.package.to_bytes().unwrap()
 }
 
-fn caches(file: &File, cleared: &[&str], kept: &[(&str, &str)]) {
+pub(super) fn caches(file: &File, cleared: &[&str], kept: &[(&str, &str)]) {
     for path in cleared {
         assert_eq!(property(file, path, "cachedValue"), None, "{path}");
     }

@@ -5,7 +5,6 @@
 use super::*;
 use crate::cell_values::{FormulaCache, encode_formula_cache};
 use crate::formula::{ShiftFormula, resolve_shared_reference};
-use crate::formula_metadata::visit_formula_names;
 use std::collections::{HashMap, HashSet};
 pub(super) fn empty() -> [u8; 8] {
     encode_formula_cache(&FormulaCache::Empty)
@@ -16,13 +15,23 @@ enum Source {
     Cell(usize, u16, u16),
     Name(u32),
     Address(u32),
+    Shape(u32),
+    Origin(u32),
     Group(usize, u16, u16),
+}
+
+#[derive(Clone, Copy)]
+enum Usage {
+    Position,
+    Aggregate,
+    Value,
 }
 
 #[derive(Default)]
 pub(super) struct Results {
     sheet: usize,
-    position_only: bool,
+    whole_lines: bool,
+    target: usize,
     positions: Vec<usize>,
     name: u32,
     owner: Option<Source>,
@@ -30,22 +39,23 @@ pub(super) struct Results {
     pending: Vec<Source>,
     links: Vec<(Source, Source)>,
     ranges: Vec<(usize, Area, Source)>,
-    templates: HashMap<Source, Vec<([u16; 4], bool)>>,
+    templates: HashMap<Source, Vec<([u16; 4], Usage)>>,
     participants: Vec<(Source, Source)>,
 }
 
 impl Results {
-    pub(super) fn new(bounds: &[BoundSheet]) -> Self {
+    pub(super) fn new(bounds: &[BoundSheet], tab: usize) -> Self {
         Self {
+            target: bounds[tab].position as usize,
             positions: bounds.iter().map(|bound| bound.position as usize).collect(),
             ..Self::default()
         }
     }
 
-    pub(super) fn for_axis(bounds: &[BoundSheet]) -> Self {
+    pub(super) fn for_axis(bounds: &[BoundSheet], tab: usize) -> Self {
         Self {
-            position_only: true,
-            ..Self::new(bounds)
+            whole_lines: true,
+            ..Self::new(bounds, tab)
         }
     }
 
@@ -88,55 +98,75 @@ impl Results {
     pub(super) fn scan(
         &mut self,
         tokens: &[u8],
-        kind: u16,
         xti: &ExternSheets,
         band: Band,
-        tab: usize,
     ) -> Option<ShiftFormula> {
         let formula = ShiftFormula::scan(tokens, band.vertical)?;
         let Some(owner) = self.owner else {
             return Some(formula);
         };
-        let local = self.sheet == self.positions[tab];
-        if formula.origin
-            && local
-            && let Source::Cell(_, row, col) | Source::Group(_, row, col) = owner
-            && band.whole(Area::cell(row, col))
-        {
-            self.pending.push(owner);
+        let local = self.sheet == self.target;
+        let moved = local
+            && match owner {
+                Source::Cell(_, r, c) | Source::Group(_, r, c) => band.whole(Area::cell(r, c)),
+                _ => false,
+            };
+        if formula.origin {
+            if let Source::Name(n) = owner {
+                self.pending.push(Source::Origin(n));
+            } else if moved {
+                self.pending.push(owner);
+            }
         }
-        // A translated name still supplies the same value. Only a reader
-        // of its address (possibly through another name) needs to recalculate.
-        let internal = |index: Option<u16>| {
-            index.is_none_or(|i| {
+        // A name can pass on a range without using its shape, or read the
+        // position of the cell evaluating it. Resolve both at the caller.
+        let shape = match owner {
+            Source::Name(n) if formula.alias => Source::Shape(n),
+            _ => owner,
+        };
+        for &(at, index, n) in &formula.names {
+            if index.is_some_and(|i| {
                 xti.entries
                     .get(usize::from(i))
-                    .is_some_and(|e| Some(e.0) == xti.self_book)
-            })
-        };
-        let _ = visit_formula_names(tokens, kind, &mut |index, n| {
-            if internal(index) {
-                self.links.push((Source::Name(n), owner));
-                if let Source::Name(m) = owner {
-                    self.links.push((Source::Address(n), Source::Address(m)));
-                }
+                    .is_none_or(|e| Some(e.0) != xti.self_book)
+            }) {
+                continue;
             }
-        });
-        for range in &formula.addresses {
-            let _ = visit_formula_names(&tokens[range.clone()], kind, &mut |index, n| {
-                if internal(index) {
-                    self.links.push((Source::Address(n), owner));
-                }
-            });
+            self.links.push((Source::Name(n), owner));
+            if let Source::Name(m) = owner {
+                self.links.push((Source::Address(n), Source::Address(m)));
+                self.links.push((Source::Origin(n), Source::Origin(m)));
+            } else if moved {
+                self.links.push((Source::Origin(n), owner));
+            }
+            if formula.positional(at) {
+                self.links.push((Source::Address(n), owner));
+            }
+            if !formula.aggregate(at) {
+                self.links.push((Source::Shape(n), shape));
+            }
         }
+        let usage = |span| {
+            let at = match span {
+                crate::formula::FormulaReferenceSpan::Cell { row, .. } => row,
+                crate::formula::FormulaReferenceSpan::Area { first_row, .. } => first_row,
+            };
+            if formula.positional(at) {
+                Usage::Position
+            } else if formula.aggregate(at) {
+                Usage::Aggregate
+            } else {
+                Usage::Value
+            }
+        };
         for &span in &formula.same {
             self.input(
                 band,
-                tab,
                 owner,
                 self.sheet,
                 dependencies::values(tokens, span),
-                formula.positional(span),
+                usage(span),
+                shape,
             );
         }
         for reference in &formula.three {
@@ -152,19 +182,19 @@ impl Results {
             {
                 self.input(
                     band,
-                    tab,
                     owner,
                     pos,
                     dependencies::values(tokens, span),
-                    formula.positional(span),
+                    usage(span),
+                    shape,
                 );
             }
         }
         for &span in &formula.offsets {
-            self.templates.entry(owner).or_default().push((
-                dependencies::values(tokens, span),
-                local && formula.positional(span),
-            ));
+            self.templates
+                .entry(owner)
+                .or_default()
+                .push((dependencies::values(tokens, span), usage(span)));
         }
         Some(formula)
     }
@@ -172,22 +202,28 @@ impl Results {
     fn input(
         &mut self,
         band: Band,
-        tab: usize,
         owner: Source,
         sheet: usize,
         values: [u16; 4],
-        positional: bool,
+        usage: Usage,
+        shape: Source,
     ) {
         let [a, b, x, y] = values;
         let area = Area::new(a, x & 255, b, y & 255);
-        if sheet == self.positions[tab] && band.touches(area) {
-            let [first, last, _, _] = band.axes(area);
-            // Translation keeps values in the same order, unless an
-            // edge is pinned or the address itself is an input.
+        if sheet == self.target && band.touches(area) {
+            let [first, last, x, y] = band.axes(area);
+            let [_, _, low, high] = band.axes(band.area);
             let pinned = first != last && last == if band.vertical { u16::MAX } else { 255 };
-            if (!self.position_only && (!band.whole(area) || pinned)) || positional {
+            // A partial shift can reorder values, and deleting cells can
+            // remove data. Whole-line deletions admit only empty lines.
+            let resized = !band.whole(area) || pinned;
+            let blanks_only = self.whole_lines || (band.insert && low <= x && y <= high);
+            if matches!(usage, Usage::Position) || (resized && !blanks_only) {
                 self.pending.push(owner);
                 return;
+            }
+            if resized && !matches!(usage, Usage::Aggregate) {
+                self.pending.push(shape);
             }
             if let Source::Name(n) = owner {
                 self.pending.push(Source::Address(n));
@@ -217,17 +253,12 @@ impl Results {
             let Source::Cell(sheet, row, col) = member else {
                 continue;
             };
-            for &([a, b, x, y], positional) in offsets {
+            for &([a, b, x, y], usage) in offsets {
                 if let (Ok((r, c)), Ok((s, d))) = (
                     resolve_shared_reference(a, x, Some((row, col))),
                     resolve_shared_reference(b, y, Some((row, col))),
                 ) {
-                    let area = Area::new(r, c & 255, s, d & 255);
-                    if positional && band.touches(area) {
-                        self.pending.push(member);
-                    } else {
-                        self.link(sheet, area, member);
-                    }
+                    self.input(band, member, sheet, [r, s, c, d], usage, member);
                 }
             }
         }

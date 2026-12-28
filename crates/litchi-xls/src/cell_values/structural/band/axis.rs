@@ -90,7 +90,7 @@ impl Caches {
         };
         let bytes = &source.inner.workbook_stream;
         let xti = extern_sheets(bytes, records)?;
-        let mut results = results::Results::for_axis(bounds);
+        let mut results = results::Results::for_axis(bounds, tab);
         let mut depth = 0usize;
         for (i, rec) in records.iter().enumerate() {
             match rec.kind {
@@ -130,7 +130,7 @@ impl Caches {
                 _ => continue,
             };
             // Coordinate certification owns refusals for unsupported formulas.
-            results.scan(tokens, rec.kind, &xti, band, tab);
+            results.scan(tokens, &xti, band);
         }
         let sheets: BTreeMap<_, _> = source
             .inner
