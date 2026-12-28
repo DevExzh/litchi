@@ -49,14 +49,23 @@ fn lists(xml: &[u8], tab: u32, name: &str) -> bool {
 
 /// The slicer or timeline connected to the report `name` on a sheet.
 pub(super) fn filter(package: &OpcPackage, tab: u32, name: &str) -> Option<Use> {
-    package.iter_parts().find_map(|part| {
-        let found = match part.content_type() {
-            crate::slicer_cache::SLICER_CACHE_CONTENT_TYPE => Use::Slicer,
-            crate::timelines::TIMELINE_CACHE_CONTENT_TYPE => Use::Timeline,
-            _ => return None,
-        };
-        lists(blob(package, part.partname()), tab, name).then_some(found)
-    })
+    // A slicer takes precedence when both controls filter the report.
+    let mut timeline = None;
+    for part in package.iter_parts() {
+        match part.content_type() {
+            crate::slicer_cache::SLICER_CACHE_CONTENT_TYPE => {
+                if lists(blob(package, part.partname()), tab, name) {
+                    return Some(Use::Slicer);
+                }
+            },
+            crate::timelines::TIMELINE_CACHE_CONTENT_TYPE if timeline.is_none() => {
+                timeline =
+                    lists(blob(package, part.partname()), tab, name).then_some(Use::Timeline);
+            },
+            _ => {},
+        }
+    }
+    timeline
 }
 
 /// Whether a chart outside `ignored` shows the report `name` on `sheet`.
