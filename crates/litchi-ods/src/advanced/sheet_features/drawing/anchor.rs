@@ -113,7 +113,7 @@ pub(in crate::advanced::sheet_features) fn within(
     };
     add(n, 1, &raw, &rest);
     add(n + 1, run.repeat - (n - first) - 1, tag, &plain);
-    let markup = run_markup(xml, span, run.first, run.repeat, repeat, &parts)?;
+    let markup = run_markup(xml, spans, run, repeat, &parts)?;
     Ok((span.start..span.end, runs::split_markup(markup)?))
 }
 

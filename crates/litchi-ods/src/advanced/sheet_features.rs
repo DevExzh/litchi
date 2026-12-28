@@ -14,6 +14,7 @@
 //! (`[.A1]`); [`to_odff`] and [`from_odff`] convert the A1 syntax of the
 //! unified vocabulary.
 
+mod attributes;
 pub mod charts;
 mod content;
 pub mod drawing;
@@ -366,8 +367,8 @@ pub(super) struct RowRun {
 /// One cell run of a row.
 type CellRun = RowRun;
 
-fn repeat_of(xml: &str, span: &Span, name: &[u8]) -> Result<u32> {
-    Ok(match attribute(xml, span, name)? {
+fn repeat_of(xml: &str, spans: &[Span], index: usize, name: &str) -> Result<u32> {
+    Ok(match attributes::field(xml, spans, index, name)? {
         Some(value) => value
             .trim()
             .parse::<u32>()
@@ -391,10 +392,10 @@ fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<
     let mut out = Vec::new();
     let mut first = 0u32;
     let mut walk = crate::worksheet::lines::Lines::new(table, rows);
-    let key: &[u8] = if rows {
-        b"table:number-rows-repeated"
+    let key = if rows {
+        "table:number-rows-repeated"
     } else {
-        b"table:number-columns-repeated"
+        "table:number-columns-repeated"
     };
     for (index, span) in spans.iter().enumerate().skip(table + 1) {
         if span.start >= spans[table].end {
@@ -403,7 +404,7 @@ fn line_runs(xml: &str, spans: &[Span], table: usize, rows: bool) -> Result<Vec<
         if span.namespace.as_deref() == Some(TABLE)
             && walk.visit(span.parent, index, span.local.as_bytes())
         {
-            let repeat = repeat_of(xml, span, key)?;
+            let repeat = repeat_of(xml, spans, index, key)?;
             out.push(RowRun {
                 span: index,
                 first,
@@ -465,7 +466,7 @@ fn cell_runs(xml: &str, spans: &[Span], row: usize) -> Result<Vec<CellRun>> {
         {
             continue;
         }
-        let repeat = repeat_of(xml, span, b"table:number-columns-repeated")?;
+        let repeat = repeat_of(xml, spans, index, "table:number-columns-repeated")?;
         out.push(CellRun {
             span: index,
             first: next,
@@ -613,7 +614,8 @@ fn read_spans(
     let mut bound: BTreeMap<String, Vec<(u32, u32, u32)>> = BTreeMap::new();
     for run in row_runs(xml, spans, table)? {
         for cell in cell_runs(xml, spans, run.span)? {
-            if let Some(name) = attribute(xml, &spans[cell.span], b"table:content-validation-name")?
+            if let Some(name) =
+                attributes::field(xml, spans, cell.span, "table:content-validation-name")?
             {
                 let last_column = cell.first + cell.repeat - 1;
                 for row in run.first..run.first.saturating_add(run.repeat).min(MAX_ROWS) {
@@ -1729,19 +1731,23 @@ fn groups<K: PartialEq + Clone>(hits: &BTreeMap<u32, K>) -> Vec<(u32, u32, K)> {
 /// covers keep the run's tag and body with their own repeat count.
 fn run_markup(
     xml: &str,
-    span: &Span,
-    first: u32,
-    repeat: u32,
+    spans: &[Span],
+    run: &RowRun,
     repeat_name: &str,
     groups: &[Group],
 ) -> Result<String> {
+    let span = &spans[run.span];
+    let first = run.first;
+    let repeat = run.repeat;
+    let mut scope = attributes::scope(xml, spans, run.span)?;
     let tag = xml
         .get(span.start..span.tag_end)
         .ok_or_else(|| invalid_error("ODS run tag is invalid"))?;
     let body = xml.get(span.tag_end..span.end).unwrap_or("");
-    let repeated = |tag: &str, count: u32| {
-        set_attr(
+    let mut repeated = |tag: &str, count: u32| {
+        scope.set(
             tag,
+            TABLE,
             repeat_name,
             (count > 1).then(|| count.to_string()).as_deref(),
         )
@@ -1774,7 +1780,7 @@ fn retag_runs<K: PartialEq + Clone>(
     runs: &[RowRun],
     repeat_name: &str,
     hits: &BTreeMap<u32, K>,
-    retag: &dyn Fn(&str, &K) -> Result<String>,
+    retag: &dyn Fn(usize, &str, &K) -> Result<String>,
 ) -> Result<Vec<Splice>> {
     let mut edits = Vec::new();
     for run in runs {
@@ -1795,7 +1801,10 @@ fn retag_runs<K: PartialEq + Clone>(
             && *first == run.first
             && *length == run.repeat
         {
-            edits.push((span.start..span.tag_end, retag(tag, key)?.into_bytes()));
+            edits.push((
+                span.start..span.tag_end,
+                retag(run.span, tag, key)?.into_bytes(),
+            ));
             continue;
         }
         let body = xml.get(span.tag_end..span.end).unwrap_or("");
@@ -1804,11 +1813,11 @@ fn retag_runs<K: PartialEq + Clone>(
             parts.push(Group {
                 first,
                 length,
-                tag: retag(tag, &key)?,
+                tag: retag(run.span, tag, &key)?,
                 body: body.to_owned(),
             });
         }
-        let markup = run_markup(xml, span, run.first, run.repeat, repeat_name, &parts)?;
+        let markup = run_markup(xml, spans, run, repeat_name, &parts)?;
         edits.push((span.start..span.end, markup.into_bytes()));
     }
     Ok(edits)
@@ -1911,7 +1920,8 @@ fn set_cell_attribute(
             cursor = first + length;
         }
         let at = spans[last.span].end;
-        edits.push((at..at, markup.into_bytes()));
+        let scope = attributes::scope(xml, spans, spans[last.span].parent.unwrap_or(table))?;
+        edits.push((at..at, attributes::grid_markup(&scope, markup).into_bytes()));
     }
     for run in &runs {
         let last = run.first.saturating_add(run.repeat);
@@ -1953,14 +1963,7 @@ fn set_cell_attribute(
                 body,
             });
         }
-        let markup = run_markup(
-            xml,
-            span,
-            run.first,
-            run.repeat,
-            "table:number-rows-repeated",
-            &parts,
-        )?;
+        let markup = run_markup(xml, spans, run, "table:number-rows-repeated", &parts)?;
         edits.push((span.start..span.end, markup.into_bytes()));
     }
     Ok(edits)
@@ -2051,7 +2054,8 @@ fn cell_edits(
             beyond.push(((*first).max(width), *last));
         }
     }
-    let retag = |tag: &str, (): &()| set_attr(tag, name, value);
+    let retag =
+        |i, tag: &str, (): &()| attributes::scope(xml, spans, i)?.set(tag, TABLE, name, value);
     let mut edits = retag_runs(
         xml,
         spans,
@@ -2071,7 +2075,11 @@ fn cell_edits(
         let at = spans[row].close_start;
         edits.push((
             at..at,
-            cells_markup(width, &beyond, name, value).into_bytes(),
+            attributes::grid_markup(
+                &attributes::scope(xml, spans, row)?,
+                cells_markup(width, &beyond, name, value),
+            )
+            .into_bytes(),
         ));
     }
     Ok(edits)
@@ -2525,7 +2533,11 @@ fn automatic_styles(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<String>) {
     let names = container.map_or_else(Vec::new, |container| {
         children(spans, container, STYLE, "style")
             .into_iter()
-            .filter_map(|index| attribute(xml, &spans[index], b"style:name").ok().flatten())
+            .filter_map(|index| {
+                attributes::field(xml, spans, index, "style:name")
+                    .ok()
+                    .flatten()
+            })
             .collect()
     });
     (container, names)
@@ -2535,24 +2547,22 @@ fn automatic_styles(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<String>) {
 fn append_automatic_styles(xml: &str, spans: &[Span], markup: String) -> Result<Splice> {
     let (container, _) = automatic_styles(xml, spans);
     match container {
-        Some(container) if !is_self_closing_span(xml, &spans[container])? => {
-            let at = spans[container].close_start;
-            Ok((at..at, markup.into_bytes()))
+        Some(container) => {
+            drawing::insert(xml, &spans[container], spans[container].close_start, markup)
         },
-        Some(container) => Ok((
-            spans[container].start..spans[container].end,
-            format!("<office:automatic-styles>{markup}</office:automatic-styles>").into_bytes(),
-        )),
         None => {
             let body = spans
                 .iter()
                 .position(|span| is_element(span, OFFICE, "body"))
                 .ok_or_else(|| invalid_error("ODS content has no office:body"))?;
             let at = spans[body].start;
-            Ok((
-                at..at,
-                format!("<office:automatic-styles>{markup}</office:automatic-styles>").into_bytes(),
-            ))
+            let root = attributes::scope(xml, spans, 0)?;
+            let p = root.prefix(OFFICE).unwrap_or("office");
+            let mut block = format!("<{p}:automatic-styles>{markup}</{p}:automatic-styles>");
+            if root.prefix(OFFICE).is_none() {
+                block = bind_local(block, p, OFFICE);
+            }
+            Ok((at..at, block.into_bytes()))
         },
     }
 }
@@ -2596,7 +2606,7 @@ pub(crate) fn set_breaks(
     }
     let styles = style_properties(&xml, &spans, family, properties);
     let style_of = |run: &RowRun| -> Result<Option<String>> {
-        attribute(&xml, &spans[run.span], b"table:style-name")
+        attributes::field(&xml, &spans, run.span, "table:style-name")
     };
     let breaking = |name: &Option<String>| {
         name.as_ref()
@@ -2716,9 +2726,10 @@ pub(crate) fn set_breaks(
         .iter()
         .map(|(index, key)| (*index, created[key].clone()))
         .collect();
-    let retag = |tag: &str, name: &String| {
-        set_attr(
+    let retag = |i, tag: &str, name: &String| {
+        attributes::scope(&xml, &spans, i)?.set(
             tag,
+            TABLE,
             "table:style-name",
             (!name.is_empty()).then_some(name.as_str()),
         )
@@ -2768,7 +2779,12 @@ pub(crate) fn set_breaks(
                 })
                 .map_or(spans[table].close_start, |span| span.start),
         };
-        edits.push((at..at, markup.into_bytes()));
+        let owner = runs
+            .last()
+            .and_then(|run| spans[run.span].parent)
+            .unwrap_or(table);
+        let scope = attributes::scope(&xml, &spans, owner)?;
+        edits.push((at..at, attributes::grid_markup(&scope, markup).into_bytes()));
     }
     if !new_styles.is_empty() {
         edits.push(append_automatic_styles(&xml, &spans, new_styles)?);

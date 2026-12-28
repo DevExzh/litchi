@@ -1,0 +1,121 @@
+//! Expanded names in worksheet layout edits.
+use super::{Must, part, props, structure::packed};
+use litchi_odf_common::namespace::{OFFICENS, STYLENS, TABLENS};
+use litchi_ops::Key;
+use quick_xml::{NsReader, events::Event, name::ResolveResult};
+
+fn check(xml: &str) {
+    let mut reader = NsReader::from_str(xml);
+    loop {
+        let (ns, event) = reader.read_resolved_event().unwrap();
+        assert!(!matches!(ns, ResolveResult::Unknown(_)), "{xml}");
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let mut seen = std::collections::HashSet::new();
+                for attr in tag.attributes() {
+                    let key = attr.unwrap().key;
+                    if key.as_namespace_binding().is_some() {
+                        continue;
+                    }
+                    let (ns, name) = reader.resolver().resolve_attribute(key);
+                    assert!(!matches!(ns, ResolveResult::Unknown(_)), "{xml}");
+                    assert!(seen.insert((ns, name)), "{xml}");
+                }
+            },
+            Event::Eof => return,
+            _ => {},
+        }
+    }
+}
+
+#[test]
+fn missing_columns_inherit_the_sheet_prefix() {
+    for extra in ["", r#"xmlns:table="urn:extension""#] {
+        let xml = format!(
+            r#"<o:document-content xmlns:o="{OFFICENS}" o:version="1.3"><o:body><o:spreadsheet><t:table xmlns:t="{TABLENS}" {extra} t:name="S"><t:table-row/></t:table></o:spreadsheet></o:body></o:document-content>"#
+        );
+        let out = packed(&xml)
+            .must()
+            .set("/S/col[B]", props! {Key::wire("width") => "13mm"})
+            .must();
+        let xml = part(&out, "content.xml");
+        check(&xml);
+        assert_eq!(xml.matches("<t:table-column ").count(), 2, "{xml}");
+        assert!(xml.contains("t:style-name="), "{xml}");
+    }
+}
+
+#[test]
+fn split_runs_keep_local_bindings_and_foreign_attributes() {
+    let xml = format!(
+        r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:table="{TABLENS}" xmlns:s="{STYLENS}" office:version="1.3"><office:automatic-styles>
+<s:style s:name="C" s:family="table-column"><s:table-column-properties xmlns:style="urn:other" style:column-width='old' s:column-width="1cm"/></s:style>
+</office:automatic-styles><office:body><office:spreadsheet>
+<t:table xmlns:t="{TABLENS}" xmlns:table="urn:other" t:name="S" table:protected='other' t:protected="false">
+<t:table-column t:number-columns-repeated="5" t:style-name="C"/>
+<t:table-row xmlns:r="{TABLENS}" r:number-rows-repeated="4" r:visibility="visible" table:visibility='keep'><t:table-cell/></t:table-row>
+</t:table></office:spreadsheet></office:body></office:document-content>"#
+    );
+    let file = packed(&xml).must();
+    for (path, key, value, fragment) in [
+        ("/S/col[B]", "width", "13mm", r#"s:column-width="1.3cm""#),
+        ("/S/row[2]", "hidden", "true", r#"r:visibility="collapse""#),
+        ("/S", "protect", "true", r#"t:protected="true""#),
+    ] {
+        let changed = file.set(path, props! {Key::wire(key) => value}).must();
+        let result = part(&changed, "content.xml");
+        check(&result);
+        for expected in [
+            fragment,
+            "table:protected='other'",
+            "table:visibility='keep'",
+            "style:column-width='old'",
+        ] {
+            assert!(result.contains(expected), "{result}");
+        }
+        assert_eq!(
+            changed.to_bytes().must(),
+            changed
+                .set(path, props! {Key::wire(key) => value})
+                .must()
+                .to_bytes()
+                .must()
+        );
+    }
+}
+
+#[test]
+fn validation_replaces_the_aliased_binding_of_just_one_cell() {
+    let xml = format!(
+        r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:table="{TABLENS}" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="S"><t:table-row xmlns:t="{TABLENS}" xmlns:table="urn:other"><t:table-cell t:number-columns-repeated="4" t:content-validation-name="previous" table:content-validation-name='keep'/></t:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
+    );
+    let changed = packed(&xml)
+        .must()
+        .add(
+            "/S/B1",
+            super::NewNode::wire("dataValidation")
+                .prop(Key::wire("type"), "whole")
+                .prop(Key::wire("operator"), "between")
+                .prop(Key::wire("formula1"), "1")
+                .prop(Key::wire("formula2"), "10"),
+        )
+        .must()
+        .file;
+    let xml = part(&changed, "content.xml");
+    check(&xml);
+    assert_eq!(
+        xml.matches("table:content-validation-name='keep'").count(),
+        3,
+        "{xml}"
+    );
+    assert_eq!(
+        xml.matches(r#"t:content-validation-name="previous""#)
+            .count(),
+        2,
+        "{xml}"
+    );
+    assert_eq!(
+        super::prop(&changed, "/S/dataValidation[1]", "ref").as_deref(),
+        Some("B1")
+    );
+}

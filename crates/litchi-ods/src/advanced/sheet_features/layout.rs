@@ -7,12 +7,14 @@ pub(crate) mod shift;
 pub(crate) mod titles;
 pub use bands::Bands;
 
+use super::attributes::{field, scope};
 use super::{
     Group, MAX_COLUMNS, MAX_ROWS, OFFICE, Rect, Result, STYLE, Span, address,
-    append_automatic_styles, attribute, automatic_styles, bind, children, column_runs, content,
-    invalid, invalid_error, is_element, length_cm, row_runs, run_markup, select_sheet, set_attr,
+    append_automatic_styles, automatic_styles, children, column_runs, content, invalid,
+    invalid_error, is_element, length_cm, row_runs, run_markup, select_sheet, set_attr,
     splice_sheet,
 };
+use crate::advanced::{TABLE, start_qname};
 
 /// A worksheet or one logical, zero-based line in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,16 +91,17 @@ impl Styles {
     pub fn read(xml: &str) -> Result<Self> {
         let mut styles = Self::default();
         let spans = super::super::scan_part(xml, true)?;
-        for span in &spans {
+        for (i, span) in spans.iter().enumerate() {
             let target = match span.local.as_str() {
                 "table-properties" => Target::Sheet,
                 "table-row-properties" => Target::Row(0),
                 "table-column-properties" => Target::Column(0),
                 _ => continue,
             };
-            let Some(parent) = span.parent.map(|p| &spans[p]) else {
+            let Some(parent_index) = span.parent else {
                 continue;
             };
+            let parent = &spans[parent_index];
             if span.namespace.as_deref() != Some(STYLE)
                 || !is_element(parent, STYLE, "style")
                 || !parent
@@ -107,26 +110,24 @@ impl Styles {
             {
                 continue;
             }
-            let Some(name) = attribute(xml, parent, b"style:name")? else {
+            let Some(name) = field(xml, &spans, parent_index, "style:name")? else {
                 continue;
             };
-            let flag = |key| match attribute(xml, span, key).ok()??.as_str() {
+            let read = |key: &str| field(xml, &spans, i, key);
+            let flag = |key| match read(key).ok()??.as_str() {
                 "true" | "1" => Some(true),
                 "false" | "0" => Some(false),
                 _ => None,
             };
             let mut style = Layout::default();
             if target == Target::Sheet {
-                style.tab_color = attribute(xml, span, b"table:tab-color")?;
-                style.hidden = flag(b"table:display").map(|v| !v);
-                style.rtl =
-                    attribute(xml, span, b"style:writing-mode")?.map(|v| v.starts_with("rl"));
+                style.tab_color = read("table:tab-color")?;
+                style.hidden = flag("table:display").map(|v| !v);
+                style.rtl = read("style:writing-mode")?.map(|v| v.starts_with("rl"));
             } else {
                 let (size, optimal) = target.dimensions();
-                style.size_cm = attribute(xml, span, size.as_bytes())?
-                    .as_deref()
-                    .and_then(length_cm);
-                style.optimal = flag(optimal.as_bytes());
+                style.size_cm = read(size)?.as_deref().and_then(length_cm);
+                style.optimal = flag(optimal);
             }
             styles.names[target.index()].insert(name, styles.styles.len());
             styles.styles.push(style);
@@ -156,11 +157,10 @@ fn derive(
     let mut source = None;
     if let Some(container) = container {
         for i in children(spans, container, STYLE, "style") {
-            let span = &spans[i];
-            if attribute(xml, span, b"style:family")?.as_deref() != Some(family) {
+            if field(xml, spans, i, "style:family")?.as_deref() != Some(family) {
                 continue;
             }
-            let Some(name) = attribute(xml, span, b"style:name")? else {
+            let Some(name) = field(xml, spans, i, "style:name")? else {
                 continue;
             };
             if Some(name.as_str()) == base && source.replace(i).is_some() {
@@ -169,15 +169,15 @@ fn derive(
             candidates.push((name, i));
         }
     }
-    let mut head = format!("<style:style style:family=\"{family}\">");
+    let mut head_scope = scope(xml, spans, source.or(container).unwrap_or(0))?;
+    let mut head;
     let mut body = String::new();
     let mut slot = 0..0;
+    let style_tag;
     if let Some(i) = source {
         let style = &spans[i];
         head = xml[style.start..style.tag_end].to_owned();
-        if !head.starts_with("<style:style ") {
-            return invalid("unsupported ODS layout style prefix");
-        }
+        style_tag = start_qname(xml, style)?.to_owned();
         if head.ends_with("/>") {
             head.replace_range(head.len() - 2.., ">");
         } else {
@@ -194,24 +194,47 @@ fn derive(
     } else if base.is_some() {
         return invalid("ODS layout needs a local automatic style");
     } else {
-        head = bind(head, xml, "style", STYLE);
+        let p = head_scope.prefix(STYLE).unwrap_or("style");
+        style_tag = format!("{p}:style");
+        head = format!(r#"<{style_tag} {p}:family="{family}">"#);
+        if head_scope.prefix(STYLE).is_none() {
+            head = super::bind_local(head, "style", STYLE);
+            head_scope.include(&head)?;
+        }
     }
     let mut props = if slot.is_empty() {
-        format!("<style:{property}/>")
+        match head_scope.prefix(STYLE) {
+            Some(prefix) => format!("<{prefix}:{property}/>"),
+            None => super::bind_local(format!("<style:{property}/>"), "style", STYLE),
+        }
     } else {
         body[slot.clone()].to_owned()
+    };
+    let mut prop_scope = head_scope.clone();
+    prop_scope.include(&props)?;
+    let mut set_prop = |tag: &str, name: &str, value: Option<&str>| {
+        prop_scope.set(
+            tag,
+            if name.starts_with("table:") {
+                TABLE
+            } else {
+                STYLE
+            },
+            name,
+            value,
+        )
     };
     let (size, optimal) = target.dimensions();
     let flag = |v| if v { "true" } else { "false" };
     if let Some(color) = &changes.tab_color {
-        props = set_attr(
+        props = set_prop(
             &props,
             "table:tab-color",
             (!color.is_empty()).then_some(color),
         )?;
     }
     if let Some(rtl) = changes.rtl {
-        props = set_attr(
+        props = set_prop(
             &props,
             "style:writing-mode",
             Some(if rtl { "rl-tb" } else { "lr-tb" }),
@@ -220,26 +243,27 @@ fn derive(
     if target == Target::Sheet
         && let Some(hidden) = changes.hidden
     {
-        props = set_attr(&props, "table:display", Some(flag(!hidden)))?;
+        props = set_prop(&props, "table:display", Some(flag(!hidden)))?;
     }
     if let Some(cm) = changes.size_cm {
         if !cm.is_finite() || cm <= 0. {
             return invalid("invalid ODS dimension");
         }
-        props = set_attr(&props, size, Some(&format!("{cm}cm")))?;
+        props = set_prop(&props, size, Some(&format!("{cm}cm")))?;
         if matches!(target, Target::Column(_)) {
-            props = set_attr(&props, "style:rel-column-width", None)?;
+            props = set_prop(&props, "style:rel-column-width", None)?;
         }
     }
     if let Some(auto) = changes.optimal.or(changes.size_cm.map(|_| false)) {
-        props = set_attr(&props, optimal, Some(flag(auto)))?;
+        props = set_prop(&props, optimal, Some(flag(auto)))?;
     }
     body.replace_range(slot, &props);
-    body.push_str("</style:style>");
+    body.push_str(&format!("</{style_tag}>"));
     for (name, i) in candidates {
         let span = &spans[i];
         if xml[span.tag_end..span.end] == body
-            && xml[span.start..span.tag_end] == set_attr(&head, "style:name", Some(&name))?
+            && xml[span.start..span.tag_end]
+                == head_scope.set(&head, STYLE, "style:name", Some(&name))?
         {
             return Ok((name, None));
         }
@@ -256,7 +280,7 @@ fn derive(
     let mut splice = append_automatic_styles(
         xml,
         spans,
-        set_attr(&head, "style:name", Some(&name))? + &body,
+        head_scope.set(&head, STYLE, "style:name", Some(&name))? + &body,
     )?;
     splice.1 =
         compact(String::from_utf8(splice.1).map_err(|_| invalid_error("invalid layout style"))?)?;
@@ -297,20 +321,24 @@ pub(crate) fn set(
         && changes.hidden == Some(true)
         && !changes.hidden_without_style;
     let mut edits = Vec::new();
-    let mut retag = |mut tag: String| -> Result<String> {
+    let mut retag = |mut tag: String, index: Option<usize>| -> Result<String> {
+        let mut bindings = scope(&xml, &spans, index.unwrap_or(table))?;
+        let base = if let Some(i) = index {
+            field(&xml, &spans, i, "table:style-name")?
+        } else {
+            bindings.include(&tag)?;
+            None
+        };
+        let mut set_attr =
+            |tag: &str, name: &str, value: Option<&str>| bindings.set(tag, TABLE, name, value);
         if changes.size_cm.is_some()
             || changes.optimal.is_some()
             || changes.tab_color.is_some()
             || changes.rtl.is_some()
             || (target == Target::Sheet && changes.hidden.is_some())
-            || (hides_row && !tag.contains(" table:style-name="))
+            || (hides_row && base.is_none())
         {
-            let (_, attrs, _) = super::tag_parts(&tag)?;
-            let base = attrs
-                .iter()
-                .find(|(k, _)| k == "table:style-name")
-                .map(|(_, v)| v.as_str());
-            let (name, splice) = derive(&xml, &spans, target, base, changes)?;
+            let (name, splice) = derive(&xml, &spans, target, base.as_deref(), changes)?;
             edits.extend(splice);
             tag = set_attr(&tag, "table:style-name", Some(&name))?;
         }
@@ -357,7 +385,7 @@ pub(crate) fn set(
     let (at, runs, repeat) = match target {
         Target::Sheet => {
             let span = &spans[table];
-            let tag = retag(xml[span.start..span.tag_end].to_owned())?;
+            let tag = retag(xml[span.start..span.tag_end].to_owned(), Some(table))?;
             edits.push((span.start..span.tag_end, tag.into_bytes()));
             return splice_sheet(source, edits, max);
         },
@@ -384,12 +412,12 @@ pub(crate) fn set(
             && changes.size_cm.is_none()
             && changes.optimal.is_none()
             && changes.default_style.is_none()
-            && attribute(&xml, span, b"table:visibility")?.as_deref() == Some("collapse")
-            && (!hides_row || attribute(&xml, span, b"table:style-name")?.is_some())
+            && field(&xml, &spans, run.span, "table:visibility")?.as_deref() == Some("collapse")
+            && (!hides_row || field(&xml, &spans, run.span, "table:style-name")?.is_some())
         {
             return Ok(source.to_vec());
         }
-        let tag = retag(xml[span.start..span.tag_end].to_owned())?;
+        let tag = retag(xml[span.start..span.tag_end].to_owned(), Some(run.span))?;
         if run.repeat == 1 {
             (span.start..span.tag_end, tag.into_bytes())
         } else if matches!(target, Target::Row(_))
@@ -413,7 +441,7 @@ pub(crate) fn set(
                 tag,
                 body: xml[span.tag_end..span.end].to_owned(),
             };
-            let markup = run_markup(&xml, span, run.first, run.repeat, repeat, &[group])?;
+            let markup = run_markup(&xml, &spans, run, repeat, &[group])?;
             (span.start..span.end, compact(markup)?)
         }
     } else {
@@ -423,7 +451,7 @@ pub(crate) fn set(
         if matches!(target, Target::Column(_)) {
             if let Some(first) = spans.iter().find(|span| {
                 span.parent == Some(table)
-                    && span.namespace.as_deref() == Some(super::TABLE)
+                    && span.namespace.as_deref() == Some(TABLE)
                     && matches!(
                         span.local.as_str(),
                         "table-row" | "table-rows" | "table-row-group" | "table-header-rows"
@@ -432,20 +460,29 @@ pub(crate) fn set(
                 pos = first.start;
             }
         }
-        let (tag, tail) = match target {
-            Target::Row(_) => ("<table:table-row>", "<table:table-cell/></table:table-row>"),
-            _ => ("<table:table-column/>", ""),
+        let bindings = scope(&xml, &spans, table)?;
+        let prefix = bindings.prefix(TABLE).unwrap_or("table");
+        let (mut tag, tail) = match target {
+            Target::Row(_) => (
+                format!("<{prefix}:table-row>"),
+                format!("<{prefix}:table-cell/></{prefix}:table-row>"),
+            ),
+            _ => (format!("<{prefix}:table-column/>"), String::new()),
         };
+        if bindings.prefix(TABLE).is_none() {
+            tag = super::bind_local(tag, prefix, TABLE);
+        }
         let mut markup = String::new();
         if at > end {
-            markup.push_str(&set_attr(tag, repeat, Some(&(at - end).to_string()))?);
-            markup.push_str(tail);
+            let key = repeat.replacen("table:", &format!("{prefix}:"), 1);
+            markup.push_str(&set_attr(&tag, &key, Some(&(at - end).to_string()))?);
+            markup.push_str(&tail);
         }
-        markup.push_str(&retag(tag.to_owned())?);
-        markup.push_str(tail);
+        markup.push_str(&retag(tag, None)?);
+        markup.push_str(&tail);
         if super::is_self_closing_span(&xml, table_span)? {
             let opening = &xml[table_span.start..table_span.tag_end - 2];
-            let name = super::super::start_qname(&xml, table_span)?;
+            let name = start_qname(&xml, table_span)?;
             (
                 table_span.start..table_span.end,
                 format!("{opening}>{markup}</{name}>").into_bytes(),
