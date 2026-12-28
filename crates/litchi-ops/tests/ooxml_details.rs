@@ -292,3 +292,39 @@ fn workbook_statistics_are_from_the_application_part() {
         }
     }
 }
+
+#[test]
+fn totals_preserve_excel_column_revision_attributes() {
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            NewNode::wire("table")
+                .prop(Key::wire("ref"), "A1:B3")
+                .prop(Key::wire("totalRow"), true)
+                .prop(Key::wire("totalLabel"), "Mean,"),
+        )
+        .unwrap()
+        .file;
+    let mut opc =
+        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/tables/table1.xml").unwrap();
+    let part = opc.get_part_mut(&uri).unwrap();
+    let xml=std::str::from_utf8(part.blob()).unwrap()
+        .replace("<table ",r#"<table xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:xr3="http://schemas.microsoft.com/office/spreadsheetml/2016/revision3" mc:Ignorable="xr3" "#)
+        .replacen("<tableColumn ",r#"<tableColumn xr3:uid="{00000000-0010-0000-0000-000001000000}" "#,1);
+    part.set_blob(xml.clone().into_bytes());
+    let file = open_bytes(litchi_opc::PackageWriter::to_bytes(&opc).unwrap()).unwrap();
+    let path = "/Sheet1/table[1]";
+    unchanged(&file, &set(path, &[("totalLabel", "Mean,")]));
+    let edited = file
+        .apply(set(path, &[("totalLabel", "Net,")]))
+        .unwrap()
+        .into_file();
+    let opc = litchi_opc::OpcPackage::from_bytes(&edited.to_bytes().unwrap(), Default::default())
+        .unwrap();
+    assert_eq!(
+        opc.get_part(&uri).unwrap().blob(),
+        xml.replace("Mean", "Net").as_bytes()
+    );
+}

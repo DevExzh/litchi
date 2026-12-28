@@ -515,12 +515,20 @@ fn read(xml: &[u8], tags: Option<&mut Vec<std::ops::Range<usize>>>) -> Result<Op
     if processed.xml.len() > MAX_XML_BYTES {
         return Err(limit("processed table XML bytes"));
     }
-    if tags.is_some() && processed.xml.as_ref() != xml {
-        return Err(crate::Error::Unsupported {
-            feature: "table columns behind markup compatibility",
-        });
+    if tags.is_some() {
+        // Ignorable revision attributes on Excel's column tags do not
+        // affect selection. Take splice offsets from the original bytes.
+        if processed.xml.as_ref() != xml
+            && (memchr::memmem::find(xml, b"AlternateContent").is_some()
+                || memchr::memmem::find(xml, b"ProcessContent").is_some())
+        {
+            return Err(crate::Error::Unsupported {
+                feature: "table columns behind markup compatibility",
+            });
+        }
+        return TableParser::parse(xml, tags);
     }
-    TableParser::parse(processed.xml.as_ref(), tags)
+    TableParser::parse(processed.xml.as_ref(), None)
 }
 
 fn parse_sort_state(element: &BytesStart<'_>, decoder: Decoder) -> Result<SortState> {
