@@ -12,6 +12,7 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
     }
     let mut seen = 0_u64;
     let mut claimed = 0_u64;
+    let mut shading_alias = false;
     for (key, input) in props.iter() {
         let found = match kind {
             Kind::Table => TABLE_REGISTRY.lookup(key.as_str()),
@@ -26,6 +27,10 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
         let overlaps = match (kind, entry.spec.name) {
             (Kind::Table, "padding") => 0b1111 << const { index_of(TABLE_PROPS, "padding.top") },
             (Kind::Table, "tblLook") => 0b11_1111 << const { index_of(TABLE_PROPS, "firstRow") },
+            (Kind::Cell, "fill") => {
+                shading_alias |= !key.eq_ignore_ascii_case("fill");
+                0
+            },
             (Kind::Cell, "colspan") => {
                 1 << const { index_of(CELL_PROPS, "width") }
                     | 1 << const { index_of(CELL_PROPS, "vmerge") }
@@ -36,6 +41,7 @@ pub(in super::super) fn check_structure(kind: Kind, props: &Props<'_>) -> Result
         // Existing setters accept repeated keys in wire order. Only a
         // newly writable property can introduce a new conflict.
         if seen & mask != 0
+            && !(entry.spec.name == "fill" && shading_alias)
             && !matches!(
                 (kind, entry.spec.name),
                 (
@@ -189,6 +195,10 @@ pub(super) fn direct_error(error: Error, assignments: &[Assignment<'_>]) -> Erro
             "tblHeader" => a.setter() == Setter::RowHeader,
             "tblCellSpacing" => a.setter() == Setter::RowCellSpacing,
             "gridSpan" => a.setter() == Setter::CellSpan,
+            "shd" => matches!(
+                a.setter(),
+                Setter::ParagraphShading | Setter::ParagraphShadingFill
+            ),
             _ => local.eq_ignore_ascii_case(a.entry.spec.name),
         }) {
             return error.with_property_wire(a.key.as_str());

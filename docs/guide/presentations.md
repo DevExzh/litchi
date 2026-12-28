@@ -614,20 +614,34 @@ Edit theme colors and typefaces on `/theme` or use root properties such as
 to a built-in name such as `medium2` or `medium2-accent1`.
 
 On a table, `colWidths=1in,2in` sets one width per grid column and
-`rowHeight=0.6in` gives every row the same height. Changing a dimension
-updates the frame extent. Reapplying the exact reported value leaves the
-file unchanged, even if the frame and grid already differ. A row can
-expand to fit its cell contents. Use `alt` for the table's alternative
+`rowHeight=0.6in` gives every row the same height. To preserve the
+proportions of the columns or rows, set `width` or `height` on the table.
+Choose one sizing method per axis in a single edit. Changing a dimension
+updates the frame extent. PowerPoint can expand a row to fit its contents. Use `alt` for the table's alternative
 text. A table cell accepts
 `textDirection=vertical270` and `baseline=30%` for its text, and a color,
 `none` or a linear gradient of two colors such as `FF0000-0000FF-90` as `fill`.
 Address a cell as `/slide[1]/table[1]/tr[2]/tc[1]` or, for short,
-`/slide[1]/table[1]/cell[2,1]`. A cell border
+`/slide[1]/table[1]/cell[2,1]`.
+
+To merge a rectangle, set `colspan` (also `gridSpan`) and `rowspan` on its
+top-left cell. For example, `colspan=3` and `rowspan=2` cover six cells.
+The same rectangle can be set with `merge.right=2` and `merge.down=2`.
+The first counts neighbors to the right and the second counts rows including
+the first. Setting one span preserves the other. Set both spans to 1 to
+split the rectangle. PowerPoint displays the anchor text. Each covered cell
+keeps its own text, which is visible again after a split. Inserting a row or
+column inside a merge expands it, and removing one shrinks it. Merges
+cannot overlap. To change a merged border, set it on the table or split
+the merged cell first.
+
+A cell can take replacement text together with its borders, wrapping,
+text direction and paragraph spacing. A cell border
 such as `border.left=2pt dash FF0000` specifies width, dash and RGB color.
 `border.all` sets the four outside edges of the cell. On a table,
 `border.horizontal` and `border.vertical` edit both sides of its interior
-dividers. The diagonal cell borders are read-only. The value `none` suppresses a border,
-and a null assignment restores its inherited style.
+dividers. Use `border.tl2br` and `border.tr2bl` for cell diagonals. The value
+`none` suppresses a border, and a null assignment restores its inherited style.
 
 A PPTX slide's effects are listed in build order at `/slide[N]/animation[K]`.
 A shape's effects are also available at `/slide[N]/shape[M]/animation[K]`.

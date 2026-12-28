@@ -2036,7 +2036,7 @@ impl Classify for litchi_xlsx::Error {
             // limits.
             Self::Refused(refusal) => refusal.classify(),
             Self::InvalidSparklineProperty { .. } => Class::of(Code::InvalidValue),
-            Self::TableFormulaReference(_) => Class::of(Code::UnsupportedCapability),
+            Self::TableFormulaReference(_) | Self::InternalLink { .. } => Class::of(Code::UnsupportedCapability),
             Self::UnreadableFormulas { .. } | Self::PivotContent(_) => {
                 Class::of(Code::UnsupportedProperty)
             },
@@ -2122,7 +2122,7 @@ impl Classify for litchi_xlsb::package::PackageError {
     fn classify(&self) -> Class {
         match self {
             Self::ReferencedName{..}=>Class::of(Code::InvalidArgument),
-            Self::OpaqueNameReference{..}|Self::MergeOverlapsTable{..}=>Class::of(Code::UnsupportedCapability),
+            Self::GridDependency{..}|Self::OpaqueNameReference{..}|Self::MergeOverlapsTable{..}=>Class::of(Code::UnsupportedCapability),
 
             Self::SheetNameDependency(error) => match error {
                 litchi_ooxml_common::xml::sheet_name::Error::Blocked(_) => {
@@ -2676,11 +2676,18 @@ impl Classify for litchi_ppt::equation::Error {
 #[cfg(feature = "ppt")]
 impl From<litchi_ppt::package::edit::Error> for Error {
     fn from(error: litchi_ppt::package::edit::Error) -> Self {
+        use litchi_ppt::package::edit::Error::Native;
+        use litchi_ppt::slide_order::Error::{Refused, Text};
         let class = error.classify();
         let message = match &error {
-            litchi_ppt::package::edit::Error::Native(litchi_ppt::slide_order::Error::Refused(
-                refusal,
-            )) if class.code == Code::UnsupportedCapability => Cow::Owned(refusal.to_string()),
+            Native(Refused(refusal)) if class.code == Code::UnsupportedCapability => {
+                Cow::Owned(refusal.to_string())
+            },
+            Native(Text(text))
+                if matches!(text.as_ref(), litchi_ppt::text_edit::Error::Refused(_)) =>
+            {
+                Cow::Owned(text.to_string())
+            },
             _ => Cow::Borrowed(class.code.summary()),
         };
         Self::from_class(
@@ -3391,6 +3398,7 @@ impl From<litchi_xlsb::package::PackageError> for Error {
                 litchi_xlsb::sparkline::Error::Limit { .. }
                 | litchi_xlsb::sparkline::Error::UnsupportedPlacement,
             )
+            | litchi_xlsb::package::PackageError::GridDependency { .. }
             | litchi_xlsb::package::PackageError::ReferencedName { .. }
             | litchi_xlsb::package::PackageError::MergeOverlapsTable { .. }
             | litchi_xlsb::package::PackageError::OpaqueNameReference { .. } => {

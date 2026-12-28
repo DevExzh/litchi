@@ -27,7 +27,7 @@ use litchi_docx::{InlineHyperlink, RunUnderlineColor};
 use super::control::SDT_PROPS;
 use super::nav::Nav;
 use super::node::{Node, Value};
-use super::setters::character::Character;
+use super::setters::character::{self, Character};
 use super::spec::{
     CELL_PROPS, DOCUMENT_PROPS, HYPERLINK_PROPS, Kind, PARAGRAPH_PROPS, ROW_PROPS, RUN_PROPS,
     TABLE_PROPS, index_of,
@@ -1013,17 +1013,7 @@ pub(super) fn paragraph_value<'a>(
             "border.between" | "pbdr.between" => props.borders?.between.map(border_value),
             "border.bar" | "pbdr.bar" => props.borders?.bar.map(border_value),
             "shading" | "fill" | "shading.fill" => shading_fill(props.shading?),
-            "shading.foreground" | "shading.color" => {
-                let s = props.shading?;
-                (s.color.is_some() || s.theme_color.is_some()).then(|| {
-                    word_color(&direct::Color {
-                        value: s.color.unwrap_or(HexColor::Auto),
-                        theme: s.theme_color,
-                        theme_tint: s.theme_tint,
-                        theme_shade: s.theme_shade,
-                    })
-                })
-            },
+            "shading.foreground" | "shading.color" => shading_color(props.shading?),
             "shading.pattern" => {
                 let pattern = props.shading?.pattern.as_str();
                 super::paragraph::SHADING_PATTERNS
@@ -1679,6 +1669,17 @@ fn row<'a>(props: &direct::Row, index: usize) -> Option<NodeValue<'a>> {
     }
 }
 
+fn shading_color(s: direct::Shading) -> Option<NodeValue<'static>> {
+    (s.color.is_some() || s.theme_color.is_some()).then(|| {
+        word_color(&direct::Color {
+            value: s.color.unwrap_or(HexColor::Auto),
+            theme: s.theme_color,
+            theme_tint: s.theme_tint,
+            theme_shade: s.theme_shade,
+        })
+    })
+}
+
 pub(super) fn shading_fill(s: direct::Shading) -> Option<NodeValue<'static>> {
     (s.fill.is_some() || s.theme_fill.is_some()).then(|| {
         word_color(&direct::Color {
@@ -1691,6 +1692,8 @@ pub(super) fn shading_fill(s: direct::Shading) -> Option<NodeValue<'static>> {
 }
 
 const C_FILL: usize = index_of(CELL_PROPS, "fill");
+const C_PATTERN: usize = index_of(CELL_PROPS, "shading.val");
+const C_FOREGROUND: usize = index_of(CELL_PROPS, "shading.color");
 const C_TOP: usize = index_of(CELL_PROPS, "border.top");
 const C_LEFT: usize = index_of(CELL_PROPS, "border.left");
 const C_BOTTOM: usize = index_of(CELL_PROPS, "border.bottom");
@@ -1799,6 +1802,14 @@ fn cell<'a>(props: &direct::Cell, index: usize) -> Option<NodeValue<'a>> {
         C_HIDE_MARK => on(props.hide_mark),
         C_FIT_TEXT => on(props.fit_text),
         C_FILL => shading_fill(props.shading?),
+        C_PATTERN | C_FOREGROUND => {
+            let s = props.shading.filter(|s| !character::plain(*s))?;
+            if index == C_PATTERN {
+                Some(NodeValue::Token(s.pattern.as_str()))
+            } else {
+                shading_color(s)
+            }
+        },
         C_TOP => props.borders?.top.map(border_value),
         C_BOTTOM => props.borders?.bottom.map(border_value),
         C_LEFT => props
@@ -1953,6 +1964,7 @@ impl Node<'_> {
         width: u32,
         pending: &mut usize,
         markers: &mut usize,
+        shading: &mut Option<direct::Shading>,
     ) -> Result<Option<crate::Props<'static>>> {
         let Value::Cell(source) = &self.value else {
             return Ok(None);
@@ -1983,6 +1995,7 @@ impl Node<'_> {
             .width
             .filter(|&w| w != Width::Twips(direct::Twips(i64::from(width))));
         *markers += usize::from(has_merge);
+        *shading = direct.shading;
         *pending +=
             usize::from(has_merge || direct.conditional_style.is_some() || changed_width.is_some());
         for &index in &CELL_LAYOUT {

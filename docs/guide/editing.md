@@ -198,6 +198,10 @@ Changes to `source`, `rows`, `cols`, `filters`, `values`, `aggregate` or `positi
 recalculate the report. Removing a report leaves the source cells, the gap below the filters and
 any cache used by another report intact.
 
+While an XLSB workbook has a pivot table, Litchi refuses to insert, remove or
+move its rows and columns, and the message names the pivot. Remove the pivot,
+edit the rows or columns and create it again. One batch can do all of this.
+
 In XLSX, setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate`, `position`,
 `sort`, `topN`, `labelFilter`, `mergeLabels`, `blankRows`, `repeatLabels` or
 `showDataAs` writes a supported report again from the present source cells.
