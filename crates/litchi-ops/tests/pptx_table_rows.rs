@@ -898,3 +898,92 @@ fn dump_restores_table_dimensions_and_text() {
         }
     }
 }
+
+#[test]
+fn dump_restores_table_sizes_cell_formatting_and_merges() {
+    use litchi_ops::{BatchMode, Key};
+    let bytes = fixture();
+    let anchor = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let last = "/slide[1]/table[1]/tr[2]/tc[2]";
+    for eager in [false, true] {
+        let file = open(&bytes, eager)
+            .set(TABLE, props! {Key::wire("colWidths")=>"1in,2in",Key::wire("style")=>"medium2-accent1"})
+            .unwrap()
+            .set("/slide[1]/table[1]/tr[1]", props! {Key::wire("height")=>"1in"})
+            .unwrap()
+            .set(TABLE,props! {Key::wire("alt")=>"Sales"})
+            .unwrap()
+            .set(anchor,props! {Key::wire("text")=>" a,b;c ",Key::wire("bold")=>true,Key::wire("fill")=>"accent1"})
+            .unwrap()
+            .set(last,props! {Key::wire("border.bottom")=>"1pt solid #123456", Key::wire("wrap")=>false})
+            .unwrap()
+            .set(anchor,props! {Key::wire("border.left")=>"1pt solid #345678"}).unwrap()
+            .set(anchor,props! {Key::wire("colspan")=>2})
+            .unwrap();
+        let dump = file.dump().unwrap();
+        // Each assignment of an unchanged wrap alongside bold forces its own
+        // native edit. Only the cell that disables wrapping needs this key.
+        let mut wraps = dump.items().iter().filter(|item| {
+            item.props
+                .as_ref()
+                .is_some_and(|p| p.get(Key::wire("wrap")).is_some())
+        });
+        assert_eq!(wraps.next().unwrap().path.as_deref(), Some(last));
+        assert!(wraps.next().is_none());
+        let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+        let replay = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
+        let restored = reopen(replay.file(), eager);
+        assert_eq!(text(&restored, anchor), " a,b;c ");
+        assert_eq!(text(&restored, last), "b2");
+        for (path, key) in [
+            (TABLE, "colWidths"),
+            (TABLE, "height"),
+            (TABLE, "alt"),
+            ("/slide[1]/table[1]/tr[1]", "height"),
+            (anchor, "fill"),
+            (anchor, "colspan"),
+            (anchor, "border.left"),
+            (last, "border.bottom"),
+            (last, "wrap"),
+            ("/slide[1]/table[1]/tr[1]/tc[1]/paragraph[1]/run[1]", "bold"),
+        ] {
+            let expected = prop(&file, path, key).unwrap();
+            assert_eq!(prop(&restored, path, key), Some(expected), "{path} {key}");
+        }
+    }
+}
+
+#[test]
+fn dump_keeps_mixed_runs_paragraphs_and_soft_breaks() {
+    use litchi_ops::{BatchMode, Key};
+    let cell = "/slide[1]/table[1]/tr[2]/tc[1]";
+    let first = format!("{cell}/paragraph[1]");
+    let second = format!("{cell}/paragraph[2]");
+    let source = open(&fixture(),false)
+        .set(cell, props!{Key::wire("padding.left")=>"2pt",Key::wire("padding.bottom")=>"3pt"}).unwrap()
+        .set(&first, props!{Key::wire("text")=>" one ;, ",Key::wire("bold")=>true,Key::wire("align")=>"center"}).unwrap()
+        .set(&first,props!{Key::wire("indent")=>"5pt"}).unwrap()
+        .add(&first,NewNode::wire("run").prop(Key::wire("text"),"two").prop(Key::wire("italic"),true)).unwrap().file
+        .add(cell,NewNode::wire("paragraph").prop(Key::wire("text"),"three\nfour").prop(Key::wire("align"),"right")).unwrap().file;
+    let dump = source.dump().unwrap();
+    let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+    let replay = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
+    let target = reopen(replay.file(), false);
+    assert_eq!(text(&target, cell), " one ;, two\nthree\nfour");
+    assert_eq!(text(&target, &second), "three\nfour");
+    for (path, key) in [
+        (cell.to_owned(), "padding.left"),
+        (cell.to_owned(), "padding.bottom"),
+        (format!("{first}/run[1]"), "bold"),
+        (format!("{first}/run[2]"), "italic"),
+        (first.clone(), "indent"),
+        (first, "align"),
+        (second, "align"),
+    ] {
+        assert_eq!(
+            prop(&target, &path, key),
+            Some(prop(&source, &path, key).unwrap()),
+            "{path} {key}"
+        );
+    }
+}

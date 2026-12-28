@@ -129,6 +129,14 @@ impl Pptx {
 
 /// A shape's hyperlink: its `p:cNvPr` click, else its first run's.
 pub(super) fn of_shape(file: &Pptx, tree: &TreeItem) -> Result<Option<LinkItem>> {
+    shape_click(file, tree, &mut false)
+}
+
+pub(super) fn shape_click(
+    file: &Pptx,
+    tree: &TreeItem,
+    from_run: &mut bool,
+) -> Result<Option<LinkItem>> {
     if !matches!(tree.kind, Kind::Shape | Kind::Placeholder) {
         return Ok(None);
     }
@@ -142,6 +150,7 @@ pub(super) fn of_shape(file: &Pptx, tree: &TreeItem) -> Result<Option<LinkItem>>
     let click = match Click::of_shape(tree.handle.view())? {
         Some(click) => Some(click),
         None => tree.body()?.and_then(|body| {
+            *from_run = true;
             body.paragraphs
                 .iter()
                 .flat_map(|paragraph| paragraph.runs.iter())
@@ -224,7 +233,7 @@ pub(super) fn children(file: &Pptx, parent: &Item) -> Result<Vec<Item>> {
 }
 
 /// Parse OfficeCLI's `link` input; `None` removes.
-fn parse_link(value: &str, slides: usize) -> Result<Option<Target>> {
+pub(crate) fn parse_link(value: &str, slides: usize) -> Result<Option<Target>> {
     let value = value.trim();
     if value.is_empty() || value.eq_ignore_ascii_case("none") {
         return Ok(None);
@@ -724,5 +733,20 @@ impl Pptx {
             Item::Run(text) => Some(Owner::Run(text.clone())),
             _ => None,
         })
+    }
+}
+
+impl super::Node<'_> {
+    pub(crate) fn run_click(
+        &self,
+        run: &litchi_drawingml::text::body::Run,
+    ) -> Option<Props<'static>> {
+        let click = Click::from_text(run.properties.hyperlink.as_ref()?);
+        let link = self.file().slide_hyperlink(self.slide()?, &click).ok()??;
+        let mut props = Props::new().with(crate::Key::wire("link"), link_text(&link).into_owned());
+        if let Some(tip) = link.tooltip {
+            props.push(crate::Key::wire("tooltip"), tip);
+        }
+        Some(props)
     }
 }
