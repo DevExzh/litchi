@@ -294,6 +294,13 @@ fn cdata_edges_share_the_pending_space_with_adjacent_text() {
         "<![CDATA[Read ]]><![CDATA[ docs]]>",
         "Read&#32;<![CDATA[ docs]]>",
         "Read <![CDATA[  ]]><![CDATA[ docs]]>",
+        "Read<![CDATA[]]> docs",
+        "Read <![CDATA[]]>docs",
+        "Read <![CDATA[]]> docs",
+        "Read<![CDATA[]]>&#32;docs",
+        "Read<![CDATA[]]><![CDATA[ ]]>docs",
+        "<![CDATA[]]>Read docs<![CDATA[]]>",
+        "Re<![CDATA[]]>ad docs",
     ] {
         for body in forms(content) {
             let file = deck(&body);

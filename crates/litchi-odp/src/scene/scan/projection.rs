@@ -40,6 +40,10 @@ impl Projection {
         source: Range<usize>,
         index: &mut Index,
     ) {
+        // An empty CDATA section is no white space and separates nothing.
+        if raw.is_empty() {
+            return;
+        }
         let literal = raw.chars().all(xml_space);
         // Consecutive literal spaces and references can occupy a
         // single XML gap, including the bytes folded out of view.
