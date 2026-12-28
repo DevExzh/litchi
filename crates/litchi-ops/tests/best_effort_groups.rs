@@ -298,3 +298,28 @@ fn a_bad_run_value_precedes_a_missing_slide_even_after_an_add() {
     );
     compare(&deck(), &batch, Unsupported::Refuse);
 }
+
+#[test]
+fn paragraph_appends_stay_compact_after_history_overflows() {
+    let file = create(FileFormat::Doc).unwrap();
+    let add =
+        items(r#"[{"command":"add","parent":"/body","type":"paragraph","props":{"text":"line"}}]"#);
+    let commands = vec![add[0].clone(); 260];
+    let first = file.batch(&commands[..256], BatchMode::Atomic).unwrap();
+    let rest = first
+        .file()
+        .batch(&commands[256..], BatchMode::Atomic)
+        .unwrap();
+    let done = file.batch(&commands, BatchMode::BestEffort).unwrap();
+    assert_eq!(done.diagnostics().commits(), 2);
+    assert!(done.file().to_bytes().unwrap() == rest.file().to_bytes().unwrap());
+    assert!(
+        done.patch()
+            .inverse()
+            .apply(done.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == file.to_bytes().unwrap()
+    );
+}

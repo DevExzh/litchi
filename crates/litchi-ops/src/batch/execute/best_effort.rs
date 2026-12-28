@@ -68,6 +68,7 @@ pub(super) fn direct<'i>(
     input: &mut Input<'_, 'i>,
     options: &Options,
     results: &mut Vec<ItemResult>,
+    #[cfg(feature = "doc")] compact_doc: &mut bool,
 ) -> Result<()> {
     let limits = options.edit.semantic_limits_value();
     // DOC keeps commands for a second, compact attempt only when the
@@ -94,7 +95,7 @@ pub(super) fn direct<'i>(
         .map_err(|source| TransactionError::Allocation { source })?;
     let format = file.format().expect("a batch candidate has a format");
     #[cfg(feature = "doc")]
-    if format == FileFormat::Doc {
+    if format == FileFormat::Doc && !*compact_doc {
         // A binary Word save appends records to the compound file. Preserve
         // that physical layout wherever the individual saves fit. Only a
         // batch without a publishable result needs the compact native edit.
@@ -107,6 +108,9 @@ pub(super) fn direct<'i>(
         });
         match attempt {
             Err(e) if !fatal(&e) || e.code() == crate::Code::LimitExceeded => {
+                // After history overflow the batch has no ordinary saved
+                // layout to preserve. Later blocks can go straight to staging.
+                *compact_doc = e.code() == crate::Code::LimitExceeded;
                 results.truncate(first)
             },
             other => return other,

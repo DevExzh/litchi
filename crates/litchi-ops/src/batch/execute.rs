@@ -414,6 +414,8 @@ impl File {
             let mut items = xlsx::Input::new(source);
             #[cfg(feature = "xlsb")]
             let mut groups = xlsb::Groups::default();
+            #[cfg(feature = "doc")]
+            let mut compact_doc = false;
             #[cfg(feature = "pptx")]
             let mut appends = pptx::Appends::default();
             #[cfg(feature = "docx")]
@@ -598,7 +600,16 @@ impl File {
                         *n < limits.max_operations() && best_effort::candidate(self, next)
                     })
                 {
-                    best_effort::direct(self, edit, item, &mut items, options, results)?;
+                    best_effort::direct(
+                        self,
+                        edit,
+                        item,
+                        &mut items,
+                        options,
+                        results,
+                        #[cfg(feature = "doc")]
+                        &mut compact_doc,
+                    )?;
                     continue;
                 }
                 #[cfg(feature = "pptx")]
