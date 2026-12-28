@@ -75,24 +75,46 @@ pub(crate) fn refresh(
             updates.push((field, text));
             report.push(entry(Status::Refreshed));
         }
-        let summary = Summary::from_fields(report);
-        if updates.is_empty() {
-            return Ok((None, summary));
+        let indexes = body.contents_ranges().len();
+        if updates.is_empty() && indexes == 0 {
+            return Ok((None, Summary::from_fields(report)));
         }
-        if updates.len() > limits.max_expanded_targets() {
+        if updates.len() + indexes > limits.max_expanded_targets() {
             return Err(TransactionError::Limit {
                 kind: LimitKind::ExpandedTargets,
-                observed: updates.len(),
+                observed: updates.len() + indexes,
                 maximum: limits.max_expanded_targets(),
             }
             .into());
         }
         let mut edit = file.body_edit()?;
-        let operations = updates.len();
+        let mut operations = updates.len();
         for (field, text) in updates {
             edit.set_field_text(field, &text).map_err(staging_error)?;
         }
-        Ok((Some(finish(file, edit, operations, limits)?), summary))
+        for index in 0..indexes {
+            let status = if body.has_rebound_prefixes() {
+                Status::Unsupported
+            } else {
+                match edit.edit_contents(index, Some(&Default::default()), true) {
+                    Ok(true) => {
+                        operations += 1;
+                        Status::Refreshed
+                    },
+                    Ok(false) => Status::Unchanged,
+                    Err(litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(_))) => {
+                        Status::Unsupported
+                    },
+                    Err(error) => return Err(staging_error(error)),
+                }
+            };
+            report.push(Field::new("TOC", None, status));
+        }
+        let summary = Summary::from_fields(report);
+        let commit = (operations != 0)
+            .then(|| finish(file, edit, operations, limits))
+            .transpose()?;
+        Ok((commit, summary))
     })()
     .map_err(|error: Error| error.with_format(format));
     file.check_source()?;

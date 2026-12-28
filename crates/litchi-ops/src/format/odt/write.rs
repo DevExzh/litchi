@@ -67,7 +67,9 @@ pub(crate) mod story;
 mod styles;
 mod table;
 pub(super) mod tabs;
+mod toc;
 
+pub(crate) use super::parts::toc_leader;
 pub(crate) use styles::replayable;
 
 /// The leaf proof and immutable endpoints of one ODT write.
@@ -691,6 +693,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
         return metadata::set(file, nodes[0].element_kind(), &props, limits, replay);
     }
     if nodes.iter().any(|node| node.element_kind().is_part()) {
+        if nodes.iter().all(|node| node.kind == Kind::Toc) {
+            return toc::modify(file, &nodes, Some(&props), limits);
+        }
         return set_parts(file, &nodes, &props, limits);
     }
     let prepared = if nodes.iter().any(|n| {
@@ -1458,13 +1463,16 @@ pub(crate) fn add_with_limits<'p, 'n>(
         }
         return styles::add(file, node.props(), limits);
     }
-    if matches!(kind, Kind::Tab | Kind::Break) {
+    if matches!(kind, Kind::Tab | Kind::Break | Kind::Toc) {
         let parent = match node.placement() {
             Some(Placement::Into(path, _)) => body_node(file, path)?,
             _ => body_node(file, &parent)?,
         };
         if kind == Kind::Break {
             return breaks::add(file, &parent, &node, limits);
+        }
+        if kind == Kind::Toc {
+            return toc::add(file, &parent, &node, limits);
         }
         return add_tab(file, &parent, node.props(), limits);
     }
@@ -1623,6 +1631,9 @@ pub(crate) fn remove_with_limits<'p>(
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         if nodes.iter().all(|node| node.element_kind() == Kind::Tab) {
             return remove_tabs(file, &nodes, limits);
+        }
+        if nodes.iter().all(|node| node.kind == Kind::Toc) {
+            return toc::modify(file, &nodes, None, limits);
         }
         return Err(refusal(
             Code::UnsupportedCapability,
