@@ -944,6 +944,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Shifting XLS cells, rows or columns now clears stale results for recalculation, including lookups over resized ranges, dynamic references, implicit intersections and formulas that depend on them across sheets.
+- ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.

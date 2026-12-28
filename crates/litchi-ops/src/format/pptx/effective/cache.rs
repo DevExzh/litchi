@@ -65,10 +65,11 @@ fn target(rels: &Relationships, relation: &str) -> Option<PackURI> {
     const STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/";
     let kind = relation.rsplit('/').next()?;
     rels.iter()
-        .find(|r| {
+        .filter(|r| {
             !r.is_external()
                 && (r.reltype() == relation || r.reltype().strip_prefix(STRICT) == Some(kind))
-        })?
+        })
+        .min_by_key(|r| r.source_order_key())?
         .target_partname()
         .ok()
 }

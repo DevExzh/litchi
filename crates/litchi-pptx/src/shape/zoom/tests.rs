@@ -265,3 +265,19 @@ fn default_namespace_reset_keeps_zoom_source_and_named_prefix_guards() {
     let invalid = xml.replace("xmlns=\"\"", "xmlns:bad=\"\"");
     assert!(Owner::read(invalid.as_bytes()).is_err());
 }
+
+#[test]
+fn namespace_aliases_do_not_change_owner_equality_or_the_written_binding() {
+    for empty in ["", "/"] {
+        let end = if empty.is_empty() { "</p:spTree>" } else { "" };
+        let xml = format!(
+            r#"<p:spTree xmlns:p="{PML}" xmlns:r="{REL}" xmlns:a1="http://purl.oclc.org/ooxml/officeDocument/relationships"{empty}>{end}"#
+        );
+        let first = Owner::read(xml.as_bytes()).unwrap();
+        for _ in 0..24 {
+            let other = Owner::read(xml.as_bytes()).unwrap();
+            assert_eq!(first, other);
+            assert_eq!(other.relationship_namespace, REL);
+        }
+    }
+}
