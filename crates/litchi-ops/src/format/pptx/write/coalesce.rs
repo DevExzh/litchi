@@ -1033,6 +1033,11 @@ fn ordinary_plan(
         return Ok(None);
     };
     let common = handle.view().common();
+    // Plain text replacement on a mixed slide uses the opened
+    // writer. Formatting and geometry use the native source index.
+    if values.text.is_some() && cached.scene.as_ref().is_some_and(Scene::is_rewritten) {
+        return Ok(None);
+    }
     if let Some(new) = values.text.as_deref()
         && common
             .text()
@@ -1769,11 +1774,6 @@ fn coalescible_scene(file: &Pptx, slide: usize) -> Result<Option<CachedScene>> {
     let Some(scene) = file.slide_scene(slide)? else {
         return Ok(None);
     };
-    // The ordinary setter resolves rewritten positions against the original
-    // markup and checks whether each target belongs to an alternate branch.
-    if scene.is_rewritten() {
-        return Ok(None);
-    }
     let mut shapes = Vec::new();
     let mut placeholders = Vec::new();
     shapes.try_reserve(scene.len()).map_err(allocation)?;

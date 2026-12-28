@@ -406,6 +406,7 @@ pub(crate) fn stage_text_structure_with_limits(
     let original = crate::shape::Scene::read(xml, shape_limits)?;
     let targets = crate::opened::mixed::Targets::new(&original, xml)?;
     let shape = targets.direct(original.at(body.shape().get())?, operation)?;
+    targets.check_body(shape)?;
     let span = shape.common().span()?.range(xml.len())?;
     crate::namespace::positions::check(
         xml,

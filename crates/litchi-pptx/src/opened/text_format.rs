@@ -849,6 +849,12 @@ fn stage_admitted_text_edits(
             "set_text_properties",
         )?;
         edit.properties.validate_drawing_target(shape)?;
+        if original.is_rewritten()
+            && (edit.properties.has_body_properties() || edit.properties.has_cell_properties())
+            && checked.insert((shape_position(edit.target), None))
+        {
+            targets.check_body(shape)?;
+        }
         // Local text edits check only their addressed path during lookup.
         if !may_have_references
             || matches!(
@@ -873,7 +879,7 @@ fn stage_admitted_text_edits(
             selection,
             Some(crate::namespace::positions::Selection::Text)
         );
-        if checked.contains(&(position, true)) || !checked.insert((position, text)) {
+        if checked.contains(&(position, Some(true))) || !checked.insert((position, Some(text))) {
             continue;
         }
         let range = shape.common().span()?.range(xml.len())?;

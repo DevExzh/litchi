@@ -3432,6 +3432,9 @@ pub(crate) fn next_shape_id(
     xml: &[u8],
     label: &str,
 ) -> Result<u32> {
+    if scene.is_rewritten() {
+        super::mixed::require_direct_tree(xml)?;
+    }
     shape_id_floor(scene, xml)?
         .checked_add(1)
         .ok_or_else(|| invalid(format!("opened-presentation {label} shape ID overflow")))

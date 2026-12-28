@@ -20,6 +20,16 @@ struct Physical<'a> {
 /// Built once per edit batch, only when the semantic spans aren't source spans.
 pub(super) struct Targets<'a>(Option<Box<Physical<'a>>>);
 
+/// A wrapped tree would put even a direct child inside a branch.
+pub(super) fn require_direct_tree(xml: &[u8]) -> Result<()> {
+    if litchi_ooxml_common::mce::binds_namespace_by_reference(xml)
+        || super::xml::shape_tree_boundary(xml)?.1 != 3
+    {
+        return Err(refused("edit_shape"));
+    }
+    Ok(())
+}
+
 impl<'a> Targets<'a> {
     #[inline]
     pub(super) fn new(scene: &Scene<'_>, xml: &'a [u8]) -> Result<Self> {
@@ -30,9 +40,7 @@ impl<'a> Targets<'a> {
     }
 
     fn index(scene: &Scene<'_>, xml: &'a [u8]) -> Result<Self> {
-        if litchi_ooxml_common::mce::binds_namespace_by_reference(xml) {
-            return Err(refused("edit_shape"));
-        }
+        require_direct_tree(xml)?;
         let physical = scene.physical_shapes(xml)?;
         let mut positions = HashMap::new();
         positions
@@ -65,6 +73,23 @@ impl<'a> Targets<'a> {
             scene: physical,
             positions,
         }))))
+    }
+
+    /// Branch selection can change run and paragraph ordinals inside
+    /// the same body. Its enclosing drawing still has a writable frame.
+    pub(super) fn check_body(&self, shape: Shape<'_>) -> Result<()> {
+        if let Some(source) = &self.0 {
+            let xml = source.scene.xml();
+            let body = shape.common().text_body_span().unwrap_or(shape.span()?);
+            if memchr::memmem::find(&xml[body.range(xml.len())?], b"AlternateContent").is_some() {
+                return Err(Error::refused(
+                    RefusalKind::UnsupportedContent,
+                    "edit_alternate_text",
+                    "this text body contains mc:AlternateContent. Edit its text in PowerPoint or select a different drawing",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// A changed end must identify an ordinary drawing. An unchanged

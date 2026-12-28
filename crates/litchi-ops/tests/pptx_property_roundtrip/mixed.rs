@@ -45,7 +45,7 @@ fn direct_edits_use_source_spans_and_reserve_both_branch_ids() {
             .unwrap();
         let after = edit.file();
         assert_eq!(value(after, THIRD, "id").as_deref(), Some("701"));
-        assert_eq!(value(after, SECOND, "fill").as_deref(), Some("112233"));
+        assert_eq!(value(after, SECOND, "fill").as_deref(), Some("#112233"));
         assert!(slide_xml(after).contains(&block));
         assert_reapply(&after.to_bytes().unwrap(), SECOND, "fill");
         let trimmed = after.remove(THIRD).unwrap();
@@ -103,6 +103,36 @@ fn grouped_adds_and_removals_use_the_same_paths_as_single_commands() {
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
             let batch = file.batch(&items, mode).unwrap();
             assert_eq!(slide_xml(batch.file()), slide_xml(&single));
+        }
+    }
+}
+
+#[test]
+fn warning_mode_can_move_a_block_but_never_paint_one_branch() {
+    let (bytes, block) = deck();
+    let warn = litchi_ops::batch::Options::new().unsupported(litchi_ops::batch::Unsupported::Warn);
+    for file in owners(&bytes) {
+        for (key, value) in [("FiLL", "334455"), ("X", "2in"), ("Name", "New")] {
+            let fields = [(key, value), ("zorder", "front")];
+            for pair in [fields, [fields[1], fields[0]]] {
+                let mut item = BatchItem::new("set");
+                item.path = Some(SHAPE.into());
+                item.props = Some(Props::from_wire(pair));
+                let refused = file.apply(&item).unwrap_err();
+                assert_eq!(refused.code(), Code::UnsupportedProperty, "{refused}");
+                assert_eq!(refused.property_wire(), Some(key));
+                let applied = file.apply_with(&item, &warn).unwrap();
+                assert_eq!(applied.value().warnings[0].property_wire(), Some(key));
+                let after = applied.file();
+                assert_eq!(super::value(after, SECOND, "id").as_deref(), Some("8"));
+                assert!(slide_xml(after).contains(&block));
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let batch = file
+                        .batch_with(std::slice::from_ref(&item), &warn.mode(mode))
+                        .unwrap();
+                    assert_eq!(slide_xml(batch.file()), slide_xml(after));
+                }
+            }
         }
     }
 }
