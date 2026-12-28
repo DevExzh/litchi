@@ -6185,7 +6185,9 @@ impl SemanticPatch {
     ///
     /// Returns an error if the retained operations exceed their wire bounds.
     pub fn to_deterministic_json(&self) -> Result<Vec<u8>> {
-        self.inner.to_deterministic_json().map_err(patch_error)
+        self.inner
+            .to_deterministic_json()
+            .map_err(|error| patch_size::export_error(error, self.inner.operations()))
     }
 
     /// Number of semantic cell operations.

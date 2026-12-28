@@ -243,3 +243,27 @@ fn undo_distinguishes_translated_and_shortened_ranges_at_the_last_row() {
         bytes
     );
 }
+
+#[test]
+fn long_formula_results_allow_undo_beyond_the_json_export_limit() {
+    let mut data = Sheet::new("Data");
+    for row in 0..140 {
+        let mut cell = formula(row, 0, r#"REPT("x",4000)&ROW()"#, 0.);
+        let text = format!("{}{}", "x".repeat(4000), row + 1);
+        cell.value = Value::Text(book::RichText::plain(text));
+        data.cells.push(cell);
+    }
+    let bytes = source(data, Sheet::new("Refs"), &[]);
+    let book = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let mut edit = book.edit().unwrap();
+    edit.insert_rows(0, 0, 1).unwrap();
+    let commit = edit.commit().unwrap();
+    let inverse = commit.patch().inverse();
+    for patch in [commit.patch().semantic(), inverse.semantic()] {
+        let error = patch.to_deterministic_json().unwrap_err();
+        assert!(matches!(error, litchi_xls::Error::Refused(_)), "{error}");
+        assert!(error.to_string().contains("Apply it in memory"));
+    }
+    let restored = commit.package().apply_semantic(inverse.semantic()).unwrap();
+    assert!(restored.package().to_bytes().unwrap() == bytes);
+}
