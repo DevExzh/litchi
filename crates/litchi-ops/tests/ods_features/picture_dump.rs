@@ -103,6 +103,19 @@ fn missing_picture_data_cannot_renumber_the_next_image() {
             .count(),
         1
     );
+    for (index, name) in [(1, "Broken"), (2, "Good")] {
+        assert_eq!(
+            file.dump()
+                .must()
+                .warnings()
+                .iter()
+                .map(ToString::to_string)
+                .filter(|w| w.contains(&format!("{name:?}"))
+                    && w.contains(&format!("/sheet[1]/picture[{index}]")))
+                .count(),
+            1
+        );
+    }
     assert_eq!(replay(&file).query("picture").must().count(), 0);
 }
 

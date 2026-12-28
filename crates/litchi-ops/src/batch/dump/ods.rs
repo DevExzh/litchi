@@ -168,6 +168,12 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
                 crate::Code::UnsupportedProperty,
                 format!("dump skipped grouped ODS picture {name:?} on /sheet[{sheet}]/picture[{i}]"),
             )),
+            PictureItem::Omitted(i, name) => out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                format!(
+                    "dump skipped ODS picture {name:?} on /sheet[{sheet}]/picture[{i}]: replay cannot restore it at this position"
+                ),
+            )),
             PictureItem::Warning(i, reason) => out.warnings.push(crate::Error::new(
                 crate::Code::UnsupportedProperty,
                 format!(
