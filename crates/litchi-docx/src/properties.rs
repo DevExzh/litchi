@@ -333,7 +333,16 @@ impl crate::paragraph::Run {
     /// a WordprocessingML `w:r`, a second `w:rPr`, or an execution limit of
     /// a source-backed run.
     pub fn direct_properties(&self) -> Result<Run> {
+        self.properties_and_field_dirty().map(|(props, _)| props)
+    }
+
+    /// Read direct properties and the explicit update flag of a field begin
+    /// marker in this run. Ambiguous or absent flags return `None`.
+    ///
+    /// # Errors
+    /// Returns an error for malformed run markup.
+    pub fn properties_and_field_dirty(&self) -> Result<(Run, Option<bool>)> {
         let _parser_admission = self.parser_admission()?;
-        run::parse(self.xml_bytes(), &self.inherited_namespaces()?)
+        run::with_field(self.xml_bytes(), &self.inherited_namespaces()?)
     }
 }

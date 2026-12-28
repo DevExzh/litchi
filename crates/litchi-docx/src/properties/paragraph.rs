@@ -838,6 +838,7 @@ pub(crate) fn parse(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> Res
         &[b"pPr"],
         "paragraph",
         &mut |context, site, local, element| match site {
+            Site::Field => Ok(()),
             Site::Property(_) => reader.property(context, local, element),
             Site::Nested(parent) => reader.nested(context, parent, local, element),
             Site::Effect { mark, raw } => {

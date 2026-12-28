@@ -773,6 +773,7 @@ pub(crate) fn parse_table(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) 
         &[b"tblPr", b"tblGrid"],
         "table",
         &mut |context, site, local, element| match site {
+            Site::Field => Ok(()),
             Site::Property(container) => reader.property(context, container, local, element),
             Site::Nested(parent) => reader.nested(context, parent, local, element),
             Site::Effect { .. } => Ok(()),
@@ -981,6 +982,7 @@ pub(crate) fn parse_cell(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -
         &[b"tcPr"],
         "table cell",
         &mut |context, site, local, element| match site {
+            Site::Field => Ok(()),
             Site::Property(_) => reader.property(context, local, element),
             Site::Nested(parent) => reader.nested(context, parent, local, element),
             Site::Effect { .. } => Ok(()),
