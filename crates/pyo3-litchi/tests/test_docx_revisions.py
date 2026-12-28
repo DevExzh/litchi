@@ -64,7 +64,7 @@ def document() -> File:
 
 
 def review(path: str) -> SetItem:
-    return {"command": "set", "path": path, "props": {"revision.action": "accept"}}
+    return {"command": "set", "path": path, "props": {"action": "accept"}}
 
 
 class RevisionPaths(unittest.TestCase):
@@ -81,10 +81,11 @@ class RevisionPaths(unittest.TestCase):
                 for mode in (BatchMode.Atomic, BatchMode.BestEffort):
                     commit = file.batch([review(path)], mode=mode)
                     self.assertEqual(commit.file.to_bytes(), expected)
+                    assert commit.patch is not None
                     self.assertEqual(commit.patch.inverse().apply(commit.file).to_bytes(), file.to_bytes())
                 with file.edit() as tx:
                     self.assertEqual(tx.get(path, 0), marker)
-                    tx.set(path, {"revision.action": "accept"})
+                    tx.set(path, {"action": "accept"})
                 self.assertEqual(tx.commit().file.to_bytes(), expected)
 
     def test_stale_path_reports_the_failed_item(self) -> None:
