@@ -10,6 +10,7 @@ const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Marks {
+    pub(in crate::batch::dump) contents: Option<Box<super::toc::Plan>>,
     pub(super) emitted: bool,
     warned: u16,
     // Place comments after the text so both endpoints and reply IDs resolve.

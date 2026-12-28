@@ -134,6 +134,9 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             // Both markers and their name, metadata and paragraph. A large
             // field may also hit the XML event or patch limit after escaping.
             // Only a trial can clear it, even in an otherwise tiny document.
+            Some("toc" | "heading") if payload > 64 * 1024 => return usize::MAX,
+            Some("toc") => 6144 + 16 * payload,
+            Some("heading") => 128 + 16 * payload,
             Some("comment") if payload > 64 * 1024 => return usize::MAX,
             Some("comment") => 160 + 48 * count,
             // A standalone break set creates a derived paragraph style.

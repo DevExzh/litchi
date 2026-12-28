@@ -1250,6 +1250,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
         odt::marks::finish(out);
+        odt::toc::finish(out);
     }
     Ok(())
 }
@@ -1456,8 +1457,18 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     let mut tables = 0_usize;
     #[cfg(feature = "docx")]
     let mut warned_layout = false;
+    #[cfg(feature = "odt")]
+    if out.format == FileFormat::Odt {
+        out.marks.contents = odt::toc::Plan::start(body);
+    }
     for child in children(body) {
         let child = child?;
+        #[cfg(feature = "odt")]
+        if let Some(plan) = &mut out.marks.contents
+            && plan.block(&child, paragraphs, tables)?
+        {
+            continue;
+        }
         #[cfg(feature = "docx")]
         if let Some(stories) = &mut out.docx_stories
             && let Some(native) = child.as_docx()

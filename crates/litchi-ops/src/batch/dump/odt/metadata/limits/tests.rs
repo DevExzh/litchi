@@ -280,3 +280,23 @@ fn fixture_replays_never_exceed_the_history_bound() {
     }
     assert!(checked > 0);
 }
+
+#[test]
+fn a_table_of_contents_beside_plain_paragraphs_needs_no_trial() {
+    use crate::batch::dump::trial::REPLAYS;
+    let blank = create(FileFormat::Odt).unwrap();
+    let mut commands = vec![
+        json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"Words"}});
+        700
+    ];
+    commands
+        .push(json!({"command":"add","parent":"/body","type":"toc","props":{"title":"Contents"}}));
+    let wire = serde_json::to_vec(&commands).unwrap();
+    let source = from_bytes(&wire, &SourceLimits::default()).unwrap();
+    let file = blank.batch(&source, BatchMode::Atomic).unwrap().into_file();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert_eq!(dump.items().last().unwrap().kind.as_deref(), Some("toc"));
+    check_charge(&blank, dump.items(), "toc");
+}

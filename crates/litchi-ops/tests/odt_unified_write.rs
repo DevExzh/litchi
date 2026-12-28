@@ -13,6 +13,8 @@ mod comment_fields;
 mod comment_namespaces;
 #[path = "odt_unified_write/comment_structure.rs"]
 mod comment_structure;
+#[path = "odt_unified_write/toc.rs"]
+mod toc;
 #[path = "odt_unified_write/definitions.rs"]
 mod definitions;
 #[path = "odt_unified_write/drawing.rs"]

@@ -3,6 +3,7 @@ pub(super) mod drawing;
 mod history;
 pub(super) mod marks;
 mod metadata;
+pub(super) mod toc;
 pub(super) use metadata::document_properties;
 
 use super::{BatchItem, ElementKind, Node, Out, Props, Result};
