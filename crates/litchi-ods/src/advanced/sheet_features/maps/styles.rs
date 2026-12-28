@@ -37,25 +37,20 @@ pub(super) struct Styles {
 // ordered map keys drive interning, restoration and publication checks.
 // Formatting whitespace, comments and instructions stay in the source.
 #[cold]
-fn meaning(
+pub(in crate::advanced) fn meaning(
     xml: &str,
-    spans: &[Span],
-    index: usize,
     names: &BTreeMap<String, String>,
 ) -> Result<(String, String)> {
     use quick_xml::events::Event;
-    let s = &spans[index];
     let mut key = String::new();
     let mut maps = String::new();
-    let mut reader = quick_xml::Reader::from_str(&xml[s.start..s.end]);
+    let mut reader = quick_xml::Reader::from_str(xml);
     let mut depth = 0usize;
     let mut text = String::new();
-    let mut children = drawing::direct(spans, index, STYLE, "map").into_iter();
     let invalid = |_| super::super::invalid_error("invalid ODS style XML");
     loop {
-        let start = s.start
-            + usize::try_from(reader.buffer_position())
-                .map_err(|_| super::super::invalid_error("invalid style offset"))?;
+        let start = usize::try_from(reader.buffer_position())
+            .map_err(|_| super::super::invalid_error("invalid style offset"))?;
         let event = reader.read_event().map_err(invalid)?;
         // A reference, CDATA section or comment can split one text node.
         // Decide whether it was indentation only at the next element.
@@ -69,11 +64,11 @@ fn meaning(
         }
         match event {
             Event::Start(ref t) | Event::Empty(ref t) => {
-                let empty = matches!(event, Event::Empty(_));
+                let (name, attrs, empty) = super::super::tag_parts(&xml[start..])?;
                 if depth == 1
                     && t.name().as_ref() == b"style:map"
-                    && let Some(i) = children.next()
-                    && let Some(map) = rule(xml, &spans[i])?.and_then(|r| super::map_key(&r, names))
+                    && let Some(map) =
+                        super::decoded_rule(&attrs).and_then(|r| super::map_key(&r, names))
                 {
                     maps.push_str(&map);
                     if !empty {
@@ -81,7 +76,6 @@ fn meaning(
                     }
                     continue;
                 }
-                let (name, attrs, _) = super::super::tag_parts(&xml[start..])?;
                 if depth > 0 {
                     key.push('<');
                     key.push_str(&name);
@@ -133,7 +127,7 @@ fn meaning(
     Ok((key, maps))
 }
 
-fn plain(parent: &str) -> String {
+pub(in crate::advanced) fn plain(parent: &str) -> String {
     if parent.is_empty() {
         String::new()
     } else {
@@ -178,7 +172,7 @@ impl Styles {
             let Some(name) = super::cell_style(xml, spans, index)? else {
                 continue;
             };
-            let (mut base, maps) = meaning(xml, spans, index, names)?;
+            let (mut base, maps) = meaning(&xml[s.start..s.end], names)?;
             if !maps.is_empty() {
                 styles.mapped.insert(name.clone(), styles.bindings.len());
                 styles.bindings.push(Binding {
@@ -263,7 +257,7 @@ impl Styles {
                 && let Some(name) = super::cell_style(xml, spans, i)?
                 && let Some(&slot) = lookup(&self.mapped, &name)
             {
-                let (base, maps) = meaning(xml, spans, i, names)?;
+                let (base, maps) = meaning(&xml[s.start..s.end], names)?;
                 let binding = &mut self.bindings[slot];
                 binding.used |= binding.maps == maps && lookup(&self.bases, &name) == Some(&base);
             }

@@ -1258,6 +1258,12 @@ fn put_format_style(
         properties.push_str(&text);
         properties.push_str("/>");
     }
+    let mut template = String::new();
+    super::write_style_open(&mut template, "", "table-cell", Some("Default"), None)?;
+    template.push_str(&properties);
+    template.push_str("</style:style>");
+    let aliases = BTreeMap::new();
+    let wanted = maps::meaning(&template, &aliases)?;
     // Reuse an equal style this editor wrote.
     let mut highest = 0u32;
     for index in office_styles.map_or_else(Vec::new, |i| children(&spans, i, STYLE, "style")) {
@@ -1285,19 +1291,16 @@ fn put_format_style(
             .and_then(|number| number.parse::<u32>().ok())
         {
             highest = highest.max(number);
-            let body = styles
-                .get(spans[index].tag_end..spans[index].close_start)
-                .unwrap_or("");
-            if body == properties {
+            let span = &spans[index];
+            if attribute(styles, span, b"style:family")?.as_deref() == Some("table-cell")
+                && maps::meaning(&styles[span.start..span.end], &aliases)? == wanted
+            {
                 return Ok((source.to_vec(), name));
             }
         }
     }
     let name = format!("{LITCHI_CF_STYLE}{}", u64::from(highest) + 1);
-    let mut markup = String::new();
-    super::write_style_open(&mut markup, &name, "table-cell", Some("Default"), None)?;
-    markup.push_str(&properties);
-    markup.push_str("</style:style>");
+    let markup = super::replace_attribute_value(&template, "style:name", &name)?;
     if source_styles.is_none() {
         use litchi_odf_common::package::{Addition, rebuild_package};
         let package = Archive::from_bytes(source.to_vec())?;
@@ -1571,9 +1574,9 @@ pub(crate) fn set_format(
         Some(cf::Rule::DateIs(d)) => Some(&d.style),
         _ => None,
     };
-    let (source, style_name) = if !notice.skipped
-        && let Some(name) = name
-        && read_format_styles(part_xml(source, "styles.xml")?.as_deref(), true)?.get(name)
+    let (source, style_name) = if let Some(name) = name
+        && read_format_styles(part_xml(source, "styles.xml")?.as_deref(), !notice.skipped)?
+            .get(name)
             == Some(style)
     {
         (source.to_vec(), name.clone())

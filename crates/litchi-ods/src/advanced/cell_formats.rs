@@ -703,26 +703,15 @@ impl CellFormats {
             return false;
         }
         let ordinary = |name: Option<&str>| {
-            let Some(name) = name else {
-                return Some(String::new());
-            };
+            use super::sheet_features::maps;
+            let name = name.unwrap_or_default();
             let Some(&i) = self.automatic.get(name) else {
-                return Some(name.to_owned());
+                return Some(maps::plain(name));
             };
-            let style = &self.styles[i];
-            let source = xml.get(style.range.clone())?;
-            let base = style.ordinary(xml);
-            let source = base.as_deref().unwrap_or(source);
-            if style.node.cell == CellProperties::default()
-                && style.node.text == TextProperties::default()
-                && style.node.data_style.is_none()
-                && style.padding.is_empty()
-                && style.attrs.is_empty()
-                && style.reproducible(xml, true).ok()?
-            {
-                return Some(style.node.parent.clone().unwrap_or_default());
-            }
-            super::replace_attribute_value(source, "style:name", "").ok()
+            let source = xml.get(self.styles[i].range.clone())?;
+            maps::meaning(source, &Default::default())
+                .ok()
+                .map(|(key, _)| key)
         };
         ordinary(a).is_some_and(|x| ordinary(b).as_ref() == Some(&x))
     }

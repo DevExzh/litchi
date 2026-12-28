@@ -468,3 +468,41 @@ fn generated_style_text_matches_across_xml_event_boundaries() {
         );
     }
 }
+
+#[test]
+fn generated_named_styles_reuse_only_equal_family_parent_and_properties() {
+    let [add, _, _, _] = commands();
+    let file = source(
+        "",
+        r#"<table:table-row><table:table-cell/></table:table-row>"#,
+    );
+    let base = apply(&file, &add, None);
+    let common = part(&base, "styles.xml");
+    for (family, parent) in [
+        ("table-cell", "Default"),
+        ("paragraph", "Default"),
+        ("table-cell", "Good"),
+    ] {
+        for (color, gap, close) in [
+            ("#ff0000", "", "/>"),
+            (
+                "&#35;ff0000",
+                "\n <!--note--> ",
+                "></style:table-cell-properties>",
+            ),
+            ("#ff0000", "\n <?hint keep?>\n ", " />"),
+        ] {
+            let styles=common.replace(r#"style:family="table-cell" style:parent-style-name="Default""#,&format!(r#"style:family="{family}" style:parent-style-name="{parent}""#))
+                .replace(r##"<style:table-cell-properties fo:background-color="#ff0000"/>"##,&format!(r#"{gap}<style:table-cell-properties fo:background-color="{color}"{close}{gap}"#));
+            let input = raw_parts(&xml(&file), &styles);
+            let out = apply(&input, &add, None);
+            let reuse = family == "table-cell" && parent == "Default";
+            assert_eq!(
+                part(&out, "styles.xml") == styles,
+                reuse,
+                "{family} {parent} {color}"
+            );
+            assert_eq!(xml(&out).contains("Litchi_CF_2"), !reuse);
+        }
+    }
+}

@@ -9,6 +9,7 @@ pub use namespaces::map_namespaces;
 mod splice;
 mod styles;
 use splice::{Change, Fragment, Plan};
+pub(in crate::advanced) use styles::{meaning, plain};
 
 use super::{
     Archive, CALCEXT, Format, OFFICE, Rect, Result, STYLE, Span, Splice, TABLE, address,
@@ -100,18 +101,18 @@ fn expression(test: &str) -> Option<String> {
 
 #[inline(never)]
 fn rule(xml: &str, span: &Span) -> Result<Option<cf::Condition>> {
-    let Some(condition) = attribute(xml, span, b"style:condition")?.and_then(|s| condition(&s))
-    else {
-        return Ok(None);
-    };
-    let Some(apply_style_name) = attribute(xml, span, b"style:apply-style-name")? else {
-        return Ok(None);
-    };
-    Ok(Some(cf::Condition {
-        condition,
-        apply_style_name,
-        base_cell_address: attribute(xml, span, b"style:base-cell-address")?,
-    }))
+    Ok(decoded_rule(
+        &super::tag_parts(&xml[span.start..span.tag_end])?.1,
+    ))
+}
+
+fn decoded_rule(attrs: &[(String, String)]) -> Option<cf::Condition> {
+    let get = |name| attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+    Some(cf::Condition {
+        condition: condition(get("style:condition")?)?,
+        apply_style_name: get("style:apply-style-name")?.clone(),
+        base_cell_address: get("style:base-cell-address").cloned(),
+    })
 }
 
 #[inline(never)]
