@@ -323,3 +323,6 @@ mod payloads;
 
 #[path = "docx_story_dumps/body.rs"]
 mod body;
+
+#[path = "docx_story_dumps/frames.rs"]
+mod frames;

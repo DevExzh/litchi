@@ -301,3 +301,62 @@ fn word_6_documents_read_without_a_table_stream() {
             .contains("The quick brown fox jumps over the lazy dog")
     );
 }
+
+#[test]
+fn note_references_stop_before_the_host_paragraph_break() {
+    use crate::parts::chp::VerticalPosition;
+    use crate::writer::{CharacterFormatting, FootnoteEntry};
+    let mut writer = Builder::new();
+    let reference = writer.add_footnote_with_marks(
+        FootnoteEntry::new(1, "one", 1),
+        Vec::new(),
+        CharacterFormatting {
+            superscript: Some(true),
+            font_size: Some(34),
+            ..Default::default()
+        }
+        .into(),
+        Default::default(),
+        CharacterFormatting {
+            font_size: Some(22),
+            ..Default::default()
+        }
+        .into(),
+    );
+    writer
+        .add_note_host("A", Default::default(), Default::default(), reference)
+        .unwrap();
+    writer.add_paragraph("B").unwrap();
+    writer.add_endnote(FootnoteEntry::new(4, "two", 1));
+    let doc = writer.build().unwrap().document();
+    use crate::body_text::Story;
+    for (story, notes) in [
+        (Story::Footnote, doc.footnotes().unwrap()),
+        (Story::Endnote, doc.endnotes().unwrap()),
+    ] {
+        assert!(
+            doc.note_texts_for_conversion(story)
+                .eq(notes.iter().map(|note| (note.number, note.text())))
+        );
+    }
+    let runs = doc.0.chp_bin_table.as_ref().unwrap().runs();
+    for cp in [1, 4] {
+        let reference = runs.iter().find(|r| r.start_cp == cp).unwrap();
+        assert!(reference.properties.is_spec);
+        assert_eq!(reference.end_cp, cp + 1);
+        let cr = runs.iter().find(|r| r.start_cp == cp + 1).unwrap();
+        assert!(!cr.properties.is_spec);
+        if cp == 1 {
+            assert_eq!(
+                reference.properties.vertical_position,
+                VerticalPosition::Superscript
+            );
+            assert_eq!(reference.properties.font_size, Some(34));
+            assert_ne!(
+                cr.properties.vertical_position,
+                VerticalPosition::Superscript
+            );
+            assert_eq!(cr.properties.font_size, Some(22));
+        }
+    }
+}

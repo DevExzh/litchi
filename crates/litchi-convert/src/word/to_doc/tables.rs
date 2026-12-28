@@ -95,6 +95,71 @@ impl Grid {
     }
 }
 
+/// Include DOC's structural marks without dropping any text paragraph.
+pub(in crate::word) fn append_table_text(
+    table: &Table,
+    main: bool,
+    form: crate::word::Form,
+    fields: &mut Vec<bool>,
+    text: &mut String,
+) {
+    use crate::word::{Form, append_model_blocks};
+    let width = columns(table).max(1);
+    if width > MAX_TABLE_COLUMNS {
+        // The DOC writer flattens an oversized table to its paragraphs.
+        for row in &table.rows {
+            for cell in &row.cells {
+                append_model_blocks(&cell.blocks, main, Form::Story, fields, text);
+            }
+        }
+        return;
+    }
+    for row in &table.rows {
+        let mut remaining = width;
+        for cell in &row.cells {
+            let blocks = &cell.blocks;
+            if blocks.iter().any(|block| matches!(block, Block::Table(_))) {
+                // The outer cell's paragraphs precede its nested tables.
+                // The last cell mark has its own paragraph after those tables.
+                let mut has_paragraph = false;
+                for block in blocks {
+                    if matches!(block, Block::Paragraph(_)) {
+                        has_paragraph = true;
+                        append_model_blocks(
+                            std::slice::from_ref(block),
+                            main,
+                            Form::DocCell,
+                            fields,
+                            text,
+                        );
+                    }
+                }
+                if !has_paragraph {
+                    text.push('\r');
+                }
+                for block in blocks {
+                    if let Block::Table(child) = block {
+                        append_table_text(child, main, Form::DocCell, fields, text);
+                    }
+                }
+                text.push('\r');
+            } else if blocks.is_empty() {
+                text.push('\r');
+            } else {
+                append_model_blocks(blocks, main, Form::DocCell, fields, text);
+            }
+            let count = span(cell).min(remaining);
+            remaining -= count;
+            text.extend(std::iter::repeat_n('\r', count.saturating_sub(1)));
+        }
+        // Pad the row, then count the separate row-end mark.
+        text.extend(std::iter::repeat_n('\r', remaining + 1));
+    }
+    if form == Form::DocBody && !table.rows.is_empty() {
+        text.push('\r');
+    }
+}
+
 fn columns(table: &Table) -> usize {
     table
         .rows
@@ -427,6 +492,9 @@ impl Writer<'_, '_, '_> {
         depth: usize,
     ) -> Result<()> {
         if depth > 8 {
+            for cell in table.rows.iter().flat_map(|row| &row.cells) {
+                self.skipped_notes(&cell.blocks)?;
+            }
             self.loss_once(Category::Tables, location, Reason::FlattenedToText)?;
             return Ok(());
         }
@@ -443,7 +511,8 @@ impl Writer<'_, '_, '_> {
             for cell in &row.cells {
                 let span = span(cell);
                 if column >= columns {
-                    break;
+                    self.skipped_notes(&cell.blocks)?;
+                    continue;
                 }
                 let paragraphs = cell
                     .blocks
@@ -571,7 +640,8 @@ impl Writer<'_, '_, '_> {
             let mut cells = Vec::with_capacity(grid.columns());
             for cell in &row.cells {
                 if cells.len() >= grid.columns() {
-                    break;
+                    self.skipped_notes(&cell.blocks)?;
+                    continue;
                 }
                 cells.push(HeaderFooterTableCell {
                     blocks: self.header_blocks(&cell.blocks, story, location)?,
