@@ -928,6 +928,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODG and ODC additions report invalid properties in input order. PPTX theme edits prefer the first master’s theme among competing links, and undoing slide removal after reopening restores unused SmartArt declarations.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
 - Adding shapes to older PPT files preserves document record order. PPT conversions keep WAV files with trailing data or streaming headers, retain intact sounds beside damaged ones and report inconsistent G.711 headers.
 - Saved ODS patches for conditional formatting, validation, sheet and drawing edits can be loaded, applied and undone.
