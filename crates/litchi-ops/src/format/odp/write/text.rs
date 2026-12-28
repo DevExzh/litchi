@@ -13,6 +13,8 @@ pub(super) fn format_story(
     only: Option<usize>,
     format: &TextPropertyUpdate,
     plan: &mut Plan,
+    props: &crate::Props<'_>,
+    limits: &super::SemanticLimits,
 ) -> Result<()> {
     let paragraphs = node
         .scene()
@@ -50,6 +52,20 @@ pub(super) fn format_story(
         }
         return Ok(());
     }
+    if paragraphs.is_empty() && node.element() == super::Kind::Notes {
+        plan.cell_text.push(Change::InsertParagraph {
+            story: story.clone(),
+            index: 0,
+            text: String::new(),
+        });
+        plan.changes.push(Change::SetTextProperties {
+            story: story.clone(),
+            paragraph: 0,
+            run: None,
+            properties: format.clone(),
+        });
+        return Ok(());
+    }
     let styles = node.file().automatic_styles()?;
     let common = node.file().common_styles()?;
     if paragraphs.is_empty() && node.element() == super::Kind::Shape {
@@ -72,12 +88,13 @@ pub(super) fn format_story(
             continue;
         }
         for (run, item) in paragraph.runs().iter().enumerate() {
-            if styles.nested_override(common, item, &character) {
-                return Err(unsupported_target(
-                    "the ODP paragraph contains nested text styles",
-                ));
+            let link = item.kind() == litchi_odp::scene::RunKind::Link;
+            if (link && !item.accepts_link_edit())
+                || (!link && styles.nested_override(common, item, &character))
+            {
+                return Err(nested_error(node, item, props, limits)?);
             }
-            if overrides(&styles.resolve_run(common, item), &character) {
+            if link || overrides(&styles.resolve_run(common, item), &character) {
                 plan.changes.push(Change::SetTextProperties {
                     story: story.clone(),
                     paragraph: index,
@@ -115,4 +132,163 @@ fn overrides(own: &litchi_odp::scene::TextProperties, format: &TextPropertyUpdat
             .as_deref()
             .zip(own.font())
             .is_some_and(|(set, held)| set != held)
+}
+
+pub(super) fn add_run(
+    parent: &Node<'_>,
+    node: &crate::NewNode<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<(super::WriteCommit, crate::path::Path<'static>)> {
+    use super::{Item, Kind, Placement, Position};
+    use crate::{Code, Error};
+    let file = parent.file();
+    let error = |code, message: &'static str| {
+        Error::new(code, message).with_format(litchi_core::FileFormat::Odp)
+    };
+    let Item::Paragraph(story, paragraph) = parent.item() else {
+        return Err(error(Code::UnsupportedType, "runs go into a paragraph"));
+    };
+    let values = super::admit(file, None, Kind::Run, node.props(), limits)?;
+    let count = parent
+        .scene()
+        .story(story)
+        .and_then(|s| s.paragraphs().get(*paragraph))
+        .ok_or_else(|| error(Code::PathNotFound, "the paragraph is gone"))?
+        .runs()
+        .len();
+    let index = match node.placement() {
+        None | Some(Placement::End) => count,
+        Some(Placement::Start) => 0,
+        Some(Placement::Position(at)) => at.get().min(count),
+        Some(Placement::Before(path) | Placement::After(path)) => {
+            let sibling = crate::path::resolve::get(&super::Nav::new(file), path)?;
+            match sibling.item() {
+                Item::Run(s, p, r) if s == story && p == paragraph => {
+                    r + usize::from(matches!(node.placement(), Some(Placement::After(_))))
+                },
+                _ => {
+                    return Err(error(
+                        Code::InvalidArgument,
+                        "a run goes beside a run of the same paragraph",
+                    ));
+                },
+            }
+        },
+        Some(Placement::Into(..)) => {
+            return Err(error(
+                Code::UnsupportedCapability,
+                "a run is placed at the start, the end, a position or beside a sibling",
+            ));
+        },
+    };
+    let insert = Change::InsertRun {
+        story: story.clone(),
+        paragraph: *paragraph,
+        index,
+        text: values.text.unwrap_or_default(),
+    };
+    let style = (!values.format.is_empty()).then(|| Change::SetTextProperties {
+        story: story.clone(),
+        paragraph: *paragraph,
+        run: Some(index),
+        properties: values.format,
+    });
+    let commit = super::commit_scene(file, &[insert], style.as_slice(), limits)?;
+    let mut steps = parent.steps().to_vec();
+    steps.push(crate::node::PathStep::at("run", Position::new(index)));
+    Ok((commit, super::owned_path(&steps)))
+}
+
+pub(super) fn add_notes(
+    parent: &Node<'_>,
+    page: usize,
+    node: &crate::NewNode<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<(super::WriteCommit, crate::path::Path<'static>)> {
+    use super::{Item, Kind, Placement};
+    use litchi_odp::scene::{ObjectRef, Scope};
+    if !matches!(node.placement(), None | Some(Placement::End)) {
+        return Err(unsupported_target("notes take no placement"));
+    }
+    let child = parent.child(Item::Notes(page), "notes", None);
+    let file = parent.file();
+    let commit = if child.own_story().is_some() {
+        let plan = super::plan_set(std::slice::from_ref(&child), node.props(), limits)?;
+        super::commit_scene(file, &plan.cell_text, &plan.changes, limits)?
+    } else {
+        let values = super::admit(file, None, Kind::Notes, node.props(), limits)?;
+        let text = values.text.filter(|t| !t.is_empty()).ok_or_else(|| {
+            crate::Error::new(
+                crate::Code::PathNotFound,
+                "the slide has no notes, and empty ones are not added; give their `text`",
+            )
+            .with_format(litchi_core::FileFormat::Odp)
+        })?;
+        let mut format = Vec::new();
+        if !values.format.is_empty() {
+            let position = parent
+                .scene()
+                .page(page)
+                .and_then(|p| p.notes())
+                .map_or(0, |n| n.objects().len());
+            let mut object = ObjectRef::new(page, position);
+            object.scope = Scope::Notes;
+            let count = text.split('\n').count();
+            super::bound(
+                super::LimitKind::ExpandedTargets,
+                count,
+                limits.max_expanded_targets(),
+            )?;
+            for paragraph in 0..count {
+                format.push(Change::SetTextProperties {
+                    story: StoryRef::object(object.clone()),
+                    paragraph,
+                    run: None,
+                    properties: values.format.clone(),
+                });
+            }
+        }
+        super::commit_scene(file, &[Change::InsertNotes { page, text }], &format, limits)?
+    };
+    Ok((commit, super::owned_path(child.steps())))
+}
+
+// Only on a conflict, isolate the original assignment against the same
+// nested run. Whole-story setters can reach the same conflict as run sets.
+#[cold]
+pub(super) fn nested_error(
+    node: &Node<'_>,
+    run: &litchi_odp::scene::Run,
+    props: &crate::Props<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<crate::Error> {
+    let file = node.file();
+    let styles = file.automatic_styles()?;
+    let common = file.common_styles()?;
+    for (key, value) in props.iter() {
+        if key.eq_ignore_ascii_case("text") {
+            continue;
+        }
+        let mut single = crate::Props::new();
+        single.push(key.reborrow(), value.reborrow());
+        let one = super::admit(file, Some(node), node.element(), &single, limits)?;
+        if run.kind() == litchi_odp::scene::RunKind::Link && !run.accepts_link_edit() {
+            let mut format = one.format;
+            format.align = None;
+            format.attributes.retain(|(key, _)| !key.paragraph());
+            if !format.is_empty() {
+                return Ok(super::protected_link(key.as_str()));
+            }
+        } else if styles.nested_override(common, run, &one.format) {
+            return Ok(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                "the ODP run contains a conflicting nested text style",
+            )
+            .with_format(litchi_core::FileFormat::Odp)
+            .with_property_wire(key.as_str()));
+        }
+    }
+    Ok(unsupported_target(
+        "the ODP run contains nested text styles",
+    ))
 }
