@@ -112,10 +112,13 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let mut names = std::collections::HashSet::new();
     let mut budget = Budget::default();
     let decorations = connector::Decorations::default();
-    let outlines = xml.contains(":stroke") || xml.contains(":marker-");
+    let has_styles = memchr::memmem::find(xml.as_bytes(), b":style-name").is_some();
+    let mut outlines = None;
     for (index, page) in scene.pages().iter().enumerate() {
         let path = format!("/slide[{}]", index + 1);
         let mut lost = [false; 7];
+        let mut styled_text = false;
+        let mut styled_shape = false;
         let mut omitted = page.notes().is_some() || page.style_name().is_some();
         let mut props = Props::new();
         if let Some(name) = page
@@ -150,7 +153,25 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         let boxes = objects.iter().filter(|o| !is_connector(o));
         let lines = objects.iter().filter(|o| is_connector(o));
         for object in boxes.chain(lines) {
+            // The scene already indexes these references. Reading the style
+            // definitions here would make plain text dumps pay for formatting.
+            styled_text = styled_text
+                || object.text_style_name().is_some()
+                || has_styles
+                    && object.story().is_some_and(|story| {
+                        story.paragraphs().iter().any(|p| {
+                            p.style_name().is_some()
+                                || p.runs().iter().any(|r| {
+                                    r.style_name().is_some()
+                                        || r.link_text_style_name().is_some()
+                                        || r.has_nested_styles()
+                                })
+                        })
+                    });
             let line = is_connector(object);
+            // Frames with unusable geometry also lose their fills.
+            let shape_style = !line && object.style_name().is_some();
+            styled_shape |= shape_style;
             let mut ends = [None; 2];
             let mut shape = None;
             let points = if line {
@@ -223,7 +244,13 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             {
                 put(&mut props, "rotation", PropValue::Number(angle));
             }
-            if !line && outlines && object.style_name().is_some() {
+            // Only an emitted shape with a drawing style can use an outline.
+            if shape_style
+                && *outlines.get_or_insert_with(|| {
+                    memchr::memmem::find(xml.as_bytes(), b":stroke").is_some()
+                        || memchr::memmem::find(xml.as_bytes(), b":marker-").is_some()
+                })
+            {
                 crate::format::odp::dump_outline(file, xml, object, &mut props);
             }
             // The first insertion can expand an empty page or publish
@@ -238,7 +265,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 if let (Some(id), Some(rect)) = (object.id(), points) {
                     targets.insert(id, number, rect);
                 }
-                omitted |= object.kind() != ObjectKind::Frame || object.style_name().is_some();
+                omitted |= object.kind() != ObjectKind::Frame;
                 out.add(&path, ElementKind::Shape, props);
                 continue;
             }
@@ -281,9 +308,24 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 warn(out, what, &path);
             }
         }
-        if omitted {
-            warn(out, "unsupported content or formatting", &path);
+        if page.has_comments() {
+            warn(out, "comments", &path);
         }
+        // One diagnostic per slide keeps styled decks from emitting a second
+        // generic warning for every page that also carries a drawing style.
+        let what = match (styled_text, styled_shape, omitted) {
+            (false, false, false) => continue,
+            (false, false, true) => "unsupported content or formatting",
+            (true, false, false) => "text formatting",
+            (true, false, true) => "text formatting and other unsupported content",
+            (false, true, false) => "shape styles including fills",
+            (false, true, true) => "shape styles including fills and other unsupported content",
+            (true, true, false) => "text formatting and shape styles including fills",
+            (true, true, true) => {
+                "text formatting, shape styles including fills and other unsupported content"
+            },
+        };
+        warn(out, what, &path);
     }
     file.check_source()
 }

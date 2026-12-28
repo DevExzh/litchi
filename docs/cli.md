@@ -82,6 +82,17 @@ have a snake_case `kind` and the fields for that kind. For example,
 `biff_records` locations give the first source offset and the occurrence count.
 The `converted` object uses the same category names for its counts.
 
+## iWork packages
+
+For Pages, Numbers and Keynote, `validate` reports structural errors found by
+the package readers, including broken object references, duplicate identifiers,
+invalid table grids and missing embedded files. Use `--json` for the report
+or `view FILE issues` to list findings in a package that opens.
+
+When a chart has no readable uniform font size, `get` and `query` omit
+`font.size` from its properties and warn once on standard error. The other
+properties and nodes remain in the output.
+
 ## Markdown
 
 `litchi markdown report.docx` writes Markdown to standard output with embedded
@@ -271,6 +282,8 @@ The text number format (`@`) also keeps an untyped value as text.
 An explicit type takes precedence. In Numbers, the CLI respects an existing
 Text format. To write text, use `type=string` with the value. In JSON batches,
 `{"value":"3"}` is text and `{"value":3}` is numeric.
+In Numbers, writing the same numeric value back in JSON preserves a date,
+while `type=number` turns a date into a number of seconds.
 
 Cell types include `string`, `number` and `boolean`. XLSX, XLS and ODS
 accept ISO dates with `type=date`. XLS writes the corresponding serial
