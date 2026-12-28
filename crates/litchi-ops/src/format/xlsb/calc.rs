@@ -56,3 +56,13 @@ pub(crate) fn cells(
     }
     Ok(())
 }
+
+/// The number of rows down to the last stored cell of a worksheet.
+pub(crate) fn rows(file: &Xlsb, position: usize) -> Result<u32> {
+    let Some(handle) = SheetHandle::at(file, position)?.filter(|sheet| sheet.is_grid()) else {
+        return Ok(0);
+    };
+    Ok(Grid::from_handle(&handle)?
+        .extents()?
+        .map_or(0, |area| area.end().0))
+}

@@ -107,6 +107,35 @@ pub(crate) fn apply_retaining_parse(
     })
 }
 
+/// Check a workbook with rewritten worksheets and tables as strictly as one
+/// with new cell values.
+///
+/// # Errors
+///
+/// Returns an error for malformed content in any worksheet, and in the
+/// `rewritten` parts also for a missing style or string, a stale binary index
+/// or a malformed table.
+pub(crate) fn validate_rewritten(workbook: &crate::Workbook, rewritten: &[PackURI]) -> Result<()> {
+    super::structure::validate_all_worksheets(workbook)?;
+    for uri in rewritten {
+        let part = workbook.package.get_part(uri)?;
+        if part.content_type() == WORKSHEET_CONTENT_TYPE {
+            let snapshot = read_with_limits_and_leniency(
+                &workbook.package,
+                uri,
+                workbook.semantic_limits().cell_values_value(),
+                workbook.leniency(),
+            )?;
+            validate_dependencies(&snapshot, workbook)?;
+            crate::worksheet_index::verify(&workbook.package, uri)?;
+        } else {
+            crate::package::table::parse_table_part(part.blob(), workbook.raw_limits_value())?;
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
 fn validate_dependencies(snapshot: &Snapshot, workbook: &crate::Workbook) -> Result<()> {
     for cell in snapshot.cells() {
         let reference = cell.reference();
