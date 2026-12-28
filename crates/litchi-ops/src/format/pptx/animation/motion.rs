@@ -115,6 +115,12 @@ pub(super) fn apply(
     if id.is_some_and(|n| n != item.2) {
         return Err(2);
     }
+    // After resolving all path assignments, leave a producer's exact
+    // spelling alone when the requested custom path is already in use.
+    if item.2 == 0 && !changed && old.is_some_and(|x| x.2 == 0) && e.effect.preset_class() == "path"
+    {
+        return Ok(());
+    }
     let data = if item.2 == 0 {
         custom(raw.or(p.motion_path.as_deref()).ok_or(13usize)?).ok_or(13usize)?
     } else {

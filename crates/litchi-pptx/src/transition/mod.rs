@@ -21,6 +21,7 @@
 //! let _ = Kind::Push(Axis::Horizontal);
 //! ```
 
+mod attributes;
 mod model;
 mod reader;
 mod writer;
