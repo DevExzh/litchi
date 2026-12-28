@@ -536,6 +536,10 @@ impl<'f> Node<'f> {
                 (spec::TEXT_BOX_PROPS, Props::LegacyTextBox(value))
             },
             Item::Shape { value, .. } => (spec::SHAPE_PROPS, Props::Shape(value)),
+            Item::Bare if self.kind == Kind::Document => (
+                &super::document::PROPS[..],
+                Props::Document(self.doc.document().info()),
+            ),
             Item::Bare => return Format::empty(),
         };
         Format::new(props, crate::node::Source::Rtf(source)).without(&["text"])
@@ -581,6 +585,7 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
 /// order. Every value borrows the retained native package.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Props<'a> {
+    Document(&'a litchi_rtf::metadata::Info<'a>),
     Paragraph {
         doc: &'a Rtf,
         paragraph: litchi_rtf::text::Paragraph<'a>,
@@ -644,6 +649,7 @@ impl<'a> Props<'a> {
         use crate::value::Length;
         let int = |value: usize| i64::try_from(value).ok().map(Value::Int);
         match *self {
+            Self::Document(info) => super::document::get(info, index),
             Self::Paragraph { doc, paragraph } => {
                 if index == 0 {
                     return Some(Value::Text(
