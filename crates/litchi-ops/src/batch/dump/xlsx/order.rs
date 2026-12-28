@@ -10,9 +10,8 @@ pub(super) fn arrange(
     required: usize,
     rows: usize,
     labels: &[Label],
-    used: &[bool],
     core: bool,
-) -> (Vec<u32>, bool) {
+) -> Vec<u32> {
     const LONG_BAND: usize = 500;
     let optional = &labels[rows..];
     let mut delay = Vec::new();
@@ -21,7 +20,6 @@ pub(super) fn arrange(
     let first =
         core && (has_names || slots.len() > 2 && items[..required].iter().any(refers_to_sheet));
     let tab_count = slots.len();
-    let mut moved = false;
     let mut tab = 1;
     let mut row = 0;
     let mut tags = vec![0_u32; items.len()];
@@ -54,12 +52,10 @@ pub(super) fn arrange(
                 part = 3;
             }
         }
-        moved |= part > 2;
         keys.push((part, i, usize::MAX));
     }
     for (i, at) in delay {
         keys[i].1 = at;
-        moved = true;
     }
     for (i, label) in optional.iter().enumerate() {
         tags[required + i] = (rows + i + 1) as u32;
@@ -67,12 +63,7 @@ pub(super) fn arrange(
             NAMES if core => (1, i, 0),
             NAMES => {
                 let sheet = ready.get(i).copied().unwrap_or(1);
-                let unused = label.name.is_none_or(|n| used.get(n) != Some(&true));
-                (
-                    2,
-                    slots[sheet],
-                    tab_count + (1 + usize::from(unused)) * optional.len() + i,
-                )
+                (2, slots[sheet], tab_count + optional.len() + i)
             },
             super::AREA | super::TITLES if has_names && !core => (
                 2,
@@ -93,7 +84,7 @@ pub(super) fn arrange(
     let mut from: Vec<_> = (0..items.len()).collect();
     from.sort_by_key(|&i| keys[i]);
     permute(items, &mut tags, from);
-    (tags, moved)
+    tags
 }
 
 pub(super) fn permute(items: &mut [BatchItem<'static>], tags: &mut [u32], mut from: Vec<usize>) {
@@ -252,56 +243,6 @@ pub(super) fn core_near(items: &[BatchItem<'static>]) -> bool {
             .sum::<usize>()
             > LONG_TEXT
         || core_history(&mut items.iter()) > SemanticLimits::default().max_snapshot_bytes() / 4
-}
-
-/// Whether a replay can come near a limit. A quarter of the history leaves
-/// room for what the coarse measure does not see.
-pub(super) fn near_limit(items: &[BatchItem<'static>], grid_only: bool) -> bool {
-    const MANY_ROWS: usize = 30_000;
-    const LONG_TEXT: usize = 4 * 1024 * 1024;
-    let rows = items.iter().filter(|item| {
-        let path = item.path.as_deref();
-        path.is_some_and(|path| path.contains(':') && row_sheet(path).is_some())
-    });
-    let mut fields = 0;
-    let mut text = 0;
-    for item in items {
-        let Some(props) = &item.props else { continue };
-        if matches!(
-            item.kind.as_deref(),
-            Some("cells" | "conditionalFormatting")
-        ) {
-            fields += props.len();
-        }
-        for (_, v) in props.iter() {
-            text += v.as_text().map_or(0, str::len);
-        }
-    }
-    // Text with many entity references can reach a reader limit
-    // well before the byte limit.
-    let escaped = || {
-        items
-            .iter()
-            .filter_map(|i| i.props.as_ref())
-            .flat_map(|p| p.iter())
-            .filter_map(|(_, v)| v.as_text())
-            .any(|s| {
-                memchr::memchr3(b'&', b'<', b'>', s.as_bytes()).is_some()
-                    || memchr::memchr2(b'\'', b'"', s.as_bytes()).is_some()
-            })
-    };
-    // A long scalar run fits as one mutation. Reserve the lower
-    // threshold for the final trial with the optional edits attached.
-    fields > MANY_ROWS
-        || rows.map(extent).sum::<usize>() > MANY_ROWS
-        || text
-            > if grid_only {
-                SemanticLimits::default().max_staged_bytes() / 2
-            } else {
-                LONG_TEXT
-            }
-        || (text > LONG_TEXT / 8 && escaped())
-        || history(&mut items.iter()) > SemanticLimits::default().max_snapshot_bytes() / 4
 }
 
 /// About what a replay retains: every edit keeps the workbook and its sheet

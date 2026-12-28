@@ -5,6 +5,9 @@ use crate::{Key, transaction::SemanticLimits};
 mod blocks;
 mod core;
 mod filter;
+mod history;
+#[cfg(test)]
+mod history_tests;
 mod omitted;
 mod order;
 mod plan;
@@ -626,24 +629,18 @@ impl Sheets {
             return;
         }
         let crowded = out.items.len() > SemanticLimits::default().max_operations();
-        let near = compact || crowded || !labels.is_empty() && order::near_limit(&out.items, false);
-        let mut referenced_tables = std::collections::HashSet::new();
-        let used = if near {
-            let collect = labels.iter().any(|l| l.what == TABLES);
-            book.dump_name_uses(false, &out.items, collect.then_some(&mut referenced_tables))
+        let mut tags = order::arrange(&mut out.items, required, rows, &labels, false);
+        let modes = if crowded {
+            None
         } else {
-            Vec::new()
+            history::estimate(&out.items).check(out)
         };
-        let (mut tags, moved) =
-            order::arrange(&mut out.items, required, rows, &labels, &used, false);
-        let check = near || moved && order::near_limit(&out.items, false);
-        if crowded || check && !trial::accepts(out.format, &out.items) {
-            let used = if !near {
-                book.dump_name_uses(false, &out.items, Some(&mut referenced_tables))
-            } else {
-                used
-            };
-            if let Some(core) = project().and_then(core::verified) {
+        if modes != Some(trial::Modes::Both) {
+            let mut referenced_tables = std::collections::HashSet::new();
+            let collect = labels.iter().any(|l| l.what == TABLES);
+            let used =
+                book.dump_name_uses(false, &out.items, collect.then_some(&mut referenced_tables));
+            if let Some(core) = project().and_then(|core| core::verified(core, &out.items, modes)) {
                 core::extend(
                     &mut self,
                     out,

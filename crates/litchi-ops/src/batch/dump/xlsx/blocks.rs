@@ -1,7 +1,9 @@
 //! Preserve the cells when individual formatted sets would retain a copy
 //! of the worksheet for every change, or exhaust the command count.
+use super::row_sheet;
 use super::{BatchItem, Key, Out, Props, SemanticLimits};
-use super::{order, row_sheet, trial};
+#[cfg(test)]
+use super::{history, trial};
 use litchi_sheet::Cell;
 
 fn cell(path: Option<&str>) -> Option<(&str, &str)> {
@@ -10,15 +12,10 @@ fn cell(path: Option<&str>) -> Option<(&str, &str)> {
     Some((sheet, at))
 }
 
-/// Preserve a replayable scalar run, including any shared calculation
-/// and formatting edits. The assembled plan still checks additions and
-/// any change of order before publication.
+/// Keep the scalar commands whenever the complete list fits the item
+/// limit. Check history once, after all other commands are in order.
 pub(super) fn prepare(out: &mut Out, extra: usize) -> bool {
-    if out.items.len() + extra <= SemanticLimits::default().max_operations()
-        && (extra != 0
-            || !order::near_limit(&out.items, true)
-            || trial::accepts(out.format, &out.items))
-    {
+    if out.items.len() + extra <= SemanticLimits::default().max_operations() {
         return false;
     }
     pack(out);
@@ -279,8 +276,7 @@ fn trial_distinguishes_single_runs_from_separate_edits() {
             Props::new().with(Key::wire("value"), "x".repeat(25_000)),
         );
     }
-    assert!(!order::near_limit(&out.items, true));
-    assert!(order::near_limit(&out.items, false));
+    assert!(history::estimate(&out.items).atomic < SemanticLimits::default().max_snapshot_bytes());
     out.items.clear();
     for _ in 0..500 {
         out.add(
@@ -289,7 +285,7 @@ fn trial_distinguishes_single_runs_from_separate_edits() {
             Props::from_wire([("type", "formula"), ("ref", "A1"), ("formula", "A1>0")]),
         );
     }
-    assert!(!order::near_limit(&out.items, false));
+    assert!(history::estimate(&out.items).fits());
     for i in 1..=500 {
         out.add(
             "/",
@@ -299,7 +295,7 @@ fn trial_distinguishes_single_runs_from_separate_edits() {
                 .with(Key::wire("ref"), "1"),
         );
     }
-    assert!(order::near_limit(&out.items, false));
+    assert!(!history::estimate(&out.items).fits());
 }
 
 #[cfg(test)]
@@ -314,7 +310,7 @@ fn a_replayable_scalar_run_keeps_its_command_boundaries() {
                 .with(Key::wire("value"), "X".repeat(6_000)),
         );
     }
-    assert!(order::near_limit(&out.items, true));
+    assert!(history::estimate(&out.items).fits());
     assert!(!prepare(&mut out, 0));
     assert_eq!(out.items.len(), 80);
 }
@@ -331,7 +327,7 @@ fn a_plan_with_additions_only_needs_the_combined_trial() {
                 .with(Key::wire("value"), "X".repeat(6_000)),
         );
     }
-    assert!(order::near_limit(&out.items, true));
+    assert!(history::estimate(&out.items).fits());
     trial::REPLAYS.set(0);
     assert!(!prepare(&mut out, 1));
     assert_eq!(trial::REPLAYS.get(), 0);

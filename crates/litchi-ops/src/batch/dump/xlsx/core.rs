@@ -15,7 +15,7 @@ pub(super) fn project(
     rows: usize,
     labels: &[Label],
 ) {
-    let (tags, _) = order::arrange(&mut out.items, required, rows, labels, &[], true);
+    let tags = order::arrange(&mut out.items, required, rows, labels, true);
     let near = order::core_near(&out.items);
     let skipped = &mut sheets.skipped;
     if near || out.items.len() > SemanticLimits::default().max_operations() {
@@ -100,11 +100,21 @@ fn key(item: &Item) -> Option<Target<'_>> {
 
 /// Keep every mode in which the original scalar commands work. If all
 /// tabs precede the cells, interleaving may recover the other mode too.
-pub(super) fn verified(mut out: Out) -> Option<(Out, trial::Modes)> {
+pub(super) fn verified(
+    mut out: Out,
+    checked: &[Item],
+    accepted: Option<trial::Modes>,
+) -> Option<(Out, trial::Modes)> {
     if out.xlsx_verified {
         return Some((out, trial::Modes::Both));
     }
-    let modes = trial::Modes::of(out.format, &out.items);
+    // If both projections produced the same sequence, reuse the first
+    // result even when only one of the modes succeeded.
+    let modes = if out.items == checked {
+        accepted
+    } else {
+        trial::Modes::of(out.format, &out.items)
+    };
     if modes != Some(trial::Modes::Both)
         && interleave(&mut out.items, |items| trial::accepts(out.format, items))
     {
