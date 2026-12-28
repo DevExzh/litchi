@@ -12,6 +12,14 @@ pub(in crate::batch::dump) struct Tables {
 
 impl Tables {
     pub(in crate::batch::dump) fn queue(&mut self, node: &crate::format::doc::Node<'_>, at: usize) {
+        // Even the table marks alone would fill the replay history. Do not
+        // keep constructing commands for the tail of a long document.
+        if self.bytes.saturating_mul(self.pending.len())
+            > SemanticLimits::default().max_snapshot_bytes()
+        {
+            self.omitted = true;
+            return;
+        }
         let Some((table, widths)) = node.replay_table() else {
             self.omitted = true;
             return;
@@ -188,8 +196,23 @@ impl Tables {
         // same paragraphs, even if a previous table could not be replayed.
         out.items.extend(self.pending.into_iter().rev());
         if start < out.items.len() && !super::limits::certainly_fits(&out.items) {
-            out.items.truncate(start);
-            self.omitted = true;
+            if super::limits::certainly_fits(&out.items[..start]) {
+                // Tables are inserted in reverse order but the earliest in the
+                // document have priority. None shifts an earlier insertion.
+                let mut ranks = vec![0; start];
+                ranks.extend((1..=(out.items.len() - start) as u32).rev());
+                super::super::trial::settle(
+                    super::FileFormat::Doc,
+                    &mut out.items,
+                    &mut ranks,
+                    true,
+                    &super::limits::retained,
+                    &mut |_, _, _| self.omitted = true,
+                );
+            } else {
+                out.items.truncate(start);
+                self.omitted = true;
+            }
         }
         if self.omitted {
             warn(

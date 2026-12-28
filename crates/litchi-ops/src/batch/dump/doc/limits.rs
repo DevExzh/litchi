@@ -150,7 +150,7 @@ pub(super) fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
 /// An edit writes the tables again that list the formatting of the text, so
 /// what it adds rises with the number of paragraphs. The table of the fonts is
 /// written again for each name that it does not have yet.
-fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+pub(super) fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     let (mut file, mut all) = (64_000_usize, 0_usize);
     let (mut paragraphs, mut last) = (1, None);
     // The table of a new document takes 76 bytes.

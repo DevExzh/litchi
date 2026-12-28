@@ -393,3 +393,36 @@ fn percent_width_is_independent_of_the_column_grid() {
         }
     }
 }
+
+#[test]
+fn table_budget_keeps_a_replayable_prefix() {
+    let mut b = litchi_doc::Builder::new();
+    for i in 0..100 {
+        let t = b.add_table_in_flow(3, 3).unwrap();
+        b.set_table_cell_text(t, 0, 0, &format!("Table {i}"))
+            .unwrap();
+    }
+    let file = open_bytes(b.build().unwrap().to_bytes().unwrap()).unwrap();
+    let dump = file.dump().unwrap();
+    let count = dump
+        .items()
+        .iter()
+        .filter(|item| item.kind.as_deref() == Some("table"))
+        .count();
+    assert!(count > 0);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let back = create(FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        let saved = litchi_doc::Package::from_bytes(&back.file().to_bytes().unwrap()).unwrap();
+        let tables = saved.document().tables().unwrap();
+        assert_eq!(tables.len(), count);
+        for (i, t) in tables.iter().enumerate() {
+            assert_eq!(
+                t.cell(0, 0).unwrap().unwrap().text().unwrap(),
+                format!("Table {i}")
+            );
+        }
+    }
+}
