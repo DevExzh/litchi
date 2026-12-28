@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX users can add, edit and remove pivot slicers, and replay them with their source pivot in supported worksheet dumps.
 - Copy slides and top-level drawings within a PPTX presentation with `add --from`, JSON `from` or Python’s `from_` argument. Slide copies keep SmartArt, editable charts and anchored comments.
 - DOC styles now support editing and replaying gallery visibility, priority, locking, vertical alignment, shading, line spacing, grid snapping and paragraph direction.
 - DOCX, PPTX, XLSX and XLSB charts accept seven named style presets on add and set. Explicit properties override the preset in either order.
