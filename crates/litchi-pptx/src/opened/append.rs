@@ -67,6 +67,72 @@ impl TextBoxCache {
             .then_some((index.direct_auto_shapes, index.shapes))
     }
 
+    // Reuse the singular writer's proof for consecutive, self-contained
+    // shapes. Keep the slide prefix in place while validating each new
+    // fragment. A cache miss or a tight limit needs the full splice proof.
+    pub(crate) fn append_batch(
+        &self,
+        xml: Arc<Vec<u8>>,
+        items: &[super::ShapeAddition<'_>],
+        output_limit: usize,
+        limits: Limits,
+        physical: litchi_opc::SourceLimits,
+    ) -> Option<(Arc<Vec<u8>>, usize, usize)> {
+        let (first, rest) = items.split_first()?;
+        if items.iter().any(|item| item.name.is_some()) {
+            return None;
+        }
+        let (start, _) = self
+            .append(
+                &xml,
+                Some(Arc::clone(&xml)),
+                first.preset,
+                first.text,
+                first.bounds,
+                output_limit,
+                limits,
+                physical,
+            )
+            .ok()?;
+        let mut index = self.get(&Arc::downgrade(&start))?;
+        if !index.clean || !index.physical_ok {
+            return None;
+        }
+        let scene = index.shapes - 1;
+        let shapes = index.direct_auto_shapes - 1;
+        let mut bytes = Arc::try_unwrap(start).ok()?;
+        let tail = bytes.split_off(index.offset);
+        for item in rest {
+            let len = bytes.len().checked_add(tail.len())?;
+            super::text_box_output_bound(len, item.text.len(), output_limit).ok()?;
+            let fragment = super::text_shape_fragment(
+                item.preset,
+                item.text,
+                item.bounds,
+                index.next_id,
+                index.conformance,
+                super::Limits::default(),
+            )
+            .ok()?;
+            let output_len = len.checked_add(fragment.len())?;
+            if output_len > output_limit {
+                return None;
+            }
+            index = index.advance(&fragment, output_len, limits, physical)?;
+            if !index.clean || !index.physical_ok {
+                return None;
+            }
+            bytes.try_reserve(fragment.len()).ok()?;
+            bytes.extend_from_slice(fragment.as_bytes());
+        }
+        bytes.try_reserve(tail.len()).ok()?;
+        bytes.extend_from_slice(&tail);
+        let output = Arc::new(bytes);
+        let mut entries = self.0.lock().ok()?;
+        entries[1] = Some((Arc::downgrade(&output), index));
+        Some((output, scene, shapes))
+    }
+
     pub(crate) fn append(
         &self,
         xml: &[u8],
