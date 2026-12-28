@@ -89,8 +89,16 @@ impl<'a> Resolved<'a> {
         }
     }
 
-    fn toggles(&self) -> [bool; 4] {
-        [self.bold, self.italic, self.caps, self.strike].map(|v| v.is_some_and(|(on, _)| on))
+    // A style toggles only what differs from the document defaults.
+    // The whole basedOn chain (including table regions) forms one layer.
+    fn toggles(&self, defaults: &Run) -> [bool; 4] {
+        [
+            (self.bold, defaults.bold),
+            (self.italic, defaults.italic),
+            (self.caps, defaults.caps),
+            (self.strike, defaults.strike),
+        ]
+        .map(|(v, default)| v.is_some_and(|(on, _)| on) ^ default.unwrap_or(false))
     }
 
     fn run(&mut self, r: &'a Run, src: Source<'a>, theme: &'a Theme, base: [bool; 4]) {
@@ -119,8 +127,6 @@ impl<'a> Resolved<'a> {
         .zip(base)
         {
             let Some(on) = value else { continue };
-            // Word takes the last explicit flag within a basedOn chain,
-            // then toggles it against the preceding formatting layer.
             *slot = Some((previous ^ on, src));
         }
         if let Some(f) = &r.fonts {
@@ -238,7 +244,7 @@ impl Resolver {
         let Some(c) = self.catalog.as_ref() else {
             return;
         };
-        let base = out.toggles();
+        let base = out.toggles(&self.defaults.run);
         for (at, &i) in chain.iter().enumerate() {
             let layer = self.layer(c, i);
             // Word overlays level pPr where the style first names that

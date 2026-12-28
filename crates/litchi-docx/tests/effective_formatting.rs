@@ -1,5 +1,5 @@
 //! Word text formatting over document defaults and table styles.
-use litchi_docx::properties::{HexColor, Paragraph, Table};
+use litchi_docx::properties::{HexColor, Paragraph, Run, Table};
 use litchi_docx::styles::catalog::{
     Catalog,
     effective::{Cell, Resolver, Source},
@@ -71,5 +71,48 @@ fn truncated_ancestry_cannot_fabricate_a_default() {
         let mut p = Paragraph::default();
         p.style = Some(name.into());
         assert_eq!(r.resolve(&p, None, None, None).size, None);
+    }
+}
+
+#[test]
+fn style_toggles_are_relative_to_document_defaults() {
+    let on = "<w:i/><w:b/><w:strike/><w:caps/>";
+    let off = r#"<w:i w:val="0"/><w:b w:val="0"/><w:strike w:val="0"/><w:caps w:val="0"/>"#;
+    let r = resolver(
+        on,
+        &format!(
+            r#"
+        <w:style w:type="paragraph" w:styleId="P"><w:rPr>{on}</w:rPr></w:style>
+        <w:style w:type="paragraph" w:styleId="N"><w:rPr>{off}</w:rPr></w:style>
+        <w:style w:type="character" w:styleId="C"><w:rPr>{on}</w:rPr></w:style>
+        <w:style w:type="character" w:styleId="D"><w:rPr>{off}</w:rPr></w:style>
+        <w:style w:type="table" w:styleId="T"><w:rPr>{on}</w:rPr>
+        <w:tblStylePr w:type="firstRow"><w:rPr>{off}</w:rPr></w:tblStylePr></w:style>"#
+        ),
+        "",
+    );
+    let t = table("0420");
+    for (row, p, c, want) in [
+        (None, "P", "", true),
+        (None, "N", "", false),
+        (None, "", "C", true),
+        (Some(1), "", "", true),
+        (Some(0), "", "", false),
+        (Some(0), "N", "C", true),
+        (None, "", "D", false),
+    ] {
+        let mut para = Paragraph::default();
+        para.style = Some(p.into());
+        let mut run = Run::default();
+        run.style = Some(c.into());
+        let cell = row.map(|n| Cell {
+            table: &t,
+            row: (n, 2),
+            column: (0, 1),
+        });
+        let x = r.resolve(&para, Some(&run), cell, None);
+        for flag in [x.italic, x.bold, x.strike, x.caps] {
+            assert_eq!(flag.map(|v| v.0), Some(want), "{row:?} {p} {c}");
+        }
     }
 }
