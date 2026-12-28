@@ -1732,10 +1732,10 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
                         return Ok(());
                     },
                     CellSetter::Ref => {
-                        return Err(invalid_property(
-                            entry.spec.name,
-                            "ref names the cell an add creates",
-                        ));
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "ref needs an array formula or a cell add",
+                        ).with_property_wire(entry.spec.name));
                     },
                     _ => {},
                 }

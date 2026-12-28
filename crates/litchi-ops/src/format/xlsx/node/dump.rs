@@ -52,16 +52,34 @@ impl Bindings<'_> {
 }
 
 impl super::Node<'_> {
-    pub(crate) fn dump_array(&self) -> crate::Result<Option<litchi_xlsx::Rect>> {
-        use litchi_xlsx::{Cell, formula::Kind};
-        Ok(match self.cell_state()? {
-            Some(super::CellState::Stored(Cell::Formula(f)))
-                if matches!(f.kind(), Kind::Array { .. }) =>
-            {
-                f.kind().result_range()
-            },
-            _ => None,
-        })
+    pub(crate) fn dump_array(
+        &self,
+        omitted: &mut bool,
+    ) -> crate::Result<Option<litchi_xlsx::Rect>> {
+        use super::{CellSource, CellState, Item};
+        use litchi_xlsx::{Cell, Rect, formula::Kind};
+        let Some(CellState::Stored(Cell::Formula(f))) = self.cell_state()? else {
+            return Ok(None);
+        };
+        if !matches!(f.kind(), Kind::Array { .. }) {
+            return Ok(None);
+        }
+        if let Some(area) = f.kind().result_range()
+            && let Item::Cell(cell) = self.item()
+            && area.start() == cell.at
+            && let (CellSource::Record { grid, .. } | CellSource::Grid(grid)) = &cell.source
+            && !grid.cells(Rect::single(cell.at))?.has_cell_metadata()
+        {
+            if area == Rect::single(cell.at) || f.cached().is_none() {
+                return Ok(Some(area));
+            }
+            #[cfg(feature = "eval")]
+            if crate::calc::array::plan(f.text(), area).is_some() {
+                return Ok(Some(area));
+            }
+        }
+        *omitted = true;
+        Ok(None)
     }
 
     /// Merges and hyperlinks have their own commands. Project only local

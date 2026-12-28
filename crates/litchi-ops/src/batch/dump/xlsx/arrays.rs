@@ -5,6 +5,12 @@ use litchi_xlsx::{Address, formula::ResultRanges};
 
 pub(in crate::batch::dump) fn finish(out: &mut Out, start: usize, sheet: usize) {
     let areas = std::mem::take(&mut out.arrays);
+    if std::mem::take(&mut out.omitted_arrays) {
+        out.skip_sheet_format(
+            sheet,
+            "dynamic or unsupported array ranges, retaining individual cells",
+        );
+    }
     let limits = SemanticLimits::default();
     let too_large = areas.iter().any(|r| {
         u64::from(r.rows()) * u64::from(r.columns()) > limits.max_expanded_targets() as u64

@@ -1830,6 +1830,12 @@ pub struct Cells<'a> {
 }
 
 impl<'a> Cells<'a> {
+    /// Whether any record in this selection has cell metadata.
+    #[doc(hidden)]
+    pub fn has_cell_metadata(mut self) -> bool {
+        self.entries.any(|entry| entry.cell_metadata.is_some())
+    }
+
     /// The same traversal, with each record's position in its grid's
     /// row-major record order, which reads the record again in O(1)
     /// ([`crate::workbook::source::Grid::record`], [`crate::Worksheet::record`]).

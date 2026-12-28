@@ -81,6 +81,7 @@ pub(super) fn set(
         limits,
         Some(&source),
     )?;
+    existing(&source, &cells.targets).map_err(|e| e.with_property_wire(key))?;
     let formula = match cells.operation.payload.take() {
         Some(CellOperation::Set(xlsx::Content::Formula(f))) => Some(f),
         Some(CellOperation::Clear) => None,

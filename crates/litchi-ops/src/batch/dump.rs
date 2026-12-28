@@ -431,6 +431,8 @@ fn meta() -> BatchItem<'static> {
 
 struct Out {
     #[cfg(feature = "xlsx")]
+    omitted_arrays: bool,
+    #[cfg(feature = "xlsx")]
     arrays: Vec<litchi_xlsx::Rect>,
     #[cfg(feature = "xlsx")]
     external_sheet: usize,
@@ -519,6 +521,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "xlsx")]
+            omitted_arrays: false,
             #[cfg(feature = "xlsx")]
             arrays: Vec::new(),
             #[cfg(feature = "xlsx")]
@@ -2511,7 +2515,7 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     let start = out.items.len();
     sheet::rows_and_cells(out, sheet, index, separate)?;
     #[cfg(feature = "xlsx")]
-    if !out.arrays.is_empty() {
+    if !out.arrays.is_empty() || out.omitted_arrays {
         xlsx::arrays::finish(out, start, index);
     }
     #[cfg(feature = "xlsb")]
@@ -2705,7 +2709,7 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
         #[cfg(feature = "xlsx")]
         if let Some(node) = cell.as_xlsx()
-            && let Some(area) = node.dump_array()?
+            && let Some(area) = node.dump_array(&mut out.omitted_arrays)?
         {
             out.arrays.push(area);
         }

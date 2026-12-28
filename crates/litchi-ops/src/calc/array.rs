@@ -2,7 +2,7 @@
 
 use super::{CellValue, File, Grid, Options, is_volatile, normalize};
 use crate::format::xlsx::write::refresh::{cache_value, cache_value_bytes, scalar_inputs};
-use litchi_sheet::formula::{Expr, Target, text};
+use litchi_sheet::formula::{Expr, Reference, Target, text};
 use litchi_xlsx::{Rect, Value};
 
 /// A scalar result fills the entire rectangle. For arithmetic on equally
@@ -15,26 +15,15 @@ pub(crate) fn results(
     formula: &str,
     mut budget: usize,
 ) -> Option<Vec<Value>> {
-    if is_volatile(formula) {
-        return None;
-    }
+    let (expr, projected) = plan(formula, area)?;
     let grid = Grid::new(file, &Options::new(), true).ok()?;
     let mut loaded = grid.load(sheet).ok()?;
     loaded.pending_array = Some(area);
-    let expr = text::parse(formula).ok()?;
-    let mut project = false;
-    let mut calls = false;
-    expr.walk(&mut |e| match e {
-        Expr::Call(..) => calls = true,
-        Expr::Reference(r) if matches!(r.target, Target::Area(..)) => project = true,
-        _ => {},
-    });
     let start = area.start();
     let count = area.rows() as usize * area.columns() as usize;
     if count > grid.max_cells {
         return None;
     }
-    let projected = project && !calls;
     let mut results = Vec::new();
     results.try_reserve_exact(count).ok()?;
     for n in 0..count {
@@ -49,21 +38,15 @@ pub(crate) fn results(
             String::new()
         } else if projected {
             let mut element = expr.clone();
-            let mut valid = true;
             element.walk_mut(&mut |e| {
                 if let Expr::Reference(reference) = e
-                    && let Target::Area(mut first, last) = reference.target
+                    && let Target::Area(mut first, _) = reference.target
                 {
-                    valid &= last.row + 1 == first.row + area.rows()
-                        && last.column + 1 == first.column + area.columns();
                     first.row += row as u32;
                     first.column += col as u32;
                     reference.target = Target::Cell(first);
                 }
             });
-            if !valid {
-                return None;
-            }
             text::print(&element)
         } else {
             normalize(formula).into_owned()
@@ -92,4 +75,33 @@ pub(crate) fn results(
         results.push(value);
     }
     Some(results)
+}
+
+/// Check the shape before loading the grid. Dump uses the same test to
+/// keep stored followers when replay cannot reproduce the array.
+pub(crate) fn plan(formula: &str, area: Rect) -> Option<(Expr, bool)> {
+    if is_volatile(formula) {
+        return None;
+    }
+    let expr = text::parse(formula).ok()?;
+    let mut project = false;
+    let mut matching = true;
+    let mut calls = false;
+    expr.walk(&mut |e| match e {
+        Expr::Call(..) => calls = true,
+        Expr::Reference(Reference {
+            target: Target::Area(first, last),
+            ..
+        }) => {
+            project = true;
+            matching &= last.row + 1 == first.row + area.rows()
+                && last.column + 1 == first.column + area.columns();
+        },
+        _ => {},
+    });
+    if project && !calls {
+        return matching.then_some((expr, true));
+    }
+    let parsed = litchi_eval::parser::parse_expression("", &normalize(formula))?;
+    scalar_inputs(&parsed).then_some((expr, false))
 }
