@@ -28,7 +28,7 @@ pub(super) struct Styles {
     bindings: Vec<Binding>,
     pub(super) inconsistent: bool,
     positions: BTreeMap<String, usize>,
-    added: Vec<(String, Option<String>, String)>,
+    added: Vec<(String, Option<String>, super::Assignment)>,
     bind_formula: bool,
     next: usize,
 }
@@ -294,7 +294,13 @@ impl Styles {
     }
 
     #[cold]
-    pub(super) fn select(&mut self, current: &str, default: &str, maps: &str) -> Result<String> {
+    pub(super) fn select(
+        &mut self,
+        current: &str,
+        default: &str,
+        assignment: &super::Assignment,
+    ) -> Result<String> {
+        let maps = assignment.keys.as_str();
         if maps.is_empty() && !self.mapped(current) {
             return Ok(current.to_owned());
         }
@@ -308,7 +314,8 @@ impl Styles {
                     binding.assigned = Some(maps.to_owned());
                     binding.used = binding.maps == maps;
                     if !binding.used && !maps.is_empty() {
-                        self.added.push((current.to_owned(), None, maps.to_owned()));
+                        self.added
+                            .push((current.to_owned(), None, assignment.clone()));
                     }
                 }
                 if binding.assigned.as_deref() == Some(maps) {
@@ -366,7 +373,7 @@ impl Styles {
                 }
             };
             self.added
-                .push((parent.to_owned(), Some(name.clone()), maps.to_owned()));
+                .push((parent.to_owned(), Some(name.clone()), assignment.clone()));
             self.names.insert(base, name.clone());
             name
         };
@@ -480,15 +487,14 @@ impl Styles {
         if self.added.is_empty() {
             return Ok(());
         }
-        let copies = super::predicates::copies(xml, spans)?;
         let mut added = Fragment::empty();
-        for (parent, name, keys) in self.added {
+        for (parent, name, assignment) in self.added {
             let origin = lookup(&self.positions, &parent).copied();
             let bind = self.bind_formula
                 && !origin.is_some_and(|i| {
                     root_namespace_declared(&xml[spans[i].start..spans[i].tag_end], "of")
                 });
-            let maps = super::write_maps(&keys, bind, &copies);
+            let maps = super::write_maps(&assignment, bind, xml, spans, origin)?;
             if let Some(i) = origin {
                 let s = &spans[i];
                 let Some(name) = name else {

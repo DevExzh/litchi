@@ -122,16 +122,24 @@ fn cuts(runs: &[RowRun], boundaries: &mut Vec<u32>) {
 }
 
 #[inline(never)]
-fn covering(rules: &Rules, active: &[(u32, u32, usize, usize)], col: u32) -> String {
-    let mut maps = String::new();
+fn covering(
+    rules: &Rules,
+    active: &[(u32, u32, usize, usize)],
+    col: u32,
+    maps: &mut super::Assignment,
+) {
+    maps.keys.clear();
+    maps.origins.clear();
     let mut prev = None;
     for &(lo, hi, i, _) in active {
         if lo <= col && col <= hi && prev != Some(i) {
-            maps.push_str(&rules.maps[i]);
+            maps.keys.push_str(&rules.maps[i]);
+            if let Some(&origin) = rules.origins.get(i) {
+                maps.origins.push(origin);
+            }
             prev = Some(i);
         }
     }
-    maps
 }
 
 // Account for the union, charging each newly styled run to its first
@@ -265,7 +273,7 @@ fn default_change(
     name: &str,
     changes: &mut Vec<Change>,
 ) -> Result<()> {
-    let ordinary = styles.select(name, "", "")?;
+    let ordinary = styles.select(name, "", &Default::default())?;
     if ordinary != name {
         changes.push(splice::assignment(
             xml,
@@ -348,6 +356,7 @@ fn walk(
     events.sort_unstable();
     let mut event = 0;
     let mut active = Vec::new();
+    let mut maps = super::Assignment::default();
     cuts(&rows, &mut breaks);
     let mut defaults: Vec<(u32, u32, String)> = Vec::new();
     for c in column_runs(xml, spans, table)? {
@@ -496,7 +505,6 @@ fn walk(
                 None
             }
             .unwrap_or_default();
-            let mut maps = String::new();
             if let Mode::Coverage(covered) = &mut mode {
                 let mut remaining = styles.actual(&current, default);
                 let mut prev = None;
@@ -513,12 +521,12 @@ fn walk(
                     }
                 }
             } else {
-                maps = covering(rules, &active, col);
-                styles.check(&current, default, &maps);
+                covering(rules, &active, col, &mut maps);
+                styles.check(&current, default, &maps.keys);
             }
             if inspect {
                 if matches!(mode, Mode::Check)
-                    && (styles.inconsistent || (cell.is_none() && !maps.is_empty()))
+                    && (styles.inconsistent || (cell.is_none() && !maps.keys.is_empty()))
                 {
                     return super::super::invalid(format!(
                         "ODS conditional maps at {}.{}{} do not match the requested rules",

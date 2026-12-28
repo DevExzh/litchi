@@ -634,3 +634,49 @@ fn generated_cell_formula_references_survive_edits_beside_an_existing_rule() {
         }
     }
 }
+
+#[test]
+fn generated_identical_map_occurrences_keep_independent_spellings() {
+    let mut add = commands()[0].clone();
+    add.props =
+        Some(Props::from_props(props! {Key::wire("ref")=>"C2",Key::wire("value")=>"77"}).must());
+    let cell =
+        r#"<table:table-row><table:table-cell table:style-name="LitchiMap1"/></table:table-row>"#;
+    for (first, second) in [("&#10;", "&#xA;"), ("&#xD;", "&#13;"), ("&#9;", "&#x9;")] {
+        let formula = |raw| format!("[.B1]=&quot;X{raw}Y&quot;");
+        let map = |raw| {
+            MAP.replace(
+                "cell-content()&gt;1",
+                &format!("is-true-formula({})", formula(raw)),
+            )
+        };
+        let style = mapped("LitchiMap1", &(map(first) + &map(second)));
+        let group = |raw| {
+            format!(
+                r#"<calcext:conditional-format calcext:target-range-address="S.A1:S.A1"><calcext:condition calcext:apply-style-name="Good" calcext:value="formula-is({})" calcext:base-cell-address="S.A1"/></calcext:conditional-format>"#,
+                formula(raw)
+            )
+        };
+        let catalog = format!(
+            "<calcext:conditional-formats>{}{}</calcext:conditional-formats>",
+            group(first),
+            group(second)
+        );
+        for (style, ext) in [(&style[..], ""), (&style, &catalog), ("", &catalog)] {
+            let row = if style.is_empty() {
+                cell.replace(r#" table:style-name="LitchiMap1""#, "")
+            } else {
+                cell.to_owned()
+            };
+            let file = source(style, &format!("{row}{ext}"));
+            for mode in MODES {
+                let out = apply(&file, &add, mode);
+                assert_eq!(out.query("cf").must().count(), 3);
+                let text = xml(&out);
+                for spelling in [first, second] {
+                    assert_eq!(text.matches(&formula(spelling)).count(), 2, "{text}");
+                }
+            }
+        }
+    }
+}

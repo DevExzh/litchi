@@ -1,12 +1,8 @@
 //! Preserve the spelling of a predicate across the two ODS syntaxes.
 //! Keys are decoded conditions. Only a source attribute whose decoded
 //! form agrees with that key can supply the quoted bytes for publication.
-use super::{
-    BTreeMap, CALCEXT, Result, STYLE, Span, attribute, cf, condition, expression, is_element,
-};
+use super::{CALCEXT, Result, Span, attribute, cf, condition, expression};
 use crate::advanced::lexical_attribute_value_range;
-
-pub(super) type Copies = BTreeMap<String, String>;
 
 fn payload<'a>(xml: &'a str, s: &Span, key: &str) -> Result<(&'a str, &'a str)> {
     let range = lexical_attribute_value_range(xml, s.start..s.tag_end, key.as_bytes())?;
@@ -41,51 +37,34 @@ pub(in crate::advanced::sheet_features) fn unchanged(
     Ok(copies)
 }
 
-pub(super) fn copies(xml: &str, spans: &[Span]) -> Result<Copies> {
-    let mut copies = Copies::new();
-    for s in spans {
-        let from_map = is_element(s, STYLE, "map");
-        if !from_map && !is_element(s, CALCEXT, "condition") {
-            continue;
-        }
-        let (key, address) = if from_map {
-            ("style:condition", b"style:base-cell-address".as_slice())
-        } else {
-            ("calcext:value", b"calcext:base-cell-address".as_slice())
-        };
-        let Some(value) = attribute(xml, s, key.as_bytes())? else {
-            continue;
-        };
-        let calc = if from_map {
-            let Some(test) = condition(&value) else {
-                continue;
-            };
-            test
-        } else {
-            value
-        };
-        let Some(test) = expression(&calc) else {
-            continue;
-        };
-        let (q, raw) = payload(xml, s, key)?;
-        let base = attribute(xml, s, address)?.unwrap_or_default();
-        let normalized = super::parse_address(&base)
-            .and_then(|(sheet, rect)| Some(super::address(&sheet?, rect)));
-        let id = format!("{test}\0{}", normalized.as_deref().unwrap_or(&base));
-        if from_map {
-            copies.insert(id, format!("{q}{raw}{q}"));
-        } else if let std::collections::btree_map::Entry::Vacant(entry) = copies.entry(id) {
-            let value = if test.starts_with("cell-content()") {
-                format!("cell-content(){raw}")
-            } else if let Some(value) = expression(raw) {
-                value
-            } else {
-                continue;
-            };
-            entry.insert(format!("{q}of:{value}{q}"));
-        }
+// Prefer the cell's original occurrence. When creating a new map, take
+// the payload of the corresponding rule in the same sheet's catalog.
+pub(super) fn for_map(
+    xml: &str,
+    map: Option<&Span>,
+    calc: Option<&Span>,
+    test: &str,
+) -> Result<Option<String>> {
+    if let Some(s) = map
+        && attribute(xml, s, b"style:condition")?
+            .and_then(|v| condition(&v))
+            .and_then(|c| expression(&c))
+            .as_deref()
+            == Some(test)
+    {
+        let (q, raw) = payload(xml, s, "style:condition")?;
+        return Ok(Some(format!("{q}{raw}{q}")));
     }
-    Ok(copies)
+    let Some(s) = calc else { return Ok(None) };
+    let (q, raw) = payload(xml, s, "calcext:value")?;
+    let value = if test.starts_with("cell-content()") {
+        format!("cell-content(){raw}")
+    } else if let Some(value) = expression(raw) {
+        value
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(format!("{q}of:{value}{q}")))
 }
 
 // The Calc writer runs before the sheet projection. Check what it wrote

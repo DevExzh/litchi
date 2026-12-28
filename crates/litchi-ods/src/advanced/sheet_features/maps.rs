@@ -401,6 +401,15 @@ struct Rules {
     ranges: Vec<(Rect, usize)>,
     maps: Vec<String>,
     owners: Vec<usize>,
+    origins: Vec<usize>,
+}
+
+// Ordered condition spans accompany the semantic keys. An equal
+// predicate can occur twice on a cell with different source spellings.
+#[derive(Default, Clone)]
+struct Assignment {
+    keys: String,
+    origins: Vec<usize>,
 }
 
 // Normalize Calc's display names, optional formula prefix and absolute
@@ -417,9 +426,21 @@ fn map_key(rule: &cf::Condition, names: &BTreeMap<String, String>) -> Option<Str
     Some(format!("\x01{test}\0{name}\0{base}\x01"))
 }
 
-fn write_maps(keys: &str, bind: bool, copies: &predicates::Copies) -> String {
+fn write_maps(
+    assignment: &Assignment,
+    bind: bool,
+    xml: &str,
+    spans: &[Span],
+    origin: Option<usize>,
+) -> Result<String> {
     let mut out = String::new();
-    for key in keys.split('\x01').filter(|k| !k.is_empty()) {
+    let local = origin.map_or_else(Vec::new, |i| super::drawing::direct(spans, i, STYLE, "map"));
+    for (position, key) in assignment
+        .keys
+        .split('\x01')
+        .filter(|k| !k.is_empty())
+        .enumerate()
+    {
         let mut fields = key.split('\0');
         let test = fields.next().unwrap_or_default();
         let style = fields.next().unwrap_or_default();
@@ -428,9 +449,14 @@ fn write_maps(keys: &str, bind: bool, copies: &predicates::Copies) -> String {
         if bind {
             cf::write_attribute(&mut out, "xmlns:of", litchi_odf_common::namespace::OFNS);
         }
-        if let Some(quoted) = lookup(copies, &format!("{test}\0{base}")) {
+        let calc = assignment.origins.get(position).map(|&i| &spans[i]);
+        let map = local
+            .get(position)
+            .filter(|_| calc.is_none() || local.len() == assignment.origins.len())
+            .map(|&i| &spans[i]);
+        if let Some(quoted) = predicates::for_map(xml, map, calc, test)? {
             out.push_str(" style:condition=");
-            out.push_str(quoted);
+            out.push_str(&quoted);
         } else {
             cf::write_attribute(&mut out, "style:condition", &format!("of:{test}"));
         }
@@ -440,15 +466,17 @@ fn write_maps(keys: &str, bind: bool, copies: &predicates::Copies) -> String {
         }
         out.push_str("/>");
     }
-    out
+    Ok(out)
 }
 
 impl Rules {
-    fn push(&mut self, format: &Format, names: &BTreeMap<String, String>) {
+    fn push(&mut self, format: &Format, names: &BTreeMap<String, String>, origins: &[usize]) {
+        let mut origins = origins.iter();
         for rule in &format.rules {
             let cf::Rule::Condition(rule) = rule else {
                 continue;
             };
+            let origin = origins.next();
             if lookup(names, &rule.apply_style_name).is_none() {
                 continue;
             }
@@ -461,6 +489,9 @@ impl Rules {
                 }
             }
             self.maps.push(map);
+            if let Some(&i) = origin {
+                self.origins.push(i);
+            }
         }
     }
 }
@@ -503,7 +534,7 @@ impl Projection {
             let mut removed = 0..0;
             for (pos, &i) in old.formats.iter().enumerate() {
                 let start = prior.ranges.len();
-                prior.push(&parse_format(old.xml, old.spans, i)?, names);
+                prior.push(&parse_format(old.xml, old.spans, i)?, names, &[]);
                 if pos == changed.start {
                     removed = start..prior.ranges.len();
                 }
@@ -741,7 +772,8 @@ pub(crate) fn refresh(
         for &container in &containers {
             for i in super::drawing::direct(&spans, container, CALCEXT, "conditional-format") {
                 let before = rules.maps.len();
-                rules.push(&parse_format(xml, &spans, i)?, &names);
+                let origins = super::drawing::direct(&spans, i, CALCEXT, "condition");
+                rules.push(&parse_format(xml, &spans, i)?, &names, &origins);
                 rules.owners.resize(rules.maps.len(), declared);
                 if affected.as_ref().is_some_and(|r| r.contains(&declared)) {
                     needed = rules.maps.len();
@@ -776,7 +808,7 @@ pub(crate) fn refresh(
                 )?;
                 edits.edits.push((range, Fragment::markup(markup)?));
                 for format in &formats {
-                    rules.push(format, &names);
+                    rules.push(format, &names, &[]);
                 }
             }
         }
