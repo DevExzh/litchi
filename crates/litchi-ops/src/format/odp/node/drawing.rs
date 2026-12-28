@@ -200,6 +200,6 @@ fn shape_type(object: &Object) -> &'static str {
 }
 
 /// An ODF length attribute as a unified length.
-fn length(value: Option<&str>) -> Option<Value<'static>> {
+pub(super) fn length(value: Option<&str>) -> Option<Value<'static>> {
     Length::parse(value?.trim()).ok().map(Value::Length)
 }

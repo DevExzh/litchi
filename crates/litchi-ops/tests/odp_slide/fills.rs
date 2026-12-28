@@ -565,3 +565,70 @@ fn precise_angles_survive_dump_and_stepped_gradients_warn() {
         }
     }
 }
+
+#[test]
+fn new_slide_content_and_styled_group_replay_together() {
+    use litchi_core::FileFormat;
+    use litchi_ops::ItemResult;
+
+    let deck = litchi_ops::create(FileFormat::Odp).unwrap();
+    let added = deck
+        .add(
+            "/",
+            NewNode::wire("slide")
+                .prop(Key::wire("title"), "Route")
+                .prop(Key::wire("text"), "North & south")
+                .prop(Key::wire("notes"), "Pause here"),
+        )
+        .unwrap();
+    let slide = added.path.to_string();
+    let mut file = added.file;
+    for label in ["Start", "Finish"] {
+        let mut shape = NewNode::wire("shape")
+            .prop(Key::wire("width"), "3cm")
+            .prop(Key::wire("height"), "1cm")
+            .prop(Key::wire("text"), label);
+        if label == "Start" {
+            shape = shape
+                .prop(Key::wire("gradient"), LINEAR)
+                .prop(Key::wire("line"), "#13579B:2pt:dash");
+        }
+        file = file.add(slide.as_str(), shape).unwrap().file;
+    }
+    let grouped = file
+        .add(
+            slide.as_str(),
+            NewNode::wire("group")
+                .prop(Key::wire("shapes"), "3,4")
+                .prop(Key::wire("name"), "Stops"),
+        )
+        .unwrap();
+    let saved = litchi_ops::open_bytes(grouped.file.to_bytes().unwrap()).unwrap();
+    check(&saved, &slide, "title", "Route");
+    check(&saved, &slide, "notes", "Pause here");
+    let verify = |deck: &File| {
+        check(deck, &slide, "text", "Route\nNorth & south\nStart\nFinish");
+        check(deck, &format!("{slide}/group[1]"), "name", "Stops");
+        let member = format!("{slide}/group[1]/shape[1]");
+        check(deck, &member, "gradient", LINEAR);
+        check(deck, &member, "line", "#13579B");
+        check(deck, &member, "lineDash", "dash");
+    };
+    verify(&saved);
+    let dump = saved.dump().unwrap();
+    for omitted in ["speaker notes", "placeholder roles"] {
+        assert!(dump.warnings().iter().any(
+            |warning| warning.message().contains(omitted) && warning.message().contains(&slide)
+        ));
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = deck.batch(dump.items(), mode).unwrap();
+        assert!(
+            commit
+                .value()
+                .iter()
+                .all(|item| matches!(item, ItemResult::Applied(_)))
+        );
+        verify(&litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap());
+    }
+}

@@ -144,7 +144,8 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
         let mut lost_fill = false;
         let mut last_style = None;
         let mut paint = Props::new();
-        let mut omitted = page.notes().is_some() || page.style_name().is_some();
+        let mut omitted = page.style_name().is_some();
+        let mut placeholders = false;
         let mut props = Props::new();
         if let Some(name) = page
             .name()
@@ -238,6 +239,7 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
                                 })
                         })
                     });
+            placeholders |= object.class().is_some();
             let line = is_connector(object);
             // Frames with unusable geometry also lose their fills.
             let shape_style = !line && object.style_name().is_some();
@@ -555,6 +557,8 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
             (styled_text, "text formatting"),
             (styled_shape, "shape styles"),
             (lost_fill, "fills"),
+            (page.notes().is_some(), "speaker notes"),
+            (placeholders, "placeholder roles"),
             (omitted, "other unsupported content"),
         ] {
             if lost {

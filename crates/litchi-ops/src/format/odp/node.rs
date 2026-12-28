@@ -8,7 +8,7 @@ mod drawing;
 mod text;
 use crate::vocab::ElementKind;
 pub(crate) use drawing::first_link_run;
-use drawing::{link_values, object_value, special_value};
+use drawing::{length, link_values, object_value, special_value};
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
