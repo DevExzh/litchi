@@ -216,7 +216,8 @@ fn warnings_keep_independent_formatting() {
 fn partial_payload_after_an_ordinary_cell_is_refused_before_equality() {
     use litchi_ops::batch::{Options, Unsupported};
     use litchi_ops::{BatchItem, Code, ItemResult, Props};
-    let book = inputs()
+    let book = create(FileFormat::Xlsx)
+        .unwrap()
         .set("/Sheet1/A2", props! {Key::wire("value")=>6})
         .unwrap()
         .set(
@@ -225,6 +226,16 @@ fn partial_payload_after_an_ordinary_cell_is_refused_before_equality() {
         )
         .unwrap();
     let warn = Options::new().unsupported(Unsupported::Warn);
+    #[cfg(feature = "eval")]
+    assert_eq!(
+        book.get("/Sheet1/B2")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("12")
+    );
     for value in [12, 13] {
         let mut item = BatchItem::new("set");
         item.path = Some("/Sheet1/A2:B2".into());
@@ -417,7 +428,7 @@ fn unknown_or_later_inputs_do_not_generate_a_cache() {
 
 #[cfg(feature = "eval")]
 #[test]
-fn cyclic_and_missing_inputs_stay_uncached() {
+fn cyclic_and_unknown_inputs_stay_uncached() {
     use litchi_ops::{BatchItem, Props};
     let items = [("/Sheet1/C1", "B1+1"), ("/Sheet1/B1:B2", "C1*2")].map(|(path, text)| {
         let mut item = BatchItem::new("set");
@@ -432,7 +443,7 @@ fn cyclic_and_missing_inputs_stay_uncached() {
     let book = inputs()
         .set(
             "/Sheet1/B1:B2",
-            props! {Key::wire("arrayformula")=>"Z1:Z2*2"},
+            props! {Key::wire("arrayformula")=>"UnknownInput*2"},
         )
         .unwrap();
     assert_eq!(prop(&book, "cachedValue"), None);

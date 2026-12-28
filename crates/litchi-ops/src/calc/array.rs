@@ -33,6 +33,7 @@ pub(crate) fn results(
         for row in input.start().row().get()..input.end().0 {
             for col in input.start().column().get()..input.end().1 {
                 let coord = (row + 1, col + 1);
+                // Unstored coordinates outside formula results are known blanks.
                 if loaded.is_result_follower(coord.0, coord.1) {
                     return None;
                 }
@@ -51,7 +52,6 @@ pub(crate) fn results(
                     }
                     pending.extend(nested);
                 }
-                loaded.cells.get(&coord)?;
             }
         }
     }
