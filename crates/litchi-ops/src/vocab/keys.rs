@@ -1809,6 +1809,9 @@ pub const SHD: PropKey<Text> = PropKey::new("shd");
 /// `sheetCount` (int, read only): workbook in numbers.
 pub const SHEET_COUNT: PropKey<i64> = PropKey::new("sheetCount");
 
+/// `shift` (string): cell in xls.
+pub const SHIFT: PropKey<Text> = PropKey::new("shift");
+
 /// `showColHeaders` (bool): pivottable in xls, xlsb, xlsx.
 pub const SHOW_COL_HEADERS: PropKey<bool> = PropKey::new("showColHeaders");
 
@@ -2969,6 +2972,10 @@ pub mod cell {
     /// `shading` (color), scoped to the `cell` element.
     /// Declared by odm, odt, oth.
     pub const SHADING: PropKey<Color> = PropKey::new("shading");
+
+    /// `shift` (string), scoped to the `cell` element.
+    /// Declared by xls.
+    pub const SHIFT: PropKey<Text> = PropKey::new("shift");
 
     /// `strike` (bool), scoped to the `cell` element.
     /// Declared by doc, docx, odm, ods, odt, oth, xls, xlsb, xlsx.
