@@ -146,6 +146,31 @@ pub(crate) static RUN_WRITE_TABLE: Table<RunSetter, 10, 9> = Table::new(
 #[cfg(any(feature = "xlsx", feature = "ods"))]
 pub(crate) static RUN_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
 
+// Keep the caller's key order even when serde_json::Map sorts its keys.
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+struct Run(Vec<(String, serde_json::Value)>);
+
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+impl<'de> serde::Deserialize<'de> for Run {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        struct Object;
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = Run;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a run object")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Run, M::Error> {
+                let mut fields = Vec::new();
+                while let Some(pair) = map.next_entry()? {
+                    fields.push(pair);
+                }
+                Ok(Run(fields))
+            }
+        }
+        input.deserialize_map(Object)
+    }
+}
+
 /// Parse a cell's `runs` value: a JSON array of run objects, each with
 /// `text` and run keys (OfficeCLI's `ApplyRichTextToCell`). `add` admits one.
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
@@ -161,24 +186,23 @@ pub(crate) fn parse_json(
             .with_property_wire(key.to_owned())
             .with_format(format)
     };
-    let parsed: serde_json::Value = serde_json::from_str(value)
-        .map_err(|error| refused(format!("`runs` is not JSON: {error}")))?;
-    let serde_json::Value::Array(items) = parsed else {
-        return Err(refused(
-            "`runs` must be a JSON array of run objects".to_owned(),
-        ));
-    };
+    let items: Vec<&serde_json::value::RawValue> =
+        serde_json::from_str(value).map_err(|error| {
+            refused(if !error.is_data() {
+                format!("`runs` is not JSON: {error}")
+            } else {
+                "`runs` must be a JSON array of run objects".to_owned()
+            })
+        })?;
     if items.is_empty() {
         return Err(refused("`runs` needs at least one run".to_owned()));
     }
-    for item in &items {
-        let serde_json::Value::Object(object) = item else {
-            return Err(refused(
-                "each run in `runs` must be a JSON object".to_owned(),
-            ));
-        };
-        let mut props = crate::Props::new();
-        for (name, value) in object {
+    for item in items {
+        let Run(object) = serde_json::from_str(item.get())
+            .map_err(|error| refused(format!("invalid run in `runs`: {error}")))?;
+        let mut props = crate::Props::with_capacity(object.len());
+        let mut non_scalar = None;
+        for (name, value) in &object {
             let value = match value {
                 serde_json::Value::Null => PropValue::Null,
                 serde_json::Value::Bool(value) => PropValue::Bool(*value),
@@ -188,17 +212,43 @@ pub(crate) fn parse_json(
                 },
                 serde_json::Value::String(text) => PropValue::from(text.as_str()),
                 _ => {
-                    return Err(refused(format!(
-                        "run key `{name}` in `runs` must be a scalar"
-                    )));
+                    non_scalar = Some(name);
+                    break;
                 },
             };
             props.push(crate::Key::wire(name.as_str()), value);
         }
-        add(&props).map_err(|error| {
-            let inner = error.property_wire().unwrap_or_default().to_owned();
-            refused(format!("run key `{inner}` in `runs`: {}", error.message()))
-        })?;
+        // Admit the scalar prefix first. A missing required field is only
+        // meaningful after the whole object has been supplied.
+        if let Err(error) = add(&props) {
+            let inner = error.property_wire().unwrap_or_default();
+            if non_scalar.is_none()
+                || inner != "text"
+                || props.get(crate::Key::wire("text")).is_some()
+            {
+                // Admission can name a canonical field even when the caller
+                // supplied an alias such as font.bold.
+                let inner = props
+                    .iter()
+                    .map(|(key, _)| key.as_str())
+                    .find(|name| {
+                        *name == inner
+                            || RUN_WRITE_TABLE
+                                .resolve(name)
+                                .is_ok_and(|(_, entry)| entry.spec.name == inner)
+                    })
+                    .unwrap_or(inner);
+                return Err(refused(format!(
+                    "run key `{inner}` in `runs`: {}",
+                    error.message()
+                )));
+            }
+        }
+        if let Some(name) = non_scalar {
+            return Err(refused(format!(
+                "run key `{name}` in `runs` must be a scalar"
+            )));
+        }
     }
     Ok(())
 }

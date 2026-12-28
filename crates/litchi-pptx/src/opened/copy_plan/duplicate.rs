@@ -21,11 +21,23 @@ pub(in crate::opened) fn stage(
     position: usize,
     copies: &[usize],
     fixed_index: bool,
-    planned: Option<&[super::Part]>,
+    planned: Option<(&[super::Part], bool)>,
 ) -> Result<(u32, String)> {
-    if planned.is_none() {
-        super::reject_unknown_non_part_members(&source.package, "slide copy")?;
-        crate::master_layout::validate_master_layout_graph(&source.package)?;
+    let (planned, keep_order) = match planned {
+        Some((parts, order)) => (Some(parts), order),
+        None => {
+            super::reject_unknown_non_part_members(&source.package, "slide copy")?;
+            (
+                None,
+                crate::master_layout::package::validate_copy_destination(&source.package)?,
+            )
+        },
+    };
+    if keep_order {
+        output
+            .get_part_mut(&source.presentation_name)?
+            .rels_mut()
+            .keep_source_order();
     }
     Deck {
         package: &source.package,
@@ -106,7 +118,7 @@ impl Deck<'_> {
                 parts.iter().map(|p| p.source.clone()).collect()
             } else {
                 graph::dependencies(
-                    vec![slide.part_name().clone()],
+                    std::slice::from_ref(slide.part_name()),
                     self.limits.max_parts(),
                     true,
                     &|name| Ok(package.get_part(name)?.rels()),

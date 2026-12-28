@@ -39,6 +39,41 @@ mod tests {
     }
 
     #[test]
+    fn missing_relationships_name_the_smallest_remaining_item() {
+        let source = format!(
+            r#"<workbook xmlns="{S}" xmlns:r="{R}"><sheets><sheet name="One" sheetId="1" r:id="r1"/></sheets></workbook>"#
+        );
+        for _ in 0..24 {
+            let removal = Remove {
+                sheet: "Z",
+                position: 2,
+                relationship_ids: vec!["r3", "r2"],
+                active: Active {
+                    sheet: "One",
+                    position: 0,
+                },
+                local_scopes: 0,
+            };
+            let error = remove(source.as_bytes(), removal).unwrap_err();
+            assert!(error.to_string().contains("'r2'"), "{error}");
+
+            let tabs = [("One", "r1", 0), ("Z", "r3", 2), ("A", "r2", 1)].map(
+                |(sheet, relationship_id, position)| Tab {
+                    sheet,
+                    relationship_id,
+                    position,
+                    state: State::Hidden,
+                },
+            );
+            let error = rewrite(source.as_bytes(), plan(tabs.to_vec(), None)).unwrap_err();
+            assert!(
+                matches!(error, Error::TabEditBlocked { ref sheet, position: 1, .. } if sheet == "A"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn rewrites_only_selected_states_and_first_view() {
         let source = format!(
             r#"<?xml version="1.0"?><x:workbook xmlns:x="{S}" xmlns:rel="{R}" xmlns:z="urn:future"><x:bookViews><x:workbookView activeTab="0" z:keep="yes"/><x:workbookView activeTab="0"/></x:bookViews><x:sheets z:container="exact"><x:sheet name="One" sheetId="1" rel:id="r1" z:keep="yes"/><x:sheet name="Two" sheetId="2" state="hidden" rel:id="r2"/></x:sheets><x:extLst><z:data value="exact"/></x:extLst></x:workbook>"#

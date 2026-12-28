@@ -78,11 +78,9 @@ pub struct Relationship {
     /// Typed target mode.
     target_mode: TargetMode,
 
-    /// Whether `r_id` was read from a source manifest, where an `Id` that is
-    /// not an XML ID is admitted verbatim. Canonical
-    /// serialization carries such an `Id` forward; authored relationships
-    /// keep the XML ID check.
-    source_admitted_id: bool,
+    /// Position in the admitted manifest. Authored relationships use the
+    /// sentinel and keep the XML ID check.
+    source_order: u32,
 }
 
 impl Relationship {
@@ -143,7 +141,7 @@ impl Relationship {
             base_uri,
             source_uri,
             target_mode,
-            source_admitted_id: false,
+            source_order: u32::MAX,
         }
     }
 
@@ -151,7 +149,14 @@ impl Relationship {
     /// rather than authored.
     #[inline]
     pub(crate) fn has_source_admitted_id(&self) -> bool {
-        self.source_admitted_id
+        self.source_order != u32::MAX
+    }
+
+    /// Source relationships in file order, followed by newly authored
+    /// relationships in their canonical serialization order.
+    #[doc(hidden)]
+    pub fn source_order_key(&self) -> (u32, &str) {
+        (self.source_order, self.r_id())
     }
 
     /// Get the relationship ID.
@@ -269,6 +274,8 @@ pub struct Relationships {
 
     /// Map of relationship ID to Relationship
     rels: HashMap<String, Relationship>,
+    /// The owner relies on file order to choose between competing links.
+    keep_source_order: bool,
 
     /// Canonical serialization captured when the owning package was opened.
     ///
@@ -342,6 +349,7 @@ impl Relationships {
             base_uri,
             source_uri: None,
             rels: HashMap::new(),
+            keep_source_order: false,
             source_capture: None,
         }
     }
@@ -352,6 +360,7 @@ impl Relationships {
             base_uri: source.base_uri().to_string(),
             source_uri: Some(source.as_str().to_string()),
             rels: HashMap::new(),
+            keep_source_order: false,
             source_capture: None,
         }
     }
@@ -434,6 +443,7 @@ impl Relationships {
             source_uri,
             rels,
             source_capture,
+            ..
         } = self;
         match rels.entry(r_id) {
             Entry::Occupied(entry) => entry.into_mut(),
@@ -467,7 +477,7 @@ impl Relationships {
         r_id: String,
         target_mode: TargetMode,
     ) -> Result<&Relationship> {
-        self.try_insert_relationship(reltype, target_ref, r_id, target_mode, false)
+        self.try_insert_relationship(reltype, target_ref, r_id, target_mode, u32::MAX)
     }
 
     /// Add a relationship read from a source manifest (or carried over from
@@ -479,16 +489,19 @@ impl Relationships {
         r_id: String,
         target_mode: TargetMode,
     ) -> Result<&Relationship> {
-        self.try_insert_relationship(reltype, target_ref, r_id, target_mode, true)
+        let position = u32::try_from(self.len())
+            .unwrap_or(u32::MAX)
+            .min(u32::MAX - 1);
+        self.try_insert_relationship(reltype, target_ref, r_id, target_mode, position)
     }
 
-    fn try_insert_relationship(
+    pub(crate) fn try_insert_relationship(
         &mut self,
         reltype: String,
         target_ref: String,
         r_id: String,
         target_mode: TargetMode,
-        source_admitted_id: bool,
+        source_order: u32,
     ) -> Result<&Relationship> {
         // Only a full map needs a separate duplicate check. Refuse a
         // duplicate before reserving, which invalidates the source capture.
@@ -513,7 +526,7 @@ impl Relationships {
                     source_uri,
                     target_mode,
                 );
-                relationship.source_admitted_id = source_admitted_id;
+                relationship.source_order = source_order;
                 Ok(entry.insert(relationship))
             },
         }
@@ -754,10 +767,22 @@ impl Relationships {
         self.rels.retain(|_, relationship| keep(relationship));
     }
 
-    /// Serialize relationships to XML format.
-    ///
-    /// Generates the XML for a .rels file, with relationships sorted by rId
-    /// for consistent output.
+    /// Keep admitted links in their original order when regenerating a
+    /// compact member. Authored links follow the admitted ones.
+    #[doc(hidden)]
+    pub fn keep_source_order(&mut self) {
+        self.keep_source_order = true;
+    }
+
+    fn order_for_publication(&self, links: &mut [&Relationship]) {
+        if self.keep_source_order {
+            links.sort_unstable_by_key(|link| link.source_order_key());
+        } else {
+            links.sort_unstable_by_key(|link| link.r_id());
+        }
+    }
+
+    /// Serialize the compact relationships member in its publication order.
     #[must_use]
     pub fn to_xml(&self) -> String {
         let mut xml = String::with_capacity(1024);
@@ -767,9 +792,8 @@ impl Relationships {
             r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
         );
 
-        // Sort relationships by rId for consistent output
         let mut rels: Vec<&Relationship> = self.rels.values().collect();
-        rels.sort_by_key(|rel| rel.r_id());
+        self.order_for_publication(&mut rels);
 
         for rel in rels {
             let target_mode = match rel.target_mode() {
@@ -834,7 +858,7 @@ impl Relationships {
                 source,
             })?;
         rels.extend(self.rels.values());
-        rels.sort_unstable_by_key(|rel| rel.r_id());
+        self.order_for_publication(&mut rels);
 
         visit(HEADER)?;
         for rel in rels {

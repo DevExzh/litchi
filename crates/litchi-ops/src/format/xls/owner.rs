@@ -93,7 +93,7 @@ impl<'f> SheetHandle<'f> {
         self.cells::<FORMULA_TEXT, _>(
             |cell| CellData {
                 formula: cell.is_formula(),
-                array: false,
+                usage: FormulaUse::source(&cell),
                 formula_text: FORMULA_TEXT.then(|| cell.display_formula_arc()).flatten(),
                 xf: cell.xf_index(),
                 sst: cell.shared_string_index().unwrap_or(u32::MAX),
@@ -108,7 +108,7 @@ impl<'f> SheetHandle<'f> {
                     if cell.formula && cell.formula_text.is_none() {
                         if let Some(stored) = eager.get_cell(*row, *column) {
                             cell.formula_text = stored.display_formula_arc();
-                            cell.array = stored.is_array_formula();
+                            cell.usage = FormulaUse::stored(stored, true);
                         }
                     }
                 }
@@ -373,13 +373,42 @@ pub(crate) struct ColumnLayout {
     pub(super) collapsed: bool,
 }
 
+/// Keep the token classification alongside the text in the grid, where
+/// the original BIFF record is no longer available.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FormulaUse {
+    Standalone,
+    Array,
+    Other,
+}
+
+impl FormulaUse {
+    pub(super) fn stored(cell: &litchi_xls::Cell, render: bool) -> Self {
+        if cell.is_array_formula() {
+            Self::Array
+        } else if render && cell.is_standalone_formula() {
+            Self::Standalone
+        } else {
+            Self::Other
+        }
+    }
+
+    fn source(cell: &litchi_xls::SourceBackedCell) -> Self {
+        if cell.is_standalone_formula() {
+            Self::Standalone
+        } else {
+            Self::Other
+        }
+    }
+}
+
 /// One owned sparse cell snapshot: the semantic (cached) value, the formula
 /// bit used by statistics, and the rendered formula text.
 #[derive(Debug, Clone)]
 pub(super) struct CellData {
     pub(super) value: CellValue,
     pub(super) formula: bool,
-    pub(super) array: bool,
+    pub(super) usage: FormulaUse,
     /// Rendered formula text without its leading `=`, when the cell is a formula
     /// whose tokens render.
     pub(super) formula_text: Option<Arc<str>>,
@@ -394,7 +423,7 @@ impl CellData {
         Self {
             value: cell.value().clone(),
             formula: cell.is_formula(),
-            array: cell.is_array_formula(),
+            usage: FormulaUse::stored(cell, formula_text),
             formula_text: formula_text.then(|| cell.display_formula_arc()).flatten(),
             xf: cell.xf_index(),
             sst: cell.shared_string_index().unwrap_or(u32::MAX),
@@ -410,7 +439,7 @@ impl CellData {
         worksheet: usize,
         cell: &litchi_xls::SourceBackedCell,
     ) -> Result<Self> {
-        let mut array = false;
+        let mut usage = FormulaUse::source(cell);
         let formula_text = match cell.display_formula_arc() {
             Some(text) => Some(text),
             None if cell.is_formula() => package
@@ -419,7 +448,7 @@ impl CellData {
                 .map_err(|error| worksheet_error(error.to_string()))?
                 .get_cell(cell.row(), cell.column())
                 .and_then(|stored| {
-                    array = stored.is_array_formula();
+                    usage = FormulaUse::stored(stored, true);
                     stored.display_formula_arc()
                 }),
             None => None,
@@ -428,7 +457,7 @@ impl CellData {
             value: cell.value().clone(),
             formula: cell.is_formula(),
             formula_text,
-            array,
+            usage,
             xf: cell.xf_index(),
             sst: cell.shared_string_index().unwrap_or(u32::MAX),
         })
