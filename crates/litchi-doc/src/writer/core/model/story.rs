@@ -1,4 +1,5 @@
 use super::{CharacterFormatting, ParagraphFormatting, WriteError};
+use crate::writer::footnotes::Reference;
 use std::collections::HashMap;
 
 pub(in crate::writer::core) type NoteStoryData = (Vec<u8>, Vec<u8>, u32);
@@ -117,13 +118,6 @@ pub(in crate::writer::core) struct RevisionWriterData {
     pub(in crate::writer::core) table: Vec<u8>,
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::writer::core) enum MainReferenceKind {
-    Footnote,
-    Endnote,
-    Comment,
-}
-
 /// Represents a text run with formatting
 #[derive(Debug, Clone)]
 pub(in crate::writer::core) struct TextRun {
@@ -142,10 +136,33 @@ pub(in crate::writer::core) struct TextRun {
 /// Represents a paragraph
 #[derive(Debug, Clone)]
 pub(in crate::writer::core) struct WritableParagraph {
+    /// Inline references, keyed by the number of preceding runs in this
+    /// paragraph. They travel with it when table cells are laid out.
+    pub(in crate::writer::core) references: Vec<(usize, Reference)>,
     /// Text runs in this paragraph
     pub(in crate::writer::core) runs: Vec<TextRun>,
     /// Paragraph formatting
     pub(in crate::writer::core) formatting: ParagraphFormatting,
+}
+
+pub(in crate::writer::core) enum Item<'a> {
+    Run(&'a TextRun),
+    Reference(Reference),
+}
+
+impl WritableParagraph {
+    pub(in crate::writer::core) fn items(&self) -> impl Iterator<Item = Item<'_>> {
+        let mut markers = self.references.iter().peekable();
+        let mut runs = self.runs.iter();
+        std::iter::from_fn(move || {
+            let before = self.runs.len() - runs.len();
+            if let Some(&(_, id)) = markers.next_if(|(at, _)| *at == before) {
+                Some(Item::Reference(id))
+            } else {
+                runs.next().map(Item::Run)
+            }
+        })
+    }
 }
 
 pub(in crate::writer::core) fn writable_paragraph_from_runs(
@@ -169,7 +186,11 @@ pub(in crate::writer::core) fn writable_paragraph_from_runs(
             })
             .collect()
     };
-    WritableParagraph { runs, formatting }
+    WritableParagraph {
+        runs,
+        formatting,
+        references: Vec::new(),
+    }
 }
 
 /// One formatted paragraph in a header or footer story.
@@ -387,6 +408,8 @@ pub(in crate::writer::core) enum FloatingAnchorKind {
 /// [`Builder::add_paragraph_items`](super::Builder::add_paragraph_items).
 #[derive(Debug, Clone)]
 pub enum ParagraphItem {
+    /// An inline note or comment reference, emitted at this point in the text.
+    Reference(Reference),
     /// Text with its character formatting.
     Text(String, CharacterFormatting),
     /// An inline picture.

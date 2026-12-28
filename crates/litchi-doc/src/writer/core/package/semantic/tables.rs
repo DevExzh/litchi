@@ -316,6 +316,7 @@ impl Builder {
         }
         if has_nested {
             let paragraph = WritableParagraph {
+                references: Vec::new(),
                 runs: vec![TextRun {
                     text: String::new(),
                     formatting: crate::writer::core::model::CharacterFormatting::default(),
@@ -487,7 +488,22 @@ impl Builder {
             })?;
         let mut paragraph_cps = 0u32;
         let mut last_chpx = None;
-        for run in &paragraph.runs {
+        let mut note_end = None;
+        for item in paragraph.items() {
+            let run = match item {
+                crate::writer::core::model::Item::Run(run) => run,
+                crate::writer::core::model::Item::Reference(reference) => {
+                    note_end = self.write_reference(
+                        reference,
+                        text_fc_start,
+                        text_stream,
+                        chpx_entries,
+                        font_builder,
+                    )?;
+                    paragraph_cps += 1;
+                    continue;
+                },
+            };
             let run_fc_start = text_fc_start
                 .checked_add(u32::try_from(text_stream.text_len()).map_err(|_| {
                     WriteError::InvalidData("DOC text stream exceeds 32-bit FC space".to_string())
@@ -609,10 +625,12 @@ impl Builder {
             .ok_or_else(|| {
                 WriteError::InvalidData("DOC table paragraph FC overflows".to_string())
             })?;
-        if let Some(index) = last_chpx {
+        if let Some(end) = note_end {
+            chpx_entries.push((fc_end - 2, fc_end, end.encode(false, font_builder)?));
+        } else if let Some(index) = last_chpx {
             chpx_entries[index].1 = fc_end;
         } else {
-            chpx_entries.push((fc_start, fc_end, Vec::new()));
+            chpx_entries.push((fc_end - 2, fc_end, Vec::new()));
         }
         let mut papx = codec::build_revision_papx_grpprl(&paragraph.formatting, revision_data)?;
         codec::append_table_depth_sprms_with_flags(&mut papx, depth, inner_cell, false, open_cell);
