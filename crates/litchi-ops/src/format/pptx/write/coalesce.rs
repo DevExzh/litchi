@@ -20,6 +20,7 @@
 //! notes plans join a run on eager owners only; a source owner's notes
 //! writes keep the ordinary writer, which promotes it.
 
+mod capacity;
 mod failure;
 mod structure;
 
@@ -491,9 +492,9 @@ impl Run {
     /// `false` for it.
     pub(crate) fn commit(self) -> Result<(Pptx, Commit, Vec<(usize, bool)>)> {
         let Self {
-            base,
+            mut base,
             source,
-            mut edit,
+            edit,
             mut items,
             allow_repeated,
             max_snapshot_bytes,
@@ -506,6 +507,7 @@ impl Run {
         // before staging reads and rewrites the slide.
         drop(scene);
         drop(seen);
+        let mut remaining = max_snapshot_bytes;
         let authored_operations = items.len();
         items.retain(|item| !matches!(item.plan.change, ChangeReport::Reapplied(_)));
         let logical_noop = allow_repeated && logical_noop(&items);
@@ -523,8 +525,15 @@ impl Run {
                 return Ok((base.clone(), commit, Vec::new()));
             }
             let mut changes = Vec::new();
-            let operations = stage_all(&mut edit, &items, &mut changes)?;
-            let (mut after, mut commit) = commit_native(&base, source, edit, operations)?;
+            let (mut after, mut commit) = capacity::publish(
+                &mut base,
+                source,
+                edit,
+                &mut items,
+                &mut changes,
+                &mut remaining,
+            )?;
+            let operations = commit.operations;
             commit.operations = authored_operations;
             // The native proof retains endpoints for both signed and
             // unsigned packages.  Measure it once through the commit cache
@@ -572,7 +581,7 @@ impl Run {
                 &base,
                 &items,
                 error,
-                max_snapshot_bytes,
+                remaining,
                 custom_snapshot_limit,
             )),
         }
@@ -2033,13 +2042,10 @@ fn stage_all(
         } else {
             BatchKind::Text
         };
-        operations = operations.saturating_add(stage_batch(
-            edit,
-            run[0].plan.target.slide,
-            kind,
-            run,
-            changes,
-        )?);
+        operations = operations.saturating_add(
+            stage_batch(edit, run[0].plan.target.slide, kind, run, changes)
+                .map_err(|error| error.with_item(run[0].index))?,
+        );
     }
     Ok(operations)
 }
@@ -2404,7 +2410,11 @@ fn commit_native(
             let target = Editable::Eager(Arc::new(target));
             let after = if changed {
                 match &target {
-                    Editable::Eager(package) => base.adopt_eager(package.clone()),
+                    Editable::Eager(package) => base.adopt_opened(
+                        package.clone(),
+                        base.resumed()
+                            || matches!(&source, Editable::Source(p) if p.slide_batch_full()),
+                    ),
                     Editable::Source(_) => unreachable!("eager edit produced source target"),
                 }
             } else {

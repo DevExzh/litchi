@@ -44,7 +44,7 @@ pub mod docx;
     feature = "xls",
     feature = "xlsx"
 ))]
-mod equation;
+pub(crate) mod equation;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 pub(crate) mod field_code;
 #[cfg(any(feature = "doc", feature = "docx"))]
@@ -61,7 +61,7 @@ pub(crate) mod odf_chart;
 pub(crate) mod odf_math;
 #[cfg(any(feature = "ods", feature = "odp", odf_objects))]
 pub(crate) mod odf_metadata;
-#[cfg(any(feature = "odp", feature = "odt"))]
+#[cfg(any(feature = "odp", feature = "odt", feature = "ods"))]
 pub(crate) mod odf_picture;
 #[cfg(feature = "odt")]
 pub(crate) mod odf_table;
@@ -72,7 +72,8 @@ pub mod odf_tree;
     feature = "odp",
     feature = "odg",
     feature = "odc",
-    feature = "odi"
+    feature = "odi",
+    feature = "ods"
 ))]
 pub(crate) mod odf_units;
 #[cfg(feature = "odp")]

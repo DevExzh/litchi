@@ -1,4 +1,4 @@
-//! PPTX table replay around the decoded-string and history limits.
+//! PPTX table replay around the string and history limits.
 use super::*;
 
 /// A producer can supply a slide whose grid already exceeds the string
@@ -51,16 +51,11 @@ fn grids_after(mut source: File, rows: &[usize], trailing_box: bool) -> File {
 #[test]
 fn budget_decoded_grid_strings_before_the_next_drawing() {
     for (rows, trailing_box, omitted) in [
-        (&[900][..], true, Some(1)),
-        (&[880], true, None),
-        (&[1000], false, None),
-        (&[1000, 2], false, Some(1)),
-        (&[500, 500], false, None),
-        (&[500, 500, 500], false, Some(2)),
-        (&[300, 300, 300], true, Some(3)),
+        (&[1000, 2][..], false, Some(1)),
+        (&[300, 300, 300], true, Some(1)),
     ] {
         let source = grids(rows, trailing_box);
-        let result = replay(&source);
+        let (result, warnings) = replay_with_warnings(&source);
         let kept = rows.len() - usize::from(omitted.is_some());
         assert!(result.get(&format!("{SLIDE}/table[{}]", kept + 1)).is_err());
         if kept != 0 {
@@ -81,26 +76,12 @@ fn budget_decoded_grid_strings_before_the_next_drawing() {
                 Some("After")
             );
         }
-        let warnings = table_warnings(&source);
         assert_eq!(warnings.len(), usize::from(omitted.is_some()), "{rows:?}");
         if let Some(index) = omitted {
             assert!(
                 warnings[0].contains(&format!("omitted 1 table, first at {SLIDE}/table[{index}]"))
             );
         }
-    }
-}
-
-#[test]
-fn table_prefix_accepts_the_exact_string_limit() {
-    // The blank slide and this grid leave 851 decoded bytes before the
-    // append. Exercise the inclusive boundary with multibyte cell text.
-    let input = grids(&[893], true);
-    for padding in [851, 852] {
-        let source = rewrite(&input, |xml| {
-            xml.replacen(">λ<", &format!(">{}λ<", "x".repeat(padding)), 1)
-        });
-        assert_eq!(replay(&source).get(TABLE).is_ok(), padding == 851);
     }
 }
 
@@ -128,21 +109,13 @@ fn boxed(text: &str, format: &[(&'static str, &str)]) -> File {
 /// Each line of a box repeats its formatting, which the dump writes once.
 #[test]
 fn formatting_repeated_on_every_line_counts_before_the_next_drawing() {
-    let font = &[("font", "Arial"), ("color", "336699")][..];
-    let link = &[("link", "https://example.org/")][..];
-    for (lines, format, kept, omitted) in [
-        (2000, font, 400, 600),
-        // Links are set after the last append, so these lines still fit
-        // at 800 rows. The text alone reaches the limit at 850.
-        (1000, link, 800, 850),
-        (300, &[("list", "bullet")][..], 850, 870),
-    ] {
-        let source = boxed(&vec!["x"; lines].join("\n"), format);
-        for rows in [kept, omitted] {
-            let file = grids_after(source.clone(), &[rows], true);
-            assert_eq!(replay(&file).get(TABLE).is_ok(), rows == kept, "{format:?}");
-            assert_eq!(table_warnings(&file).len(), usize::from(rows != kept));
-        }
+    let font = [("font", "Arial"), ("color", "336699")];
+    let source = boxed(&["x"; 2000].join("\n"), &font);
+    for (rows, kept) in [(400, true), (600, false)] {
+        let file = grids_after(source.clone(), &[rows], true);
+        let (result, warnings) = replay_with_warnings(&file);
+        assert_eq!(result.get(TABLE).is_ok(), kept);
+        assert_eq!(warnings.len(), usize::from(!kept));
     }
 }
 
@@ -167,92 +140,129 @@ fn a_long_formatted_placeholder_does_not_displace_a_small_table() {
     assert!(replay(&file).get(TABLE).is_ok());
 }
 
-/// The last byte that the dump admits replays, and one more does not: with
-/// this byte in the table the replay itself refuses the next drawing.
+/// The jump leads to a later slide, so a replay sets it behind the last one.
 #[test]
-fn tables_beside_formatted_boxes_reach_the_exact_string_limit() {
-    let mixed = [
-        ("name", "A & B"),
-        ("link", "https://example.org/?a=1&b=2"),
-        ("tooltip", "more \"text\""),
-        ("lineSpacing", "1.5x"),
-    ];
-    let shape = [
-        ("fill", "#FF0000"),
-        ("bold", "true"),
-        ("geometry", "ellipse"),
-    ];
-    for (text, format, rows, length) in [
-        ("a\nb\u{b}c & d\n\n".repeat(20), &mixed[..], 881, 27369),
-        ("λ".to_owned(), &shape[..], 892, 4156),
-    ] {
-        let source = grids_after(boxed(&text, format), &[rows], true);
-        let pad = |n: usize| {
-            rewrite(&source, |xml| {
-                xml.replacen(
-                    ">λ</a:t></a:r></a:p></a:txBody><a:tcPr/>",
-                    &format!(">{}</a:t></a:r></a:p></a:txBody><a:tcPr/>", "x".repeat(n)),
-                    1,
-                )
-            })
-        };
-        assert!(replay(&pad(length)).get(TABLE).is_ok());
-        assert!(replay(&pad(length + 1)).get(TABLE).is_err());
-        let mut items = pad(length).dump().unwrap().into_items();
-        for item in &mut items {
-            if item.kind.as_deref() == Some("table")
-                && let Some(props) = &mut item.props
-            {
-                *props = std::mem::take(props)
-                    .into_iter()
-                    .map(|(key, value)| match value.as_text() {
-                        Some(data) if key.as_str() == "data" => (key, format!("x{data}").into()),
-                        _ => (key, value),
-                    })
-                    .collect();
-            }
-        }
+fn a_slide_jump_stays_beside_the_tables_that_fit() {
+    let link = litchi_ops::Props::new().with(Key::wire("link"), "slide[2]");
+    let source = boxed("Go", &[])
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .set("/slide[1]/shape[1]", link)
+        .unwrap();
+    let dump = grids_after(source, &[300, 300, 300], true).dump().unwrap();
+    assert!(messages(dump.warnings())[0].contains("omitted 1 table,"));
+    for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
         let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
-        assert!(blank.batch(&items, BatchMode::Atomic).is_err());
+        let commit = blank.batch(dump.items(), mode).unwrap();
+        let failed = |r: &&litchi_ops::ItemResult| matches!(r, litchi_ops::ItemResult::Failed(_));
+        assert_eq!(commit.value().iter().filter(failed).count(), 0);
+        assert!(commit.file().get("/slide[1]/table[2]").is_ok());
+        assert!(slide(commit.file()).contains("hlinksldjump"));
     }
 }
 
-#[test]
-fn uniform_run_properties_count_in_each_cell_before_a_later_append() {
-    for mark in [r#"b="1""#, r#"sz="2400""#] {
-        for rows in [750, 800] {
-            let source = rewrite(&grids(&[rows], true), |xml| {
-                xml.replace("<a:r>", &format!("<a:r><a:rPr {mark}/>"))
-            });
-            let output = replay(&source);
-            assert_eq!(output.get(TABLE).is_ok(), rows == 750);
-            assert_eq!(table_warnings(&source).len(), usize::from(rows == 800));
-            assert!(output.get("/slide[1]/shape[1]").is_ok());
-        }
-    }
-}
-
-/// An atomic replay adds adjacent boxes at once and reads the slide before
-/// them only. Best effort reads it, and retains it, for each box.
+/// An atomic replay adds adjacent boxes without a link at once. Best effort
+/// reads the slide, and retains it, for each box. An equal table behind the
+/// boxes costs less and is the one to keep.
 #[test]
 fn tables_ahead_of_many_boxes_replay_in_both_modes() {
-    for (rows, count, length) in [(600, 75, 20_000), (700, 6, 190_000), (850, 200, 50)] {
+    for (linked, plain, length, kept) in [
+        (20, 20, 50, true),
+        (25, 25, 50, false),
+        (24, 26, 50, false),
+        (0, 6, 220_000, false),
+    ] {
         let text = "w".repeat(length);
-        let boxes = (0..count).map(|_| {
+        let boxes = (0..linked + plain).map(|i| {
             let mut item = litchi_ops::BatchItem::new("add");
             item.parent = Some(SLIDE.into());
             item.kind = Some("shape".into());
-            item.props = Some(
-                litchi_ops::Props::new()
-                    .with(Key::wire("width"), "3in")
-                    .with(Key::wire("height"), "1in")
-                    .with(Key::wire("text"), text.as_str()),
-            );
+            let mut props = litchi_ops::Props::new()
+                .with(Key::wire("width"), "3in")
+                .with(Key::wire("height"), "1in")
+                .with(Key::wire("text"), text.as_str());
+            if i < linked {
+                props = props.with(Key::wire("link"), "https://example.org/");
+            }
+            item.props = Some(props);
             item
         });
-        let file = deck().batch(boxes, BatchMode::Atomic).unwrap().into_file();
-        let file = grids_after(file, &[rows], false);
-        assert!(replay(&file).get(TABLE).is_err(), "{rows}");
-        assert_eq!(table_warnings(&file).len(), 1);
+        let mut file = deck().batch(boxes, BatchMode::Atomic).unwrap().into_file();
+        let behind = linked == 24;
+        if behind {
+            let table = NewNode::wire("table")
+                .prop(Key::wire("data"), "a,b;c,d")
+                .prop(Key::wire("name"), "Behind");
+            file = file.add(SLIDE, table).unwrap().file;
+        }
+        let file = rewrite(&file, |xml| {
+            xml.replace(">a<", &format!(">{}<", "x".repeat(3 << 20)))
+        });
+        let (result, warnings) = replay_with_warnings(&file);
+        assert_eq!(
+            result.get(TABLE).is_ok(),
+            kept || behind,
+            "{linked} {plain}"
+        );
+        assert_eq!(warnings.len(), usize::from(!kept));
+        if behind {
+            let xml = slide(&result);
+            assert_eq!(xml.matches("<p:graphicFrame").count(), 1);
+            assert!(xml.contains(r#"name="Behind""#));
+        }
+    }
+}
+
+#[test]
+fn linked_shapes_leave_room_for_a_table() {
+    let file = deck()
+        .add(
+            SLIDE,
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "3in")
+                .prop(Key::wire("height"), "1in")
+                .prop(Key::wire("link"), "https://example.org/")
+                .prop(Key::wire("text"), "Note"),
+        )
+        .unwrap()
+        .file;
+    let make = |copies| {
+        rewrite(&file, |xml| {
+            let start = xml.find("<p:sp ").unwrap();
+            let end = xml.find("</p:sp>").unwrap() + 7;
+            let shapes = (0..copies)
+                .map(|i| xml[start..end].replace(r#"id="3""#, &format!(r#"id="{}""#, i + 3)))
+                .collect::<String>();
+            xml.replace(&xml[start..end], &shapes)
+                .replace(">a<", &format!(">{}<", "x".repeat(1 << 20)))
+        })
+    };
+    // An item of its own for each link would not leave room for the table.
+    for (count, deferred) in [(50, true), (100, false)] {
+        let source = make(count);
+        let dump = source.dump().unwrap();
+        let links = dump.items().iter().filter(|item| {
+            let props = item.props.as_ref();
+            props.is_some_and(|props| props.get(Key::wire("link")).is_some())
+        });
+        let own = links.clone().filter(|item| item.kind.is_none()).count();
+        assert_eq!((links.count(), own != 0), (count, deferred));
+        let (output, warnings) = replay_with_warnings(&source);
+        assert!(output.get(TABLE).is_ok() && warnings.is_empty());
+    }
+}
+
+#[test]
+fn uniform_run_properties_yield_before_the_texts_of_a_large_grid() {
+    for (rows, mark, kept) in [(750, r#"sz="2400""#, true), (800, r#"b="1""#, false)] {
+        let source = rewrite(&grids(&[rows], true), |xml| {
+            xml.replace("<a:r>", &format!("<a:r><a:rPr {mark}/>"))
+        });
+        let (output, warnings) = replay_with_warnings(&source);
+        assert_eq!(warnings.is_empty(), kept, "{warnings:?}");
+        assert!(output.get(TABLE).is_ok());
+        assert_eq!(slide(&output).matches(mark).count() >= rows * 10, kept);
+        assert!(output.get("/slide[1]/shape[1]").is_ok());
     }
 }

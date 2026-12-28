@@ -93,6 +93,26 @@ pub(super) fn shape(
         loss.frame(node, props, text, address);
         return;
     }
+    if !loss.extras {
+        // The box takes the look and the click of its first run.
+        let mut runs = paragraphs.iter().flat_map(|p| &p.runs);
+        let run = runs.find(|r| r.is_text());
+        if let Some(click) = run.and_then(|run| owner.run_click(run)) {
+            let link = Key::wire("link");
+            if props.get(link.clone()).is_none() {
+                for (key, value) in click {
+                    props.push(key, value);
+                }
+            } else {
+                mixed |= props.get(link.clone()) != click.get(link);
+            }
+        }
+        if mixed {
+            loss.note(node, "individual runs");
+        }
+        loss.frame(node, props, text, address);
+        return;
+    }
     if mixed {
         props.retain(&mut |key, _| {
             key != "font"
@@ -119,10 +139,6 @@ pub(super) fn shape(
         {
             return;
         }
-    }
-    if !loss.extras {
-        loss.note(node, "individual runs");
-        return;
     }
     let final_path = address.to_string();
     let mut seed = String::new();

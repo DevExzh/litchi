@@ -170,6 +170,25 @@ impl Schema {
 /// Only tables declared with aliases appear here; a new aliased table adds
 /// its arm (the `aliased_tables_are_exported` test lists them).
 pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropAlias] {
+    // These adapters share equation input normalization. The spelling
+    // applies to writes only and does not alias spreadsheet cell formulas.
+    #[cfg(any(
+        feature = "doc",
+        feature = "docx",
+        feature = "ppt",
+        feature = "pptx",
+        feature = "xls",
+        feature = "xlsx"
+    ))]
+    if canonical == "equation"
+        && adapter.format() != FileFormat::Docx
+        && crate::format::equation::writes_latex(adapter.format())
+    {
+        return &[PropAlias {
+            name: "latex",
+            alias: "formula",
+        }];
+    }
     #[cfg(feature = "rtf")]
     if adapter == Adapter::Rtf && matches!(canonical, "p" | "paragraph") {
         return crate::format::rtf::PARAGRAPH_ALIASES;
@@ -266,6 +285,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Ods {
         return match canonical {
             "cell" | "range" => ODS_CELL_ALIASES,
+            "picture" => ODS_PICTURE_ALIASES,
             "run" => SHEET_RUN_ALIASES,
             _ => &[],
         };
@@ -310,6 +330,8 @@ const XLSX_ROW_ALIASES: &[PropAlias] = &crate::format::xlsx::ROW_WRITE_TABLE.pro
 #[cfg(any(feature = "xlsx", feature = "ods"))]
 static SHEET_RUN_ALIASES: &[PropAlias] =
     &crate::format::workbook::runs::RUN_WRITE_TABLE.prop_aliases();
+#[cfg(feature = "ods")]
+static ODS_PICTURE_ALIASES: &[PropAlias] = &crate::format::ods::PICTURE_TABLE.prop_aliases();
 #[cfg(any(feature = "xlsb", feature = "xlsx"))]
 static SHEET_PICTURE_ALIASES: &[PropAlias] =
     &crate::format::workbook::drawing::PICTURE_TABLE.prop_aliases();

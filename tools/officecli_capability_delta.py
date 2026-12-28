@@ -912,7 +912,10 @@ def compare(fmt: str, officecli: list[OcElement], report: dict) -> FormatDelta:
                     litchi_spec = dict(axis.properties[key], get=False, set=False)
             # A setter alias can satisfy a write-only key. Readback still
             # belongs to the canonical key, which may have its own row.
-            if not spec.get("get") and hit is None:
+            # OfficeCLI also reads the equation source through the node
+            # text. Its formula spelling is a write alias of latex.
+            equation_input = schema.name == "equation" and key == "formula"
+            if (not spec.get("get") or equation_input) and hit is None:
                 for prop in target.properties.values():
                     if key in prop.get("aliases", ()):
                         litchi_spec = dict(prop, get=False)

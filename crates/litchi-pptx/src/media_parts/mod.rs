@@ -7,8 +7,6 @@
 mod codec;
 mod model;
 pub(crate) mod package;
-#[doc(hidden)]
-pub mod strings;
 mod summary;
 #[cfg(test)]
 mod tests;
@@ -119,7 +117,9 @@ impl Limits {
             max_output_bytes: min_usize(self.max_output_bytes, part),
             max_depth: min_usize(self.max_depth, source.max_depth()),
             max_nodes: min_usize(self.max_nodes, source.max_events()),
-            max_string_bytes: min_usize(self.max_string_bytes, source.max_xml_attribute_bytes()),
+            // Decoded strings share a document budget. The XML reader checks
+            // the physical byte ceiling on each attribute separately.
+            max_string_bytes: self.max_string_bytes,
             max_extension_bytes: min_usize(self.max_extension_bytes, part),
             max_payload_bytes: min_usize(self.max_payload_bytes, cap_u64(source.max_entry_bytes())),
             max_total_payload_bytes: min_usize(

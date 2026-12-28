@@ -1,6 +1,6 @@
 //! Frame attributes and click actions. A jump may name a later slide,
 //! and grouping changes the addresses of its members.
-use super::{ElementKind, Node, Omissions, Props, history};
+use super::{ElementKind, Node, Omissions, Props};
 use crate::format::pptx::{attribute_bytes, fits_property, parse_link};
 use crate::{BatchItem, Key, PropValue};
 use litchi_pptx::hyperlinks::Target;
@@ -55,6 +55,14 @@ impl Omissions {
             self.note(node, "oversized XML attributes");
         }
         let Some(value) = link else { return };
+        if !self.extras {
+            // Without its own item the click stays with its drawing.
+            props.push(Key::wire("link"), value);
+            if let Some(tip) = tooltip {
+                props.push(Key::wire("tooltip"), tip);
+            }
+            return;
+        }
         let Ok(Some(target)) = parse_link(value.as_text().unwrap_or_default(), usize::MAX) else {
             self.note(node, "link");
             return;
@@ -107,31 +115,30 @@ impl Omissions {
         });
     }
 
-    pub(super) fn resolve_links(
-        &mut self,
-        numbers: &[usize],
-        slides: &mut [history::Slide],
-        enabled: bool,
-    ) -> usize {
-        let mut count = 0;
+    /// The items that set the links, and how many bytes all of these edits
+    /// retain for the clicks that they repeat on the runs of a box.
+    pub(super) fn resolve_links(&mut self, numbers: &[usize]) -> (Vec<BatchItem<'static>>, usize) {
+        let mut items = Vec::new();
+        let mut repeated = 0usize;
         let slide = |index: usize| numbers.get(index).copied().filter(|&n| n != 0);
         for mut link in std::mem::take(&mut self.links) {
-            let Some(owner) = slide(link.source) else {
-                continue;
-            };
-            if !enabled || link.target.is_some_and(|n| slide(n).is_none()) {
-                self.record(ElementKind::Hyperlink, "unavailable link", &link.original);
+            if slide(link.source).is_none() {
                 continue;
             }
-            if let Some(n) = link.target.and_then(slide) {
+            if let Some(target) = link.target {
+                let Some(n) = slide(target) else {
+                    self.record(ElementKind::Hyperlink, "unavailable link", &link.original);
+                    continue;
+                };
                 link.props.push(Key::wire("link"), format!("slide[{n}]"));
             }
             let mut item = BatchItem::new("set");
             item.path = Some(link.path.into());
             item.props = Some(link.props);
-            slides[owner - 1].links.push((item, link.run_bytes));
-            count += 1;
+            items.push(item);
+            repeated = repeated.saturating_add(link.run_bytes);
         }
-        count
+        repeated = repeated.saturating_mul(2 * items.len());
+        (items, repeated)
     }
 }

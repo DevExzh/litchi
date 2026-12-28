@@ -1527,12 +1527,14 @@ enum StructuralChange {
         start: u16,
         count: u16,
         insert: bool,
+        edges: Option<Box<structural::History>>,
     },
     Columns {
         sheet: usize,
         start: u8,
         count: u8,
         insert: bool,
+        edges: Option<Box<structural::History>>,
     },
     RenameSheet {
         sheet: usize,
@@ -4108,7 +4110,7 @@ impl Edit {
         start: u16,
         count: u16,
     ) -> Result<()> {
-        self.stage_rows(selector, start, count, true)
+        self.stage_rows(selector, start, count, true, None)
     }
 
     /// Deletes row coordinates and their cells, moving later rows upward.
@@ -4123,7 +4125,7 @@ impl Edit {
         start: u16,
         count: u16,
     ) -> Result<()> {
-        self.stage_rows(selector, start, count, false)
+        self.stage_rows(selector, start, count, false, None)
     }
 
     /// Inserts empty column coordinates and moves every retained cell right.
@@ -4137,7 +4139,7 @@ impl Edit {
         start: u8,
         count: u8,
     ) -> Result<()> {
-        self.stage_columns(selector, start, count, true)
+        self.stage_columns(selector, start, count, true, None)
     }
 
     /// Deletes column coordinates and their cells, moving later cells left.
@@ -4152,7 +4154,7 @@ impl Edit {
         start: u8,
         count: u8,
     ) -> Result<()> {
-        self.stage_columns(selector, start, count, false)
+        self.stage_columns(selector, start, count, false, None)
     }
 
     /// Renames one worksheet tab while preserving its `BoundSheet` identity.
@@ -4427,6 +4429,7 @@ impl Edit {
         start: u16,
         count: u16,
         insert: bool,
+        restore: Option<&PatchOperation>,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4441,7 +4444,7 @@ impl Edit {
             ));
         }
         let sheet = self.require_sheet(selector, "row operation")?;
-        structural::certify_shift(
+        let edges = structural::certify_shift(
             &self.source,
             sheet,
             structural::AxisShift::Rows {
@@ -4449,9 +4452,11 @@ impl Edit {
                 count,
                 insert,
             },
+            restore,
         )?;
         self.stage_structural(StructuralChange::Rows {
             sheet,
+            edges,
             start,
             count,
             insert,
@@ -4464,6 +4469,7 @@ impl Edit {
         start: u8,
         count: u8,
         insert: bool,
+        restore: Option<&PatchOperation>,
     ) -> Result<()> {
         if count == 0 {
             return Err(Error::InvalidData(
@@ -4478,7 +4484,7 @@ impl Edit {
             ));
         }
         let sheet = self.require_sheet(selector, "column operation")?;
-        structural::certify_shift(
+        let edges = structural::certify_shift(
             &self.source,
             sheet,
             structural::AxisShift::Columns {
@@ -4486,9 +4492,11 @@ impl Edit {
                 count,
                 insert,
             },
+            restore,
         )?;
         self.stage_structural(StructuralChange::Columns {
             sheet,
+            edges,
             start,
             count,
             insert,
@@ -6466,6 +6474,7 @@ fn append_structural_semantic(
             start,
             count,
             insert,
+            ..
         } => {
             let end = start.saturating_add(*count);
             if !insert && snapshot.inner.sheets[*sheet].any_rows(*start, end.saturating_sub(1)) {
@@ -6496,6 +6505,7 @@ fn append_structural_semantic(
             start,
             count,
             insert,
+            ..
         } => {
             let end = start.saturating_add(*count);
             if !insert && snapshot.inner.sheets[*sheet].any_columns(*start, end.saturating_sub(1)) {
@@ -6571,13 +6581,26 @@ fn append_structural_semantic(
             target_group = Some(records.as_slice());
         }
     }
-    let forward = PatchOperation::new(limits, op, target.clone(), preconditions, value)
-        .map_err(patch_error)?;
     let mut inverse_preconditions = BTreeMap::new();
     inverse_preconditions.insert(
         "sheet_name".to_string(),
         serde_json::Value::String(inverse_name),
     );
+    if let StructuralChange::Rows {
+        insert,
+        edges: Some(history),
+        ..
+    }
+    | StructuralChange::Columns {
+        insert,
+        edges: Some(history),
+        ..
+    } = change
+    {
+        history.write(*insert, &mut preconditions, &mut inverse_preconditions);
+    }
+    let forward = PatchOperation::new(limits, op, target.clone(), preconditions, value)
+        .map_err(patch_error)?;
     if let StructuralChange::Cell { after, .. } = change {
         inverse_preconditions.insert("state".to_string(), optional_cell_state(after.as_ref()));
         if let Some(records) = target_group {
@@ -7159,11 +7182,13 @@ fn apply_semantic_operation(
             let (sheet, start) = parse_axis_target(&operation.target, "rows")?;
             verify_semantic_sheet(source, sheet_names, sheet, operation)?;
             let count = parse_count(&operation.value, "row")?;
-            if operation.op == "rows.insert" {
-                transaction.insert_rows(Selector::Position(Position::new(sheet)), start, count)
-            } else {
-                transaction.delete_rows(Selector::Position(Position::new(sheet)), start, count)
-            }
+            transaction.stage_rows(
+                Selector::Position(Position::new(sheet)),
+                start,
+                count,
+                operation.op == "rows.insert",
+                Some(operation),
+            )
         },
         "columns.insert" | "columns.delete" => {
             let (sheet, start) = parse_axis_target(&operation.target, "columns")?;
@@ -7172,11 +7197,13 @@ fn apply_semantic_operation(
                 .map_err(|_error| Error::InvalidData("column patch start exceeds u8".into()))?;
             let count = u8::try_from(parse_count(&operation.value, "column")?)
                 .map_err(|_error| Error::InvalidData("column patch count exceeds u8".into()))?;
-            if operation.op == "columns.insert" {
-                transaction.insert_columns(Selector::Position(Position::new(sheet)), start, count)
-            } else {
-                transaction.delete_columns(Selector::Position(Position::new(sheet)), start, count)
-            }
+            transaction.stage_columns(
+                Selector::Position(Position::new(sheet)),
+                start,
+                count,
+                operation.op == "columns.insert",
+                Some(operation),
+            )
         },
         "sheet.reorder" | "sheet.insert" | "sheet.remove" | "sheet.restore" => {
             apply_tab_semantic(source, transaction, operation)
@@ -9897,36 +9924,42 @@ fn structural_changes_equal(left: &StructuralChange, right: &StructuralChange) -
         (
             StructuralChange::Rows {
                 sheet: left_sheet,
+                edges: left_edges,
                 start: left_start,
                 count: left_count,
                 insert: left_insert,
             },
             StructuralChange::Rows {
                 sheet: right_sheet,
+                edges: right_edges,
                 start: right_start,
                 count: right_count,
                 insert: right_insert,
             },
         ) => {
-            (left_sheet, left_start, left_count, left_insert)
-                == (right_sheet, right_start, right_count, right_insert)
+            left_edges == right_edges
+                && (left_sheet, left_start, left_count, left_insert)
+                    == (right_sheet, right_start, right_count, right_insert)
         },
         (
             StructuralChange::Columns {
                 sheet: left_sheet,
+                edges: left_edges,
                 start: left_start,
                 count: left_count,
                 insert: left_insert,
             },
             StructuralChange::Columns {
                 sheet: right_sheet,
+                edges: right_edges,
                 start: right_start,
                 count: right_count,
                 insert: right_insert,
             },
         ) => {
-            (left_sheet, left_start, left_count, left_insert)
-                == (right_sheet, right_start, right_count, right_insert)
+            left_edges == right_edges
+                && (left_sheet, left_start, left_count, left_insert)
+                    == (right_sheet, right_start, right_count, right_insert)
         },
         (
             StructuralChange::RenameSheet {
@@ -10622,6 +10655,7 @@ fn verify_structural_readback(
                 start,
                 count,
                 insert,
+                ..
             } => verify_shifted_cells(
                 snapshot,
                 source,
@@ -10637,6 +10671,7 @@ fn verify_structural_readback(
                 start,
                 count,
                 insert,
+                ..
             } => verify_shifted_cells(
                 snapshot,
                 source,

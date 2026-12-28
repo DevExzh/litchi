@@ -42,6 +42,7 @@ fn parses_and_rejects_grouped_formula_records_without_unbounded_allocations() {
         range: Range::new(3, 3, 4, 4).unwrap(),
         formula,
         always_calculate: true,
+        unused_flags: 0,
     };
     let data = group.to_record_data(crate::raw::Limits::DEFAULT).unwrap();
     assert_eq!(
@@ -126,6 +127,7 @@ fn raw_limits_bound_formula_streams_strings_and_output() {
         range: Range::new(0, 1, 0, 0).unwrap(),
         formula,
         always_calculate: false,
+        unused_flags: 0,
     };
     let record = group.to_record_data(Limits::DEFAULT).unwrap();
     assert!(Group::parse_shared(&record, Limits::new(record.len(), 3)).is_ok());
@@ -137,4 +139,33 @@ fn raw_limits_bound_formula_streams_strings_and_output() {
         group.to_record_data(Limits::new(record.len() - 1, 3)),
         Err(Error::Wire(WireError::PayloadLimit { .. }))
     ));
+}
+
+#[test]
+fn excel_array_flags_roundtrip_without_affecting_recalculation() {
+    use crate::raw::{Limits, Records, kind};
+    let limits = Limits::DEFAULT;
+    let sheet = include_bytes!("../../../../../test-data/xlsb/formulas/array-sheet.bin");
+    let mut flags = Vec::new();
+    for record in Records::new(sheet, limits) {
+        let record = record.unwrap();
+        if record.kind() != kind::ARR_FMLA {
+            continue;
+        }
+        let data = record.payload();
+        flags.push(data[16]);
+        let mut group = Group::parse_array(data, limits).unwrap();
+        assert!(!group.always_calculate);
+        assert_eq!(group.to_record_data(limits).unwrap(), data);
+        group.always_calculate = true;
+        let mut expected = data.to_vec();
+        expected[16] |= 1;
+        assert_eq!(group.to_record_data(limits).unwrap(), expected);
+        assert!(
+            Group::parse_array(&expected, limits)
+                .unwrap()
+                .always_calculate
+        );
+    }
+    assert_eq!(flags, [0xc2, 0x42]);
 }

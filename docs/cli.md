@@ -82,6 +82,17 @@ have a snake_case `kind` and the fields for that kind. For example,
 `biff_records` locations give the first source offset and the occurrence count.
 The `converted` object uses the same category names for its counts.
 
+## iWork packages
+
+For Pages, Numbers and Keynote, `validate` reports structural errors found by
+the package readers, including broken object references, duplicate identifiers,
+invalid table grids and missing embedded files. Use `--json` for the report
+or `view FILE issues` to list findings in a package that opens.
+
+When a chart has no readable uniform font size, `get` and `query` omit
+`font.size` from its properties and warn once on standard error. The other
+properties and nodes remain in the output.
+
 ## Markdown
 
 `litchi markdown report.docx` writes Markdown to standard output with embedded
@@ -210,7 +221,6 @@ have a theme.
 
 Use `add --type pivottable` on an XLSX or XLSB sheet to
 [create a pivot table](guide/editing.md#creating-a-pivot-table-in-xlsx-or-xlsb).
-Changing or removing an existing pivot table requires XLSX.
 For example, to group a sales range by region and year, run
 
 ```sh
@@ -221,34 +231,58 @@ litchi add sales.xlsx /Report --type pivottable --prop 'source=Orders!A1:C101' \
 For an existing XLSX or XLSB pivot such as `/Sheet2/pivottable[1]`, `get` lists the
 source, row and column fields, page filters and `Field:aggregate` values.
 `dataFieldNumberFormats` lists stored number format IDs in value order,
-with an empty entry for an unspecified format. In XLSX, use `set` to change the name,
+with an empty entry for an unspecified format. Use `set` to change the name,
 style, headers, stripes, totals, grand total caption, blank rows or layout.
-Renaming requires a workbook without charts, slicers or timelines.
+Renaming may require removing dependent charts, slicers or timelines first.
 `blankRows=true` requires a row axis and applies to its outermost field.
 `subtotals` changes the outermost field of each axis. Use `defaultSubtotal`
 instead to change every row and column field. `layout=classic` enables
 in-grid drop zones. Choosing `compact`, `outline` or `tabular` turns them off.
-`repeatLabels` reads as true when all fields with a level below them repeat
+In XLSX, `repeatLabels` reads as true when all fields with a level below them repeat
 their labels, or just the outer ones. It is absent for other selections of fields.
 Enabling it repeats the outer fields if none already repeat, or else all of them.
-Disabling it clears repetition on both axes. Compact fields can hide repeated labels.
+In XLSB, it reads as true when any row or column field repeats its labels, and
+enabling it repeats the outer fields only if none already repeat.
+In both formats, disabling it clears repetition on both axes. Compact fields can
+hide repeated labels.
 
 Changes to totals, captions, blank rows, repeated labels or layout require a refreshable
 local worksheet range. They set `refreshOnLoad` on the shared cache.
 Field subtotal items change immediately. Saved cells, row and column items,
 and cache records stay unchanged until the spreadsheet application refreshes
 the report. You can also
-[change the source, fields, values and position](guide/editing.md#changing-or-removing-an-xlsx-pivot-table)
+[change the source, fields, values and position](guide/editing.md#changing-or-removing-a-pivot-table-in-xlsx-or-xlsb)
 or remove the pivot. These changes write the saved cells again.
 
-For a Numbers cell, `set --prop value=42.5` assigns text. To write a number
-or Boolean, use a JSON batch with an unquoted value. This keeps the cell
-type intact when writing a numeric value back to a numeric cell.
+### Spreadsheet cell values
+
+In XLSX, XLSB, XLS, ODS and Numbers, `--prop value=3` writes a number
+that `SUM` can use. This applies to `set` and to formats that support
+`add --type cell`. Use `--prop type=string` to preserve a product code or
+leading zeros. Shell quotes alone do not force text.
 
 ```sh
-litchi batch budget.numbers --out revised.numbers \
-  --commands '[{"command":"set","path":"/sheet[1]/table[1]/B2","props":{"value":42.5}}]'
+litchi set book.xlsx /Sheet1/A1 --prop value=3
+litchi set book.xlsx /Sheet1/A2 --prop value=01234 --prop type=string
+litchi set budget.numbers '/sheet[1]/table[1]/B2' --prop value=42.5
 ```
+
+The CLI uses the decimal syntax of `import`, including signs, fractions,
+exponents and leading zeros. Spaces, grouping separators, currency signs,
+percent signs, dates and words such as `true` keep the value as text.
+The text number format (`@`) also keeps an untyped value as text.
+An explicit type takes precedence. In Numbers, the CLI respects an existing
+Text format. To write text, use `type=string` with the value. In JSON batches,
+`{"value":"3"}` is text and `{"value":3}` is numeric.
+In Numbers, writing the same numeric value back in JSON preserves a date,
+while `type=number` turns a date into a number of seconds.
+
+Cell types include `string`, `number` and `boolean`. XLSX, XLS and ODS
+accept ISO dates with `type=date`. XLS writes the corresponding serial
+and date format. For XLSB supply the serial and a date number format.
+Excel formats also accept `type=error` for values such as `#N/A`.
+Numbers rejects decimal values that would lose precision, as it
+does on import. Use `type=string` for long identifiers in any format.
 
 For Numbers, `import` requires an existing table such as `/sheet[1]/table[1]`
 or an origin cell such as `/sheet[1]/table[1]/B2`. A table path starts at A1
@@ -270,6 +304,47 @@ has not yet been allocated is unsupported.
 `import`, `merge` and `refresh` take `--max-cells`, `--max-replacements`,
 `--max-changes` and `--max-bytes` limits; the defaults are 65,536 items and
 16 MiB.
+
+## Equations
+
+Use `latex`, its write alias `formula`, or an Office Math XML fragment in
+`omml`. Choose one source per command. Read back `latex` when conversion is
+available and `omml` for Office Math.
+
+```sh
+litchi create math.pptx
+litchi add math.pptx / --type slide
+litchi add math.pptx '/slide[1]' --type equation --prop 'formula=\frac{a}{b}' --prop x=2cm --prop y=3cm
+litchi query math.pptx equation
+litchi set math.pptx '/slide[1]/equation[1]' --prop 'latex=x^2'
+litchi get math.pptx '/slide[1]/equation[1]'
+litchi remove math.pptx '/slide[1]/equation[1]'
+```
+
+| Format | Parent for `add` | Options when adding | CLI build |
+|---|---|---|---|
+| DOCX | `/body` or `/body/p[1]` | `mode=display` under the body or `mode=inline` under a paragraph | Default |
+| PPTX | `/slide[1]` or `/slide[1]/shape[1]` | `x`, `y`, `width`, `height` and `size` on a slide only | Default |
+| XLSX | `/Sheet1` or `/Sheet1/C3` | `anchor` and `size` | `equation` |
+| DOC | `/body/p[1]` | Inline object | `equation` |
+| PPT | `/slide[1]` | `x`, `y` and `size` | `equation` |
+| XLS | `/Sheet1` or `/Sheet1/C3` | `anchor` | `equation` |
+
+The writer sizes the frame from the equation. Use a font size such as
+`size=18pt` where supported. Only PPTX accepts `width` and `height`. On a
+sheet, the cell anchors a drawing and keeps its value. Use
+`/Sheet1/equation[1]` to change the drawing. A dump can omit equations
+or retain only their fallback text or picture.
+
+**Use PPTX for PowerPoint.** The legacy PPT writer can produce files that
+PowerPoint refuses to open after an equation is added, even when
+LibreOffice Impress displays the preview.
+
+On a PPTX slide, add equations last. Once a slide contains one, adding
+other shapes, pictures or tables to it can be refused.
+
+To include all formats and OLE equation objects, install with
+`cargo install --git https://github.com/DevExzh/litchi --features equation litchi-cli`.
 
 ## Limits
 

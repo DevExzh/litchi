@@ -9,6 +9,7 @@ use crate::sheet::model::{
     CfRule, CompareOp, ConditionalFormat, DvKind, Dxf, Range, Sheet, Validation,
 };
 use litchi_core::FileFormat;
+use litchi_sheet::formula::{classes::Slot, rule};
 use litchi_xlsb::package::formula::text::BuilderContext;
 use litchi_xlsb::{
     conditional_formatting as cf, data_validation as dv, formula::ParsedFormula, raw::Limits,
@@ -191,6 +192,14 @@ pub(super) fn read(
     let mut validations = Vec::new();
     for (index, v) in source.data_validations().iter().enumerate() {
         if let Some(v) = validation_of(v) {
+            if to == FileFormat::Xlsx && invalid_validation(&v, to) {
+                rec.dropped(
+                    Category::DataValidation,
+                    Location::SheetObject { sheet, index },
+                    Reason::FormulaNotTranslatable,
+                )?;
+                continue;
+            }
             report_validation_origin(&v, sheet, index, rec)?;
             validations.push(index);
             target.validations.push(v);
@@ -218,6 +227,10 @@ pub(super) fn read(
         let category = Category::ConditionalFormatting;
         let location = Location::SheetObject { sheet, index };
         let lossy = if let Some((format, lossy)) = conditional_of(g, v, styles) {
+            if to == FileFormat::Xlsx && invalid_condition(&format.rule, to) {
+                rec.dropped(category, location, Reason::FormulaNotTranslatable)?;
+                continue;
+            }
             formats.push(index);
             target.conditional_formats.push(format);
             lossy
@@ -255,6 +268,21 @@ pub(super) fn read(
     rec.project_rules(sheet, Category::DataValidation, validations);
     rec.project_rules(sheet, Category::ConditionalFormatting, formats);
     Ok(())
+}
+
+fn invalid_validation(v: &Validation, to: FileFormat) -> bool {
+    v.formula1
+        .iter()
+        .chain(&v.formula2)
+        .any(|f| rule::refusal(to, f).is_some())
+}
+
+fn invalid_condition(test: &CfRule, to: FileFormat) -> bool {
+    match test {
+        CfRule::CellIs { formulas, .. } => formulas.iter().any(|f| rule::refusal(to, f).is_some()),
+        CfRule::Expression(f) => rule::refusal(to, f).is_some(),
+        CfRule::Top { .. } => false,
+    }
 }
 
 fn validation_binary<'a>(
@@ -344,20 +372,30 @@ pub(super) fn write(
     ),
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
-    let compile = |f: &Expr, base: (u32, u32)| {
+    let compile = |f: &Expr, base: (u32, u32), root: Slot| {
         compile_names(
             context,
             &super::write::xlsb_text(f),
             sheet as u32,
             Some(base),
+            root,
         )
         .filter(|(_, refs)| !refs.iter().any(|i| unavailable.contains(i)))
         .map(|(p, _)| p)
     };
     let mut choices = HashMap::new();
     for (index, v) in source.validations.iter().enumerate() {
-        if let Some(out) = validation_binary(v, &mut choices, compile)
-            && add_validation(target, out)
+        if invalid_validation(v, FileFormat::Xlsb) {
+            rec.dropped(
+                Category::DataValidation,
+                Location::SheetObject { sheet, index },
+                Reason::FormulaNotTranslatable,
+            )?;
+            continue;
+        }
+        if let Some(out) = validation_binary(v, &mut choices, |f, base| {
+            compile(f, base, Slot::root(v.kind == DvKind::List, false))
+        }) && add_validation(target, out)
         {
             report_validation_origin(v, sheet, index, rec)?;
             rec.converted(Category::DataValidation, 1);
@@ -373,6 +411,14 @@ pub(super) fn write(
     let mut slots = std::collections::BTreeMap::new();
     for (index, v) in source.conditional_formats.iter().enumerate() {
         let location = Location::SheetObject { sheet, index };
+        if invalid_condition(&v.rule, FileFormat::Xlsb) {
+            rec.dropped(
+                Category::ConditionalFormatting,
+                location,
+                Reason::FormulaNotTranslatable,
+            )?;
+            continue;
+        }
         let mut lossy = false;
         let parsed = (|| {
             let base = litchi_sheet::formula::rule_origin(
@@ -406,7 +452,7 @@ pub(super) fn write(
             };
             rule.stop_if_true = v.stop_if_true;
             for expr in formulas {
-                let p = compile(expr, base)?;
+                let p = compile(expr, base, Slot::root(false, true))?;
                 rule.formulas.push(p.rgce);
                 rule.formula_extras.push(p.rgcb);
             }

@@ -131,6 +131,16 @@ fn replace(
     if before == values {
         return Ok(worksheet_xml.to_vec());
     }
+    // A rule keeps its worksheet-wide priority when its group moves or
+    // another group is removed. Do not key the comparison on the ranges.
+    let previous: std::collections::HashMap<_, _> = before
+        .iter()
+        .flat_map(|group| &group.rules)
+        .map(|rule| (rule.priority, rule))
+        .collect();
+    for rule in values.iter().flat_map(|group| &group.rules) {
+        check_formulas(rule, previous.get(&rule.priority).copied())?;
+    }
     let replacement = write_collections(values, layout.namespace)?;
     let replacement = if root_prefix {
         in_root_prefix(&replacement, layout.namespace, &layout.prefix)
@@ -250,6 +260,54 @@ pub(crate) fn validate_authored(
         ));
     }
     Ok(())
+}
+
+pub(super) fn check_formulas(rule: &Rule, previous: Option<&Rule>) -> Result<()> {
+    let check = |formula: &str| match litchi_sheet::formula::rule::text_refusal(
+        litchi_core::FileFormat::Xlsx,
+        formula,
+    ) {
+        Some(reason) => Err(invalid(reason)),
+        None => Ok(()),
+    };
+    for (i, text) in rule.formulas.iter().enumerate() {
+        if previous.and_then(|r| r.formulas.get(i)) != Some(text) {
+            check(text)?;
+        }
+    }
+    let old = previous
+        .filter(|r| r.rule_type == rule.rule_type)
+        .map_or(&[][..], thresholds);
+    let values = thresholds(rule);
+    for (i, value) in values.iter().enumerate() {
+        if value.kind != super::ValueKind::Formula {
+            continue;
+        }
+        // A scale's maximum remains last when the midpoint is added or removed.
+        let prior = match (&rule.payload, i) {
+            (Some(Payload::ColorScale(_)), i) if i + 1 == values.len() => old.last(),
+            (Some(Payload::ColorScale(_)), 1) if old.len() != 3 => None,
+            _ => old.get(i),
+        };
+        if let Some(text) = value.value.as_deref().or(value.formula.as_deref())
+            && !prior.is_some_and(|v| {
+                v.kind == value.kind && v.value == value.value && v.formula == value.formula
+            })
+        {
+            check(text)?;
+        }
+    }
+    Ok(())
+}
+
+fn thresholds(rule: &Rule) -> &[Value] {
+    match &rule.payload {
+        Some(Payload::ColorScale(scale)) => &scale.thresholds,
+        Some(Payload::DataBar(bar)) => &bar.thresholds,
+        Some(Payload::IconSet(icons)) => &icons.thresholds,
+        Some(Payload::IconSet14(icons)) => &icons.thresholds,
+        None => &[],
+    }
 }
 
 fn validate_core_rule(rule: &Rule) -> Result<()> {

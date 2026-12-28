@@ -84,6 +84,11 @@ impl<'a> Graph<'a> {
         if flag & OWNED != 0 && state.1 & OWNED != 0 {
             return None;
         }
+        // An unresolved reference is the fault of the entry that refers, and of
+        // several of the first key.
+        if flag == USED && (state.1 & USED == 0 || key < state.0) {
+            state.0 = key;
+        }
         state.1 |= flag;
         Some(())
     }
@@ -103,17 +108,15 @@ impl<'a> Graph<'a> {
     }
 
     pub(super) fn finish(self) -> Result<()> {
-        let mut unused = None;
-        for (key, state) in self.0.into_values() {
-            match state {
-                _ if state & (USED | DEFINED) == USED => {
-                    return Err(error(key, "unresolved or mistyped story reference"));
-                },
-                DEFINED => unused = Some(key),
-                _ => {},
-            }
+        // The map has no fixed order, so of several faults the first key counts.
+        let first = |fault: fn(u8) -> bool| {
+            let faults = self.0.values().filter(|(_, state)| fault(*state));
+            faults.map(|(key, _)| *key).min()
+        };
+        if let Some(key) = first(|state| state & (USED | DEFINED) == USED) {
+            return Err(error(key, "unresolved or mistyped story reference"));
         }
-        if let Some(key) = unused {
+        if let Some(key) = first(|state| state == DEFINED) {
             return Err(error(key, "unused story part or relationship"));
         }
         Ok(())

@@ -46,7 +46,8 @@ impl Pptx {
     ) -> Result<Commit> {
         self.check_source()?;
         let result = self
-            .remove_inner(target, limits)
+            .remove_inner(crate::IntoTarget::into_target(&target)?, limits)
+            .or_else(|error| self.continue_eagerly(error)?.remove_inner(target, limits))
             .map_err(|error| error.with_format(FileFormat::Pptx));
         self.check_source()?;
         result

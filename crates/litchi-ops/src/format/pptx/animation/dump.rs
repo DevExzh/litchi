@@ -18,17 +18,13 @@ impl Node<'_> {
         })
     }
 
-    pub(crate) fn slide_xml(&self) -> Option<&[u8]> {
+    /// The bytes of a slide before its timing, and from there on.
+    pub(crate) fn replay_sizes(&self) -> Option<(usize, usize)> {
         let Item::Slide(slide) = self.item() else {
             return None;
         };
         let scene = slide.scene(self.file()).ok()?;
-        Some(litchi_pptx::shape::owned::raw::xml(scene))
-    }
-
-    /// The bytes of a slide before its timing, and from there on.
-    pub(crate) fn replay_sizes(&self) -> Option<(usize, usize)> {
-        let xml = self.slide_xml()?;
+        let xml = litchi_pptx::shape::owned::raw::xml(scene);
         let content = find(xml, b"<p:timing").unwrap_or(xml.len());
         Some((content, xml.len() - content))
     }

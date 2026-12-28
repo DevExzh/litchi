@@ -4,6 +4,8 @@ use super::{
 };
 
 #[cfg(feature = "pptx")]
+mod additions;
+#[cfg(feature = "pptx")]
 mod drawings;
 #[cfg(feature = "pptx")]
 mod history;
@@ -26,23 +28,51 @@ struct Omissions {
     extras: bool,
     #[cfg(feature = "pptx")]
     rich: bool,
-    long_text: Option<(String, usize)>,
+    oversized_text: bool,
+}
+
+/// What a dump writes of the parts that not every replay has room for.
+#[derive(Default)]
+struct Choice {
+    /// Whether each slide has all that can be replayed. The others have only
+    /// their text boxes and placeholders, and tables without formatting.
+    full: Vec<bool>,
+    /// The tables to leave out, by their source paths.
+    #[cfg(feature = "pptx")]
+    dropped: std::collections::HashSet<String>,
+    /// Whether to keep the animations. By default the measure decides.
+    #[cfg(feature = "pptx")]
+    animated: Option<bool>,
+}
+
+/// What `slides` leaves to settle.
+#[cfg(feature = "pptx")]
+struct Written {
+    tables: tables::Tables,
+    /// The place of each source slide in the replay, from one, or zero.
+    numbers: Vec<usize>,
+    /// Anything that a dump without full slides lacks.
+    more: bool,
+    /// Bytes that the deferred links repeat on the runs of their boxes, for
+    /// all of the links.
+    repeated: usize,
+    /// The limit that leaves the animations out.
+    limit: Option<&'static str>,
 }
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
-    slides_by_layout(out, root, format, cfg!(feature = "pptx"), true, &[])
+    #[cfg(feature = "pptx")]
+    return additions::settle(out, root, format);
+    #[cfg(not(feature = "pptx"))]
+    slides(out, root, format, &Choice::default())
 }
 
-fn slides_by_layout(
-    out: &mut Out,
-    root: &Node<'_>,
-    format: FileFormat,
-    by_type: bool,
-    _extras: bool,
-    _selected: &[bool],
-) -> Result<()> {
-    #[cfg(feature = "pptx")]
-    let start = (out.items.len(), out.warnings.len());
+#[cfg(feature = "pptx")]
+type Outcome = Written;
+#[cfg(not(feature = "pptx"))]
+type Outcome = ();
+
+fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -> Result<Outcome> {
     #[cfg(feature = "pptx")]
     let mut matched_type = false;
     // The replay target's layouts and the placeholders each instantiates.
@@ -50,11 +80,7 @@ fn slides_by_layout(
     let mut layouts = Vec::new();
     let mut slides = 0_usize;
     let mut skipped = Vec::new();
-    let mut omitted = Omissions {
-        #[cfg(feature = "pptx")]
-        extras: _extras,
-        ..Default::default()
-    };
+    let mut omitted = Omissions::default();
     #[cfg(feature = "pptx")]
     let mut slide_numbers = Vec::new();
     #[cfg(feature = "pptx")]
@@ -67,11 +93,17 @@ fn slides_by_layout(
     let mut animations = Vec::new();
     #[cfg(feature = "pptx")]
     let mut sizes = Vec::new();
+    let mut full = choice.full.iter();
     for child in children(root) {
         let child = child?;
         if child.kind() != ElementKind::Slide {
             // Masters, layouts and the theme come with the created deck.
             continue;
+        }
+        let full = full.next().copied().unwrap_or_default();
+        #[cfg(feature = "pptx")]
+        {
+            omitted.extras = full;
         }
         slides += 1;
         #[cfg(feature = "pptx")]
@@ -90,10 +122,9 @@ fn slides_by_layout(
                 _ => {},
             }
         }
-        let index = match layouts
-            .iter()
-            .position(|(name, ty, _, _)| *name == layout && *ty == kind)
-        {
+        let index = match layouts.iter().position(|(name, ty, selected, _)| {
+            *name == layout && *ty == kind && (full || *selected == layout)
+        }) {
             Some(index) => index,
             None => {
                 let add = |key: &str| {
@@ -105,7 +136,7 @@ fn slides_by_layout(
                 let (added, selected) = match add(&layout) {
                     Ok(added) => (added, layout.clone()),
                     Err(_) => {
-                        let Some(added) = (by_type && !kind.is_empty())
+                        let Some(added) = (full && !kind.is_empty())
                             .then(|| add(&kind).ok())
                             .flatten()
                         else {
@@ -191,14 +222,21 @@ fn slides_by_layout(
         props.push(crate::Key::wire("layout"), layout.clone());
         #[cfg(feature = "pptx")]
         if let Some(slide) = child.as_pptx() {
+            if slide.has_equation_markup() {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedElement,
+                        format!("dump omitted equations on {}", child.positional_path()),
+                    )
+                    .with_format(FileFormat::Pptx),
+                );
+            }
             let (content, timing) = slide.replay_sizes().unwrap_or_default();
             sizes.push(history::Slide {
                 first: out.items.len(),
                 content,
                 timing,
                 effects: 0,
-                links: Vec::new(),
-                placeholders: 0,
             });
         }
         out.add("/", ElementKind::Slide, props);
@@ -332,7 +370,7 @@ fn slides_by_layout(
                             ),
                         ).with_property_wire("x"));
                     }
-                    let text = shape_text(&shape, &mut omitted.long_text)?;
+                    let text = shape_text(&shape, &mut omitted)?;
                     #[cfg(feature = "pptx")]
                     let (start, mut text) = (out.items.len(), text);
                     #[cfg(feature = "pptx")]
@@ -399,10 +437,6 @@ fn slides_by_layout(
             .into_iter()
             .enumerate()
             .map(|(i, (shape, _))| (shape, placeholders_kept + i + 1));
-        #[cfg(feature = "pptx")]
-        if let Some(slide) = sizes.last_mut() {
-            slide.placeholders = placeholders.len();
-        }
         for (shape, _before) in added {
             #[cfg(feature = "pptx")]
             let Some(shape) = omitted.visible(shape)? else {
@@ -417,22 +451,24 @@ fn slides_by_layout(
                 continue;
             }
             #[cfg(feature = "pptx")]
-            if !_extras
+            if !full
                 && matches!(
                     shape.kind(),
                     ElementKind::Picture | ElementKind::Group | ElementKind::Connector
                 )
             {
-                omitted.note(&shape, "batch limits");
+                omitted.note(&shape, "replay limits");
                 continue;
             }
             // Every retained drawing occupies one slot. The shape path counts
             // text boxes and placeholders only, independently of other frames.
             #[cfg(feature = "pptx")]
-            let _before = if !_extras && _before < placeholders_kept {
+            let source = (_before < placeholders_kept).then_some(_before);
+            #[cfg(feature = "pptx")]
+            let _before = if !full && source.is_some() && shape.kind() != ElementKind::Table {
                 // Reordering breaks up adjacent box additions. Keep the
-                // boxes in one splice if individual patches would overflow.
-                omitted.note(&shape, "drawing order exceeds batch limits");
+                // boxes in one splice.
+                omitted.note(&shape, "drawing order");
                 placeholders_kept
             } else {
                 _before
@@ -501,13 +537,14 @@ fn slides_by_layout(
             }
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Table {
-                let start = out.items.len();
-                if tables.push(out, &shape, &path, table_count + 1, _selected) {
-                    if let Some(order) = order
-                        && let Some(props) = &mut out.items[start].props
-                    {
-                        props.push(crate::Key::wire("zorder"), order);
-                    }
+                // On the other slides, all boxes are above the placeholders.
+                let order = if full {
+                    order
+                } else {
+                    source.map(|before| (before + table_count + 1) as i64)
+                };
+                let place = (table_count + 1, source, order);
+                if tables.push(out, &shape, &path, place, full, &choice.dropped) {
                     table_count += 1;
                     layer.record(&shape, table_count);
                 }
@@ -594,6 +631,16 @@ fn slides_by_layout(
                 .with_format(FileFormat::Pptx),
             );
         }
+        if std::mem::take(&mut omitted.oversized_text) {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!("dump omitted text on {path} exceeding the slide string limit"),
+                )
+                .with_format(format)
+                .with_property_wire("text"),
+            );
+        }
         if let Some((first, count)) = omitted.paragraphs.take() {
             out.warnings.push(
                 Error::new(
@@ -608,20 +655,10 @@ fn slides_by_layout(
         }
     }
     #[cfg(feature = "pptx")]
-    let link_count = omitted.resolve_links(&slide_numbers, &mut sizes, _extras);
+    let (links, repeated) = omitted.resolve_links(&slide_numbers);
     #[cfg(feature = "pptx")]
     for loss in &omitted.losses {
         loss.warn(out);
-    }
-    if let Some((first, count)) = omitted.long_text {
-        let plural = if count == 1 { "" } else { "s" };
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!("dump omitted oversized text in {count} drawing{plural}, first at {first}"),
-            )
-            .with_property_wire("text"),
-        );
     }
     for (kind, path, count) in skipped {
         let mut message = format!("dump skipped the {kind} at {path}");
@@ -632,77 +669,42 @@ fn slides_by_layout(
             .push(Error::new(Code::UnsupportedElement, message));
     }
     #[cfg(feature = "pptx")]
-    let more_drawings = have_drawings || link_count != 0 || omitted.rich;
-    #[cfg(feature = "pptx")]
-    let (keep, fits) = if !tables.is_empty() || more_drawings || matched_type {
-        history::plan(out, &sizes, animations.len() + link_count)
-    } else if !animations.is_empty() {
-        (Vec::new(), history::fits(out, &sizes))
-    } else {
-        (Vec::new(), true)
-    };
-    #[cfg(feature = "pptx")]
-    if _selected.is_empty()
-        && let Some(selected) = tables.select(out, &mut sizes, keep, !more_drawings)
     {
-        // Groups and connector targets can refer to later table ordinals.
-        out.items.truncate(start.0);
-        out.warnings.truncate(start.1);
-        return slides_by_layout(out, root, format, by_type, _extras, &selected);
-    }
-    #[cfg(feature = "pptx")]
-    if more_drawings
-        && (out.items.len() + link_count + animations.len()
-            > crate::transaction::SemanticLimits::default().max_operations()
-            || !fits)
-    {
-        // The omitted drawings may have changed both z-order and the
-        // ordinals of later targets. Rebuild from the same source paths.
-        out.items.truncate(start.0);
-        out.warnings.truncate(start.1);
-        return slides_by_layout(out, root, format, by_type, false, &[]);
-    }
-    #[cfg(feature = "pptx")]
-    tables.warn(out);
-    // Additional slides also grow the presentation relationships on each
-    // subsequent edit. Keep the name matches if the larger deck cannot fit.
-    #[cfg(feature = "pptx")]
-    if matched_type
-        && (out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
-            || !fits)
-    {
-        out.items.truncate(start.0);
-        out.warnings.truncate(start.1);
-        return slides_by_layout(out, root, format, false, _extras, &[]);
-    }
-    #[cfg(feature = "pptx")]
-    for slide in sizes {
-        out.items
-            .extend(slide.links.into_iter().map(|(item, _)| item));
-    }
-    // Prioritize the shapes, including those on later slides. Dropping
-    // only the last effects could also break a chain of relative triggers.
-    #[cfg(feature = "pptx")]
-    if !animations.is_empty() {
-        let limit = if out.items.len() + animations.len()
+        let more = have_drawings
+            || !links.is_empty()
+            || omitted.rich
+            || matched_type
+            || tables.formatted();
+        // Prioritize the shapes, including those on later slides. Dropping
+        // only the last effects could also break a chain of relative triggers.
+        let limit = if animations.is_empty() {
+            None
+        } else if tables::others(&out.items).count() + links.len() + animations.len()
             > crate::transaction::SemanticLimits::default().max_operations()
         {
-            "operation"
-        } else if !fits {
-            "history"
+            Some("operation")
+        } else if !choice
+            .animated
+            .unwrap_or_else(|| history::fits(out, &sizes))
+        {
+            Some("history")
         } else {
-            out.items.extend(animations);
-            return Ok(());
+            None
         };
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!("dump omitted animations to fit the batch {limit} limit"),
-            )
-            .with_format(FileFormat::Pptx)
-            .with_property_wire("animation"),
-        );
+        // A click can lead to a later slide, and grouping moves its owner.
+        out.items.extend(links);
+        if limit.is_none() {
+            out.items.extend(animations);
+        }
+        Ok(Written {
+            tables,
+            numbers: slide_numbers,
+            more,
+            repeated,
+            limit,
+        })
     }
+    #[cfg(not(feature = "pptx"))]
     Ok(())
 }
 
@@ -724,7 +726,7 @@ fn add_shape(
         // The outline names its color and width.
         &["text", "textOutline.color", "textOutline.width"],
     )?;
-    let text = shape_text(shape, &mut omitted.long_text)?;
+    let text = shape_text(shape, omitted)?;
     #[cfg(feature = "pptx")]
     let (start, mut text) = (out.items.len(), text);
     #[cfg(feature = "pptx")]
@@ -792,20 +794,13 @@ fn skip(skipped: &mut Vec<(ElementKind, String, usize)>, node: &Node<'_>) {
     }
 }
 
-/// The OPC publication audit bounds each XML token independently.
-const XML_TOKEN_BYTES: usize = 4 * 1024 * 1024;
-
-fn shape_text(shape: &Node<'_>, long_text: &mut Option<(String, usize)>) -> Result<String> {
+fn shape_text(shape: &Node<'_>, _omitted: &mut Omissions) -> Result<String> {
     let flat = text(shape)?;
-    // Joining individually valid runs can exceed the OPC publication
-    // limit for one XML token. Breaks and entity references split tokens.
-    if flat.len() > XML_TOKEN_BYTES
-        && flat
-            .split(['\n', '\r', '\u{b}', '&', '<', '>', '"', '\''])
-            .any(|s| s.len() > XML_TOKEN_BYTES)
-    {
-        let (_, count) = long_text.get_or_insert_with(|| (shape.positional_path().to_string(), 0));
-        *count += 1;
+    // A slide string cannot be split into runs to evade the aggregate
+    // limit. Keep the shape and warn once even for several such strings.
+    #[cfg(feature = "pptx")]
+    if flat.len() > 4 * 1024 * 1024 && shape.as_pptx().is_some() {
+        _omitted.oversized_text = true;
         return Ok(String::new());
     }
     #[cfg(feature = "pptx")]

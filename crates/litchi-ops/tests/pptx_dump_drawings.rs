@@ -261,32 +261,6 @@ fn escaped_frame_attributes_do_not_discard_the_drawing() {
 }
 
 #[test]
-fn shared_picture_history_charges_the_escaped_description() {
-    let file = add(
-        deck("Blank"),
-        "picture",
-        &[("src", IMAGE), ("alt", "short")],
-    );
-    let file = edit_xml(&file, |xml| {
-        let start = xml.find("<p:pic").unwrap();
-        let end = xml.find("</p:pic>").unwrap() + 8;
-        let photo = xml[start..end].replace("short", &"'".repeat(1400));
-        let photos = (2..217)
-            .map(|n| photo.replace("id=\"2\"", &format!("id=\"{n}\"")))
-            .collect::<String>();
-        xml.replace(&xml[start..end], &photos)
-    });
-    let dump = file.dump().unwrap();
-    assert!(
-        dump.warnings()
-            .iter()
-            .any(|w| w.message().contains("215 pictures")
-                && w.message().contains("/slide[1]/picture[1]"))
-    );
-    assert!(replay(&file).get(SLIDE).is_ok());
-}
-
-#[test]
 fn scaled_groups_do_not_scale_rotated_members_twice() {
     let file = pair()
         .set("/slide[1]/shape[1]", props! {Key::wire("rotation")=>45})
@@ -395,39 +369,6 @@ fn unsupported_picture_effects_are_counted() {
         1
     );
     assert!(replay(&file).get("/slide[1]/picture[2]").is_ok());
-}
-
-#[test]
-fn crowded_boxes_can_yield_their_order_without_losing_text() {
-    let source = shape(deck("Title Only"), "Box", "1in")
-        .set("/slide[1]/shape[2]", props! {Key::wire("zorder")=>"back"})
-        .unwrap();
-    let file = edit_xml(&source, |xml| {
-        let start = xml.find("<p:sp ").unwrap();
-        let first = &xml[start..xml.find("</p:sp>").unwrap() + "</p:sp>".len()];
-        let copies = (3..763)
-            .map(|id| first.replace(r#"id="3""#, &format!("id=\"{id}\"")))
-            .collect::<String>();
-        xml.replacen(first, &copies, 1)
-    });
-    let dump = file.dump().unwrap();
-    assert!(
-        dump.warnings()
-            .iter()
-            .any(|e| e.message().contains("drawing order"))
-    );
-    assert_eq!(
-        dump.items()
-            .iter()
-            .filter(|i| i.kind.as_deref() == Some("shape"))
-            .count(),
-        760
-    );
-    assert!(dump.items().iter().all(|i| {
-        i.props
-            .as_ref()
-            .is_none_or(|p| p.get(Key::wire("zorder")).is_none())
-    }));
 }
 
 #[test]

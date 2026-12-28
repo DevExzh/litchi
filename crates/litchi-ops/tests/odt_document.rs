@@ -1,6 +1,10 @@
 //! ODT document properties and their single-XML equivalents.
 
 #![cfg(feature = "odt")]
+#[path = "odt_document/defaults.rs"]
+mod defaults;
+#[path = "odt_document/replay.rs"]
+mod replay;
 
 use litchi_core::FileFormat;
 use litchi_ops::batch::{self, Options, Unsupported};

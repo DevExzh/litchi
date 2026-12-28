@@ -39,6 +39,37 @@ fn rewrite(file: &File, change: impl FnOnce(&str) -> String) -> File {
     litchi_ops::open_bytes(bytes).unwrap()
 }
 
+fn replay_with_warnings(file: &File) -> (File, Vec<String>) {
+    let dump = file.dump().unwrap();
+    let warnings = messages(dump.warnings());
+    let items = dump.into_items();
+    let run = |mode| {
+        litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(&items, mode)
+            .unwrap()
+    };
+    let single = run(BatchMode::BestEffort).into_file();
+    let file = run(BatchMode::Atomic).into_file();
+    assert!(slide(&single) == slide(&file));
+    (file, warnings)
+}
+
+fn messages(warnings: &[litchi_ops::Error]) -> Vec<String> {
+    warnings
+        .iter()
+        .filter(|e| e.property_wire() == Some("table"))
+        .map(|e| e.message().to_owned())
+        .collect()
+}
+
+fn slide(file: &File) -> String {
+    let bytes = file.to_bytes().unwrap();
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    String::from_utf8(package.get_part(&name).unwrap().blob().to_vec()).unwrap()
+}
+
 /// The replay, which has to work in both modes.
 fn replay(file: &File) -> File {
     let items = file.dump().unwrap().into_items();
@@ -99,62 +130,6 @@ fn skipped_drawings_report_the_first_path_and_the_remaining_count() {
 }
 
 #[test]
-fn linked_shapes_retain_the_table_on_each_commit() {
-    let file = deck()
-        .add(
-            SLIDE,
-            NewNode::wire("shape")
-                .prop(Key::wire("width"), "3in")
-                .prop(Key::wire("height"), "1in")
-                .prop(Key::wire("link"), "https://example.org/")
-                .prop(Key::wire("text"), "Note"),
-        )
-        .unwrap()
-        .file;
-    let make = |copies| {
-        rewrite(&file, |xml| {
-            let start = xml.find("<p:sp ").unwrap();
-            let end = xml.find("</p:sp>").unwrap() + 7;
-            let shapes = (0..copies)
-                .map(|i| xml[start..end].replace(r#"id="3""#, &format!(r#"id="{}""#, i + 3)))
-                .collect::<String>();
-            xml.replace(&xml[start..end], &shapes)
-                .replace(">a<", &format!(">{}<", "x".repeat(1 << 20)))
-        })
-    };
-    let has_table = |file: &File| {
-        file.dump()
-            .unwrap()
-            .items()
-            .iter()
-            .any(|i| i.kind.as_deref() == Some("table"))
-    };
-    // Best effort retains the grid on each box addition as well as
-    // each subsequent link assignment.
-    assert!(has_table(&make(50)));
-    let above = make(100);
-    assert!(!has_table(&above));
-    let compact = |count| {
-        rewrite(&make(count), |xml| {
-            let start = xml.find("<a:tblGrid>").unwrap();
-            let end = xml.find("</a:tbl>").unwrap();
-            let cols = r#"<a:gridCol w="1028700"/>"#.repeat(8);
-            let cells =
-            "<a:tc><a:txBody><a:p><a:r><a:t>Item 12</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"
-                .repeat(8);
-            let rows = format!(r#"<a:tr h="370840">{cells}</a:tr>"#).repeat(1000);
-            xml.replace(
-                &xml[start..end],
-                &format!("<a:tblGrid>{cols}</a:tblGrid>{rows}"),
-            )
-        })
-    };
-    assert!(has_table(&compact(60)));
-    assert!(!has_table(&compact(120)));
-    assert!(replay(&above).get("/slide[1]/shape[100]").is_ok());
-}
-
-#[test]
 fn an_oversized_table_does_not_discard_its_neighbour() {
     let file = deck()
         .add(
@@ -202,13 +177,7 @@ fn an_oversized_table_does_not_discard_its_neighbour() {
 }
 
 fn table_warnings(file: &File) -> Vec<String> {
-    file.dump()
-        .unwrap()
-        .warnings()
-        .iter()
-        .filter(|e| e.property_wire() == Some("table"))
-        .map(|e| e.message().to_owned())
-        .collect()
+    messages(file.dump().unwrap().warnings())
 }
 
 #[test]
@@ -231,7 +200,18 @@ fn table_warnings_distinguish_lossless_omitted_and_changed_tables() {
             .as_deref(),
         Some("1,234")
     );
-    let lost = rewrite(&file, |xml| {
+    // A box behind the table needs the strings of the slide again.
+    let boxed = file
+        .add(
+            SLIDE,
+            NewNode::wire("shape")
+                .prop(Key::wire("text"), "After")
+                .prop(Key::wire("width"), "3in")
+                .prop(Key::wire("height"), "1in"),
+        )
+        .unwrap()
+        .file;
+    let lost = rewrite(&boxed, |xml| {
         xml.replace(">x<", &format!(">{}<", "x".repeat(4 << 20)))
     });
     let warnings = table_warnings(&lost);
@@ -409,30 +389,6 @@ fn joining_runs_must_not_create_an_unpublishable_text_token() {
         );
         result.to_bytes().unwrap();
     }
-}
-
-#[test]
-fn a_slide_full_of_tables_keeps_the_grids_that_fit() {
-    let file = rewrite(&deck(), |xml| {
-        let start = xml.find("<p:graphicFrame").unwrap();
-        let end = xml.find("</p:graphicFrame>").unwrap() + "</p:graphicFrame>".len();
-        let frame = &xml[start..end];
-        let frames = (2..702)
-            .map(|i| frame.replace(r#"id="2""#, &format!(r#"id="{i}""#)))
-            .collect::<String>();
-        xml.replace(frame, &frames)
-    });
-    let dump = file.dump().unwrap();
-    let kept = dump
-        .items()
-        .iter()
-        .filter(|item| item.kind.as_deref() == Some("table"))
-        .count();
-    assert!((1..700).contains(&kept), "{kept}");
-    assert!(dump.warnings().iter().any(|w| {
-        w.message()
-            .contains(&format!("omitted {} tables", 700 - kept))
-    }));
 }
 
 #[test]

@@ -160,9 +160,9 @@ impl Edit {
         self.length_change_admitted(at, at, 1)?;
         let base = self
             .editor
-            .character_grpprl_at(at)
+            .typing_grpprl(at)
             .or_else(|_error| match at.checked_sub(1) {
-                Some(previous) => self.editor.character_grpprl_at(previous),
+                Some(previous) => self.editor.typing_grpprl(previous),
                 None => Ok(Vec::new()),
             })
             .unwrap_or_default();

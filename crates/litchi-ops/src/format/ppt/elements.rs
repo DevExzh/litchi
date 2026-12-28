@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use litchi_ppt::ParsedComment;
+use litchi_ppt::hyperlink::ClickAction;
 
 pub(crate) use super::chart::ChartSummary;
 use super::node::{Node, ShapeItem, length, placed};
@@ -52,7 +53,7 @@ pub(crate) enum Element {
     Hyperlink {
         shape: ShapeItem,
         run: Option<(usize, usize)>,
-        click: Arc<litchi_ppt::hyperlink::Click>,
+        click: Arc<ClickAction>,
     },
     /// A text run: a piece of one paragraph with one character format.
     Run {
@@ -605,7 +606,10 @@ impl Element {
             Self::Hyperlink { click, .. } => props
                 .iter()
                 .map(|prop| match prop.name {
-                    "link" => Some(Value::Text(link_text(&click.target))),
+                    "link" => click
+                        .target
+                        .as_ref()
+                        .map(|target| Value::Text(link_text(target))),
                     "tooltip" => click
                         .tooltip
                         .as_deref()
@@ -695,6 +699,10 @@ pub(crate) fn link_text(target: &litchi_ppt::hyperlink::Target) -> Cow<'_, str> 
 
 /// The click hyperlink of a shape node, or `None`.
 pub(crate) fn shape_click(node: &Node<'_>) -> Result<Option<litchi_ppt::hyperlink::Click>> {
+    Ok(shape_action(node)?.and_then(ClickAction::resolved))
+}
+
+pub(super) fn shape_action(node: &Node<'_>) -> Result<Option<ClickAction>> {
     let (Some(shape), Some(item)) = (node.shape(), node.shape_item()) else {
         return Ok(None);
     };
@@ -704,7 +712,10 @@ pub(crate) fn shape_click(node: &Node<'_>) -> Result<Option<litchi_ppt::hyperlin
     ) {
         return Ok(None);
     }
-    Ok(node.file().reader()?.shape_click(item.slide, shape.id())?)
+    Ok(node
+        .file()
+        .reader()?
+        .shape_click_action(item.slide, shape.id())?)
 }
 
 pub(super) fn link_value(
@@ -841,14 +852,24 @@ pub(crate) fn shape_runs(node: &Node<'_>) -> Result<Option<Arc<litchi_ppt::text_
 pub(crate) fn run_click(
     node: &Node<'_>,
 ) -> Result<Option<((usize, usize), litchi_ppt::hyperlink::Click)>> {
+    Ok(run_action(node, super::nav::Links::Resolved)?
+        .and_then(|(range, action)| Some((range, action.resolved()?))))
+}
+
+pub(super) fn run_action(
+    node: &Node<'_>,
+    links: super::nav::Links<'_>,
+) -> Result<Option<((usize, usize), ClickAction)>> {
     let Some(Element::Run { body, piece, .. }) = node.element_item() else {
         return Ok(None);
     };
     for link in body.links() {
-        if link.start <= piece.start && piece.start < link.end {
-            if let Some(click) = node.file().reader()?.resolve_click(&link.interaction)? {
-                return Ok(Some(((link.start, link.end), click)));
-            }
+        if link.start <= piece.start
+            && piece.start < link.end
+            && let Some(click) = node.file().reader()?.click_action(&link.interaction)?
+            && links.includes(&click)
+        {
+            return Ok(Some(((link.start, link.end), click)));
         }
     }
     Ok(None)

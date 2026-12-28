@@ -15,6 +15,7 @@
 
 pub mod bundle;
 mod catalog;
+mod diagnostics;
 mod directory;
 mod error;
 mod ingress;
@@ -71,6 +72,7 @@ pub use semantic::{SemanticMetadataSidecars, SemanticProfile, SemanticProjection
 /// object identifiers, or format semantic values through a supported facade.
 #[doc(hidden)]
 pub mod unstable {
+    pub use crate::diagnostics::{malformed_component, stored_document};
     pub use crate::ingress::{
         AdmittedCandidateEntry, CandidateCompression, CandidateEntry, CandidateEntryKind,
         CandidateIngressCharge, CandidateIngressError, CandidateIngressPhase, CandidateIngressPlan,

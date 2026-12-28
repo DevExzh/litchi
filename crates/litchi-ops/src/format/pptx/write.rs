@@ -1,4 +1,5 @@
 //! Immutable native shape writes; no XML editing in the facade.
+mod capacity;
 pub(crate) mod coalesce;
 mod find;
 pub(crate) mod merge;
@@ -159,10 +160,13 @@ impl Commit {
     }
 }
 impl Editable {
-    pub(crate) fn same_content(&self, other: &Self) -> Result<bool> {
+    pub(crate) fn same_content(&self, other: &Self, resumed: bool) -> Result<bool> {
         match (self, other) {
             (Self::Source(left), Self::Source(right)) => Ok(left.same_content(right)?),
             (Self::Eager(left), Self::Eager(right)) => Ok(left.same_content(right)?),
+            (Self::Source(left), Self::Eager(right)) if resumed => {
+                Ok(left.same_eager_content(right)?)
+            },
             _ => Ok(false),
         }
     }
@@ -322,7 +326,8 @@ impl Pptx {
         } else {
             self.check_source()?;
         }
-        let result = (|| self.set_any(target, Props::from_props(props)?, limits))()
+        let result = Props::from_props(props)
+            .and_then(|props| self.set_across_slides(target, props, limits))
             .map_err(|error| error.with_format(FileFormat::Pptx));
         result.and_then(|commit| {
             // Every native proof retains source/target endpoints, including
@@ -378,6 +383,16 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let kind = request::target_kind(&target).unwrap_or(Kind::Shape);
+        // Check aliases and conflicting equation sources together, before
+        // the reapplication check can filter out an unchanged source.
+        let props = if kind == Kind::Equation
+            && let std::borrow::Cow::Owned(normalized) =
+                crate::format::equation::inputs(&props, FileFormat::Pptx)?
+        {
+            normalized
+        } else {
+            props
+        };
         let mut request =
             Request::admit(kind, &props, limits).map_err(|e| request::spelled(&props, e))?;
         self.apply_request(target, props, limits, &mut request)
@@ -485,7 +500,10 @@ impl Pptx {
         if let Some(commit) = self.try_set_smartart(&target, &props, limits)? {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_equation(&target, &props, limits)? {
+        if let Some(commit) = self
+            .try_set_equation(&target, &props, limits)
+            .map_err(|e| request::spelled(&props, e))?
+        {
             return Ok(commit);
         }
         if notes::accepts(&target, &props) {

@@ -438,24 +438,20 @@ impl Edit {
         layout_name: crate::master_layout::selection::Selector<'_>,
     ) -> Result<(Slide, litchi_core::Position)> {
         self.ensure_ready()?;
-        let (limits, physical_source_provenance) = {
-            let source = self.source_ref()?;
-            (source.limits, source.physical_source_provenance)
-        };
-        let owner_state = Arc::clone(&self.source_ref()?.owner_state);
-        let mut current = super::model::capture_with_provenance_and_semantic_limits(
-            &self.working,
-            limits,
-            physical_source_provenance,
-            owner_state.semantic_limits.clone(),
-        )?;
+        let source = self.source_ref()?;
+        let physical_source_provenance = source.physical_source_provenance;
+        let owner_state = Arc::clone(&source.owner_state);
+        // An insertion changes no other slide, so each capture takes over
+        // what the one before it proved for them. Scanning them all again
+        // would make a deck that is built slide by slide quadratic.
+        let mut current = super::model::capture_with_parent_snapshot(&self.working, source)?;
         current.owner_state = Arc::clone(&owner_state);
         let patch = super::insert::plan(&current, position.get(), layout_name)?;
         let (working, published) = super::patch::apply_to_new_with_semantic_limits(
             &self.working,
             &patch,
             physical_source_provenance,
-            &current.part_digests,
+            &current.package_memo(&self.working)?,
             owner_state.semantic_limits.clone(),
         )?;
         let selected = published

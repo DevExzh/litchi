@@ -58,6 +58,30 @@ impl Node<'_> {
         tree.table_index().ok()
     }
 
+    /// The cell texts as `data` spells them, if it can.
+    pub(crate) fn table_text(&self) -> Option<String> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        let table = tree.table_index().ok()?;
+        let mut data = String::new();
+        for row in 0..table.grid().ok()?.len() {
+            for col in 0..table.cell_count(row).ok()? {
+                let value = table.cell(row, col).ok()??.text().ok()?;
+                if value.contains([',', ';', '\r', '\n']) || value.trim() != value {
+                    return None;
+                }
+                if col > 0 {
+                    data.push(',');
+                } else if row > 0 {
+                    data.push(';');
+                }
+                data.push_str(&value);
+            }
+        }
+        Some(data)
+    }
+
     pub(crate) fn replay_table(
         &self,
         props: &mut Props<'static>,
