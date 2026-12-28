@@ -636,3 +636,18 @@ fn pivots_only_block_shifts_through_their_source_or_location() {
         assert!(error.message().contains("pivot"), "{error}");
     }
 }
+
+#[test]
+fn unrelated_formula_syntax_and_rule_styles_are_inert() {
+    for (path, sheet) in [
+        (
+            "libreoffice-core/sc/qa/unit/data/xlsx/LambdaAndRelatedFunctions.xlsx",
+            1,
+        ),
+        ("libreoffice-core/sc/qa/unit/data/xlsx/tdf134455.xlsx", 1),
+        ("ooxml/xlsx/condFormat_cellis.xlsx", 2),
+        ("microsoft-office/excel/excel-metadata.xlsx", 2),
+    ] {
+        distant_shift(path, sheet);
+    }
+}

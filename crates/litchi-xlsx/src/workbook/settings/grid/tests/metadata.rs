@@ -92,3 +92,41 @@ fn ignored_errors_follow_each_surviving_strip() {
     assert!(!after.contains("evalError"));
     assert!(!edit(body, "A1:D9", false).unwrap().contains("ignoredError"));
 }
+
+#[test]
+fn unrelated_views_and_watch_coordinates_do_not_block_cell_shifts() {
+    let shift = cut("B3", true);
+    let ws=br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="2"><c r="B2"><f>Data!B4</f></c></row></sheetData><scenarios><scenario><inputCells r="B3"/></scenario></scenarios><customSheetViews><customSheetView/></customSheetViews><cellWatches><cellWatch r="B4"/></cellWatches></worksheet>"#;
+    let after = xml::rewrite(ws, shift, None, "Data", 0, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        after,
+        std::str::from_utf8(ws)
+            .unwrap()
+            .replace("Data!B4", "Data!B3")
+            .as_bytes()
+    );
+    assert!(
+        edit(
+            r#"<cellWatches><cellWatch r="A3"/></cellWatches>"#,
+            "B3",
+            true
+        )
+        .is_ok()
+    );
+    assert!(
+        edit(
+            r#"<cellWatches><cellWatch r="B4"/></cellWatches>"#,
+            "B3",
+            true
+        )
+        .is_err()
+    );
+    let workbook=br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><calcPr refMode="R1C1"/><oleSize ref="B5"/></workbook>"#;
+    assert!(
+        xml::rewrite(workbook, shift, None, "Data", 0, true)
+            .unwrap()
+            .is_none()
+    );
+}

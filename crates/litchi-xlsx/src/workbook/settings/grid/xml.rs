@@ -140,6 +140,15 @@ fn scan(
                             .map_err(|_| "unsupported workbook alternate content")?;
                         continue;
                     }
+                    if shift.band.is_some()
+                        && ns == guard::X14
+                        && local.as_ref() == b"dxf"
+                        && !empty
+                    {
+                        // Differential formatting contains style properties only.
+                        reader.read_to_end(tag.name()).map_err(|_| INVALID)?;
+                        continue;
+                    }
                     markup::extension(ns, local.as_ref(), workbook, empty)?;
                     foreign = true;
                 }
@@ -259,7 +268,7 @@ fn scan(
                 prefix = xml.get(from..from + p.as_ref().len() + 1).ok_or(INVALID)?;
             }
         }
-        if name == "calcPr" && attr.value(b"refMode")? == "R1C1" {
+        if shift.band.is_none() && name == "calcPr" && attr.value(b"refMode")? == "R1C1" {
             return Err("cannot shift R1C1 formulas");
         }
         if name == "extLst" {
@@ -280,14 +289,28 @@ fn scan(
         if !foreign && name == "ext" && !extended {
             return Err("unsupported extension");
         }
-        // Keep the element name in the refusal, including on other sheets.
+        // Views and watches use coordinates local to their owning sheet.
         const BLOCKED: &str = "oleSize oleObjects oleObject controls controlPr objectPr \
             scenarios inputCells dataConsolidate customSheetViews customSheetView dataRef \
             webPublishItem cellWatch cellSmartTags pivotSelection";
         if name.len() >= 7
             && let Some(reason) = BLOCKED.split_ascii_whitespace().find(|&key| key == name)
         {
-            return Err(reason);
+            match name {
+                "oleSize" if shift.band.is_some() => {},
+                "scenarios" | "inputCells" | "customSheetViews" | "customSheetView"
+                | "cellWatch" | "cellSmartTags" | "pivotSelection"
+                    if shift.band.is_some() && !selected => {},
+                "scenarios" if band.is_some() => {},
+                "cellWatch" | "inputCells" if band.is_some() => {
+                    let cell = Cell::from_a1(attr.value(b"r")?).map_err(|_| reason)?;
+                    let (r, c) = (cell.row().get(), cell.column().get());
+                    if shift.moves((r, c, r, c)) {
+                        return Err(reason);
+                    }
+                },
+                _ => return Err(reason),
+            }
         }
         if name == "row"
             && band.is_some()
