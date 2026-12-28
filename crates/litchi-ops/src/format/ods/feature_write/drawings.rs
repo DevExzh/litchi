@@ -75,6 +75,55 @@ pub(super) fn add_drawing(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let kind = if picture { Kind::Picture } else { Kind::Shape };
+    let Planned {
+        spec,
+        placement,
+        resource,
+        format,
+        position_key,
+    } = prepare(file, parent, picture, props, None)?;
+    let name = sheet_name(file, parent.sheet)?;
+    let mut index = 0;
+    let commit = publish(file, limits, |edit| {
+        index = edit
+            .add_sheet_drawing_at(&name, &spec, resource, &placement)
+            .map_err(|err| placement::refusal(err, position_key))?;
+        if !format.is_empty() {
+            edit.format_sheet_drawings(
+                &name,
+                &[sf::drawing::Assignment {
+                    kind: drawing_kind(kind),
+                    index,
+                    format,
+                }],
+            )
+            .map_err(native)?;
+        }
+        Ok(())
+    })?;
+    Ok((
+        commit,
+        feature_path(parent.sheet, features::step_name(kind), Some(index)),
+    ))
+}
+
+struct Planned {
+    spec: DrawingSpec,
+    placement: sf::drawing::Placement,
+    resource: Option<(Resource, Collision)>,
+    format: sf::drawing::Format,
+    position_key: &'static str,
+}
+
+#[inline(never)]
+fn prepare(
+    file: &Ods,
+    parent: &Parent,
+    picture: bool,
+    props: &Props<'_>,
+    batch: Option<&litchi_ods::document::PictureBatch>,
+) -> Result<Planned> {
+    let kind = if picture { Kind::Picture } else { Kind::Shape };
     let mut format = Vec::new();
     let mut frame = Frame::default();
     let original = &[];
@@ -91,7 +140,7 @@ pub(super) fn add_drawing(
         image: None,
     };
     let mut effects = drawing::Effects::default();
-    let standard = file.materialized()?.standard_drawing_prefixes();
+    let standard = batch.is_some() || file.materialized()?.standard_drawing_prefixes();
     let mut position = placement::Position::default();
     let mut placement = sf::drawing::Placement::default();
     let mut src = None;
@@ -172,10 +221,10 @@ pub(super) fn add_drawing(
         [origin[0], origin[1], 5.0, 2.5]
     };
     spec.frame = frame.resolve(defaults);
-    let existing = features::list(file, parent.sheet, kind)?;
+    let existing = features::count(file, parent.sheet, kind)? + batch.map_or(0, |b| b.len());
     if spec.name.is_empty() {
         let prefix = if picture { "Picture" } else { "Shape" };
-        spec.name = format!("{prefix} {}", existing.len() + 1);
+        spec.name = format!("{prefix} {}", existing + 1);
     }
     let position_key = position.anchor_key();
     if picture && !standard {
@@ -193,7 +242,14 @@ pub(super) fn add_drawing(
     }
     let resource = if picture {
         let src = src.ok_or_else(|| missing("src", "a picture needs a src"))?;
-        let image = resource(file, &src)?;
+        let image = match src
+            .strip_prefix("cid:")
+            .filter(|p| p.starts_with("Pictures/"))
+            .and_then(|path| batch?.image(path))
+        {
+            Some(image) => image.clone(),
+            None => resource(file, &src)?,
+        };
         spec.image = Some(image.path().to_owned());
         Some((image, Collision::ReuseEquivalent))
     } else {
@@ -207,29 +263,75 @@ pub(super) fn add_drawing(
             .and_then(|(image, _)| drawing::extent(image.as_bytes())),
         None,
     )?;
-    let name = sheet_name(file, parent.sheet)?;
-    let mut index = 0;
-    let commit = publish(file, limits, |edit| {
-        index = edit
-            .add_sheet_drawing_at(&name, &spec, resource, &placement)
-            .map_err(|err| placement::refusal(err, position_key))?;
-        if !format.is_empty() {
-            edit.format_sheet_drawings(
-                &name,
-                &[sf::drawing::Assignment {
-                    kind: drawing_kind(kind),
+    Ok(Planned {
+        spec,
+        placement,
+        resource,
+        format,
+        position_key,
+    })
+}
+
+impl Ods {
+    pub(crate) fn insert_pictures(
+        &self,
+        path: &crate::PathArg<'_>,
+        items: &[crate::BatchItem<'_>],
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Vec<Path<'static>>)> {
+        use crate::format::ods::write;
+        let single = || error(Code::UnsupportedCapability, "apply pictures individually");
+        let sheet = self.picture_parent(path)?.sheet;
+        let package = self.editable_package()?;
+        if !package.standard_drawing_prefixes() {
+            return Err(single());
+        }
+        let mut batch = litchi_ods::document::PictureBatch::default();
+        let mut formats = Vec::new();
+        for item in items {
+            let parent = item
+                .parent
+                .as_deref()
+                .or(item.path.as_deref())
+                .ok_or_else(single)?;
+            let parent = self.picture_parent(&crate::PathArg::parse(parent)?)?;
+            if parent.sheet != sheet {
+                return Err(single());
+            }
+            let props = item.props.as_ref().ok_or_else(single)?;
+            let plan = prepare(self, &parent, true, props, Some(&batch))?;
+            let image = plan.resource.ok_or_else(single)?.0;
+            batch
+                .push(&package, plan.spec, plan.placement, image)
+                .map_err(native)?;
+            formats.push(plan.format);
+        }
+        let mut edit = self.leaf_edit()?;
+        let name = sheet_name(self, sheet)?;
+        let positions = edit.add_sheet_pictures(&name, batch).map_err(native)?;
+        let mut paths = Vec::with_capacity(items.len());
+        let mut changes = Vec::new();
+        for ((at, index), format) in positions.into_iter().zip(formats) {
+            paths.push(feature_path(sheet, "picture", Some(at)));
+            if !format.is_empty() {
+                changes.push(sf::drawing::Assignment {
+                    kind: sf::DrawingKind::Picture,
                     index,
                     format,
-                }],
-            )
-            .map_err(native)?;
+                });
+            }
         }
-        Ok(())
-    })?;
-    Ok((
-        commit,
-        feature_path(parent.sheet, features::step_name(kind), Some(index)),
-    ))
+        if !changes.is_empty() {
+            edit.format_sheet_drawings(&name, &changes)
+                .map_err(native)?;
+        }
+        let commit = write::finish(self, edit, items.len(), limits)?;
+        if commit.after.cache().calc_only.get().is_some() {
+            return Err(single());
+        }
+        self.check_source()?;
+        Ok((commit, paths))
+    }
 }
 
 /// Only drawing style changes are independent across distinct positions.

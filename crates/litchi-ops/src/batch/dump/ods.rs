@@ -82,8 +82,8 @@ fn plain_cell(props: &Props<'_>) -> bool {
 }
 
 // Bound both trial modes by the more expensive publication pattern.
-// Best-effort replay writes the growing package for every command, even
-// consecutive plain cells that share one publication in atomic replay.
+// Keep the conservative grid charge. Both modes publish consecutive
+// picture additions on a sheet together, including shared resources.
 struct Work {
     bytes: usize,
     left: usize,
@@ -155,8 +155,12 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
                         "rotation" | "brightness" | "contrast" | "opacity" | "shadow" | "crop"
                     )
                 });
+                let before = work.bytes;
                 work.grow(&props, if styled { 3072 } else { 1024 });
-                if out.items.len() >= limits.max_operations() || !work.charge() {
+                let shared = owners.last().is_some_and(|&(owner, _)| owner == sheet);
+                let cost = if shared { work.bytes - before } else { work.bytes };
+                work.left = work.left.saturating_sub(cost);
+                if out.items.len() >= limits.max_operations() || work.left == 0 {
                     return false;
                 }
                 owners.push((sheet, index));
