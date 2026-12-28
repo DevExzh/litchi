@@ -72,10 +72,9 @@ impl RunTables {
             let local = location.filter(|l| Some(*l) != link.bookmark());
             if addr.is_some()
                 || local.is_some()
-                || (url.is_some() || location.is_some())
-                    && spans
-                        .iter()
-                        .any(|s| matches!(s.part, LinkPart::Cache { stale: true }))
+                || spans
+                    .iter()
+                    .any(|s| matches!(s.part, LinkPart::Cache { stale: true }))
             {
                 let code = &field.instruction;
                 instruction(&view, code, spans, &targets(code, addr, local)?, &mut edits)?;

@@ -67,7 +67,8 @@ impl Parser<'_> {
         let mut instruction = SmallVec::<[u8; 128]>::new();
         let mut result = SmallVec::<[u8; 128]>::new();
         let mut line_breaks = Vec::new();
-        let mut link = links::Capture::default();
+        let mut link: Option<links::Capture> = None;
+        let mut keyword = 0;
         self.field_drawing_captures
             .push(DrawingStoryCapture::default());
         let mut form_field = None;
@@ -175,7 +176,9 @@ impl Parser<'_> {
                             self.pos += 1;
                             in_instruction = false;
                             in_result = true;
-                            link.start(field_format);
+                            if let Some(link) = &mut link {
+                                link.start(field_format);
+                            }
                             if let Some(state) = self.states.last_mut() {
                                 state.destination = Destination::FieldResult;
                             }
@@ -189,11 +192,6 @@ impl Parser<'_> {
                         // wrap or split field instructions in formatting groups; those groups
                         // do not change the field-code text and must not discard it.
                         let mut nested_depth = 0usize;
-                        let capture = in_instruction
-                            || instruction
-                                .trim_ascii_start()
-                                .get(..9)
-                                .is_some_and(|name| name.eq_ignore_ascii_case(b"HYPERLINK"));
                         while let Some(token) = self.tokens.get(self.pos) {
                             let start = self.pos;
                             let before = if in_result {
@@ -203,7 +201,10 @@ impl Parser<'_> {
                             };
                             match token {
                                 Token::CloseBrace if nested_depth == 0 => {
-                                    if capture && in_result && result.is_empty() {
+                                    if in_result
+                                        && result.is_empty()
+                                        && let Some(link) = &mut link
+                                    {
                                         link.empty(self.token_offset(self.pos));
                                     }
                                     self.pos += 1;
@@ -365,12 +366,14 @@ impl Parser<'_> {
                                                 ));
                                             }
                                             data_field = Some(self.parse_data_field_destination()?);
-                                            link.cache(
-                                                self,
-                                                start,
-                                                data_field.as_deref(),
-                                                &instruction,
-                                            );
+                                            if let Some(link) = &mut link {
+                                                link.cache(
+                                                    self,
+                                                    start,
+                                                    data_field.as_deref(),
+                                                    &instruction,
+                                                );
+                                            }
                                         },
                                         Some(ControlWord::Unknown(_, _))
                                             if matches!(
@@ -420,7 +423,14 @@ impl Parser<'_> {
                                     self.pos += 1;
                                 },
                             }
-                            if capture {
+                            if in_instruction && keyword < 9 {
+                                links::keyword(
+                                    &mut keyword,
+                                    &mut link,
+                                    instruction.get(before..).unwrap_or_default(),
+                                );
+                            }
+                            if let Some(link) = &mut link {
                                 let after = if in_result {
                                     result.len()
                                 } else {
@@ -481,7 +491,9 @@ impl Parser<'_> {
 
             ceiling::GENERIC_FIELD_COUNT.check(self.fields.len() + 1)?;
             let field_index = self.fields.len();
-            if field.field_type == crate::field::FieldType::Hyperlink {
+            if field.field_type == crate::field::FieldType::Hyperlink
+                && let Some(link) = link
+            {
                 link.finish(field_index, &mut self.text_provenance.links);
             }
             if field_format != Default::default() {

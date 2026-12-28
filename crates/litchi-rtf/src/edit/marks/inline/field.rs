@@ -234,6 +234,9 @@ impl RunTables {
         if patch.is_empty() {
             return InlineObject::hyperlink(url, anchor, tooltip, text);
         }
+        if text.is_empty() {
+            return Err(refused());
+        }
         let code = InlineObject::link_code(url, anchor, tooltip)?;
         let patch = if patch.underline().is_some() {
             patch

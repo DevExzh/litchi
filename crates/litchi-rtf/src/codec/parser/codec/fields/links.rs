@@ -12,6 +12,25 @@ pub(super) struct Capture {
     stack: SmallVec<[LinkFormat; 2]>,
 }
 
+/// The field keyword can itself span several runs. Start tracking offsets
+/// at the token that completes it, before the first possible operand.
+pub(super) fn keyword(matched: &mut usize, link: &mut Option<Capture>, text: &[u8]) {
+    for &b in text {
+        if *matched == 0 && b.is_ascii_whitespace() {
+            continue;
+        }
+        if b"HYPERLINK".get(*matched) != Some(&b.to_ascii_uppercase()) {
+            *matched = usize::MAX;
+            return;
+        }
+        *matched += 1;
+        if *matched == 9 {
+            *link = Some(Capture::default());
+            break;
+        }
+    }
+}
+
 impl Capture {
     pub(super) fn start(&mut self, format: crate::Formatting) {
         self.format = LinkFormat::inherited(format);
