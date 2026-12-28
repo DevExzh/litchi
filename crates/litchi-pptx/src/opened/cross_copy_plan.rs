@@ -280,6 +280,8 @@ impl Eq for RetainedCandidateSlot {}
 enum CandidateArchive<'a> {
     /// Serialize the archive and drop it with the candidate package.
     Build,
+    /// Reproduce a durable copy that rewrote its destination relationships.
+    RebuildCanonical,
     /// Serialize the archive and hand it back for the plan to retain, when the
     /// operation's retained-candidate budget admits its length.
     BuildAndRetain,
@@ -962,6 +964,13 @@ pub(crate) fn apply_patch(
     remember_physical_revision(&destination_snapshot, limits, destination_physical_revision);
     let source_slide = find_slide_by_part(&source_snapshot, &patch.source_slide)?;
     let destination_slide = find_slide_by_part(&destination_snapshot, &patch.destination_slide)?;
+    // Rebuild using the recorded encoding in both directions. The entire
+    // candidate, including its physical revision, must still match below.
+    let archive = if patch.patch.rewrites_presentation_links() {
+        CandidateArchive::RebuildCanonical
+    } else {
+        CandidateArchive::Build
+    };
     let forward_candidate = prepare_cross_slide_copy_for_slides(
         &source_snapshot,
         &destination_snapshot,
@@ -969,7 +978,7 @@ pub(crate) fn apply_patch(
         destination_slide.clone(),
         patch.position,
         CandidateBuild {
-            archive: CandidateArchive::Build,
+            archive,
             media: MediaPolicy::Recorded(patch.copied_media),
         },
     )
@@ -1042,7 +1051,7 @@ pub(crate) fn apply_patch(
                         restored_destination,
                         patch.position,
                         CandidateBuild {
-                            archive: CandidateArchive::Build,
+                            archive,
                             media: MediaPolicy::Recorded(patch.copied_media),
                         },
                     )
@@ -1441,7 +1450,9 @@ fn prepare_cross_slide_copy_for_slides(
     }
     let reuse = match build.archive {
         CandidateArchive::Reuse(held) => Some(held),
-        CandidateArchive::Build | CandidateArchive::BuildAndRetain => None,
+        CandidateArchive::Build
+        | CandidateArchive::RebuildCanonical
+        | CandidateArchive::BuildAndRetain => None,
     };
     let mut media = media.capture(&parts, reuse, limits.max_patch_bytes())?;
     // A transferring copy is built from the bytes the destination publishes,
@@ -1945,15 +1956,16 @@ fn build_candidate(
     let target = copied_slide.relative_ref(owner.base_uri());
     let kind = destination_relationship.reltype();
     // Durable cross-deck patches bind the exact destination ZIP. Keep their
-    // original encoding only when the destination already has that exact
-    // relationship ordering and spelling. Otherwise splice the new link.
-    let canonical = destination_view
-        .retained_relationships_xml(owner)?
-        .is_some_and(|(raw, _)| {
-            destination_view
-                .authored_relationships_xml(owner, destination_view.read_limits())
-                .is_ok_and(|bytes| *bytes == *raw)
-        });
+    // original encoding for older patches and for destinations already
+    // in that exact order and spelling. Otherwise splice the new link.
+    let canonical = matches!(archive, CandidateArchive::RebuildCanonical)
+        || destination_view
+            .retained_relationships_xml(owner)?
+            .is_some_and(|(raw, _)| {
+                destination_view
+                    .authored_relationships_xml(owner, destination_view.read_limits())
+                    .is_ok_and(|bytes| *bytes == *raw)
+            });
     if canonical {
         candidate
             .get_part_mut(owner)?
