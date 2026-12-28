@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use litchi_core::sheet::CellValue;
 
-use super::{CellState, Item, Node, Props, cell_type, display_value, styles};
+use super::{CellState, FormulaUse, Item, Node, Props, cell_type, display_value, styles};
 use crate::error::Result;
 use crate::format::xls::Xls;
 use crate::format::xls::spec::{CELL_PROPS, CellKey};
@@ -49,6 +49,10 @@ impl<'f> Node<'f> {
 }
 
 impl<'a> CellProps<'a> {
+    pub(crate) fn standalone_formula(&self) -> bool {
+        matches!(self.state, CellState::Stored(cell) if cell.usage == FormulaUse::Standalone)
+    }
+
     pub(crate) fn dump_run_xf(&self) -> Option<u16> {
         let CellState::Stored(cell) = self.state else {
             return None;
@@ -158,8 +162,8 @@ impl<'a> CellProps<'a> {
             CellKey::Evaluated => cell
                 .formula
                 .then_some(Value::Bool(!matches!(value, CellValue::Empty))),
-            CellKey::ArrayFormula => cell.array.then_some(Value::Bool(true)),
-            CellKey::ArrayRef if cell.array => {
+            CellKey::ArrayFormula => (cell.usage == FormulaUse::Array).then_some(Value::Bool(true)),
+            CellKey::ArrayRef if cell.usage == FormulaUse::Array => {
                 // The PtgExp fallback has already resolved this owner. Look up only array
                 // participants, using the eager worksheet's indexed cell map.
                 let sheet = self
