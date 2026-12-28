@@ -304,3 +304,49 @@ impl Edit {
             .collect())
     }
 }
+
+// Shared by equation sizing and copying a placeholder to a different layout.
+// Slides address the layout by index. Masters supply geometry by placeholder family.
+pub(super) fn inherited_geometry<'a>(
+    graph: &'a litchi_opc::OpcPackage,
+    slide: &litchi_opc::PackURI,
+    placeholder: crate::shape::Placeholder<'_>,
+    limits: crate::shape::Limits,
+) -> Result<(Option<crate::shape::Bounds>, Option<&'a [u8]>)> {
+    let mut part = graph.get_part(slide)?;
+    let mut geometry = None;
+    let mut master = None;
+    let kind = placeholder.kind().unwrap_or("obj");
+    for (typ, local, layout) in [
+        (rt::SLIDE_LAYOUT, "slideLayout", true),
+        (rt::SLIDE_MASTER, "slideMaster", false),
+    ] {
+        let Some(link) = part.rels().iter().find(|r| {
+            !r.is_external() && crate::parts::is_relationship_type(r.reltype(), typ, local)
+        }) else {
+            break;
+        };
+        part = graph.get_part(&link.target_partname()?)?;
+        if !layout {
+            master = Some(part.blob());
+        }
+        if geometry.is_some() {
+            continue;
+        }
+        let scene = crate::shape::Scene::read(part.blob(), limits)?;
+        geometry = scene.roots().find_map(|shape| {
+            let candidate = shape.placeholder()?;
+            let matches = if layout && placeholder.index() != 0 {
+                candidate.index() == placeholder.index()
+            } else {
+                crate::authoring::placeholder_family(candidate.kind().unwrap_or("obj"))
+                    == crate::authoring::placeholder_family(kind)
+            };
+            matches
+                .then(|| shape.bounds())
+                .flatten()
+                .filter(|b| b.width() > 0 && b.height() > 0)
+        });
+    }
+    Ok((geometry, master))
+}

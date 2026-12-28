@@ -9,6 +9,8 @@ use std::sync::Arc;
 pub(crate) struct Rendered {
     native: Arc<str>,
     display: Option<Arc<str>>,
+    pub(crate) local: bool,
+    pub(crate) first_name: Option<std::num::NonZeroU32>,
 }
 
 impl Rendered {
@@ -37,6 +39,8 @@ impl Rendered {
         Self {
             native: text,
             display: None,
+            local: false,
+            first_name: None,
         }
     }
 }
@@ -158,7 +162,12 @@ impl Operand {
         }
     }
 
-    pub(super) fn finish(self, text: &str) -> Rendered {
+    pub(super) fn finish(
+        self,
+        text: &str,
+        local: bool,
+        first_name: Option<std::num::NonZeroU32>,
+    ) -> Rendered {
         let display = self
             .inner
             .as_ref()
@@ -173,6 +182,8 @@ impl Operand {
         Rendered {
             native: Arc::from(text),
             display,
+            local,
+            first_name,
         }
     }
 }
@@ -218,6 +229,7 @@ fn simple_and_nested_sheet_references_keep_their_display_spelling() {
         context.set_sheet_names(vec![name.into()]);
         let mut tokens = vec![0x5a, 0, 0, 2, 0, 1, 0xc0];
         let simple = super::render_cell(&tokens, Some(&context)).unwrap();
+        assert!(!simple.local);
         assert_eq!(simple.display(), format!("'{name}'!B3"));
         tokens.extend([0x1e, 1, 0, 0x03]);
         let single = super::render_cell(&tokens, Some(&context)).unwrap();
@@ -226,5 +238,35 @@ fn simple_and_nested_sheet_references_keep_their_display_spelling() {
         let grouped = super::render_cell(&tokens, Some(&context)).unwrap();
         assert_eq!(grouped.display(), nested);
         assert_eq!(grouped.native().as_ref(), format!("=(('{name}'!B3+1)+2)"));
+    }
+}
+
+#[test]
+fn replay_recognizes_local_tokens_without_inspecting_literal_bytes() {
+    let local = |tokens: &[u8]| super::render_cell(tokens, None).unwrap().local;
+    // A1 + 1, and an optimized SUM containing a name opcode as string data.
+    assert!(local(&[0x44, 0, 0, 0, 0xc0, 0x1e, 1, 0, 3]));
+    assert!(local(&[0x17, 2, 0, 0x23, 0x39, 0x19, 0x10, 0, 0]));
+    assert!(local(&[0x1e, 3, 0, 0x41, 24, 0])); // ABS(3)
+    assert!(!local(&[0x1e, 1, 0, 0x1e, 2, 0, 0x11])); // 1:2
+    assert!(!local(&[0x42, 0, 0, 0x80])); // macro command
+}
+
+#[test]
+fn replay_checks_names_and_hidden_functions_in_each_operand_class() {
+    use litchi_sheet::names::{NameBinding, NameScope};
+    let mut context = super::FormulaContext::default();
+    let rate = NameBinding::new(0, NameScope::Workbook, None, "Rate".into());
+    let mut function = NameBinding::new(1, NameScope::Workbook, None, "_xlfn.SEQUENCE".into());
+    function.kind.function = true;
+    context.set_scoped_defined_names(vec![Some(rate), Some(function)]);
+    for op in [0x23, 0x43, 0x63] {
+        let name = super::render_cell(&[op, 1, 0, 0, 0], Some(&context)).unwrap();
+        assert!(!name.local);
+        assert_eq!(name.first_name.unwrap().get(), 1);
+        let call = [op, 2, 0, 0, 0, 0x1e, 3, 0, 0x42, 2, 255, 0];
+        let array = super::render_cell(&call, Some(&context)).unwrap();
+        assert!(!array.local);
+        assert!(array.first_name.is_none());
     }
 }

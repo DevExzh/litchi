@@ -139,21 +139,27 @@ impl Where {
 
 /// The new element of `add`: its type, properties and placement.
 pub(crate) fn new_node<'a>(
-    kind: &'a str,
+    kind: Option<&'a str>,
+    from: Option<&'a str>,
     props: &'a Props<'static>,
     place: &'a Where,
 ) -> Result<NewNode<'a>, Failure> {
     let placement = place.placement()?;
-    NewNode::wire(kind)
-        .with_props(props)
-        .map(|node| node.at(placement))
-        .map_err(|error| Failure::read(&error))
+    match (kind, from) {
+        (Some(kind), None) => NewNode::wire(kind),
+        (None, Some(path)) => NewNode::copy_from(path),
+        _ => return Err(Failure::argument("pass exactly one of type and from_")),
+    }
+    .with_props(props)
+    .map(|node| node.at(placement))
+    .map_err(|error| Failure::read(&error))
 }
 
 /// `add`'s new element as owned Python arguments.
 pub(crate) struct AddArgs {
     pub(crate) parent: String,
-    pub(crate) kind: String,
+    pub(crate) kind: Option<String>,
+    pub(crate) from: Option<String>,
     pub(crate) props: Props<'static>,
     pub(crate) place: Where,
 }
@@ -573,8 +579,13 @@ impl State {
             }
             match add {
                 Some(add) => {
-                    let node =
-                        new_node(&add.kind, &add.props, &add.place).map_err(Failure::into_error)?;
+                    let node = new_node(
+                        add.kind.as_deref(),
+                        add.from.as_deref(),
+                        &add.props,
+                        &add.place,
+                    )
+                    .map_err(Failure::into_error)?;
                     let path = edit.add(add.parent.as_str(), node)?;
                     Ok(Some(path.to_string()))
                 },
@@ -765,26 +776,29 @@ impl Edit {
     ///     parent: The path of the new element's parent
     ///     type: The element type: "paragraph", "run", "sheet", "slide", ...
     ///     props: The new element's properties
+    ///     from_: Copy a PPTX slide or drawing at this path. Omit type.
     ///     index: Insert at this zero-based position among the children
     ///     after: Insert right after the element at this path
     ///     before: Insert right before the element at this path
     ///
     /// Returns:
     ///     The new element's canonical path
-    #[pyo3(signature = (parent, r#type, props = None, *, index = None, after = None, before = None))]
+    #[pyo3(signature = (parent, r#type = None, props = None, *, from_ = None, index = None, after = None, before = None))]
     fn add(
         &self,
         py: Python<'_>,
         parent: PathArg,
-        r#type: Kind,
+        r#type: Option<Kind>,
         props: Option<PropsArg>,
+        from_: Option<PathArg>,
         #[pyo3(from_py_with = ints::index)] index: Option<i64>,
         after: Option<PathArg>,
         before: Option<PathArg>,
     ) -> PyResult<Path> {
         let add = AddArgs {
             parent: parent.into_string(),
-            kind: r#type.as_str().to_owned(),
+            kind: r#type.map(|kind| kind.as_str().to_owned()),
+            from: from_.map(PathArg::into_string),
             props: PropsArg::or_empty(props),
             place: Where {
                 to: None,
@@ -793,7 +807,12 @@ impl Edit {
                 before: before.map(PathArg::into_string),
             },
         };
-        new_node(&add.kind, &add.props, &add.place)?;
+        new_node(
+            add.kind.as_deref(),
+            add.from.as_deref(),
+            &add.props,
+            &add.place,
+        )?;
         let path = self.with(py, move |state| state.run(Some(&add)))?;
         let path =
             path.ok_or_else(|| Failure::new(litchi::Code::InternalError, "add returned no path"))?;
@@ -812,7 +831,7 @@ impl Edit {
         after: Option<PathArg>,
         before: Option<PathArg>,
     ) -> PyResult<Path> {
-        self.add(py, parent, r#type, props, index, after, before)
+        self.add(py, parent, Some(r#type), props, None, index, after, before)
     }
 
     /// Stage removing the element(s) ``target`` names.

@@ -10,7 +10,11 @@ use super::{Shape, Span};
 /// # Errors
 /// Refuses competing payloads and invalid relationship attribute namespaces.
 pub fn payload(shape: Shape<'_>) -> Result<Option<Payload<'_>>, Error> {
-    shape.common().payload()
+    let common = shape.common();
+    if common.record.payload.is_some_and(|p| p.also_linked) {
+        return Err(Error::Ambiguous);
+    }
+    common.payload()
 }
 
 /// Span of the shape's non-visual property start tag in processed owner XML.

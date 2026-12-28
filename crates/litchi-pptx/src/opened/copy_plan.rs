@@ -7,8 +7,11 @@
 //! the current package model can prove independent, then builds the complete
 //! exact-resource candidate without publishing it.
 
+pub(crate) mod duplicate;
+pub(crate) mod graph;
+pub(super) mod identities;
+
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fmt::Write as _;
 
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part as OpcPart, TargetMode};
@@ -280,18 +283,35 @@ impl Snapshot {
                 relationships: part.rels().len(),
             });
         }
-        let slide_id = next_slide_id(&self.slides)?;
-        let presentation_relationship_id = next_relationship_id(presentation.rels())?;
         preflight_copy_candidate(self, &parts, presentation, planned_bytes)?;
-        let candidate = build_copy_candidate(
+        let index = self
+            .slides
+            .iter()
+            .position(|s| s.id == source.id)
+            .ok_or(Error::PatchConflict)?;
+        let mut candidate = self.package.as_ref().clone();
+        let (slide_id, presentation_relationship_id) = duplicate::stage(
             self,
-            &source,
+            &mut candidate,
             position,
-            slide_id,
-            &presentation_relationship_id,
-            &reused_layout,
-            &parts,
+            &[index],
+            false,
+            Some(&parts),
         )?;
+        let captured = super::model::capture_with_parent_snapshot(&candidate, self)?;
+        let target = parts
+            .iter()
+            .find(|p| p.source == source.part_name)
+            .ok_or(Error::PatchConflict)?;
+        if !captured
+            .slides
+            .get(position)
+            .is_some_and(|s| s.id == slide_id && s.part_name == target.target)
+        {
+            return Err(invalid(
+                "slide-copy candidate did not publish the reserved slide identity",
+            ));
+        }
         let patch = OpenedPatch::capture(
             self.package.as_ref(),
             &candidate,
@@ -380,117 +400,6 @@ fn preflight_copy_candidate(
     Ok(())
 }
 
-fn build_copy_candidate(
-    snapshot: &Snapshot,
-    source_slide: &Slide,
-    position: usize,
-    slide_id: u32,
-    presentation_relationship_id: &str,
-    reused_layout: &PackURI,
-    parts: &[Part],
-) -> Result<OpcPackage> {
-    let mut mapping = HashMap::new();
-    mapping
-        .try_reserve(parts.len())
-        .map_err(|source| Error::Allocation {
-            resource: "slide-copy part-name mapping",
-            source,
-        })?;
-    for part in parts {
-        if mapping
-            .insert(part.source.clone(), part.target.clone())
-            .is_some()
-        {
-            return refusal(
-                SlideCopyRefusal::AmbiguousTopology,
-                "the copied closure repeats a source part",
-            );
-        }
-    }
-    let copied_slide = mapping
-        .get(&source_slide.part_name)
-        .cloned()
-        .ok_or_else(|| invalid("slide-copy candidate omitted the selected slide"))?;
-
-    // All topology, byte, part-count, name, and ID checks have completed before
-    // this bounded graph clone. Blob allocations remain shared through Arc.
-    let mut candidate = snapshot.package.as_ref().clone();
-    for planned in parts {
-        let source = snapshot.package.get_part(&planned.source)?;
-        let mut copied = BlobPart::new_shared(
-            planned.target.clone(),
-            planned.content_type.clone(),
-            source.blob_arc(),
-        );
-        for relationship in source.rels().iter() {
-            let (target, mode) = if relationship.is_external() {
-                (relationship.target_ref().to_owned(), TargetMode::External)
-            } else {
-                let source_target = relationship.target_partname()?;
-                let copied_target = if source_target == *reused_layout
-                    && planned.source == source_slide.part_name
-                {
-                    reused_layout
-                } else {
-                    mapping.get(&source_target).ok_or_else(|| {
-                        Error::slide_copy_refused(SlideCopyRefusal::AmbiguousTopology)
-                    })?
-                };
-                (
-                    copied_target.relative_ref(planned.target.base_uri()),
-                    TargetMode::Internal,
-                )
-            };
-            copied.rels_mut().try_add_relationship(
-                relationship.reltype().to_owned(),
-                target,
-                relationship.r_id().to_owned(),
-                mode,
-            )?;
-        }
-        candidate.try_add_part(Box::new(copied))?;
-    }
-
-    let presentation = snapshot.package.get_part(&snapshot.presentation_name)?;
-    let source_relationship = presentation
-        .rels()
-        .get(&source_slide.relationship_id)
-        .ok_or_else(|| invalid("slide-copy source presentation relationship disappeared"))?;
-    let xml = super::xml::insert_slide(
-        presentation.blob(),
-        &snapshot.slides,
-        position,
-        slide_id,
-        presentation_relationship_id,
-    )?;
-    {
-        let staged = candidate.get_part_mut(&snapshot.presentation_name)?;
-        staged.rels_mut().try_add_relationship(
-            source_relationship.reltype().to_owned(),
-            copied_slide.relative_ref(snapshot.presentation_name.base_uri()),
-            presentation_relationship_id.to_owned(),
-            TargetMode::Internal,
-        )?;
-        staged.set_blob(xml);
-    }
-    let captured = super::model::capture_with_provenance_and_semantic_limits(
-        &candidate,
-        snapshot.limits,
-        snapshot.physical_source_provenance,
-        snapshot.owner_state.semantic_limits.clone(),
-    )?;
-    let published = captured
-        .slides
-        .get(position)
-        .ok_or_else(|| invalid("slide-copy candidate lost its insertion position"))?;
-    if published.id != slide_id || published.part_name != copied_slide {
-        return Err(invalid(
-            "slide-copy candidate did not publish the reserved slide identity",
-        ));
-    }
-    Ok(candidate)
-}
-
 pub(super) type Closure = (
     HashSet<PackURI>,
     HashMap<PackURI, Vec<PackURI>>,
@@ -504,21 +413,6 @@ pub(super) fn collect_owned_closure(
     slide: &PackURI,
     limits: super::Limits,
 ) -> Result<Closure> {
-    let mut queue = VecDeque::new();
-    queue
-        .try_reserve(limits.max_parts().min(package.part_count()).max(1))
-        .map_err(|source| Error::Allocation {
-            resource: "slide-copy dependency queue",
-            source,
-        })?;
-    queue.push_back(slide.clone());
-    let mut owned = HashSet::new();
-    owned
-        .try_reserve(limits.max_parts().min(package.part_count()))
-        .map_err(|source| Error::Allocation {
-            resource: "slide-copy dependency identities",
-            source,
-        })?;
     let mut edges = HashMap::new();
     edges
         .try_reserve(limits.max_parts().min(package.part_count()))
@@ -535,124 +429,121 @@ pub(super) fn collect_owned_closure(
         .ok_or_else(|| invalid("slide-copy relationship limit overflow"))?;
     let mut traversed_relationships = 0usize;
 
-    while let Some(name) = queue.pop_front() {
-        if !owned.insert(name.clone()) {
-            continue;
-        }
-        if owned.len() > limits.max_parts() {
-            return Err(Error::Limit {
-                kind: crate::opened::LimitKind::Parts,
-                observed: owned.len(),
-                maximum: limits.max_parts(),
-            });
-        }
-        let part = package.get_part(&name)?;
-        planned_bytes = checked_plan_bytes(planned_bytes, part)?;
-        if planned_bytes > limits.max_patch_bytes() {
-            return Err(Error::Limit {
-                kind: crate::opened::LimitKind::PatchBytes,
-                observed: planned_bytes,
-                maximum: limits.max_patch_bytes(),
-            });
-        }
-        let mut outgoing = Vec::new();
-        outgoing
-            .try_reserve_exact(part.rels().len())
-            .map_err(|source| Error::Allocation {
-                resource: "slide-copy outgoing dependency edges",
-                source,
-            })?;
-        for relationship in part.rels().iter() {
-            traversed_relationships = traversed_relationships
-                .checked_add(1)
-                .ok_or_else(|| invalid("slide-copy relationship count overflow"))?;
-            if traversed_relationships > relationship_limit {
+    let owned = graph::walk(
+        vec![slide.clone()],
+        limits.max_parts(),
+        &mut |name, queue| {
+            let part = package.get_part(&name)?;
+            planned_bytes = checked_plan_bytes(planned_bytes, part)?;
+            if planned_bytes > limits.max_patch_bytes() {
                 return Err(Error::Limit {
-                    kind: crate::opened::LimitKind::Codec(
-                        crate::opened::CodecLimitKind::Relationships,
-                    ),
-                    observed: traversed_relationships,
-                    maximum: relationship_limit,
+                    kind: crate::opened::LimitKind::PatchBytes,
+                    observed: planned_bytes,
+                    maximum: limits.max_patch_bytes(),
                 });
             }
-            if relationship.target_ref().is_empty() {
-                return refusal(
-                    SlideCopyRefusal::AmbiguousTopology,
-                    "a dependency relationship has an empty target",
-                );
-            }
-            let relationship_type = relationship.reltype();
-            if crate::parts::is_relationship_type(
-                relationship_type,
-                rt::SLIDE_LAYOUT,
-                "slideLayout",
-            ) {
-                if relationship.is_external() {
+            let mut outgoing = Vec::new();
+            outgoing
+                .try_reserve_exact(part.rels().len())
+                .map_err(|source| Error::Allocation {
+                    resource: "slide-copy outgoing dependency edges",
+                    source,
+                })?;
+            for relationship in part.rels().iter() {
+                traversed_relationships = traversed_relationships
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("slide-copy relationship count overflow"))?;
+                if traversed_relationships > relationship_limit {
+                    return Err(Error::Limit {
+                        kind: crate::opened::LimitKind::Codec(
+                            crate::opened::CodecLimitKind::Relationships,
+                        ),
+                        observed: traversed_relationships,
+                        maximum: relationship_limit,
+                    });
+                }
+                if relationship.target_ref().is_empty() {
                     return refusal(
-                        SlideCopyRefusal::SharedOwner,
-                        "a slide-layout relationship cannot have an external target",
+                        SlideCopyRefusal::AmbiguousTopology,
+                        "a dependency relationship has an empty target",
                     );
                 }
-                if name != *slide {
+                let relationship_type = relationship.reltype();
+                if crate::parts::is_relationship_type(
+                    relationship_type,
+                    rt::SLIDE_LAYOUT,
+                    "slideLayout",
+                ) {
+                    if relationship.is_external() {
+                        return refusal(
+                            SlideCopyRefusal::SharedOwner,
+                            "a slide-layout relationship cannot have an external target",
+                        );
+                    }
+                    if name != *slide {
+                        return refusal(
+                            SlideCopyRefusal::SharedOwner,
+                            "a private dependency reaches a shared slide layout",
+                        );
+                    }
+                    let target = relationship.target_partname()?;
+                    if reused_layout.replace(target.clone()).is_some() {
+                        return refusal(
+                            SlideCopyRefusal::AmbiguousTopology,
+                            "the selected slide has more than one layout relationship",
+                        );
+                    }
+                    let layout = package.get_part(&target)?;
+                    crate::parts::validate_content_type(layout, ct::PML_SLIDE_LAYOUT)?;
+                    continue;
+                }
+                if is_shared_owner_relationship(relationship_type) {
                     return refusal(
                         SlideCopyRefusal::SharedOwner,
-                        "a private dependency reaches a shared slide layout",
+                        "the selected closure reaches notes, comments, another slide, or a presentation owner",
+                    );
+                }
+                if relationship.is_external() {
+                    if !is_allowed_external_relationship(relationship_type) {
+                        return refusal(
+                            SlideCopyRefusal::UnsupportedRelationship,
+                            "an external dependency relationship is outside the inert external allowlist",
+                        );
+                    }
+                    external_relationships =
+                        external_relationships.checked_add(1).ok_or_else(|| {
+                            invalid("slide-copy external relationship count overflow")
+                        })?;
+                    continue;
+                }
+                if relationship.target_query().is_some() || relationship.target_fragment().is_some()
+                {
+                    return refusal(
+                        SlideCopyRefusal::AmbiguousTopology,
+                        "an internal dependency target contains a query or fragment",
                     );
                 }
                 let target = relationship.target_partname()?;
-                if reused_layout.replace(target.clone()).is_some() {
-                    return refusal(
-                        SlideCopyRefusal::AmbiguousTopology,
-                        "the selected slide has more than one layout relationship",
-                    );
-                }
-                let layout = package.get_part(&target)?;
-                crate::parts::validate_content_type(layout, ct::PML_SLIDE_LAYOUT)?;
-                continue;
-            }
-            if is_shared_owner_relationship(relationship_type) {
-                return refusal(
-                    SlideCopyRefusal::SharedOwner,
-                    "the selected closure reaches notes, comments, another slide, or a presentation owner",
-                );
-            }
-            if relationship.is_external() {
-                if !is_allowed_external_relationship(relationship_type) {
+                let Some(role) = owned_role(relationship_type) else {
                     return refusal(
                         SlideCopyRefusal::UnsupportedRelationship,
-                        "an external dependency relationship is outside the inert external allowlist",
+                        "an internal dependency relationship is outside the supported copy closure",
                     );
-                }
-                external_relationships = external_relationships
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("slide-copy external relationship count overflow"))?;
-                continue;
+                };
+                let target_part = package.get_part(&target)?;
+                validate_owned_target(role, target_part)?;
+                validate_owned_surface(role, target_part)?;
+                outgoing.push(target.clone());
+                queue.try_reserve(1).map_err(|source| Error::Allocation {
+                    resource: "slide-copy dependency queue",
+                    source,
+                })?;
+                queue.push_back(target);
             }
-            if relationship.target_query().is_some() || relationship.target_fragment().is_some() {
-                return refusal(
-                    SlideCopyRefusal::AmbiguousTopology,
-                    "an internal dependency target contains a query or fragment",
-                );
-            }
-            let target = relationship.target_partname()?;
-            let Some(role) = owned_role(relationship_type) else {
-                return refusal(
-                    SlideCopyRefusal::UnsupportedRelationship,
-                    "an internal dependency relationship is outside the supported copy closure",
-                );
-            };
-            let target_part = package.get_part(&target)?;
-            validate_owned_target(role, target_part)?;
-            validate_owned_surface(role, target_part)?;
-            outgoing.push(target.clone());
-            queue.try_reserve(1).map_err(|source| Error::Allocation {
-                resource: "slide-copy dependency queue",
-                source,
-            })?;
-            queue.push_back(target);
-        }
-        edges.insert(name, outgoing);
-    }
+            edges.insert(name, outgoing);
+            Ok(())
+        },
+    )?;
     let reused_layout = reused_layout
         .ok_or_else(|| Error::slide_copy_refused(SlideCopyRefusal::AmbiguousTopology))?;
     Ok((
@@ -1225,51 +1116,55 @@ pub(super) fn available_copy_name_avoiding(
     max_candidates: usize,
     reserved: &HashSet<PartNameKey>,
 ) -> Result<PackURI> {
+    next_part_name(
+        source,
+        "copy",
+        &mut 0,
+        package.part_count().min(max_candidates).saturating_add(1),
+        &|candidate| {
+            package.validate_new_part_name(candidate).is_ok()
+                && !reserved.contains(&PartNameKey::from(candidate))
+        },
+    )
+}
+
+/// Replace our own numeric suffix when copying a copy. A batch can carry the
+/// last number forward without probing every name issued so far.
+pub(super) fn next_part_name(
+    source: &PackURI,
+    label: &str,
+    counter: &mut usize,
+    attempts: usize,
+    available: &dyn Fn(&PackURI) -> bool,
+) -> Result<PackURI> {
     let value = source.as_str();
-    let (stem, extension) = value
+    let (mut stem, extension) = value
         .rfind('.')
-        .map_or((value, ""), |position| value.split_at(position));
-    let candidate_count = package
-        .part_count()
-        .checked_add(1)
-        .ok_or_else(|| invalid("slide-copy candidate count overflow"))?
-        .min(
-            max_candidates
-                .checked_add(1)
-                .ok_or_else(|| invalid("slide-copy candidate limit overflow"))?,
-        );
-    let decimal_digits = (usize::BITS as usize)
-        .checked_mul(30_103)
-        .and_then(|bits| bits.checked_div(100_000))
-        .and_then(|digits| digits.checked_add(1))
-        .ok_or_else(|| invalid("slide-copy index digit bound overflow"))?;
-    for index in 1..=candidate_count {
-        let capacity = stem
-            .len()
-            .checked_add("-copy".len())
-            .and_then(|length| length.checked_add(decimal_digits))
-            .and_then(|length| length.checked_add(extension.len()))
-            .ok_or_else(|| invalid("slide-copy candidate part-name length overflow"))?;
-        let mut value = String::new();
-        value
-            .try_reserve_exact(capacity)
-            .map_err(|source| Error::Allocation {
-                resource: "slide-copy candidate part name",
-                source,
-            })?;
-        write!(&mut value, "{stem}-copy{index}{extension}")
-            .map_err(|error| invalid(format!("cannot format slide-copy part name: {error}")))?;
-        let candidate = PackURI::new(value).map_err(Error::Uri)?;
-        if package.validate_new_part_name(&candidate).is_ok()
-            && (reserved.is_empty() || !reserved.contains(&PartNameKey::from(&candidate)))
-        {
+        .filter(|&i| !value[i..].contains('/'))
+        .map_or((value, ""), |i| value.split_at(i));
+    while let Some((prefix, suffix)) = stem.rsplit_once('-')
+        && !prefix.ends_with('/')
+        && let Some(n) = suffix
+            .strip_prefix("copy")
+            .or_else(|| suffix.strip_prefix("transfer"))
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+    {
+        stem = prefix;
+    }
+    for _ in 0..attempts {
+        *counter = counter
+            .checked_add(1)
+            .ok_or_else(|| invalid("part name space exhausted"))?;
+        let candidate =
+            PackURI::new(format!("{stem}-{label}{counter}{extension}")).map_err(Error::Uri)?;
+        if available(&candidate) {
             return Ok(candidate);
         }
     }
-    refusal(
+    Err(Error::slide_copy_refused(
         SlideCopyRefusal::AmbiguousTopology,
-        "the deterministic copy part-name space is exhausted",
-    )
+    ))
 }
 
 pub(super) fn validate_registered_layout(
@@ -1295,7 +1190,7 @@ pub(super) fn validate_registered_layout(
     }
 }
 
-fn validate_slide_ids(slides: &[Slide]) -> Result<()> {
+pub(super) fn validate_slide_ids(slides: &[Slide]) -> Result<()> {
     if slides
         .iter()
         .any(|slide| !(MIN_SLIDE_ID..=MAX_SLIDE_ID).contains(&slide.id))
@@ -1309,65 +1204,51 @@ fn validate_slide_ids(slides: &[Slide]) -> Result<()> {
 }
 
 pub(super) fn next_slide_id(slides: &[Slide]) -> Result<u32> {
-    let maximum = slides.iter().map(|slide| slide.id).max().unwrap_or(255);
+    let maximum = slides
+        .iter()
+        .map(Slide::id)
+        .max()
+        .unwrap_or(MIN_SLIDE_ID - 1);
     if maximum < MAX_SLIDE_ID {
-        return maximum
-            .checked_add(1)
-            .ok_or_else(|| invalid("slide-copy slide ID overflow"));
+        return Ok(maximum + 1);
     }
-    let mut used = Vec::new();
-    used.try_reserve_exact(slides.len())
-        .map_err(|source| Error::Allocation {
-            resource: "slide-copy used slide IDs",
-            source,
-        })?;
-    used.extend(slides.iter().map(|slide| slide.id));
-    used.sort_unstable();
-    let mut candidate = MIN_SLIDE_ID;
-    for value in used {
-        if value == candidate {
-            candidate = candidate
-                .checked_add(1)
-                .ok_or_else(|| invalid("slide-copy slide ID overflow"))?;
-        } else if value > candidate {
-            return Ok(candidate);
-        }
+    reserve_id(&mut slides.iter().map(Slide::id).collect(), MIN_SLIDE_ID)
+}
+
+/// Insertions first reserve the IDs of every physical and staged slide.
+pub(crate) fn reserve_id(used: &mut HashSet<u32>, mut candidate: u32) -> Result<u32> {
+    if used.len() >= (MAX_SLIDE_ID - MIN_SLIDE_ID + 1) as usize {
+        return Err(Error::slide_copy_refused(
+            SlideCopyRefusal::AmbiguousTopology,
+        ));
     }
-    if candidate <= MAX_SLIDE_ID {
-        return Ok(candidate);
+    while !used.insert(candidate) {
+        candidate = if candidate == MAX_SLIDE_ID {
+            MIN_SLIDE_ID
+        } else {
+            candidate + 1
+        };
     }
-    refusal(
-        SlideCopyRefusal::AmbiguousTopology,
-        "the PresentationML slide-ID space is exhausted",
-    )
+    Ok(candidate)
 }
 
 pub(super) fn next_relationship_id(relationships: &litchi_opc::Relationships) -> Result<String> {
-    let mut used = Vec::new();
-    used.try_reserve_exact(relationships.len())
-        .map_err(|source| Error::Allocation {
-            resource: "slide-copy used presentation relationship IDs",
-            source,
-        })?;
-    used.extend(relationships.iter().filter_map(|relationship| {
-        relationship
-            .r_id()
-            .strip_prefix("rId")
-            .and_then(|value| value.parse::<u32>().ok())
-    }));
-    used.sort_unstable();
-    used.dedup();
-    let mut candidate = 1u32;
-    for value in used {
-        if value == candidate {
-            candidate = candidate
-                .checked_add(1)
-                .ok_or_else(|| Error::slide_copy_refused(SlideCopyRefusal::AmbiguousTopology))?;
-        } else if value > candidate {
-            break;
+    reserve_relationship(&mut 0, &|rid| relationships.get(rid).is_some())
+}
+
+pub(crate) fn reserve_relationship(
+    number: &mut u32,
+    used: &dyn Fn(&str) -> bool,
+) -> Result<String> {
+    loop {
+        *number = number
+            .checked_add(1)
+            .ok_or_else(|| invalid("the presentation relationship-ID space is exhausted"))?;
+        let id = format!("rId{number}");
+        if !used(&id) {
+            return Ok(id);
         }
     }
-    Ok(format!("rId{candidate}"))
 }
 
 pub(super) fn resolve_slide(snapshot: &Snapshot, key: crate::slide::Selector<'_>) -> Result<Slide> {
