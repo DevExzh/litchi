@@ -100,3 +100,34 @@ fn exceptions_and_direct_cells_override_individual_style_properties() {
         assert_eq!(last.vertical_align, Some(CellVerticalAlign::Top));
     }
 }
+
+#[test]
+fn direct_run_and_cell_properties_override_the_active_region_only() {
+    let style = r#"<w:tblStylePr w:type="firstRow"><w:rPr><w:b/><w:i/><w:color w:val="123456"/><w:sz w:val="36"/></w:rPr>
+        <w:tcPr><w:shd w:val="pct25" w:color="FF00FF" w:fill="123456"/></w:tcPr></w:tblStylePr>"#;
+    let body = r#"<w:tr><w:tc><w:tcPr><w:shd w:val="clear" w:fill="FF0000"/></w:tcPr><w:p>
+        <w:r><w:rPr><w:b w:val="0"/><w:color w:val="auto"/><w:sz w:val="22"/></w:rPr><w:t>Own</w:t></w:r>
+        <w:r><w:t>Styled</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr>"#;
+    let (t, lost) = table(style, r#"<w:tblLook w:firstRow="1"/>"#, body);
+    assert!(lost.is_empty(), "{lost:?}");
+    let cells = &t.rows[0].cells;
+    assert_eq!(cells[0].props.shading.unwrap().pattern, ShadingPattern(0));
+    let pattern = cells[1].props.shading.unwrap();
+    assert_ne!(pattern.pattern, ShadingPattern(0));
+    assert_eq!(pattern.color.unwrap().b, 255);
+    assert_eq!(pattern.fill.unwrap().b, 0x56);
+    let Block::Paragraph(p) = &cells[0].blocks[0] else {
+        panic!("missing paragraph")
+    };
+    let a = p.inlines[0].run_properties().unwrap();
+    let b = p.inlines[1].run_properties().unwrap();
+    assert_eq!(
+        (a.bold, a.italic, a.size, a.color),
+        (Some(false), Some(true), Some(22), Some(None))
+    );
+    assert_eq!(
+        (b.bold, b.italic, b.size),
+        (Some(true), Some(true), Some(36))
+    );
+    assert_eq!(b.color.flatten().unwrap().g, 0x34);
+}

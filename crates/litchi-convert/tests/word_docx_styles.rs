@@ -131,7 +131,7 @@ fn cells_take_the_text_formatting_of_their_table_style() {
         &document,
         "/word/styles.xml",
         "</w:style>",
-        r#"<w:tblStylePr w:type="firstRow"><w:rPr><w:i/></w:rPr></w:tblStylePr></w:style>"#,
+        r#"<w:tblStylePr w:type="firstRow"><w:rPr><w:i/><w:sz w:val="32"/><w:color w:val="124578"/></w:rPr></w:tblStylePr></w:style>"#,
     );
     for target in TARGETS {
         let converted = convert(&source, target, &Options::new()).unwrap();
@@ -140,7 +140,7 @@ fn cells_take_the_text_formatting_of_their_table_style() {
             count: 1,
         };
         assert!(
-            converted
+            !converted
                 .report
                 .findings()
                 .iter()
@@ -153,7 +153,7 @@ fn cells_take_the_text_formatting_of_their_table_style() {
             for (text, spacing) in [("plain", "\\sa0"), ("styled", "\\sa80")] {
                 let (before, _) = rtf.split_once(&format!(" {text}")).unwrap();
                 let (_, controls) = before.rsplit_once("\\pard").unwrap();
-                for control in ["\\li300", spacing, "\\b1"] {
+                for control in ["\\li300", spacing, "\\b1", "\\i1", "\\fs32"] {
                     assert!(controls.contains(control), "{controls}");
                 }
             }
@@ -181,6 +181,9 @@ fn cells_take_the_text_formatting_of_their_table_style() {
                 panic!("{target:?}: a run");
             };
             assert_eq!(run.bold, Some(true), "{target:?}");
+            assert_eq!(run.italic, Some(true), "{target:?}");
+            assert_eq!(run.size, Some(32), "{target:?}");
+            assert_eq!(run.color.flatten().unwrap().g, 0x45, "{target:?}");
         }
     }
 }
@@ -352,6 +355,7 @@ fn a_custom_note_mark_replaced_by_a_number_is_reported() {
         );
     }
 }
+
 #[test]
 fn inherited_table_fill_and_borders_survive_conversion() {
     use litchi_convert::OnLoss;

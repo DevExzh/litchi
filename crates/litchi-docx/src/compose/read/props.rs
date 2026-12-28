@@ -56,7 +56,7 @@ fn number<T: std::str::FromStr>(value: Option<&str>) -> Option<T> {
     value?.trim().parse().ok()
 }
 
-fn color(value: Option<&str>) -> Option<Option<RGBColor>> {
+pub(super) fn color(value: Option<&str>) -> Option<Option<RGBColor>> {
     match value? {
         "auto" => Some(None),
         hex => parse_hex(hex).map(Some),

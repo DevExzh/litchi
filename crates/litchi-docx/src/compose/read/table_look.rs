@@ -1,6 +1,10 @@
 //! Cell formatting from the default or named table style and its regions.
 
 mod regions;
+mod text;
+
+pub(super) use text::Overrides;
+use text::Text;
 
 use super::dom::Node;
 use super::props::{self, enabled};
@@ -10,12 +14,13 @@ use crate::compose::{
 };
 use regions::{Bands, Look, ORDER};
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 struct Format {
     borders: TableBorders,
     margins: CellMargins,
     fill: Option<Shading>,
     align: Option<CellVerticalAlign>,
+    text: Text,
     lost: bool,
 }
 
@@ -65,8 +70,17 @@ impl Format {
             });
         }
         if conditional {
+            if let Some(run) = part.child("rPr") {
+                format.text = Text::read(run);
+            }
             format.lost |= part.elements().any(|p| match p.name() {
                 "trPr" | "tcPr" => false,
+                "rPr" => p.elements().any(|v| {
+                    !matches!(
+                        v.name(),
+                        "b" | "bCs" | "i" | "iCs" | "sz" | "szCs" | "color"
+                    )
+                }),
                 "tblPr" => p
                     .elements()
                     .any(|v| !matches!(v.name(), "tblBorders" | "tblCellMar" | "shd")),
@@ -93,6 +107,7 @@ impl Format {
         self.margins = layer.margins.over(self.margins);
         self.fill = layer.fill.or(self.fill);
         self.align = layer.align.or(self.align);
+        self.text.overlay(&layer.text);
         self.lost |= layer.lost;
     }
 }
@@ -105,6 +120,9 @@ struct Regions {
 
 impl Regions {
     fn add(&mut self, index: usize, format: &Format) {
+        if *format == Format::default() {
+            return;
+        }
         let pos = self.layers.partition_point(|(i, _)| *i < index);
         if let Some((_, old)) = self.layers.get_mut(pos).filter(|(i, _)| *i == index) {
             old.overlay(format);
@@ -221,6 +239,8 @@ impl Reader<'_, '_> {
                     ex.borders = ex.borders.for_cell(TableBorders::default(), edges);
                     fmt.overlay(&ex);
                 }
+                self.table_text
+                    .apply(fmt.text, &mut cell.blocks, &self.model.styles);
                 let direct = &mut cell.props;
                 direct.borders = direct.borders.over(fmt.borders);
                 direct.margins = direct.margins.over(fmt.margins);
