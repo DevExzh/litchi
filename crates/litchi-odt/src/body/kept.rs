@@ -144,7 +144,14 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
             continue;
         }
         let name = tag.name();
-        let resolved = prefixes.resolve(name.as_ref());
+        let resolved = if root == Kind::Annotation && depth == 0 {
+            node.body
+                .comment_element(range.start + start, name.as_ref())
+        } else {
+            prefixes
+                .resolve(name.as_ref())
+                .or_else(|| node.scoped_marker(&tag))
+        };
         if let Some((ns, local)) = resolved
             && super::text::separates_spaces(ns, local)
         {
@@ -461,13 +468,8 @@ impl Walk {
 }
 
 /// Encode `text` with the kept elements spliced in at their offsets.
-pub(super) fn encode(
-    out: &mut String,
-    prefixes: &super::xml::Prefixes,
-    content: &str,
-    text: &str,
-    kept: &[Kept],
-) {
+pub(super) fn encode(out: &mut String, node: Node<'_>, text: &str, kept: &[Kept]) {
+    let prefixes = node.body().prefixes();
     if kept.is_empty() {
         super::xml::encode_text(out, prefixes, text);
         return;
@@ -484,7 +486,7 @@ pub(super) fn encode(
             super::xml::encode_text(out, prefixes, &text[written..cursor]);
             written = cursor;
         }
-        out.push_str(&content[element.range.clone()]);
+        node.keep_element(out, element.range.clone());
     }
     if written < text.len() {
         super::xml::encode_text(out, prefixes, &text[written..]);
@@ -521,10 +523,10 @@ mod tests {
         let mut inner = String::new();
         if matches!(kind, Kind::Cell | Kind::ListItem | Kind::TextBox) {
             inner.push_str("<text:p>");
-            encode(&mut inner, view.prefixes(), &content, text, &kept);
+            encode(&mut inner, node, text, &kept);
             inner.push_str("</text:p>");
         } else {
-            encode(&mut inner, view.prefixes(), &content, text, &kept);
+            encode(&mut inner, node, text, &kept);
         }
         let after = format!(
             "{}{inner}{}",

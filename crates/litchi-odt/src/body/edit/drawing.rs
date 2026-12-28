@@ -148,9 +148,8 @@ fn tag(out: &mut String, lead: &str, prefix: &str, local: &str) {
 /// markers beyond the new text are clamped by the last paragraph's encoder.
 pub(super) fn paragraphs(
     out: &mut String,
-    p: &super::Prefixes,
+    target: Node<'_>,
     style: Option<&str>,
-    content: &str,
     text: &str,
     kept: &[super::Kept],
 ) {
@@ -169,7 +168,7 @@ pub(super) fn paragraphs(
         for marker in here.iter_mut() {
             marker.offset -= start;
         }
-        super::render_kept_paragraph(out, p, style, content, line, here);
+        super::render_kept_paragraph(out, target, style, line, here);
         rest = later;
         start = end + 1;
     }

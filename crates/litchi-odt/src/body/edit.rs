@@ -1464,18 +1464,18 @@ fn render_paragraph(out: &mut String, prefixes: &Prefixes, style: Option<&str>, 
 /// [`render_paragraph`] with the elements a text set keeps.
 fn render_kept_paragraph(
     out: &mut String,
-    prefixes: &Prefixes,
+    target: Node<'_>,
     style: Option<&str>,
-    content: &str,
     text: &str,
     kept: &[Kept],
 ) {
+    let prefixes = target.body().prefixes();
     prefixes.tag(out, "<", Ns::Text, "p", "");
     if let Some(style) = style {
         push_attribute(out, prefixes, Ns::Text, "style-name", style);
     }
     close_element(out, prefixes, Ns::Text, "p", &mut |out| {
-        super::kept::encode(out, prefixes, content, text, kept);
+        super::kept::encode(out, target, text, kept);
     });
 }
 
@@ -2440,7 +2440,7 @@ fn node_splices(
         if kind == Kind::Cell
             && let Some(style) = &edit.cell_paragraph
         {
-            render_kept_paragraph(&mut bytes, prefixes, Some(style), content, text, &edit.kept);
+            render_kept_paragraph(&mut bytes, target, Some(style), text, &edit.kept);
         } else {
             let style = edit.cell_paragraph.as_deref();
             whole_content(
@@ -2480,7 +2480,7 @@ fn whole_content(
     let content = body.content();
     match target.kind() {
         Kind::Paragraph | Kind::Heading | Kind::Span | Kind::Hyperlink => {
-            super::kept::encode(out, prefixes, content, text, kept);
+            super::kept::encode(out, target, text, kept);
         },
         Kind::Cell | Kind::ListItem | Kind::TextBox => {
             let style = target
@@ -2488,9 +2488,9 @@ fn whole_content(
                 .find(|child| matches!(child.kind(), Kind::Paragraph | Kind::Heading))
                 .and_then(Node::style_name);
             if target.kind() == Kind::TextBox && text.contains('\n') {
-                drawing::paragraphs(out, prefixes, style.as_deref(), content, text, kept);
+                drawing::paragraphs(out, target, style.as_deref(), text, kept);
             } else {
-                render_kept_paragraph(out, prefixes, style.as_deref(), content, text, kept);
+                render_kept_paragraph(out, target, style.as_deref(), text, kept);
             }
         },
         Kind::Footnote | Kind::Endnote => {
@@ -2504,7 +2504,7 @@ fn whole_content(
             prefixes.tag(out, "<", Ns::Text, "note-body", ">");
             let style = target.children().next().and_then(Node::style_name);
             let style = note_style.or(style.as_deref());
-            render_kept_paragraph(out, prefixes, style, content, text, kept);
+            render_kept_paragraph(out, target, style, text, kept);
             prefixes.tag(out, "</", Ns::Text, "note-body", ">");
         },
         Kind::Annotation => {

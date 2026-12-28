@@ -145,11 +145,7 @@ impl<'a> Body<'a> {
         })
     }
 
-    pub(in crate::body) fn comment_element<'n>(
-        self,
-        at: usize,
-        name: &'n [u8],
-    ) -> Option<(Ns, &'n [u8])> {
+    pub(in crate::body) fn comment_element(self, at: usize, name: &[u8]) -> Option<(Ns, &[u8])> {
         let local = xml::tag_name_local(name);
         let prefix = std::str::from_utf8(name)
             .ok()?
@@ -162,5 +158,26 @@ impl<'a> Body<'a> {
             .into_iter()
             .find(|n| n.uri() == uri)
             .map(|ns| (ns, local))
+    }
+}
+
+impl Node<'_> {
+    /// A text replacement removes the wrappers around kept markers.
+    pub(in crate::body) fn keep_element(self, out: &mut String, range: Range<usize>) {
+        let raw = &self.body().content()[range.clone()];
+        if matches!(
+            xml::tag_name_local(xml::tag_name(raw).as_bytes()),
+            b"annotation" | b"annotation-end"
+        ) {
+            let mut marker = raw.to_owned();
+            let dest = Destination {
+                at: self.range().start + 1,
+                copy: None,
+            };
+            dest.carry(self.body(), range, &mut marker);
+            out.push_str(&marker);
+        } else {
+            out.push_str(raw);
+        }
     }
 }
