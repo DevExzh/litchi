@@ -268,6 +268,16 @@ impl File {
                 #[cfg(any(feature = "doc", feature = "pptx"))]
                 if mode == BatchMode::BestEffort
                     && best_effort::starts(self, edit, &item)
+                    && {
+                        #[cfg(feature = "pptx")]
+                        {
+                            !appends.buffered()
+                        }
+                        #[cfg(not(feature = "pptx"))]
+                        {
+                            true
+                        }
+                    }
                     && items.peek().is_some_and(|(n, next)| {
                         *n < limits.max_operations() && best_effort::candidate(self, next)
                     })

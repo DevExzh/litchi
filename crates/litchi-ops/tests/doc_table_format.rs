@@ -1,8 +1,12 @@
 //! Direct table formatting through existing DOC paths.
 #![cfg(feature = "doc")]
 
+#[path = "doc_table_format/add.rs"]
+mod add;
 #[path = "doc_table_format/compatibility.rs"]
 mod compatibility;
+#[path = "doc_table_format/dump.rs"]
+mod dump;
 
 use std::io::Cursor;
 

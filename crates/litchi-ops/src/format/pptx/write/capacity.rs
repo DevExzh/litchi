@@ -90,6 +90,9 @@ impl Pptx {
         node: NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
+        if let Some(from) = node.copy_source() {
+            return self.copy_element(parent, &node, from, limits);
+        }
         if !self.slide_batch_full() {
             return self.add_ordered(parent, node, limits);
         }

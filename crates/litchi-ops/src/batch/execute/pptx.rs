@@ -20,8 +20,20 @@ pub(super) struct Appends<'i> {
     retry: std::vec::IntoIter<BatchItem<'i>>,
 }
 
+fn copy(item: &BatchItem<'_>) -> bool {
+    item.from.is_some()
+        && item.parent.as_deref() == Some("/")
+        && Verb::of(item) == Verb::Add
+        && item.validate().is_ok()
+        && super::fields(item, &["parent", "from", "index", "props"]).is_ok()
+        && item.props.as_ref().is_none_or(|props| {
+            props.len() <= 1 && props.iter().all(|(k, _)| k.eq_ignore_ascii_case("name"))
+        })
+}
+
 fn run(item: &BatchItem<'_>) -> bool {
-    Verb::of(item) == Verb::Add
+    item.from.is_none()
+        && Verb::of(item) == Verb::Add
         && item.parent.is_some()
         && item
             .kind
@@ -121,22 +133,24 @@ impl<'i> Appends<'i> {
                 best_effort::shapes(edit, &group, options, results, known)?;
                 continue;
             }
-            if run(&item)
-                && source
-                    .peek()
-                    .is_some_and(|(i, next)| *i < limit && run(next) && next.parent == item.parent)
+            let copies = copy(&item);
+            let append = if copies { copy } else { run };
+            if append(&item)
+                && source.peek().is_some_and(|(i, next)| {
+                    *i < limit && append(next) && next.parent == item.parent
+                })
                 && fits(&item, &mut remaining)
             {
                 let mut group = vec![item];
                 while let Some((_, next)) = source.next_if(|(i, next)| {
                     *i < limit
-                        && run(next)
+                        && append(next)
                         && next.parent == group[0].parent
                         && fits(next, &mut remaining)
                 }) {
                     group.push(next);
                 }
-                if options.mode == BatchMode::BestEffort {
+                if options.mode == BatchMode::BestEffort && !copies {
                     best_effort::shapes(edit, &group, options, results, Vec::new())?;
                 } else if group.len() == 1 || publish(edit, &group, results)? == 0 {
                     self.first = first;
@@ -147,6 +161,9 @@ impl<'i> Appends<'i> {
             // The paired splice only fills empty shapes. A box that
             // already supplies its text cannot start or extend a pair.
             let pairable = |add: &BatchItem<'_>| {
+                if copies {
+                    return copy(add);
+                }
                 shape(add)
                     && (options.mode == BatchMode::Atomic
                         || !add.props.as_ref().is_some_and(|props| {
@@ -159,7 +176,7 @@ impl<'i> Appends<'i> {
                 || !source
                     .peek()
                     .is_some_and(|(i, next)| *i < limit && text(next))
-                || !edit.starts_pptx_shapes(&item)
+                || (!copies && !edit.starts_pptx_shapes(&item))
                 || !fits(&item, &mut remaining)
             {
                 return Ok(Some((first, item)));
@@ -178,7 +195,7 @@ impl<'i> Appends<'i> {
             }
             // An unpaired final add can still start an ordinary append group.
             let paired = group.len() / 2 * 2;
-            let count = if paired > 0 && options.mode == BatchMode::BestEffort {
+            let count = if paired > 0 && options.mode == BatchMode::BestEffort && !copies {
                 // Consume the pair even if it cannot join, so the next set
                 // cannot read past a buffered, unpaired add.
                 best_effort::shapes(edit, &group[..paired], options, results, Vec::new())?;

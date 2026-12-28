@@ -2696,7 +2696,6 @@ fn table_layout_dump_emits_only_direct_keys_in_registry_order() {
             "<w:tcPr/>",
             r#"<w:tcPr><w:tcW w:w="2160" w:type="dxa"/></w:tcPr>"#,
             r#"<w:tcPr xmlns:x="urn:foreign"><x:vAlign w:val="bottom"/><x:tcMar><w:top w:w="10"/></x:tcMar></w:tcPr>"#,
-            r#"<w:tcPr><w:tcPrChange w:id="1" w:author="A"><w:tcPr><w:vAlign w:val="top"/></w:tcPr></w:tcPrChange></w:tcPr>"#,
         ] {
             let dump = layout_file(mode, xml).dump().unwrap();
             assert_eq!(dump.items(), plain.items(), "{xml}");

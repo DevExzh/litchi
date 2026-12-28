@@ -475,3 +475,21 @@ fn formatting_does_not_restart_a_full_doc_append_group() {
             == source.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn a_retried_slide_copy_sees_only_the_text_before_it() {
+    let file = deck();
+    let commands = items(
+        r#"[
+        {"command":"add","parent":"/","from":"/slide[1]"},
+        {"command":"set","path":"/slide[2]/shape[1]","props":{"text":"before copy"}},
+        {"command":"add","parent":"/","from":"/slide[2]"},
+        {"command":"set","path":"/slide[3]/shape[2]","props":{"text":"other"}},
+        {"command":"set","path":"/slide[2]/shape[1]","props":{"text":"after copy"}}
+    ]"#,
+    );
+    compare(&file, &commands, Unsupported::Refuse);
+    let batch = file.batch(&commands, BatchMode::BestEffort).unwrap();
+    let copied = batch.file().get("/slide[3]/shape[1]").unwrap();
+    assert_eq!(copied.view().text().unwrap().unwrap(), "before copy");
+}
