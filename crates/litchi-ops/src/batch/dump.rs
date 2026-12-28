@@ -46,6 +46,7 @@ mod sorts;
     feature = "odt",
     feature = "ods",
     feature = "pptx",
+    feature = "odp",
     feature = "xlsx"
 ))]
 mod trial;

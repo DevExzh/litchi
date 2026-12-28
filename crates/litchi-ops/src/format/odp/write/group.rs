@@ -1,0 +1,114 @@
+//! Resolve a group's members before changing any of their positions.
+use super::{
+    Change, Kind, Node, Odp, Placement, SemanticLimits, WriteCommit, admit, connector,
+    drawing_path, unsupported_target,
+};
+use crate::{Code, Error, NewNode, Result};
+use litchi_odp::scene::ObjectKind;
+
+pub(super) fn addition(
+    file: &Odp,
+    page: usize,
+    node: &NewNode<'_>,
+    limits: &SemanticLimits,
+) -> Result<Change> {
+    if !matches!(node.placement(), None | Some(Placement::End)) {
+        return Err(unsupported_target(
+            "a group replaces its last member in drawing order",
+        ));
+    }
+    let values = admit(file, None, Kind::Group, node.props(), limits)?;
+    let text = values.members.ok_or_else(|| {
+        Error::new(Code::MissingProperty, "a group needs shapes").with_property_wire("shapes")
+    })?;
+    let drawings = file.scene()?.pages()[page].objects();
+    let wire = node
+        .props()
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("shapes"))
+        .map_or("shapes", |(key, _)| key.as_str());
+    let invalid = || {
+        Error::new(
+            Code::InvalidValue,
+            "supply at least two distinct drawing positions or paths on this slide",
+        )
+        .with_property_wire(wire)
+    };
+    let mut members = Vec::new();
+    // A predicate in a path can contain a comma.
+    let mut depth = 0usize;
+    for item in text.split(|c| {
+        match c {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            _ => {},
+        }
+        c == ',' && depth == 0
+    }) {
+        if members.len() >= drawings.len() {
+            return Err(invalid());
+        }
+        members.push(connector::resolve(file, drawings, page, item.trim()).ok_or_else(invalid)?);
+    }
+    members.sort_unstable();
+    if members.len() < 2 || members.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(invalid());
+    }
+    if !file.scene()?.can_reparent(
+        file.content_xml()?,
+        &mut members.iter().map(|&i| &drawings[i]),
+    ) {
+        return Err(super::add_property(
+            wire,
+            "grouping would change a drawing hyperlink or animation",
+        ));
+    }
+    Ok(Change::Group {
+        page,
+        members,
+        name: values.name,
+    })
+}
+
+pub(super) fn add(
+    file: &Odp,
+    parent: &Node<'_>,
+    page: usize,
+    node: &NewNode<'_>,
+    limits: &SemanticLimits,
+) -> Result<(WriteCommit, crate::path::Path<'static>)> {
+    let mut change = addition(file, page, node, limits)?;
+    let Change::Group { members, .. } = &mut change else {
+        unreachable!("group addition")
+    };
+    let objects = file.scene()?.pages()[page].objects();
+    let normalize = parent.scene().can_reorder(file.content_xml()?, objects);
+    let order = if normalize {
+        super::stack::effective(&mut objects.iter(), &[])
+    } else {
+        (0..objects.len()).collect()
+    };
+    let mut before = Vec::new();
+    let mut positions = vec![0; objects.len()];
+    for (rank, &i) in order.iter().enumerate() {
+        positions[i] = rank;
+        if normalize && objects[i].z_index().is_some() {
+            // Explicit positions belong to the old list. Both the new group
+            // and its members will now use their own XML order.
+            before.push(super::stack::index(page, i, None));
+        }
+    }
+    for i in members.iter_mut() {
+        *i = positions[*i];
+    }
+    members.sort_unstable();
+    let ordinal = order[..members[members.len() - 1]]
+        .iter()
+        .enumerate()
+        .filter(|(rank, i)| {
+            objects[**i].kind() == ObjectKind::Group && members.binary_search(rank).is_err()
+        })
+        .count();
+    let commit = super::stack::write(file, page, order, &before, vec![change], limits)?;
+    Ok((commit, drawing_path(parent, Kind::Group, ordinal)))
+}
