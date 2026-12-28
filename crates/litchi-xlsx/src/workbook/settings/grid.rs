@@ -201,19 +201,27 @@ impl Package {
         let main = guard::owner(self.opc())?;
         let name = &tab.name;
         let owner = &tab.part_uri;
-        if !exclusively_owned(self.opc(), [owner])? {
+        let mut parts = std::collections::HashMap::new();
+        if band.is_some() {
+            parts.insert(owner.as_str().to_ascii_lowercase(), false);
+        } else if !exclusively_owned(self.opc(), [owner])? {
             return Err(unsupported("shared worksheet ownership"));
         }
         for rel in self.opc().get_part(owner)?.rels().iter() {
             match rel.reltype().rsplit('/').next().unwrap_or_default() {
                 "hyperlink" | "printerSettings" => {},
-                "ctrlProp" if band.is_some() => {},
                 "pivotTable" if band.is_some() => {
                     let part = self.opc().get_part(&rel.target_partname()?)?;
                     shift.pivot_location(part.blob())?;
                 },
-                "table" | "comments" | "vmlDrawing" | "drawing"
-                    if band.is_some() && live.is_empty() => {},
+                "table" | "comments" | "vmlDrawing" | "drawing" | "ctrlProp"
+                    if band.is_some() && live.is_empty() =>
+                {
+                    let key = rel.target_partname()?.as_str().to_ascii_lowercase();
+                    if parts.insert(key, false).is_some() {
+                        return Err(unsupported("duplicate worksheet relationship"));
+                    }
+                },
                 "table" => return Err(unsupported("cannot shift a worksheet table")),
                 "comments" | "vmlDrawing" => {
                     return Err(unsupported("cannot shift comments or VML anchors"));
@@ -232,8 +240,9 @@ impl Package {
                 },
             }
         }
-        markup::check_parts(self.opc(), sheets, sheet, shift)?;
-        let mut changed = band.is_some() && shift.related(self, &mut staged, owner, name)?;
+        markup::check_parts(self.opc(), sheets, sheet, shift, &parts)?;
+        let mut changed =
+            band.is_some() && shift.related(self, &mut staged, owner, name, &mut parts)?;
         let mut strings = raw::strings::edit::References::default();
         let sst = book.inner.shared_strings_uri.as_ref().filter(|_| !insert);
         for ws in sheets {

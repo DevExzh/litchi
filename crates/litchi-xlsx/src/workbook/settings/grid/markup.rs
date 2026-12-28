@@ -42,25 +42,16 @@ pub(super) fn extension(uri: &[u8], name: &[u8], workbook: bool, empty: bool) ->
     Err("unsupported extension or alternate markup")
 }
 
+#[inline(never)]
 pub(super) fn check_parts(
     opc: &litchi_opc::OpcPackage,
     sheets: &[Arc<SheetData>],
     sheet: usize,
     shift: Shift<'_>,
+    local: &std::collections::HashMap<String, bool>,
 ) -> crate::Result<()> {
     let name = sheets.get(sheet).map_or("", |sheet| sheet.name.as_str());
     let moves = |area| shift.moves(area);
-    let mut local = std::collections::HashSet::new();
-    if shift.band.is_some() {
-        for rel in opc.get_part(&sheets[sheet].part_uri)?.rels().iter() {
-            if matches!(
-                rel.reltype().rsplit('/').next(),
-                Some("drawing" | "vmlDrawing" | "ctrlProp")
-            ) {
-                local.insert(rel.target_partname()?.as_str().to_ascii_lowercase());
-            }
-        }
-    }
     for part in opc.iter_parts() {
         let ty = part.content_type();
         if shift.band.is_some() {
@@ -113,7 +104,7 @@ pub(super) fn check_parts(
                     .any(|key| memchr::memmem::find(bytes, key).is_some())
             {
                 let owner = (!ty.contains("chart"))
-                    .then(|| local.contains(&part.partname().as_str().to_ascii_lowercase()));
+                    .then(|| local.contains_key(&part.partname().as_str().to_ascii_lowercase()));
                 shift.links(bytes, name, owner).map_err(|_| {
                     unsupported(if ty.contains("chart") {
                         "chart reference"

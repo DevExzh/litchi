@@ -45,12 +45,14 @@ impl Shift<'_> {
         })
     }
 
+    #[inline(never)]
     pub(super) fn related(
         self,
         package: &crate::Package,
         staged: &mut Staged,
         owner: &PackURI,
         sheet: &str,
+        parts: &mut std::collections::HashMap<String, bool>,
     ) -> Result<bool> {
         let mut changed = false;
         let opc = package.opc();
@@ -66,19 +68,12 @@ impl Shift<'_> {
             }
             .ok()
         };
-        let mut parts = std::collections::HashMap::new();
         for rel in opc.get_part(owner)?.rels().iter() {
             let kind = rel.reltype().rsplit('/').next().unwrap_or_default();
             if !matches!(kind, "table" | "drawing" | "comments" | "vmlDrawing") {
                 continue;
             }
             let name = rel.target_partname()?;
-            if parts
-                .insert(name.as_str().to_ascii_lowercase(), false)
-                .is_some()
-            {
-                return Err(unsupported("duplicate worksheet relationship"));
-            }
             let bytes = staged.blob(&name)?;
             // Markers inside compatibility branches were checked in both
             // alternatives by the read-only link pass.
@@ -105,20 +100,22 @@ impl Shift<'_> {
                 changed |= staged.replace_blob(&name, updated)?;
             }
         }
-        if !parts.is_empty() {
-            for rel in crate::part_edit::internal_links(opc) {
-                // A fragment-only link navigates within the workbook. Its
-                // destination was checked by moved_link before this pass.
-                if rel.target_ref().starts_with('#') && rel.reltype().ends_with("/hyperlink") {
-                    continue;
-                }
-                if let Some(seen) =
-                    parts.get_mut(&rel.target_partname()?.as_str().to_ascii_lowercase())
-                    && std::mem::replace(seen, true)
-                {
-                    return Err(unsupported("shared drawing, comment or table ownership"));
-                }
+        for rel in crate::part_edit::internal_links(opc) {
+            // A fragment-only link navigates within the workbook. Its
+            // destination was checked by moved_link before this pass.
+            if rel.target_ref().starts_with('#') && rel.reltype().ends_with("/hyperlink") {
+                continue;
             }
+            if let Some(seen) = parts.get_mut(&rel.target_partname()?.as_str().to_ascii_lowercase())
+                && std::mem::replace(seen, true)
+            {
+                return Err(unsupported(
+                    "shared worksheet, drawing, comment or table ownership",
+                ));
+            }
+        }
+        if parts.values().any(|seen| !seen) {
+            return Err(unsupported("missing worksheet or related part owner"));
         }
         for part in opc
             .iter_parts()
@@ -417,6 +414,37 @@ mod tests {
         assert!(edit(0, "A4:Z4").unwrap().diagnostics().changed());
         assert!(matches!(
             edit(1, "A1"),
+            Err(crate::Error::InternalLink { .. })
+        ));
+    }
+
+    #[test]
+    fn cell_hyperlink_fragment_is_not_a_worksheet_owner() {
+        let package = crate::Package::new().unwrap();
+        let uri = package.workbook_ref().inner.sheets[0].part_uri.clone();
+        let mut edit = package.edit_opc().unwrap();
+        edit.update(|opc| {
+            opc.get_part_mut(&uri)?.rels_mut().get_or_add(
+                litchi_opc::constants::relationship_type::HYPERLINK,
+                "#Sheet1!A1",
+            );
+            Ok(())
+        })
+        .unwrap();
+        let book = edit.commit().unwrap().into_package();
+        let shift = |at| {
+            book.edit_grid(
+                0,
+                super::super::Change::Cells {
+                    area: Rect::from_a1(at).unwrap(),
+                    up: true,
+                },
+                crate::EditOptions::default(),
+            )
+        };
+        assert!(shift("B2").is_ok());
+        assert!(matches!(
+            shift("A1"),
             Err(crate::Error::InternalLink { .. })
         ));
     }

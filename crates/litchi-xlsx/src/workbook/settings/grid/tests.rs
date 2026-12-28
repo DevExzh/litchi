@@ -247,7 +247,7 @@ fn formula_dependencies_outside_the_selected_sheet_are_checked() {
             xml.as_bytes().to_vec(),
         )));
         assert!(
-            super::markup::check_parts(&pkg, &[], 0, ROW_BEFORE_2).is_err(),
+            super::markup::check_parts(&pkg, &[], 0, ROW_BEFORE_2, &Default::default()).is_err(),
             "{xml}"
         );
     }
@@ -290,7 +290,7 @@ fn shape_links_are_refused_only_if_their_cells_move() {
             .unwrap()
             .rels_mut()
             .get_or_add_ext_rel(constants::relationship_type::HYPERLINK, target);
-        match super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2) {
+        match super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2, &Default::default()) {
             Ok(()) => assert!(!moved, "{target}"),
             Err(error) => {
                 let text = error.to_string();
@@ -530,7 +530,8 @@ fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
                 ct::SML_TABLE.to_owned(),
                 xml.into_bytes(),
             )));
-            let result = super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2);
+            let result =
+                super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2, &Default::default());
             if formula.starts_with('\'') {
                 let message = result.unwrap_err().to_string();
                 assert!(
