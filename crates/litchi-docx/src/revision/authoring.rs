@@ -45,6 +45,8 @@ pub use edit::{Commit, Diagnostics, Edit, Error, LimitKind, Patch};
 use litchi_ooxml_common::properties::time::DateTime;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::PackURI;
+#[doc(hidden)]
+pub use paragraph_moves::is_paragraph_anchor;
 
 const W_TRANSITIONAL: &[u8] = b"http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const W_STRICT: &[u8] = b"http://purl.oclc.org/ooxml/wordprocessingml/main";
@@ -1189,6 +1191,9 @@ fn parse_selected(
         }
         let resolver = reader.resolver();
         let (resolved, event) = resolver.resolve_event(event);
+        if !open_ranges.is_empty() {
+            paragraphs.observe_gap(source, begin, end, namespace_kind(&resolved), &event);
+        }
         match event {
             Event::Start(element) => {
                 reject_unknown_namespace(&resolved)?;
@@ -2379,36 +2384,9 @@ fn reject_active_markup_compatibility(
 fn is_run_track_change_child(local: &[u8]) -> bool {
     matches!(
         local,
-        b"customXml"
-            | b"smartTag"
-            | b"sdt"
-            | b"dir"
-            | b"bdo"
-            | b"r"
-            | b"proofErr"
-            | b"permStart"
-            | b"permEnd"
-            | b"bookmarkStart"
-            | b"bookmarkEnd"
-            | b"moveFromRangeStart"
-            | b"moveFromRangeEnd"
-            | b"moveToRangeStart"
-            | b"moveToRangeEnd"
-            | b"commentRangeStart"
-            | b"commentRangeEnd"
-            | b"customXmlInsRangeStart"
-            | b"customXmlInsRangeEnd"
-            | b"customXmlDelRangeStart"
-            | b"customXmlDelRangeEnd"
-            | b"customXmlMoveFromRangeStart"
-            | b"customXmlMoveFromRangeEnd"
-            | b"customXmlMoveToRangeStart"
-            | b"customXmlMoveToRangeEnd"
-            | b"ins"
-            | b"del"
-            | b"moveFrom"
-            | b"moveTo"
-    )
+        b"customXml" | b"smartTag" | b"sdt" | b"dir" | b"bdo" | b"r"
+    ) || is_run_track_change_name(local)
+        || is_paragraph_anchor(local)
 }
 
 fn classify_range(local: &[u8], namespace: NamespaceKind) -> Option<(Side, bool)> {

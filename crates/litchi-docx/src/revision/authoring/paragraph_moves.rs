@@ -22,6 +22,12 @@ pub(super) fn marker(frames: &[Frame], ns: NamespaceKind, local: &[u8]) -> Optio
         .then_some((p.id, side))
 }
 
+/// WordprocessingML range endpoints and proofing marks do not separate paragraphs.
+#[must_use]
+pub fn is_paragraph_anchor(local: &[u8]) -> bool {
+    local == b"proofErr" || crate::document::is_revision_range_marker(local)
+}
+
 #[derive(Default)]
 pub(super) struct ParagraphMoves {
     mark: Option<(usize, Side, Span, Metadata)>,
@@ -51,8 +57,36 @@ impl ParagraphMoves {
     }
 
     pub(super) fn close(&mut self, frame: &Frame, end: usize) {
-        if frame.namespace.is_word() && frame.local == b"p" {
+        if self.mark.as_ref().is_some_and(|mark| mark.0 == frame.id) {
             self.closed = Some((frame.id, end));
+        }
+    }
+
+    // The end of a paragraph move may follow zero-width markers. Leave
+    // the markers in the XML for the same join pass as an ordinary mark.
+    pub(super) fn observe_gap(
+        &mut self,
+        source: &[u8],
+        begin: usize,
+        end: usize,
+        ns: NamespaceKind,
+        event: &quick_xml::events::Event<'_>,
+    ) {
+        use quick_xml::events::Event;
+        let Some((_, position)) = &mut self.closed else {
+            return;
+        };
+        let local = match event {
+            Event::Start(e) | Event::Empty(e) => e.local_name(),
+            Event::End(e) => e.local_name(),
+            _ => return,
+        };
+        if ns.is_word()
+            && is_paragraph_anchor(local.as_ref())
+            && super::classify_range(local.as_ref(), ns).is_none()
+            && source[*position..begin].iter().all(u8::is_ascii_whitespace)
+        {
+            *position = end;
         }
     }
 
@@ -62,7 +96,7 @@ impl ParagraphMoves {
         begin: usize,
         open: &OpenRange,
     ) -> Option<RawWrapper> {
-        let (paragraph, end) = self.closed?;
+        let (paragraph, end) = self.closed.take()?;
         let (owner, side, span, metadata) = self.mark.take()?;
         if Some(paragraph) != open.parent_frame
             || owner != paragraph

@@ -155,25 +155,7 @@ pub(super) fn role(local: &[u8]) -> Option<&'static str> {
         b"sectPr" => "sectPr",
         b"sdtContent" => "sdtContent",
         b"customXml" => "customXml",
-        b"bookmarkStart"
-        | b"bookmarkEnd"
-        | b"commentRangeStart"
-        | b"commentRangeEnd"
-        | b"permStart"
-        | b"permEnd"
-        | b"proofErr"
-        | b"moveFromRangeStart"
-        | b"moveFromRangeEnd"
-        | b"moveToRangeStart"
-        | b"moveToRangeEnd"
-        | b"customXmlInsRangeStart"
-        | b"customXmlInsRangeEnd"
-        | b"customXmlDelRangeStart"
-        | b"customXmlDelRangeEnd"
-        | b"customXmlMoveFromRangeStart"
-        | b"customXmlMoveFromRangeEnd"
-        | b"customXmlMoveToRangeStart"
-        | b"customXmlMoveToRangeEnd" => "anchor",
+        name if litchi_docx::revision::authoring::is_paragraph_anchor(name) => "anchor",
         _ => return None,
     })
 }

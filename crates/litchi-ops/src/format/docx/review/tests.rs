@@ -688,3 +688,27 @@ proptest::proptest! {
         proptest::prop_assert_eq!(result.text().unwrap(),expected.join("\n"));
     }
 }
+
+#[test]
+fn a_bookmark_before_the_move_range_end_keeps_its_text_position() {
+    let anchors =
+        r#"<w:bookmarkStart w:id="55" w:name="mark"/><w:bookmarkEnd w:id="55"></w:bookmarkEnd>"#;
+    for (side, opposite, action) in [
+        ("moveFrom", "moveTo", "accept"),
+        ("moveTo", "moveFrom", "reject"),
+    ] {
+        let first = moved_paragraph(side, 1, "").replace("</w:p>", &format!("</w:p>{anchors}"));
+        let last = moved_paragraph(opposite, 4, "");
+        let file = open(
+            &format!("{first}<w:p><w:r><w:t>mid</w:t></w:r></w:p>{last}<w:p/>"),
+            false,
+        );
+        let reviewed = put(&file, "/revision[3]", "action", action);
+        let xml = doc_xml(&reviewed);
+        assert!(
+            xml.contains(&format!("<w:p>{anchors}<w:r><w:t>mid</w:t></w:r></w:p>")),
+            "{xml}"
+        );
+        assert_eq!(reviewed.query("revision").unwrap().count(), 0);
+    }
+}
