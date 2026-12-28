@@ -122,3 +122,34 @@ fn no_fill_overrides_survive_docx_and_rtf_conversion() {
         assert!(body.contains(control), "{kind} {target}: {rtf}");
     }
 }
+
+fn explicit_on_blank(path: &str) {
+    let blank = create(FileFormat::Doc)
+        .unwrap()
+        .apply(paragraph())
+        .unwrap()
+        .into_file();
+    assert_eq!(read(&blank, path, "shading"), None);
+    let explicit = blank.apply(set(path, &[("shading", "auto")])).unwrap();
+    check(explicit.file(), path, "shading", "auto");
+    let repeated = explicit
+        .file()
+        .apply(set(path, &[("shading", "auto")]))
+        .unwrap();
+    assert_eq!(
+        explicit.file().to_bytes().unwrap(),
+        repeated.file().to_bytes().unwrap()
+    );
+    let back = explicit.patch().inverse().apply(explicit.file()).unwrap();
+    assert_eq!(back.to_bytes().unwrap(), blank.to_bytes().unwrap());
+}
+
+#[test]
+fn unshaded_paragraph_can_explicitly_disable_shading() {
+    explicit_on_blank(P);
+}
+
+#[test]
+fn unshaded_run_can_explicitly_disable_shading() {
+    explicit_on_blank(R);
+}

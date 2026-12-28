@@ -354,10 +354,10 @@ impl ParagraphValue {
             Self::SnapToGrid(v) => Ok(p.use_page_setup_settings == Some(v)),
             Self::AdjustRightIndent(v) => Ok(p.adjust_right_indent == Some(v)),
             Self::Border(side, line) => Ok(decoration::border_matches(p, side, line)),
-            Self::Shading(v) => Ok(p.shading.unwrap_or_default() == v),
-            Self::Pattern(v) => Ok(p.shading.unwrap_or_default().pattern == v),
-            Self::Foreground(v) => Ok(p.shading.unwrap_or_default().foreground_color == v),
-            Self::Background(v) => Ok(p.shading.unwrap_or_default().background_color == v),
+            Self::Shading(v) => Ok(p.shading == Some(v)),
+            Self::Pattern(v) => Ok(p.shading.is_some_and(|s| s.pattern == v)),
+            Self::Foreground(v) => Ok(p.shading.is_some_and(|s| s.foreground_color == v)),
+            Self::Background(v) => Ok(p.shading.is_some_and(|s| s.background_color == v)),
             Self::Tab(None) => Ok(p.tab_stops.is_empty()),
             Self::Tab(Some(stop)) => Ok(p.tab_stops.len()
                 == values
