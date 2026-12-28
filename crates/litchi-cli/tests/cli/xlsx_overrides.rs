@@ -79,7 +79,7 @@ fn paired_overrides_allow_settings_in_every_command_mode() {
                     let types = String::from_utf8(archive.read(TYPES).unwrap()).unwrap();
                     assert_eq!(types.matches(name).count(), 1);
                     assert!(types.contains(&ty));
-                    if !mixed && !suffix.contains("CDATA") {
+                    if !suffix.contains("CDATA") {
                         assert!(types.contains(other));
                     }
                     let xml = String::from_utf8(archive.read(name).unwrap()).unwrap();

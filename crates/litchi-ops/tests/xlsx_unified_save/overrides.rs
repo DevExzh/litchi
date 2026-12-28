@@ -46,3 +46,38 @@ fn creating_app_or_theme_reconciles_unused_declarations_and_undo_restores_them()
         }
     }
 }
+
+#[test]
+fn mixed_theme_and_title_keep_unrelated_declarations_in_both_orders() {
+    let blank = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    const KEPT: &str =
+        r#"<Override PartName="/extra/unused.xml" ContentType="application/test"/><!--original-->"#;
+    let input = modify(&blank, |parts| {
+        let manifest = parts.get_mut("[Content_Types].xml").unwrap();
+        manifest.insert_str(manifest.rfind("</").unwrap(), KEPT);
+    });
+    for eager in [true, false] {
+        let file = open_bytes_owner(input.clone(), eager);
+        let mut assignments = [("theme.color.accent1", "#123456"), ("title", "Kept")];
+        for _ in 0..2 {
+            let mut props = Props::new();
+            for (key, value) in assignments {
+                props.push(Key::wire(key), value);
+            }
+            let commit = file
+                .edit(|edit| {
+                    edit.set("/", props)?;
+                    Ok(())
+                })
+                .unwrap();
+            let saved = commit.file().to_bytes().unwrap();
+            let xml = |name| String::from_utf8(member(&saved, name)).unwrap();
+            assert!(xml("[Content_Types].xml").contains(KEPT));
+            assert!(xml("docProps/core.xml").contains(">Kept<"));
+            assert!(xml("xl/theme/theme1.xml").contains("123456"));
+            let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert!(restored.to_bytes().unwrap() == input);
+            assignments.reverse();
+        }
+    }
+}

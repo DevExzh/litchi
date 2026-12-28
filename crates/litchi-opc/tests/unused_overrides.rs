@@ -398,3 +398,28 @@ fn direct_removal_keeps_unrelated_paired_mappings() {
     assert!(xml.contains(KEPT) && xml.contains("</ct:Default>"));
     assert!(!xml.contains("replace") && !xml.contains("/docProps/app.xml"));
 }
+
+#[test]
+fn adding_an_uncovered_property_part_preserves_unused_declarations() {
+    let limits = SourceLimits::default();
+    let mut package = OpcPackage::from_bytes(&source(true), limits).unwrap();
+    let name = PackURI::new("/properties/core.xml").unwrap();
+    package
+        .try_add_part(Box::new(BlobPart::new(
+            name.clone(),
+            ct::OPC_CORE_PROPERTIES.into(),
+            b"<part/>".to_vec(),
+        )))
+        .unwrap();
+    let after = package.source_content_types(limits).unwrap();
+    assert_eq!(
+        after.part_content_type(&name),
+        Some(ct::OPC_CORE_PROPERTIES)
+    );
+    assert!(
+        std::str::from_utf8(after.bytes())
+            .unwrap()
+            .contains("<!--retain-->")
+    );
+    assert!(after.has_part_override(&PackURI::new("/other.xml").unwrap()));
+}

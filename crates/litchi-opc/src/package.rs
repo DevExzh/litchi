@@ -1710,11 +1710,23 @@ impl OpcPackage {
         {
             return;
         }
+        // A property part can be added alongside a structural edit that
+        // retained unused declarations. Only probe for those on metadata
+        // creation, never for each new slide, drawing or worksheet.
+        use crate::constants::content_type as ct;
         let limits = self.read_limits;
         if self.allow_unused_overrides
-            && types.override_for(name).is_some()
+            && (types.override_for(name).is_some()
+                || (matches!(
+                    part.content_type(),
+                    ct::OPC_CORE_PROPERTIES
+                        | ct::OFC_EXTENDED_PROPERTIES
+                        | ct::OFC_CUSTOM_PROPERTIES
+                ) && types
+                    .overrides()
+                    .any(|(part, _)| !self.parts.contains_key(part))))
             && let Ok(source) = self.source_content_types(limits)
-            && source.has_part_override(name)
+            && source.unused.is_some()
             && let Ok(next) = source.with_part_overrides(
                 &[(name, part.content_type())],
                 limits.max_content_types_bytes(),
