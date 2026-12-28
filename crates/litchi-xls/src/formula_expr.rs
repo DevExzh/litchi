@@ -1473,6 +1473,8 @@ impl Encoder<'_> {
         for (i, argument) in arguments.iter().enumerate() {
             let place = match &signature {
                 Some(f) => slot.argument(f, class, i),
+                None if name == "AGGREGATE" && i >= 2 => slot.vector_argument(),
+                None if name == "AGGREGATE" => slot.operand(),
                 None if i == 0 && matches!(name, "XLOOKUP" | "XMATCH" | "IFNA") => slot.operand(),
                 None => slot.named_argument(class),
             };
