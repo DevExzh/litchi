@@ -1,9 +1,10 @@
 //! Where objects go in the source, and how many others precede each place.
 
 use super::{
-    Bump, Error, InlineKind, Package, SCOPE, Scope, Source, field, holds_no_text, picture, refused,
-    source_text,
+    Bump, Error, InlineKind, Package, SCOPE, Scope, Source, control_name, field, holds_no_text,
+    picture, refused, source_text,
 };
+use crate::edit::{header, scan_run_sources};
 use crate::lexer::{ControlWord, Token};
 use crate::parser::control_symbol_text;
 use std::ops::Range;
@@ -29,7 +30,13 @@ pub struct InlinePlaces {
     paragraphs: Vec<Paragraph>,
     /// For each kind, where every object of the body and its cells ends, or
     /// nothing if the source cannot tell.
-    ends: [Option<Vec<usize>>; 4],
+    ends: [Option<Vec<usize>>; 7],
+    /// Whether the document already specifies footnote placement.
+    switched: bool,
+    /// Earlier insertions at a run boundary, with whether each is a line break.
+    peers: Vec<(Range<usize>, bool)>,
+    /// Source boundaries following each run, located only when needed.
+    runs: Option<Vec<((usize, usize), InlinePlace)>>,
 }
 
 /// A place beside the text of a body paragraph.
@@ -38,6 +45,14 @@ pub struct InlinePlace {
     pub(super) at: usize,
     /// The place in the body text.
     pub(super) position: usize,
+}
+
+impl InlinePlace {
+    /// The place in the source, which orders the places of a document.
+    #[must_use]
+    pub const fn offset(self) -> usize {
+        self.at
+    }
 }
 
 fn before(ends: &[usize], at: usize) -> usize {
@@ -53,7 +68,8 @@ impl InlinePlaces {
         let (_, view) = source_text(package)?;
         let arena = Bump::new();
         let source = Source::new(package, &view, &arena)?;
-        let paragraphs = paragraphs(&source, package)?;
+        let mut breaks = Vec::new();
+        let paragraphs = paragraphs(&source, package, &mut breaks)?;
         let groups = field::groups(&source, package).ok();
         let mut fields = groups.is_some().then(Vec::new);
         let mut links = fields.clone();
@@ -68,7 +84,53 @@ impl InlinePlaces {
         }
         let marks = super::super::bookmark_starts(&source);
         let held = package.model().bookmarks().bookmarks().len();
+        let notes = source
+            .groups
+            .iter()
+            .filter(|group| matches!(group.word.as_slice(), b"footnote" | b"endnote"));
+        let notes: Vec<_> = notes.map(|group| group.range.end).collect();
+        let switched = source
+            .tokens
+            .iter()
+            .any(|token| matches!(token, Token::Control(ControlWord::FootnotePlacement(_))));
+        let comments: Vec<_> = source
+            .groups
+            .iter()
+            .filter(|g| matches!(g.word.as_slice(), b"annotation" | b"atn"))
+            .map(|g| g.range.end)
+            .collect();
+        let peers = source
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(i, g)| {
+                let raw = source.bytes().get(g.range.clone())?;
+                let child = match g.word.as_slice() {
+                    b"line" if raw == br"{\line}" => return Some((g.range.clone(), true)),
+                    b"page" | b"column" if matches!(raw, br"{\page}" | br"{\column}") => {
+                        return Some((g.range.clone(), false));
+                    },
+                    b"cs"
+                        if source
+                            .bytes()
+                            .get(g.word_span.end..)?
+                            .starts_with(br"\super\chftn{\footnote") =>
+                    {
+                        i + 1
+                    },
+                    b"uc" if raw.starts_with(br"{\uc1{\*\atnid ") => i + 3,
+                    _ => return None,
+                };
+                // Never skip an enclosing group with another destination after
+                // the reference. Only complete peer groups belong to this anchor.
+                let last = source.groups.get(child)?;
+                (last.close + 1 == g.close
+                    && matches!(last.word.as_slice(), b"footnote" | b"annotation"))
+                .then_some((g.range.clone(), false))
+            })
+            .collect();
         Ok(Self {
+            peers,
             package: package.clone(),
             paragraphs,
             ends: [
@@ -77,13 +139,132 @@ impl InlinePlaces {
                 fields,
                 (marks.len() == held)
                     .then(|| marks.into_iter().map(|group| group.range.end).collect()),
+                (notes.len() == package.notes().len()).then_some(notes),
+                Some(breaks),
+                (comments.len() == package.annotations().len()).then_some(comments),
             ],
+            switched,
+            runs: None,
         })
     }
 
-    /// Whether the places were located in this source.
-    pub(super) fn belong_to(&self, source: &[u8]) -> bool {
-        self.package.source_bytes() == Some(source)
+    /// Header growth and the insertion point of a missing footnote switch.
+    /// A layout scan covers the whole document, even after the header ends.
+    pub(super) fn header_offsets(
+        &self,
+        source: &[u8],
+        note: bool,
+    ) -> Option<(usize, Option<usize>)> {
+        let held = self.package.source_bytes()?;
+        let grown = source.len().checked_sub(held.len())?;
+        let switch = note && !self.switched;
+        if !switch && source == held {
+            return Some((0, None));
+        }
+        let (_, view) = source_text(&self.package).ok()?;
+        let layout = header::layout(view.as_bytes()).ok();
+        let head = layout
+            .as_ref()
+            .and_then(|l| view.get(..l.insertion))
+            .map_or(0, |prefix| {
+                if view.len() == held.len() {
+                    prefix.len()
+                } else {
+                    prefix.chars().count()
+                }
+            });
+        if source.get(head + grown..)? != held.get(head..)? {
+            return None;
+        }
+        let at = layout
+            .filter(|_| switch)
+            .map(|l| l.group.map_or(l.insertion, |g| g.end) + grown);
+        Some((grown, at))
+    }
+
+    /// Place an object after the given number of runs. A field or bookmark
+    /// between runs belongs to neither run, even at an identical text offset.
+    pub fn run(&mut self, paragraph: usize, run: usize) -> Option<InlinePlace> {
+        if run == 0 {
+            return self.leading(paragraph, 0);
+        }
+        if self.runs.is_none() {
+            let sources = scan_run_sources(&self.package, true, true).ok()?;
+            let bytes = self.package.source_bytes()?;
+            let ascii = bytes.is_ascii();
+            let (mut previous, mut extra) = (0, 0);
+            let mut places = Vec::with_capacity(sources.len());
+            let mut sources = sources.iter();
+            for (i, p) in self.package.body().paragraphs().enumerate() {
+                let mut position = p.text_range().start;
+                let mut index = 0;
+                for inline in p.inlines() {
+                    use crate::text::{Break, Inline};
+                    let r = match inline {
+                        Inline::Text(r) => r,
+                        Inline::Break(kind) => {
+                            position += usize::from(kind == Break::Line);
+                            continue;
+                        },
+                    };
+                    let j = index;
+                    index += 1;
+                    let source = sources.next()?;
+                    if (source.paragraph, source.run) != (i, j) {
+                        return None;
+                    }
+                    position += r.text().len();
+                    if source.detached_result || source.ambiguous_anchor {
+                        continue;
+                    }
+                    let end = source.source.end;
+                    // Run spans count transport bytes. The inline map counts
+                    // UTF-8 offsets in the Latin-1 view of the same source.
+                    if !ascii {
+                        extra += bytes
+                            .get(previous..end)?
+                            .iter()
+                            .filter(|b| !b.is_ascii())
+                            .count();
+                        previous = end;
+                    }
+                    let limit = self.paragraphs.get(i)?.end;
+                    let mut at = end + extra;
+                    let mut position = position;
+                    while at < limit
+                        && let Ok(n) = self.peers.binary_search_by_key(&at, |g| g.0.start)
+                    {
+                        let (peer, line) = self.peers.get(n)?;
+                        position += usize::from(*line);
+                        at = peer.end;
+                    }
+                    if at <= limit {
+                        places.push(((i, j + 1), InlinePlace { at, position }));
+                    }
+                }
+            }
+            self.runs = Some(places);
+        }
+        let places = self.runs.as_ref()?;
+        let index = places
+            .binary_search_by_key(&(paragraph, run), |p| p.0)
+            .ok()?;
+        Some(places.get(index)?.1)
+    }
+
+    /// Locate a readback mismatch on the same run axis as the insertion.
+    #[cold]
+    pub(super) fn run_offset(&self, run: usize) -> Option<usize> {
+        let places = self.runs.as_ref()?;
+        let key = self
+            .package
+            .body()
+            .paragraphs()
+            .enumerate()
+            .flat_map(|(p, paragraph)| paragraph.runs().enumerate().map(move |(i, _)| (p, i + 1)))
+            .nth(run)?;
+        let i = places.binary_search_by_key(&key, |p| p.0).ok()?;
+        Some(places.get(i)?.1.at)
     }
 
     /// The place at the end of a paragraph.
@@ -127,7 +308,7 @@ impl InlinePlaces {
     pub fn count(&self, kind: InlineKind, paragraph: usize, place: InlinePlace) -> Option<usize> {
         let count = self.preceding(kind, place)?;
         Some(match kind {
-            InlineKind::Picture | InlineKind::Hyperlink => {
+            InlineKind::Picture | InlineKind::Hyperlink | InlineKind::Break => {
                 let first = InlinePlace {
                     at: self.previous(paragraph),
                     ..place
@@ -156,19 +337,33 @@ impl InlinePlaces {
 fn is_object(word: &[u8]) -> bool {
     matches!(
         word,
-        b"field" | b"pict" | b"shppict" | b"bkmkstart" | b"shp" | b"object"
+        b"field"
+            | b"pict"
+            | b"shppict"
+            | b"bkmkstart"
+            | b"shp"
+            | b"object"
+            | b"atnid"
+            | b"atnauthor"
     )
 }
 
 /// The places of every body paragraph. An empty one has its first character
 /// at its terminator.
-fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, Error> {
+fn paragraphs(
+    source: &Source<'_>,
+    package: &Package,
+    breaks: &mut Vec<usize>,
+) -> Result<Vec<Paragraph>, Error> {
     let mut found = Vec::with_capacity(package.paragraph_count());
     let mut scopes = Vec::new();
     let mut scope = Scope::default();
     let mut start = None;
     let mut text = None;
     let mut root = None;
+    // The first group since the paragraph started, which can hold the mark of
+    // a note.
+    let mut opened = None;
     let mut groups = source.groups.iter();
     // The paragraph mark that closes a table is no paragraph of the body.
     let mut separators = package
@@ -181,12 +376,24 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
     for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
         let structural = separators.next_if_eq(&i).is_some();
         let body = !(scope.destination || scope.in_table || scope.level >= 2 || structural);
+        if body
+            && matches!(
+                token,
+                Token::Control(ControlWord::Page(_) | ControlWord::Column(_) | ControlWord::Line)
+            )
+        {
+            breaks.push(span.end);
+            _ = start.get_or_insert(span.start);
+        }
         match token {
             Token::OpenBrace => {
+                if !scopes.is_empty() {
+                    _ = opened.get_or_insert((scopes.len(), span.start));
+                }
                 scopes.push(scope);
                 scope.destination |= holds_no_text(source.bytes().get(span.end..));
                 if groups.next().is_some_and(|group| is_object(&group.word)) && body {
-                    // The scope that the encoder writes belongs to its picture.
+                    // Keep a picture or comment inside its Unicode scope.
                     let outside = source.bytes().get(..span.start).unwrap_or_default();
                     let outside = outside.strip_suffix(SCOPE).unwrap_or(outside);
                     _ = start.get_or_insert(outside.len());
@@ -194,12 +401,14 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
             },
             Token::CloseBrace => {
                 scope = scopes.pop().ok_or_else(refused)?;
+                opened = opened.filter(|(depth, _)| *depth < scopes.len());
                 if scopes.is_empty() {
                     root = Some(span.start);
                     break;
                 }
             },
             Token::Control(ControlWord::Pard) => {
+                opened = None;
                 scope.in_table = false;
                 scope.level = 0;
             },
@@ -215,7 +424,11 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
                 scope.level = level.unwrap_or(1)
             },
             _ if !body => {},
+            Token::Control(ControlWord::AnnotationMark) => {
+                _ = start.get_or_insert(span.start);
+            },
             Token::Control(ControlWord::Par) => {
+                opened = None;
                 found.push((start.take(), text.take(), span.start));
             },
             // A line break of the source is no character.
@@ -229,6 +442,12 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
                 ) || control_symbol_text(control).is_some() =>
             {
                 _ = text.get_or_insert(span.start)
+            },
+            Token::Control(_)
+                if control_name(source.bytes().get(span.clone()).unwrap_or_default())
+                    == b"chftn" =>
+            {
+                _ = start.get_or_insert(opened.map_or(span.start, |(_, at)| at));
             },
             _ => {},
         }

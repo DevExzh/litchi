@@ -16,10 +16,10 @@
 //! searched and refused when they would change (the native editor
 //! addresses direct slide shapes only). Format properties are refused.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use litchi_core::{FileFormat, Position};
+use litchi_ppt::{slide_order::ShapeTextReplacement, text_edit::TextEffects};
 
 use super::super::node::{Item, Node, has_text_body, paragraphs};
 use super::super::spec::Kind;
@@ -46,11 +46,10 @@ enum Scope {
 /// Where a surface run lives: one paragraph of a shape or of a notes page.
 #[derive(Clone)]
 struct Key {
-    holder: Holder,
+    text: usize,
     paragraph: usize,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Holder {
     /// A direct slide shape (`None` target: nested in a group).
     Shape {
@@ -64,6 +63,7 @@ enum Holder {
 /// One holder's paragraphs, as read.
 struct Text {
     holder: Holder,
+    timed: bool,
     paragraphs: Vec<String>,
 }
 
@@ -107,7 +107,17 @@ pub(crate) fn find_replace(
         let texts = read(file)?;
         let (runs, keys) = runs(&texts, &scopes);
         let (changes, matches) = surface::find(&runs, spec, replacement, FileFormat::Ppt, limits)?;
-        Ok((commit(file, &texts, &keys, changes, limits)?, matches))
+        Ok((
+            commit(
+                file,
+                &texts,
+                &keys,
+                changes,
+                limits,
+                Some((spec.matcher(), replacement.encode_utf16().count())),
+            )?,
+            matches,
+        ))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Ppt));
     file.check_source()?;
@@ -132,7 +142,10 @@ pub(crate) fn merge(
         if changes.is_empty() {
             return Ok((None, summary));
         }
-        Ok((Some(commit(file, &texts, &keys, changes, limits)?), summary))
+        Ok((
+            Some(commit(file, &texts, &keys, changes, limits, None)?),
+            summary,
+        ))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Ppt));
     file.check_source()?;
@@ -146,6 +159,7 @@ fn read(file: &Ppt) -> Result<Vec<Text>> {
     let mut texts = Vec::new();
     for slide in nav.children(&root, KindSet::of(Kind::Slide))? {
         let slide = slide?;
+        let mut effects = None;
         let mut pending: Vec<Node<'_>> =
             nav.children(&slide, KindSet::ALL)?.collect::<Result<_>>()?;
         pending.reverse();
@@ -160,7 +174,15 @@ fn read(file: &Ppt) -> Result<Vec<Text>> {
                         let target = node
                             .native_shape_target()
                             .map(|target| (target.slide().get(), target.shape().get()));
+                        if effects.is_none() {
+                            effects = file
+                                .reader()?
+                                .slide_at(item.slide)?
+                                .as_ref()
+                                .map(TextEffects::read);
+                        }
                         texts.push(Text {
+                            timed: effects.as_ref().is_some_and(|t| t.targets(shape.id())),
                             holder: Holder::Shape {
                                 slide: item.slide,
                                 path: item.path.clone(),
@@ -176,6 +198,7 @@ fn read(file: &Ppt) -> Result<Vec<Text>> {
                     }
                 },
                 Item::Notes(notes) => texts.push(Text {
+                    timed: false,
                     holder: Holder::Notes(notes.slide),
                     paragraphs: paragraphs(&notes.text).map(str::to_owned).collect(),
                 }),
@@ -190,7 +213,7 @@ fn read(file: &Ppt) -> Result<Vec<Text>> {
 fn runs<'t>(texts: &'t [Text], scopes: &[Scope]) -> (Vec<Run<'t>>, Vec<Key>) {
     let mut runs = Vec::new();
     let mut keys = Vec::new();
-    for text in texts {
+    for (i, text) in texts.iter().enumerate() {
         for (index, paragraph) in text.paragraphs.iter().enumerate() {
             let scoped = scopes
                 .iter()
@@ -205,7 +228,7 @@ fn runs<'t>(texts: &'t [Text], scopes: &[Scope]) -> (Vec<Run<'t>>, Vec<Key>) {
                     .editable(editable),
             );
             keys.push(Key {
-                holder: text.holder.clone(),
+                text: i,
                 paragraph: index,
             });
         }
@@ -241,54 +264,79 @@ fn commit(
     keys: &[Key],
     changes: Vec<Change>,
     limits: &SemanticLimits,
+    find: Option<(crate::find::Matcher<'_>, usize)>,
 ) -> Result<WriteCommit> {
-    let mut changed: BTreeMap<Holder, Vec<String>> = BTreeMap::new();
-    for change in changes {
-        let key = &keys[change.run];
-        let paragraphs = changed.entry(key.holder.clone()).or_insert_with(|| {
-            texts
-                .iter()
-                .find(|text| text.holder == key.holder)
-                .map(|text| text.paragraphs.clone())
-                .unwrap_or_default()
-        });
-        let slot = paragraphs.get_mut(key.paragraph).ok_or_else(|| {
-            Error::new(
-                Code::InternalError,
-                "a PPT paragraph vanished from its shape",
-            )
-        })?;
-        *slot = change.text;
-    }
-    let mut plans = Vec::with_capacity(changed.len());
-    for (holder, paragraphs) in changed {
+    // Both surface planners emit changes in run order. Consume each
+    // holder once and keep the original publication order, with notes last.
+    let mut changes = changes.into_iter().peekable();
+    let mut plans = Vec::new();
+    let mut notes = Vec::new();
+    while let Some(first) = changes.peek() {
+        let index = keys[first.run].text;
+        let original = &texts[index];
+        let mut paragraphs = original.paragraphs.clone();
+        while let Some(change) = changes.next_if(|c| keys[c.run].text == index) {
+            paragraphs[keys[change.run].paragraph] = change.text;
+        }
         let text = paragraphs.join("\r");
-        plans.push(match holder {
+        plans.push(match original.holder {
             Holder::Shape {
                 target: Some((slide, shape)),
                 ..
-            } => Plan::Shape(ShapePlan {
-                drawing: Vec::new(),
-                target: litchi_ppt::text_edit::Target::new(
-                    Position::new(slide),
-                    Position::new(shape),
-                ),
-                text: Some(text),
-                anchor: None,
-                flips: [None; 2],
-            }),
+            } => {
+                let target =
+                    litchi_ppt::text_edit::Target::new(Position::new(slide), Position::new(shape));
+                if original.timed
+                    && let Some((matcher, width)) = &find
+                {
+                    let mut matches = Vec::new();
+                    let (mut old, mut new) = (0, 0);
+                    for (from, to) in original.paragraphs.iter().zip(&paragraphs) {
+                        let mut cursor = 0;
+                        if from != to {
+                            for hit in matcher.find_iter(from) {
+                                let gap = from[cursor..hit.start].encode_utf16().count();
+                                let start = old + gap;
+                                old = start + from[hit.clone()].encode_utf16().count();
+                                new += gap + width;
+                                matches.push((start, old, new));
+                                cursor = hit.end;
+                            }
+                        }
+                        let tail = from[cursor..].encode_utf16().count() + 1;
+                        old += tail;
+                        new += tail;
+                    }
+                    Plan::Paragraphs {
+                        count: matches.len() * 3,
+                        replacement: ShapeTextReplacement::new(target, text).with_matches(matches),
+                    }
+                } else {
+                    Plan::Shape(ShapePlan {
+                        drawing: Vec::new(),
+                        target,
+                        text: Some(text),
+                        anchor: None,
+                        flips: [None; 2],
+                    })
+                }
+            },
             Holder::Shape { target: None, .. } => {
                 return Err(Error::new(
                     Code::InternalError,
                     "a nested PPT shape was planned for a change",
                 ));
             },
-            Holder::Notes(slide) => Plan::Notes(SlideTextPlan {
-                position: Position::new(slide),
-                text,
-            }),
+            Holder::Notes(slide) => {
+                notes.push(Plan::Notes(SlideTextPlan {
+                    position: Position::new(slide),
+                    text,
+                }));
+                continue;
+            },
         });
     }
+    plans.append(&mut notes);
     let native = stage_plans(
         file,
         plans,

@@ -5,6 +5,8 @@
 //! This module provides basic table parsing for RTF documents.
 //! RTF tables use a complex row-based model with cell boundaries.
 
+mod indent;
+
 use crate::{ParagraphFrame, TextDirection};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
@@ -253,7 +255,8 @@ pub struct TableRowGeometry {
     leading_invisible_width: Option<TablePreferredWidth>,
     trailing_invisible_width: Option<TablePreferredWidth>,
     auto_fit: bool,
-    indent: Option<TableIndent>,
+    indent: Option<indent::Indent>,
+    indent_padding: Option<u16>,
 }
 impl TableRowGeometry {
     #[must_use]
@@ -309,12 +312,8 @@ impl TableRowGeometry {
     pub fn set_auto_fit(&mut self, value: bool) {
         self.auto_fit = value;
     }
-    #[must_use]
-    pub const fn indent(self) -> Option<TableIndent> {
-        self.indent
-    }
     pub fn set_indent(&mut self, value: Option<TableIndent>) {
-        self.indent = value;
+        self.indent = value.map(indent::Indent::Typed);
     }
     pub(crate) fn validate(self) -> crate::Result<()> {
         if self
@@ -339,7 +338,7 @@ impl TableRowGeometry {
         {
             width.validate()?;
         }
-        if let Some(indent) = self.indent {
+        if let Some(indent::Indent::Typed(indent)) = self.indent {
             indent.validate()?;
         }
         Ok(())
@@ -1182,7 +1181,7 @@ impl<'a> Row<'a> {
     }
     #[must_use]
     pub fn geometry(&self) -> TableRowGeometry {
-        self.geometry
+        self.geometry.with_row_padding(&self.padding)
     }
     pub fn set_geometry(&mut self, value: TableRowGeometry) {
         self.geometry = value;

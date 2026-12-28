@@ -83,6 +83,7 @@ fn sample(name: &str, ty: ValueType) -> &'static str {
         "intervalClosed" => "l",
         "quartileMethod" => "inclusive",
         "parentLabelLayout" => "banner",
+        "preset" => "dark",
         "style" => "5",
         "dispBlanksAs" => "span",
         "shape" => "cone",

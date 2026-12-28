@@ -21,6 +21,8 @@ pub(crate) mod elements;
 mod equations;
 pub(crate) mod find;
 pub(crate) mod fonts;
+mod notes;
+mod paragraph;
 pub(super) mod picture;
 use text::native_edit_error;
 mod table;
@@ -217,6 +219,7 @@ enum Plan {
     SlideName(SlideTextPlan),
     Title(SlideTextPlan),
     Notes(SlideTextPlan),
+    NotesStyle(Position, notes::Style),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -583,32 +586,36 @@ fn plan_set(
             "one PPT write cannot mix target classes",
         ));
     }
-    if class == TargetClass::Paragraph
-        && props.len() == 1
-        && props
-            .iter()
-            .any(|(key, _)| key.eq_ignore_ascii_case("text"))
-    {
-        return Ok(Prepared {
-            plans: build_paragraph_plans(nodes, props, limits)?,
-            spans: Vec::new(),
-            fonts,
-        });
-    }
-    // Keep paragraph replacements on the same body together, and prepare
-    // each distinct subset against the original immutable presentation.
-    let mut groups = std::collections::BTreeMap::<u128, Vec<Node<'_>>>::new();
-    for (node, mask) in nodes.iter().cloned().zip(masks.iter()) {
-        groups.entry(*mask).or_default().push(node);
-    }
+    // Format the original ranges first. Keep every text splice on the
+    // same body in one replacement even if only some of its paragraphs
+    // need a particular formatting change.
     let mut plans = Vec::new();
+    let mut text_mask = 0;
+    if class == TargetClass::Paragraph && props.len() <= 128 {
+        for (i, (key, _)) in props.iter().enumerate() {
+            if key.eq_ignore_ascii_case("text") {
+                text_mask |= 1u128 << i;
+            }
+        }
+        if text_mask != 0 {
+            let text = pending.subset(text_mask);
+            plans = build_paragraph_plans(nodes, &text, limits, Some((masks, text_mask)))?;
+        }
+    }
+    let mut groups = std::collections::BTreeMap::<u128, Vec<Node<'_>>>::new();
+    for (node, mask) in nodes.iter().zip(masks) {
+        let mask = mask & !text_mask;
+        if mask != 0 || text_mask == 0 {
+            groups.entry(mask).or_default().push(node.clone());
+        }
+    }
     let mut spans = Vec::new();
     for (mask, nodes) in groups {
         let requested = pending.subset(mask);
         let requested = ruler_plans(&nodes, &requested, &mut plans, limits)?;
 
-        let formatting =
-            elements::body_formats(&nodes, &requested, limits, &mut plans, &mut fonts)?;
+        let formatting = elements::body_formats(&nodes, &requested, limits, &mut plans, &mut fonts)
+            .map_err(|e| text::authored_key(e, props))?;
         let ordinary = if let Some((rest, extra)) = formatting {
             spans.extend(extra);
             rest
@@ -742,8 +749,10 @@ pub(crate) fn add_with_limits(
     {
         return add_shape(file, &parent, &node, limits);
     }
-    if Kind::from_name(&node.kind_name().to_ascii_lowercase()) == Some(Kind::Run) {
-        return elements::add_run(file, &parent, &node, limits);
+    match Kind::from_name(&node.kind_name().to_ascii_lowercase()) {
+        Some(Kind::Run) => return elements::add_run(file, &parent, &node, limits),
+        Some(Kind::Paragraph) => return paragraph::add(file, &parent, &node, limits),
+        _ => {},
     }
     if node.kind_name().eq_ignore_ascii_case("notes") {
         if parent.element() != Kind::Slide
@@ -760,13 +769,19 @@ pub(crate) fn add_with_limits(
             .slide()
             .ok_or_else(|| unsupported_target("notes target has no slide"))?;
         admit_structural_targets(1, limits)?;
-        let text = admit_text_prop(node.props(), &NOTES_WRITE_TABLE, limits)?;
+        let (text, style) = notes::parse(file, node.props(), limits)?;
+        let text = text.ok_or_else(|| style.missing_text(node.props()))?;
         bound(
             LimitKind::StagedBytes,
             text.len().saturating_add(size_of::<Position>()),
             limits.max_staged_bytes(),
         )?;
-        let native = stage_structural(file, 1, limits, |edit| edit.add_notes_page(slide, &text))?;
+        let mut key = "text";
+        let native = stage_structural(file, 1 + usize::from(style.present()), limits, |edit| {
+            edit.add_notes_page(slide, &text)?;
+            style.apply(edit, slide, &mut key)
+        })
+        .map_err(|error| style.error(error, key, node.props()))?;
         file.check_source_for_write()?;
         let path = crate::path::Path::from_steps([
             crate::path::Step::new("slide").with(crate::path::Predicate::Index(slide)),
@@ -832,7 +847,7 @@ pub(crate) fn add_with_limits(
         },
     );
     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-    let slide = add_slide::Slide::parse(node.props())?;
+    let slide = add_slide::Slide::parse(node.props(), limits)?;
     let count = file.slide_count()?;
     let position = match node.placement() {
         None | Some(Placement::End) => count,
@@ -1448,7 +1463,7 @@ fn build_plans(
     }
     match class {
         TargetClass::Notes => return build_notes_plans(&nodes, props, limits),
-        TargetClass::Paragraph => return build_paragraph_plans(&nodes, props, limits),
+        TargetClass::Paragraph => return build_paragraph_plans(&nodes, props, limits, None),
         TargetClass::Slide | TargetClass::Shape => {},
     }
     let shape = class == TargetClass::Shape;
@@ -1793,13 +1808,17 @@ fn build_notes_plans(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<Plan>> {
-    if props.is_empty() {
+    if props.is_empty() || nodes.is_empty() {
         return Ok(Vec::new());
     }
-    let text = admit_text_prop(props, &NOTES_WRITE_TABLE, limits)?;
+    let (text, style) = notes::parse(nodes[0].file(), props, limits)?;
     let staged = nodes
         .len()
-        .checked_mul(text.len().saturating_add(2 * size_of::<usize>()))
+        .checked_mul(
+            text.as_ref()
+                .map_or(0, String::len)
+                .saturating_add(2 * size_of::<usize>()),
+        )
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
     let mut plans = Vec::new();
@@ -1810,14 +1829,21 @@ fn build_notes_plans(
         let position = node
             .slide_position()
             .ok_or_else(|| unsupported_target("notes target has no slide"))?;
-        plans.push(Plan::Notes(SlideTextPlan {
-            position: Position::new(position),
-            text: text.clone(),
-        }));
+        let position = Position::new(position);
+        if let Some(text) = &text {
+            plans.push(Plan::Notes(SlideTextPlan {
+                position,
+                text: text.clone(),
+            }));
+        }
+        if style.present() {
+            plans.push(Plan::NotesStyle(position, style));
+        }
     }
     plans.sort_by_key(|plan| match plan {
-        Plan::Notes(plan) => plan.position.get(),
-        _ => usize::MAX,
+        Plan::Notes(plan) => (plan.position.get(), false),
+        Plan::NotesStyle(position, _) => (position.get(), true),
+        _ => (usize::MAX, false),
     });
     Ok(plans)
 }
@@ -1828,13 +1854,17 @@ fn build_paragraph_plans(
     nodes: &[Node<'_>],
     props: &Props<'_>,
     limits: &SemanticLimits,
+    selection: Option<(&[u128], u128)>,
 ) -> Result<Vec<Plan>> {
     if props.is_empty() {
         return Ok(Vec::new());
     }
-    let text = admit_text_prop(props, &PARAGRAPH_WRITE_TABLE, limits)?;
+    let text = paragraph::text(props, limits)?;
     let mut by_shape = std::collections::BTreeMap::new();
-    for node in nodes {
+    for (i, node) in nodes.iter().enumerate() {
+        if selection.is_some_and(|(masks, text)| masks[i] & text == 0) {
+            continue;
+        }
         let (Some(target), Some(index)) = (node.native_shape_target(), node.paragraph_index())
         else {
             return Err(unsupported_target(
@@ -2459,6 +2489,7 @@ fn stage_plans(
             Plan::SlideName(_)
             | Plan::Title(_)
             | Plan::Notes(_)
+            | Plan::NotesStyle(..)
             | Plan::MasterName(..)
             | Plan::MasterBackground(..)
             | Plan::Scheme(_)
@@ -2501,60 +2532,34 @@ fn stage_plans(
             .map_err(native_edit_error)?;
     }
     let paragraphs = matches!(plans.first(), Some(Plan::Paragraphs { .. }));
-    if paragraphs
-        || plans.len() > 1
-            && plans.iter().all(|plan| {
-                matches!(
-                    plan,
-                    Plan::Shape(ShapePlan {
-                        text: Some(_),
-                        anchor: None,
-                        flips: [None, None],
-                        drawing,
-                        ..
-                    }) if drawing.is_empty()
-                )
-            })
-    {
-        let mut replacements = Vec::new();
+    let batch_shapes = plans.len() > 1
+        && plans.iter().all(|plan| {
+            matches!(
+                plan,
+                Plan::Shape(ShapePlan {
+                    text: Some(_),
+                    anchor: None,
+                    flips: [None, None],
+                    drawing,
+                    ..
+                }) if drawing.is_empty()
+            )
+        });
+    let mut replacements = Vec::new();
+    if paragraphs || batch_shapes {
         replacements
             .try_reserve_exact(plans.len())
             .map_err(|source| allocation(source, "PPT text batch"))?;
-        for plan in plans {
-            replacements.push(match plan {
-                Plan::Paragraphs { replacement, .. } => replacement,
-                Plan::Shape(ShapePlan {
-                    target,
-                    text: Some(text),
-                    ..
-                }) => ShapeTextReplacement::new(target, text),
-                _ => {
-                    return Err(unsupported_target(
-                        "set paragraph text separately from formatting",
-                    ));
-                },
-            });
-        }
-        let chunks = replacements
-            .chunks(litchi_ppt::slide_order::MAX_SHAPE_TEXT_REPLACEMENTS)
-            .collect::<Vec<_>>();
-        edit.set_shape_text_chunks(&chunks).map_err(|error| {
-            let error = native_edit_error(error);
-            if paragraphs && error.code() == Code::UnsupportedCapability {
-                error
-                    .with_suggestion("Check the selected paragraphs for dependent fields or links.")
-            } else {
-                error
-            }
-        })?;
-        return edit.commit().map_err(native_edit_error);
     }
     for plan in plans {
         match plan {
-            Plan::Paragraphs { .. } => {
-                return Err(unsupported_target(
-                    "set paragraph text separately from formatting",
-                ));
+            Plan::Paragraphs { replacement, .. } => replacements.push(replacement),
+            Plan::Shape(ShapePlan {
+                target,
+                text: Some(text),
+                ..
+            }) if batch_shapes => {
+                replacements.push(ShapeTextReplacement::new(target, text));
             },
             Plan::Picture(..) => {},
             Plan::Element(action) => action.stage(&mut edit).map_err(native_edit_error)?,
@@ -2586,7 +2591,21 @@ fn stage_plans(
                 indent,
             } => edit
                 .set_text_indentation(target, paragraph, margin, indent)
-                .map_err(native_edit_error)?,
+                .map_err(|e| {
+                    let e = native_edit_error(e);
+                    if paragraph.is_some() {
+                        presentation::named_error(
+                            e,
+                            if indent.is_some() {
+                                "indent"
+                            } else {
+                                "marginLeft"
+                            },
+                        )
+                    } else {
+                        e
+                    }
+                })?,
             Plan::MasterName(id, name) => edit
                 .set_master_name(id, &name)
                 .map_err(|e| presentation::named_error(native_edit_error(e), "name"))?,
@@ -2651,10 +2670,45 @@ fn stage_plans(
             Plan::Title(plan) => edit
                 .set_slide_title(plan.position, &plan.text)
                 .map_err(native_edit_error)?,
+            Plan::NotesStyle(position, style) => {
+                let mut key = "direction";
+                style
+                    .apply(&mut edit, position, &mut key)
+                    .map_err(|e| presentation::named_error(native_edit_error(e), key))?;
+            },
             Plan::Notes(plan) => edit
                 .set_notes_text(plan.position, plan.text)
                 .map_err(native_edit_error)?,
         }
+    }
+    if !replacements.is_empty() {
+        let chunks = replacements
+            .chunks(litchi_ppt::slide_order::MAX_SHAPE_TEXT_REPLACEMENTS)
+            .collect::<Vec<_>>();
+        edit.set_shape_text_chunks(&chunks).map_err(|error| {
+            use litchi_ppt::{
+                package::edit::Error::Native,
+                slide_order::Error::Text,
+                text_edit::{Error::Refused, Refusal},
+            };
+            if paragraphs
+                && let Native(Text(cause)) = &error
+                && matches!(
+                    cause.as_ref(),
+                    Refused(
+                        Refusal::TextRangeDependency { .. }
+                            | Refusal::DependencyClosure
+                            | Refusal::UnsupportedDependency
+                    )
+                )
+            {
+                return presentation::named_error(native_edit_error(error), "text")
+                    .with_suggestion(
+                        "Check the selected paragraphs for dependent fields or links.",
+                    );
+            }
+            native_edit_error(error)
+        })?;
     }
     edit.commit().map_err(native_edit_error)
 }
