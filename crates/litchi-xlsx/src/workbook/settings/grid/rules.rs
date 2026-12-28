@@ -115,7 +115,7 @@ impl Rule {
         }
         let strips;
         let area = if shift.band.is_some() {
-            strips = shift.split(area)?;
+            strips = shift.split(area, true)?;
             &strips
         } else {
             area

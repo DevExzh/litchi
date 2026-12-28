@@ -42,7 +42,10 @@ fn partial_filters_and_links_keep_their_rectangle() {
             assert!(edit(body, "C4", up).unwrap().contains(body));
         }
     }
-    assert!(edit(filter, "B1", true).is_err());
+    for cell in ["A1", "B1"] {
+        let error = edit(filter, cell, true).unwrap_err();
+        assert!(error.to_string().contains("filter header"), "{error}");
+    }
     assert!(edit(link, "C1:D1", true).unwrap().contains(link));
     assert!(edit(filter, "A4:C4", true).unwrap().contains("A2:C6"));
     assert!(edit(link, "C4:C6", false).unwrap().contains("B4:C6"));
@@ -176,4 +179,27 @@ fn consolidation_blocks_only_affected_sources() {
     assert!(edit(body, "B2", true).is_err());
     assert!(edit(&body.replace("Sheet1", "Other"), "B2", true).is_ok());
     assert!(edit(&body.replace("A1:B3", "?"), "B2", true).is_err());
+}
+
+#[test]
+fn left_shift_through_a_rules_right_edge_keeps_its_straddling_area() {
+    for (area, formula, range, expected) in [
+        ("A3:H7 E2", "$D1&gt;$C4", "G1:H3", "A3:H7 E2"),
+        (
+            "B4:F5 A8:D9 G5:H8",
+            "SUM($B4:$E9)&gt;5",
+            "F5:H7",
+            "B4:F5 A8:D9 G8:H8",
+        ),
+    ] {
+        let body = format!(
+            r#"<conditionalFormatting sqref="{area}"><cfRule><formula>{formula}</formula></cfRule></conditionalFormatting><dataValidations><dataValidation sqref="{area}"><formula1>{formula}</formula1></dataValidation></dataValidations>"#
+        );
+        let result = edit(&body, range, false).unwrap();
+        assert_eq!(
+            result.matches(&format!(r#"sqref="{expected}""#)).count(),
+            2,
+            "{result}"
+        );
+    }
 }

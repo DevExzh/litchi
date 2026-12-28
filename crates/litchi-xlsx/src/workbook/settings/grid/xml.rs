@@ -704,7 +704,7 @@ fn scan(
                     if input.is_empty() {
                         return Err(INVALID);
                     }
-                    let (out, _) = shift.ranges(&shift.split(input)?, RangeKind::Cells)?;
+                    let (out, _) = shift.ranges(&shift.split(input, false)?, RangeKind::Cells)?;
                     remove = out.is_empty();
                     if !remove {
                         kept += 1;

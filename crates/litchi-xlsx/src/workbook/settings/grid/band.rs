@@ -72,7 +72,7 @@ impl Shift<'_> {
 
 impl Shift<'_> {
     /// A rule can cover disjoint ranges. Only its middle strip moves.
-    pub(super) fn split(self, value: &str) -> GridResult<String> {
+    pub(super) fn split(self, value: &str, rule: bool) -> GridResult<String> {
         use litchi_sheet::formula::text;
         let (lo, hi) = self.bounds().ok_or(super::INVALID)?;
         let mut out = String::new();
@@ -93,7 +93,11 @@ impl Shift<'_> {
                     text::range_text(x, a, y, b)
                 });
             };
-            if b < self.at || x > hi || y < lo {
+            // Excel keeps a rule across rows when a left shift cuts
+            // through its right edge and some of its columns survive.
+            let right_edge =
+                rule && !self.rows && a < self.at && b < self.at + self.count && (x < lo || y > hi);
+            if b < self.at || x > hi || y < lo || right_edge {
                 push(x, y);
             } else {
                 if x < lo {
