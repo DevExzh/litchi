@@ -1952,6 +1952,7 @@ impl Node<'_> {
         width: u32,
         pending: &mut usize,
         markers: &mut usize,
+        shading: &mut Option<direct::Shading>,
     ) -> Result<Option<crate::Props<'static>>> {
         let Value::Cell(source) = &self.value else {
             return Ok(None);
@@ -1982,12 +1983,9 @@ impl Node<'_> {
             .width
             .filter(|&w| w != Width::Twips(direct::Twips(i64::from(width))));
         *markers += usize::from(has_merge);
-        *pending += usize::from(
-            has_merge
-                || direct.conditional_style.is_some()
-                || changed_width.is_some()
-                || direct.shading.is_some(),
-        );
+        *shading = direct.shading;
+        *pending +=
+            usize::from(has_merge || direct.conditional_style.is_some() || changed_width.is_some());
         for &index in &CELL_LAYOUT {
             let key = crate::Key::wire(CELL_PROPS[index].name);
             match cell(&direct, index) {
@@ -2017,12 +2015,6 @@ impl Node<'_> {
                     props.push(crate::Key::wire(key), m.as_str());
                 }
             }
-        }
-        if let Some(shading) = direct.shading {
-            props.push(
-                crate::Key::wire("shd"),
-                character::shading(shading).to_string(),
-            );
         }
         if let Some(style) = direct.conditional_style {
             props.push(
