@@ -1169,7 +1169,7 @@ const fn crop_side(name: &'static str, index: u8) -> crate::registry::Entry<Sett
 
 /// Inline and anchored pictures share extent, crop and image properties.
 #[rustfmt::skip]
-pub(crate) static PICTURE_REGISTRY: crate::registry::Table<Setter, 28, 5> =
+pub(crate) static PICTURE_REGISTRY: crate::registry::Table<Setter, 31, 5> =
     crate::registry::Table::new(
         [
             writable(
@@ -1233,6 +1233,9 @@ pub(crate) static PICTURE_REGISTRY: crate::registry::Table<Setter, 28, 5> =
             read_add("link", ValueType::Text, Setter::PictureLink, Constraint::NotEmpty),
             add_only("effectExtent", ValueType::Text, Setter::PictureEffectExtent, Constraint::NotEmpty),
             add_only("fallback", ValueType::Text, Setter::PictureFallback, Constraint::NotEmpty),
+            crate::registry::Entry::read(PropSpec::new("id", ValueType::Int)),
+            crate::registry::Entry::read(PropSpec::new("contentType", ValueType::Text)),
+            crate::registry::Entry::read(PropSpec::new("fileSize", ValueType::Int)),
         ],
         [
             crate::registry::Alias {
