@@ -188,17 +188,23 @@ impl Results {
             if let Some(&(book, first, last)) = xti.entries.get(usize::from(i))
                 && Some(book) == xti.self_book
                 && first >= 0
-                && first == last
-                && let Some(&pos) = self.positions.get(first as usize)
+                && last >= 0
+                && (first.max(last) as usize) < self.positions.len()
             {
-                self.input(
-                    band,
-                    owner,
-                    pos,
-                    dependencies::values(tokens, span),
-                    usage(span),
-                    shape,
-                );
+                // A reference spanning unedited sheets can still read
+                // a result invalidated by the shift on another sheet.
+                let values = dependencies::values(tokens, span);
+                let how = usage(span);
+                for sheet in first.min(last)..=first.max(last) {
+                    self.input(
+                        band,
+                        owner,
+                        self.positions[sheet as usize],
+                        values,
+                        how,
+                        shape,
+                    );
+                }
             }
         }
         for &span in &formula.offsets {

@@ -376,3 +376,51 @@ fn indirect_reads_a_cleared_result_even_when_no_input_cell_moves() {
         );
     }
 }
+
+#[test]
+fn three_dimensional_sums_follow_changes_on_every_sheet() {
+    let mut refs = Sheet::new("Refs");
+    refs.cells.push(formula(0, 0, "INDEX(Data!B1:B9,6)", 60.));
+    let mut more = Sheet::new("More");
+    more.cells.push(formula(0, 0, "5", 5.));
+    let mut last = Sheet::new("Last");
+    last.cells = vec![
+        formula(0, 0, "SUM(Refs:More!A1)", 65.),
+        formula(1, 0, "SUM(Refs:More!$A$1:$A$2)", 65.),
+        formula(2, 0, "A2+1", 66.),
+        formula(3, 0, "SUM(Before:More!A1)", 65.),
+        formula(4, 0, "SUM(Before:Refs!A1)", 60.),
+    ];
+    let written = book::write(&Book {
+        sheets: vec![series(), Sheet::new("Before"), refs, more, last],
+        ..Book::default()
+    })
+    .unwrap();
+    assert!(written.findings.is_empty(), "{:?}", written.findings);
+    let bytes = written.package.to_bytes().unwrap();
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3", "down")] {
+        let edit = file.apply(item).unwrap();
+        check_results(
+            edit.file(),
+            4,
+            &[
+                (0, 0, 55.),
+                (1, 0, 55.),
+                (2, 0, 56.),
+                (3, 0, 55.),
+                (4, 0, 50.),
+            ],
+        );
+        cell_moves::caches(edit.file(), &[], &[("/More/A1", "5")]);
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
