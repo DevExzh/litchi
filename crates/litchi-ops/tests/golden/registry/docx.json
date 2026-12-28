@@ -214,6 +214,16 @@
           "set": false,
           "get": true
         },
+        "locale": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "docDefaults.font": {
           "type": "string",
           "constraint": {
@@ -2975,6 +2985,12 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "dirty": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {

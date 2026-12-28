@@ -973,6 +973,13 @@ Unstyled text inherits `docDefaults.*`. Named styles such as Normal and direct
 formatting can override these values. Reading `/` returns the explicit defaults,
 including false flags.
 
+Read or set `locale` on `/` to use the default Latin-script language
+in `docDefaults`, for example `fr-CA`. East Asian and complex-script
+languages and explicit run languages keep their own values. Use `null`
+to clear the default. On a run that begins a field, `dirty` reports
+the stored request to update that field. Each `/numbering/num[N]` reports
+its own `abstractNumId`.
+
 Setting `docDefaults.font` writes the same name for ASCII, high ANSI, East
 Asian and complex-script text. Reading it returns the ASCII name. To override
 one slot, set `docDefaults.font.hAnsi`, `docDefaults.font.eastAsia` or

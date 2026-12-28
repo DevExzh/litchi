@@ -339,6 +339,12 @@
           "set": false,
           "get": true
         },
+        "locale": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "docDefaults.font": {
           "type": "string",
           "add": false,
@@ -2512,6 +2518,12 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "dirty": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {

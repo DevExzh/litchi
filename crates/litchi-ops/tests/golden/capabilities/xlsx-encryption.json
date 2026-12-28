@@ -488,6 +488,24 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "extended.applicationVersion": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.lines": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.paragraphs": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         }
       }
     },
@@ -2061,6 +2079,18 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "matchedTable": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tableSource": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -2143,6 +2173,12 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2255,8 +2291,20 @@
         "totalsRowFunction": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
+        },
+        "totalFunction": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "totalLabel": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -5224,6 +5272,18 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": true
+        },
+        "anchoredTo": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "mergeAnchor": {
+          "type": "bool",
+          "add": false,
+          "set": false,
           "get": true
         }
       },

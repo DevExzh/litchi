@@ -145,6 +145,18 @@ The row below must be empty, or already hold the totals that
 `totalsRowFunction` lists. In the second case its cells stay as they are, and
 columns with `none` can hold anything.
 
+Use `totalFunction` and `totalLabel` on a table such as `/Sheet1/table[1]`
+to read or replace the lists in column order. For example,
+`totalLabel=Total,` and `totalFunction=none,sum` put a label in the first
+column and a sum in the second. Use `\,` for a literal comma in a label
+and `\\` for a backslash. Empty label slots and `none` functions clear
+their previous values. A label and a function cannot occupy the same cell.
+Set `totalRow=true` in the same edit if the totals row is hidden.
+
+A query such as `row[Price>20]` returns the table name as `matchedTable`.
+When the query uses a detected header block, the row reports its range
+as `matchedTable` and `detected` as `tableSource`.
+
 Without `columns`, the first row supplies the headings. Litchi converts
 the headings to text, fills blanks and numbers duplicates. Set
 `headerRow=false` to keep the first row as data. The default style is
@@ -480,6 +492,16 @@ the replay limits.
 
 ### Additional XLSX settings
 
+Read or set `numberformat` (also `numfmt` or `format`) on a column such
+as `/Sheet1/col[B]` or set it across `/Sheet1/B:D`. Use an Excel format
+code such as `0.00%`, or a cell format keyword such as `date`. Supply a
+`width` in the same edit if the column has no stored width. Existing
+cells with their own styles keep them.
+
+On a worksheet picture, `anchoredTo` gives the cell or range path and
+`mergeAnchor` identifies a merged region. Absolute positions have no
+cell address. Set `src` to replace the image file.
+
 | Property | Value |
 |---|---|
 | `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
@@ -487,6 +509,7 @@ the replay limits.
 | `theme.font.major.latin`, `theme.font.minor.latin` | Heading and body typefaces. Use `eastAsia` in place of `latin` for East Asian text. |
 | `theme.color.hlink`, `theme.color.folHlink` | Opaque RGB colours for unvisited and visited links |
 | `extended.application` | Producing application name |
+| `extended.applicationVersion`, `extended.lines`, `extended.paragraphs` | Version and counts saved by the producer, read-only |
 | `extended.pages`, `extended.words`, `extended.characters` | Producer-reported counts from 0 through 2147483647 |
 | `extended.totalTime` | Editing time in minutes from 0 through 2147483647 |
 
