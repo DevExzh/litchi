@@ -275,7 +275,7 @@ fn edge_columns_use_cells_in_each_row() {
             r#"<w:tc><w:tcPr><w:gridSpan w:val="{span}"/></w:tcPr><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc>"#
         )
     };
-    let (a, b) = (cell(1), cell(2));
+    let (a, b, full) = (cell(1), cell(2), cell(3));
     let file = document(
         &format!(
             r#"<w:tbl><w:tblPr><w:tblStyle w:val="Edges"/><w:tblLook w:val="0580"/></w:tblPr>
@@ -283,11 +283,17 @@ fn edge_columns_use_cells_in_each_row() {
         <w:tr>{a}{b}</w:tr>
         <w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>{a}{a}</w:tr>
         <w:tr><w:trPr><w:gridAfter w:val="1"/></w:trPr>{a}{a}</w:tr>
-        <w:tr>{a}{a}{a}{a}</w:tr></w:tbl>"#
+        <w:tr>{a}{a}{a}{a}</w:tr><w:tr>{full}</w:tr></w:tbl>"#
         ),
         r#"<w:style w:type="table" w:styleId="Edges">
           <w:tblStylePr w:type="firstCol"><w:rPr><w:color w:val="550000"/></w:rPr></w:tblStylePr>
           <w:tblStylePr w:type="lastCol"><w:rPr><w:color w:val="660000"/></w:rPr></w:tblStylePr></w:style>"#,
+    );
+    assert_value(
+        &file,
+        "/body/tbl[1]/tr[5]/tc[1]/p[1]/r[1]",
+        "effective.color",
+        "#550000",
     );
     for (row, last) in [(1, 2), (2, 2), (3, 2), (4, 4)] {
         for (col, color) in [(1, "#550000"), (last, "#660000")] {

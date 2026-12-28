@@ -117,6 +117,9 @@ impl Resolver {
             .or_else(|| chain.iter().rev().find_map(|&i| regions(i).col));
         let (top, bottom, h1, h2) = axis(cell.row, flags, 0x20, 0x200, row);
         let (left, right, v1, v2) = axis(cell.column, flags, 0x80, 0x400, col);
+        // A row with one cell, including a full-width merge, uses firstCol
+        // when both column edges are enabled.
+        let right = right && !left;
         let active = [
             true,
             h1,
