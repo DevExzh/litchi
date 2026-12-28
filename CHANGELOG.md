@@ -942,6 +942,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Inserting or removing XLS rows and columns now clears stale formula results for recalculation, including lookups over resized ranges and formulas that depend on them.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
