@@ -48,7 +48,10 @@ impl<'a, 'i> Input<'a, 'i> {
         self.cells.front().or_else(|| self.source.peek())
     }
 
-    #[cfg(feature = "pptx")]
+    #[allow(
+        dead_code,
+        reason = "unused where XLSX is built without a format that groups commands"
+    )]
     pub(super) fn next_if(
         &mut self,
         predicate: impl FnOnce(&Indexed<'i>) -> bool,
