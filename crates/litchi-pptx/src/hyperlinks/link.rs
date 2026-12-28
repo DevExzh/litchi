@@ -347,7 +347,7 @@ fn decodes_to_markup(
     Ok(is(&decoded, [DML, STRICT_DML]) || is(&decoded, [PML, STRICT_PML]))
 }
 
-fn attribute(
+pub(crate) fn attribute(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
     local: &[u8],

@@ -131,3 +131,21 @@ fn repeated_shape_ids_do_not_exchange_tips() {
         );
     }
 }
+
+#[test]
+fn relationship_prefix_is_not_part_of_the_target() {
+    for name in ["no-meta-renamed", "no-meta-renamed-run"] {
+        let result = binary(name);
+        let (deck, _) = reopen(&result.output);
+        let s = &deck.slides[0].shapes[0];
+        assert_eq!(
+            s.click
+                .as_ref()
+                .or(s.text.as_ref().unwrap().paragraphs[0].runs[0]
+                    .props
+                    .link
+                    .as_ref()),
+            Some(&Link::Url("https://example.org/a?x=1&b=2".into()))
+        );
+    }
+}

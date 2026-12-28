@@ -8,8 +8,8 @@
 use std::fmt::Write as _;
 
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
+use quick_xml::reader::NsReader;
 
 /// Nesting depth beyond which a part is refused.
 const MAX_DEPTH: usize = 256;
@@ -38,7 +38,7 @@ pub(crate) struct TreeError;
 impl Element {
     /// Parses `bytes` into the tree of its root element.
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, TreeError> {
-        let mut reader = Reader::from_reader(bytes);
+        let mut reader = NsReader::from_reader(bytes);
         reader.config_mut().trim_text(false);
         let mut stack: Vec<Element> = Vec::new();
         // Depth inside a discarded markup-compatibility branch.
@@ -57,7 +57,7 @@ impl Element {
                     if elements > MAX_ELEMENTS || stack.len() >= MAX_DEPTH {
                         return Err(TreeError);
                     }
-                    let element = open(&start)?;
+                    let element = open(&start, &reader)?;
                     if element.prefix == "mc" && element.name == "AlternateContent" {
                         let has_fallback = has_fallback(bytes, reader.buffer_position());
                         alternates.push((stack.len(), false, has_fallback));
@@ -89,7 +89,7 @@ impl Element {
                     if elements > MAX_ELEMENTS {
                         return Err(TreeError);
                     }
-                    let element = open(&start)?;
+                    let element = open(&start, &reader)?;
                     if element.prefix == "mc" {
                         continue;
                     }
@@ -247,7 +247,7 @@ fn has_fallback(bytes: &[u8], offset: u64) -> bool {
     false
 }
 
-fn open(start: &BytesStart<'_>) -> Result<Element, TreeError> {
+fn open(start: &BytesStart<'_>, reader: &NsReader<&[u8]>) -> Result<Element, TreeError> {
     let qualified = std::str::from_utf8(start.name().into_inner()).map_err(|_| TreeError)?;
     // Most prefixes are one byte long. A colon is always a UTF-8 boundary.
     let (prefix, name) = match qualified.bytes().position(|byte| byte == b':') {
@@ -265,6 +265,27 @@ fn open(start: &BytesStart<'_>) -> Result<Element, TreeError> {
             .map_err(|_| TreeError)?
             .into_owned();
         attributes.push((key, value));
+    }
+    if matches!(
+        name.as_str(),
+        "hlinkClick" | "hlinkMouseOver" | "hlinkHover" | "sldId" | "sld"
+    ) {
+        // Use the same scoped relationship lookup as the in-place link reader.
+        let id = crate::hyperlinks::link::attribute(reader, start, b"id", true)
+            .map_err(|_| TreeError)?;
+        attributes.retain(|(key, _)| key != "r:id");
+        if let Some(id) = id {
+            attributes.push(("r:id".to_owned(), id));
+        }
+        if name.starts_with("hlink")
+            && !litchi_ooxml_common::xml::is_drawingml_name(
+                &reader.resolver().resolve_element(start.name()).0,
+                start.name(),
+                name.as_bytes(),
+            )
+        {
+            return Ok(Element::default());
+        }
     }
     Ok(Element {
         prefix,
