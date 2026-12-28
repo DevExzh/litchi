@@ -301,6 +301,19 @@ Excel formats also accept `type=error` for values such as `#N/A`.
 Numbers rejects decimal values that would lose precision, as it
 does on import. Use `type=string` for long identifiers in any format.
 
+For XLS, write formulas without a leading `=`. You can call functions such
+as `SUMIFS`, `IFERROR`, `TEXTJOIN`, `XLOOKUP` and `EOMONTH`, and refer to
+existing defined names. A sheet-local name takes precedence over the
+workbook name. Qualify another sheet's name as `Sheet2!TaxRate`.
+
+```sh
+litchi add book.xls / --type namedrange --prop name=Minimum --prop ref=10
+litchi set book.xls /Sheet1/D1 --prop 'formula=COUNTIFS(A1:A20,">="&Minimum)'
+```
+
+New XLS formulas request recalculation. Use `refresh book.xls --write-cache`
+to store results that the evaluator can compute.
+
 For Numbers, `import` requires an existing table such as `/sheet[1]/table[1]`
 or an origin cell such as `/sheet[1]/table[1]/B2`. A table path starts at A1
 unless you supply `--start-cell`. All rows and columns must fit in that table.

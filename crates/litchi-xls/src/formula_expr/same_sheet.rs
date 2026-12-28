@@ -29,7 +29,17 @@ impl EncodeContext for SameSheet {
 /// which stores its relative references as offsets from each cell.
 pub(crate) fn compile_cell(formula: &str, origin: Option<(u32, u32)>) -> Result<Vec<u8>> {
     let expr = parse(formula)?;
-    plain(encode_any_length(&expr, Kind::Cell(origin), &mut SameSheet))
+    standalone(&expr, origin)
+}
+
+pub(crate) fn standalone(expr: &Expr, origin: Option<(u32, u32)>) -> Result<Vec<u8>> {
+    plain(encode_any_length(expr, Kind::Cell(origin), &mut SameSheet))
+}
+
+/// A cell with workbook operands, subject to Excel's BIFF8 limits.
+pub(crate) fn compile_linked(mut expr: Expr, links: &mut dyn EncodeContext) -> Result<Vec<u8>> {
+    super::extension::validate(&mut expr)?;
+    plain(super::encode(&expr, super::Root::Cell, links))
 }
 
 /// The tokens of a conditional-format or validation formula.
@@ -60,7 +70,7 @@ fn plain(encoded: std::result::Result<super::Encoded, EncodeError>) -> Result<Ve
     }
 }
 
-fn parse(formula: &str) -> Result<Expr> {
+pub(crate) fn parse(formula: &str) -> Result<Expr> {
     let mut expr =
         text::parse(formula).map_err(|error| Error::InvalidFormula(error.to_string()))?;
     expr.walk_mut(&mut as_excel_reads);

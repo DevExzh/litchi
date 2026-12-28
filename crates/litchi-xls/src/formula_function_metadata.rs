@@ -8,6 +8,7 @@ struct BuiltInFunctionMetadata {
     name: &'static str,
     min_params: u8,
     max_params: u8,
+    macro_only: bool,
 }
 
 impl BuiltInFunctionMetadata {
@@ -17,6 +18,7 @@ impl BuiltInFunctionMetadata {
             name: function.name,
             min_params: function.min,
             max_params: function.max,
+            macro_only: function.macro_only(),
         }
     }
 
