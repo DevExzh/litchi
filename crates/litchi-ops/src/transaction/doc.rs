@@ -33,6 +33,30 @@ impl Edit {
         .map(|_| ())
     }
 
+    /// Each replay setting already has its own rollback point. Fold its
+    /// charge as we go, without retaining the parsed document at the start
+    /// of the group. Steps keeps the original and latest endpoints for undo.
+    pub(crate) fn doc_replay_formatting(
+        &mut self,
+        items: &[BatchItem<'_>],
+        mut apply: impl FnMut(&mut Self, &BatchItem<'_>) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        let start = self.steps.count;
+        let mut first = None;
+        for item in items {
+            apply(self, item)?;
+            if self.steps.count == start + 1 {
+                first.get_or_insert(self.snapshot_bytes);
+            } else if let Some(first) = first
+                && let Some(last) = &self.steps.last
+            {
+                self.snapshot_bytes = first.saturating_add(last.snapshot_bytes);
+                self.steps.count = start + 1;
+            }
+        }
+        Ok(())
+    }
+
     /// Return the successfully staged prefix, or None to retry a failed
     /// publication with the ordinary item-by-item dispatcher.
     pub(crate) fn doc_settings(

@@ -6,6 +6,16 @@ use super::{
     TransactionError, Verb, admit, apply_item, fatal, report_changes,
 };
 
+pub(super) fn starts(file: &File, _edit: &Edit, item: &BatchItem<'_>) -> bool {
+    // Standalone paragraph formatting gains nothing from a second savepoint.
+    // Only a dump on the blank template needs to fold its trailing settings.
+    #[cfg(feature = "doc")]
+    if matches!(file, File::Doc(_)) && !_edit.doc_replay && Verb::of(item) != Verb::Add {
+        return false;
+    }
+    candidate(file, item)
+}
+
 pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
     match file {
         #[cfg(feature = "pptx")]
@@ -91,11 +101,13 @@ pub(super) fn direct<'i>(
     } else {
         (usize::MAX, limits.max_staged_bytes())
     };
+    let formatting = file.format() == Some(FileFormat::Doc) && Verb::of(&first) == Verb::Set;
     let mut items = vec![first];
     if super::buffer::fits(&items[0], &mut budget) {
         while let Some((_, item)) = input.next_if(|(n, next)| {
             items.len() < count
                 && *n < limits.max_operations()
+                && (!formatting || Verb::of(next) == Verb::Set)
                 && candidate(file, next)
                 && super::buffer::fits(next, &mut budget)
         }) {
@@ -106,6 +118,12 @@ pub(super) fn direct<'i>(
         .try_reserve(items.len())
         .map_err(|source| TransactionError::Allocation { source })?;
     let format = file.format().expect("a batch candidate has a format");
+    #[cfg(feature = "doc")]
+    if formatting {
+        return edit.doc_replay_formatting(&items, |edit, item| {
+            single(format, edit, item, options, results)
+        });
+    }
     #[cfg(feature = "doc")]
     if format == FileFormat::Doc && !*compact_doc {
         // A binary Word save appends records to the compound file. Preserve

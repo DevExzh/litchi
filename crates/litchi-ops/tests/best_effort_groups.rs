@@ -418,3 +418,55 @@ fn filled_shapes_do_not_buffer_unrelated_text_assignments() {
         "read {consumed} commands for a single append"
     );
 }
+
+#[test]
+fn formatting_alone_never_starts_a_doc_append_group() {
+    let source = create(FileFormat::Doc).unwrap();
+    let commands = items(
+        r#"[
+        {"command":"set","path":"/body/p[1]","props":{"text":"original"}},
+        {"command":"set","path":"/body/p[1]","props":{"align":"center"}},
+        {"command":"set","path":"/body/p[1]","props":{"spaceAfter":"6pt"}},
+        {"command":"set","path":"/body/p[1]","props":{"bold":true}},
+        {"command":"set","path":"/body/p[1]","props":{"style":"Normal"}}
+    ]"#,
+    );
+    compare(&source, &commands, Unsupported::Refuse);
+    let best = source.batch(&commands, BatchMode::BestEffort).unwrap();
+    assert_eq!(best.diagnostics().commits(), commands.len());
+}
+
+#[test]
+fn formatting_does_not_restart_a_full_doc_append_group() {
+    let source = create(FileFormat::Doc).unwrap();
+    let mut commands = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"p","props":{"text":"line"}}
+    ]"#,
+    );
+    let align = items(
+        r#"[
+        {"command":"set","path":"/body/p[2]","props":{"align":"center"}},
+        {"command":"set","path":"/body/p[2]","props":{"align":"right"}}
+    ]"#,
+    );
+    commands.extend(align.iter().cycle().take(300).cloned());
+    let best = source.batch(&commands, BatchMode::BestEffort).unwrap();
+    assert!(best.diagnostics().commits() >= commands.len() - 255);
+    commands.insert(
+        0,
+        items(r#"[{"command":"meta","dumpVersion":2}]"#).remove(0),
+    );
+    let replay = source.batch(&commands, BatchMode::BestEffort).unwrap();
+    assert_eq!(replay.diagnostics().commits(), 2);
+    assert!(best.file().to_bytes().unwrap() == replay.file().to_bytes().unwrap());
+    assert!(
+        best.patch()
+            .inverse()
+            .apply(best.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == source.to_bytes().unwrap()
+    );
+}
