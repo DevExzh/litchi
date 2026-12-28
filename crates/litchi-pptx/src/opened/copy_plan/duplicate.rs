@@ -153,7 +153,7 @@ impl Deck<'_> {
                     copied.set_blob(super::identities::rewrite(
                         original.blob(),
                         id,
-                        super::identities::Owner::Slide,
+                        super::identities::Owner::Slide(slide.id()),
                     )?);
                 }
                 if original.content_type() == ct::DML_DIAGRAM_DATA {

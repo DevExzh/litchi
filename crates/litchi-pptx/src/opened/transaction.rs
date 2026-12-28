@@ -26,7 +26,7 @@ mod table;
 mod text;
 mod theme;
 pub(crate) mod transfer;
-mod zoom;
+pub(super) mod zoom;
 
 pub use animation::{MediaPlayback, MediaPlaybackChange};
 pub use background::BackgroundEdit;

@@ -79,6 +79,40 @@ fn render(change: &Change, id: u32, jump: &Jump, image: &str, ns: (&str, &str, &
     )
 }
 
+// The copy plan already points a self-link in the fallback at the new
+// slide. Mirror that change in the frame without changing other jumps.
+pub(in crate::opened) fn remap_self(
+    xml: Vec<u8>,
+    old: u32,
+    id: u32,
+    creation: u32,
+) -> Result<Vec<u8>> {
+    let mut edits = Vec::new();
+    frame::scan(&xml, &mut |site| {
+        if site.frame.target == Some(old) && !site.ambiguous {
+            let tag = site
+                .tags
+                .iter()
+                .find(|(tag, _)| *tag == Tag::Object)
+                .ok_or_else(|| refused("target"))?;
+            for (key, value) in [(b"sldId".as_slice(), id), (b"cId".as_slice(), creation)] {
+                if let Some(span) = unqualified_value(&xml[tag.1.clone()], key) {
+                    edits.push((
+                        tag.1.start + span.start..tag.1.start + span.end,
+                        value.to_string().into_bytes(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    })?;
+    if edits.is_empty() {
+        Ok(xml)
+    } else {
+        super::action_extras::splice(&xml, edits)
+    }
+}
+
 fn patch(
     xml: &[u8],
     site: &Site,

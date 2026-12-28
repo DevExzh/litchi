@@ -246,3 +246,43 @@ fn grouped_zoom_additions_and_warning_mode() {
     assert_eq!(err.code(), Code::InvalidValue);
     assert_eq!(err.property_wire(), Some("sLiDe"));
 }
+
+#[test]
+fn copying_a_slide_keeps_the_zoom_and_the_fallback_in_agreement() {
+    for target in [1, 2] {
+        let f = deck()
+            .add(
+                SOURCE,
+                NewNode::wire("zoom").prop(Key::wire("target"), target),
+            )
+            .unwrap()
+            .file;
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let source = litchi_ops::open_bytes_with(
+                f.to_bytes().unwrap(),
+                &OpenOptions::new().source_mode(mode),
+            )
+            .unwrap();
+            let copy = source.add("/", NewNode::copy_from(SOURCE)).unwrap().file;
+            let copy = litchi_ops::open_bytes(copy.to_bytes().unwrap()).unwrap();
+            let path = "/slide[4]/zoom[1]";
+            let expected = if target == 1 { "4" } else { "2" };
+            assert_eq!(get(&copy, FIRST, "target"), target.to_string());
+            assert_eq!(
+                get(&copy, "/slide[4]/picture[1]", "link"),
+                format!("slide[{expected}]")
+            );
+            assert_eq!(get(&copy, path, "target"), expected);
+            // Reapplying the target checks the slide ID, creation ID and link.
+            let again = copy
+                .set(path, Props::from_wire([("target", expected)]))
+                .unwrap();
+            assert!(copy.to_bytes().unwrap() == again.to_bytes().unwrap());
+            let copy = source
+                .add("/", NewNode::copy_from("/slide[2]"))
+                .unwrap()
+                .file;
+            assert_eq!(get(&copy, FIRST, "target"), target.to_string());
+        }
+    }
+}
