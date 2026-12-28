@@ -343,3 +343,19 @@ fn magazine_respects_explicit_label_fonts_and_hidden_labels() {
         }
     }
 }
+
+#[test]
+fn rejected_companions_name_the_explicit_assignment() {
+    let added = ok(workbook().add("/Sheet1", column()));
+    let path = added.path.to_string();
+    for props in [
+        [("theme", "dashboard"), ("GaPWidth", "700")],
+        [("GaPWidth", "700"), ("theme", "dashboard")],
+    ] {
+        let err = added.file.set(&path, Props::from_wire(props)).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::InvalidValue, Some("GaPWidth"))
+        );
+    }
+}

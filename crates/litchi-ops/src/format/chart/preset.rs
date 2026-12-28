@@ -348,7 +348,7 @@ impl ChartEdit {
             self.rebuild_format = Some(Key::Preset);
             self.rebuild(summary, "preset")?;
         }
-        let mut plot = self.local_overrides(summary)?;
+        let mut plot = self.local_overrides(summary);
         let mut colors = if kind == Kind::Stock {
             Vec::new()
         } else if self.requested.contains(&Key::Colors) && !summary.extended {
@@ -436,19 +436,19 @@ impl ChartEdit {
     // Some explicit assignments normally trigger a rebuild. When the
     // preset can apply all of them locally, keep the rest of the original
     // chart intact, including any previous preset formatting.
-    fn local_overrides(&mut self, summary: &Summary) -> Result<AddProps> {
+    fn local_overrides(&mut self, summary: &Summary) -> AddProps {
         let mut plot = AddProps::default();
         if self.rebuild_format.is_none() || summary.extended || self.data_replaced {
-            return Ok(plot);
+            return plot;
         }
         let Some(spec) = self.rebuild.as_ref() else {
-            return Ok(plot);
+            return plot;
         };
         let ap = spec.appearance();
         if self.requested.contains(&Key::Colors)
             && (ap.colors.len() > 8 || spec.variant().kind == Kind::Stock)
         {
-            return Ok(plot);
+            return plot;
         }
         for key in &self.requested {
             match key {
@@ -472,14 +472,16 @@ impl ChartEdit {
                 | Key::AxisMin
                 | Key::AxisMax
                 | Key::MajorUnit => {},
-                _ => return Ok(AddProps::default()),
+                _ => return AddProps::default(),
             }
         }
-        admission::check(spec, &self.requested)?;
-        spec.validate_appearance()
-            .map_err(|e| admission::invalid_spec(e, &self.requested))?;
+        // Leave invalid assignments for the normal deferred validation so
+        // warning retries see the explicit key rather than the preset alias.
+        if admission::check(spec, &self.requested).is_err() || spec.validate_appearance().is_err() {
+            return AddProps::default();
+        }
         self.rebuild = None;
         self.rebuild_format = None;
-        Ok(plot)
+        plot
     }
 }
