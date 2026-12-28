@@ -623,7 +623,9 @@ fn apply_sheet_assignments(
             tab.rename(name.clone()).map_err(native_error)?;
         }
         if let Some(hidden) = assignments.hidden {
-            if hidden {
+            if assignments.very_hidden {
+                tab.very_hide();
+            } else if hidden {
                 tab.hide();
             } else {
                 tab.show();

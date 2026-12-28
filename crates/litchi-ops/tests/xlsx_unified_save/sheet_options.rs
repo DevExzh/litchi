@@ -141,3 +141,53 @@ fn merge_conflict_names_merge_and_keeps_the_view_in_warning_mode() {
         assert!(property(out.file(), other).is_some());
     }
 }
+
+#[test]
+fn agreeing_sheet_visibility_preserves_very_hidden() {
+    let book = create(FileFormat::Xlsx)
+        .unwrap()
+        .add(
+            "/",
+            litchi_ops::NewNode::wire("sheet").prop(Key::wire("name"), "Other"),
+        )
+        .unwrap()
+        .file;
+    for (state, hidden) in [
+        ("hidden", "true"),
+        ("veryHidden", "true"),
+        ("visible", "false"),
+    ] {
+        let mut fields = [("visibility", state), ("hidden", hidden)];
+        for _ in 0..2 {
+            let combined = book.set("/Other", Props::from_wire(fields)).unwrap();
+            let single = book
+                .set("/Other", Props::from_wire([("visibility", state)]))
+                .unwrap();
+            assert_eq!(combined.to_bytes().unwrap(), single.to_bytes().unwrap());
+            fields.reverse();
+        }
+    }
+    let merged = book
+        .set(
+            "/Other",
+            Props::from_wire([
+                ("hidden", "true"),
+                ("visibility", "veryHidden"),
+                ("merge", "D1:E2"),
+            ]),
+        )
+        .unwrap();
+    assert_eq!(
+        merged
+            .query("sheet[visibility=veryHidden]")
+            .unwrap()
+            .count(),
+        1
+    );
+    for fields in [
+        [("hidden", "true"), ("visibility", "visible")],
+        [("hidden", "true"), ("HIDDEN", "true")],
+    ] {
+        assert!(book.set("/Other", Props::from_wire(fields)).is_err());
+    }
+}

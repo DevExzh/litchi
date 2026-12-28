@@ -30,7 +30,7 @@ use crate::value::Scalar;
 pub(crate) struct SheetAssignments {
     pub(crate) name: Option<Name>,
     pub(crate) hidden: Option<bool>,
-    very_hidden: bool,
+    pub(super) very_hidden: bool,
     visibility_bytes: usize,
 }
 
@@ -472,6 +472,7 @@ pub(crate) fn admit_sheet_properties(
     props: &Props<'_>,
 ) -> Result<SheetAssignments> {
     let mut assignments = SheetAssignments::default();
+    let mut hidden = None;
     for (key, value) in props.iter() {
         let (_, entry) = SHEET_WRITE_TABLE
             .resolve(key.as_str())
@@ -510,7 +511,7 @@ pub(crate) fn admit_sheet_properties(
                         assignments.visibility_bytes = state.len();
                     },
                     SheetSetter::Hidden => {
-                        if assignments.hidden.is_some() {
+                        if hidden.is_some() {
                             return Err(duplicate_property(entry.spec.name));
                         }
                         let Some(Scalar::Bool(value)) = value else {
@@ -519,12 +520,22 @@ pub(crate) fn admit_sheet_properties(
                                 "sheet hidden must be boolean",
                             ));
                         };
-                        assignments.hidden = Some(value);
+                        hidden = Some(value);
                     },
                 }
                 Ok(())
             })
             .map_err(|error| property_error(error, key))?;
+    }
+    if let Some(hidden) = hidden {
+        if assignments.hidden.is_some_and(|state| state != hidden) {
+            return Err(
+                Error::new(Code::InvalidArgument, "hidden conflicts with visibility")
+                    .with_property_wire("hidden")
+                    .with_format(FileFormat::Xlsx),
+            );
+        }
+        assignments.hidden = Some(hidden);
     }
     Ok(assignments)
 }
