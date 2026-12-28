@@ -192,15 +192,28 @@ impl Resolver {
             .unwrap_or_default();
         let preferences = settings.and_then(|xml| settings_xml::scan(xml).ok());
         let override_table_size = preferences.as_ref().is_some_and(|tree| {
-            tree.child(0, b"compat").is_some_and(|compat| {
-                tree.children(compat).any(|i| {
-                    let attr = |k: &[u8]| settings_xml::attribute(tree, i, k).map(|(_, v)| v);
-                    tree.elements[i].is(b"compatSetting")
-                        && attr(b"name") == Some("overrideTableStyleFontSizeAndJustification")
-                        && attr(b"uri") == Some(crate::settings::COMPATIBILITY_SETTING_URI)
-                        && matches!(attr(b"val"), Some("true" | "1" | "on"))
-                })
-            })
+            let Some(compat) = tree.child(0, b"compat") else {
+                return false;
+            };
+            let mut modern = false;
+            for i in tree.children(compat) {
+                let attr = |k: &[u8]| settings_xml::attribute(tree, i, k).map(|(_, v)| v);
+                if !tree.elements[i].is(b"compatSetting")
+                    || attr(b"uri") != Some(crate::settings::COMPATIBILITY_SETTING_URI)
+                {
+                    continue;
+                }
+                match attr(b"name") {
+                    Some("overrideTableStyleFontSizeAndJustification") => {
+                        return matches!(attr(b"val"), Some("true" | "1" | "on"));
+                    },
+                    // In compatibility mode 15 Word applies the default
+                    // size even when the explicit switch is absent.
+                    Some("compatibilityMode") => modern = attr(b"val") == Some("15"),
+                    _ => {},
+                }
+            }
+            modern
         });
         Self {
             catalog,

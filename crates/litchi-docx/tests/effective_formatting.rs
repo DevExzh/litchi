@@ -121,12 +121,18 @@ fn style_toggles_are_relative_to_document_defaults() {
 fn default_paragraph_sizes_yield_only_to_stated_table_sizes() {
     use litchi_docx::properties::HalfPoints;
     let compat = r#"<w:compat><w:compatSetting w:name="overrideTableStyleFontSizeAndJustification" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/></w:compat>"#;
+    let modern = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#;
+    let legacy = modern.replace("15", "14");
     let t = table("0420");
     for (size, settings, yields) in [
         (20, "", false),
         (22, "", true),
         (24, "", true),
         (24, compat, false),
+        (20, modern, false),
+        (22, modern, false),
+        (24, modern, false),
+        (24, &legacy, true),
     ] {
         let r = resolver(
             r#"<w:sz w:val="20"/>"#,
