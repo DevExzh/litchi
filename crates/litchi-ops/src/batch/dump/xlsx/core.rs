@@ -178,6 +178,10 @@ pub(super) fn extend(
         modes,
         remaining: if expensive { 1 } else { 8 },
     };
+    // A scalar trial can keep a literal prefix of the failed plan.
+    // Replaying that prefix with exactly the same tail cannot help.
+    let tail = (core.xlsx_verified && out.items.starts_with(&core.items))
+        .then(|| out.items.len() - core.items.len());
     let mut dependencies = Vec::new();
     let mut settings = Vec::new();
     let mut names = Vec::new();
@@ -355,7 +359,11 @@ pub(super) fn extend(
         }
     }
     let repaired = additions.try_group(&mut core, dependencies, true);
-    additions.try_group(&mut core, settings, false);
+    if !packed && tail == Some(settings.len()) {
+        additions.omit(settings);
+    } else {
+        additions.try_group(&mut core, settings, false);
+    }
     // The reader orders declarations by dependency. A later group can
     // reference the first, so never install it after a rejected prefix.
     if repaired {
@@ -682,4 +690,39 @@ fn retained_format_does_not_hide_the_empty_text_assignment() {
         assert!(properties.any(|(k, v)| k.as_str().ends_with("value") && v.as_text() == Some("")));
         assert!(trial::accepts(full.format, &full.items));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_failed_validation_tail_is_named_without_an_identical_trial() {
+    use super::super::ElementKind;
+    let mut core = Out::new(litchi_core::FileFormat::Xlsx);
+    core.items.push(super::super::meta());
+    core.xlsx_verified = true;
+    let mut full = Out::new(core.format);
+    full.items.clone_from(&core.items);
+    full.add(
+        "/sheet[9]",
+        ElementKind::DataValidation,
+        crate::Props::from_wire([("ref", "B2"), ("type", "whole")]),
+    );
+    let mut sheets = Sheets::default();
+    let label = Label {
+        what: "data validations",
+        sheet: 9,
+        name: None,
+    };
+    trial::REPLAYS.set(0);
+    extend(
+        &mut sheets,
+        &mut full,
+        (core, trial::Modes::Both),
+        &[label],
+        &[0, 1],
+        &[],
+        &HashSet::new(),
+    );
+    assert_eq!(trial::REPLAYS.get(), 0);
+    sheets.skipped.emit(&mut full);
+    assert!(full.warnings[0].message().contains("first at /sheet[9]/B2"));
 }
