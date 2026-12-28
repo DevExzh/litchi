@@ -186,21 +186,23 @@ pub(crate) fn parse_json(
             .with_property_wire(key.to_owned())
             .with_format(format)
     };
-    let items: Vec<Run> = serde_json::from_str(value).map_err(|error| {
-        refused(if !error.is_data() {
-            format!("`runs` is not JSON: {error}")
-        } else if value.trim_start().starts_with('[') {
-            "each run in `runs` must be a JSON object".to_owned()
-        } else {
-            "`runs` must be a JSON array of run objects".to_owned()
-        })
-    })?;
+    let items: Vec<&serde_json::value::RawValue> =
+        serde_json::from_str(value).map_err(|error| {
+            refused(if !error.is_data() {
+                format!("`runs` is not JSON: {error}")
+            } else {
+                "`runs` must be a JSON array of run objects".to_owned()
+            })
+        })?;
     if items.is_empty() {
         return Err(refused("`runs` needs at least one run".to_owned()));
     }
-    for Run(object) in &items {
-        let mut props = crate::Props::new();
-        for (name, value) in object {
+    for item in items {
+        let Run(object) = serde_json::from_str(item.get())
+            .map_err(|_| refused("each run in `runs` must be a JSON object".to_owned()))?;
+        let mut props = crate::Props::with_capacity(object.len());
+        let mut non_scalar = None;
+        for (name, value) in &object {
             let value = match value {
                 serde_json::Value::Null => PropValue::Null,
                 serde_json::Value::Bool(value) => PropValue::Bool(*value),
@@ -210,17 +212,28 @@ pub(crate) fn parse_json(
                 },
                 serde_json::Value::String(text) => PropValue::from(text.as_str()),
                 _ => {
-                    return Err(refused(format!(
-                        "run key `{name}` in `runs` must be a scalar"
-                    )));
+                    non_scalar = Some(name);
+                    break;
                 },
             };
             props.push(crate::Key::wire(name.as_str()), value);
         }
-        add(&props).map_err(|error| {
-            let inner = error.property_wire().unwrap_or_default().to_owned();
-            refused(format!("run key `{inner}` in `runs`: {}", error.message()))
-        })?;
+        // Admit the scalar prefix first. A missing required field is only
+        // meaningful after the whole object has been supplied.
+        if let Err(error) = add(&props) {
+            let inner = error.property_wire().unwrap_or_default();
+            if non_scalar.is_none() || props.get(crate::Key::wire(inner)).is_some() {
+                return Err(refused(format!(
+                    "run key `{inner}` in `runs`: {}",
+                    error.message()
+                )));
+            }
+        }
+        if let Some(name) = non_scalar {
+            return Err(refused(format!(
+                "run key `{name}` in `runs` must be a scalar"
+            )));
+        }
     }
     Ok(())
 }

@@ -42,3 +42,27 @@ fn duplicate_run_keys_do_not_hide_an_invalid_assignment() {
         assert_eq!(error.property_wire(), Some("runs"));
     }
 }
+
+#[test]
+fn earlier_bad_field_precedes_later_shape_errors() {
+    for format in [
+        #[cfg(feature = "xlsx")]
+        FileFormat::Xlsx,
+        #[cfg(feature = "xlsb")]
+        FileFormat::Xlsb,
+    ] {
+        let file = create(format).unwrap();
+        for (json, first) in [
+            (r#"[{"text":"hi","ZZZ":true},123]"#, "ZZZ"),
+            (r#"[{"text":"hi","bold":"bad","italic":[]}]"#, "bold"),
+            (r#"[{"text":"hi","italic":[],"bold":"bad"}]"#, "italic"),
+            (r#"[{"text":"hi","ZZZ":true,"bold":{}}]"#, "ZZZ"),
+        ] {
+            let error = file
+                .set("/Sheet1/A1", Props::new().with(Key::wire("runs"), json))
+                .unwrap_err();
+            assert_eq!(error.property_wire(), Some("runs"));
+            assert!(error.message().contains(first), "{format:?} {error}");
+        }
+    }
+}
