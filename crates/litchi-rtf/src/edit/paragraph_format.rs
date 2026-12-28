@@ -55,7 +55,7 @@ pub(super) fn replay_end(
     // A standalone empty paragraph immediately after a table needed an
     // extra mark. Retire just that generated marker with its first run.
     let separator = if empty
-        && input[..range.start].ends_with(r"\row {\pard\par }")
+        && input.get(..range.start)?.ends_with(r"\row {\pard\par }")
         && source
             .model()
             .text_provenance()
