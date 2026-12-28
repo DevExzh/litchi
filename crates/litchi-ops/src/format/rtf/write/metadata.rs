@@ -255,8 +255,8 @@ fn stage(
             if current.is_some_and(|info| info.version == number) {
                 return Ok(());
             }
-            if root && number.is_some_and(|n| !(1..=32767).contains(&n)) {
-                return Err(wrong_kind(name, "a revision number from 1 to 32767"));
+            if root && number.is_some_and(|n| !(1..32767).contains(&n)) {
+                return Err(wrong_kind(name, "a revision number from 1 to 32766"));
             }
             edit.set_number(member, number)
                 .map_err(|error| native(error, name))?;
@@ -290,10 +290,11 @@ pub(super) fn set(
     let mut edit = file.0.package.edit_info();
     let current = root.then(|| file.document().info());
     let mut seen = Vec::new();
-    for (key, value) in props.iter() {
-        let name = key.as_str();
-        let field = member(name, root)?;
-        if root {
+    // Validate aliases before a refused value can be removed by warning mode.
+    if root {
+        for (key, _) in props.iter() {
+            let name = key.as_str();
+            let field = member(name, true)?;
             if seen.contains(&field) {
                 return Err(Error::new(
                     Code::InvalidArgument,
@@ -304,6 +305,10 @@ pub(super) fn set(
             }
             seen.push(field);
         }
+    }
+    for (i, (key, value)) in props.iter().enumerate() {
+        let name = key.as_str();
+        let field = if root { seen[i] } else { member(name, false)? };
         stage(&mut edit, name, value, field, current)?;
     }
     let native = edit.commit().map_err(|error| {

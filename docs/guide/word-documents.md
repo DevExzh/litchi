@@ -786,7 +786,7 @@ litchi get report.rtf / --depth 0
 | `description` | The comment shown in Word's document properties |
 | `extended.manager`, `extended.company` | Single-line text, also settable as `manager` and `company` |
 | `keywords` | A list or text separated by commas or semicolons |
-| `revisionNumber` | A whole number from 1 to 32767, returned as text |
+| `revisionNumber` | A whole number from 1 to 32766, returned as text |
 | `created`, `modified` | RFC 3339 or zone-less ISO 8601 dates and times from 1900 through 2411, to the minute |
 
 Word keeps 255 UTF-16 units per text property, including the separators

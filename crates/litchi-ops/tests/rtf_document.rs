@@ -102,13 +102,28 @@ fn aliases_conflict_and_warnings_keep_valid_properties() {
     }
     let items = batch::from_bytes(br#"[{"command":"set","path":"/","props":{"title":"New","Custom.Name":"x","DeScription":"a\nb"}}]"#, &batch::SourceLimits::default()).unwrap();
     let options = Options::new().unsupported(Unsupported::Warn);
+    let repeated = batch::from_bytes(
+        br#"[{"command":"set","path":"/","props":{"TITLE":"bad\nvalue","title":"OK","subject":"other"}}]"#,
+        &batch::SourceLimits::default(),
+    ).unwrap();
+    assert_eq!(
+        source
+            .apply_with(&repeated[0], &options)
+            .unwrap_err()
+            .code(),
+        Code::InvalidArgument
+    );
     let result = source.apply_with(&items[0], &options).unwrap();
     let warnings = &result.value().warnings;
     assert_eq!(warnings.len(), 2);
     assert_eq!(warnings[0].property_wire(), Some("Custom.Name"));
     assert_eq!(warnings[1].property_wire(), Some("DeScription"));
     assert_eq!(root(result.file())["title"], "New");
-    for (key, value) in [("created", "yesterday"), ("revisionNumber", "-1")] {
+    for (key, value) in [
+        ("created", "yesterday"),
+        ("revisionNumber", "-1"),
+        ("revisionNumber", "32767"),
+    ] {
         let error = source
             .set("/", wire_props! {key=>value,"title"=>"New"})
             .unwrap_err();
@@ -165,7 +180,7 @@ fn word_limits_and_warning_retries_are_independent_of_key_order() {
     let title = format!("{}😀", "a".repeat(253));
     let source = open_bytes(SOURCE).unwrap().set("/",wire_props!{
         "title"=>title.clone(),"description"=>"D".repeat(256),
-        "created"=>"1900-01-02T01:00:00+01:00","modified"=>"2411-12-31T23:59:00Z","revisionNumber"=>32767
+        "created"=>"1900-01-02T01:00:00+01:00","modified"=>"2411-12-31T23:59:00Z","revisionNumber"=>32766
     }).unwrap();
     assert_eq!(root(&source)["title"], title);
     assert_eq!(root(&source)["created"], "1900-01-02T00:00:00Z");
