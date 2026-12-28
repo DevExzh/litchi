@@ -40,8 +40,6 @@ impl ChartKey {
     }
 }
 
-pub(crate) const NOTE: &str = "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Other chart settings depend on the family and available axes.";
-
 /// A worksheet chart (`/Sheet1/chart[N]`), read from its chart part.
 pub(crate) const CHART_PROPS: &[PropSpec] = &[
     PropSpec::new("chartType", ValueType::Text),
@@ -219,14 +217,7 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     }
     let mut format = 0;
     while format < shared::FORMAT_PROPS.len() {
-        let (key, mut spec) = shared::FORMAT_PROPS[format];
-        use shared::formatting::Field;
-        if matches!(
-            key,
-            shared::FormatKey::Formatting(Field::ChartBorder | Field::PlotBorder)
-        ) {
-            spec.access.get = true;
-        }
+        let (key, spec) = shared::FORMAT_PROPS[format];
         entries[CHART_FORMAT_START + format] = entry(
             spec,
             Access::SetAndAdd(ChartSetter::Format(key)),

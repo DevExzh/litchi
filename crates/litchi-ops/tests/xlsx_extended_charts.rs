@@ -170,3 +170,24 @@ fn warning_distinguishes_a_translucent_paint_from_a_bad_stroke() {
 
 #[path = "xlsx_extended_charts/source.rs"]
 mod source;
+#[cfg(all(feature = "pptx", feature = "docx", feature = "xlsb"))]
+#[test]
+fn chart_hosts_publish_the_border_reads() {
+    use litchi_ops::capabilities::Capabilities;
+    for format in [
+        FileFormat::Pptx,
+        FileFormat::Docx,
+        FileFormat::Xlsx,
+        FileFormat::Xlsb,
+    ] {
+        let chart = Capabilities::of(format).element_named("chart").unwrap();
+        for key in ["chartborder", "plotborder"] {
+            assert!(
+                chart
+                    .properties()
+                    .any(|prop| prop.name() == key && prop.get()),
+                "{format:?} {key}"
+            );
+        }
+    }
+}

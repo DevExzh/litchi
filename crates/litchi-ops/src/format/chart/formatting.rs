@@ -9,6 +9,8 @@ use litchi_drawingml::chart::edit::formatting::{
 use litchi_drawingml::color::{Rgb, Scheme};
 use litchi_drawingml::text::TextSize;
 
+pub(crate) const NOTE: &str = "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Other chart settings depend on the family and available axes.";
+
 macro_rules! fields {
     ($($field:ident => $spec:expr),+ $(,)?) => {
         #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -39,8 +41,8 @@ fields! {
     AreaFill => write_only("areafill", ValueType::Text),
     Gradient => read_write("gradient", ValueType::Text),
     Gradients => write_only("gradients", ValueType::Text),
-    ChartBorder => write_only("chartborder", ValueType::Text),
-    PlotBorder => write_only("plotborder", ValueType::Text),
+    ChartBorder => read_write("chartborder", ValueType::Text),
+    PlotBorder => read_write("plotborder", ValueType::Text),
     RoundedCorners => read_write("roundedCorners", ValueType::Bool),
     Style => read_write("style", ValueType::Text),
     Perspective => read_write("view3d.perspective", ValueType::Int),
