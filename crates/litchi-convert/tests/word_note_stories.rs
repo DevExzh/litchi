@@ -257,3 +257,68 @@ fn compare_notes_in_reference_order_and_name_each_unreferenced_definition() {
         }
     }
 }
+
+#[test]
+fn doc_symbols_in_every_story_are_distinct_from_literal_parentheses() {
+    use litchi_convert::Category;
+    use litchi_docx::compose::{Comment, Section};
+    let symbol = Inline::Symbol {
+        font: "Symbol".to_string(),
+        character: 0xf061,
+        props: Default::default(),
+    };
+    let line = paragraph(vec![text("Greek("), symbol, text("letter")]);
+    let mut model = notes(NoteKind::Footnote, &[&["start"]]);
+    model.footnotes[0].blocks.push(line.clone());
+    let mut second = notes(NoteKind::Endnote, &[&["start"]]);
+    second.endnotes[0].blocks.push(line.clone());
+    model.endnotes = second.endnotes;
+    model.body.extend(second.body);
+    model.body.push(line.clone());
+    let mut section = Section {
+        end: model.body.len(),
+        props: Default::default(),
+        headers: Default::default(),
+        footers: Default::default(),
+    };
+    section.headers.default = Some(vec![line.clone()]);
+    section.footers.default = Some(vec![line.clone()]);
+    model.sections.push(section);
+    let doc = convert(
+        &docx(&model),
+        FileFormat::Doc,
+        &Options::new().on_loss(OnLoss::Fail),
+    )
+    .unwrap();
+    let back = readback(&doc.output);
+    for blocks in [
+        &back.footnotes[0].blocks,
+        &back.endnotes[0].blocks,
+        &back.body,
+        back.sections[0].headers.default.as_ref().unwrap(),
+        back.sections[0].footers.default.as_ref().unwrap(),
+    ] {
+        let Block::Paragraph(p) = blocks.last().unwrap() else {
+            unreachable!()
+        };
+        assert!(p.inlines.iter().any(
+            |i| matches!(i, Inline::Symbol { character: 0xf061, font, .. } if font == "Symbol")
+        ));
+    }
+    model.comments.push(Comment {
+        blocks: vec![line],
+        ..Default::default()
+    });
+    model.body.push(paragraph(vec![
+        text("C"),
+        Inline::CommentReference {
+            index: 0,
+            props: Default::default(),
+        },
+    ]));
+    model.sections[0].end = model.body.len();
+    let doc = convert(&docx(&model), FileFormat::Doc, &Options::new()).unwrap();
+    assert_eq!(doc.report.findings_in(Category::Text).count(), 0);
+    let back = convert(&doc.output, FileFormat::Docx, &Options::new()).unwrap();
+    assert_eq!(back.report.findings_in(Category::Text).count(), 0);
+}

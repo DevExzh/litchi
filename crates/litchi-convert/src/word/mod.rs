@@ -498,14 +498,6 @@ fn audit_doc_shape(
             let mut content = String::new();
             append_doc_text(text, &mut Vec::new(), &mut content);
             content
-        } else if matches!(story, Story::Footnote | Story::Endnote) {
-            let mut content = String::new();
-            // Each written note has its own field scope and text range.
-            for text in document.note_texts_for_conversion(target_story) {
-                content.push('\u{2}');
-                append_doc_text(text, &mut Vec::new(), &mut content);
-            }
-            content
         } else {
             doc_story_content(&document, target_story)
         };
@@ -783,6 +775,11 @@ fn append_model_blocks(
                                 content.push_str(text);
                             }
                         },
+                        model::Inline::Symbol { character, .. }
+                            if form != Form::Written && !in_field_code.contains(&true) =>
+                        {
+                            content.push(symbol_character(*character));
+                        },
                         model::Inline::Tab(_) if !in_field_code.iter().any(|code| *code) => {
                             content.push('\t');
                         },
@@ -855,29 +852,33 @@ fn doc_story_content(
     story: litchi_doc::body_text::Story,
 ) -> String {
     let mut content = String::new();
+    use litchi_doc::body_text::Story as DocStory;
     match story {
-        litchi_doc::body_text::Story::Footnote => {
-            if let Ok(notes) = document.footnotes() {
-                for note in notes {
-                    content.push('\u{2}');
-                    append_doc_text(note.text(), &mut Vec::new(), &mut content);
+        DocStory::Footnote | DocStory::Endnote => {
+            for (index, text) in document.note_texts_for_conversion(story).enumerate() {
+                content.push('\u{2}');
+                // Most notes need no materialized runs. A literal parenthesis
+                // and a symbol placeholder can only be distinguished by CHPX.
+                if text.contains(to_doc::SYMBOL_PLACEHOLDER) {
+                    let position = litchi_core::Position::new(index);
+                    let note = if story == DocStory::Footnote {
+                        document.footnote(position)
+                    } else {
+                        document.endnote(position)
+                    };
+                    if let Ok(Some(note)) = note {
+                        append_doc_paragraphs(&note.paragraphs, &mut content);
+                        continue;
+                    }
                 }
-                return content;
+                append_doc_text(text, &mut Vec::new(), &mut content);
             }
+            return content;
         },
-        litchi_doc::body_text::Story::Endnote => {
-            if let Ok(notes) = document.endnotes() {
-                for note in notes {
-                    content.push('\u{2}');
-                    append_doc_text(note.text(), &mut Vec::new(), &mut content);
-                }
-                return content;
-            }
-        },
-        litchi_doc::body_text::Story::Comment => {
+        DocStory::Comment => {
             if let Ok(comments) = document.comments() {
                 for comment in comments {
-                    append_doc_text(comment.text(), &mut Vec::new(), &mut content);
+                    append_doc_paragraphs(&comment.paragraphs, &mut content);
                 }
                 return content;
             }
@@ -890,16 +891,23 @@ fn doc_story_content(
     content
 }
 
+fn symbol_character(character: u16) -> char {
+    char::from_u32(u32::from(character)).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
 /// The text of `paragraphs`, without field instructions.
 fn append_doc_paragraphs(paragraphs: &[litchi_doc::Paragraph], content: &mut String) {
     let mut in_field_code = Vec::new();
     for paragraph in paragraphs {
         for run in paragraph.iter_runs() {
-            if run.properties().symbol.is_some() {
-                continue;
-            }
             if let Ok(text) = run.text() {
-                append_doc_text(text, &mut in_field_code, content);
+                if let Some(symbol) = run.properties().symbol {
+                    if !in_field_code.contains(&true) {
+                        content.extend(text.chars().map(|_| symbol_character(symbol.character)));
+                    }
+                } else {
+                    append_doc_text(text, &mut in_field_code, content);
+                }
             }
         }
         // The run iterator excludes the paragraph or cell mark.
