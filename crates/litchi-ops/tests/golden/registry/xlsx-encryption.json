@@ -915,6 +915,7 @@
         },
         "arrayformula": {
           "type": "bool",
+          "writeType": "string",
           "clearable": true,
           "add": true,
           "set": true,

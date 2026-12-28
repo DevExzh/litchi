@@ -646,6 +646,11 @@ impl Serialize for PropertyJson {
         let ty = property.value_type();
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("type", ty.schema_type())?;
+        if let Some(input) = property.write_type()
+            && input != ty
+        {
+            map.serialize_entry("writeType", input.schema_type())?;
+        }
         if self.1
             && matches!(
                 property.name(),

@@ -535,3 +535,22 @@ fn dump_preserves_cached_followers_of_unsupported_powers() {
             .any(|w| w.message().contains("array"))
     );
 }
+
+#[test]
+fn typed_cell_array_formula_writes_text_and_reads_a_flag() {
+    let book = inputs()
+        .set(
+            "/Sheet1/B1:B3",
+            props! {litchi_ops::keys::cell::ARRAYFORMULA=>"A1:A3*2"},
+        )
+        .unwrap();
+    assert_eq!(prop(&book, "arrayformula").as_deref(), Some("true"));
+    assert_eq!(
+        book.get("/Sheet1/B1")
+            .unwrap()
+            .get(litchi_ops::keys::cell::ARRAYFORMULA)
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(book.query("cell[arrayformula=true]").unwrap().count(), 1);
+}

@@ -385,6 +385,7 @@ class CapabilityProperty(TypedDict):
     """One property of ``Capabilities`` elements."""
 
     type: PropertyTypeName
+    writeType: NotRequired[PropertyTypeName]
     add: bool
     get: bool
     set: bool
@@ -462,6 +463,7 @@ class SchemaProperty(TypedDict):
     """One property of ``Schema`` elements."""
 
     type: PropertyTypeName
+    writeType: NotRequired[PropertyTypeName]
     add: bool
     get: bool
     set: bool

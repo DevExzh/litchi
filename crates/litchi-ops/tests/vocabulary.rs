@@ -77,6 +77,10 @@ fn read_registry() -> Registry {
                 let property = properties.entry(key.clone()).or_default();
                 let ty = spec["type"].as_str().unwrap();
                 property.types.insert(ty.to_owned());
+                let write = spec["writeType"].as_str();
+                if let Some(input) = write {
+                    property.types.insert(input.to_owned());
+                }
                 if let Some(values) = spec.get("values").and_then(Value::as_array) {
                     for value in values {
                         property.add_token(value.as_str().unwrap());
@@ -93,6 +97,9 @@ fn read_registry() -> Registry {
                     .entry(key.clone())
                     .or_default();
                 local.types.insert(ty.to_owned());
+                if let Some(input) = write {
+                    local.types.insert(input.to_owned());
+                }
                 if let Some(values) = spec.get("values").and_then(Value::as_array) {
                     for value in values {
                         local.add_token(value.as_str().unwrap());
@@ -110,6 +117,9 @@ fn read_registry() -> Registry {
                     .entry(key.clone())
                     .or_default();
                 format_local.types.insert(ty.to_owned());
+                if let Some(input) = write {
+                    format_local.types.insert(input.to_owned());
+                }
                 if let Some(values) = spec.get("values").and_then(Value::as_array) {
                     for value in values {
                         format_local.add_token(value.as_str().unwrap());
@@ -409,6 +419,12 @@ fn base(ty: &str) -> &str {
 /// strings stay scalars; a type that is free text elsewhere becomes
 /// `OrText`; every other mixture is `AnyValue`.
 fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyType {
+    if name == "arrayformula"
+        && property.types.contains("bool")
+        && property.types.contains("string")
+    {
+        return KeyType::Plain("FormulaFlag");
+    }
     // Keep the shared padding and exact-height keys source compatible.
     // RTF uses integer table padding and a length for exact row height.
     if name == "padding" && property.types.contains("length") {

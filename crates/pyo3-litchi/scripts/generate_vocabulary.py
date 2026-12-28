@@ -69,7 +69,7 @@ class PropertyType:
     tokens: Set[str] = field(default_factory=set[str])
 
     def add(self, spec: SchemaProperty) -> None:
-        kind = spec["type"]
+        kind = spec.get("writeType", spec["type"])
         if kind == "enum":
             if "values" in spec and spec["values"]:
                 self.tokens.update(spec["values"])
@@ -160,11 +160,6 @@ def collect(schemas: Iterable[Schema]) -> Registry:
                             if name in ("highlight", "underline"):
                                 continue
                         prop = props.setdefault(name, PropertyType())
-                        if pair == ("xlsx", "cell") and name == "arrayformula":
-                            # The cell reads a boolean flag and writes formula text.
-                            ranges = next(e for e in schema["elements"] if e["element"] == "range")
-                            prop.add(ranges["properties"][name])
-                            continue
                         if kind == "cell" and name == "type" and schema["format"] in ("xls", "xlsx", "xlsb", "ods"):
                             # A cell also reports storage kinds. The range entry
                             # lists the accepted input tokens and short spellings.
