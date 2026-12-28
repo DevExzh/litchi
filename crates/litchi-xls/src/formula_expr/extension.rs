@@ -194,10 +194,14 @@ pub(crate) struct Signature {
 }
 
 pub(crate) fn spelling(name: &str) -> &str {
-    match name.strip_prefix("_xlfn.").unwrap_or(name) {
-        "FILTER" => "_xlws.FILTER",
-        "SORT" => "_xlws.SORT",
-        other => other,
+    let bare = name.strip_prefix("_xlfn.").unwrap_or(name);
+    match bare {
+        n if n.eq_ignore_ascii_case("FILTER") => "_xlws.FILTER",
+        n if n.eq_ignore_ascii_case("SORT") => "_xlws.SORT",
+        n if n.as_bytes().iter().any(u8::is_ascii_lowercase) => LATER
+            .binary_search_by_key(&n.to_ascii_uppercase().as_str(), |entry| entry.0)
+            .map_or(n, |i| LATER[i].0),
+        _ => bare,
     }
 }
 

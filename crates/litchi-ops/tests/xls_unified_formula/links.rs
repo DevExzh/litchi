@@ -419,3 +419,24 @@ fn missing_operands_go_through_the_replay_encoder() {
         );
     }
 }
+
+#[test]
+fn newer_function_names_ignore_ascii_case() {
+    let source = fixture(None, 0.0, false);
+    for formula in [
+        "acot(1)",
+        "aGgReGaTe(14,6,B1:B3,1)",
+        "xlookup(1,A1:A3,B1:B3)",
+        "SUM(fIlTeR(B1:B3,A1:A3>1))",
+    ] {
+        let result = set(&source, formula).unwrap();
+        assert_eq!(
+            property(&result, "/Sum/A1", "formula"),
+            Some(formula.to_ascii_uppercase())
+        );
+        assert_eq!(
+            set(&result, formula).unwrap().to_bytes().unwrap(),
+            result.to_bytes().unwrap()
+        );
+    }
+}
