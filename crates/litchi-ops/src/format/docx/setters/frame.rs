@@ -1,8 +1,8 @@
 //! Paragraph frame dimensions are integral twips in the command vocabulary.
 use super::{direct, int, token};
-use crate::Result;
 use crate::node::Value;
-use crate::value::{Scalar, Tokens};
+use crate::value::{ErrorKind, Length, Scalar, Tokens, parse_number};
+use crate::{PropValue, Result};
 
 pub(crate) static ANCHOR: Tokens = Tokens::new("frame anchor", &["page", "margin", "text"], &[]);
 pub(crate) static WRAP: Tokens = Tokens::new(
@@ -28,6 +28,40 @@ pub(crate) enum Field {
 }
 
 impl Field {
+    /// Convert physical units before the registry checks the twip bounds.
+    /// Leave bare values in twips, including the integers emitted by dump.
+    pub(in super::super) fn input<'a>(self, raw: &'a PropValue<'_>) -> Result<PropValue<'a>> {
+        if raw.as_text() == Some("null") {
+            return Ok(PropValue::Null);
+        }
+        if !matches!(
+            self,
+            Self::Width | Self::Height | Self::X | Self::Y | Self::HSpace | Self::VSpace
+        ) {
+            return Ok(raw.reborrow());
+        }
+        let length = match raw {
+            PropValue::Length(length) => *length,
+            PropValue::Text(text)
+                if text.trim_end().ends_with(|c: char| c.is_ascii_alphabetic()) =>
+            {
+                let text = text.trim();
+                Length::parse(text).map_err(|error| {
+                    if let ErrorKind::UnsupportedUnit { unit } = error.kind()
+                        && parse_number(&text[..text.len() - unit.len()]).is_ok()
+                    {
+                        return super::unsupported(
+                            "a frame length needs an absolute unit or twips",
+                        );
+                    }
+                    error.into()
+                })?
+            },
+            _ => return Ok(raw.reborrow()),
+        };
+        Ok(PropValue::Int(super::twips(length)?.0))
+    }
+
     pub(crate) fn read(self, f: &direct::ParagraphFrame) -> Option<Value<'static>> {
         Some(match self {
             Self::Width => Value::Int(f.width?.0),

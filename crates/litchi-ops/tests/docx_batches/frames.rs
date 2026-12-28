@@ -311,3 +311,73 @@ fn omitted_cell_frames_never_leave_empty_set_commands() {
     );
     assert_eq!(framed.items(), dump(&without).items());
 }
+
+#[test]
+fn frame_lengths_convert_before_bounds_and_keep_twip_readback() {
+    let add = items(
+        r#"[{"command":"add","parent":"/body","type":"paragraph","props":{
+        "text":"Frame","framePr.w":"3in","framePr.h":"72pt","framePr.x":"-1cm",
+        "framePr.y":"2cm","framePr.hSpace":"9pt","framePr.vSpace":"25.4mm"
+    }}]"#,
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let doc = open(false).batch(&add, mode).unwrap().into_file();
+        let path = "/body/p[3]";
+        for (key, value) in [
+            ("w", 4320),
+            ("h", 1440),
+            ("x", -567),
+            ("y", 1134),
+            ("hSpace", 180),
+            ("vSpace", 1440),
+        ] {
+            assert_eq!(
+                layout_value(&doc, path, &format!("framePr.{key}")),
+                Some(value.to_string())
+            );
+        }
+        let same = doc
+            .set(path, props! {Key::wire("FramePr.W")=>"216pt"})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), doc.to_bytes().unwrap());
+        let updated = doc
+            .set(
+                path,
+                props! {Key::wire("framePr.w")=>"22in", Key::wire("keepNext")=>true},
+            )
+            .unwrap();
+        assert_eq!(
+            layout_value(&updated, path, "framePr.w").as_deref(),
+            Some("31680")
+        );
+        assert_eq!(
+            layout_value(&updated, path, "keepNext").as_deref(),
+            Some("true")
+        );
+        for invalid in ["22.01in", "-2pt", "garbage"] {
+            let err = doc
+                .set(path, props! {Key::wire("framePr.w")=>invalid})
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+        }
+    }
+}
+
+#[test]
+fn relative_frame_lengths_warn_and_apply_other_keys() {
+    use litchi_ops::batch::{Options, Unsupported};
+    for target in [
+        r#""command":"set","path":"/body/p[1]""#,
+        r#""command":"add","parent":"/body","type":"paragraph""#,
+    ] {
+        let json = format!(r#"[{{{target},"props":{{"FramePr.HSpace":"2em","keepNext":true}}}}]"#);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let commit = open(false).batch_with(items(&json), &opts).unwrap();
+            let warnings = &applied(&commit.value()[0]).warnings;
+            assert_eq!(warnings[0].code(), Code::UnsupportedProperty);
+            assert_eq!(warnings[0].property_wire(), Some("FramePr.HSpace"));
+            assert_eq!(commit.file().query("p[keepNext=true]").unwrap().count(), 1);
+        }
+    }
+}

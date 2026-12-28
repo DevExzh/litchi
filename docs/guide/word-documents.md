@@ -165,7 +165,8 @@ to `null` to remove the direct setting. The `markRPr.kern` threshold accepts
 
 To float a DOCX paragraph, add or set `framePr.w=4320` and
 `framePr.wrap=around` for a three-inch frame. Width (`w`), height (`h`),
-offsets (`x`, `y`) and clearance (`hSpace`, `vSpace`) use integer twips.
+offsets (`x`, `y`) and clearance (`hSpace`, `vSpace`) accept integer twips or
+lengths such as `3in`, `2cm` and `9pt`. They read back as integer twips.
 Only offsets can be negative. Set `framePr.hAnchor` and `framePr.vAnchor`
 to `page`, `margin` or `text`. A numeric offset replaces alignment on that axis.
 
