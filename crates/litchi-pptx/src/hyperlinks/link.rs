@@ -25,7 +25,7 @@ const STRICT_PML: &[u8] = b"http://purl.oclc.org/ooxml/presentationml/main";
 pub(crate) const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 pub(crate) const STRICT_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
 const MAX_DEPTH: usize = 256;
-const MAX_TEXT_BYTES: usize = 1 << 20;
+pub(crate) const MAX_TEXT_BYTES: usize = 1 << 20;
 
 /// A click action as authored (`a:hlinkClick`), not yet resolved.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -347,6 +347,10 @@ fn decodes_to_markup(
     Ok(is(&decoded, [DML, STRICT_DML]) || is(&decoded, [PML, STRICT_PML]))
 }
 
+pub(crate) fn relationship_namespace(namespace: &ResolveResult<'_>) -> bool {
+    is(namespace, [REL.as_bytes(), STRICT_REL.as_bytes()])
+}
+
 pub(crate) fn attribute(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
@@ -357,8 +361,7 @@ pub(crate) fn attribute(
         let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
         let (namespace, name) = reader.resolver().resolve_attribute(attribute.key);
         let wanted = if relationship {
-            matches!(namespace, ResolveResult::Bound(Namespace(value))
-                if value == REL.as_bytes() || value == STRICT_REL.as_bytes())
+            relationship_namespace(&namespace)
         } else {
             matches!(namespace, ResolveResult::Unbound)
         };

@@ -7,9 +7,11 @@
 
 use std::fmt::Write as _;
 
+use crate::hyperlinks::link;
+use crate::namespace::NsReader;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::reader::{NsReader, Reader};
 
 /// Nesting depth beyond which a part is refused.
 const MAX_DEPTH: usize = 256;
@@ -41,7 +43,7 @@ impl Element {
         // Most parts never resolve an action. In particular, parsing the
         // attributes of every freeform vertex twice is expensive.
         let mut plain = Reader::from_reader(bytes);
-        let mut scoped = needs_relationships(bytes).then(|| NsReader::from_reader(bytes));
+        let mut scoped = needs_relationships(bytes).then(|| NsReader::strict(bytes));
         let mut stack: Vec<Element> = Vec::new();
         // Depth inside a discarded markup-compatibility branch.
         let mut skipping: usize = 0;
@@ -261,6 +263,8 @@ fn has_fallback(bytes: &[u8], offset: u64) -> bool {
 /// Color references like `a:hlink` occur throughout themes and master slides.
 fn needs_relationships(bytes: &[u8]) -> bool {
     [
+        ":embed",
+        ":link",
         "hlinkClick",
         "hlinkHover",
         "hlinkMouseOver",
@@ -278,40 +282,51 @@ fn open(start: &BytesStart<'_>, reader: Option<&NsReader<&[u8]>>) -> Result<Elem
         Some(at) => (qualified[..at].to_owned(), qualified[at + 1..].to_owned()),
         None => (String::new(), qualified.to_owned()),
     };
+    let navigation = reader.is_some()
+        && matches!(
+            name.as_str(),
+            "hlinkClick" | "hlinkMouseOver" | "hlinkHover" | "sldId" | "sld"
+        );
+    if navigation
+        && name.starts_with("hlink")
+        && let Some(reader) = reader
+        && !litchi_ooxml_common::xml::is_drawingml_name(
+            &reader.resolver().resolve_element(start.name()).0,
+            start.name(),
+            name.as_bytes(),
+        )
+    {
+        return Ok(Element::default());
+    }
     let mut attributes = Vec::new();
     for attribute in start.checked_attributes() {
         let attribute = attribute.map_err(|_| TreeError)?;
-        let key = std::str::from_utf8(attribute.key.as_ref())
-            .map_err(|_| TreeError)?
-            .to_owned();
+        let mut key = std::str::from_utf8(attribute.key.as_ref()).map_err(|_| TreeError)?;
+        // Canonicalize only bound relationships. In particular, a rebound
+        // literal r: prefix must not select an unrelated image or slide.
+        if let Some(reader) = reader
+            && let Some((_, local)) = key.split_once(':')
+            && let Some(canonical) = match local {
+                "id" if navigation => Some("r:id"),
+                "embed" => Some("r:embed"),
+                "link" => Some("r:link"),
+                _ => None,
+            }
+        {
+            if !link::relationship_namespace(&reader.resolver().resolve_attribute(attribute.key).0)
+            {
+                continue;
+            }
+            key = canonical;
+        }
         let value = attribute
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map_err(|_| TreeError)?
             .into_owned();
-        attributes.push((key, value));
-    }
-    if let Some(reader) = reader
-        && matches!(
-            name.as_str(),
-            "hlinkClick" | "hlinkMouseOver" | "hlinkHover" | "sldId" | "sld"
-        )
-    {
-        // Use the same scoped relationship lookup as the in-place link reader.
-        let id = crate::hyperlinks::link::attribute(reader, start, b"id", true)
-            .map_err(|_| TreeError)?;
-        attributes.retain(|(key, _)| key != "r:id");
-        if let Some(id) = id {
-            attributes.push(("r:id".to_owned(), id));
+        if navigation && key == "r:id" && value.len() > link::MAX_TEXT_BYTES {
+            return Err(TreeError);
         }
-        if name.starts_with("hlink")
-            && !litchi_ooxml_common::xml::is_drawingml_name(
-                &reader.resolver().resolve_element(start.name()).0,
-                start.name(),
-                name.as_bytes(),
-            )
-        {
-            return Ok(Element::default());
-        }
+        attributes.push((key.to_owned(), value));
     }
     Ok(Element {
         prefix,
@@ -378,6 +393,17 @@ mod tests {
             <p:custShow><p:sldLst><p:sld rel:id="ref"/></p:sldLst></p:custShow>
         </p:custShowLst>"#).unwrap();
         assert_eq!(tree.descendant("sld").unwrap().attr("r:id"), Some("ref"));
+    }
+
+    #[test]
+    fn picture_references_respect_local_bindings_without_clicks() {
+        let tree = Element::parse(br#"<root xmlns:r="urn:other" xmlns:rel="http://purl.oclc.org/ooxml/officeDocument/relationships">
+          <a:blip r:embed="wrong" rel:link="first"/>
+          <a:blip xmlns:img="http://schemas.openxmlformats.org/officeDocument/relationships" img:embed="second"/>
+        </root>"#).unwrap();
+        assert_eq!(tree.children[0].attr("r:embed"), None);
+        assert_eq!(tree.children[0].attr("r:link"), Some("first"));
+        assert_eq!(tree.children[1].attr("r:embed"), Some("second"));
     }
 
     #[test]

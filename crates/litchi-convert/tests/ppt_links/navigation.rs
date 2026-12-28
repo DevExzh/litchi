@@ -412,3 +412,20 @@ fn history_jumps_without_tips_have_no_external_definition() {
             .is_empty()
     );
 }
+
+#[test]
+fn aliased_picture_relationships_keep_both_pictures_and_clicks() {
+    let result = binary("photos-alias");
+    let (deck, actions) = reopen(&result.output);
+    assert_eq!(
+        deck.slides[0]
+            .shapes
+            .iter()
+            .filter(|s| matches!(s.kind, ShapeKind::Picture { .. }))
+            .count(),
+        2
+    );
+    assert_eq!(actions.screen_tips.len(), 5);
+    assert_eq!(result.report.converted(Category::Hyperlinks), 5);
+    assert_eq!(result.report.findings_in(Category::Hyperlinks).count(), 0);
+}
