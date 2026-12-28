@@ -1,6 +1,7 @@
 //! Direct formatting of spreadsheet drawings and their text.
 
 pub(crate) mod anchor;
+pub(crate) mod pictures;
 pub(super) mod fields;
 pub use fields::standard_prefixes;
 

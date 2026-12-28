@@ -1,7 +1,9 @@
 //! Spreadsheet drawing formatting transactions.
+mod pictures;
 use super::{Collision, Edit, FamilyResult, Resource, invalid_family};
 use crate::advanced::sheet_features::DrawingSpec;
 use crate::advanced::sheet_features::drawing::{self, Assignment};
+pub use pictures::PictureBatch;
 
 impl Edit {
     /// Format distinct shapes and pictures on one sheet in a single publication.

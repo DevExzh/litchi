@@ -2896,14 +2896,6 @@ pub(crate) fn add_drawing(
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
     validate_geometry(&spec.frame)?;
-    let cm = |v| drawing_cm(v, standard);
-    let bind_local = |markup, prefix, uri| {
-        if standard {
-            bind_local(markup, prefix, uri)
-        } else {
-            bind(markup, &xml, prefix, uri)
-        }
-    };
     if spec.name.is_empty() || drawing_names(&xml, &spans, sheet)?.contains(&spec.name) {
         return invalid("ODS drawing name is empty or already used on the sheet");
     }
@@ -2914,6 +2906,45 @@ pub(crate) fn add_drawing(
         DrawingKind::Shape
     };
     let positions = drawing_spans(&xml, &spans, sheet, kind)?;
+    let mut edits = Vec::new();
+    let element = drawing_element(&xml, &spans, sheet, spec, placement, standard, &mut edits)?;
+    let insertion = match placement.cell {
+        Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element, None)?,
+        None => drawing::insert_drawing(&xml, &spans, table, element)?,
+    };
+    let position = positions.partition_point(|loc| {
+        loc.role != drawing::Role::Nested && spans[loc.span].start < insertion.0.start
+    });
+    let split = positions.get(position).is_some_and(|loc| {
+        loc.role != drawing::Role::Nested && spans[loc.span].start < insertion.0.end
+    });
+    edits.push(insertion);
+    let bytes = splice_sheet(source, edits, max_output)?;
+    let position = if split {
+        drawing::inserted(&bytes, sheet, kind, &spec.name)?
+    } else {
+        position
+    };
+    Ok((bytes, position))
+}
+
+fn drawing_element(
+    xml: &str,
+    spans: &[Span],
+    sheet: &str,
+    spec: &DrawingSpec,
+    placement: &drawing::Placement,
+    standard: bool,
+    edits: &mut Vec<Splice>,
+) -> Result<String> {
+    let cm = |v| drawing_cm(v, standard);
+    let bind_local = |markup, prefix, uri| {
+        if standard {
+            bind_local(markup, prefix, uri)
+        } else {
+            bind(markup, xml, prefix, uri)
+        }
+    };
     let mut attributes = format!(
         " draw:name=\"{}\" svg:x=\"{}\" svg:y=\"{}\" svg:width=\"{}\" svg:height=\"{}\"",
         escape_xml(&spec.name),
@@ -2931,9 +2962,8 @@ pub(crate) fn add_drawing(
     if placement.cell.is_some() && spec.end_cell.is_some() {
         attributes.push_str(r#" table:end-x="0cm" table:end-y="0cm""#);
     }
-    let mut edits = Vec::new();
-    if !picture && (spec.fill.is_some() || spec.line.is_some()) {
-        let (_, names) = automatic_styles(&xml, &spans);
+    if spec.image.is_none() && (spec.fill.is_some() || spec.line.is_some()) {
+        let (_, names) = automatic_styles(xml, spans);
         let mut number = 1;
         let name = loop {
             let candidate = format!("{LITCHI_SHAPE_STYLE}{number}");
@@ -2972,7 +3002,7 @@ pub(crate) fn add_drawing(
             SVG,
         );
         let markup = bind_local(markup, "style", STYLE);
-        edits.push(append_automatic_styles(&xml, &spans, markup)?);
+        edits.push(append_automatic_styles(xml, spans, markup)?);
         attributes.push_str(&format!(" draw:style-name=\"{name}\""));
     }
     let mut body = String::new();
@@ -3017,24 +3047,7 @@ pub(crate) fn add_drawing(
     ] {
         element = bind_local(element, prefix, namespace);
     }
-    let insertion = match placement.cell {
-        Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element, None)?,
-        None => drawing::insert_drawing(&xml, &spans, table, element)?,
-    };
-    let position = positions.partition_point(|loc| {
-        loc.role != drawing::Role::Nested && spans[loc.span].start < insertion.0.start
-    });
-    let split = positions.get(position).is_some_and(|loc| {
-        loc.role != drawing::Role::Nested && spans[loc.span].start < insertion.0.end
-    });
-    edits.push(insertion);
-    let bytes = splice_sheet(source, edits, max_output)?;
-    let position = if split {
-        drawing::inserted(&bytes, sheet, kind, &spec.name)?
-    } else {
-        position
-    };
-    Ok((bytes, position))
+    Ok(element)
 }
 
 /// Change a drawing's frame, end cell, name or alternative text.

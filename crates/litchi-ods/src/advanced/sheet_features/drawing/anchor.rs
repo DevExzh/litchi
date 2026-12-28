@@ -6,7 +6,8 @@ use super::super::{
 use litchi_core::Result;
 
 fn containing(runs: &[RowRun], n: u32) -> Option<&RowRun> {
-    runs.iter().find(|r| n >= r.first && n - r.first < r.repeat)
+    runs.get(runs.partition_point(|r| r.first <= n).checked_sub(1)?)
+        .filter(|r| n - r.first < r.repeat)
 }
 
 // Repetition applies to cell data. Drawings and annotations live only
@@ -125,67 +126,110 @@ pub(in crate::advanced::sheet_features) fn insert(
     element: String,
     moving: Option<usize>,
 ) -> Result<Splice> {
-    if row >= MAX_ROWS || col >= MAX_COLUMNS {
-        return invalid("the anchor is outside the worksheet");
+    let mut edits = Vec::new();
+    insert_cells(
+        xml,
+        spans,
+        table,
+        &mut [((row, col), element)],
+        moving,
+        &mut edits,
+    )?;
+    edits
+        .pop()
+        .ok_or_else(|| super::invalid_error("missing picture insertion"))
+}
+
+// Grouping by logical cell lets a shared anchor take one insertion. For
+// new rows and columns, emit padding only between successive destinations.
+pub(super) fn insert_cells(
+    xml: &str,
+    spans: &[Span],
+    table: usize,
+    cells: &mut [((u32, u32), String)],
+    moving: Option<usize>,
+    edits: &mut Vec<Splice>,
+) -> Result<()> {
+    if cells.is_empty() {
+        return Ok(());
     }
     let rows = row_runs(xml, spans, table)?;
-    let r = containing(&rows, row);
-    let cells = r
-        .map(|r| cell_runs(xml, spans, r.span))
-        .transpose()?
-        .unwrap_or_default();
-    if let Some(frame) = moving {
-        let owner = containing(&cells, col)
-            .map(|c| c.span)
-            .or_else(|| r.map(|r| r.span))
-            .unwrap_or(table);
-        if !same_bindings(xml, spans, frame, owner) {
-            return Err(litchi_core::Error::Unsupported(
-                "moving the drawing would change or lose an XML namespace binding".into(),
-            ));
+    let end = |runs: &[RowRun]| runs.last().map_or(0, |r| r.first.saturating_add(r.repeat));
+    let mut next_row = end(&rows);
+    let mut appended = String::new();
+    let bind = |markup| super::bind(markup, xml, "table", super::TABLE);
+    for group in cells.chunk_by_mut(|a, b| a.0.0 == b.0.0) {
+        let row = group[0].0.0;
+        let r = containing(&rows, row);
+        let columns = r
+            .map(|r| cell_runs(xml, spans, r.span))
+            .transpose()?
+            .unwrap_or_default();
+        let mut next = end(&columns);
+        let mut tail = String::new();
+        for ((_, col), element) in group {
+            if row >= MAX_ROWS || *col >= MAX_COLUMNS {
+                return invalid("the anchor is outside the worksheet");
+            }
+            let c = containing(&columns, *col);
+            if let Some(frame) = moving {
+                let owner = c.or(r).map_or(table, |run| run.span);
+                if !same_bindings(xml, spans, frame, owner) {
+                    return Err(litchi_core::Error::Unsupported(
+                        "moving the drawing would change or lose an XML namespace binding".into(),
+                    ));
+                }
+            }
+            if let (Some(r), Some(c)) = (r, c) {
+                let cell = &spans[c.span];
+                if cell.local != "table-cell" {
+                    return Err(litchi_core::Error::Unsupported(
+                        "the anchor is a covered cell".into(),
+                    ));
+                }
+                let change = super::insert(xml, cell, cell.close_start, std::mem::take(element))?;
+                let change = within(xml, spans, c, *col, row == r.first, change)?;
+                edits.push(within(xml, spans, r, row, true, change)?);
+            } else {
+                if *col > next {
+                    tail.push_str(&bind(format!(
+                        r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
+                        *col - next
+                    )));
+                }
+                let cell = format!("<table:table-cell>{element}</table:table-cell>");
+                if r.is_none() && next == 0 {
+                    tail.push_str(&cell);
+                } else {
+                    tail.push_str(&bind(cell));
+                }
+                next = *col + 1;
+            }
+        }
+        if let Some(r) = r {
+            if !tail.is_empty() {
+                let s = &spans[r.span];
+                let at = columns.last().map_or(s.close_start, |c| spans[c.span].end);
+                let change = super::insert(xml, s, at, tail)?;
+                edits.push(within(xml, spans, r, row, true, change)?);
+            }
+        } else {
+            if row > next_row {
+                appended.push_str(&bind(row_markup(row - next_row, &[], "", None)));
+            }
+            appended.push_str(&bind(format!("<table:table-row>{tail}</table:table-row>")));
+            next_row = row + 1;
         }
     }
-    let after = |runs: &[RowRun]| runs.last().map_or(0, |r| r.first.saturating_add(r.repeat));
-    let bind = |markup| super::bind(markup, xml, "table", super::TABLE);
-    let mut markup = String::new();
-    if col > after(&cells) {
-        markup = bind(format!(
-            r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
-            col - after(&cells)
-        ));
+    if !appended.is_empty() {
+        edits.push(super::insert(
+            xml,
+            &spans[table],
+            after_rows(spans, table),
+            appended,
+        )?);
     }
-    if let Some(r) = r {
-        let s = &spans[r.span];
-        let edit = if let Some(c) = containing(&cells, col) {
-            let cell = &spans[c.span];
-            if cell.local != "table-cell" {
-                return Err(litchi_core::Error::Unsupported(
-                    "the anchor is a covered cell".into(),
-                ));
-            }
-            let change = super::insert(xml, cell, cell.close_start, element)?;
-            within(xml, spans, c, col, row == r.first, change)?
-        } else {
-            let at = cells.last().map_or(s.close_start, |c| spans[c.span].end);
-            super::insert(
-                xml,
-                s,
-                at,
-                markup + &bind(format!("<table:table-cell>{element}</table:table-cell>")),
-            )?
-        };
-        return within(xml, spans, r, row, true, edit);
-    }
-    let gap = if row > after(&rows) {
-        bind(row_markup(row - after(&rows), &[], "", None))
-    } else {
-        String::new()
-    };
-    let row = gap
-        + &bind(format!(
-            "<table:table-row>{markup}<table:table-cell>{element}</table:table-cell></table:table-row>"
-        ));
-    super::insert(xml, &spans[table], after_rows(spans, table), row)
+    Ok(())
 }
 
 /// A frame moves with its bytes and style references. A group cannot move
