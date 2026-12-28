@@ -231,6 +231,21 @@ impl Appends {
         }
     }
 
+    // Check before copying text or allocating a list. Declining this item
+    // publishes the previous paragraphs and lets it use a fresh allowance.
+    fn paragraph_fits(&mut self, text: &str, list: bool, limits: &SemanticLimits) -> bool {
+        let resources = if list {
+            self.tables.staged_bytes_with_list().unwrap_or(usize::MAX)
+        } else {
+            self.tables.staged_bytes()
+        };
+        self.bytes
+            .saturating_add(resources)
+            .saturating_add(size_of::<(String, litchi_rtf::edit::ParagraphAppearance)>())
+            .saturating_add(text.len())
+            <= limits.max_staged_bytes()
+    }
+
     pub(crate) fn push(
         &mut self,
         parent: &PathArg<'_>,
@@ -333,6 +348,9 @@ impl Appends {
         } else if !self.numbered.is_empty()
             && let Some(text) = plain(parent, node)
         {
+            if !self.paragraph_fits(text, false, limits) {
+                return Ok(None);
+            }
             let position = self.base.package().paragraph_count() + self.numbered.len();
             self.bytes = self.bytes.saturating_add(
                 text.len() + size_of::<(String, litchi_rtf::edit::ParagraphAppearance)>(),
@@ -364,6 +382,16 @@ impl Appends {
                 || !self.numbered.is_empty()
                 || self.base.package().paragraph_count() != 0
                 || !self.base.package().tables().is_empty();
+            if direct
+                && !self.numbered.is_empty()
+                && !self.paragraph_fits(
+                    fields.text.unwrap_or_default(),
+                    super::lists::requested(&fields),
+                    limits,
+                )
+            {
+                return Ok(None);
+            }
             if direct && self.numbered.is_empty() {
                 for p in self.base.package().body().paragraphs() {
                     let binding = super::lists::binding(p.format());

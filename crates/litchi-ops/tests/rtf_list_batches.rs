@@ -444,3 +444,29 @@ fn a_failed_paragraph_group_reports_the_first_refused_command() {
         assert_eq!((error.item(),error.code(),error.message()),(Some(index),single.code(),single.message()));
     }
 }
+
+#[test]
+fn formatted_paragraphs_close_the_staging_group_before_the_next_text() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_staged_bytes(8192)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options =
+        batch::Options::new().edit_options(litchi_ops::EditOptions::new().semantic_limits(limits));
+    for numbered in [false, true] {
+        let extra = if numbered {
+            r#","listStyle":"ordered""#
+        } else {
+            r#","align":"left""#
+        };
+        let data = [950, 950, 950, 7500].map(|n| add(0, extra).replace("Item 0", &"x".repeat(n)));
+        let json = format!("[{}]", data.join(","));
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let result = blank.batch_with(&items, &options).unwrap();
+        assert_eq!(result.diagnostics().commits(), 2);
+        let separate = blank.batch(&items, BatchMode::BestEffort).unwrap();
+        assert!(result.file().to_bytes().unwrap() == separate.file().to_bytes().unwrap());
+    }
+}
