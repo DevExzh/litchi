@@ -7,7 +7,20 @@ use crate::scene::{Prefixes, Scene};
 use litchi_odf_common::drawing::GraphicAttribute as Attr;
 
 pub(crate) fn area(key: Attr) -> bool {
-    matches!(key, Attr::Fill | Attr::FillColor | Attr::Opacity)
+    matches!(
+        key,
+        Attr::Fill
+            | Attr::FillColor
+            | Attr::Opacity
+            | Attr::FillGradientName
+            | Attr::FillHatchName
+            | Attr::FillImageName
+            | Attr::FillHatchSolid
+            | Attr::FillImageWidth
+            | Attr::FillImageHeight
+            | Attr::FillImageRefPoint
+            | Attr::Repeat
+    )
 }
 
 pub(crate) fn equal(key: Attr, old: &str, new: &str) -> bool {
@@ -32,6 +45,40 @@ pub struct GraphicProperties<'a> {
 }
 
 impl<'a> GraphicProperties<'a> {
+    /// Whether a dump that reproduced the area paint covered this whole style.
+    #[doc(hidden)]
+    pub fn only_paint(&self, xml: &str, base: &crate::scene::AutomaticStyle) -> bool {
+        if base.parent().is_some() || self.tag.is_empty() || self.paint.is_some() {
+            return false;
+        }
+        let Some(inner) = xml.get(base.start_tag.end..base.range.end) else {
+            return false;
+        };
+        let Some(tail) = inner.trim_start().strip_prefix(self.tag) else {
+            return false;
+        };
+        tail.trim_start().starts_with("</")
+            && self.tag.ends_with("/>")
+            && super::raw_attributes(self.tag.as_bytes()).all(|(name, _)| {
+                matches!(
+                    super::local(name),
+                    b"fill"
+                        | b"fill-color"
+                        | b"fill-gradient-name"
+                        | b"fill-hatch-name"
+                        | b"fill-hatch-solid"
+                        | b"opacity"
+                )
+            })
+    }
+
+    /// Direct graphic tag shared by all objects with this outline.
+    /// The paragraph's area paint cannot override strokes.
+    #[doc(hidden)]
+    pub fn outline_source(&self) -> &str {
+        self.tag
+    }
+
     /// Raw clipping rectangle, borrowed unless XML entities need expansion.
     #[must_use]
     pub fn clip(&self) -> Option<std::borrow::Cow<'a, str>> {
@@ -49,6 +96,11 @@ impl<'a> GraphicProperties<'a> {
                 .and_then(|tag| property_value(tag, prefix, local))
         {
             return Some(value.into_owned());
+        }
+        // A shape query asks for every field, most of them absent.
+        // Avoid walking the entire attribute list for missing names.
+        if !self.tag.contains(local) {
+            return None;
         }
         super::property(self.tag, prefix, local)
     }
@@ -68,6 +120,7 @@ impl<'a> GraphicProperties<'a> {
         });
         match explicit {
             Some(current) => equal(key, &current, value),
+            None if key == Attr::FillHatchSolid => value == "false",
             None => key == Attr::Fill && value == "solid" && self.get(Attr::FillColor).is_some(),
         }
     }

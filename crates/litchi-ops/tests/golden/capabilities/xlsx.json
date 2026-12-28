@@ -2320,6 +2320,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "hidden": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -2817,6 +2823,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "preset": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         },
         "catAxisVisible": {
           "type": "bool",

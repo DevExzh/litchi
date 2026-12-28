@@ -499,6 +499,22 @@ const WRITER_BOX: Recipe = Recipe {
 const RECIPES: &[Recipe] = &[
     Recipe {
         format: "rtf",
+        element: "footnote",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("text", "Note"), ("size", "9pt")],
+        start: true,
+    },
+    Recipe {
+        format: "rtf",
+        element: "endnote",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("text", "Note"), ("align", "right")],
+        start: true,
+    },
+    Recipe {
+        format: "rtf",
         element: "header",
         fixture: "create()",
         parent: "/",
@@ -930,6 +946,30 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "rtf",
+        element: "comment",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("text", "Review"), ("author", "Ada")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "section",
+        fixture: "seed",
+        parent: "/",
+        props: &[("columns", "2")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "break",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("breakType", "column")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
         element: "field",
         fixture: "seed",
         parent: "/body/p[1]",
@@ -958,6 +998,19 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/body",
         props: &[("rows", "2"), ("cols", "2"), ("data", "a,b;c,d")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "table",
+        fixture: "create()",
+        parent: "/body",
+        props: &[
+            ("rows", "2"),
+            ("cols", "2"),
+            ("data", "a,b;c,d"),
+            ("layout", "autofit"),
+        ],
         start: false,
     },
     Recipe {
@@ -1726,6 +1779,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/slide[1]",
         props: &[("src", PNG)],
+        start: false,
+    },
+    Recipe {
+        format: "odp",
+        element: "group",
+        fixture: "odf/corpus/impress-basic.odp",
+        parent: "/slide[1]",
+        props: &[("shapes", "1,2")],
         start: false,
     },
     Recipe {

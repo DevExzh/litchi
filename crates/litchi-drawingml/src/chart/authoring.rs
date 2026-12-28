@@ -507,6 +507,7 @@ pub struct Spec {
     binding: Binding,
     /// The first bound column holds the X values of every series.
     shared_x: bool,
+    slice_palette: bool,
     appearance: Appearance,
     series_kinds: Vec<Kind>,
     pub(super) extended_text: Option<Box<super::chartex::TextSettings>>,
@@ -573,6 +574,7 @@ impl Spec {
             value_axis_title: None,
             binding: Binding::Literal,
             shared_x: false,
+            slice_palette: false,
             appearance: Appearance::default(),
             series_kinds: Vec::new(),
             extended_text: None,
@@ -583,6 +585,12 @@ impl Spec {
             series_references: Vec::new(),
             name_cells: names::Cells::default(),
         }
+    }
+
+    /// Apply the palette by point index on every pie or doughnut ring.
+    /// A series override then applies to each slice of its own ring.
+    pub fn use_slice_palette(&mut self) {
+        self.slice_palette = true;
     }
 
     /// Apply presentation changes to all applicable series in order.
@@ -1363,10 +1371,10 @@ impl Spec {
                 let points = series.values.len();
                 let appearance = &self.appearance;
                 let per_point = matches!(self.variant.kind, Kind::Pie | Kind::Doughnut)
-                    && self.series.len() == 1
-                    && appearance.colors.len() > 1;
+                    && (self.slice_palette || self.series.len() == 1 && appearance.colors.len() > 1);
                 if per_point {
                     for (point, color) in appearance.colors.iter().take(points).enumerate() {
+                        let color = if self.slice_palette { series.color.as_ref().unwrap_or(color) } else { color };
                         let mut data_point =
                             crate::chart::series::DataPoint::new(u32::try_from(point).unwrap_or(u32::MAX));
                         data_point.shape_properties =
@@ -1376,7 +1384,7 @@ impl Spec {
                     }
                     // The series' own color fills the whole series; the
                     // point colors above override it point by point.
-                    if let Some(color) = &series.color {
+                    if !self.slice_palette && let Some(color) = &series.color {
                         built.shape_properties =
                             shape_properties(&format!("<a:solidFill>{}</a:solidFill>", srgb(color)))
                                 .ok();
@@ -1387,7 +1395,9 @@ impl Spec {
                     } else {
                         self.variant.kind
                     };
-                    let lined = matches!(family, Kind::Line | Kind::Scatter)
+                    let marker_only = family == Kind::Scatter
+                        && appearance.scatter_style == Some(ScatterStyle::Marker);
+                    let lined = (matches!(family, Kind::Line | Kind::Scatter) && !self.variant.three_d)
                         || (family == Kind::Radar
                             && appearance.radar_style != Some(RadarStyle::Filled));
                     let color = series
@@ -1398,7 +1408,12 @@ impl Spec {
                     let width = appearance
                         .line_width
                         .map_or(28_575, |points| (points * 12_700.0).round() as i64);
-                    let body = match (&color, lined) {
+                    let mut body = match (&color, lined) {
+                        _ if marker_only => Some(if appearance.line_width.is_some() {
+                            format!(r#"<a:ln w="{width}"><a:noFill/></a:ln>"#)
+                        } else {
+                            "<a:ln><a:noFill/></a:ln>".to_owned()
+                        }),
                         (Some(color), true) => Some(format!(
                             r#"<a:ln w="{width}" cap="rnd"><a:solidFill>{color}</a:solidFill><a:round/></a:ln>"#
                         )),
@@ -1408,26 +1423,26 @@ impl Spec {
                         (Some(color), false) => Some(format!("<a:solidFill>{color}</a:solidFill>")),
                         (None, _) => None,
                     };
+                    if family == Kind::Line && self.variant.three_d && appearance.line_width.is_some() {
+                        body.get_or_insert_default().push_str(&format!(r#"<a:ln w="{width}" cap="rnd"><a:round/></a:ln>"#));
+                    }
                     if let Some(body) = body {
                         built.shape_properties = shape_properties(&body).ok();
                     }
                     if matches!(family, Kind::Line | Kind::Scatter | Kind::Radar)
-                        && (appearance.marker.is_some()
+                        && (marker_only && color.is_some()
+                            || appearance.marker.is_some()
                             || appearance.marker_size.is_some()
                             || appearance.marker_color.is_some())
                     {
                         built.marker_present = true;
                         built.marker_symbol = appearance.marker;
                         built.marker_size = appearance.marker_size;
-                        built.marker_shape_properties = appearance
-                            .marker_color
-                            .as_ref()
-                            .and_then(|color| {
-                                shape_properties(&format!(
-                                    r#"<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>"#
-                                ))
-                                .ok()
-                            });
+                        let marker_fill = appearance.marker_color.map(|c| srgb(&c.into()))
+                            .or(if marker_only { color } else { None });
+                        built.marker_shape_properties = marker_fill.and_then(|fill| {
+                            shape_properties(&format!("<a:solidFill>{fill}</a:solidFill>")).ok()
+                        });
                     }
                 }
                 let family = if self.variant.kind == Kind::Combo {

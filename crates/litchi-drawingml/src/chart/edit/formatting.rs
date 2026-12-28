@@ -286,6 +286,24 @@ impl Fill {
     }
 }
 
+impl crate::chart::Series {
+    /// Shape carrying the series color, including markers on a scatter plot
+    /// whose connecting line has no fill.
+    #[must_use]
+    pub fn color_properties(&self) -> Option<&crate::chart::ShapeProperties> {
+        let shape = self.shape_properties.as_ref()?;
+        if self.y_values.is_some()
+            && self.bubble_sizes.is_none()
+            && let Some(mut r) = fragment(shape.as_xml())
+            && child(&mut r, &[b"ln"]).is_some()
+            && child(&mut r, &[b"noFill"]).is_some()
+        {
+            return self.marker_shape_properties.as_ref();
+        }
+        Some(shape)
+    }
+}
+
 impl crate::chart::Lines {
     /// The solid outline of a drop line or high-low line.
     #[must_use]

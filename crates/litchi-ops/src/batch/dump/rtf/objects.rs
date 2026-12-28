@@ -3,7 +3,7 @@
 //! be replayed where a paragraph starts or ends.
 
 use super::{Code, ElementKind, Error, Out, Props};
-use crate::{BatchItem, Key, transaction::SemanticLimits};
+use crate::{BatchItem, Key, format::rtf::Rtf, transaction::SemanticLimits};
 use litchi_rtf::edit::InlineObject;
 use litchi_rtf::{BodyStoryEvent as Event, ImageType, Package, Picture};
 use std::collections::HashSet;
@@ -16,10 +16,14 @@ enum Object {
     Field(usize),
     Bookmark(usize),
     Picture(usize),
+    Note(usize),
+    Comment(usize),
+    Break(litchi_rtf::edit::BreakKind),
 }
 
 /// Every object of the body with its text position, in source order.
-fn objects(package: &Package) -> Vec<(usize, Object)> {
+fn objects(file: &Rtf) -> Vec<(usize, Object)> {
+    let package = file.package();
     let raw = package.raw();
     let events = raw.body_story_events();
     let bookmarks = raw.bookmarks().bookmarks();
@@ -46,9 +50,30 @@ fn objects(package: &Package) -> Vec<(usize, Object)> {
             Event::BookmarkStart(i) => bookmarks
                 .get(i)
                 .map(|mark| (mark.position, Object::Bookmark(i))),
+            Event::AnnotationEnd(i) => package
+                .annotations()
+                .get(i)
+                .map(|a| (a.range_end, Object::Comment(i))),
+            Event::PageBreak(b) => {
+                Some((b.position, Object::Break(litchi_rtf::edit::BreakKind::Page)))
+            },
+            Event::ColumnBreak(b) => Some((
+                b.position,
+                Object::Break(litchi_rtf::edit::BreakKind::Column),
+            )),
+            Event::Note(i) => package
+                .notes()
+                .get(i)
+                .map(|note| (note.position, Object::Note(i))),
             _ => None,
         });
     }
+    out.extend(
+        file.breaks()
+            .iter()
+            .filter(|(_, kind)| *kind == litchi_rtf::edit::BreakKind::Line)
+            .map(|&(at, kind)| (at, Object::Break(kind))),
+    );
     out.extend(pictures.map(|(i, at)| (at, Object::Picture(i))));
     // A field can follow the objects of its own result.
     let mut order: Vec<_> = out.iter().enumerate().map(|(i, o)| (o.0, i)).collect();
@@ -59,26 +84,76 @@ fn objects(package: &Package) -> Vec<(usize, Object)> {
         .collect()
 }
 
-pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package, path: &str) {
+pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
+    let package = file.package();
     let raw = package.raw();
     if package.fields().is_empty()
         && package.pictures().is_empty()
         && raw.bookmarks().bookmarks().is_empty()
+        && package.notes().is_empty()
+        && package.annotations().is_empty()
+        && file.breaks().is_empty()
     {
         return;
     }
-    let mut objects = objects(package).into_iter().peekable();
+    let mut objects = objects(file).into_iter().peekable();
     let mut seen = HashSet::new();
     // The text position of a bookmark in a cell is that of the next paragraph.
     let placed = package.tables().is_empty() || !package.has_cell_marks();
     let mut budget = BUDGET;
+    // A best-effort replay keeps both endpoints of each individual edit.
+    // Reserve space for the body and the growing prefix of inline objects.
+    let mut history = SemanticLimits::default().max_snapshot_bytes();
+    let body = package
+        .body()
+        .len()
+        .saturating_add(out.items.len().saturating_mul(256));
     let mut exact = true;
+    let blank = if package.notes().is_empty() {
+        None
+    } else {
+        Package::new().ok()
+    };
     let max = SemanticLimits::default().max_operations();
     for (i, paragraph) in package.body().paragraphs().enumerate() {
         let range = paragraph.text_range();
         let first = out.items.len();
+        let mut runs = paragraph.runs().enumerate();
+        let mut end = range.start;
+        let mut previous = None;
+        let mut lines = 0;
+        let last_text = package
+            .text()
+            .get(range.clone())
+            .map_or(range.end, |t| range.start + t.trim_end_matches('\n').len());
         while let Some((at, object)) = objects.next_if(|(at, _)| *at <= range.end) {
-            let item = if at != range.start && at != range.end || out.items.len() >= max {
+            // Run locations refer to the text before the line breaks are inserted.
+            let at_no_lines = at.saturating_sub(lines);
+            let line = matches!(object, Object::Break(litchi_rtf::edit::BreakKind::Line));
+            lines += usize::from(line);
+            let run = if matches!(
+                object,
+                Object::Note(_) | Object::Comment(_) | Object::Break(_)
+            ) && at_no_lines > range.start
+                && at < last_text
+            {
+                while end < at_no_lines {
+                    let Some((i, run)) = runs.next() else { break };
+                    end += run.text().len();
+                    previous = Some(i + 1);
+                }
+                previous.filter(|_| end == at_no_lines)
+            } else {
+                None
+            };
+            let at_end = at >= last_text;
+            // Tables have their own run axes. An interior position in
+            // such a document cannot be resolved by the body run map.
+            let item = if at_no_lines != range.start
+                && !at_end
+                && (run.is_none() || !package.tables().is_empty())
+                || out.items.len() >= max
+            {
                 None
             } else {
                 match object {
@@ -94,6 +169,51 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package, path: &st
                         .get(i)
                         .filter(|pic| pic.data().len() < budget / 2)
                         .and_then(picture),
+                    Object::Break(kind) if path == "/body" => {
+                        let mut props = Props::new();
+                        push(
+                            &mut props,
+                            "breakType",
+                            Some(crate::format::rtf::breaks::name(kind)),
+                        );
+                        Some((ElementKind::Break, props))
+                    },
+                    Object::Break(_) => None,
+                    Object::Comment(i) => package
+                        .annotations()
+                        .get(i)
+                        .filter(|a| {
+                            path == "/body"
+                                && !package.annotation_in_cell(i)
+                                && a.position == a.range_end
+                                && !a.text.is_empty()
+                                && a.story_events.is_empty()
+                                && !a
+                                    .text
+                                    .chars()
+                                    .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
+                                && !a
+                                    .author
+                                    .chars()
+                                    .chain(a.initials.chars())
+                                    .any(char::is_control)
+                                && a.date
+                                    .as_deref()
+                                    .is_none_or(litchi_rtf::edit::CommentPatch::valid_date)
+                        })
+                        .map(|a| {
+                            let mut props = Props::new();
+                            push(&mut props, "text", Some(&a.text));
+                            push(&mut props, "author", Some(&a.author));
+                            push(&mut props, "initials", Some(&a.initials));
+                            push(&mut props, "date", a.date.as_deref());
+                            exact &= a.parent_id.is_none() && a.time.is_none() && a.icon.is_none();
+                            (ElementKind::Comment, props)
+                        }),
+                    Object::Note(i) => blank
+                        .as_ref()
+                        .filter(|_| placed)
+                        .and_then(|blank| note(file, i, blank, &mut exact)),
                 }
             };
             // A name is unique, and one copy of an image is enough of a script.
@@ -115,11 +235,24 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package, path: &st
                 exact = false;
                 continue;
             }
+            if matches!(object, Object::Note(_) | Object::Comment(_)) {
+                let endpoints = body
+                    .saturating_add(BUDGET - budget + charge)
+                    .saturating_mul(2);
+                let Some(left) = history.checked_sub(endpoints) else {
+                    exact = false;
+                    continue;
+                };
+                history = left;
+            }
             budget -= charge;
             let mut item = BatchItem::new("add");
             item.kind = Some(kind.as_str().into());
-            item.parent = Some(format!("{path}/p[{}]", i + 1).into());
-            item.index = (at != range.end).then_some(0);
+            item.parent = Some(match run {
+                Some(run) => format!("{path}/p[{}]/r[{run}]", i + 1).into(),
+                None => format!("{path}/p[{}]", i + 1).into(),
+            });
+            item.index = (!at_end && run.is_none()).then_some(0);
             item.props = Some(props);
             out.items.push(item);
         }
@@ -131,7 +264,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package, path: &st
     if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, with settings that replay cannot write, or beyond its limits",
+            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, comments, breaks or notes with settings that replay cannot write, or those beyond its limits",
         ));
     }
 }
@@ -220,4 +353,88 @@ fn picture(pic: &Picture<'_>) -> Option<Item> {
         push(&mut props, "crop", Some(&crop));
     }
     Some((ElementKind::Picture, props))
+}
+
+/// A note with one format for its text. Another format is lost.
+fn note(file: &Rtf, index: usize, blank: &Package, exact: &mut bool) -> Option<Item> {
+    let native = file.package().notes().get(index)?;
+    let text = native.content.trim_end_matches('\n');
+    *exact &= text == native.content
+        && native.story_events.is_empty()
+        && native.shapes.is_empty()
+        && native.shape_groups.is_empty();
+    if text.is_empty()
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
+    {
+        return None;
+    }
+    let mut props = Props::new();
+    let mut align = "left";
+    // The parser already retained the first character format. Only
+    // flattened layout or mixed content needs a separate story view.
+    let package = file.package();
+    if package.has_flattened_story_paragraphs()
+        || package.has_mixed_story_formatting()
+        || text.contains('\n')
+        || !native.story_events.is_empty()
+    {
+        match file.plain_note(index, blank) {
+            Some(story) => {
+                let body = story.body();
+                let mut runs = body.runs();
+                let first = runs.next();
+                *exact &= runs.all(|run| first.is_some_and(|first| run.same_format(first)));
+                let first = body.paragraphs().next().map(|p| p.format());
+                let layout = first.map(|f| f.alignment());
+                if let Some(d) = first.and_then(|f| f.direction()) {
+                    let name = if d == litchi_rtf::text::Direction::RightToLeft {
+                        "rtl"
+                    } else {
+                        "ltr"
+                    };
+                    push(&mut props, "direction", Some(name));
+                }
+                align = crate::format::rtf::alignment_name(layout.unwrap_or_default());
+                *exact &= story.fields().is_empty()
+                    && story.tables().is_empty()
+                    && story.pictures().is_empty()
+                    && story.raw().bookmarks().bookmarks().is_empty()
+                    && story.revisions().is_empty()
+                    && body.paragraphs().all(|p| {
+                        p.format().style().is_none()
+                            && Some(p.format().alignment()) == layout
+                            && p.format().direction() == first.and_then(|f| f.direction())
+                    })
+                    && litchi_rtf::edit::BreakKind::in_body(&story).is_empty();
+            },
+            None => *exact = false,
+        }
+    }
+    push(&mut props, "text", Some(text));
+    push(&mut props, "align", Some(align));
+    let latin = crate::format::rtf::look(file, &native.formatting, 10).is_some();
+    for (index, spec) in crate::format::rtf::NOTE_PROPS.iter().enumerate() {
+        if spec.access.add
+            && (spec.access.get || index >= 10)
+            && !(latin && spec.name == "font")
+            && let Some(value) = crate::format::rtf::look(file, &native.formatting, index)
+        {
+            let value = value.to_string();
+            if !spec.name.starts_with("font")
+                || litchi_rtf::edit::RunTables::can_append_font(&value)
+            {
+                push(&mut props, spec.name, Some(&value));
+            } else {
+                *exact = false;
+            }
+        }
+    }
+    let kind = if native.is_footnote {
+        ElementKind::Footnote
+    } else {
+        ElementKind::Endnote
+    };
+    Some((kind, props))
 }

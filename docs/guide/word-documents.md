@@ -167,9 +167,26 @@ DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
 `/header[1]/p[1]/shape[1]` or `/footer[1]/p[1]/ole[1]`. A DOCX revision
 exposes its integer `id`, `type`, `author` and `date` when present.
+`query revision` returns one node per live XML marker in the main story,
+including text boxes. It omits changes in headers, footers, notes and
+comments. Word can group several markers into one item in its Revisions
+collection. For paragraph marks, the metadata also appears as `paraMarkIns.author`, `paraMarkIns.date`
+and `paraMarkIns.id`, or with the `paraMarkDel` prefix. Section, table, row
+and cell formatting changes use `sectPrChange`, `tblPrChange`, `trPrChange`
+and `tcPrChange` respectively with the same three suffixes. Their prefixed
+IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
+the current formatting alone would lose previous settings.
 
-Set `action` to `accept` or `reject` on `/revision[N]` to review one
-DOCX change, or on `/revision` to review the main story atomically.
+Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
+to review one DOCX change, or on `/revision` to review the main story atomically.
+The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
+works with `get` and as a review target in single commands, batches and
+transactions. Keep the XML names and their casing exactly
+as returned. Read the path again after edits that shift positions.
+For example, `query revision[@author=Ada][@type=del]` finds Ada's deletions.
+Setting `revision.action=reject` on `/revision[@author=Ada][@type=del]`
+rejects them together. Both author filters ignore case. A single `get` by
+author still requires a unique, exact match.
 Removing a paragraph mark joins adjacent paragraphs in the same story. The
 join keeps the first paragraph's formatting if it retains any content. If the
 first paragraph is fully removed, the following paragraph keeps its own formatting.
@@ -614,10 +631,11 @@ object also removes its file and picture, unless something else uses them.
 Replay the entire batch, starting with its version declaration, on a newly
 created DOCX. Keep the final `import` item of type `wordStories` together
 with the preceding commands. It inserts the WordprocessingML blocks that
-hold fields, bookmarks, controls, links, pictures, embedded objects and
-shapes at their original positions. It also carries headers, footers,
-notes and comments with their formatting and references. Several references
-to the same media part share one payload.
+hold fields, bookmarks, controls, smart tags, links, pictures, embedded
+objects, shapes and nested tables at their original positions. Tracked
+changes retain their authors, dates and deleted text. The import also
+carries headers, footers, notes and comments with their formatting and
+references. Several references to the same media part share one payload.
 
 Schema and capabilities reports identify this batch-only item as
 `batchReplay`. The separate `import` verb describes worksheet import.
@@ -646,7 +664,8 @@ the whole item.
 Best effort can still apply independent commands. If related content is
 unreadable, unsupported or exceeds 4 MiB, 128 package parts or the replay
 budget, the dump warns and uses ordinary text and formatting commands
-for those blocks. Charts and SmartArt diagrams are omitted.
+for affected blocks. That fallback omits runs in deletions and at the
+source of moves. Charts and SmartArt diagrams are omitted.
 
 ## DOC and DOCX section breaks
 
@@ -776,8 +795,12 @@ Add a `header` or `footer` at `/` for the last section or at `/section[N]`
 for another one. `type` is `default`, `first` or `even`, and a section holds
 one of each. Files can also hold an `odd` header, which takes the same place as
 the `default` one, so change or remove it instead of adding another. A `first`
-header also gives the section a different first page,
-and an `even` one switches on facing pages. `text`, `align`, `direction`,
+header or footer gives the section a different first page. An `even` header
+or footer switches on facing pages throughout the document. For example,
+adding an even footer also hides the default header on even pages. Add an
+even header with the same text if you want it on both pages.
+
+`text`, `align`, `direction`,
 `font`, `size`, `bold`, `italic` and `color` work on add and set. On add,
 `field` appends a field such as `page` or `numpages` to the text.
 
@@ -787,12 +810,40 @@ litchi add report.rtf / --type footer --prop text="Page " --prop field=page
 ```
 
 You can edit the paragraphs and runs inside, such as `/header[1]/p[1]/r[1]`,
-and add fields, links and pictures to them. In text that uses a paragraph
-style, as in most files from Word, you can set the text of a paragraph but not
-its character formatting: remove the header and add it again. At `/footnote[N]` and `/endnote[N]` you can
-set the text and formatting of an existing note, add a paragraph, or remove the
-note with its mark. Dumps recreate the headers and footers that the first
-section shows.
+and add fields, links and pictures to them. Styled text runs beside fields can
+be edited when their source boundaries are unambiguous. The field instruction
+and cached result stay intact.
+
+Add a `section` at `/` with a zero-based `--index` counting the preceding body
+paragraphs. The first section starts at zero. Add subsequent sections in
+document order. Dumps use these boundaries for page settings and the headers
+and footers of each section.
+
+## Notes, comments and lists in RTF documents
+
+Add a `footnote` or `endnote` to a body paragraph to put its reference at the
+end. Use `--index` to count the runs before the reference, or add the note
+directly to the run it should follow. Word numbers the references. At
+`/footnote[N]` or `/endnote[N]` you can set text and formatting, add a
+paragraph or remove the note with its reference.
+
+```sh
+litchi add report.rtf '/body/p[1]' --type footnote --prop text="Source" --prop italic=true
+litchi add report.rtf '/body/p[1]' --type comment --prop text="Check this" --prop author=Ada --prop initials=AB
+litchi add report.rtf '/body/p[2]' --type pagebreak --prop breakType=column
+litchi set report.rtf '/body/p[3]' --prop listStyle=ordered --prop start=5
+```
+
+Comments use `/comments/comment[N]`. Their `date` accepts an ISO timestamp
+with minute precision or the packed decimal date that RTF returns.
+A `pagebreak` defaults to a page break. Use `type` or `breakType` to select
+`page`, `column` or `line`. To start a paragraph on a fresh page, set its
+`pageBreakBefore` property.
+
+For paragraph additions and edits, `listStyle` accepts `bullet`, `ordered` or
+`none`. Use `numId` to select an existing list, `numLevel` for a level from
+zero through eight, and `start` to restart numbering. New tables can take
+`align` and an `indent` in twips.
 
 ## Section settings in binary Word documents
 

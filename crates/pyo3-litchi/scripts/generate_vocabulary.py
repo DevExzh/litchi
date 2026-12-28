@@ -287,6 +287,20 @@ def render_vocabulary(registry: Registry) -> str:
 def render_overloads(registry: Registry, owner: str) -> List[str]:
     returns = "Tuple[File, Path]" if owner == "File" else "Path"
     lines: List[str] = []
+    lines += [
+        "    @overload",
+        "    def add(",
+        "        self,",
+        "        parent: PathArg,",
+        "        type: None = None,",
+        "        props: Optional[Props] = None,",
+        "        *,",
+        "        from_: PathArg,",
+        "        index: Optional[int] = None,",
+        "        after: Optional[PathArg] = None,",
+        "        before: Optional[PathArg] = None,",
+        f"    ) -> {returns}: ...",
+    ]
     kinds = sorted(registry.add_kinds, key=member_name)
     for index, kind in enumerate(kinds):
         variants = [f"_v.{props_name(kind)}"]

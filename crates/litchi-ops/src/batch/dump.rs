@@ -43,9 +43,11 @@ mod pivots;
 mod sorts;
 #[cfg(any(
     feature = "doc",
+    feature = "docx",
     feature = "odt",
     feature = "ods",
     feature = "pptx",
+    feature = "odp",
     feature = "xlsx"
 ))]
 mod trial;
@@ -215,7 +217,8 @@ impl File {
     // that the references to them go too, and one over the replay limits
     // with fewer `doc_sections`. The last resort is `None`, without fields,
     // notes, headers and footers. `None` also leaves out the headers, notes
-    // and other parts of a DOCX.
+    // and other parts of a DOCX. For DOCX, zero keeps the original anchors
+    // without the extra body blocks.
     fn dump_with(&self, doc_styles: bool, doc_sections: Option<usize>) -> Result<Dump> {
         #[cfg(not(feature = "doc"))]
         let _ = (doc_styles, doc_sections);
@@ -244,15 +247,6 @@ impl File {
         if let File::Rtf(rtf) = self {
             out.limit_rtf_scripts = rtf.near_replay_limit();
         }
-        #[cfg(feature = "rtf")]
-        if let File::Rtf(rtf) = self
-            && rtf.has_section_settings()
-        {
-            out.warnings.push(Error::new(
-                Code::UnsupportedElement,
-                "dump skipped RTF section settings because replay cannot create sections",
-            ));
-        }
         let root = self.root()?;
         match (plan, self) {
             // A dump is one synchronous read. As in a query step, check
@@ -264,7 +258,7 @@ impl File {
                 owner.ensure_current()?;
                 let result = {
                     let _scope = crate::path::fence::Scope::enter(owner.fence_key());
-                    docx::prepare(&mut out, docx, doc_sections.is_some())?;
+                    docx::prepare(&mut out, docx, doc_sections)?;
                     document(&mut out, &root, format)
                 };
                 owner.ensure_current()?;
@@ -278,7 +272,7 @@ impl File {
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
                 {
-                    docx::prepare(&mut out, docx, doc_sections.is_some())?;
+                    docx::prepare(&mut out, docx, doc_sections)?;
                 }
                 document(&mut out, &root, format)?;
                 #[cfg(feature = "doc")]
@@ -337,8 +331,8 @@ impl File {
             }
         }
         #[cfg(feature = "docx")]
-        if !docx::publish(&mut out) {
-            return self.dump_with(doc_styles, None);
+        if let Some(keep_anchors) = docx::publish(&mut out) {
+            return self.dump_with(doc_styles, keep_anchors.then_some(0));
         }
         Ok(Dump {
             items: out.items,
@@ -438,6 +432,14 @@ fn meta() -> BatchItem<'static> {
 struct Out {
     #[cfg(feature = "xlsx")]
     external_sheet: usize,
+    #[cfg(feature = "xlsx")]
+    xlsx_drawings: xlsx::Drawings,
+    #[cfg(feature = "xlsx")]
+    xlsx_core: bool,
+    #[cfg(feature = "xlsx")]
+    xlsx_verified: bool,
+    #[cfg(feature = "xlsx")]
+    omitted_arrays: bool,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
@@ -525,6 +527,14 @@ impl Out {
             format,
             #[cfg(feature = "xlsx")]
             external_sheet: 0,
+            #[cfg(feature = "xlsx")]
+            xlsx_drawings: Default::default(),
+            #[cfg(feature = "xlsx")]
+            xlsx_core: false,
+            #[cfg(feature = "xlsx")]
+            xlsx_verified: false,
+            #[cfg(feature = "xlsx")]
+            omitted_arrays: false,
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
@@ -595,7 +605,7 @@ impl Out {
         ));
     }
 
-    #[cfg(any(feature = "xls", feature = "ods"))]
+    #[cfg(any(feature = "xls", feature = "ods", feature = "xlsx"))]
     fn skip_sheet_format(&mut self, index: usize, what: &str) {
         self.warnings.push(Error::new(
             Code::UnsupportedProperty,
@@ -1186,8 +1196,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             #[cfg(feature = "rtf")]
             if let Node::Rtf(node) = &child {
                 let file = node.file();
-                rtf::objects::append(out, file.package(), "/body");
-                rtf::stories::append(out, file, &doc)?;
+                if !rtf::compact(out, file) {
+                    rtf::objects::append(out, file, "/body");
+                    rtf::stories::append(out, file, &doc)?;
+                }
             }
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
@@ -1453,6 +1465,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             },
             #[cfg(feature = "rtf")]
             ElementKind::Table if let Node::Rtf(node) = &child => rtf::table(out, node, path),
+            #[cfg(feature = "doc")]
+            ElementKind::Table if let Node::Doc(node) = &child => {
+                out.doc_marks.tables.queue(node, paragraphs)
+            },
             ElementKind::Table => {
                 let before = out.items.len();
                 table(out, &child, path, tables + 1, doc)?;
@@ -1735,9 +1751,7 @@ fn paragraph(
                 out.omitted_paragraph_properties = true;
                 out.warnings.push(Error::new(Code::UnsupportedProperty,"dump omits RTF paragraph style references or formatting outside the replayable values").with_format(FileFormat::Rtf));
             }
-            native
-                .body_paragraph()
-                .is_some_and(|p| p.format().list_override().is_some())
+            false
         },
         _ if out.format == FileFormat::Odt => false,
         #[cfg(feature = "doc")]
@@ -1821,6 +1835,10 @@ fn paragraph(
         };
         let mut add = out.known_styles(node, add, &doc.styles);
         let rest = settings(out, rest);
+        #[cfg(feature = "rtf")]
+        if let Node::Rtf(native) = node {
+            rtf::number(out, native, &mut add);
+        }
         if let Some(text) = text {
             add.push(crate::Key::wire("text"), break_lines(&text));
         }
@@ -1885,8 +1903,17 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             run_end = leaf.content_range().end;
         }
         match child.kind() {
-            ElementKind::Hyperlink | ElementKind::Picture if out.format == FileFormat::Rtf => {},
+            ElementKind::Hyperlink | ElementKind::Picture | ElementKind::Break
+                if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
+                // A move source can have ordinary w:t runs. They must never
+                // become live text when the checked block could not travel.
+                #[cfg(feature = "docx")]
+                if let Node::Docx(node) = &child
+                    && node.as_run()?.is_some_and(litchi_docx::Run::is_removed)
+                {
+                    continue;
+                }
                 #[cfg_attr(not(feature = "odt"), allow(unused_mut))]
                 let (mut add, rest) = out.split(&child, kind, &["text"])?;
                 #[cfg(feature = "odt")]
@@ -2180,8 +2207,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         #[cfg(feature = "xlsx")]
         {
-            extras.grid(&child, sheets, out);
-            bars.collect(&child, sheets);
+            extras.grid(&child, sheets, out, &mut bars);
             tables.collect(&child, sheets, out);
             pivots.collect(&child, sheets);
         }
@@ -2291,8 +2317,13 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
         let (properties, palette) = workbook.workbook_dump_props()?;
         let mut theme = Props::new();
-        extras.names(out, workbook);
-        extras.titles(workbook);
+        if out.xlsx_core {
+            extras.names(out, workbook);
+            extras.titles(workbook);
+        } else {
+            extras.titles(workbook);
+            extras.names(out, workbook);
+        }
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in properties {
@@ -2350,13 +2381,21 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.warnings.push(warning);
         }
         out.set("/", settings);
-        bars.emit(out);
-        tables.emit(out);
+        if out.xlsx_core {
+            std::mem::take(&mut bars).emit_core(out);
+            std::mem::take(&mut tables).emit_core(out);
+        }
         if sorted {
             sorts::check_limit(out);
         }
         let recreated = pivots.emit(out, file);
-        extras.finish(out, workbook, &recreated);
+        extras.finish(out, workbook, &recreated, tables, bars, &|| {
+            let mut core = Out::new(format);
+            core.xlsx_core = true;
+            core.items.push(meta());
+            self::workbook(&mut core, root, file, format).ok()?;
+            Some(core)
+        });
     }
     Ok(())
 }
@@ -2505,6 +2544,13 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if std::mem::take(&mut out.omitted_arrays) {
+        out.skip_sheet_format(
+            index,
+            "XLSX array or data table formulas, retaining available cached values",
+        );
+    }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet
         && node.dump_omits_pivots()
@@ -2595,7 +2641,7 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
         }
         return Ok((kind, formula, props));
     }
-    let (kind, formula) = cell_content(cell)?;
+    let (kind, formula) = cell_content(out, cell)?;
     // The list of the sheet follows its cells, because a merge and content
     // of a cell it covers cannot be one assignment.
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
@@ -2624,14 +2670,14 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
     Ok((kind, formula, props))
 }
 
-fn cell_content(cell: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
+fn cell_content(_out: &mut Out, cell: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
     #[cfg(feature = "ods")]
     if let Some(node) = cell.as_ods() {
         return Ok(node.dump_content());
     }
     #[cfg(feature = "xlsx")]
     if let Some(node) = cell.as_xlsx() {
-        return node.dump_content();
+        return node.dump_content(&mut _out.omitted_arrays, _out.xlsx_core);
     }
     let mut kind = None;
     let mut formula = None;
@@ -2689,12 +2735,30 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         content.push(crate::Key::wire("formula"), formula);
     } else if let Some(runs) = xlsb_runs {
         content.push(crate::Key::wire("runs"), runs);
-    } else if !text.is_empty() {
-        // Without its formula, a cached error would read as text.
-        #[cfg(any(feature = "xlsx", feature = "xlsb"))]
-        if matches!(out.format, FileFormat::Xlsx | FileFormat::Xlsb)
-            && kind.as_deref() == Some("Error")
+    } else if !text.is_empty() || {
+        #[cfg(feature = "xlsx")]
         {
+            out.format == FileFormat::Xlsx
+                && !out.xlsx_core
+                && matches!(kind.as_deref(), Some("String" | "SharedString"))
+        }
+        #[cfg(not(feature = "xlsx"))]
+        {
+            false
+        }
+    } {
+        #[cfg(feature = "xlsx")]
+        if out.format == FileFormat::Xlsx {
+            if out.xlsx_core {
+                if kind.as_deref() == Some("Error") {
+                    content.push(crate::Key::wire("type"), "error");
+                }
+            } else {
+                xlsx::cached_type(&mut content, kind.as_deref(), &text);
+            }
+        }
+        #[cfg(feature = "xlsb")]
+        if matches!(cell, Node::Xlsb(_)) && kind.as_deref() == Some("Error") {
             content.push(crate::Key::wire("type"), "error");
         }
         let value = match kind.as_deref() {

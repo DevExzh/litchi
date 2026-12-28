@@ -33,6 +33,43 @@ pub(super) fn paragraph_start(
     Ok(after)
 }
 
+// A replayed run belongs beside the preceding run group, not inside it.
+// Use the same paragraph axis as the table writer, which excludes cells
+// and the empty marks that delimit tables.
+pub(super) fn replay_end(
+    source: &Package,
+    index: usize,
+    empty: bool,
+) -> Option<(usize, Option<std::ops::Range<usize>>)> {
+    let input = std::str::from_utf8(source.source_bytes()?).ok()?;
+    let ranges = super::producer_paragraphs::paragraph_ranges(source, input).ok()?;
+    if ranges.len() != source.paragraph_count() {
+        return None;
+    }
+    let range = ranges.get(index)?;
+    let paragraph = input.get(range.clone())?;
+    if !paragraph.starts_with(r"{\pard\plain\uc1") {
+        return None;
+    }
+    let prefix = paragraph.trim_end().strip_suffix(r"\par}")?;
+    // A standalone empty paragraph immediately after a table needed an
+    // extra mark. Retire just that generated marker with its first run.
+    let separator = if empty
+        && input.get(..range.start)?.ends_with(r"\row {\pard\par }")
+        && source
+            .model()
+            .text_provenance()
+            .table_starts
+            .iter()
+            .any(|t| t.body == Some(index) && t.separator.is_some())
+    {
+        Some(range.start - br"{\pard\par }".len()..range.start)
+    } else {
+        None
+    };
+    Some((range.start + prefix.len(), separator))
+}
+
 impl super::RunTables {
     /// Populate a new document with formatted paragraphs and runs.
     /// Insertions use the boundaries of the initially empty paragraphs.
@@ -108,6 +145,7 @@ impl super::RunTables {
                 .start;
         let mut body = super::BoundedVec::new(source.limits().max_input_bytes());
         let mut expected = Vec::with_capacity(paragraphs.len());
+        let mut marks = Vec::with_capacity(paragraphs.len());
         let mut extras = overrides.iter().peekable();
         let default = default_paragraph(&source);
         for (i, &(align, layout)) in paragraphs.iter().enumerate() {
@@ -124,6 +162,10 @@ impl super::RunTables {
             } else {
                 expected.push(paragraph_start(&mut body, &source, align, layout)?);
             }
+            // The individual paragraph editor leaves an empty run group
+            // before the mark, even when a later command supplies the text.
+            body.append(b"{}")?;
+            marks.push(at + body.bytes.len());
             body.append(br"\par}")?;
         }
         if extras.next().is_some() {
@@ -164,7 +206,8 @@ impl super::RunTables {
         if !runs.is_empty() {
             let mut edit = snapshot.edit_with_options(options);
             edit.insert_body_runs(runs)?;
-            snapshot = edit.commit()?.into_package();
+            snapshot =
+                super::commit_body_run_insertions(edit, runs.len(), Some(&marks))?.into_package();
         }
         if !tables.is_empty() {
             snapshot = tables.insert(&snapshot, at)?;

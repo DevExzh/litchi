@@ -1,7 +1,7 @@
 use super::ceiling;
 use super::{
     ControlWord, Cow, HashMap, MAX_ANNOTATIONS, ParsedBodyStoryEvent, Parser, Token,
-    control_symbol_text, parser_classification_error, require_parameterless,
+    control_symbol_text, require_parameterless,
 };
 
 impl Parser<'_> {
@@ -65,7 +65,7 @@ impl Parser<'_> {
         let mut drawing_order = Vec::new();
         let mut story_events = Vec::new();
         let mut depth = 1usize;
-        let mut fallback_skip = 0usize;
+        let mut scopes = Vec::new();
         let mut text_tokens: Option<std::ops::Range<usize>> = None;
         let mut origin = self.pos;
         let mut observed_len = 0usize;
@@ -161,31 +161,29 @@ impl Parser<'_> {
                             self.skip_group()?;
                         },
                         _ => {
+                            let state = self.current_state()?;
+                            scopes.push((state.formatting.font_ref, state.unicode_skip));
                             depth += 1;
                             self.pos += 1;
                         },
                     }
                     continue;
                 },
-                Some(Token::CloseBrace) => depth -= 1,
-                Some(Token::Text(value)) => {
-                    let skipped = fallback_skip.min(value.chars().count());
-                    fallback_skip -= skipped;
-                    let tail = value.chars().skip(skipped);
-                    let remainder_bytes = tail
-                        .clone()
-                        .map(char::len_utf8)
-                        .try_fold(0usize, |total, length| total.checked_add(length))
-                        .ok_or_else(|| ceiling::ANNOTATION_TEXT.exceeded(usize::MAX))?;
-                    let mut remainder = String::new();
-                    remainder
-                        .try_reserve_exact(remainder_bytes)
-                        .map_err(|_error| crate::Error::AllocationFailed {
-                            resource: "RTF annotation text",
-                            requested: remainder_bytes,
-                        })?;
-                    remainder.extend(tail);
-                    let decoded = self.decode_transport_text(&remainder)?;
+                Some(Token::CloseBrace) => {
+                    depth -= 1;
+                    if let Some((font, skip)) = scopes.pop() {
+                        let state = self.current_state_mut()?;
+                        state.formatting.font_ref = font;
+                        state.unicode_skip = skip;
+                    }
+                },
+                Some(Token::Control(
+                    control @ (ControlWord::FontNumber(_) | ControlWord::Plain),
+                )) => {
+                    self.apply_control_word(control)?;
+                },
+                Some(Token::Text(_) | Token::Control(ControlWord::Unicode(_))) => {
+                    let decoded = self.parse_story_text_run()?;
                     let observed = text
                         .len()
                         .checked_add(decoded.len())
@@ -198,14 +196,6 @@ impl Parser<'_> {
                         }
                     })?;
                     text.push_str(&decoded);
-                },
-                Some(Token::Control(ControlWord::Unicode(_))) => {
-                    let code = match self.tokens.get(self.pos) {
-                        Some(Token::Control(ControlWord::Unicode(code))) => *code,
-                        _ => return Err(parser_classification_error()),
-                    };
-                    text.push_str(&self.parse_navigation_unicode_sequence(code)?);
-                    fallback_skip = 0;
                     continue;
                 },
                 Some(Token::Control(ControlWord::UnicodeSkip(count))) => {
@@ -312,6 +302,9 @@ impl Parser<'_> {
         };
         annotation.validate()?;
         let index = self.annotations.len();
+        if self.current_state()?.in_table {
+            self.text_provenance.cell_annotations.push(index);
+        }
         self.record_annotation_source(index, text_tokens, close_token);
         self.annotations.push(annotation);
         if !has_reference {

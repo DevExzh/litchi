@@ -71,6 +71,8 @@ pub enum Kind {
     TextBox,
     /// A main-story drawing shape (`/body/shape[N]`).
     Shape,
+    /// An explicit break in a body paragraph.
+    Break,
 }
 
 impl Kind {
@@ -111,6 +113,7 @@ impl Kind {
             Self::Tab => "tab",
             Self::TextBox => "textbox",
             Self::Shape => "shape",
+            Self::Break => "break",
         }
     }
 }
@@ -149,6 +152,7 @@ impl ElementKind for Kind {
             "tab" => Some(Self::Tab),
             "textbox" => Some(Self::TextBox),
             "shape" => Some(Self::Shape),
+            "break" | "br" | "pagebreak" => Some(Self::Break),
             _ => None,
         }
     }
@@ -183,6 +187,7 @@ impl ElementKind for Kind {
             Self::Tab => "tab",
             Self::TextBox => "textbox",
             Self::Shape => "shape",
+            Self::Break => "break",
         }
     }
 
@@ -440,8 +445,8 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = with_scripts!(ADD_ONLY;
         admission: crate::registry::Admission::NONE,
     },
     paragraph_property("style", ValueType::Text),
-    prop("numId", ValueType::Int, Access::READ),
-    prop("numLevel", ValueType::Int, Access::READ),
+    prop("numId", ValueType::Int, READ_SET_ADD),
+    prop("numLevel", ValueType::Int, READ_SET_ADD),
     prop("outlineLvl", ValueType::Int, READ_SET_ADD),
     prop("widowControl", ValueType::Bool, READ_SET_ADD),
     prop(
@@ -464,7 +469,11 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = with_scripts!(ADD_ONLY;
     paragraph_property("direction", ValueType::Token(&DIRECTION)),
     paragraph_property("lineSpacing", ValueType::Text),
     paragraph_property("lineRule", ValueType::Token(&LINE_RULE)),
+    prop("listStyle", ValueType::Text, READ_SET_ADD),
+    prop("start", ValueType::Int, READ_SET_ADD),
+    prop("numFmt", ValueType::Text, Access::READ),
     // Character properties apply to the initial run of an added paragraph.
+    prop("rtl", ValueType::Bool, ADD_ONLY),
     prop("font", ValueType::Text, ADD_ONLY),
     prop("color", ValueType::Color(ColorContext::Word), ADD_ONLY),
     prop("highlight", ValueType::Color(ColorContext::Word), ADD_ONLY),
@@ -768,8 +777,8 @@ pub(super) static CELL_FLOW: Tokens = Tokens::new(
 pub(crate) static TABLE_PROPS: &[PropSpec] = &[
     prop("rows", ValueType::Int, READ_ADD),
     prop("cols", ValueType::Int, READ_ADD),
-    prop("align", ValueType::Token(&TABLE_ALIGN), READ_SET),
-    prop("indent", ValueType::Int, READ_SET),
+    prop("align", ValueType::Token(&TABLE_ALIGN), READ_SET_ADD),
+    prop("indent", ValueType::Int, READ_SET_ADD),
     prop("width", ValueType::Length(SPACING), READ_SET),
     prop("colWidths", ValueType::Text, SET_ADD),
     prop("cellSpacing", ValueType::Int, READ_SET),
@@ -848,24 +857,34 @@ pub(crate) static STORY_PROPS: &[PropSpec] = &[
 
 /// Footnote and endnote properties.
 pub(crate) static NOTE_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, READ_SET),
+    prop("text", ValueType::Text, READ_SET_ADD),
     prop("number", ValueType::Int, Access::READ),
-    prop("font", ValueType::Text, READ_SET),
-    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
-    prop("bold", ValueType::Bool, READ_SET),
-    prop("italic", ValueType::Bool, READ_SET),
-    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
-    prop("underline", ValueType::Token(&RUN_UNDERLINE), READ_SET),
-    prop("align", ValueType::Token(&ALIGNMENT), SET_ONLY),
-    prop("direction", ValueType::Token(&DIRECTION), SET_ONLY),
+    prop("font", ValueType::Text, READ_SET_ADD),
+    prop(
+        "size",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        READ_SET_ADD,
+    ),
+    prop("bold", ValueType::Bool, READ_SET_ADD),
+    prop("italic", ValueType::Bool, READ_SET_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+    prop("underline", ValueType::Token(&RUN_UNDERLINE), READ_SET_ADD),
+    prop("align", ValueType::Token(&ALIGNMENT), SET_ADD),
+    prop("direction", ValueType::Token(&DIRECTION), SET_ADD),
+    prop("font.latin", ValueType::Text, SET_ADD),
+    prop("font.ea", ValueType::Text, SET_ADD),
+    prop("font.cs", ValueType::Text, SET_ADD),
+    prop("size.cs", ValueType::Length(LengthSpec::FONT_SIZE), SET_ADD),
+    prop("bold.cs", ValueType::Bool, SET_ADD),
+    prop("italic.cs", ValueType::Bool, SET_ADD),
 ];
 
 /// Comment properties.
-pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, READ_SET),
-    prop("author", ValueType::Text, Access::READ),
-    prop("initials", ValueType::Text, Access::READ),
-    prop("date", ValueType::Text, Access::READ),
+pub(crate) static COMMENT_PROPS: &[PropSpec] = &[
+    prop("text", ValueType::Text, READ_SET_ADD),
+    prop("author", ValueType::Text, READ_SET_ADD),
+    prop("initials", ValueType::Text, READ_SET_ADD),
+    prop("date", ValueType::Text, READ_SET_ADD),
 ];
 
 /// Main-story `HYPERLINK` field properties; the cached result is the text.
@@ -989,30 +1008,34 @@ static LINE_RESTART: Tokens = Tokens::new(
 
 /// A section's page setup, under the DOCX section keys DOC uses.
 pub(crate) static SECTION_PROPS: &[PropSpec] = &[
-    prop("type", ValueType::Token(&SECTION_TYPE), READ_SET),
-    prop("pageWidth", ValueType::Length(EXTENT), READ_SET),
-    prop("pageHeight", ValueType::Length(EXTENT), READ_SET),
-    prop("orientation", ValueType::Token(&ORIENTATION), READ_SET),
-    prop("marginTop", ValueType::Length(SIGNED_POINTS), READ_SET),
-    prop("marginBottom", ValueType::Length(SIGNED_POINTS), READ_SET),
-    prop("marginLeft", ValueType::Length(EXTENT), READ_SET),
-    prop("marginRight", ValueType::Length(EXTENT), READ_SET),
-    prop("marginHeader", ValueType::Length(EXTENT), READ_SET),
-    prop("marginFooter", ValueType::Length(EXTENT), READ_SET),
-    prop("marginGutter", ValueType::Length(EXTENT), READ_SET),
-    prop("columns", ValueType::Int, READ_SET),
-    prop("columnSpace", ValueType::Length(EXTENT), READ_SET),
+    prop("type", ValueType::Token(&SECTION_TYPE), READ_SET_ADD),
+    prop("pageWidth", ValueType::Length(EXTENT), READ_SET_ADD),
+    prop("pageHeight", ValueType::Length(EXTENT), READ_SET_ADD),
+    prop("orientation", ValueType::Token(&ORIENTATION), READ_SET_ADD),
+    prop("marginTop", ValueType::Length(SIGNED_POINTS), READ_SET_ADD),
+    prop(
+        "marginBottom",
+        ValueType::Length(SIGNED_POINTS),
+        READ_SET_ADD,
+    ),
+    prop("marginLeft", ValueType::Length(EXTENT), READ_SET_ADD),
+    prop("marginRight", ValueType::Length(EXTENT), READ_SET_ADD),
+    prop("marginHeader", ValueType::Length(EXTENT), READ_SET_ADD),
+    prop("marginFooter", ValueType::Length(EXTENT), READ_SET_ADD),
+    prop("marginGutter", ValueType::Length(EXTENT), READ_SET_ADD),
+    prop("columns", ValueType::Int, READ_SET_ADD),
+    prop("columnSpace", ValueType::Length(EXTENT), READ_SET_ADD),
     prop("columns.separator", ValueType::Bool, Access::READ),
-    prop("titlePage", ValueType::Bool, READ_SET),
-    prop("pageNumFmt", ValueType::Text, READ_SET),
-    prop("pageStart", ValueType::Int, READ_SET),
-    prop("direction", ValueType::Token(&DIRECTION), READ_SET),
-    prop("vAlign", ValueType::Token(&SECTION_VALIGN), READ_SET),
-    prop("lineNumbers", ValueType::Token(&LINE_RESTART), READ_SET),
-    prop("lineNumberCountBy", ValueType::Int, READ_SET),
-    prop("lineNumberDistance", ValueType::Int, READ_SET),
-    prop("paperSrc.first", ValueType::Int, READ_SET),
-    prop("paperSrc.other", ValueType::Int, READ_SET),
+    prop("titlePage", ValueType::Bool, READ_SET_ADD),
+    prop("pageNumFmt", ValueType::Text, READ_SET_ADD),
+    prop("pageStart", ValueType::Int, READ_SET_ADD),
+    prop("direction", ValueType::Token(&DIRECTION), READ_SET_ADD),
+    prop("vAlign", ValueType::Token(&SECTION_VALIGN), READ_SET_ADD),
+    prop("lineNumbers", ValueType::Token(&LINE_RESTART), READ_SET_ADD),
+    prop("lineNumberCountBy", ValueType::Int, READ_SET_ADD),
+    prop("lineNumberDistance", ValueType::Int, READ_SET_ADD),
+    prop("paperSrc.first", ValueType::Int, READ_SET_ADD),
+    prop("paperSrc.other", ValueType::Int, READ_SET_ADD),
 ];
 
 /// A bookmark: its name.
@@ -1106,12 +1129,28 @@ pub(crate) const SHAPE_PROPS: &[PropSpec] = &[
     prop("name", ValueType::Text, Access::READ),
 ];
 
+static BREAK_TYPE: Tokens = Tokens::new(
+    "break type",
+    &["page", "column", "textWrapping", "line"],
+    &[],
+);
+pub(crate) static BREAK_PROPS: &[PropSpec] = &[
+    prop("breakType", ValueType::Token(&BREAK_TYPE), READ_ADD),
+    prop("type", ValueType::Token(&BREAK_TYPE), ADD_ONLY),
+];
+
 const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Paragraph,
     element: crate::vocab::kind_of("paragraph"),
     aliases: &["p", "paragraph"],
     parents: &[Kind::Body, Kind::Header, Kind::Footer],
-    children: &[Kind::Run, Kind::Hyperlink, Kind::Picture, Kind::Tab],
+    children: &[
+        Kind::Run,
+        Kind::Hyperlink,
+        Kind::Picture,
+        Kind::Tab,
+        Kind::Break,
+    ],
     identities: &[],
     paths: &["/body/p[N]", "/header[N]/p[M]", "/footer[N]/p[M]"],
     props: PARAGRAPH_PROPS,
@@ -1418,6 +1457,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/body/shape[N]"],
                 SHAPE_PROPS,
             ),
+            element(
+                K::Break,
+                "break",
+                &["br", "break", "pagebreak"],
+                &[K::Paragraph],
+                &[],
+                &["/body/p[N]/break[M]"],
+                BREAK_PROPS,
+            ),
         ],
         gaps: &[
             GapSpec {
@@ -1557,6 +1605,11 @@ pub(crate) const ADDABLE: &[&str] = &[
     "field",
     "header",
     "footer",
+    "footnote",
+    "endnote",
+    "break",
+    "section",
+    "comment",
 ];
 /// Elements the unified RTF writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
@@ -1573,6 +1626,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "footer",
     "footnote",
     "endnote",
+    "comment",
 ];
 
 const fn operation_gap(
@@ -1606,7 +1660,7 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 26] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
     operation_gap(
         "get",
         "metadata",
@@ -1619,7 +1673,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 26] = [
         "run",
         "native-source-closure",
         RICH_RUN,
-        "changed run text/formatting requires an ordinary uncompressed body without dependent destinations, review content, inline line breaks or paragraph style/list references; run text containing paragraph/line-break controls, native mixed-operation composition and durable replay remain unsupported; opaque body syntax is preserved when outside changed source spans with projectable UTF-8 anchors",
+        "run edits require isolated uncompressed text outside fields, tables, drawings and review content. Inline line breaks, native mixed-operation composition and durable replay remain unsupported",
     ),
     operation_gap(
         "set",
@@ -1654,7 +1708,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 26] = [
         "run",
         "native-source-closure",
         RICH_RUN,
-        "run removal preserves containing paragraphs through native empty text replacement; dependent destinations, compressed transport, inline line breaks, paragraph style/list references and opaque syntax overlapping changed source spans remain unsupported; opaque boundary anchors are projected through text edits",
+        "run removal preserves containing paragraphs through native empty text replacement; overlapping fields, other dependent destinations, compressed transport, inline line breaks and opaque syntax overlapping changed source spans remain unsupported; opaque boundary anchors are projected through text edits",
     ),
     operation_gap(
         "move",
@@ -1669,13 +1723,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 26] = [
         "native-run-edit",
         "RTF atomic native run edits",
         "run swapping requires an atomic native character-run editor that preserves paragraph boundaries and formatting controls",
-    ),
-    operation_gap(
-        "set",
-        "paragraph",
-        "style-application",
-        STYLE_EDITOR,
-        "paragraph `numId` and `numLevel` are read-only because applying a list requires its numbering definition",
     ),
     operation_gap(
         "set",
@@ -1717,21 +1764,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 26] = [
         "footnote",
         "native-source-closure",
         STORY_EDITOR,
-        "note text is spliced into the retained source; notes with drawings, fields or page breaks are refused",
-    ),
-    operation_gap(
-        "add",
-        "footnote",
-        "native-story-lifecycle",
-        STORY_EDITOR,
-        "the native RTF editor cannot insert or remove footnotes or endnotes",
-    ),
-    operation_gap(
-        "add",
-        "comment",
-        "native-story-lifecycle",
-        STORY_EDITOR,
-        "the native RTF editor cannot insert or remove comments",
+        "text alone is spliced into the retained note, and notes with drawings, fields or page breaks refuse it; tables and bookmarks cannot be added to a note",
     ),
     operation_gap(
         "set",

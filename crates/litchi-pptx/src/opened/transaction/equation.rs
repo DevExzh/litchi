@@ -271,60 +271,22 @@ impl Edit {
         else {
             return Ok(Inherited::default());
         };
-        // An omitted type is `obj`, whose master counterpart is the body.
-        let kind = placeholder.kind().unwrap_or("obj");
-        let master_kind = match kind {
-            "obj" | "subTitle" => "body",
-            "ctrTitle" => "title",
-            other => other,
-        };
-        let related = |owner: &PackURI, kind: &str| -> Result<Option<PackURI>> {
-            let part = self.working.get_part(owner)?;
-            part.rels()
-                .iter()
-                .filter(|relationship| !relationship.is_external())
-                .find(|relationship| relationship.reltype().ends_with(kind))
-                .map(litchi_opc::Relationship::target_partname)
-                .transpose()
-                .map_err(Error::Opc)
-        };
-        let mut inherited = Inherited::default();
-        let mut owner = slide.clone();
-        for (relationship, by_index) in [("/slideLayout", true), ("/slideMaster", false)] {
-            let Some(next) = related(&owner, relationship)? else {
-                break;
+        let (bounds, master) =
+            super::placeholders::inherited_geometry(&self.working, slide, placeholder, limits)?;
+        let style: &[u8] =
+            if crate::authoring::placeholder_family(placeholder.kind().unwrap_or("obj")) == "title"
+            {
+                b"titleStyle"
+            } else {
+                b"bodyStyle"
             };
-            owner = next;
-            let blob = self.working.get_part(&owner)?.blob();
-            if inherited.extent.is_none() {
-                let scene = crate::shape::Scene::read(blob, limits)?;
-                let found = scene.iter().find_map(|shape| {
-                    let candidate = shape.placeholder()?;
-                    let candidate_kind = candidate.kind().unwrap_or("obj");
-                    let same = if by_index && placeholder.index() != 0 {
-                        candidate.index() == placeholder.index()
-                    } else if by_index {
-                        candidate_kind == kind
-                    } else {
-                        candidate_kind == master_kind
-                    };
-                    same.then(|| shape.bounds())
-                });
-                if let Some(Some(bounds)) = found {
-                    inherited.extent = Some((bounds.width(), bounds.height()))
-                        .filter(|(width, height)| *width > 0 && *height > 0);
-                }
-            }
-            if !by_index {
-                let style: &[u8] = if master_kind == "title" {
-                    b"titleStyle"
-                } else {
-                    b"bodyStyle"
-                };
-                inherited.text_size_pt = master_text_size(blob, style)?;
-            }
-        }
-        Ok(inherited)
+        Ok(Inherited {
+            extent: bounds.map(|b| (b.width(), b.height())),
+            text_size_pt: master
+                .map(|xml| master_text_size(xml, style))
+                .transpose()?
+                .flatten(),
+        })
     }
 
     /// The conformance-specific DrawingML namespace of a slide.

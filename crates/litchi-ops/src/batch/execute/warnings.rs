@@ -37,7 +37,10 @@ pub(super) fn apply_item(
 ) -> Result<Applied> {
     let warn = unsupported == Unsupported::Warn
         && item.props.as_ref().is_some_and(|props| !props.is_empty())
-        && matches!(verb, Verb::Set | Verb::Add);
+        && (matches!(verb, Verb::Set | Verb::Add)
+            || (verb == Verb::Import
+                && format == Some(litchi_core::FileFormat::Xlsx)
+                && item.kind.as_deref() == Some("cells")));
     // A failed earlier find must not lend its count to this command.
     let _ = edit.take_matched();
     let result = if warn {
@@ -66,6 +69,15 @@ pub(super) fn apply_item(
         }
         .with_matched(edit.take_matched())
     };
+    #[cfg(feature = "ppt")]
+    if result.changed && !edit.animation_warnings(None).is_empty() {
+        let mut warnings = result.warnings.into_vec();
+        warnings.extend(animations(edit, index, false));
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
     #[cfg(feature = "xlsx")]
     if result.changed
         && edit.skipped_sort_anchors()
@@ -101,6 +113,21 @@ pub(super) fn apply_item(
         });
     }
     Ok(result)
+}
+
+#[cfg(feature = "ppt")]
+pub(super) fn animations(
+    edit: &Edit,
+    index: usize,
+    joined: bool,
+) -> impl Iterator<Item = Error> + '_ {
+    edit.animation_warnings(joined.then_some(index))
+        .iter()
+        .map(move |text| {
+            Error::new(Code::UnsupportedElement, text.clone())
+                .with_format(litchi_core::FileFormat::Ppt)
+                .with_item(index)
+        })
 }
 
 // Direct Writer text replacement reports a structural refusal. In warning
@@ -151,6 +178,10 @@ pub(super) fn retry_join(
                 },
             }
         };
+        #[cfg(feature = "ppt")]
+        if changed {
+            warnings.extend(animations(edit, index, true));
+        }
         return Ok(Some(Applied {
             path: None,
             changed,
@@ -238,10 +269,32 @@ fn apply_skipping(
 ) -> Result<Applied> {
     let mut warnings = Vec::new();
     let mut current: Option<BatchItem<'_>> = None;
+    #[cfg(feature = "xlsx")]
+    if verb == Verb::Import
+        && let Some(props) = &item.props
+    {
+        // A single import can cover thousands of cells. Collect unknown
+        // cell properties before retrying any native operation.
+        let unknown = crate::format::xlsx::write::dump::unknown_cell_key;
+        if props.iter().any(|(k, _)| unknown(k.as_str()).is_some()) {
+            let mut filtered = item.clone();
+            if let Some(props) = &mut filtered.props {
+                props.retain(&mut |k, _| {
+                    if let Some(error) = unknown(k) {
+                        warnings.push(error.with_item(index));
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            current = Some(filtered);
+        }
+    }
     loop {
         let attempt = current.as_ref().unwrap_or(item);
         let props = attempt.props.as_ref();
-        if verb == Verb::Set && props.is_none_or(Props::is_empty) {
+        if matches!(verb, Verb::Set | Verb::Import) && props.is_none_or(Props::is_empty) {
             // OfficeCLI applies nothing and reports the skipped properties.
             return Ok(Applied {
                 path: None,
