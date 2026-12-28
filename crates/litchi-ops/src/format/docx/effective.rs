@@ -180,3 +180,19 @@ fn style(node: &Node<'_>, v: &Resolved<'_>) -> Values {
     push(v.strike.map(|(x, s)| (Value::Bool(x), s)));
     out
 }
+
+/// The read-only suffix is absent from the write tables. Only replace
+/// the unknown-key diagnostic when the element actually declares the key.
+#[cold]
+pub(super) fn refusal(kind: Kind, name: &str, unknown: crate::Error) -> crate::Error {
+    if kind.spec().props.iter().any(|p| {
+        p.name.eq_ignore_ascii_case(name) && p.access.get && !p.access.set && !p.access.add
+    }) {
+        crate::Error::new(
+            crate::Code::UnsupportedProperty,
+            "the property is not writable by this operation",
+        )
+    } else {
+        unknown
+    }
+}

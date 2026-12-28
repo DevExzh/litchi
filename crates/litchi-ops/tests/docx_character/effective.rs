@@ -228,3 +228,42 @@ fn ambiguous_style_ids_do_not_emit_unusable_source_paths() {
         }
     }
 }
+
+#[test]
+fn writes_identify_read_only_formatting_and_preserve_unknown_key_diagnostics() {
+    use litchi_ops::{Code, Key, NewNode};
+    let file = document("<w:p><w:r><w:t>hello</w:t></w:r></w:p>", "");
+    for (path, parent, kind, key) in [
+        (RUN, "/body/p[1]", "run", "effective.italic"),
+        ("/body/p[1]", "/body", "paragraph", "effective.size"),
+        (
+            "/styles/Normal",
+            "/styles",
+            "style",
+            "effective.spaceBefore.src",
+        ),
+    ] {
+        let mut new = NewNode::wire(kind).prop(Key::wire(key), "1");
+        if kind == "style" {
+            new = new.prop(Key::wire("id"), "Custom");
+        }
+        for err in [
+            file.set(path, props(&[(key, "1")])).err().unwrap(),
+            file.add(parent, new).err().unwrap(),
+        ] {
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(key));
+            assert!(err.message().contains("not writable"), "{path} {err}");
+        }
+    }
+    let err = file
+        .set("/body/p[1]", props(&[("kern", "22")]))
+        .err()
+        .unwrap();
+    assert!(err.message().contains("not writable"));
+    let err = file
+        .set(RUN, props(&[("effective.noSuchKey", "22")]))
+        .err()
+        .unwrap();
+    assert!(err.message().contains("no such property"));
+}
