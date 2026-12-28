@@ -222,7 +222,22 @@ pub(crate) fn parse_json(
         // meaningful after the whole object has been supplied.
         if let Err(error) = add(&props) {
             let inner = error.property_wire().unwrap_or_default();
-            if non_scalar.is_none() || props.get(crate::Key::wire(inner)).is_some() {
+            if non_scalar.is_none()
+                || inner != "text"
+                || props.get(crate::Key::wire("text")).is_some()
+            {
+                // Admission can name a canonical field even when the caller
+                // supplied an alias such as font.bold.
+                let inner = props
+                    .iter()
+                    .map(|(key, _)| key.as_str())
+                    .find(|name| {
+                        *name == inner
+                            || RUN_WRITE_TABLE
+                                .resolve(name)
+                                .is_ok_and(|(_, entry)| entry.spec.name == inner)
+                    })
+                    .unwrap_or(inner);
                 return Err(refused(format!(
                     "run key `{inner}` in `runs`: {}",
                     error.message()

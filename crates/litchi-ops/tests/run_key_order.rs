@@ -55,6 +55,11 @@ fn earlier_bad_field_precedes_later_shape_errors() {
         for (json, first) in [
             (r#"[{"text":"hi","ZZZ":true},123]"#, "ZZZ"),
             (r#"[{"text":"hi","bold":"bad","italic":[]}]"#, "bold"),
+            (
+                r#"[{"text":"hi","font.bold":"bad","italic":[]}]"#,
+                "font.bold",
+            ),
+            (r#"[{"italic":[],"text":"hi"}]"#, "italic"),
             (r#"[{"text":"hi","italic":[],"bold":"bad"}]"#, "italic"),
             (r#"[{"text":"hi","ZZZ":true,"bold":{}}]"#, "ZZZ"),
         ] {
