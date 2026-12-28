@@ -310,3 +310,41 @@ fn fields_edit_only_their_bound_header_element() {
     assert!(xml(&changed).contains("<dc:creator>other</dc:creator><d:creator>Bob</d:creator>"));
     names(&changed);
 }
+
+#[test]
+fn replacing_body_text_keeps_markers_from_nested_spans() {
+    use super::marks::{apply, set};
+    let file = document(
+        "",
+        &format!(
+            r#"<text:p><text:span xmlns:j="{EXT}" xmlns:x="urn:foreign">a<office:annotation office:name="a" j:resolved="true"><text:p>note</text:p></office:annotation>b<office:annotation-end office:name="a" x:tag="keep"/></text:span></text:p>"#
+        ),
+    );
+    let changed = apply(&file, &[set(P, &[("text", "AB")])]);
+    assert_eq!(names(&changed), names(&file));
+    check(&changed, C, &[("done", "true"), ("text", "note")]);
+}
+
+#[test]
+fn aliased_metadata_does_not_leak_into_the_text() {
+    use super::marks::{apply, set};
+    let file = document(
+        "",
+        &format!(
+            r#"<text:p xmlns:d="{DC}" xmlns:m="{META}" xmlns:o="{OFFICE}"><o:annotation><d:creator>Alice</d:creator><m:creator-initials>AB</m:creator-initials><text:p>note</text:p></o:annotation>body</text:p>"#
+        ),
+    );
+    check(
+        &file,
+        C,
+        &[("author", "Alice"), ("initials", "AB"), ("text", "note")],
+    );
+    check(&file, P, &[("text", "body")]);
+    let changed = apply(&file, &[set(C, &[("author", "Bob"), ("text", "new")])]);
+    check(
+        &changed,
+        C,
+        &[("author", "Bob"), ("initials", "AB"), ("text", "new")],
+    );
+    assert_eq!(names(&changed), names(&file));
+}

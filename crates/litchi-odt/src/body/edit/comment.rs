@@ -105,7 +105,7 @@ pub(super) fn paragraph(out: &mut String, parent: Node<'_>, text: &str, kept: &[
     prefixes.tag(out, "<", Ns::Text, "p", "");
     declare(out, parent, Ns::Text);
     super::close_element(out, prefixes, Ns::Text, "p", &mut |out| {
-        crate::body::kept::encode(out, prefixes, body.content(), text, kept);
+        crate::body::kept::encode(out, parent, text, kept);
     });
 }
 
