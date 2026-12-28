@@ -293,3 +293,56 @@ fn ink_behavior_accepts_a_timing_only_edit() {
 mod commands;
 #[path = "pptx_animation/timing.rs"]
 mod timing;
+
+#[test]
+fn custom_path_alias_reads_once_per_spelling_and_replays_once() {
+    let a = "M 0 0 L 0.2 0.3 E";
+    let b = "M 0 0 L 0.8 0.4 E";
+    let file = add(
+        &deck(),
+        SHAPE,
+        &["class=motion", "path=custom", "d=M 0 0 L 0.2 0.3"],
+    );
+    let file = add(&file, SHAPE, &["class=motion", "path=line"]);
+    let bytes = file.to_bytes().unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        assert_eq!(get(&file, FIRST, "d"), a);
+        assert_eq!(file.query("animation[d]").unwrap().count(), 1);
+        assert_eq!(file.query("animation[motionPath]").unwrap().count(), 2);
+        let set = |value| Props::new().with(Key::wire("d"), value);
+        assert_eq!(file.set(FIRST, set(a)).unwrap().to_bytes().unwrap(), bytes);
+        let changed = file.edit(|edit| edit.set(FIRST, set(b))).unwrap();
+        assert_eq!(get(changed.file(), FIRST, "motionPath"), b);
+        assert_eq!(
+            changed
+                .patch()
+                .inverse()
+                .apply(changed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        assert_eq!(get(&file.remove(FIRST).unwrap(), FIRST, "path"), "line");
+        for names in [["d", "motionPath"], ["motionPath", "d"]] {
+            let props = Props::new()
+                .with(Key::wire(names[0]), a)
+                .with(Key::wire(names[1]), b);
+            assert_eq!(
+                file.set(FIRST, props).unwrap_err().code(),
+                Code::InvalidValue
+            );
+        }
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(file.dump().unwrap().into_items(), mode)
+            .unwrap();
+        assert_eq!(get(replay.file(), FIRST, "d"), a);
+        assert_eq!(get(replay.file(), "/slide[1]/animation[2]", "path"), "line");
+    }
+}
