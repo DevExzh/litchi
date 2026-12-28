@@ -203,6 +203,8 @@ review.
 
 DOC text views, paragraph and run reads, searches and Markdown show inserted
 text and omit tracked deletions, as in DOCX. Run numbers count visible runs.
+A paragraph whose mark is deleted still has its own path and stays separate
+from the following paragraph, even when Word displays them together.
 Use `query revision` to list changes in the main story and `get /revision[1]`
 to inspect the first change. The revision's `text` includes any deleted
 characters. Its `type` is `ins`, `del`, `moveFrom`, `moveTo` or `format`.
@@ -213,6 +215,10 @@ Set `action=accept` or `action=reject` on `/revision[N]` to review an ordinary
 DOC insertion or deletion. Read the paths again after a change. DOCX export
 can retain these revisions with their authors and dates. A DOC dump replays
 the visible text and warns that it omits the revision history.
+
+In DOC headers, footers, footnotes and endnotes, replacing or clearing visible
+text keeps tracked deletions. Removing a paragraph or story that contains
+a tracked deletion is refused. Comment and text box text is read-only.
 
 In DOC and DOCX, `/comments/comment[N]` exposes a read-only `anchoredTo`
 path. A ranged comment points to the paragraph containing the range start.
