@@ -269,6 +269,10 @@ pub(super) fn admit(
                             value.expect("style properties cannot be cleared"),
                         )?;
                     },
+                    Setter::Placeholder => {
+                        let Some(Scalar::Text(role)) = value else {unreachable!("placeholder role")};
+                        values.role = Some(super::roles::role(file, target, role)?.to_owned());
+                    },
                     Setter::Slide(i) => {
                         let Some(Scalar::Text(text)) = value else {
                             unreachable!("slide content")
@@ -281,6 +285,13 @@ pub(super) fn admit(
                         let slide = values.slide.get_or_insert_default();
                         match i {
                             2 => slide.title = Some(text.to_owned()),
+                            3 if target.is_some() => {
+                                super::roles::check(file)?;
+                                if litchi_odp::layout::Layout::new(text).is_err() {
+                                    return Err(Error::new(Code::InvalidValue,"expected a presentation layout identifier"));
+                                }
+                                slide.layout = Some(text.to_owned());
+                            },
                             3 => slide.layout = Some(super::super::slide::layout(file, text)?),
                             5 => slide.text = Some(text.to_owned()),
                             _ => slide.notes = Some(text.to_owned()),

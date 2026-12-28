@@ -15,6 +15,20 @@ impl<'a> Planner<'a> {
     ) -> Result<()> {
         let object = self.object(reference)?;
         let (prefix, local, current) = match attribute {
+            Attribute::Placeholder => {
+                let p = self.prefix(self.scene.prefixes.presentation.as_ref(), "presentation")?;
+                if object.kind() != ObjectKind::Frame || object.story().is_none() {
+                    return Err(unsupported("only a text frame accepts a placeholder role"));
+                }
+                if object.class() != value && object.placeholder().is_none() {
+                    self.tag(
+                        &object.start_tag,
+                        format!("{p}:placeholder"),
+                        Some("false".into()),
+                    );
+                }
+                (p, "class", object.class())
+            },
             Attribute::ZIndex => (
                 self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?,
                 "z-index",

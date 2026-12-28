@@ -8,6 +8,8 @@
 //! every other byte and member keeps its source.
 
 mod admission;
+mod roles;
+pub(crate) use roles::placeholder;
 mod comments;
 mod connector;
 mod fill;
@@ -100,6 +102,7 @@ struct Values {
     comment: [Option<String>; 3],
     text: Option<String>,
     name: Option<String>,
+    role: Option<String>,
     alt: Option<String>,
     src: Option<String>,
     crop_key: Option<String>,
@@ -116,6 +119,13 @@ struct Values {
     placement: Option<Box<super::placement::Request>>,
     table: Vec<(litchi_odp::scene::TableAttribute, String)>,
     span: [Option<(u16, String)>; 2],
+}
+
+pub(crate) fn replay_text(file: &Odp, kind: Kind, props: &Props<'_>) -> Result<()> {
+    if !props.is_empty() {
+        admit(file, None, kind, props, &SemanticLimits::default())?;
+    }
+    Ok(())
 }
 
 /// An opaque colour as `#rrggbb`.

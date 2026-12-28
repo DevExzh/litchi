@@ -30,6 +30,7 @@ pub(crate) mod write;
 
 pub(crate) use graphic::outline::dump_graphic;
 pub(crate) use nav::Nav;
+pub(crate) use node::Item;
 pub use node::Node;
 pub(crate) use node::Props;
 pub(crate) use registry::{ADDABLE, REMOVABLE, SETTABLE, WRITE_GAPS, capability_props};
@@ -78,6 +79,7 @@ struct OdpState {
     masters: OnceLock<Vec<litchi_odp::master::Summary>>,
     layouts: OnceLock<Vec<litchi_odp::layout::Layout>>,
     annotations: OnceLock<Vec<litchi_odp::annotation::Info>>,
+    presentation_names: OnceLock<bool>,
     /// The formula objects and charts, read on first use.
     parts: OnceLock<parts::Index>,
     /// The package a source-backed owner materializes for its first write.
@@ -209,6 +211,7 @@ impl Odp {
             masters: OnceLock::new(),
             layouts: OnceLock::new(),
             annotations: OnceLock::new(),
+            presentation_names: OnceLock::new(),
             parts: OnceLock::new(),
             materialized: OnceLock::new(),
         }))
@@ -253,6 +256,7 @@ impl Odp {
                 masters: OnceLock::new(),
                 layouts: OnceLock::new(),
                 annotations: OnceLock::new(),
+                presentation_names: OnceLock::new(),
                 parts: OnceLock::new(),
                 materialized: OnceLock::new(),
             },

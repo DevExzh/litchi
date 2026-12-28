@@ -162,6 +162,10 @@ fn plan_node(
     }
     match node.item() {
         Item::Slide(page) => {
+            if let Some(name) = values.slide.and_then(|slide| slide.layout) {
+                plan.changes
+                    .push(Change::SetPageLayout { page: *page, name });
+            }
             if values.page != Default::default() {
                 plan.changes.push(Change::SetPageSettings {
                     page: *page,
@@ -192,6 +196,13 @@ fn plan_node(
                 &mut values.graphic,
                 &mut plan.changes,
             )?;
+            if let Some(role) = values.role {
+                plan.changes.push(Change::SetAttribute {
+                    object: object.clone(),
+                    attribute: Attribute::Placeholder,
+                    value: Some(role),
+                });
+            }
             if let Some(link) = values.link {
                 plan.staged = plan.staged.saturating_add(link.len());
                 plan.changes

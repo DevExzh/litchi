@@ -185,3 +185,31 @@ impl Planner<'_> {
         Ok(())
     }
 }
+
+impl crate::scene::Scene {
+    /// Whether the presentation prefix is unambiguous throughout this part.
+    #[must_use]
+    pub fn can_edit_roles(&self, xml: &str) -> bool {
+        let Some(prefix) = self.prefixes.presentation.as_deref() else {
+            return false;
+        };
+        let mut reader = quick_xml::Reader::from_str(xml);
+        loop {
+            match reader.read_event() {
+                Ok(Event::Start(tag) | Event::Empty(tag)) => {
+                    for (key, uri) in crate::scene::parts::raw_attributes(&tag) {
+                        if let Some(name) = key.strip_prefix(b"xmlns:")
+                            && (name == prefix.as_bytes())
+                                != (uri == litchi_odf_common::namespace::PRESENTATIONNS.as_bytes())
+                        {
+                            return false;
+                        }
+                    }
+                },
+                Ok(Event::Eof) => return true,
+                Err(_) => return false,
+                _ => {},
+            }
+        }
+    }
+}

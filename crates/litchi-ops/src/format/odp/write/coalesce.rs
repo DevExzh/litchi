@@ -61,9 +61,9 @@ impl Footprint {
                 Self::Graphic(object.clone())
             },
             Change::SetTableProperties { target, .. } => Self::Table(target.clone()),
-            Change::SetPageSettings { page, .. } | Change::SetPageName { page, .. } => {
-                Self::PageName(*page)
-            },
+            Change::SetPageLayout { page, .. }
+            | Change::SetPageSettings { page, .. }
+            | Change::SetPageName { page, .. } => Self::PageName(*page),
             Change::SetTextProperties {
                 story, paragraph, ..
             } => Self::Format(story.clone(), *paragraph),
@@ -558,6 +558,10 @@ impl Run {
             };
             match &change {
                 Change::SetPageSettings { .. } => settings = true,
+                Change::SetPageLayout { page, name } => {
+                    changed |=
+                        self.base.scene()?.page(*page).and_then(|p| p.layout()) != Some(name);
+                },
                 Change::SetPageName { page, name } => {
                     changed |= self.base.scene()?.page(*page).and_then(|p| p.name()) != Some(name);
                 },
@@ -566,7 +570,7 @@ impl Run {
             }
             let indexed = matches!(
                 footprint,
-                Footprint::Attribute(_, Attribute::Name)
+                Footprint::Attribute(_, Attribute::Name | Attribute::Placeholder)
                     | Footprint::Story(_)
                     | Footprint::Paragraph(..)
                     | Footprint::Run(..)
@@ -612,6 +616,11 @@ impl Run {
                 attribute: Attribute::Name,
                 value,
             } => scene.object(object).and_then(|o| o.name()) != value.as_deref(),
+            Change::SetAttribute {
+                object,
+                attribute: Attribute::Placeholder,
+                value,
+            } => scene.object(object).and_then(|o| o.class()) != value.as_deref(),
             Change::SetStoryText { story, text } => {
                 scene.story(story).is_none_or(|s| s.text() != *text)
             },

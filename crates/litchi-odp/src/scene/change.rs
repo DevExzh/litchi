@@ -21,8 +21,7 @@ pub use page::{PageSettings, SlideContent};
 mod table;
 use formatting::{Formats, fresh_style_name};
 
-use std::collections::BTreeMap;
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
 
 use litchi_core::{Error, Result};
 use litchi_odf_common::drawing::{GraphicAttribute, style::properties_tag};
@@ -107,6 +106,8 @@ impl StoryRef {
 pub enum Attribute {
     /// `draw:name`.
     Name,
+    /// `presentation:class` of a text frame.
+    Placeholder,
     /// `draw:z-index`, a nonnegative integer.
     ZIndex,
     /// `svg:x`, an ODF length.

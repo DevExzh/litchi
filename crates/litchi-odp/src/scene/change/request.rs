@@ -21,6 +21,13 @@ pub enum Change {
         old: Vec<(GraphicAttribute, String)>,
         picture: Option<PictureSource>,
     },
+    /// Set the presentation page layout reference without moving the slide's objects.
+    SetPageLayout {
+        /// Zero-based slide index.
+        page: usize,
+        /// Layout identifier.
+        name: String,
+    },
     /// Append a line or attached connector with a local drawing style.
     InsertConnector {
         /// Zero-based page.
@@ -532,6 +539,19 @@ impl<'a> Planner<'a> {
                     ));
                 }
                 self.frame_title(frame, alt, true)
+            },
+            Change::SetPageLayout { page, name } => {
+                let page = self.page(*page)?;
+                if page.layout() != Some(name) {
+                    let p =
+                        self.prefix(self.scene.prefixes.presentation.as_ref(), "presentation")?;
+                    self.tag(
+                        &page.start_tag,
+                        format!("{p}:presentation-page-layout-name"),
+                        Some(name.clone()),
+                    );
+                }
+                Ok(())
             },
             Change::SetPageName { page, name } => self.set_page_name(*page, name),
             Change::InsertPicture {
