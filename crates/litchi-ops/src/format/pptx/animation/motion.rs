@@ -117,11 +117,7 @@ pub(super) fn apply(
     }
     // After resolving all path assignments, leave a producer's exact
     // spelling alone when the requested custom path is already in use.
-    if item.2 == 0
-        && raw.is_some()
-        && !changed
-        && e.effect.preset_id() == 0
-        && e.effect.preset_class() == "path"
+    if item.2 == 0 && !changed && old.is_some_and(|x| x.2 == 0) && e.effect.preset_class() == "path"
     {
         return Ok(());
     }

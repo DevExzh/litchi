@@ -520,6 +520,10 @@ fn assigning_the_reported_custom_path_preserves_its_spelling() {
     let d = rewrite(&d, |s| s.replace("M 0 0 L 0.3 0.4 E", source));
     assert_eq!(get(&d, FIRST, "d"), source);
     for props in [
+        Props::new().with(Key::wire("class"), "motion"),
+        Props::new().with(Key::wire("presetId"), 0),
+        Props::new().with(Key::wire("path"), "custom"),
+        Props::new().with(Key::wire("d"), source),
         Props::new()
             .with(Key::wire("d"), source)
             .with(Key::wire("path"), "custom"),
