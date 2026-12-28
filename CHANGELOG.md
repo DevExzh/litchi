@@ -929,6 +929,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
 - Adding shapes to older PPT files preserves document record order. PPT conversions keep WAV files with trailing data or streaming headers, retain intact sounds beside damaged ones and report inconsistent G.711 headers.
 - Saved ODS patches for conditional formatting, validation, sheet and drawing edits can be loaded, applied and undone.

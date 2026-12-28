@@ -12,6 +12,9 @@ use litchi_ops::batch::{SourceLimits, from_bytes};
 use litchi_ops::refresh::Options;
 use litchi_ops::{BatchItem, BatchMode, File, create, open_bytes};
 
+#[path = "doc_paragraph_ends/order.rs"]
+mod order;
+
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
 const CLX: usize = 33;
 const PLCF_SED: usize = 6;
