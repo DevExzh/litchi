@@ -15,6 +15,8 @@ pub struct Settings {
     /// The plot within the axes.
     pub plot: Area,
     adjusted: [Adjusted; 2],
+    /// The title follows a cell formula and cannot safely be replaced by a literal run.
+    pub linked_title: bool,
 }
 
 // The public fill and border strings project only base colours. A write

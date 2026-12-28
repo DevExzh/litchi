@@ -126,3 +126,45 @@ fn plain_paints_replace_modified_colors_and_uneven_gradients() {
         );
     }
 }
+
+#[test]
+fn literal_title_gets_a_visible_run_but_a_formula_stays_linked() {
+    let original = example();
+    for (formula, text, body) in [
+        ("", "A &amp; B", ""),
+        ("", "A &amp; B", "<cx:txPr><a:bodyPr/><a:p/></cx:txPr>"),
+        ("<cx:f>Sheet1!A1</cx:f>", "Cached", ""),
+        ("", "", ""),
+    ] {
+        let file = alter(&original, PART, |s| {
+            let (head, tail) = s.split_once("<cx:tx>").unwrap();
+            let (_, tail) = tail.split_once("</cx:title>").unwrap();
+            format!(
+                "{head}<cx:tx><cx:txData>{formula}<cx:v>{text}</cx:v></cx:txData></cx:tx>{body}</cx:title>{tail}"
+            )
+        });
+        let item = set(Props::from_wire([
+            ("chartFill", "112233"),
+            ("TiTle.SiZe", "26pt"),
+        ]));
+        if formula.is_empty() && !text.is_empty() {
+            let after = file.apply(&item).unwrap();
+            let result = xml(after.file());
+            assert!(result.contains("<a:t>A &amp; B</a:t>"), "{result}");
+            assert!(result.contains(r#"<a:rPr sz="2600""#));
+            assert_eq!(read(after.file(), "title.size"), "26pt");
+            assert!(!after.file().apply(&item).unwrap().value().changed);
+        } else {
+            use litchi_ops::batch::{Options, Unsupported};
+            let failure = file.apply(&item).unwrap_err();
+            assert_eq!(failure.code(), Code::UnsupportedProperty);
+            assert_eq!(failure.property_wire(), Some("TiTle.SiZe"));
+            let edited = file
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(edited.value().warnings.len(), 1);
+            assert_eq!(read(edited.file(), "chartFill"), "#112233");
+            assert!(xml(edited.file()).contains(&format!("{formula}<cx:v>{text}</cx:v>")));
+        }
+    }
+}

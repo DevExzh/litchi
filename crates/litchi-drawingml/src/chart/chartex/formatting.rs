@@ -115,7 +115,7 @@ fn font(parent: &Node) -> Option<Font> {
                 .iter()
                 .filter(|n| n.drawing && matches!(n.name.as_str(), "r" | "fld"))
                 .peekable();
-            let empty = text.peek().is_none();
+            let empty = text.peek().is_none() && parent.name != "title";
             text.map(move |r| r.drawing_child("rPr").or(defaults))
                 .chain(empty.then_some(defaults))
                 .map(move |run| run.map(|r| run_font(r, defaults)))
@@ -161,8 +161,18 @@ fn run_font(run: &Node, defaults: Option<&Node>) -> Font {
 }
 
 pub(super) fn read(spec: &mut Spec, chart: &Node, plot: &Node) {
-    if let Some(title) = chart.child("title").and_then(font) {
-        spec.extended_text_mut().title = title;
+    if let Some(title) = chart.child("title") {
+        if title
+            .child("tx")
+            .and_then(|t| t.child("txData"))
+            .and_then(|data| data.child("f"))
+            .is_some()
+        {
+            spec.extended_settings_mut().linked_title = true;
+        }
+        if let Some(font) = font(title) {
+            spec.extended_text_mut().title = font;
+        }
     }
     let mut axes = plot.all("axis");
     if let Some(first) = axes.next().and_then(font)

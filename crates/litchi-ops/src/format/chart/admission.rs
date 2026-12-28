@@ -189,7 +189,13 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
                         &super::variant_name(variant),
                     ));
                 }
-                if spec.title().is_none() {
+                if spec.extended_settings().is_some_and(|s| s.linked_title) {
+                    return Err(unsupported(
+                        property(key),
+                        "formatting a linked title would replace the cell reference",
+                    ));
+                }
+                if spec.title().is_none_or(str::is_empty) {
                     return Err(unsupported(
                         property(key),
                         "formatting requires a chart title",
