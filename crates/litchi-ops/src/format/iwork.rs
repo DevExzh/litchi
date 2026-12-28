@@ -105,6 +105,7 @@ struct State {
     /// Built on the first read: the open route decodes only what the leaf
     /// open decodes.
     tree: OnceLock<Built>,
+    view_warning: OnceLock<Error>,
     /// Fixed per-container chart entries used by the canonical chart paths.
     /// Each entry is built only when its slide/sheet is selected; the normal
     /// tree remains lazy and unrelated container inventories are untouched.
@@ -400,6 +401,7 @@ impl Iwork {
         Self(Arc::new(State {
             owner,
             tree: OnceLock::new(),
+            view_warning: OnceLock::new(),
             chart: OnceLock::new(),
             #[cfg(feature = "pages")]
             full: OnceLock::new(),
@@ -1032,7 +1034,7 @@ fn leaf_source_limits_set(options: &OpenOptions) -> bool {
 }
 
 /// The unified format of an iWork detection result.
-const fn iwork_format(format: litchi_iwa_detect::Format) -> FileFormat {
+pub(crate) const fn iwork_format(format: litchi_iwa_detect::Format) -> FileFormat {
     match format {
         litchi_iwa_detect::Format::Pages => FileFormat::Pages,
         litchi_iwa_detect::Format::Keynote => FileFormat::Keynote,

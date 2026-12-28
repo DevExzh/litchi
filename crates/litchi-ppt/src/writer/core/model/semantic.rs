@@ -412,6 +412,7 @@ impl Builder {
             comments: Vec::new(),
             timing: None,
             transition: None,
+            transition_sound: None,
             header_footer: None,
         });
         Ok(index)
@@ -835,6 +836,9 @@ impl Builder {
             width: pt_to_emu_i32(width),
             height: pt_to_emu_i32(height),
             object,
+            position: None,
+            hidden: false,
+            preview: None,
         });
         Ok(())
     }

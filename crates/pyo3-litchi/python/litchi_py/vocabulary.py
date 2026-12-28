@@ -2784,7 +2784,7 @@ CellProps = TypedDict(
         "text": Union[bool, int, float, str],
         "textrotation": int,
         "tooltip": str,
-        "type": Literal["Boolean", "Date", "Error", "InlineString", "Number", "SharedString", "String", "Unknown"],
+        "type": Literal["Boolean", "Date", "Error", "InlineString", "Number", "SharedString", "String", "Unknown", "bool", "boolean", "date", "err", "error", "num", "number", "rich", "richtext", "str", "string"],
         "underline": Literal["double", "doubleAccounting", "false", "none", "single", "singleAccounting", "true"],
         "url": str,
         "valign": Literal["bottom", "center", "distributed", "justify", "top"],
