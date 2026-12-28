@@ -293,7 +293,7 @@ fn write_transition<S: XmlSink>(
     effect: Effect,
 ) -> Result<()> {
     xml.push_str("<p:transition spd=\"");
-    xml.push_str(speed(value.speed));
+    xml.push_str(speed(value.speed()));
     xml.push('"');
     if let Some(duration) = duration {
         write!(xml, " p14:dur=\"{}\"", duration.as_str()).map_err(|_err| Error::Write)?;
@@ -579,7 +579,7 @@ fn write_p14_left_right<S: XmlSink>(xml: &mut S, tag: &str, value: Option<&str>)
     xml.push_str("/>");
 }
 
-fn speed(value: Speed) -> &'static str {
+pub(super) fn speed(value: Speed) -> &'static str {
     match value {
         Speed::Slow => "slow",
         Speed::Medium => "med",
