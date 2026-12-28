@@ -829,7 +829,7 @@ pub struct Owner {
     pub(super) spans: Vec<(usize, usize)>,
     pub(super) insert_at: usize,
     pub(super) insert_owner: Option<(usize, usize, bool)>,
-    pub(super) namespaces: Vec<(String, String)>,
+    pub(super) namespaces: std::collections::HashMap<String, String>,
     pub(super) pml_namespace: String,
     pub(super) dml_namespace: String,
     pub(super) relationship_namespace: String,

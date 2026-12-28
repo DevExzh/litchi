@@ -281,9 +281,8 @@ fn install(staged: &mut Staged, main: &dyn litchi_opc::Part, xml: Vec<u8>) -> Re
     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
     use quick_xml::events::Event;
     let opc = staged.opc_mut()?;
-    // An unused override in an intact source would be discarded by
-    // regenerating the manifest. A prior structural edit (such as adding
-    // a sheet) can already have a generated manifest as its current view.
+    // Do not regenerate an incompatible producer manifest. An earlier
+    // structural edit may already have an authored manifest instead.
     if opc.is_unmodified_owned_source() && opc.retained_content_types_xml()?.is_none() {
         return Err(ambiguous());
     }
@@ -291,6 +290,7 @@ fn install(staged: &mut Staged, main: &dyn litchi_opc::Part, xml: Vec<u8>) -> Re
     guard::exclusive(opc, &name, false)?;
     let mut reader = quick_xml::Reader::from_reader(main.blob());
     let mut next = 1;
+    let mut dangling = false;
     loop {
         match reader.read_event().map_err(|_| ambiguous())? {
             Event::Start(tag) | Event::Empty(tag) => {
@@ -307,6 +307,8 @@ fn install(staged: &mut Staged, main: &dyn litchi_opc::Part, xml: Vec<u8>) -> Re
                         .strip_prefix("rIdTheme")
                         .and_then(|n| n.parse::<u32>().ok())
                     {
+                        dangling |= attr.key.local_name().as_ref() == b"id"
+                            && main.rels().get(value.trim()).is_none();
                         next = next.max(n.checked_add(1).ok_or_else(ambiguous)?);
                     }
                 }
@@ -314,6 +316,15 @@ fn install(staged: &mut Staged, main: &dyn litchi_opc::Part, xml: Vec<u8>) -> Re
             Event::Eof => break,
             _ => {},
         }
+    }
+    // A dangling theme ID together with a reserved part name leaves
+    // the workbook's intended theme owner ambiguous.
+    if dangling
+        && opc
+            .source_content_types(opc.read_limits())
+            .map_or(true, |types| types.has_part_override(&name))
+    {
+        return Err(ambiguous());
     }
     let id = (next..=u32::MAX)
         .map(|i| format!("rIdTheme{i}"))

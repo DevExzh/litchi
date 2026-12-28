@@ -121,6 +121,7 @@ impl Node<'_> {
                 };
                 object.insert(prop.name.to_owned(), value);
             }
+            object.sort_keys();
             runs.push(serde_json::Value::Object(object));
         }
         Ok((!runs.is_empty()).then(|| serde_json::Value::Array(runs).to_string()))

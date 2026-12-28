@@ -178,6 +178,7 @@ impl OpcPackage {
     ) -> crate::Result<()> {
         self.source_content_types_xml = Some(xml);
         self.source_content_types = Some(declarations);
+        self.allow_unused_overrides = true;
         self.content_types_source_state.reset();
         self.read_limits = limits;
         // The owning parts already hold the decoded payloads. Keep only a

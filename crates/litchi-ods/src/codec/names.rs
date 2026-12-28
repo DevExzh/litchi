@@ -71,7 +71,7 @@ pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>
     validate_collection(definitions)?;
     let scan = scan(xml)?;
 
-    let groups = groups(definitions);
+    let mut groups = groups(definitions);
     let mut first_container = HashMap::with_capacity(scan.containers.len());
     let mut edits = Vec::with_capacity(scan.containers.len() + groups.len());
 
@@ -88,11 +88,17 @@ pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>
         Edit::put(&mut edits, container.start..container.end, content);
     }
 
-    for (scope, values) in &groups {
+    // A missing host must be diagnosed in definition order. Consume each
+    // group once, even when several definitions name the same scope.
+    for definition in definitions {
+        let scope = definition.scope();
+        let Some(values) = groups.remove(scope) else {
+            continue;
+        };
         if first_container.contains_key(scope) {
             continue;
         }
-        let container = container_xml(values)?;
+        let container = container_xml(&values)?;
         let host = match scope {
             Scope::Global => scan.spreadsheet.as_ref(),
             Scope::Sheet(name) => scan
@@ -669,4 +675,16 @@ fn invalid<T>(message: impl Into<String>) -> Result<T> {
 
 fn invalid_error(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
+}
+
+#[test]
+fn missing_hosts_follow_definition_order() {
+    let xml = r#"<o:spreadsheet xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>"#;
+    let definitions = ["Z", "A"].map(|name| {
+        Definition::Range(Range::new("Data", "$Sheet1.$A$1", Scope::sheet(name)).unwrap())
+    });
+    for _ in 0..24 {
+        let error = replace(xml, &definitions).unwrap_err();
+        assert!(error.to_string().contains("missing sheet 'Z'"), "{error}");
+    }
 }

@@ -295,8 +295,8 @@ impl Edit<Package> {
         })
     }
 
-    /// The name and relationship identifier of the main part's first related
-    /// part of `relationship_type`, staged parts included.
+    /// The related part with the smallest existing internal relationship ID
+    /// in byte order. If absent, return the first matching staged part.
     ///
     /// # Errors
     ///
@@ -307,9 +307,14 @@ impl Edit<Package> {
             .opc_package()
             .main_document_part()
             .map_err(crate::Error::from)?;
-        if let Some(relationship) = main.rels().iter().find(|relationship| {
-            relationship.reltype() == relationship_type && !relationship.is_external()
-        }) {
+        if let Some(relationship) = main
+            .rels()
+            .iter()
+            .filter(|relationship| {
+                relationship.reltype() == relationship_type && !relationship.is_external()
+            })
+            .min_by_key(|r| r.r_id())
+        {
             let name = relationship
                 .target_partname()
                 .map_err(crate::Error::from)?
@@ -322,11 +327,9 @@ impl Edit<Package> {
                 if !forward {
                     continue;
                 }
-                for relationship in change
-                    .relationships
-                    .iter()
-                    .filter(|relationship| relationship.relationship_type == relationship_type)
-                {
+                for relationship in change.relationships.iter().filter(|relationship| {
+                    !relationship.external && relationship.relationship_type == relationship_type
+                }) {
                     if let Some(part) = change.parts.first() {
                         return Some((part.name.clone(), relationship.id.clone()));
                     }
