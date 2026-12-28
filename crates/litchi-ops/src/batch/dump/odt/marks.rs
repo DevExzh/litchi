@@ -16,6 +16,8 @@ pub(in crate::batch::dump) struct Marks {
     comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
     // Source ends of additional replay runs, in document order.
     pub(super) extra_runs: Vec<usize>,
+    // Path, trailing edge, column rather than page.
+    breaks: Vec<(String, bool, bool)>,
     names: std::collections::HashMap<u32, i64>,
     threaded: Option<bool>,
     /// Original body paragraph count and cumulative list paragraphs.
@@ -176,10 +178,69 @@ fn extra(runs: &[usize], prefix: std::ops::Range<usize>) -> usize {
         - runs.partition_point(|&offset| offset <= prefix.start)
 }
 
-/// Append comments after all commands that reconstruct the document.
+/// Keep explicit page breaks in their existing commands. A column or
+/// trailing break, or a page change inferred from the master, can wait
+/// until the original paragraph and its settings are safely in the dump.
+pub(in crate::batch::dump) fn defer_break(
+    out: &mut Out,
+    node: &Node<'_>,
+    path: &str,
+    props: &mut Props<'static>,
+) {
+    let mut edge = None;
+    let mut page = false;
+    for (key, value) in props.iter() {
+        match key.as_str() {
+            "breakAfter" => edge = Some((true, value.as_text() == Some("column"))),
+            "breakBefore" => edge = Some((false, value.as_text() == Some("column"))),
+            "pageBreakBefore" => page = true,
+            _ => {},
+        }
+    }
+    if edge.is_none() && !page {
+        return;
+    }
+    let leaf = node.as_odt().and_then(|n| n.leaf());
+    if leaf.is_some_and(|p| p.body().has_rebound_prefixes()) {
+        return;
+    }
+    let mut inferred = false;
+    let explicit = leaf.and_then(|p| {
+        let style = p.formatting_style(&p.style_name()?)?;
+        let paragraph = style.resolved_properties().0;
+        if paragraph.has_page_transition() {
+            // Preserve the explicit auto assignment in the original command.
+            inferred = paragraph.explicit_page_break_before() == Some(false)
+                && paragraph.column_break(false) == Some(false);
+            warn(
+                out,
+                16384,
+                "dump omits the ODT break's page style and page number restart",
+            );
+        }
+        paragraph.explicit_page_break_before()
+    });
+    let (after, column) = edge.unwrap_or((false, false));
+    // With competing declarations, keep Writer's winning edge in place of
+    // the original explicit break. A second edit would conflict with it.
+    if explicit.is_some() && after {
+        return;
+    }
+    if after || column || inferred || explicit.is_none() {
+        out.marks.breaks.push((path.to_owned(), after, column));
+    } else if edge.is_none() {
+        return;
+    }
+    props.retain(&mut |key, _| {
+        !matches!(key, "breakBefore" | "breakAfter")
+            && (key != "pageBreakBefore" || explicit.is_some())
+    });
+}
+
+/// Append comments and breaks after all commands that reconstruct the document.
 /// Every reply depends only on an earlier comment, so any prefix is valid.
 pub(in crate::batch::dump) fn finish(out: &mut Out) {
-    if out.marks.comments.is_empty() {
+    if out.marks.comments.is_empty() && out.marks.breaks.is_empty() {
         return;
     }
     // A flattened native list inserts paragraphs in the replay. Shift
@@ -188,7 +249,9 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
     let before = out.items.len();
     let pending = std::mem::take(&mut out.marks.comments);
     let count = pending.len();
-    out.items.reserve_exact(pending.len());
+    let breaks = std::mem::take(&mut out.marks.breaks);
+    let requested = count + breaks.len();
+    out.items.reserve_exact(requested);
     for (path, mut props, prefix) in pending {
         let shift = extra(&out.marks.extra_runs, prefix);
         if !lists.is_empty() || shift != 0 {
@@ -208,7 +271,19 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
         }
         out.add(&path, ElementKind::Comment, props);
     }
+    for (path, after, column) in breaks {
+        let key = if after { "breakAfter" } else { "breakBefore" };
+        let kind = if column { "column" } else { "page" };
+        out.set(&path, Props::new().with(crate::Key::wire(key), kind));
+    }
     super::metadata::limits::settle_tail(out, before);
+    if requested > count && out.items.len() - before < requested {
+        warn(
+            out,
+            8192,
+            "dump skipped ODT breaks to stay within the replay limits",
+        );
+    }
     if out.items.len() - before < count {
         warn(
             out,
@@ -354,7 +429,7 @@ pub(in crate::batch::dump) fn heading(out: &mut Out, node: &Node<'_>) -> bool {
             .and_then(|name| leaf.formatting_style(&name))
             .is_some_and(|s| {
                 let p = s.resolved_properties().0;
-                p.page_break_before() == Some(true)
+                p.has_hard_break(false) || p.has_hard_break(true)
             })
     {
         return false;

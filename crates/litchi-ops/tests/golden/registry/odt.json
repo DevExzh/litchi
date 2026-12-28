@@ -454,6 +454,10 @@
         {
           "element": "tab",
           "pathSegment": "tab"
+        },
+        {
+          "element": "break",
+          "pathSegment": "break"
         }
       ],
       "properties": {
@@ -756,6 +760,26 @@
         },
         "numId": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "breakBefore": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "breakAfter": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
           "add": true,
           "set": true,
           "get": true
@@ -949,6 +973,10 @@
         {
           "element": "tab",
           "pathSegment": "tab"
+        },
+        {
+          "element": "break",
+          "pathSegment": "break"
         }
       ],
       "properties": {
@@ -1251,6 +1279,26 @@
         },
         "numId": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "breakBefore": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "breakAfter": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
           "add": true,
           "set": true,
           "get": true
@@ -5768,6 +5816,59 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "odt",
+      "element": "break",
+      "parent": [
+        "paragraph",
+        "heading"
+      ],
+      "elementAliases": [
+        "br",
+        "pagebreak"
+      ],
+      "operations": {
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/break[M]"
+        ]
+      },
+      "properties": {
+        "breakType": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -5791,13 +5892,6 @@
       "code": "unsupported_capability",
       "followUp": "follow-up: ODT tracked changes as revision nodes",
       "reason": "the ODT body index skips text:tracked-changes"
-    },
-    {
-      "subject": "element",
-      "element": "break",
-      "code": "unsupported_capability",
-      "followUp": "ODT body index",
-      "reason": "the ODT body index does not model this element yet"
     },
     {
       "subject": "element",
