@@ -40,8 +40,12 @@
 
 mod change;
 mod markup;
+pub(crate) use change::links::linked_text;
+use markup::WrappedInline;
 pub mod parts;
 mod scan;
+pub(crate) use scan::Projection;
+mod source_tags;
 mod styles;
 #[cfg(test)]
 mod tests;
@@ -74,12 +78,19 @@ pub(crate) fn apply_changes(
     let content = std::str::from_utf8(part.bytes()).map_err(|error| {
         litchi_core::Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {error}"))
     })?;
-    let scene = Scene::parse(content)?;
-    let plan = change::plan(content, &scene, changes)?;
+    let scene = if changes
+        .iter()
+        .any(|c| matches!(c, Change::SetLinkPiece { .. }))
+    {
+        Scene::parse_for_find(content)?
+    } else {
+        Scene::parse(content)?
+    };
+    let mut plan = change::plan(content, &scene, changes)?;
     if plan.is_empty() {
         return Ok(None);
     }
-    let updated = plan.assemble(content);
+    let updated = plan.assemble(content, &mut Default::default())?;
     let limit = litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES;
     if updated.len() > limit
         && changes.iter().any(|c| {
@@ -95,23 +106,48 @@ pub(crate) fn apply_changes(
         change::frame::check_inline_size(updated.len(), limit)?;
     }
     let mut publication = XmlSplicePublication::new(part.clone());
-    for (range, fragment) in &plan.edits {
+    let mut layout = source_tags::Layout::default();
+    let (mut read, mut written) = (0, 0);
+    for (range, fragment) in &mut plan.edits {
+        written += range.start - read;
+        read = range.end;
         let expected = content.as_bytes().get(range.clone()).ok_or_else(|| {
             litchi_core::Error::InvalidFormat("invalid ODP scene splice range".to_string())
         })?;
         let proof = part.checked_range(range.clone(), expected)?;
         let fragment = match fragment {
             Fragment::Text(text) => AuthoredXmlFragment::text(text.as_bytes().to_vec())?,
-            Fragment::Markup(markup) => AuthoredXmlFragment::markup(markup.as_bytes().to_vec())?,
-            Fragment::StartTag(tag) => AuthoredXmlFragment::start_tag(tag.as_bytes().to_vec())?,
+            Fragment::Markup(markup) => {
+                // Inline edits can start with escaped text before the first
+                // explicit whitespace control. Audit the two kinds in order.
+                let first = markup.find('<').unwrap_or(0);
+                if first == 0 {
+                    layout.audit(markup, written, AuthoredXmlFragment::markup)?
+                } else {
+                    AuthoredXmlFragment::text(markup.as_bytes()[..first].to_vec())?.followed_by(
+                        AuthoredXmlFragment::markup(markup.as_bytes()[first..].to_vec())?,
+                    )
+                }
+            },
+            Fragment::StartTag(tag) => {
+                layout.audit(tag, written, AuthoredXmlFragment::start_tag)?
+            },
             Fragment::EndTag(tag) => AuthoredXmlFragment::end_tag(tag.as_bytes().to_vec())?,
             Fragment::Relocated(source) => AuthoredXmlFragment::relocated(&part, source.clone())?,
             Fragment::Delete => AuthoredXmlFragment::deletion(),
         };
+        written += fragment.bytes().len();
         publication.replace(proof, fragment)?;
     }
-    let bytes =
-        litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?;
+    let bytes = if layout.is_empty() {
+        litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?
+    } else {
+        let mut joins = Default::default();
+        let compact = plan.assemble(content, &mut joins)?;
+        let stage =
+            litchi_odf_common::package::replace_content_xml_spliced(source, &compact, publication)?;
+        layout.finish(stage, &updated, &joins)?
+    };
     change::frame::embed(bytes, changes).map(Some)
 }
 
@@ -161,6 +197,7 @@ litchi_odf_common::odf_keyword_enum! {
 /// element binds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scene {
+    inline: Vec<scan::Piece>,
     pub(crate) pages: Vec<Page>,
     pub(crate) prefixes: Prefixes,
     /// Where an inserted page goes when the body has no page yet: just
@@ -280,6 +317,7 @@ impl Scene {
 /// One `draw:page`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
+    pub(crate) comments: bool,
     pub(crate) range: Range<usize>,
     pub(crate) start_tag: Range<usize>,
     pub(crate) empty: bool,
@@ -296,6 +334,12 @@ pub struct Page {
 }
 
 impl Page {
+    /// Whether an annotation element occurs on this page.
+    #[must_use]
+    pub fn has_comments(&self) -> bool {
+        self.comments
+    }
+
     /// The bytes of the whole element.
     #[must_use]
     pub fn range(&self) -> Range<usize> {
@@ -372,16 +416,18 @@ impl Notes {
 
     /// The position of the notes text frame among [`Self::objects`]: the
     /// first `presentation:class="notes"` object with a story, else the
-    /// first object with a story.
+    /// first unclassified text box with a story.
     #[must_use]
     pub fn text_object(&self) -> Option<usize> {
         self.objects
             .iter()
             .position(|object| object.class.as_deref() == Some("notes") && object.story.is_some())
             .or_else(|| {
-                self.objects
-                    .iter()
-                    .position(|object| object.story.is_some())
+                self.objects.iter().position(|object| {
+                    object.class.is_none()
+                        && object.content == FrameContent::TextBox
+                        && object.story.is_some()
+                })
             })
     }
 
@@ -792,26 +838,19 @@ pub enum RunKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub(crate) kind: RunKind,
+    pub(crate) protected: bool,
     pub(crate) range: Range<usize>,
     pub(crate) content: Range<usize>,
     /// The start tag of the run's element; empty for a plain-text run.
     pub(crate) start_tag: Range<usize>,
     pub(crate) style_name: Option<String>,
-    pub(crate) href: Option<String>,
+    pub(crate) href: Option<std::sync::Arc<str>>,
     pub(crate) text: String,
-    /// The field element of a field run its formatting span wraps.
-    pub(crate) field: Option<WrappedField>,
+    /// The link or field element inside its formatting span.
+    pub(crate) wrapped: Option<WrappedInline>,
     pub(crate) nested_styles: Box<[String]>,
     /// The start tag and style of the one span a link's content is.
     pub(crate) inner_span: Option<(Range<usize>, Option<String>)>,
-}
-
-/// The field element inside the span of a formatted field run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WrappedField {
-    pub(crate) range: Range<usize>,
-    pub(crate) start_tag: Range<usize>,
-    pub(crate) content: Range<usize>,
 }
 
 impl Run {

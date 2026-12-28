@@ -1,6 +1,7 @@
 //! ODS row and column structural metadata.
 
-use litchi_core::{Error, Result, xml::escape_xml};
+use crate::advanced::escape_attribute;
+use litchi_core::{Error, Result};
 pub const MAX_EXPANDED_ROWS_PER_SHEET: usize = 1_048_576;
 pub const MAX_EXPANDED_COLUMNS_PER_SHEET: usize = 1_048_576;
 pub const MAX_TABLE_STRUCTURE_DEPTH: usize = 256;
@@ -479,7 +480,7 @@ fn write_escaped_attribute(out: &mut String, name: &str, value: &str) {
     out.push(' ');
     out.push_str(name);
     out.push_str("=\"");
-    out.push_str(&escape_xml(value));
+    out.push_str(&escape_attribute(value));
     out.push('"');
 }
 
@@ -722,12 +723,12 @@ pub fn write_columns(out: &mut String, columns: &[Column]) {
         }
         if let Some(style_name) = &column.style_name {
             out.push_str(" table:style-name=\"");
-            out.push_str(&escape_xml(style_name));
+            out.push_str(&escape_attribute(style_name));
             out.push('"');
         }
         if let Some(style_name) = &column.default_cell_style_name {
             out.push_str(" table:default-cell-style-name=\"");
-            out.push_str(&escape_xml(style_name));
+            out.push_str(&escape_attribute(style_name));
             out.push('"');
         }
         if column.visibility != Visibility::Visible {
@@ -748,12 +749,12 @@ pub fn write_row_attributes(
 ) {
     if let Some(style_name) = style_name {
         out.push_str(" table:style-name=\"");
-        out.push_str(&escape_xml(style_name));
+        out.push_str(&escape_attribute(style_name));
         out.push('"');
     }
     if let Some(style_name) = default_cell_style_name {
         out.push_str(" table:default-cell-style-name=\"");
-        out.push_str(&escape_xml(style_name));
+        out.push_str(&escape_attribute(style_name));
         out.push('"');
     }
     if visibility != Visibility::Visible {

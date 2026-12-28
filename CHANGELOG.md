@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPTX tables support resizing and splitting merged cells, inserting and deleting rows and columns through merges, proportional table resizing, and setting cell text together with borders and paragraph formatting.
+- Excel now displays ODS comparison and formula rules, including overlapping and disjoint ranges. Rule edits preserve shared formatting and the original formula text, even in repeated conditions. Moving or removing a rule restores the original cell style. Litchi warns when an edit removes another rule’s Excel formatting.
 - DOCX cells accept `shd` and `shading` as aliases for `fill`. Runs and styles also accept `shd`. Cell text and vertical alignment can change together. Dumps preserve cell shading when it fits alongside the table layout.
 - XLSB users can insert, remove and move worksheet rows and columns. Formulas keep or get their correct stored results. Edits that cannot shift a dependent reference or update a result are refused and name the obstacle.
 - ODS users can anchor pictures and shapes to cells, rotate them, replace or crop images and adjust brightness and contrast. Row and column edits keep drawings with their cells. Pictures inside groups and shapes follow direct pictures and object previews in the numbered list. Dumps preserve picture positions, name omitted grouped pictures and store each shared image once.
@@ -41,6 +43,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPTX users can set bevels, depth, lighting, material, warped text, gradient and outlined text, subscript and superscript, fill shapes and table cells with pictures, add shadow and glow to pictures, control the volume, start, repetition and trim of audio and video, and set the direction and language of speaker notes.
 - PPT users can add, edit and remove connectors that stay attached to shapes when these move, dump and replay shapes, text boxes and connectors with their stacking order, and read the `id` of shapes, placeholders, tables, groups and charts.
 - DOCX users can set, find and replay the Word text effects `textOutline`, `textFill`, `w14shadow`, `w14glow` and `w14reflection` on text and styles, add pictures with a link, effect margins, a decorative mark or an SVG image with its fallback, and change the type of a break.
+- ODP users can style runs, read Impress comments, and format and merge table cells. PowerPoint displays slide backgrounds and picture descriptions. Dumps give one formatting warning per slide, including fills on skipped shapes, and a separate warning for omitted comments.
 - ODP and FODP users can rotate and mirror shapes and pictures and set the dash, arrowheads, caps, joins, color, width and opacity of their lines. `x`, `y`, `width` and `height` of a turned object describe the box before the turn, and dumps replay turned text boxes with their lines.
 - DOC users can add, edit, remove and replay headers and footers, fields, footnotes, endnotes, page, column and line breaks, and contents tables, and format hyperlinks when they add them.
 - XLSB users can add, edit and remove worksheet charts with the same properties as in XLSX, and dumps replay the charts that `add` can build again. In both formats, setting `x`, `y`, `width` or `height` of a chart or shape moves it by whole cells and keeps its offsets inside the cells.
@@ -923,6 +926,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Adding shapes to older PPT files preserves document record order. PPT conversions keep WAV files with trailing data or streaming headers, retain intact sounds beside damaged ones and report inconsistent G.711 headers.
+- Saved ODS patches for conditional formatting, validation, sheet and drawing edits can be loaded, applied and undone.
 - `VLOOKUP` and `HLOOKUP` evaluate to `#N/A`, as in Excel, when the value is missing and the column or row number is too large. An error as the value to look for is then returned itself.
 - `LCM` counts a blank cell of an area of several cells as 0, and `LOOKUP` returns an error given in place of its lookup vector, as in Excel.
 - `SUMIF` and `AVERAGEIF` accept an area to add up that has another size than the area with the criteria. As in Excel, only its first cell counts.
@@ -1006,6 +1011,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS preserves written parentheses and numeric literals. XLSB applies signs before percent and evaluates powers left to right. Reapplying a displayed XLS or XLSB formula preserves its tokens and cached result. PPTX additions keep line breaks and table widths, and dumps flag omitted notes. RTF style paths accept spaces. ODF errors distinguish missing passwords from unsupported encryption.
 - Keynote edits report the correct nesting depth for deeply grouped fields, and Numbers formula names can be read when a caller sets a low input limit.
 - Edits preserve automatic chart titles, ODS row visibility and merged PPTX table spans. PPTX connectors reject missing target IDs, RTF styles reject symbol fonts, spreadsheet cell errors explain how to proceed, and new XLSB workbooks use bottom alignment.
+- ODP find and replace matches displayed spaces at CDATA boundaries. ODP and ODT edits keep XML valid when joined text contains `]]>`.
+- ODP hyperlinks retain their visible text, repeated spaces, tabs and line breaks in Impress and PowerPoint after formatting or a URL change. Find and replace skips hidden ruby text and preserves nonbreaking spaces, spaces after explicit controls and formatting across linked spans. Edits preserve local namespace bindings and accept spacing around XML attributes. Changing a split link updates each URL while preserving its tooltip and identifiers. Edits that would discard objects inside a link are refused. New tables match the size of their rows and columns. Reapplying a font weight leaves ODP files unchanged when other scripts have no override.
 - ODP edits protect rotated positions, shared styles and older manifests. Pages rejects empty table names, DOC checks extreme margins, and DOCX accepts null picture alt text and rejects conflicting tab keys. Multi-step XLSX batches preserve unread corrupt parts byte for byte.
 - Chart queries now read text X values and direct color mappings. Chart edits accept OfficeCLI formatting aliases and preserve existing title formatting when adding text. Reported chart formatting omits false bold flags and writes `legendFont` colors without `#`.
 - PPTX batches accept `"alt": null` when adding a picture, and repeated XLSX best-effort batches report snapshot limits consistently.
