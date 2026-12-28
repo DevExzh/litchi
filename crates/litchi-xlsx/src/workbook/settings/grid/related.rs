@@ -58,12 +58,10 @@ impl Shift<'_> {
                 "drawing" => self.anchors(bytes),
                 _ => self.references(bytes, sheet, Some(true)),
             }
-            .map_err(|_| {
-                unsupported(match kind {
-                    "drawing" => "cannot move a picture or drawing anchor",
-                    "table" => "cell shift would split a table or its filter",
-                    _ => "cannot move a comment or its VML box",
-                })
+            .map_err(|error| match kind {
+                "drawing" => unsupported("cannot move a picture or drawing anchor"),
+                "table" => error,
+                _ => unsupported("cannot move a comment or its VML box"),
             })?;
             if updated != bytes {
                 changed |= staged.replace_blob(&name, updated)?;
@@ -138,7 +136,32 @@ impl Shift<'_> {
                     continue;
                 }
                 let (r, c) = (rect.start().row().get(), rect.start().column().get());
-                if (!self.rows && self.at + self.count > c)
+                if self.rows && key == b"table" {
+                    let count = |key: &[u8], default: u32| -> Result<u32> {
+                        let span = guard::attribute(bytes, start, &tag, key)?;
+                        if span.is_empty() {
+                            Ok(default)
+                        } else {
+                            xml[span]
+                                .parse()
+                                .map_err(|_| unsupported("invalid table row count"))
+                        }
+                    };
+                    let headers = count(b"headerRowCount", 1)?;
+                    let totals = count(b"totalsRowCount", 0)?;
+                    let end = rect.end().0;
+                    let cut = self.at + self.count;
+                    if headers > 0 && cut > r && self.at < r.saturating_add(headers) {
+                        return Err(unsupported("cell shift deletes a table header row"));
+                    }
+                    if totals > 0 && self.at < end && cut > end.saturating_sub(totals) {
+                        return Err(unsupported("cell shift deletes a table totals row"));
+                    }
+                    let remaining = self.boundary(end) - self.boundary(r);
+                    if !crate::sheet::settings::table_rows_fit(remaining, headers, totals, false) {
+                        return Err(unsupported("cell shift leaves a table without a data row"));
+                    }
+                } else if (!self.rows && self.at + self.count > c)
                     || (self.rows && self.point(r).is_none())
                 {
                     return Err(unsupported(reason));
@@ -252,6 +275,40 @@ mod tests {
             rows: true,
             insert: false,
             live: &[],
+        }
+    }
+
+    #[test]
+    fn table_edges_and_last_data_row_cannot_be_deleted() {
+        for (rows, flags, expected) in [
+            ("B6:C6", "", "header"),
+            ("B7:C9", "", "data row"),
+            ("B7:C8", r#"totalsRowCount="1""#, "data row"),
+            ("B9:C9", r#"totalsRowCount="1""#, "totals"),
+            ("B8:C9", r#"totalsRowCount="1""#, "totals"),
+            ("B7:C7", r#"headerRowCount="2""#, "header"),
+            ("B8:C8", r#"totalsRowCount="2""#, "totals"),
+            ("B6:C6", r#"headerRowCount="0""#, ""),
+        ] {
+            let area = Rect::from_a1(rows).unwrap();
+            let shift = Shift {
+                band: Some(area),
+                at: area.start().row().get(),
+                count: area.rows(),
+                ..up()
+            };
+            let table = format!(
+                r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ref="B6:C9" {flags}/>"#
+            );
+            let result = shift.references(table.as_bytes(), "Data", Some(true));
+            if expected.is_empty() {
+                assert!(result.is_ok(), "{result:?}");
+            } else {
+                assert!(
+                    result.unwrap_err().to_string().contains(expected),
+                    "{rows} {flags}"
+                );
+            }
         }
     }
 
