@@ -100,6 +100,13 @@ impl Package {
         change: Change<'_>,
         options: EditOptions,
     ) -> Result<crate::opc::Commit> {
+        let book = self.workbook_ref();
+        let sheets = &book.inner.sheets;
+        let tab = sheets.get(sheet).ok_or_else(invalid)?;
+        if matches!(change, Change::DeleteBand { .. }) {
+            deletions::check_metadata(self.opc().get_part(&tab.part_uri)?.blob())
+                .map_err(unsupported)?;
+        }
         let mut live = Vec::new();
         let mut cuts = Vec::new();
         let (rows, at, count, insert) = match change {
@@ -164,9 +171,6 @@ impl Package {
             Change::Cells { area, .. } | Change::DeleteBand { area, .. } => Some(area),
             _ => None,
         };
-        let book = self.workbook_ref();
-        let sheets = &book.inner.sheets;
-        let tab = sheets.get(sheet).ok_or_else(invalid)?;
         let context = band.map(|_| markup::Context {
             sheets,
             index: sheet,

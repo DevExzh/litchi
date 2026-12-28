@@ -79,3 +79,45 @@ mod tests {
         }
     }
 }
+
+// A negative probe is only a hint. The XML scanner still checks every
+// actual element. In ordinary sheets the suffix is just a few dozen bytes.
+pub(super) fn check_metadata(xml: &[u8]) -> GridResult<()> {
+    static INDIVIDUAL: &[&str] = &[
+        "conditionalFormatting",
+        "dataValidation",
+        "mergeCell",
+        "autoFilter",
+        "sortState",
+        "hyperlink",
+        "protectedRange",
+        "ignoredError",
+    ];
+    let after = memchr::memmem::rfind(xml, b"sheetData").unwrap_or(0);
+    for &kind in INDIVIDUAL {
+        if memchr::memmem::find(&xml[after..], kind.as_bytes()).is_some() {
+            return Err(kind);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn avoid_planning_a_group_that_the_scanner_will_reject() {
+    assert_eq!(
+        check_metadata(b"<sheetData><row><c><v>mergeCell</v></c></row></sheetData>"),
+        Ok(())
+    );
+    for name in [
+        "conditionalFormatting",
+        "dataValidation",
+        "mergeCell",
+        "autoFilter",
+        "hyperlink",
+        "protectedRange",
+        "ignoredError",
+    ] {
+        let xml = format!("<sheetData/><x:{name}/>");
+        assert_eq!(check_metadata(xml.as_bytes()), Err(name));
+    }
+}
