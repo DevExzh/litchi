@@ -148,7 +148,13 @@ impl<'a> Targets<'a> {
         };
         let raw = source.scene.at(*index)?;
         if std::mem::discriminant(&shape) != std::mem::discriminant(&raw) {
-            return Err(refused(operation));
+            // An embedded object's frame can be direct while the object
+            // itself exists only inside the compatibility branches.
+            return Err(Error::refused(
+                RefusalKind::UnsupportedContent,
+                operation,
+                "the frame holds different representations in mc:AlternateContent. Edit the embedded object in PowerPoint",
+            ));
         }
         Ok(raw)
     }
