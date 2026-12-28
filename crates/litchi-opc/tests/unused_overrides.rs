@@ -146,7 +146,7 @@ const PARTS: &[(&str, &str)] = &[
 fn source(matching: bool) -> Vec<u8> {
     use std::fmt::Write;
     let mut types = format!(
-        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="{}"/><Override PartName="/word/document.xml" ContentType="{}"/><!--retain--><Override PartName="/other.xml" ContentType="application/other"/>"#,
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="{}"/><Override PartName="/word/document.xml" ContentType="{}"/><!--retain--><Override PartName="/other.xml" ContentType="application/other"><![CDATA[ ]]>&#x9;</Override>"#,
         ct::OPC_RELATIONSHIPS,
         ct::WML_DOCUMENT
     );
@@ -345,12 +345,13 @@ fn ordinary_part_creation_and_inverse_preserve_the_manifest() {
     }
 }
 
-const KEPT: &str = "<ct:Override PartName='/other.xml' ContentType='application/other'> <!--keep--> </ct:Override>";
+const KEPT: &str = "<ct:Override PartName='/other.xml' ContentType='application/other'> <![CDATA[ ]]> <!--keep--> </ct:Override>";
 
 fn paired_types() -> litchi_opc::OwnedContentTypes {
     let types = format!(
         r#"<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types"><ct:Default Extension='rels' ContentType='{}'/><ct:Override PartName='/word/document.xml' ContentType='{}'/>{KEPT}<ct:Override PartName='/docProps/app.xml' ContentType='application/old'>
-<!--replace--> </ct:Override><ct:Default Extension='bin' ContentType='application/old'></ct:Default></ct:Types>"#,
+<!--replace-->&#32;<![CDATA[
+ ]]> </ct:Override><ct:Default Extension='bin' ContentType='application/old'></ct:Default></ct:Types>"#,
         ct::OPC_RELATIONSHIPS,
         ct::WML_DOCUMENT
     );

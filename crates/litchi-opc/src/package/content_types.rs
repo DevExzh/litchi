@@ -5,7 +5,9 @@ use crate::Result;
 use crate::content_type::validate_content_type;
 use crate::error::OpcError;
 use crate::limits::SourceLimitKind;
-use crate::source_backed::content_types_plan::{collapse_xml_token, override_part_name};
+use crate::source_backed::content_types_plan::{
+    collapse_xml_token, is_mapping_whitespace, override_part_name,
+};
 use crate::source_backed::escaped_xml_attribute_len;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::{BytesStart, Event};
@@ -452,7 +454,7 @@ fn without_part_overrides_inner(
             match &event {
                 Event::End(_) => removing = false,
                 Event::Comment(_) | Event::PI(_) => {},
-                Event::Text(text) if text.as_ref().iter().all(u8::is_ascii_whitespace) => {},
+                event if is_mapping_whitespace(event) => {},
                 _ => {
                     return Err(OpcError::InvalidContentTypesManifest(
                         "cannot remove a content-type override containing data".into(),

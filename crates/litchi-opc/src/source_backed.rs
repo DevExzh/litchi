@@ -15641,8 +15641,8 @@ fn relationships_semantically_equal(left: &Relationships, right: &Relationships)
 ///
 /// Refused: an XML declaration that is not the first event; any element
 /// after the root ("content appears after the Types root"); text other than
-/// whitespace, CDATA, references and a DTD anywhere; and the end of input
-/// before `Closed`.
+/// whitespace, top-level CDATA and references, or a DTD anywhere; and
+/// the end of input before `Closed`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TypesRootPhase {
     /// No root tag has been read.
@@ -15819,6 +15819,7 @@ fn parse_strict_raw_content_types_xml(
                     ))
                 })?;
             },
+            event if depth > 0 && content_types_plan::is_mapping_whitespace(&event) => {},
             Event::CData(_) | Event::DocType(_) | Event::GeneralRef(_) => {
                 return Err(OpcError::InvalidContentTypesManifest(
                     "CDATA, DTDs, and general references are not permitted in raw content-types metadata"

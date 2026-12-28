@@ -24,8 +24,7 @@ fn paired_overrides_allow_settings_in_every_command_mode() {
     let dir = tempfile::tempdir().unwrap();
     let path = scratch(dir.path(), "input.xlsx", None);
     let blank = std::fs::read(&path).unwrap();
-    let other =
-        "<Override PartName='/other.xml' ContentType='application/xml'> <!--keep--> </Override>";
+    let other = "<Override PartName='/other.xml' ContentType='application/xml'> <!--keep--> </Override><!--outside-->";
     for (name, mime, key, value) in [
         (
             "docProps/app.xml",
@@ -79,9 +78,7 @@ fn paired_overrides_allow_settings_in_every_command_mode() {
                     let types = String::from_utf8(archive.read(TYPES).unwrap()).unwrap();
                     assert_eq!(types.matches(name).count(), 1);
                     assert!(types.contains(&ty));
-                    if !suffix.contains("CDATA") {
-                        assert!(types.contains(other));
-                    }
+                    assert!(types.contains(other));
                     let xml = String::from_utf8(archive.read(name).unwrap()).unwrap();
                     assert!(xml.contains(value.trim_start_matches('#')));
                     if mixed {

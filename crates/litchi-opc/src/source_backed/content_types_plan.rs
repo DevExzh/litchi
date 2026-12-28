@@ -73,7 +73,7 @@ pub(crate) struct ContentTypesPlan<'source> {
 ///
 /// An XML declaration is accepted anywhere, and so are comments, processing
 /// instructions and whitespace after the root. Refused: a second top-level
-/// element; text other than whitespace, CDATA and a DTD anywhere; and the
+/// element; non-whitespace content, top-level CDATA and a DTD anywhere; and the
 /// end of input in `Prolog`, or in `Started` before the root end tag.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PlanRootPhase {
@@ -491,6 +491,7 @@ impl<'source> ContentTypesPlan<'source> {
                             "non-whitespace text is not permitted in the content types manifest",
                         ));
                     },
+                    Event::CData(data) if depth > 0 && is_xml_whitespace(data.as_ref()) => {},
                     Event::CData(_) | Event::DocType(_) => {
                         return Err(invalid_structure(
                             "CDATA and DTDs are not permitted in the content types manifest",
@@ -1060,6 +1061,18 @@ fn reserve_memory(
         map_execution_error(error)
     })?;
     Ok(Some(Arc::new(reservation)))
+}
+
+pub(crate) fn is_mapping_whitespace(event: &Event<'_>) -> bool {
+    match event {
+        Event::Text(text) => is_xml_whitespace(text.as_ref()),
+        Event::CData(data) => is_xml_whitespace(data.as_ref()),
+        Event::GeneralRef(reference) => matches!(
+            reference.resolve_char_ref(),
+            Ok(Some(' ' | '\t' | '\r' | '\n'))
+        ),
+        _ => false,
+    }
 }
 
 fn is_xml_whitespace(value: &[u8]) -> bool {
