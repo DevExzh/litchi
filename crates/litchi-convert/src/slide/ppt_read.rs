@@ -23,11 +23,11 @@ use litchi_pptx::animations::{
 };
 
 use super::model::{
-    Align, Arrow, ArrowHead, ArrowSize, BodyProps, Bullet, Cell, Color, ColorScheme, Comment, Crop,
-    CustomShow, Dash, Deck, Direction, Fill, Geometry, Image, ImageRef, Layout, LayoutRole, Line,
-    Link, ListStyle, Master, MediaKind, Opaque, OpaquePayload, ParaProps, Paragraph, Placeholder,
-    PlaceholderKind, Run, RunProps, SchemeSlot, Shape, ShapeKind, Slide, Spacing, Speed, Table,
-    TextBody, Theme, Transition, TransitionEffect, Xfrm,
+    Align, Arrow, ArrowHead, ArrowSize, BodyProps, Bullet, Cell, ClickSite, Color, ColorScheme,
+    Comment, Crop, CustomShow, Dash, Deck, Direction, Fill, Geometry, Image, ImageRef, Layout,
+    LayoutRole, Line, Link, ListStyle, Master, MediaKind, Opaque, OpaquePayload, ParaProps,
+    Paragraph, Placeholder, PlaceholderKind, Run, RunProps, SchemeSlot, Shape, ShapeKind, Slide,
+    Spacing, Speed, Table, TextBody, Theme, Transition, TransitionEffect, Xfrm,
 };
 use super::model::{PictureFormat, Preset};
 use super::presets;
@@ -260,6 +260,13 @@ enum Host {
 }
 
 impl Host {
+    fn site(self, shape: u32) -> Option<ClickSite> {
+        match self {
+            Self::Slide(slide) => Some(ClickSite::shape(slide, shape)),
+            _ => None,
+        }
+    }
+
     const fn container(self) -> ShapeContainer {
         match self {
             Self::Slide(index) => ShapeContainer::Slide(index),
@@ -1352,8 +1359,14 @@ impl Reader<'_, '_, '_> {
             }
         });
         let name = odraw_name(shape);
-        let description = None;
-        let mut hidden = props.get_bool(Id::from(0x03BEu16)).unwrap_or(false);
+        let description = property_text(props, Id::GroupDescription);
+        let hidden = props
+            .get_int(Id::from(0x03bfu16))
+            .filter(|flags| flags & 0x20000 != 0)
+            .map_or_else(
+                || props.get_bool(Id::from(0x03BEu16)).unwrap_or(false),
+                |flags| flags & 2 != 0,
+            );
         let placeholder = shape
             .placeholder()
             .ok()
@@ -1372,7 +1385,13 @@ impl Reader<'_, '_, '_> {
             .map(|kind| Placeholder { kind, index: 0 });
         let actions = shape.interactions().unwrap_or_default();
         self.shape_sounds(&actions, host, shape.id(), location)?;
-        let click = self.click(&actions);
+        let site = host.site(shape.id());
+        let click = self.click(&actions).map(|(link, tip)| {
+            if let (Some(site), Some(tip)) = (site, tip) {
+                self.media.screen_tips.insert(site, tip);
+            }
+            link
+        });
 
         // On save PowerPoint can replace a picture without a poster by a
         // rectangle, retaining its play action and external-object reference.
@@ -1394,6 +1413,8 @@ impl Reader<'_, '_, '_> {
                         let mut table_shape = Shape::new(shape.id(), ShapeKind::Table(table));
                         table_shape.xfrm = xfrm;
                         table_shape.name = name;
+                        table_shape.description = description;
+                        table_shape.hidden = hidden;
                         table_shape.click = click;
                         self.recorder.converted(Category::Shapes, 1);
                         return Ok(Some(table_shape));
@@ -1442,11 +1463,6 @@ impl Reader<'_, '_, '_> {
                     },
                     (odraw::FrameKind::Object, image) => self.object(shape, image, location)?,
                     (odraw::FrameKind::Media, image) => {
-                        if let Some(flags) = props.get_int(Id::from(0x03bfu16))
-                            && flags & 0x20000 != 0
-                        {
-                            hidden = flags & 2 != 0;
-                        }
                         let id = shape.external_object_id().ok().flatten();
                         let payload = self.media_payload(id, location)?;
                         if payload.is_none() {
@@ -1505,7 +1521,7 @@ impl Reader<'_, '_, '_> {
                 self.fill(shape, location)?
             };
             converted.line = self.line(shape, spt);
-            converted.text = self.text(shape, outline, location, context)?;
+            converted.text = self.text(shape, outline, location, context, site)?;
             if let Some(text) = &mut converted.text {
                 text.props = body_props(props);
             }
@@ -1776,7 +1792,10 @@ impl Reader<'_, '_, '_> {
         })
     }
 
-    fn click(&mut self, interactions: &[litchi_ppt::Interaction]) -> Option<Link> {
+    fn click(
+        &mut self,
+        interactions: &[litchi_ppt::Interaction],
+    ) -> Option<(Link, Option<String>)> {
         let interaction = interactions
             .iter()
             .find(|interaction| interaction.trigger == litchi_ppt::InteractionTrigger::Click)?;
@@ -1797,7 +1816,18 @@ impl Reader<'_, '_, '_> {
             },
         };
         self.recorder.converted(Category::Hyperlinks, 1);
-        Some(link)
+        let tip = click.tooltip.or_else(|| {
+            if interaction.action != litchi_ppt::InteractionAction::Jump {
+                return None;
+            }
+            interaction
+                .hyperlink(hyperlinks)?
+                .extension
+                .as_ref()?
+                .screen_tip
+                .clone()
+        });
+        Some((link, tip))
     }
 
     fn image(&mut self, blip: u32, location: Location) -> Result<Option<ImageRef>> {
@@ -2031,6 +2061,7 @@ impl Reader<'_, '_, '_> {
         outline: &[litchi_ppt::OutlineTextBody],
         location: Location,
         context: super::headers::Context<'_>,
+        site: Option<ClickSite>,
     ) -> Result<Option<TextBody>> {
         let Some(textbox) = shape.textbox() else {
             return Ok(None);
@@ -2078,7 +2109,7 @@ impl Reader<'_, '_, '_> {
                     .unmapped(Category::CharacterFormatting, location, field)?;
             }
         }
-        let interactions = text_links(self, shape, location)?;
+        let interactions = text_links(self, &records, location)?;
         let mut fields = HashMap::new();
         match litchi_ppt::text_metachar::metachars_from_records(&records) {
             Ok(marks) => {
@@ -2141,7 +2172,7 @@ impl Reader<'_, '_, '_> {
             extractor.text(),
             extractor.runs(),
             extractor.paragraph_runs(),
-            &interactions,
+            (&interactions, site),
             &mut fields,
         );
         if losses.absolute_size {
@@ -2176,7 +2207,7 @@ impl Reader<'_, '_, '_> {
         text: &str,
         runs: &[litchi_ppt::text_run::TextRun],
         paragraph_runs: &[litchi_ppt::text_run::ParagraphRun],
-        links: &[(usize, usize, Link)],
+        (links, site): (&[TextLink], Option<ClickSite>),
         fields: &mut HashMap<usize, super::headers::Marker>,
     ) -> (TextBody, Vec<super::headers::FieldSite>, BulletLosses) {
         let mut losses = BulletLosses::default();
@@ -2195,11 +2226,15 @@ impl Reader<'_, '_, '_> {
                 })
                 .map(|run| &run.formatting)
         };
-        let link_at = |position: usize| {
-            links
-                .iter()
-                .find(|(start, end, _)| position >= *start && position < *end)
-                .map(|(_, _, link)| link.clone())
+        let mut remaining = links;
+        let mut link_at = |position: usize| {
+            while remaining
+                .first()
+                .is_some_and(|link| link.range.end <= position)
+            {
+                remaining = &remaining[1..];
+            }
+            remaining.iter().find(|link| link.range.contains(&position))
         };
         let mut body = TextBody::default();
         let mut utf16_position = 0usize;
@@ -2220,7 +2255,29 @@ impl Reader<'_, '_, '_> {
                     let mut props = run_at(position)
                         .map(|f| self.run_props(f))
                         .unwrap_or_default();
-                    props.link = link_at(utf16_position);
+                    let link = link_at(utf16_position);
+                    props.link = link.map(|v| v.target.clone());
+                    if link.is_some_and(|v| v.range.start == utf16_position)
+                        && let Some((prev, text)) = current.take()
+                    {
+                        paragraph.runs.push(text_run(text, prev));
+                    }
+                    if let (Some(site), Some(v)) = (site, link)
+                        && let Some(tip) = &v.tip
+                        && (v.range.start == utf16_position
+                            || current.as_ref().is_none_or(|(prev, _)| *prev != props))
+                    {
+                        if let Some((prev, text)) = current.take() {
+                            paragraph.runs.push(text_run(text, prev));
+                        }
+                        self.media.screen_tips.insert(
+                            ClickSite {
+                                run: Some((body.paragraphs.len(), paragraph.runs.len())),
+                                ..site
+                            },
+                            tip.clone(),
+                        );
+                    }
                     let position_utf16 = utf16_position;
                     utf16_position += character.len_utf16();
                     if character == '*'
@@ -2422,20 +2479,29 @@ impl Reader<'_, '_, '_> {
                 container: host.container(),
                 index: first_child + cell.index,
             };
-            let text = self
-                .text(child, outline, location, context)?
-                .map(|mut text| {
-                    text.props = body_props(child.props());
-                    text
-                })
-                .unwrap_or_default();
-            let fill = self.fill(child, location)?;
             let (Some(column), Some(row)) = (
                 xs.iter().position(|x| *x == cell.left),
                 ys.iter().position(|y| *y == cell.top),
             ) else {
                 continue;
             };
+            let text = self
+                .text(
+                    child,
+                    outline,
+                    location,
+                    context,
+                    host.site(shape.id()).map(|site| ClickSite {
+                        cell: Some((row, column)),
+                        ..site
+                    }),
+                )?
+                .map(|mut text| {
+                    text.props = body_props(child.props());
+                    text
+                })
+                .unwrap_or_default();
+            let fill = self.fill(child, location)?;
             let end_column = xs
                 .iter()
                 .position(|x| *x == cell.right)
@@ -2617,13 +2683,27 @@ impl Reader<'_, '_, '_> {
     }
 }
 
-/// Text hyperlinks of a shape, as character ranges.
+struct TextLink {
+    range: std::ops::Range<usize>,
+    target: Link,
+    tip: Option<String>,
+}
+
+/// Text hyperlinks of a shape, as UTF-16 ranges.
 fn text_links(
     reader: &mut Reader<'_, '_, '_>,
-    shape: &odraw::Shape<'_>,
+    records: &[Record],
     location: Location,
-) -> Result<Vec<(usize, usize, Link)>> {
-    let Ok(interactions) = shape.text_interactions() else {
+) -> Result<Vec<TextLink>> {
+    let Ok(interactions) = litchi_ppt::EscherTextboxWrapper::text_interactions_from_records(
+        records,
+        litchi_ppt::TextInteractionLimits::default(),
+    ) else {
+        reader.recorder.unmapped(
+            Category::Hyperlinks,
+            location,
+            "unreadable text hyperlink range",
+        )?;
         return Ok(Vec::new());
     };
     for text in &interactions {
@@ -2631,39 +2711,19 @@ fn text_links(
             reader.unsupported_sound(text.interaction.sound_id, location)?;
         }
     }
-    let Some(hyperlinks) = reader.hyperlinks.as_ref() else {
-        return Ok(Vec::new());
-    };
     let mut links = Vec::new();
     for interaction in interactions {
-        let Some(click) = litchi_ppt::hyperlink::Click::resolve(
-            &interaction.interaction,
-            hyperlinks,
-            &reader.slide_ids,
-        ) else {
+        let Some((target, tip)) = reader.click(std::slice::from_ref(&interaction.interaction))
+        else {
             continue;
-        };
-        let link = match click.target {
-            litchi_ppt::hyperlink::Target::Url(url) => Link::Url(url),
-            litchi_ppt::hyperlink::Target::Slide(position) => Link::Slide(position.get()),
-            litchi_ppt::hyperlink::Target::Jump(litchi_ppt::InteractionJump::NextSlide) => {
-                Link::NextSlide
-            },
-            litchi_ppt::hyperlink::Target::Jump(litchi_ppt::InteractionJump::PreviousSlide) => {
-                Link::PreviousSlide
-            },
-            litchi_ppt::hyperlink::Target::Jump(litchi_ppt::InteractionJump::FirstSlide) => {
-                Link::FirstSlide
-            },
-            litchi_ppt::hyperlink::Target::Jump(litchi_ppt::InteractionJump::EndShow) => {
-                Link::EndShow
-            },
-            litchi_ppt::hyperlink::Target::Jump(_) => Link::LastSlide,
         };
         let start = usize::try_from(interaction.range.begin()).unwrap_or(0);
         let end = usize::try_from(interaction.range.end()).unwrap_or(start);
-        links.push((start, end, link));
-        reader.recorder.converted(Category::Hyperlinks, 1);
+        links.push(TextLink {
+            range: start..end,
+            target,
+            tip,
+        });
     }
     Ok(links)
 }

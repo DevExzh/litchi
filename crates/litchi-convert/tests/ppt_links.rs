@@ -127,3 +127,106 @@ fn grouped_text_and_table_cell_actions_stay_on_their_owners() {
     }
     assert_eq!(seen, 3);
 }
+
+#[test]
+fn screen_tips_are_bound_to_the_specific_drawing_and_text_run() {
+    use authoring::{ClickSite, MediaAssets};
+    let link = Link::Url("https://example.org/".into());
+    let mut drawing = shape(2, ShapeKind::Shape { text_box: true }, link.clone());
+    drawing.name = Some("Reference".into());
+    drawing.description = Some("Notes & links".into());
+    drawing.hidden = true;
+    drawing.text = Some(linked("First\nSecond", link));
+    let mut assets = MediaAssets::default();
+    let site = ClickSite::shape(0, drawing.id);
+    assets.screen_tips.insert(site, "Box & more".into());
+    assets.screen_tips.insert(
+        ClickSite {
+            run: Some((1, 0)),
+            ..site
+        },
+        "Open".into(),
+    );
+    let deck = Deck {
+        width: 9_144_000,
+        height: 6_858_000,
+        slides: vec![Slide::new(vec![drawing])],
+        ..Deck::default()
+    };
+    let mut bytes = Vec::new();
+    authoring::assemble_with_media(deck, assets)
+        .unwrap()
+        .write_to(&mut bytes)
+        .unwrap();
+    let ppt = convert(&bytes, FileFormat::Ppt, &Options::new()).unwrap();
+    let back = convert(&ppt.output, FileFormat::Pptx, &Options::new()).unwrap();
+    let package = litchi_pptx::Package::from_bytes(&back.output).unwrap();
+    let (deck, shared) = authoring::read_slide_content_with_media(&package).unwrap();
+    let drawing = &deck.slides[0].shapes[0];
+    assert_eq!(drawing.name.as_deref(), Some("Reference"));
+    assert_eq!(drawing.description.as_deref(), Some("Notes & links"));
+    assert!(drawing.hidden);
+    let site = ClickSite::shape(0, drawing.id);
+    assert_eq!(shared.screen_tips.len(), 2);
+    assert_eq!(shared.screen_tips[&site], "Box & more");
+    assert_eq!(
+        shared.screen_tips[&ClickSite {
+            run: Some((1, 0)),
+            ..site
+        }],
+        "Open"
+    );
+}
+
+#[test]
+fn a_lost_group_property_has_a_name_and_strict_mode_refuses() {
+    use litchi_convert::{Error, OnLoss, Reason};
+    let mut group = shape(
+        2,
+        ShapeKind::Group {
+            children: vec![shape(
+                3,
+                ShapeKind::Shape { text_box: false },
+                Link::NextSlide,
+            )],
+            child: (0, 0, 3_000_000, 2_000_000),
+        },
+        Link::FirstSlide,
+    );
+    group.description = Some("A group".into());
+    group.xfrm.as_mut().unwrap().flip_h = true;
+    let bytes = source(vec![group]);
+    let result = convert(&bytes, FileFormat::Ppt, &Options::new()).unwrap();
+    for expected in ["group alternative text", "group horizontal flip"] {
+        assert!(
+            result.report.findings().iter().any(
+                |f| matches!(&f.reason, Reason::UnmappedSourceItem {name} if name == expected)
+            ),
+            "{expected}"
+        );
+    }
+    assert!(matches!(
+        convert(
+            &bytes,
+            FileFormat::Ppt,
+            &Options::new().on_loss(OnLoss::Fail)
+        ),
+        Err(Error::LossRefused { .. })
+    ));
+}
+
+#[test]
+fn slide_list_placeholder_links_survive_both_conversions() {
+    let ppt = include_bytes!("../../../test-data/poi/test-data/slideshow/WithLinks.ppt");
+    let pptx = convert(ppt, FileFormat::Pptx, &Options::new()).unwrap();
+    let shapes = round_trip(&pptx.output);
+    let links: Vec<_> = shapes
+        .iter()
+        .filter_map(|s| s.text.as_ref())
+        .flat_map(|t| &t.paragraphs)
+        .flat_map(|p| &p.runs)
+        .filter_map(|r| r.props.link.as_ref())
+        .collect();
+    assert!(links.contains(&&Link::Url("http://jakarta.apache.org/poi/".into())));
+    assert!(links.contains(&&Link::Url("http://slashdot.org/".into())));
+}

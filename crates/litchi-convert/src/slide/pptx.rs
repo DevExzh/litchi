@@ -197,6 +197,23 @@ fn record(issue: &Issue, recorder: &mut Recorder<'_>) -> Result<()> {
         },
         _ => Location::Document,
     };
+    match issue.subject {
+        Subject::Transparency => {
+            return recorder.unmapped(Category::Shapes, location, "drawing transparency");
+        },
+        Subject::Outlines => return recorder.unmapped(Category::Shapes, location, "outline style"),
+        Subject::Hyperlinks => {
+            return recorder.unmapped(
+                Category::Hyperlinks,
+                location,
+                "unresolved hyperlink or hover action",
+            );
+        },
+        Subject::ScreenTips => {
+            return recorder.unmapped(Category::Hyperlinks, location, "hyperlink screen tip");
+        },
+        _ => {},
+    }
     match issue.effect {
         Effect::Unreadable => recorder.dropped(category, location, Reason::UnreadableSource),
         Effect::NotRead => recorder.dropped(category, location, Reason::NotYetSupported),

@@ -89,6 +89,7 @@ impl Writer<'_, '_, '_> {
                 .slide_shape_count(slide)
                 .map_err(super::write_error)?;
             if let ShapeKind::Group { child, children } = &shape.kind {
+                self.frame_losses(shape, location, true)?;
                 let next = shape.xfrm.map_or(transform, |g| {
                     transform.compose(Transform::group(g, *child))
                 });

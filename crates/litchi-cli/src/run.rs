@@ -174,7 +174,12 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             .findings()
             .iter()
             .filter(|f| {
-                (show_pivots && f.category == Category::Pivots)
+                (exported.target == litchi_core::FileFormat::Ppt
+                    && matches!(
+                        f.reason,
+                        litchi_ops::conversion::Reason::UnmappedSourceItem { .. }
+                    ))
+                    || (show_pivots && f.category == Category::Pivots)
                     || (matches!(
                         exported.target,
                         litchi_core::FileFormat::Xls | litchi_core::FileFormat::Xlsx
