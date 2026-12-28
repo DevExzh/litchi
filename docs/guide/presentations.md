@@ -176,11 +176,12 @@ row heights, merges, cell margins, fills, borders and formatted text. Cell
 text may include commas, semicolons, outer spaces and line breaks. Nested
 groups of shapes and connectors can be rebuilt. A connector uses the paths
 of the restored drawings to reconnect its ends. Text boxes can keep different
-formatting, links and tooltips on individual runs, including inside a group.
+formatting, links and tooltips on individual runs, including inside a group,
+and each paragraph its own alignment, level, list, indents and line spacing.
 
 The dump leaves out hidden drawings and reports them. It also warns when
-replay loses a picture mask or outline, a connector click action or an
-accessibility title.
+replay loses a picture mask or outline, the exact bends or the click action
+of a connector, a theme color of text or an accessibility title.
 
 A very large dump can exceed what a batch may hold. The text boxes,
 placeholders and tables of all slides then come first. Slides with no room

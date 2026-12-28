@@ -92,6 +92,12 @@ impl Siblings {
             }
             true
         });
+        if let Some(frame) = node.as_pptx().and_then(|n| n.shape()) {
+            let preset = props.get(Key::wire("shape")).and_then(|v| v.as_text());
+            if reroutes(preset, frame.view()) {
+                loss.note(node, "path of the line");
+            }
+        }
         // A connector has no writable click property. Inspect its own
         // non-visual tag, including a relationship-free slide action.
         if let Some(frame) = node.as_pptx().and_then(|n| n.shape())
@@ -273,6 +279,22 @@ impl Siblings {
         self.record(node, self.groups);
         Ok(true)
     }
+}
+
+/// Whether the writer gives a connector other bends. It has no form with a
+/// single bend, and places the bends of the others halfway.
+fn reroutes(preset: Option<&str>, frame: litchi_pptx::shape::Shape<'_>) -> bool {
+    use litchi_pptx::shape::appearance::{Appearance, Attribute};
+    let bends = match preset {
+        Some("line" | "straightConnector1") => return false,
+        Some(name) => name.starts_with(['b', 'c']) && !name.ends_with('2'),
+        None => false,
+    };
+    let moved = |attribute: &Attribute| {
+        matches!(attribute, Attribute::Adjustments(guides)
+            if guides.iter().any(|(_, formula)| formula.trim() != "val 50000"))
+    };
+    !bends || Appearance::of_shape(frame).is_ok_and(|look| look.attributes.iter().any(moved))
 }
 
 fn coords(b: Bounds) -> [i64; 4] {

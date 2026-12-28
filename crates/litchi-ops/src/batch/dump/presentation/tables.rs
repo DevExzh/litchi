@@ -4,7 +4,7 @@ use super::{
     Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result, children, history,
 };
 use crate::batch::dump::{BatchItem, trial};
-use crate::format::pptx::fits_attribute;
+use crate::format::pptx::{TextLoss, fits_attribute, has_least_height, paragraph_props};
 use crate::{BatchMode, Key};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
@@ -27,7 +27,7 @@ struct Entry {
 
 #[derive(Default)]
 struct Loss {
-    formatting: bool,
+    text: TextLoss,
     /// Only the texts are written, although the cells have more.
     plain: bool,
     style: bool,
@@ -191,13 +191,14 @@ impl Tables {
     }
 
     pub(super) fn warn(&self, out: &mut Out) {
-        let mut counts = [(0usize, None); 6];
+        let mut counts = [(0usize, None); 7];
         for entry in &self.0 {
             let omitted = !entry.kept;
             let loss = &entry.loss;
             for (slot, lost) in counts.iter_mut().zip([
                 omitted,
-                loss.formatting,
+                loss.text.formatting,
+                loss.text.colors,
                 loss.plain,
                 loss.style,
                 loss.alt,
@@ -215,6 +216,7 @@ impl Tables {
         for ((count, first), what) in counts.into_iter().zip([
             "",
             "cell formatting in ",
+            "theme or system text colors in ",
             "cell formatting, merges or row heights in ",
             "a custom style in ",
             "alternative text in ",
@@ -342,7 +344,7 @@ fn write(
     let Some(table) = node.as_pptx() else {
         return Ok(false);
     };
-    let Some((rows, cols)) = table.replay_table(&mut add, &mut flags.style) else {
+    let Some((rows, cols)) = table.replay_table(&mut add, full, &mut flags.style) else {
         return Ok(false);
     };
     let Some(grid) = table.dump_table_index() else {
@@ -350,7 +352,7 @@ fn write(
     };
     let mut data = String::new();
     let plain = flags.inspect(grid.frame_reader()?, &mut data, cols);
-    let loss = &mut flags.formatting;
+    let loss = &mut flags.text;
     if let Some(shape) = table.shape() {
         let frame = shape.view();
         flags.frame |= frame.name().is_none_or(str::is_empty)
@@ -385,7 +387,7 @@ fn write(
             return Ok(false);
         };
         data = text;
-        *loss = false;
+        *loss = TextLoss::default();
     }
     flags.plain = !(full || exact && plain == Some(false));
     if exact || !full {
@@ -414,7 +416,13 @@ fn write(
         let row = row?;
         let tr = format!("{path}/tr[{}]", r + 1);
         if !uniform {
-            let props = out.props(&row, ElementKind::Tr, Command::Set, &[])?;
+            // The text alone gives such a row its height. The writer needs
+            // one, and the text exceeds the least.
+            let props = if has_least_height(grid, r) {
+                Props::new().with(Key::wire("height"), "1emu")
+            } else {
+                out.props(&row, ElementKind::Tr, Command::Set, &[])?
+            };
             out.set(&tr, props);
         }
         for c in 0..cols {
@@ -438,7 +446,7 @@ fn write(
                     return Ok(false);
                 }
                 let path = format!("{tc}/paragraph[{}]", i + 1);
-                let props = cell.paragraph(para, loss);
+                let props = paragraph_props(para, loss);
                 let first = out.items.len();
                 let Some(text) = super::runs::emit(out, &path, para, loss, None) else {
                     return Ok(false);
@@ -488,7 +496,7 @@ fn write(
     // Consecutive cell assignments share a native edit. Merging changes the
     // addressed cells, so wait until all their text and styles are in place.
     if out.items.len() + formats.len() + merges.len() > max_items {
-        *loss = true;
+        loss.formatting = true;
         formats.clear();
         merges.clear();
     }
@@ -621,12 +629,21 @@ impl Loss {
                 lost |= !listed(allowed.unwrap_or_default(), key);
             }
             if grid.is_some() {
-                self.formatting |= lost;
+                let within = |up: usize, name: &[u8]| {
+                    let at = stack.len().checked_sub(up);
+                    at.is_some_and(|at| stack[at].local_name().as_ref() == name)
+                };
+                // The color of a run, or a change of that color.
+                if lost && (1..=2).any(|up| within(up, b"solidFill") && within(up + 1, b"rPr")) {
+                    self.text.colors = true;
+                } else {
+                    self.text.formatting |= lost;
+                }
                 plain &= !lost;
             } else {
                 self.frame |= lost;
             }
-            if self.frame && self.formatting {
+            if self.frame && self.text.formatting {
                 break;
             }
             if open {

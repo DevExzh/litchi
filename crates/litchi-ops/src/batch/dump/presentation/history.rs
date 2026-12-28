@@ -18,6 +18,11 @@ const PRESENTATION: usize = 17_300;
 const LISTED: usize = 1120;
 /// What the patch of an edit holds beside the slide.
 const PATCH: usize = 520;
+/// An entry in the relationships of a slide, with a short target.
+const RELATIONSHIP: usize = 170;
+/// The content types of a deck without slides, and what each slide adds.
+const CONTENT_TYPES: usize = 3300;
+const CONTENT_TYPE: usize = 140;
 /// The time nodes of a usual effect.
 const EFFECT: usize = 1500;
 
@@ -241,6 +246,12 @@ struct Share {
     /// The second patches of tables that came with a place, which `weigh`
     /// leaves to its tolerance.
     placed: usize,
+    /// The parts beside the slide that change with it, which `weigh` leaves
+    /// to its tolerance as well.
+    beside: usize,
+    /// The relationships of the slide, as part of `beside`.
+    relationships: usize,
+    parts: usize,
     items: usize,
 }
 
@@ -251,22 +262,29 @@ pub(super) struct Bound {
     /// Whether it can have too many strings for its last drawing.
     pub(super) crowded: bool,
     pub(super) items: usize,
+    /// How many parts the replay changes for it.
+    pub(super) parts: usize,
 }
 
 /// Bounds for each slide that a replay of `items` adds. In contrast to
 /// `weigh`, they are never below what the replay retains, so a dump within
 /// them needs no trial.
 pub(super) fn bounds(items: &[BatchItem<'static>]) -> Vec<Bound> {
-    // The measure is about a tenth too low at the most.
-    let above = |bytes: usize| bytes.saturating_add(bytes / 4);
+    // Large decks retain at most what the measure says. The rest is a reserve.
+    let above = |bytes: usize| bytes.saturating_add(bytes / 10);
     let mut both = [BatchMode::BestEffort, BatchMode::Atomic]
         .map(|mode| shares(&mut items.iter(), mode).into_iter());
     let [best, atomic] = &mut both;
     best.zip(atomic)
         .map(|(best, atomic)| Bound {
-            history: above(best.history.max(atomic.history).saturating_add(best.placed)),
+            history: above(
+                (best.history.saturating_add(best.beside))
+                    .max(atomic.history.saturating_add(atomic.beside))
+                    .saturating_add(best.placed),
+            ),
             crowded: over(above(best.read.saturating_mul(SHARE))),
             items: best.items,
+            parts: best.parts,
         })
         .collect()
 }
@@ -293,10 +311,11 @@ fn shares(items: &mut dyn Iterator<Item = &BatchItem<'static>>, mode: BatchMode)
                     xml: SLIDE,
                     strings: 2 * SLIDE,
                 },
-                read: 0,
                 history: PRESENTATION + LISTED * (slides.len() + 1),
-                placed: 0,
+                relationships: 2 * RELATIONSHIP,
+                parts: 1,
                 items: 1,
+                ..Share::default()
             });
             continue;
         }
@@ -304,10 +323,14 @@ fn shares(items: &mut dyn Iterator<Item = &BatchItem<'static>>, mode: BatchMode)
         // follow the links.
         let path = item.path.as_deref().or(item.parent.as_deref());
         let number = path.and_then(slide_number).unwrap_or(0);
+        let count = slides.len();
         let Some(slide) = slides.get_mut(number.wrapping_sub(1)) else {
             continue;
         };
         slide.items += 1;
+        slide.beside = slide
+            .beside
+            .saturating_add(beside(slide, item, before, count));
         let mut retained = 0usize;
         if kind == Some("animation") {
             slide.size.xml += EFFECT;
@@ -341,6 +364,35 @@ fn shares(items: &mut dyn Iterator<Item = &BatchItem<'static>>, mode: BatchMode)
         slide.history = slide.history.saturating_add(retained);
     }
     slides
+}
+
+/// What the replay of `item` retains of the parts beside the slide, while
+/// the deck has `slides` slides.
+fn beside(slide: &mut Share, item: &BatchItem<'_>, before: usize, slides: usize) -> usize {
+    // Each patch has the relationships of the slide before and after it.
+    let mut bytes = before * slide.relationships;
+    let source = property(item, "src").and_then(|value| value.as_text());
+    let link = property(item, "link").and_then(|value| value.as_text());
+    let mut added = 0;
+    if source.is_some() {
+        added += RELATIONSHIP;
+    }
+    if let Some(link) = link {
+        added += RELATIONSHIP + link.len() + 4 * link.matches('&').count();
+    }
+    if added != 0 {
+        // The source of a changed list is retained in addition.
+        bytes += 2 * slide.relationships + 3 * added;
+        slide.relationships += added;
+    }
+    if property(item, "zorder").is_some() {
+        bytes += 2 * slide.relationships;
+    }
+    if source.is_some_and(|source| !source.starts_with("cid:")) {
+        bytes += 2 * (CONTENT_TYPES + CONTENT_TYPE * slides) + PATCH;
+        slide.parts += 1;
+    }
+    bytes
 }
 
 fn property<'a>(item: &'a BatchItem<'_>, name: &'static str) -> Option<&'a crate::PropValue<'a>> {

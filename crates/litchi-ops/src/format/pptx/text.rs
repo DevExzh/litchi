@@ -279,14 +279,8 @@ impl<'a> Facts<'a> {
         }
     }
 
-    pub(crate) fn value(&self, key: ShapeKey, dumping: bool) -> Option<Value<'a>> {
-        let paragraph = |key| {
-            if dumping && self.paragraphs.len() > 1 {
-                uniform_paragraph(self.paragraphs, key)
-            } else {
-                paragraph_properties_value(&self.paragraphs.first()?.properties, key)
-            }
-        };
+    pub(crate) fn value(&self, key: ShapeKey) -> Option<Value<'a>> {
+        let paragraph = |key| paragraph_properties_value(&self.paragraphs.first()?.properties, key);
         let character = |key| {
             let props = self
                 .first
@@ -438,11 +432,7 @@ pub(super) fn paragraph_properties_value(
 
 /// OfficeCLI reads exact spacing (`a:spcPts`) only.
 pub(super) fn uniform_paragraph_value(body: &Body, key: ParagraphKey) -> Option<Value<'static>> {
-    uniform_paragraph(&body.paragraphs, key)
-}
-
-fn uniform_paragraph(paragraphs: &[Paragraph], key: ParagraphKey) -> Option<Value<'static>> {
-    let mut paragraphs = paragraphs.iter();
+    let mut paragraphs = body.paragraphs.iter();
     let reported = paragraph_properties_value(&paragraphs.next()?.properties, key)?;
     paragraphs
         .all(|p| paragraph_properties_value(&p.properties, key).as_ref() == Some(&reported))

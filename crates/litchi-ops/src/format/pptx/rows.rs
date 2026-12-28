@@ -19,7 +19,7 @@
 
 mod dump;
 mod scale;
-pub(crate) use dump::run_props;
+pub(crate) use dump::{TextLoss, least, paragraph_props, run_props};
 pub(super) use scale::grid_matches;
 
 use std::sync::Arc;

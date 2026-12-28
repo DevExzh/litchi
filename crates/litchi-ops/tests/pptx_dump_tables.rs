@@ -102,6 +102,51 @@ fn total_height_must_fit_the_frame() {
     }
 }
 
+/// Rows without a height are as high as their text.
+#[test]
+fn rows_without_a_height_keep_their_table() {
+    let bold = litchi_ops::props! {Key::wire("bold") => true};
+    let file = deck().set("/slide[1]/table[1]/tr[2]/tc[1]", bold).unwrap();
+    for (height, rows) in [("0", 1), ("-1", 1), ("0", 2)] {
+        let file = rewrite(&file, |xml| {
+            xml.replacen("h=\"370840\"", &format!("h=\"{height}\""), rows)
+        });
+        let output = replay(&file);
+        let cell = |path: &str| {
+            let node = output.get(format!("{TABLE}/{path}").as_str()).unwrap();
+            let text = node.view().text().unwrap();
+            text.map(|text| text.into_owned())
+        };
+        assert_eq!(cell("tr[1]/tc[1]").as_deref(), Some("a"));
+        assert_eq!(cell("tr[2]/tc[2]").as_deref(), Some("d"));
+        let xml = slide(&output);
+        assert_eq!(
+            (
+                xml.matches("b=\"1\"").count(),
+                xml.matches("h=\"1\"").count()
+            ),
+            (1, rows)
+        );
+    }
+}
+
+#[test]
+fn a_theme_text_color_does_not_take_the_cell_formatting_along() {
+    let file = rewrite(&deck(), |xml| {
+        let run = r#"<a:r><a:rPr sz="2000" b="1"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:rPr>"#;
+        let cell =
+            r#"<a:tcPr anchor="ctr"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:tcPr>"#;
+        xml.replacen("<a:r>", run, 1).replacen("<a:tcPr/>", cell, 1)
+    });
+    let (output, warnings) = replay_with_warnings(&file);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("theme or system text colors in 1 table"));
+    let xml = slide(&output);
+    for kept in ["b=\"1\"", "sz=\"2000\"", "FF0000", "anchor=\"ctr\""] {
+        assert_eq!(xml.matches(kept).count(), 1, "{kept}");
+    }
+}
+
 #[test]
 fn skipped_drawings_report_the_first_path_and_the_remaining_count() {
     let mut file = deck();

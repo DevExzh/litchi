@@ -3,13 +3,14 @@
 //! start another line in the paragraph writer.
 use super::{ElementKind, Out};
 use crate::Key;
+use crate::format::pptx::TextLoss;
 use litchi_drawingml::text::body::{Paragraph, Run};
 
 pub(super) fn emit(
     out: &mut Out,
     path: &str,
     paragraph: &Paragraph,
-    loss: &mut bool,
+    loss: &mut TextLoss,
     mut click: Option<&mut dyn FnMut(&Run, usize)>,
 ) -> Option<String> {
     let mut seed = String::new();
@@ -64,9 +65,29 @@ pub(super) fn emit(
     Some(seed)
 }
 
-/// Restore mixed character properties on the individual runs. The run
+/// Restore what the paragraphs and runs of a box do not share. These
 /// commands precede grouping, but click targets use their final paths.
 pub(super) fn shape(
+    out: &mut Out,
+    loss: &mut super::Omissions,
+    node: &super::Node<'_>,
+    props: &mut super::Props<'static>,
+    text: &mut String,
+    live: (&str, usize),
+    address: std::fmt::Arguments<'_>,
+) {
+    let own = super::paragraphs::shape(loss, node, props, text);
+    characters(out, loss, node, props, text, live, address);
+    loss.rich |= !own.is_empty();
+    for (number, props) in own {
+        out.set(
+            &format!("{}/shape[{}]/paragraph[{number}]", live.0, live.1),
+            props,
+        );
+    }
+}
+
+fn characters(
     out: &mut Out,
     loss: &mut super::Omissions,
     node: &super::Node<'_>,
@@ -142,7 +163,7 @@ pub(super) fn shape(
     }
     let final_path = address.to_string();
     let mut seed = String::new();
-    let mut partial = false;
+    let mut partial = TextLoss::default();
     let start = out.items.len();
     let links = loss.links.len();
     for (i, para) in paragraphs.iter().enumerate() {
@@ -175,12 +196,13 @@ pub(super) fn shape(
             loss.note(node, "individual runs");
             return;
         };
-        if missing {
-            partial = true;
-        }
+        partial.formatting |= missing;
         seed.push_str(&line);
     }
-    if partial {
+    if partial.colors {
+        loss.note(node, "theme or system text color");
+    }
+    if partial.formatting {
         loss.note(node, "run formatting or clicks");
     }
     *text = seed;

@@ -4,6 +4,9 @@
 use litchi_core::FileFormat;
 use litchi_ops::{BatchMode, File, Key, NewNode, props};
 
+#[path = "pptx_dump_drawings/partial.rs"]
+mod partial;
+
 const SLIDE: &str = "/slide[1]";
 const GROUP: &str = "/slide[1]/group[1]";
 const IMAGE: &str = "data:image/png;base64,iVBORw0KGgo=";
@@ -750,11 +753,9 @@ fn grouped_paragraph_alignment_is_not_broadcast_to_the_next_paragraph() {
         prop(&output, &format!("{path}/paragraph[2]"), "align"),
         None
     );
-    assert!(
-        file.dump()
-            .unwrap()
-            .warnings()
-            .iter()
-            .any(|e| e.message().contains("paragraph formatting") && e.message().contains(path))
+    assert_eq!(
+        prop(&output, &format!("{path}/paragraph[1]"), "align").as_deref(),
+        Some("center")
     );
+    assert!(file.dump().unwrap().warnings().is_empty());
 }

@@ -4,15 +4,19 @@ use super::super::{
     Node,
     node::cell_merge,
     spec::{
-        CELL_READ_PROPS, CELL_WRITE_TABLE, CellKey, PARAGRAPH_WRITE_TABLE, ParagraphKey,
-        RUN_WRITE_TABLE, RunKey,
+        CELL_READ_PROPS, CELL_WRITE_TABLE, CellKey, PARAGRAPH_READ_PROPS, PARAGRAPH_WRITE_TABLE,
+        ParagraphKey, RUN_WRITE_TABLE, RunKey, TextSetter,
     },
     text, write,
 };
 use super::{Item, Operation, Props, SemanticLimits, TableOptions, style_id};
+use crate::node::Value;
+use crate::node::spec::PropSpec;
+use crate::registry::Table;
 use crate::{Key, Result};
 
 use litchi_drawingml::text::body::{Paragraph, Run};
+use litchi_pptx::table::shape::TableIndex;
 
 static CELL_PARAGRAPH: &[(ParagraphKey, &str)] = &[
     (ParagraphKey::Direction, "direction"),
@@ -42,6 +46,20 @@ static PARAGRAPH: &[(ParagraphKey, &str)] = &[
     (ParagraphKey::LineSpacing, "lineSpacing"),
 ];
 
+/// What the text of a dumped shape or table loses.
+#[derive(Default)]
+pub(crate) struct TextLoss {
+    /// The colors of runs. A run takes neither a theme nor a system color.
+    pub(crate) colors: bool,
+    pub(crate) formatting: bool,
+}
+
+/// Whether a row has no height of its own.
+pub(crate) fn least(table: &TableIndex, row: usize) -> bool {
+    let height = table.row_height(row).ok().flatten();
+    height.is_none_or(|height| height <= 0)
+}
+
 #[derive(Default)]
 pub(crate) struct Cell {
     pub(crate) text: Option<String>,
@@ -51,7 +69,7 @@ pub(crate) struct Cell {
 }
 
 impl Node<'_> {
-    pub(crate) fn dump_table_index(&self) -> Option<&litchi_pptx::table::shape::TableIndex> {
+    pub(crate) fn dump_table_index(&self) -> Option<&TableIndex> {
         let Item::Tree(tree) = self.item() else {
             return None;
         };
@@ -82,9 +100,13 @@ impl Node<'_> {
         Some(data)
     }
 
+    /// The size of the grid, and in `props` what the new table needs besides
+    /// its texts. The heights of the rows matter only if they are `sized`
+    /// one by one.
     pub(crate) fn replay_table(
         &self,
         props: &mut Props<'static>,
+        sized: bool,
         loss: &mut bool,
     ) -> Option<(usize, usize)> {
         let Item::Tree(tree) = self.item() else {
@@ -109,6 +131,10 @@ impl Node<'_> {
                 Err(_) => *loss = true,
             }
         }
+        // Such rows are as high as their text. No table is added with them.
+        if least(index, 0) {
+            props.retain(&mut |key, _| key != "rowHeight");
+        }
         let options =
             TableOptions::parse(props, Operation::Add, &SemanticLimits::default()).ok()?;
         let max = i128::from(litchi_drawingml::coordinate::MAX_EMU);
@@ -123,12 +149,13 @@ impl Node<'_> {
         {
             return None;
         }
-        if options.row_height.is_none() {
+        if sized && options.row_height.is_none() {
             let mut height = 0;
             for i in 0..rows {
-                let h = index.row_height(i).ok()??;
-                height += i128::from(h);
-                if h <= 0 || height > max {
+                if !least(index, i) {
+                    height += i128::from(index.row_height(i).ok()??);
+                }
+                if height > max {
                     return None;
                 }
             }
@@ -141,7 +168,7 @@ impl Node<'_> {
         row: usize,
         column: usize,
         data: &mut String,
-        loss: &mut bool,
+        loss: &mut TextLoss,
     ) -> Result<Option<Cell>> {
         let Some(table) = self.dump_table_index() else {
             return Ok(None);
@@ -155,7 +182,7 @@ impl Node<'_> {
             result.span = Some((width.unwrap_or(1) as usize, height.unwrap_or(1) as usize));
         }
         let properties = cell.properties()?;
-        *loss |= properties.picture;
+        loss.formatting |= properties.picture;
         let props = &mut result.props;
         for (index, spec) in CELL_READ_PROPS.iter().enumerate() {
             let Some(key) = CellKey::at(index) else {
@@ -165,7 +192,7 @@ impl Node<'_> {
                 continue;
             }
             if let Some(value) = text::cell_value(&properties, key) {
-                props.push(Key::wire(spec.name), value.to_string());
+                props.push(Key::wire(spec.name), spell(value, spec));
             }
         }
         if properties.fill == Some(litchi_pptx::opened::CellFill::None) {
@@ -186,7 +213,10 @@ impl Node<'_> {
             let mut body = body.body;
             for &(key, name) in CELL_PARAGRAPH {
                 if let Some(v) = text::uniform_paragraph_value(&body, key) {
-                    props.push(Key::wire(name), v.to_string());
+                    props.push(
+                        Key::wire(name),
+                        spell(v, &PARAGRAPH_READ_PROPS[key as usize]),
+                    );
                 } else if body
                     .paragraphs
                     .iter()
@@ -194,7 +224,7 @@ impl Node<'_> {
                 {
                     // Direction and before/after spacing are writable only
                     // as one broadcast to every paragraph in the cell.
-                    *loss = true;
+                    loss.formatting = true;
                 }
             }
             if let [para] = body.paragraphs.as_mut_slice()
@@ -218,19 +248,7 @@ impl Node<'_> {
                 result.paragraphs = body.paragraphs;
             }
         }
-        check_attributes(props, loss);
-        if !props.is_empty()
-            && write::text::admit_for(
-                &CELL_WRITE_TABLE,
-                props,
-                Operation::Set,
-                &SemanticLimits::default(),
-            )
-            .is_err()
-        {
-            *loss = true;
-            *props = Props::new();
-        }
+        admit(&CELL_WRITE_TABLE, props, Operation::Set, loss);
         // The table writer trims and splits the data property.
         if value.trim() != value || value.contains([',', ';', '\n', '\r']) {
             result.text = Some(value);
@@ -241,10 +259,36 @@ impl Node<'_> {
     }
 }
 
-fn check_attributes(props: &mut Props<'_>, loss: &mut bool) {
+/// The value as the property prints it. The writer of a font size takes
+/// points only, which a length on its own does not always print.
+fn spell(value: Value<'_>, spec: &PropSpec) -> String {
+    value.as_scalar().display(Some(spec.ty)).to_string()
+}
+
+/// Leave out the values that the writer refuses, each on its own.
+fn admit<const N: usize, const A: usize>(
+    table: &Table<TextSetter, N, A>,
+    props: &mut Props<'_>,
+    operation: Operation,
+    loss: &mut TextLoss,
+) {
+    let limits = SemanticLimits::default();
+    let accepts =
+        |props: &Props<'_>| write::text::admit_for(table, props, operation, &limits).is_ok();
+    let taken = accepts(props);
     props.retain(&mut |key, value| {
-        let keep = super::super::fits_property(key, value);
-        *loss |= !keep;
+        let keep = super::super::fits_property(key, value)
+            && (taken || {
+                let name = Key::wire(key.to_owned());
+                accepts(&Props::new().with(name, value.clone()))
+            });
+        if !keep {
+            *(if key == "color" {
+                &mut loss.colors
+            } else {
+                &mut loss.formatting
+            }) = true;
+        }
         keep
     });
 }
@@ -252,36 +296,30 @@ fn check_attributes(props: &mut Props<'_>, loss: &mut bool) {
 fn character(run: &Run, props: &mut Props<'static>) {
     for &(key, name) in CHARACTER {
         if let Some(v) = text::run_value(&run.properties, key) {
-            props.push(Key::wire(name), v.to_string());
+            props.push(
+                Key::wire(name),
+                spell(v, &super::super::RUN_FIELDS[key as usize]),
+            );
         }
     }
 }
 
-impl Cell {
-    pub(crate) fn paragraph(&self, para: &Paragraph, loss: &mut bool) -> Props<'static> {
-        let mut props = Props::new();
-        for &(key, name) in PARAGRAPH {
-            if let Some(v) = text::paragraph_value(para, key) {
-                props.push(Key::wire(name), v.to_string());
-            }
+/// The properties that a paragraph can have on its own.
+pub(crate) fn paragraph_props(para: &Paragraph, loss: &mut TextLoss) -> Props<'static> {
+    let mut props = Props::new();
+    for &(key, name) in PARAGRAPH {
+        if let Some(v) = text::paragraph_value(para, key) {
+            props.push(
+                Key::wire(name),
+                spell(v, &PARAGRAPH_READ_PROPS[key as usize]),
+            );
         }
-        check_attributes(&mut props, loss);
-        if write::text::admit_for(
-            &PARAGRAPH_WRITE_TABLE,
-            &props,
-            Operation::Add,
-            &SemanticLimits::default(),
-        )
-        .is_err()
-        {
-            *loss = true;
-            props = Props::new();
-        }
-        props
     }
+    admit(&PARAGRAPH_WRITE_TABLE, &mut props, Operation::Add, loss);
+    props
 }
 
-pub(crate) fn run_props(run: &Run, loss: &mut bool) -> Props<'static> {
+pub(crate) fn run_props(run: &Run, loss: &mut TextLoss) -> Props<'static> {
     let mut props = Props::new();
     for (i, spec) in super::super::RUN_FIELDS.iter().enumerate() {
         let Some(key) = RunKey::at(i) else { continue };
@@ -290,21 +328,10 @@ pub(crate) fn run_props(run: &Run, loss: &mut bool) -> Props<'static> {
             RunKey::TextOutlineColor | RunKey::TextOutlineWidth | RunKey::Tooltip | RunKey::Link
         ) && let Some(value) = text::run_value(&run.properties, key)
         {
-            props.push(Key::wire(spec.name), value.to_string());
+            props.push(Key::wire(spec.name), spell(value, spec));
         }
     }
-    *loss |= !run.is_text() || run.properties.symbol.is_some();
-    check_attributes(&mut props, loss);
-    if write::text::admit_for(
-        &RUN_WRITE_TABLE,
-        &props,
-        Operation::Add,
-        &SemanticLimits::default(),
-    )
-    .is_err()
-    {
-        *loss = true;
-        props = Props::new();
-    }
+    loss.formatting |= !run.is_text() || run.properties.symbol.is_some();
+    admit(&RUN_WRITE_TABLE, &mut props, Operation::Add, loss);
     props
 }

@@ -81,7 +81,7 @@ mod properties;
 mod publish;
 mod remove;
 mod rows;
-pub(crate) use rows::run_props;
+pub(crate) use rows::{TextLoss, least as has_least_height, paragraph_props, run_props};
 pub(crate) use spec::RUN_FIELDS;
 mod scenes;
 mod settings;

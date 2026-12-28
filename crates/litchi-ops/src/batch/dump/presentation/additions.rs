@@ -73,14 +73,19 @@ fn settle_within(out: &mut Out, root: &Node<'_>, format: FileFormat, limit: usiz
             let slide = bound(&full, all.numbers.get(at)).filter(|slide| !slide.crowded)?;
             let before = bound(&first, plain.numbers.get(at)).unwrap_or_default();
             let history = slide.history.saturating_sub(before.history);
-            Some((history, at, slide.items.saturating_sub(before.items)))
+            let more = Bound {
+                history,
+                items: slide.items.saturating_sub(before.items),
+                parts: slide.parts.saturating_sub(before.parts),
+                ..Bound::default()
+            };
+            Some((history, at, more))
         })
         .collect();
-    costs.sort_unstable();
+    costs.sort_unstable_by_key(|(history, at, _)| (*history, *at));
     let mut full = vec![false; count];
-    for (history, at, items) in costs {
-        total.history = total.history.saturating_add(history);
-        total.items += items;
+    for (_, at, more) in costs {
+        total = sum(&[total, more]);
         if !room(&total, limit) {
             break;
         }
@@ -125,12 +130,17 @@ fn sum(slides: &[Bound]) -> Bound {
     for slide in slides {
         total.history = total.history.saturating_add(slide.history);
         total.items += slide.items;
+        total.parts += slide.parts;
     }
     total
 }
 
 fn room(total: &Bound, limit: usize) -> bool {
-    total.history <= limit && total.items < SemanticLimits::default().max_operations()
+    let parts = litchi_pptx::opened::Limits::DEFAULT.max_parts();
+    total.history <= limit
+        && total.items < SemanticLimits::default().max_operations()
+        // The presentation and its properties change once.
+        && total.parts + 8 <= parts
 }
 
 fn within(slides: &[Bound], limit: usize) -> bool {
@@ -315,6 +325,75 @@ mod tests {
         }
     }
 
+    /// Each new picture changes the relationships of its slide, and the
+    /// content types of the whole deck.
+    #[test]
+    fn many_small_pictures_stay_within_their_bound() {
+        let mut items = Vec::new();
+        for number in 1..=15 {
+            items.push(add("/", ElementKind::Slide, &[("layout", "Blank")]));
+            let slide = format!("/slide[{number}]");
+            for picture in 0..2 {
+                // Any bytes may follow the signature.
+                let digit = |value: usize| char::from(b'A' + value as u8);
+                let tail = [digit(number % 26), digit(number / 26), digit(picture), 'A'];
+                let tail = String::from_iter(tail);
+                let source = format!("data:image/png;base64,iVBORw0KGgoA{tail}");
+                let link = format!("https://example.org/{number}/{picture}");
+                let props = [("src", source.as_str()), ("link", link.as_str())];
+                items.push(add(&slide, ElementKind::Picture, &props));
+            }
+        }
+        let (file, _) = replay(&items, BatchMode::Atomic);
+        let out = within_limit(&file, usize::MAX);
+        let bound = sum(&history::bounds(&out.items));
+        assert_eq!(bound.parts, 45);
+        for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+            let (_, retained) = replay(&out.items, mode);
+            assert!(retained <= bound.history, "{retained} {}", bound.history);
+            assert!(bound.history < 2 * retained, "{retained} {}", bound.history);
+        }
+    }
+
+    #[test]
+    fn a_replay_changes_no_more_parts_than_a_patch_holds() {
+        let picture = [("src", "data:image/png;base64,iVBORw0KGgo=")];
+        let shared = [("src", "cid:/slide[1]/picture[1]")];
+        for (props, fits) in [(&picture, false), (&shared, true)] {
+            let mut items = vec![add("/", ElementKind::Slide, &[])];
+            items.extend((0..4090).map(|_| add("/slide[1]", ElementKind::Picture, props)));
+            let total = Bound {
+                history: 0,
+                ..sum(&history::bounds(&items))
+            };
+            assert_eq!(room(&total, usize::MAX), fits);
+        }
+    }
+
+    /// Without room for more, a box looks as its first paragraph.
+    #[test]
+    fn paragraphs_yield_to_the_form_of_the_first_one() {
+        let file = deck(&[1], "a,b");
+        let text = Props::new().with(Key::wire("text"), "one\ntwo");
+        let file = file.set("/slide[1]/shape[1]", text).unwrap();
+        let center = Props::new().with(Key::wire("align"), "center");
+        let first = "/slide[1]/shape[1]/paragraph[1]";
+        let file = file.set(first, center).unwrap();
+        for (limit, shape, centered) in [(usize::MAX, 1, 1), (1, 2, 2)] {
+            let out = within_limit(&file, limit);
+            let (output, _) = replay(&out.items, BatchMode::Atomic);
+            let count = (1..=2).filter(|number| {
+                let path = format!("/slide[1]/shape[{shape}]/paragraph[{number}]");
+                let node = output.get(path.as_str()).unwrap();
+                let mut format = node.view().format().unwrap();
+                format.any(|p| p.key() == "align")
+            });
+            assert_eq!(count.count(), centered);
+            let named = |text: &str| out.warnings.iter().any(|w| w.message().contains(text));
+            assert_eq!(named("individual paragraph formatting"), centered == 2);
+        }
+    }
+
     #[test]
     fn descriptions_weigh_what_their_escapes_take() {
         let bound = |alt: &str| {
@@ -323,6 +402,6 @@ mod tests {
             items[0] = add("/", ElementKind::Slide, &[]);
             sum(&history::bounds(&items)).history
         };
-        assert!(bound(&"'".repeat(1400)) > 4 * bound(&"x".repeat(1400)));
+        assert!(bound(&"'".repeat(1400)) > 3 * bound(&"x".repeat(1400)));
     }
 }

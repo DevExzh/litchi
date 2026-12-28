@@ -12,6 +12,8 @@ mod history;
 #[cfg(feature = "pptx")]
 mod links;
 #[cfg(feature = "pptx")]
+mod paragraphs;
+#[cfg(feature = "pptx")]
 mod runs;
 #[cfg(feature = "pptx")]
 mod tables;
@@ -847,63 +849,7 @@ fn shape_props(
             .filter_map(|run| run.properties.paint.as_ref())
             .any(|paint| paint.partial);
     }
-    #[cfg(feature = "pptx")]
-    if let Some(paragraphs) = node
-        .as_pptx()
-        .and_then(|shape| shape.cached_shape_paragraphs())
-        && loses_paragraph_formatting(paragraphs, &props)
-    {
-        _omitted
-            .paragraphs
-            .get_or_insert_with(|| (node.positional_path().to_string(), 0))
-            .1 += 1;
-    }
     Ok(props)
-}
-
-// Shape properties apply to the whole body. Placeholder text replacements
-// carry fewer of those properties.
-#[cfg(feature = "pptx")]
-fn loses_paragraph_formatting(
-    paragraphs: &[litchi_drawingml::text::body::Paragraph],
-    emitted: &Props<'_>,
-) -> bool {
-    use litchi_drawingml::text::body::{Bullet, ParagraphProperties};
-    let Some((first, rest)) = paragraphs.split_first() else {
-        return false;
-    };
-    let first = &first.properties;
-    let local = |p: &ParagraphProperties| {
-        p.level.is_some()
-            || p.tab_stops.is_some()
-            || p.default_run.as_ref().is_some_and(|r| r.language.is_some())
-    };
-    let missing = |name| emitted.get(crate::Key::wire(name)).is_none();
-    local(first)
-        || (first.bullet.is_some() && missing("list"))
-        // A shape can carry the numbering scheme, but not a custom start.
-        || matches!(first.bullet, Some(Bullet::AutoNumber { start_at: Some(2..), .. }))
-        || (first.margin_left.is_some() && missing("marginLeft"))
-        || (first.margin_right.is_some() && missing("marginRight"))
-        || (first.indent.is_some() && missing("indent"))
-        || (first.line_spacing.is_some() && missing("lineSpacing"))
-        || (first.alignment.is_some() && missing("align"))
-        || (first.space_before.is_some() && missing("spaceBefore"))
-        || (first.space_after.is_some() && missing("spaceAfter"))
-        || (first.right_to_left.is_some() && missing("direction"))
-        || rest.iter().any(|paragraph| {
-            let p = &paragraph.properties;
-            local(p)
-                || p.bullet != first.bullet
-                || p.margin_left != first.margin_left
-                || p.margin_right != first.margin_right
-                || p.indent != first.indent
-                || p.line_spacing != first.line_spacing
-                || p.alignment != first.alignment
-                || p.space_before != first.space_before
-                || p.space_after != first.space_after
-                || p.right_to_left != first.right_to_left
-        })
 }
 
 #[cfg(all(test, feature = "pptx"))]
