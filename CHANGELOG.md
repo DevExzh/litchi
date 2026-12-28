@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Copy slides and top-level drawings within a PPTX presentation with `add --from`, JSON `from` or Python’s `from_` argument. Slide copies keep SmartArt, editable charts and anchored comments.
 - DOC styles now support editing and replaying gallery visibility, priority, locking, vertical alignment, shading, line spacing, grid snapping and paragraph direction.
 - DOCX, PPTX, XLSX and XLSB charts accept seven named style presets on add and set. Explicit properties override the preset in either order.
 - XLSX workbooks gain an Office theme on the first colour or font edit. Sheets accept paper size and fit-to-page dimensions alongside margins, print titles and view settings. Dumps replay theme colours, fonts and page setup.
@@ -46,6 +47,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLSB users can read and query pivot table sources, fields, values, layout, styles and totals. Dumps and conversion to XLS or XLSX report omitted pivot tables.
 - XLS users can read and query pivot table sources, fields, filters, aggregates, layouts, totals and styles, and remove a standalone range-backed pivot with its result cells and cache. If a pivot exceeds a reader limit, its name and range remain available and other pivots still load. If removal is blocked, the error identifies the obstacle. Dumps and conversions warn when they omit pivot tables.
 - XLSB users can convert the type of a cell, write rich text, merge lists of ranges together with other properties, set theme colors and fonts, lock the workbook structure or windows, set a sheet password, comments on defined names and the negative color, axis and direction of data bars. Conversions from XLSB to XLSX and XLS keep icon sets.
+- DOC supports creating formatted body tables, switching between fixed widths and AutoFit, and replaying plain rectangular tables from dumps.
 - DOC users can set document defaults, final-section page layout and Word preferences on `/`, replay supported settings and recalculate sequence fields.
 - DOC users can append a section break with `add --type section`, set the preceding section’s layout and keep the final section’s settings and linked headers and footers.
 - DOC users can move and remove section breaks, replay section layouts with their headers and footers, and format paragraph marks, line spacing, character indents and text alignment. Text added after a break under `/body` starts the new section without a blank line, and text behind a break can be edited, searched and merged. A break added under a paragraph leaves its paragraph mark as an empty line in the new section. Dumps of large files keep as many sections and extra paragraph settings as a replay takes, and always the text.
@@ -938,6 +940,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
 - Adding shapes to older PPT files preserves document record order. PPT conversions keep WAV files with trailing data or streaming headers, retain intact sounds beside damaged ones and report inconsistent G.711 headers.

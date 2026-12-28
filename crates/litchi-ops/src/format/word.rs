@@ -185,3 +185,26 @@ pub(crate) static EMPHASIS: Tokens = Tokens::new(
     &["none", "dot", "comma", "circle", "underDot"],
     &[],
 );
+
+/// Parse a table width percentage in fiftieths, without rounding.
+pub(super) fn table_percent(percent: &str) -> Option<u32> {
+    let (whole, fraction) = match percent.split_once('.') {
+        Some((_, "")) => return None,
+        Some(parts) => parts,
+        None => (percent, ""),
+    };
+    let whole = whole.parse::<u32>().ok()?;
+    let hundredths = match fraction.trim_end_matches('0').as_bytes() {
+        [] => 0,
+        [a] if a.is_ascii_digit() => (a - b'0') * 10,
+        [a, b] if a.is_ascii_digit() && b.is_ascii_digit() => (a - b'0') * 10 + (b - b'0'),
+        _ => return None,
+    };
+    if hundredths % 2 != 0 {
+        return None;
+    }
+    let units = whole
+        .checked_mul(50)?
+        .checked_add(u32::from(hundredths / 2))?;
+    Some(units)
+}

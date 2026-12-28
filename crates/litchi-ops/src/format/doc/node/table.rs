@@ -4,6 +4,17 @@ use super::super::parts::width_value;
 use super::{Color, Cow, Length, Node, Position, Result, Value};
 
 impl Node<'_> {
+    pub(crate) fn replay_table(&self) -> Option<&litchi_doc::Table> {
+        match self.item() {
+            super::Item::Table(table) if self.doc.parsed().sections().len() == 1 => Some(table),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn replay_widths(table: &litchi_doc::Table) -> Option<String> {
+        grid(table, true)
+    }
+
     /// Recover the owning table and coordinates without cloning its rows.
     pub(in super::super) fn cell_owner(&self) -> Result<Option<(litchi_doc::Table, usize, u8)>> {
         let [_, table, row, cell] = self.steps.positions[..self.steps.len()] else {
@@ -32,6 +43,70 @@ fn uniform<T: PartialEq>(
         .then_some(first)
 }
 
+// DOC has no separate grid. Only report a width list when it describes
+// every row, including any direct cell preferences.
+fn grid(table: &litchi_doc::Table, replay: bool) -> Option<String> {
+    use litchi_doc::parts::tap::WidthType;
+    use std::fmt::Write;
+    let cols = table.column_count().ok()?;
+    if !(1..=63).contains(&cols) {
+        return None;
+    }
+    let mut widths = [0; 63];
+    for (r, row) in table.iter_rows().enumerate() {
+        let p = row.properties()?;
+        if row.cell_count().ok()? != cols
+            || p.cell_boundaries.len() != cols + 1
+            || p.cell_properties.len() != cols
+        {
+            return None;
+        }
+        // With spacing Word redistributes the same span. A percentage can
+        // also resize the span itself. Replay the preferred widths in both
+        // cases, but keep get strict about inconsistent physical grids.
+        let relative = replay
+            && p.preferred_width
+                .is_some_and(|w| w.width_type == WidthType::Percentage);
+        let spaced = replay && p.cell_spacing.is_some_and(|s| s.width != 0);
+        let mut total = 0;
+        for (i, edges) in p.cell_boundaries.windows(2).enumerate() {
+            let actual = i32::from(edges[1]) - i32::from(edges[0]);
+            let w = match p.cell_properties[i].preferred_width {
+                Some(w) if w.width_type == WidthType::Twips => i32::from(w.value),
+                Some(_) => return None,
+                None => actual,
+            };
+            if (!spaced && !relative && w != actual) || (r != 0 && w != widths[i]) {
+                return None;
+            }
+            widths[i] = w;
+            total += w;
+        }
+        if relative {
+            let indent = p
+                .preferred_indent
+                .filter(|w| w.width_type == WidthType::Twips)
+                .map_or(0, |w| i32::from(w.value));
+            if total > 31680 || total + indent > 31680 {
+                return None;
+            }
+        } else if total != i32::from(p.cell_boundaries[cols]) - i32::from(p.cell_boundaries[0]) {
+            return None;
+        }
+    }
+    let mut grid = String::new();
+    for &width in &widths[..cols] {
+        if !(1..=31680).contains(&width) {
+            return None;
+        }
+        if !grid.is_empty() {
+            grid.push(',');
+        }
+        write!(grid, "{width}dxa").ok()?;
+    }
+    Some(grid)
+}
+
 pub(super) fn table_value(table: &litchi_doc::Table, index: usize) -> Option<Value<'_>> {
     match index {
         3 => Some(Value::Token(
@@ -42,6 +117,12 @@ pub(super) fn table_value(table: &litchi_doc::Table, index: usize) -> Option<Val
             },
         )),
         4 => uniform(table, |p| p.preferred_indent).map(width_value),
+        17 => Some(Value::Token(if uniform(table, |p| Some(p.auto_fit))? {
+            "autofit"
+        } else {
+            "fixed"
+        })),
+        5 => Some(Value::Text(Cow::Owned(grid(table, false)?))),
         6 => Some(Value::Int(i64::from(uniform(table, |p| {
             Some(p.cell_spacing?.width)
         })?))),

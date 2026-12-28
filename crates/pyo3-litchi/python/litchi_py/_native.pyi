@@ -967,6 +967,18 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: None = None,
+        props: Optional[Props] = None,
+        *,
+        from_: PathArg,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.AbstractNum],
         props: Optional[_v.AbstractNumProps] = None,
         *,
@@ -2146,6 +2158,18 @@ class Edit:
         """Stage setting ``props`` on the element(s) ``target`` names."""
         ...
     # BEGIN GENERATED Edit.add
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: None = None,
+        props: Optional[Props] = None,
+        *,
+        from_: PathArg,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
     @overload
     def add(
         self,

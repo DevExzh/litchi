@@ -111,7 +111,7 @@ impl ParagraphFlags {
 ///
 /// Contains formatting information for a paragraph.
 /// Based on Apache POI's `ParagraphProperties` implementation.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParagraphProperties {
     /// Justification/alignment
     pub justification: Justification,
@@ -317,7 +317,7 @@ pub struct NumberingRevisionProperties {
 }
 
 /// Conditional paragraph formatting carried by `sprmPCnf` in a table style.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParagraphConditionalFormatting {
     /// Table location or band for which the nested properties apply.
     pub condition: TableStyleCondition,
