@@ -19,6 +19,8 @@ pub(super) fn emit(
     };
     let mut references = Vec::new();
     let mut template_priority = false;
+    let first_style = out.items.len();
+    let mut adds_alias = false;
     // The first style and key that the replay will not have.
     let mut skipped = None;
     let mut skip = |style, key| {
@@ -135,6 +137,13 @@ pub(super) fn emit(
         if let Some((original, _)) = default {
             out.set(&format!("/styles/{original}"), props);
         } else {
+            if !unnamed && !adds_alias && sheet.header().stdf_size == 18 {
+                adds_alias = !s
+                    .name
+                    .chars()
+                    .filter(|c| c.is_alphanumeric())
+                    .eq(id.chars());
+            }
             out.add("/styles", ElementKind::Style, props);
         }
         if s.aliases.iter().any(|alias| *alias != id) {
@@ -153,6 +162,17 @@ pub(super) fn emit(
         } else {
             known.push(id.clone());
             references.push((s, id));
+        }
+    }
+    // Adding an id as an alias extends every short prefix with zero.
+    // Avoid introducing new assignments on a second dump of that replay.
+    if adds_alias {
+        for item in &mut out.items[first_style..] {
+            if let Some(props) = &mut item.props {
+                props.retain(&mut |key, value| {
+                    key != "uiPriority" || !matches!(value, crate::PropValue::Int(0))
+                });
+            }
         }
     }
     // Any priority extends all template slots with zero. Preserve the
