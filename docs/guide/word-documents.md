@@ -770,6 +770,31 @@ DOC dumps recreate headers, footers, fields, links, notes, breaks and
 contents tables. A warning names what a dump leaves out. If the commands for
 them would exceed the limits of one replay, the dump omits them and says so.
 
+## RTF document properties
+
+Read or edit the properties at `/`. To select a document by author, use
+`document[author=Ada]`. Use JSON `null` in a batch to clear a property.
+
+```sh
+litchi set report.rtf / --prop author=Ada --prop 'title=Annual report' --prop 'keywords=sales, annual'
+litchi get report.rtf / --depth 0
+```
+
+| Property | Values |
+|---|---|
+| `title`, `subject`, `author`, `category`, `lastModifiedBy` | Single-line text |
+| `description` | The comment shown in Word's document properties |
+| `extended.manager`, `extended.company` | Single-line text, also settable as `manager` and `company` |
+| `keywords` | A list or text separated by commas or semicolons |
+| `revisionNumber` | A whole number from 1 to 32767, returned as text |
+| `created`, `modified` | RFC 3339 or zone-less ISO 8601 dates and times from 1900 through 2411, to the minute |
+
+Word keeps 255 UTF-16 units per text property, including the separators
+between keywords, and 256 for `description`. RTF carries no time zone.
+Litchi converts offsets to UTC, treats zone-less times as UTC and returns
+times with a `Z` suffix. Changing a property leaves `modified` alone unless
+you set it. Dumps warn when a value cannot be replayed.
+
 ## Headers and footers in RTF documents
 
 Add a `header` or `footer` at `/` for the last section or at `/section[N]`
