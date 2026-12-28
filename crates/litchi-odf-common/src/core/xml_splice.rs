@@ -1,6 +1,9 @@
 //! Provenance-bearing publication of bounded edits to source-loaded XML parts.
 
 mod boundary;
+mod joins;
+#[doc(hidden)]
+pub use joins::TextJoins;
 
 use litchi_core::{Error, Result};
 use quick_xml::name::PrefixDeclaration;
@@ -535,6 +538,7 @@ impl XmlSplicePublication {
         output.try_reserve_exact(capacity).map_err(|error| {
             Error::InvalidFormat(format!("spliced XML allocation failed: {error}"))
         })?;
+        let mut joins = TextJoins::default();
         let mut cursor = 0usize;
         for edit in self.edits {
             let unchanged = self
@@ -542,8 +546,8 @@ impl XmlSplicePublication {
                 .bytes
                 .get(cursor..edit.range.start)
                 .ok_or_else(|| invalid_error("invalid XML splice order or bounds"))?;
-            output.extend_from_slice(unchanged);
-            output.extend_from_slice(&edit.fragment.bytes);
+            joins.append(&mut output, unchanged);
+            joins.append(&mut output, &edit.fragment.bytes);
             cursor = edit.range.end;
         }
         let tail = self
@@ -551,7 +555,8 @@ impl XmlSplicePublication {
             .bytes
             .get(cursor..)
             .ok_or_else(|| invalid_error("invalid XML splice end"))?;
-        output.extend_from_slice(tail);
+        joins.append(&mut output, tail);
+        joins.finish(&mut output)?;
         if self.has_expansions {
             verify_source_document(&output, self.source.path())?;
         } else {

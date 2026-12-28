@@ -137,12 +137,12 @@ impl Package {
         Ok(direct::read(opc.get_part(&name)?.blob()))
     }
 
-    fn theme_owner(&self) -> Result<PackURI> {
+    fn theme_owner(&self) -> Result<Option<PackURI>> {
         let opc = self.opc();
         let main = guard::owner(opc)?;
-        let name = target(main.rels())?.ok_or_else(|| {
-            unsupported("editing theme properties requires an existing workbook theme")
-        })?;
+        let Some(name) = target(main.rels())? else {
+            return Ok(None);
+        };
         guard::exclusive(opc, &name, true)?;
         let part = opc.part_metadata(&name).ok_or_else(ambiguous)?;
         if part.partname() != &name
@@ -151,10 +151,10 @@ impl Package {
         {
             return Err(ambiguous());
         }
-        Ok(name)
+        Ok(Some(name))
     }
 
-    /// Set direct sRGB slots in an existing workbook theme. The new colours
+    /// Set direct sRGB slots, creating an Office theme if absent. The new colours
     /// apply to every reference to these slots, including styles, charts,
     /// drawings and header or footer colour codes. References stay unchanged.
     ///
@@ -175,8 +175,8 @@ impl Package {
     /// Refuses missing or ambiguous slots, invalid typefaces and signed changes.
     pub fn set_theme_fields(
         &self,
-        colors: [Option<[u8; 3]>; 12],
-        fonts: [Option<String>; 4],
+        mut colors: [Option<[u8; 3]>; 12],
+        mut fonts: [Option<String>; 4],
         options: EditOptions,
     ) -> Result<Commit> {
         let mut staged = Staged::new_with_options(self, OP, options)?;
@@ -188,18 +188,50 @@ impl Package {
                 validate_typeface(i, value)?;
             }
         }
-        let name = self.theme_owner()?;
-        let xml = self.opc().get_part(&name)?.blob();
+        let owner = self.theme_owner()?;
+        let main = self.opc().main_document_part()?;
+        let xml = match &owner {
+            Some(name) => self.opc().get_part(name)?.blob(),
+            None => {
+                // Match Excel 2024's implicit workbook theme. The template
+                // already supplies the system colours and empty East Asian faces.
+                static DEFAULTS: [(usize, [u8; 3]); 10] = [
+                    (0, [0x15, 0x60, 0x82]),
+                    (1, [0xe9, 0x71, 0x32]),
+                    (2, [0x19, 0x6b, 0x24]),
+                    (3, [0x0f, 0x9e, 0xd5]),
+                    (4, [0xa0, 0x2b, 0x93]),
+                    (5, [0x4e, 0xa7, 0x2e]),
+                    (6, [0x46, 0x78, 0x86]),
+                    (7, [0x96, 0x60, 0x7d]),
+                    (9, [0x0e, 0x28, 0x41]),
+                    (11, [0xe8, 0xe8, 0xe8]),
+                ];
+                for &(i, rgb) in &DEFAULTS {
+                    colors[i].get_or_insert(rgb);
+                }
+                fonts[0].get_or_insert_with(|| "Aptos Display".into());
+                fonts[2].get_or_insert_with(|| "Aptos Narrow".into());
+                crate::package::template::default_theme_xml().as_bytes()
+            },
+        };
         let (expected, updated) = direct::rewrite(xml, &colors, &fonts).map_err(refused)?;
-        if let Some(output) = updated {
+        let name = if let Some(name) = owner {
+            let Some(output) = updated else {
+                return Ok(Commit::new(staged.commit()?));
+            };
             staged.replace_blob(&name, output)?;
-            let main = guard::owner(self.opc())?;
-            if let Some(output) = guard::own_theme(main.blob())? {
-                staged.replace_blob(main.partname(), output)?;
-            }
+            name
+        } else {
+            install(&mut staged, main, updated.unwrap_or_else(|| xml.to_vec()))?
+        };
+        if let Some(output) = guard::own_theme(main.blob())? {
+            staged.replace_blob(main.partname(), output)?;
         }
         let commit = Commit::new(staged.commit()?);
-        if commit.package().theme_owner()? != name || commit.package().theme_fields()? != expected {
+        if commit.package().theme_owner()? != Some(name)
+            || commit.package().theme_fields()? != expected
+        {
             return Err(ambiguous());
         }
         Ok(commit)
@@ -213,22 +245,123 @@ impl Package {
         if patch.is_noop() {
             return Ok(self.clone());
         }
-        let name = self.theme_owner()?;
+        let before = self.theme_owner()?;
         let main = self.opc().main_document_part()?.partname();
-        if !patch.0.only_changes(&[&name, main]) {
+        let mut output = patch.0.apply(self, OP)?;
+        // Rebuilding the workbook part can leave a canonical relationship
+        // member unbound. Restore its source binding too, so the reverse
+        // patch sees the same member that the forward patch recorded.
+        if self.opc().retained_relationships_xml(main)?.is_some()
+            && output.opc().retained_relationships_xml(main)?.is_none()
+        {
+            let mut graph = output.opc().clone();
+            let limits = graph.read_limits();
+            let updated = graph.source_relationships(main, limits)?;
+            *graph.get_part_mut(main)?.rels_mut() = self.opc().get_part(main)?.rels().clone();
+            let current = graph.source_relationships(main, limits)?;
+            graph.try_replace_relationships(&current, &updated, limits)?;
+            output = self.derive(graph)?;
+        }
+        let after = output.theme_owner()?;
+        let name = before.as_ref().or(after.as_ref()).ok_or_else(ambiguous)?;
+        if !patch.0.only_changes(&[name, main]) || after.as_ref().is_some_and(|n| n != name) {
             return Err(ambiguous());
         }
-        let output = patch.0.apply(self, OP)?;
-        if output.theme_owner()? != name {
-            return Err(ambiguous());
+        if before.is_none() || after.is_none() {
+            let absent = if before.is_none() { self } else { &output };
+            guard::exclusive(absent.opc(), name, false)?;
         }
         Ok(output)
     }
 }
 
+// A theme is implicit in the workbook. Never reuse an unresolved r:id
+// from its XML (including a character reference in the attribute).
+fn install(staged: &mut Staged, main: &dyn litchi_opc::Part, xml: Vec<u8>) -> Result<PackURI> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+    let opc = staged.opc_mut()?;
+    // An unused override in an intact source would be discarded by
+    // regenerating the manifest. A prior structural edit (such as adding
+    // a sheet) can already have a generated manifest as its current view.
+    if opc.is_unmodified_owned_source() && opc.retained_content_types_xml()?.is_none() {
+        return Err(ambiguous());
+    }
+    let name = opc.next_partname("/xl/theme/theme%d.xml")?;
+    guard::exclusive(opc, &name, false)?;
+    let mut reader = quick_xml::Reader::from_reader(main.blob());
+    let mut next = 1;
+    loop {
+        match reader.read_event().map_err(|_| ambiguous())? {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for attr in tag.checked_attributes() {
+                    let attr = attr.map_err(|_| ambiguous())?;
+                    let value = attr
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Implicit1_0,
+                            reader.decoder(),
+                        )
+                        .map_err(|_| ambiguous())?;
+                    if let Some(n) = value
+                        .trim()
+                        .strip_prefix("rIdTheme")
+                        .and_then(|n| n.parse::<u32>().ok())
+                    {
+                        next = next.max(n.checked_add(1).ok_or_else(ambiguous)?);
+                    }
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    let id = (next..=u32::MAX)
+        .map(|i| format!("rIdTheme{i}"))
+        .find(|id| main.rels().get(id).is_none())
+        .ok_or_else(ambiguous)?;
+    let (kind, xml) = if opc
+        .rels()
+        .iter()
+        .any(|r| r.reltype() == rt::STRICT_OFFICE_DOCUMENT)
+    {
+        let strict = std::str::from_utf8(&xml)
+            .map_err(|_| ambiguous())?
+            .replacen(
+                "http://schemas.openxmlformats.org/drawingml/2006/main",
+                "http://purl.oclc.org/ooxml/drawingml/main",
+                1,
+            );
+        (STRICT_THEME, strict.into_bytes())
+    } else {
+        (rt::THEME, xml)
+    };
+    super::install_part(opc, main.partname(), &name, &id, ct::OFC_THEME, kind, xml)?;
+    staged.touch(main.partname());
+    staged.touch(&name);
+    Ok(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apply_and_reverse_theme_creation() {
+        let blank = Package::new().unwrap();
+        for source in [
+            Package::from_bytes(&blank.to_bytes().unwrap()).unwrap(),
+            blank,
+        ] {
+            assert!(!source.has_theme().unwrap());
+            let mut colors = Colors::default();
+            colors[0] = Some([255, 0, 0]);
+            let commit = source.set_theme_colors(colors, Default::default()).unwrap();
+            let after = source.apply_theme_colors(commit.patch()).unwrap();
+            assert_eq!(after.theme_colors().unwrap()[0], colors[0]);
+            let restored = after.apply_theme_colors(&commit.patch().inverse()).unwrap();
+            assert!(source.same_content(&restored).unwrap());
+        }
+    }
 
     #[test]
     fn edit_reopen_and_reverse_existing_theme() {

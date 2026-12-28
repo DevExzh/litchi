@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod annotation;
+mod attributes;
 pub mod authoring;
 pub mod charts;
 pub mod codec;
