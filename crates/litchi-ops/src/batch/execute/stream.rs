@@ -362,7 +362,10 @@ impl File {
                     Verb::Remove
                         if coalesce
                             && (item.props.is_none()
-                                || self.format() != Some(FileFormat::Xlsx)) =>
+                                || !matches!(
+                                    self.format(),
+                                    Some(FileFormat::Xls | FileFormat::Xlsx)
+                                )) =>
                     {
                         let path = match remove_fields(&item) {
                             Ok(path) => path,

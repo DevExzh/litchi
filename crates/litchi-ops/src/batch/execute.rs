@@ -16,6 +16,8 @@ pub(crate) use doc::{ListChange as DocListChange, Skip as DocSkip, StyleChange a
 mod pptx;
 #[cfg(feature = "rtf")]
 mod rtf;
+#[cfg(any(feature = "xls", feature = "xlsx"))]
+mod shift;
 mod stream;
 mod text;
 mod warnings;
@@ -558,12 +560,12 @@ fn dispatch(
     verb: Verb,
     item: &BatchItem<'_>,
 ) -> Result<Option<Path<'static>>> {
-    #[cfg(feature = "xlsx")]
+    #[cfg(any(feature = "xls", feature = "xlsx"))]
     if verb == Verb::Remove
-        && format == Some(FileFormat::Xlsx)
+        && let Some(fmt @ (FileFormat::Xls | FileFormat::Xlsx)) = format
         && let Some(props) = &item.props
     {
-        xlsx::shift(edit, item, props)?;
+        shift::remove(fmt, edit, item, props)?;
         return Ok(None);
     }
     let op = admit(verb, item, format)?;
