@@ -203,3 +203,65 @@ fn hidden_names_are_not_published_by_replay() {
     );
     replay(formula, 8.0, false);
 }
+
+#[test]
+fn shifting_inputs_keeps_future_functions_and_name_bindings() {
+    use litchi_ops::{BatchItem, NewNode, Props};
+    let mut source = fixture(None, 0.0, false)
+        .add(
+            "/",
+            NewNode::wire("namedrange")
+                .prop(Key::wire("name"), "LocalRate")
+                .prop(Key::wire("scope"), "Sum")
+                .prop(Key::wire("ref"), "9"),
+        )
+        .unwrap()
+        .file;
+    let cases = [
+        ("/Data/D1", "SUMIFS(B1:B3,A1:A3,2)"),
+        ("/Data/D2", "IFERROR(EOMONTH(A1,1),0)"),
+        ("/Data/D3", "Rate+'Sum'!LocalRate+A1"),
+    ];
+    for (path, formula) in cases {
+        source = source
+            .set(path, props! {Key::wire("formula")=>formula})
+            .unwrap();
+    }
+    let before = source.to_bytes().unwrap();
+    let mut insert = BatchItem::new("add");
+    insert.kind = Some("cell".into());
+    insert.parent = Some("/Data/A1:B1".into());
+    insert.props = Some(Props::new().with(Key::wire("shift"), "down"));
+    let shifted = source.apply(insert);
+    if litchi_ops::schema(FileFormat::Xls)
+        .element_named("cell")
+        .unwrap()
+        .property(Key::wire("shift"))
+        .is_none()
+    {
+        assert_eq!(shifted.unwrap_err().code(), Code::UnsupportedProperty);
+        assert_eq!(source.to_bytes().unwrap(), before);
+        return;
+    }
+    let commit = shifted.unwrap();
+    let reopened = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
+    assert_eq!(text(&reopened, "/Data/B2"), "10");
+    for (path, _) in cases {
+        let original = property(&source, path, "formula").unwrap();
+        let expected = original
+            .replace("A1:A3", "A2:A4")
+            .replace("B1:B3", "B2:B4")
+            .replace("A1", "A2");
+        assert_eq!(property(&reopened, path, "formula"), Some(expected));
+    }
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+}
