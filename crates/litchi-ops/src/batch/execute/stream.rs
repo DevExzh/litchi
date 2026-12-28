@@ -204,6 +204,22 @@ impl File {
                     continue;
                 }
                 #[cfg(feature = "rtf")]
+                if verb == Verb::Add
+                    && (edit.rtf_replay
+                        || coalesce && matches!(self, File::Rtf(_)) && rtf::paragraph_add(&item))
+                {
+                    let mut group = vec![item];
+                    while let Some((_, next)) = items.next_if(|(n, next)| {
+                        *n < limits.max_operations()
+                            && Verb::of(next) == Verb::Add
+                            && (edit.rtf_replay || rtf::paragraph_add(next))
+                    }) {
+                        group.push(next);
+                    }
+                    rtf::publish(edit, &group, options, results)?;
+                    continue;
+                }
+                #[cfg(feature = "rtf")]
                 if coalesce
                     && unsupported == Unsupported::Warn
                     && matches!(self, File::Rtf(_))
@@ -401,6 +417,9 @@ impl File {
                     results.push(ItemResult::Applied(Applied {
                         path: None,
                         changed,
+                        #[cfg(feature = "ppt")]
+                        warnings: warnings::animations(edit, index, true).collect(),
+                        #[cfg(not(feature = "ppt"))]
                         warnings: Box::default(),
                         found: 0,
                     }));

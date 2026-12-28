@@ -577,6 +577,19 @@ Use `name` to rename main or title masters. Without an embedded theme,
 For a paragraph alone in its text box, set `tabs=720:center,1in:right`.
 Bare numbers are twips. Tab stops share one ruler across the text box.
 
+In a PPT text edit, an animation follows the span between the first and
+last surviving characters of its target. A whole-paragraph effect stays
+with its paired paragraph, even when all its words change. Emptying the
+paragraph removes its effect.
+
+For a few changes, Litchi matches characters in order. Moving a block
+can therefore count as deleting it and inserting new text. For larger
+edits, Litchi matches identical paragraphs first, then compares the words
+of the other paragraphs. Use `find` and `replace` when you know which
+occurrences to replace. If an effect loses its target, the edit reports a
+warning with the slide number, the shape ID and a short excerpt of the
+old text.
+
 ## Photo albums in binary PowerPoint files
 
 Set photo album preferences on `/` in a PowerPoint 97–2003 file. This

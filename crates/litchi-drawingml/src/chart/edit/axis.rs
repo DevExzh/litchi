@@ -12,6 +12,10 @@ pub enum AxisChange {
     Visible(bool),
     /// Toggle major gridlines.
     MajorGridlines(bool),
+    /// Show and style major gridlines while retaining other axis properties.
+    MajorGridlineStyle(Line),
+    /// Show and style minor gridlines while retaining other axis properties.
+    MinorGridlineStyle(Line),
     /// Toggle minor gridlines.
     MinorGridlines(bool),
     /// Major interval on a value axis.

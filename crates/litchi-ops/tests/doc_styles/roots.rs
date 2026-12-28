@@ -233,18 +233,21 @@ fn all_paragraph_roots_must_agree_even_when_the_first_two_match() {
 }
 
 #[test]
-fn dump_names_line_spacing_that_styles_cannot_replay() {
+fn direct_line_spacing_replays_when_roots_disagree() {
     let file =
         open_bytes(include_bytes!("../../../../test-data/word/defaults/override.doc").to_vec())
             .unwrap();
     let dump = file.dump().unwrap();
-    assert_eq!(
-        dump.warnings()
+    assert!(
+        !dump
+            .warnings()
             .iter()
-            .filter(|w| w.property_wire() == Some("docDefaults.lineSpacing"))
-            .count(),
-        1
+            .any(|w| w.property_wire() == Some("docDefaults.lineSpacing"))
     );
+    let back = replay(&file);
+    check(&back, NORMAL, "lineSpacing", "2x");
+    check(&back, "/styles/Repeat", "lineSpacing", "1x");
+    check(&back, "/styles/Explicit", "lineSpacing", "2x");
     let blank = create(FileFormat::Doc).unwrap();
     let simple = blank
         .apply(set("/", &[("docDefaults.lineSpacing", "1.5x")]))
@@ -265,7 +268,7 @@ fn dump_names_line_spacing_that_styles_cannot_replay() {
 }
 
 #[test]
-fn equal_line_heights_on_independent_roots_warn_once() {
+fn equal_line_heights_replay_on_independent_roots() {
     let file = create(FileFormat::Doc)
         .unwrap()
         .batch(
@@ -279,19 +282,15 @@ fn equal_line_heights_on_independent_roots_warn_once() {
         .into_file();
     check(&file, "/", "docDefaults.lineSpacing", "1.5x");
     let dump = file.dump().unwrap();
-    assert_eq!(
-        dump.warnings()
-            .iter()
-            .filter(|w| w.property_wire() == Some("docDefaults.lineSpacing"))
-            .count(),
-        1
-    );
     assert!(
-        create(FileFormat::Doc)
-            .unwrap()
-            .batch(dump.items(), BatchMode::Atomic)
-            .is_ok()
+        !dump
+            .warnings()
+            .iter()
+            .any(|w| w.property_wire() == Some("docDefaults.lineSpacing"))
     );
+    let back = replay(&file);
+    check(&back, NORMAL, "lineSpacing", "1.5x");
+    check(&back, "/styles/Standalone", "lineSpacing", "1.5x");
 }
 
 #[test]

@@ -12,6 +12,72 @@ pub(super) fn ruler_plans<'a>(
     plans: &mut Vec<Plan>,
     limits: &SemanticLimits,
 ) -> Result<Props<'a>> {
+    let (
+        other,
+        Ruler {
+            margin,
+            indent,
+            tabs,
+        },
+    ) = parse(nodes, requested)?;
+    if let Some((key, stops)) = tabs {
+        if other.iter().any(|(k, _)| k.eq_ignore_ascii_case("text")) {
+            return Err(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                "PPT tabs require a separate text edit",
+            )
+            .with_property_wire(key));
+        }
+        for node in nodes {
+            let target = node.native_shape_target().ok_or_else(|| {
+                crate::Error::new(
+                    crate::Code::UnsupportedProperty,
+                    "tabs require a direct slide shape",
+                )
+                .with_property_wire(key)
+            })?;
+            let index = node.paragraph_index().ok_or_else(|| {
+                crate::Error::new(crate::Code::UnsupportedProperty, "missing paragraph")
+                    .with_property_wire(key)
+            })?;
+            plans.push(Plan::Tabs(target, Position::new(index), stops.clone()));
+        }
+    }
+    if indent.is_some() || margin.is_some() {
+        if other.iter().any(|(k, _)| k.eq_ignore_ascii_case("text")) {
+            return Err(invalid_geometry("set text and ruler offsets separately"));
+        }
+        bound(
+            LimitKind::StagedBytes,
+            nodes.len().saturating_mul(size_of::<Plan>()),
+            limits.max_staged_bytes(),
+        )?;
+        for node in nodes {
+            let target = node
+                .native_shape_target()
+                .ok_or_else(|| unsupported_target("ruler edits need a direct slide shape"))?;
+            elements::shape_runs(node).map_err(text_edit_error)?;
+            plans.push(Plan::Ruler {
+                target,
+                paragraph: node.paragraph_index().map(Position::new),
+                margin,
+                indent,
+            });
+        }
+    }
+    Ok(other)
+}
+
+pub(super) struct Ruler<'a> {
+    pub(super) margin: Option<i16>,
+    pub(super) indent: Option<i16>,
+    pub(super) tabs: Option<(&'a str, Box<[litchi_ppt::TextTabStop]>)>,
+}
+
+pub(super) fn parse<'a>(
+    nodes: &[Node<'_>],
+    requested: &'a Props<'_>,
+) -> Result<(Props<'a>, Ruler<'a>)> {
     let mut other = Props::new();
     let mut margin = None;
     let mut indent = None;
@@ -68,52 +134,14 @@ pub(super) fn ruler_plans<'a>(
             Ok(())
         })?;
     }
-    if let Some((key, stops)) = tabs {
-        if other.iter().any(|(k, _)| k.eq_ignore_ascii_case("text")) {
-            return Err(crate::Error::new(
-                crate::Code::UnsupportedProperty,
-                "PPT tabs require a separate text edit",
-            )
-            .with_property_wire(key));
-        }
-        for node in nodes {
-            let target = node.native_shape_target().ok_or_else(|| {
-                crate::Error::new(
-                    crate::Code::UnsupportedProperty,
-                    "tabs require a direct slide shape",
-                )
-                .with_property_wire(key)
-            })?;
-            let index = node.paragraph_index().ok_or_else(|| {
-                crate::Error::new(crate::Code::UnsupportedProperty, "missing paragraph")
-                    .with_property_wire(key)
-            })?;
-            plans.push(Plan::Tabs(target, Position::new(index), stops.clone()));
-        }
-    }
-    if indent.is_some() || margin.is_some() {
-        if other.iter().any(|(k, _)| k.eq_ignore_ascii_case("text")) {
-            return Err(invalid_geometry("set text and ruler offsets separately"));
-        }
-        bound(
-            LimitKind::StagedBytes,
-            nodes.len().saturating_mul(size_of::<Plan>()),
-            limits.max_staged_bytes(),
-        )?;
-        for node in nodes {
-            let target = node
-                .native_shape_target()
-                .ok_or_else(|| unsupported_target("ruler edits need a direct slide shape"))?;
-            elements::shape_runs(node).map_err(text_edit_error)?;
-            plans.push(Plan::Ruler {
-                target,
-                paragraph: node.paragraph_index().map(Position::new),
-                margin,
-                indent,
-            });
-        }
-    }
-    Ok(other)
+    Ok((
+        other,
+        Ruler {
+            margin,
+            indent,
+            tabs,
+        },
+    ))
 }
 
 fn parse_tabs(value: Option<Scalar<'_>>) -> Result<Box<[litchi_ppt::TextTabStop]>> {

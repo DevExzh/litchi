@@ -13,6 +13,9 @@ pub(super) struct Tables {
     pub(super) pending: Vec<(usize, super::BatchItem<'static>)>,
     bytes: usize,
     warned: bool,
+    warned_indent: bool,
+    lists: std::collections::HashMap<i32, (&'static str, u8, i32)>,
+    warned_numbering: bool,
 }
 
 pub(super) fn table(out: &mut Out, node: &Node<'_>, parent: &str) {
@@ -71,6 +74,21 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
     let mut data = String::new();
     let mut extra = Vec::new();
     let mut props = Props::new();
+    let alignment = first.layout().alignment;
+    let indent = first.geometry().indent();
+    let alignment =
+        alignment.filter(|&a| table.rows().iter().all(|r| r.layout().alignment == Some(a)));
+    if let Some(align) = alignment {
+        use litchi_rtf::TableRowAlignment as Align;
+        props.push(
+            Key::wire("align"),
+            match align {
+                Align::Left => "left",
+                Align::Center => "center",
+                Align::Right => "right",
+            },
+        );
+    }
     let mut widths = String::new();
     let left = first.geometry().left_edge_twips().unwrap_or(0);
     let mut last = left;
@@ -88,9 +106,27 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
         widths.push_str(&edge.saturating_sub(last).to_string());
         last = edge;
     }
-    if !widths.is_empty() && first.cell_count() == cols {
+    let width = if !widths.is_empty() && first.cell_count() == cols {
         props.push(Key::wire("colWidths"), widths);
+        last - left
     } else {
+        exact = false;
+        8640
+    };
+    let mut replay_left = 0;
+    if let Some(n) = indent.filter(|n| {
+        n.unit() == litchi_rtf::TableIndentUnit::Twips
+            && (-31680..=31680).contains(&n.value())
+            && table
+                .rows()
+                .iter()
+                .all(|r| r.geometry().indent() == Some(*n))
+    }) && let Some(edge) =
+        litchi_rtf::edit::TableFormat::added_left_edge(alignment, Some(n.value()), width)
+    {
+        replay_left = edge;
+        props.push(Key::wire("indent"), n.value().to_string());
+    } else if indent.is_some() {
         exact = false;
     }
     let borders = first.borders();
@@ -114,6 +150,17 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
     let last_row = table.row_count() - 1;
     for (r, row) in table.rows().iter().enumerate() {
         let geometry = row.geometry();
+        if let Some(unit) = geometry.unknown_indent_unit() {
+            if !out.rtf_tables.warned_indent {
+                out.rtf_tables.warned_indent = true;
+                out.warnings.push(Error::new(Code::UnsupportedProperty,
+                    format!(r"dump omitted the indent of RTF tables with an unrecognized unit such as \tblindtype{unit}"))
+                    .with_format(FileFormat::Rtf).with_property_wire("indent"));
+            }
+        } else {
+            exact &= !geometry.has_unresolved_indent()
+                && geometry.left_edge_twips().unwrap_or(0) == replay_left;
+        }
         exact &= row.cell_count() == cols
             && row.borders() == borders
             && row.table_style().is_none()
@@ -121,12 +168,14 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
             && *row.spacing() == Default::default()
             && row.direction().is_none()
             && geometry.height() == TableRowHeight::Automatic
-            && geometry.left_edge_twips().unwrap_or(0) == 0
-            && geometry.indent().is_none_or(|i| i.value() == 0)
+            && geometry.indent() == indent
             && geometry.half_gap_twips() == Some(ADDED_HALF_GAP)
             && row.positioning().is_empty()
             && row.shading() == Default::default()
-            && *row.layout() == Default::default();
+            && !row.layout().header
+            && !row.layout().keep_together
+            && !row.layout().keep_with_following
+            && row.layout().alignment == alignment;
         if r != 0 {
             data.push(';');
         }
@@ -138,6 +187,9 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
                     p.alignment() == litchi_rtf::Alignment::Left
                         && !p.has_additional_formatting()
                         && p.frame().is_none()
+                        // The cell text editor writes a newline as \par. A
+                        // newline inside the paragraph came from \line.
+                        && !c.text().get(p.text_range()).is_some_and(|s| s.contains('\n'))
                 })
                 && *c.layout() == Default::default()
                 && *c.padding() == Default::default()
@@ -217,4 +269,124 @@ pub(super) fn order(out: &mut Out, first: usize) {
     for (_, table) in pending {
         out.items.push(table);
     }
+}
+
+/// Replay the first use of each list with a new definition. Later uses
+/// refer to that override without restarting the counter.
+pub(super) fn number(out: &mut Out, node: &Node<'_>, props: &mut Props<'static>) {
+    let Some(p) = node.body_paragraph() else {
+        return;
+    };
+    let p = p.format();
+    let Some(id) = p.list_override().filter(|id| *id > 0) else {
+        return;
+    };
+    let level = p.list_level().unwrap_or(0);
+    let mut exact = false;
+    if let Some((style, start, simple)) = node.file().list_level(p).filter(|(_, s, _)| *s >= 0) {
+        if let Some(&(first, l, s)) = out.rtf_tables.lists.get(&id) {
+            exact = style == first && start == if level == l { s } else { 1 };
+        } else if out.rtf_tables.lists.len() < 512 {
+            out.rtf_tables.lists.insert(id, (style, level, start));
+            props.push(Key::wire("listStyle"), style);
+            props.push(Key::wire("start"), start.to_string());
+            exact = true;
+        }
+        exact &= simple;
+        if out.rtf_tables.lists.contains_key(&id) {
+            props.push(Key::wire("numId"), id.to_string());
+            props.push(Key::wire("numLevel"), level.to_string());
+        }
+    }
+    if !exact && !out.rtf_tables.warned_numbering {
+        out.rtf_tables.warned_numbering = true;
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump omitted unsupported RTF list definitions or levels",
+            )
+            .with_property_wire("numId"),
+        );
+    }
+}
+
+/// One command per paragraph for bodies whose ordinary run script would
+/// exceed the batch limit or emit too many Unicode controls on replay.
+/// Keep the replayable prefix so later references never outlive their list.
+pub(super) fn compact(out: &mut Out, file: &crate::format::rtf::Rtf) -> bool {
+    let limits = SemanticLimits::default();
+    let body = file.package().body();
+    let max = limits.max_operations();
+    let mut events = litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS;
+    if out.items.len() <= max
+        && (!out.limit_rtf_scripts
+            || body
+                .runs()
+                .map(|r| {
+                    // Long printable ASCII runs use the ordinary span writer.
+                    let text = r.text();
+                    if text.len() >= events / 2 && text.is_ascii() {
+                        text.bytes()
+                            .filter(|b| matches!(*b, b'{' | b'}' | b'\\' | 0..=31))
+                            .count()
+                    } else {
+                        text.encode_utf16().count()
+                    }
+                })
+                .sum::<usize>()
+                .saturating_add(out.items.len().saturating_mul(32))
+                < events)
+    {
+        return false;
+    }
+    let mut budget = limits.max_staged_bytes();
+    let mut paragraphs = body.paragraphs();
+    let mut count = 1;
+    out.items.retain_mut(|item| {
+        if item.command.as_str() == "meta" {
+            return true;
+        }
+        if count >= max
+            || item.kind.as_deref() != Some("paragraph")
+            || item.parent.as_deref() != Some("/body")
+        {
+            return false;
+        }
+        let Some(p) = paragraphs.next() else {
+            return false;
+        };
+        let props = item.props.get_or_insert_with(Props::new);
+        props.retain(&mut |key, _| {
+            matches!(key, "align" | "numId" | "listStyle" | "numLevel" | "start")
+        });
+        let definition = props.get(Key::wire("listStyle")).is_some();
+        let text = p.to_text().replace(char::is_control, " ");
+        let charge = text.len()
+            + size_of::<litchi_rtf::edit::ParagraphAppearance>()
+            + size_of::<String>()
+            + if definition { 2048 } else { 0 };
+        // The text writer emits plain ASCII spans directly. Escaped bytes
+        // and UTF-16 units each need a control and possibly a fallback.
+        let controls = 32
+            + if definition { 256 } else { 0 }
+            + 2 * text
+                .bytes()
+                .filter(|b| !b.is_ascii() || matches!(*b, b'{' | b'}' | b'\\'))
+                .count();
+        if charge > budget || controls > events {
+            count = max;
+            return false;
+        }
+        budget -= charge;
+        events -= controls;
+        if props.get(Key::wire("numId")).is_none() {
+            props.push(Key::wire("listStyle"), "none");
+        }
+        props.push(Key::wire("text"), text);
+        count += 1;
+        true
+    });
+    out.warnings.push(Error::new(Code::UnsupportedElement,
+        "dump kept RTF body text and supported list settings within replay limits, flattening inline controls and omitting other formatting, objects, tables, stories and any remaining paragraphs"));
+    true
 }
