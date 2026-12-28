@@ -116,6 +116,13 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
         } else {
             return None;
         })
+    } else if matches!(kind, Kind::Audio | Kind::Video | Kind::Media)
+        && spec.access.get
+        && !spec.raw
+    {
+        // A known media property without a setter belongs to this frame.
+        // Passing it on to the shape writer would report an unknown key.
+        return Some(Entry::read(spec));
     } else {
         return None;
     };

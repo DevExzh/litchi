@@ -77,8 +77,9 @@ pub fn eager_elements<C: Color, E: From<OpcError> + From<crate::Error>>(
     let part = package.get_part(&drawing)?;
     let limits = Limits::from_source_limits(package.read_limits());
     let image = |target: &PackURI| {
-        let image = package.get_part(target).ok()?;
-        Some((image.content_type().to_owned(), image.blob().len() as u64))
+        litchi_ooxml_common::embedded::part_info(package, target)
+            .ok()
+            .flatten()
     };
     if C::READ_EFFECTS {
         Ok(DrawingSource::Eager(part.blob_arc()).read(part.rels(), image, &limits)?)

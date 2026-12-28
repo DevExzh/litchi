@@ -14,6 +14,10 @@ use crate::Result;
 use crate::error::Error;
 use crate::pptx;
 
+mod picture;
+
+type RelatedScene = (Scene, litchi_opc::PackURI);
+
 /// Master and layout reads kept per handle: the layout counts
 /// and the strict scenes of masters and layouts. A query from the root
 /// visits every master and layout, and the source-backed leaf re-reads the
@@ -26,9 +30,10 @@ use crate::pptx;
 pub(super) struct Related {
     animations: std::sync::Mutex<Option<(usize, std::sync::Arc<Vec<pptx::animations::Playback>>)>>,
     pub(super) effective: super::effective::Cache,
+    pub(super) media: std::sync::Mutex<Option<Box<super::media::Recent>>>,
     layout_counts: std::sync::Mutex<Vec<(usize, usize)>>,
-    masters: std::sync::Mutex<Vec<(usize, Scene)>>,
-    layouts: std::sync::Mutex<Vec<((usize, usize), Scene)>>,
+    masters: std::sync::Mutex<Vec<(usize, RelatedScene)>>,
+    layouts: std::sync::Mutex<Vec<((usize, usize), RelatedScene)>>,
 }
 
 /// The value cached under `key` in `cache`, else `read()`'s, kept when it
@@ -446,24 +451,31 @@ impl Pptx {
             cached(&self.0.related.masters, position, || {
                 self.read_master_scene(position)
             })
+            .map(|entry| entry.map(|(scene, _)| scene))
         })
     }
 
-    fn read_master_scene(&self, position: usize) -> Result<Option<Scene>> {
+    fn read_master_scene(&self, position: usize) -> Result<Option<RelatedScene>> {
         self.finish(|| match &self.0.owner {
             PptxOwner::Source(presentation) => {
                 self.check_owner()?;
                 let Some(master) = presentation.master(Position::new(position))? else {
                     return Ok(None);
                 };
-                strict_scene(master.scene().clone()).map(Some)
+                Ok(Some((
+                    strict_scene(master.scene().clone())?,
+                    related::raw::part_uri(&master).clone(),
+                )))
             },
             PptxOwner::Eager(package) => {
                 let presentation = package.presentation()?;
                 let Some(master) = presentation.slide_masters()?.into_iter().nth(position) else {
                     return Ok(None);
                 };
-                strict_scene(master.scene()?).map(Some)
+                Ok(Some((
+                    strict_scene(master.scene()?)?,
+                    master.part().part().partname().clone(),
+                )))
             },
         })
     }
@@ -512,6 +524,7 @@ impl Pptx {
                 (master_position, layout_position),
                 || self.read_layout_scene(master_position, layout_position),
             )
+            .map(|entry| entry.map(|(scene, _)| scene))
         })
     }
 
@@ -519,7 +532,7 @@ impl Pptx {
         &self,
         master_position: usize,
         layout_position: usize,
-    ) -> Result<Option<Scene>> {
+    ) -> Result<Option<RelatedScene>> {
         self.finish(|| match &self.0.owner {
             PptxOwner::Source(presentation) => {
                 self.check_owner()?;
@@ -530,7 +543,10 @@ impl Pptx {
                 else {
                     return Ok(None);
                 };
-                strict_scene(layout.scene().clone()).map(Some)
+                Ok(Some((
+                    strict_scene(layout.scene().clone())?,
+                    related::raw::part_uri(&layout).clone(),
+                )))
             },
             PptxOwner::Eager(package) => {
                 let presentation = package.presentation()?;
@@ -544,7 +560,10 @@ impl Pptx {
                 let Some(layout) = master.layouts()?.into_iter().nth(layout_position) else {
                     return Ok(None);
                 };
-                strict_scene(layout.scene()?).map(Some)
+                Ok(Some((
+                    strict_scene(layout.scene()?)?,
+                    layout.part().part().partname().clone(),
+                )))
             },
         })
     }

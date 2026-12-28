@@ -3284,6 +3284,24 @@
           "set": true,
           "get": true
         },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "src": {
           "type": "string",
           "constraint": {
@@ -3292,13 +3310,6 @@
           "add": true,
           "set": true,
           "get": false
-        }
-      },
-      "propertyGaps": {
-        "mediaType": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "a picture node does not report its media kind; read /slide[N]/video[N] or audio[N]"
         }
       },
       "predicates": {
@@ -7755,6 +7766,24 @@
           "set": true,
           "get": true
         },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "src": {
           "type": "string",
           "constraint": {
@@ -7924,6 +7953,24 @@
           "set": true,
           "get": true
         },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "src": {
           "type": "string",
           "constraint": {
@@ -8091,6 +8138,24 @@
           "type": "bool",
           "add": true,
           "set": true,
+          "get": true
+        },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
           "get": true
         },
         "src": {

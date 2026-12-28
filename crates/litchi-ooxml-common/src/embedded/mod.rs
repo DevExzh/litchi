@@ -6,13 +6,15 @@
 
 mod codec;
 mod content;
-pub use content::{ObjectContent, PLACEHOLDER, is_prog_id};
+mod info;
 mod model;
 
 #[cfg(test)]
 mod tests;
 
 pub use codec::{scan, scan_source, target};
+pub use content::{ObjectContent, PLACEHOLDER, is_prog_id};
+pub use info::{part_info, prepared_part_info, source_part_info};
 pub use model::{
     Entry, Kind, Limits, Payload, SourceEntry, SourcePayload, SourcePayloadData, SourceTarget,
     Target,

@@ -98,9 +98,9 @@ fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Docx)
 }
 
-/// The part of `object`, an object of the story that holds `node`.
-pub(super) fn part(node: &Node<'_>, object: &EmbeddedObject) -> Result<Option<EmbeddedPart>> {
-    let Some(id) = object.ole_r_id() else {
+/// Resolve an embedded object or picture relative to its own story.
+pub(super) fn part(node: &Node<'_>, id: Option<&str>) -> Result<Option<EmbeddedPart>> {
+    let Some(id) = id else {
         return Ok(None);
     };
     let key = super::picture::story_of(node)?;
