@@ -2142,6 +2142,12 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "border": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2149,7 +2155,37 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "underlineColor": "underline.color",
+          "font.underline.color": "underline.color",
+          "dir": "direction",
+          "font.complexScript": "font.cs",
+          "font.complex": "font.cs",
+          "font.eastAsia": "font.ea",
+          "font.eastAsian": "font.ea",
+          "font.eastAsiaTheme": "font.eaTheme",
+          "font.bold.cs": "bold.cs",
+          "boldcs": "bold.cs",
+          "font.italic.cs": "italic.cs",
+          "italiccs": "italic.cs",
+          "font.size.cs": "size.cs",
+          "sizecs": "size.cs",
+          "tabstops": "tabs",
+          "alignment": "align",
+          "halign": "align",
+          "beforeAutospacing": "spaceBeforeAuto",
+          "afterAutospacing": "spaceAfterAuto",
+          "ilvl": "numLevel",
+          "listLevel": "numLevel",
+          "level": "numLevel",
+          "bidi": "direction",
+          "indentRight": "rightIndent",
+          "hanging": "hangingIndent",
+          "keepTogether": "keepLines",
+          "break": "pageBreakBefore",
+          "leftIndent": "indent"
+        }
       }
     },
     {
@@ -2610,7 +2646,42 @@
           "type"
         ],
         "aliases": {
-          "shd": "shading"
+          "font.bold": "bold",
+          "font.color": "color",
+          "font.italic": "italic",
+          "font.underline": "underline",
+          "underlineColor": "underline.color",
+          "font.underline.color": "underline.color",
+          "strikethrough": "strike",
+          "font.strike": "strike",
+          "font.strikethrough": "strike",
+          "doubleStrike": "dstrike",
+          "allCaps": "caps",
+          "dir": "direction",
+          "font.complexScript": "font.cs",
+          "font.complex": "font.cs",
+          "font.eastAsia": "font.ea",
+          "font.eastAsian": "font.ea",
+          "font.eastAsiaTheme": "font.eaTheme",
+          "font.bold.cs": "bold.cs",
+          "boldcs": "bold.cs",
+          "font.italic.cs": "italic.cs",
+          "italiccs": "italic.cs",
+          "font.size.cs": "size.cs",
+          "sizecs": "size.cs",
+          "lang": "lang.latin",
+          "lang.val": "lang.latin",
+          "lang.eastAsia": "lang.ea",
+          "lang.eastAsian": "lang.ea",
+          "lang.complexScript": "lang.cs",
+          "lang.bidi": "lang.cs",
+          "letterSpacing": "charSpacing",
+          "spacing": "charSpacing",
+          "fontSize": "size",
+          "font.size": "size",
+          "shd": "shading",
+          "emphasis": "em",
+          "emphasisMark": "em"
         }
       }
     },
@@ -3037,7 +3108,25 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "tblLook.firstRow": "firstRow",
+          "tblLook.lastRow": "lastRow",
+          "firstColumn": "firstCol",
+          "tblLook.firstColumn": "firstCol",
+          "lastColumn": "lastCol",
+          "tblLook.lastColumn": "lastCol",
+          "bandRow": "bandedRows",
+          "tblLook.bandRow": "bandedRows",
+          "bandCol": "bandedCols",
+          "tblLook.bandCol": "bandedCols",
+          "dir": "direction",
+          "bidi": "direction",
+          "alignment": "align",
+          "tableStyle": "style",
+          "tableStyleId": "style",
+          "columnBandSize": "colBandSize"
+        }
       }
     },
     {
@@ -3555,7 +3644,16 @@
         ],
         "aliases": {
           "shd": "fill",
-          "shading": "fill"
+          "shading": "fill",
+          "fontname": "font",
+          "fontFamily": "font",
+          "fontSize": "size",
+          "alignment": "align",
+          "gridspan": "colspan",
+          "textdir": "textDirection",
+          "dir": "direction",
+          "bidi": "direction",
+          "border": "border.all"
         }
       }
     },
@@ -4541,7 +4639,27 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "break": "type",
+          "width": "pageWidth",
+          "height": "pageHeight",
+          "columns.count": "columns",
+          "columns.space": "columnSpace",
+          "titlepg": "titlePage",
+          "dir": "direction",
+          "bidi": "direction",
+          "pageNumberFormat": "pageNumFmt",
+          "pageNumberFmt": "pageNumFmt",
+          "pageNumberStart": "pageStart",
+          "pageNumStart": "pageStart",
+          "footnotePr.format": "footnotePr.numFmt",
+          "footnotePr.restart": "footnotePr.numRestart",
+          "footnotePr.position": "footnotePr.pos",
+          "endnotePr.format": "endnotePr.numFmt",
+          "endnotePr.restart": "endnotePr.numRestart",
+          "endnotePr.position": "endnotePr.pos"
+        }
       }
     },
     {
@@ -8035,7 +8153,13 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "fmt": "format",
+          "numFmt": "format",
+          "text": "lvlText",
+          "jc": "justification"
+        }
       }
     },
     {
