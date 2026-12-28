@@ -120,12 +120,19 @@ fn cut(
     }
 }
 
+/// Check a required sequence before selecting a more compact encoding.
+/// Both modes must accept it, even when none of its commands is optional.
+#[cfg(feature = "xlsx")]
+pub(super) fn accepts(format: FileFormat, items: &[BatchItem<'static>]) -> bool {
+    create(format).is_ok_and(|blank| refused(&blank, items, &[], &mut Some(true)).is_none())
+}
+
 /// Where a replay is refused: at an item, or as a whole when it is
 /// published. Best effort counts unless the required items fail in it alone,
 /// which `single` remembers.
 fn refused(
     blank: &File,
-    items: &Items,
+    items: &[BatchItem<'static>],
     ranks: &[u32],
     single: &mut Option<bool>,
 ) -> Option<Option<usize>> {

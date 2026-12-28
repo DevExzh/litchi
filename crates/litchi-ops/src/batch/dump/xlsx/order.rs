@@ -173,8 +173,6 @@ pub(super) fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> u
             Some("hyperlink") => 128 + 16 * props.len(),
             // The cell has a shape too.
             Some("comment") => 1024,
-            // ChartEx adds style and color parts and an XML point per data value.
-            Some("chart") => 16 * 1024 + 32 * bytes,
             _ => 512 + 32 * props.len(),
         };
         book += bytes;
