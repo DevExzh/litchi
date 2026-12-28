@@ -430,3 +430,13 @@ fn unrelated_preview_and_repeated_ids_do_not_block_a_copy() {
     deck.add("/slide[3]", NewNode::copy_from("/slide[2]/shape[3]"))
         .unwrap();
 }
+
+#[test]
+fn an_unrelated_ole_preview_does_not_block_a_pasted_sound() {
+    let deck = office("media-objects");
+    let copy = deck
+        .add("/slide[4]", NewNode::copy_from("/slide[3]/picture[1]"))
+        .unwrap();
+    let xml = member(&copy, "ppt/slides/slide4.xml");
+    assert!(xml.contains("p:audio") && xml.contains("playFrom"));
+}

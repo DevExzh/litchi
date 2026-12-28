@@ -21,9 +21,14 @@ pub(in crate::opened::transaction::animation) fn playback(
     {
         return Ok(false);
     }
-    let destination = Sequence::parse_slide_xml(dest, limits)?;
+    // A slide without timing needs no playback projection. Its OLE preview
+    // can legitimately use an ID of zero.
+    let destination = super::has_timing(dest)
+        .then(|| Sequence::parse_slide_xml(dest, limits))
+        .transpose()?;
     let raw = destination
-        .preserved_timing_xml()
+        .as_ref()
+        .and_then(Sequence::preserved_timing_xml)
         .unwrap_or_default()
         .trim_start();
     let base = if matches!(raw, "" | "<p:timing/>" | "<p:timing></p:timing>") {
