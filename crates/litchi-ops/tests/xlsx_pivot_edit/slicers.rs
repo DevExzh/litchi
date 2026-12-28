@@ -171,14 +171,20 @@ fn excel_views_keep_their_other_parts() {
 #[test]
 fn damaged_sibling_cache_does_not_hide_a_view() {
     let file = fixture("microsoft-office/excel/excel-pivot-controls.xlsx");
-    let mut pkg =
-        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
-    let uri = litchi_opc::PackURI::new("/xl/slicerCaches/slicerCache2.xml").unwrap();
-    pkg.get_part_mut(&uri)
-        .unwrap()
-        .set_blob(b"<broken>".to_vec());
-    let damaged =
-        litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap()).unwrap();
+    use std::io::{Cursor, Write as _};
+    let mut z = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..z.len() {
+        let part = z.by_index(i).unwrap();
+        if part.name().unwrap() == "xl/slicerCaches/slicerCache2.xml" {
+            out.start_file(part.name().unwrap(), zip::write::SimpleFileOptions::default())
+                .unwrap();
+            out.write_all(b"<broken>").unwrap();
+        } else {
+            out.raw_copy_file(part).unwrap();
+        }
+    }
+    let damaged = litchi_ops::open_bytes(out.finish().unwrap().into_inner()).unwrap();
     assert_eq!(
         prop(&damaged, "/Sheet2/slicer[1]", "field").as_deref(),
         Some("Region")
