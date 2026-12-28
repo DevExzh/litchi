@@ -51,10 +51,7 @@ fn existing_rules_keep_their_names_values_and_ownership() {
         let file = packed(&xml).must();
         assert_eq!(file.query("dataValidation").must().count(), 1);
         original(&file);
-        let overlap = file
-            .add("/S/A1", rule())
-            .err()
-            .expect("A1 is already bound");
+        let overlap = file.add("/S/A1", rule()).expect_err("A1 is already bound");
         assert_eq!(overlap.code(), Code::InvalidArgument);
         assert_eq!(overlap.property_wire(), Some("ref"));
         let added = file.add("/S/C1", rule()).must();
@@ -111,8 +108,7 @@ fn overlaps_include_aliased_repeated_rows_and_cells() {
     for path in ["/S/A1", "/S/B2:C2", "/S/B3"] {
         let error = file
             .add(path, rule())
-            .err()
-            .expect("existing binding must win");
+            .expect_err("existing binding must win");
         assert_eq!(error.code(), Code::InvalidArgument);
         assert_eq!(error.property_wire(), Some("ref"));
     }
@@ -144,13 +140,11 @@ fn ambiguous_or_missing_rules_stop_the_edit() {
         let before = file.to_bytes().must();
         let e = file
             .add("/S/C1", rule())
-            .err()
-            .expect("ambiguous bindings must be refused");
+            .expect_err("ambiguous bindings must be refused");
         assert_eq!(e.property_wire(), Some("ref"), "{e}");
         let e = file
             .add("/S", rule().prop(Key::wire("SqReF"), "C1"))
-            .err()
-            .expect("unreadable validation");
+            .expect_err("unreadable validation");
         assert_eq!(e.property_wire(), Some("SqReF"));
         assert_eq!(file.to_bytes().must(), before);
     }

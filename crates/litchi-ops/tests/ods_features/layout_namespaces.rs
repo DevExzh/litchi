@@ -203,8 +203,7 @@ fn page_breaks_cannot_drop_locally_rebound_dimensions() {
     for (kind, key) in [("rowbreak", "row"), ("colbreak", "col")] {
         let error = file
             .add("/S", super::NewNode::wire(kind).prop(Key::wire(key), 2))
-            .err()
-            .expect("cannot safely copy the original layout");
+            .expect_err("cannot safely copy the original layout");
         assert!(
             error.message().contains("unbound ODS prefix 'table'"),
             "{error}"
