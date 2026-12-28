@@ -9,7 +9,7 @@ mod dom;
 mod props;
 mod table_look;
 mod text_boxes;
-mod theme;
+pub(crate) mod theme;
 mod unread;
 
 use std::collections::HashMap;

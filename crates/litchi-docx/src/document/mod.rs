@@ -36,6 +36,7 @@ pub mod composition;
 mod limit;
 mod model;
 mod owned;
+pub(crate) use owned::settings as settings_xml;
 mod package;
 pub mod raw;
 pub(crate) mod readback;
