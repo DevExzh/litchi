@@ -1,8 +1,8 @@
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::parser::Expr;
-use super::criteria::{Criteria, matches_criteria, parse_criteria};
-use super::{EvalCtx, FlatRange, flatten_range_expr, to_number, to_text};
+use super::criteria::Condition;
+use super::{EvalCtx, FlatRange, flatten_range_expr, to_number};
 
 #[derive(Clone, Copy)]
 enum Extremum {
@@ -27,7 +27,7 @@ fn minmax_ifs(
     let target_range = flatten_range_expr(ctx, current_sheet, &args[0])?;
 
     let mut crit_ranges: Vec<FlatRange> = Vec::new();
-    let mut crits: Vec<Criteria> = Vec::new();
+    let mut crits: Vec<Condition> = Vec::new();
 
     let mut i = 1;
     while i + 1 < args.len() {
@@ -37,16 +37,7 @@ fn minmax_ifs(
                 "{func_name} criteria ranges must have the same size as the target range"
             )));
         }
-        let crit_val = super::evaluate_expression(ctx, current_sheet, &args[i + 1])?;
-        let crit_str = to_text(&crit_val);
-        let c = match parse_criteria(&crit_str) {
-            Some(c) => c,
-            None => {
-                return Ok(CellValue::Error(format!(
-                    "{func_name} received an invalid criteria"
-                )));
-            },
-        };
+        let c = Condition::evaluate(ctx, current_sheet, &args[i + 1])?;
         crit_ranges.push(r);
         crits.push(c);
         i += 2;
@@ -56,12 +47,19 @@ fn minmax_ifs(
     for idx in 0..target_range.values.len() {
         let mut ok = true;
         for (r, c) in crit_ranges.iter().zip(crits.iter()) {
-            if !matches_criteria(&r.values[idx], c) {
+            if !c.matches(&r.values[idx])? {
                 ok = false;
                 break;
             }
         }
-        if ok && let Some(value) = to_number(&target_range.values[idx]) {
+        if !ok {
+            continue;
+        }
+        let target = &target_range.values[idx];
+        if matches!(target, CellValue::Error(_)) {
+            return Ok(target.clone());
+        }
+        if let Some(value) = to_number(target) {
             best = Some(match (best, extremum) {
                 (Some(current), Extremum::Min) => current.min(value),
                 (Some(current), Extremum::Max) => current.max(value),
@@ -101,15 +99,9 @@ pub(crate) fn eval_sumif(
     }
 
     let range = flatten_range_expr(ctx, current_sheet, &args[0])?;
-    let crit_val = super::evaluate_expression(ctx, current_sheet, &args[1])?;
-    let crit_str = to_text(&crit_val);
-    let criteria = match parse_criteria(&crit_str) {
-        Some(c) => c,
-        None => {
-            return Ok(CellValue::Error("Invalid SUMIF criteria".to_string()));
-        },
-    };
+    let criteria = Condition::evaluate(ctx, current_sheet, &args[1])?;
 
+    let explicit;
     let sum_range = if args.len() == 3 {
         let sr = flatten_range_expr(ctx, current_sheet, &args[2])?;
         if sr.rows != range.rows || sr.cols != range.cols {
@@ -117,20 +109,22 @@ pub(crate) fn eval_sumif(
                 "SUMIF range and sum_range must have the same size".to_string(),
             ));
         }
-        sr
+        explicit = sr;
+        &explicit
     } else {
-        FlatRange {
-            values: range.values.clone(),
-            rows: range.rows,
-            cols: range.cols,
-        }
+        &range
     };
 
     let mut total = 0.0f64;
     for i in 0..range.values.len() {
-        if matches_criteria(&range.values[i], &criteria)
-            && let Some(n) = to_number(&sum_range.values[i])
-        {
+        if !criteria.matches(&range.values[i])? {
+            continue;
+        }
+        let target = &sum_range.values[i];
+        if matches!(target, CellValue::Error(_)) {
+            return Ok(target.clone());
+        }
+        if let Some(n) = to_number(target) {
             total += n;
         }
     }
@@ -150,18 +144,11 @@ pub(crate) fn eval_countif(
     }
 
     let range = flatten_range_expr(ctx, current_sheet, &args[0])?;
-    let crit_val = super::evaluate_expression(ctx, current_sheet, &args[1])?;
-    let crit_str = to_text(&crit_val);
-    let criteria = match parse_criteria(&crit_str) {
-        Some(c) => c,
-        None => {
-            return Ok(CellValue::Error("Invalid COUNTIF criteria".to_string()));
-        },
-    };
+    let criteria = Condition::evaluate(ctx, current_sheet, &args[1])?;
 
     let mut count = 0i64;
     for v in &range.values {
-        if matches_criteria(v, &criteria) {
+        if criteria.matches(v)? {
             count += 1;
         }
     }
@@ -181,15 +168,9 @@ pub(crate) fn eval_averageif(
     }
 
     let range = flatten_range_expr(ctx, current_sheet, &args[0])?;
-    let crit_val = super::evaluate_expression(ctx, current_sheet, &args[1])?;
-    let crit_str = to_text(&crit_val);
-    let criteria = match parse_criteria(&crit_str) {
-        Some(c) => c,
-        None => {
-            return Ok(CellValue::Error("Invalid AVERAGEIF criteria".to_string()));
-        },
-    };
+    let criteria = Condition::evaluate(ctx, current_sheet, &args[1])?;
 
+    let explicit;
     let avg_range = if args.len() == 3 {
         let ar = flatten_range_expr(ctx, current_sheet, &args[2])?;
         if ar.rows != range.rows || ar.cols != range.cols {
@@ -197,31 +178,31 @@ pub(crate) fn eval_averageif(
                 "AVERAGEIF range and average_range must have the same size".to_string(),
             ));
         }
-        ar
+        explicit = ar;
+        &explicit
     } else {
-        FlatRange {
-            values: range.values.clone(),
-            rows: range.rows,
-            cols: range.cols,
-        }
+        &range
     };
 
     let mut total = 0.0f64;
     let mut count = 0u64;
 
     for i in 0..range.values.len() {
-        if matches_criteria(&range.values[i], &criteria)
-            && let Some(n) = to_number(&avg_range.values[i])
-        {
+        if !criteria.matches(&range.values[i])? {
+            continue;
+        }
+        let target = &avg_range.values[i];
+        if matches!(target, CellValue::Error(_)) {
+            return Ok(target.clone());
+        }
+        if let Some(n) = to_number(target) {
             total += n;
             count += 1;
         }
     }
 
     if count == 0 {
-        return Ok(CellValue::Error(
-            "AVERAGEIF has no matching numeric values".to_string(),
-        ));
+        return Ok(CellValue::Error("#DIV/0!".to_string()));
     }
 
     Ok(CellValue::Float(total / count as f64))
@@ -242,7 +223,7 @@ pub(crate) fn eval_sumifs(
     let sum_range = flatten_range_expr(ctx, current_sheet, &args[0])?;
 
     let mut crit_ranges: Vec<FlatRange> = Vec::new();
-    let mut crits: Vec<Criteria> = Vec::new();
+    let mut crits: Vec<Condition> = Vec::new();
 
     let mut i = 1;
     while i + 1 < args.len() {
@@ -252,14 +233,7 @@ pub(crate) fn eval_sumifs(
                 "SUMIFS criteria ranges must have the same size as sum_range".to_string(),
             ));
         }
-        let crit_val = super::evaluate_expression(ctx, current_sheet, &args[i + 1])?;
-        let crit_str = to_text(&crit_val);
-        let c = match parse_criteria(&crit_str) {
-            Some(c) => c,
-            None => {
-                return Ok(CellValue::Error("Invalid SUMIFS criteria".to_string()));
-            },
-        };
+        let c = Condition::evaluate(ctx, current_sheet, &args[i + 1])?;
         crit_ranges.push(r);
         crits.push(c);
         i += 2;
@@ -269,12 +243,19 @@ pub(crate) fn eval_sumifs(
     for idx in 0..sum_range.values.len() {
         let mut ok = true;
         for (r, c) in crit_ranges.iter().zip(crits.iter()) {
-            if !matches_criteria(&r.values[idx], c) {
+            if !c.matches(&r.values[idx])? {
                 ok = false;
                 break;
             }
         }
-        if ok && let Some(n) = to_number(&sum_range.values[idx]) {
+        if !ok {
+            continue;
+        }
+        let target = &sum_range.values[idx];
+        if matches!(target, CellValue::Error(_)) {
+            return Ok(target.clone());
+        }
+        if let Some(n) = to_number(target) {
             total += n;
         }
     }
@@ -296,7 +277,7 @@ pub(crate) fn eval_countifs(
 
     let first_range = flatten_range_expr(ctx, current_sheet, &args[0])?;
     let mut crit_ranges: Vec<FlatRange> = Vec::new();
-    let mut crits: Vec<Criteria> = Vec::new();
+    let mut crits: Vec<Condition> = Vec::new();
 
     let mut i = 0;
     while i + 1 < args.len() {
@@ -310,14 +291,7 @@ pub(crate) fn eval_countifs(
                 "COUNTIFS criteria ranges must all have the same size".to_string(),
             ));
         }
-        let crit_val = super::evaluate_expression(ctx, current_sheet, &args[i + 1])?;
-        let crit_str = to_text(&crit_val);
-        let c = match parse_criteria(&crit_str) {
-            Some(c) => c,
-            None => {
-                return Ok(CellValue::Error("Invalid COUNTIFS criteria".to_string()));
-            },
-        };
+        let c = Condition::evaluate(ctx, current_sheet, &args[i + 1])?;
         crit_ranges.push(r);
         crits.push(c);
         i += 2;
@@ -327,7 +301,7 @@ pub(crate) fn eval_countifs(
     for idx in 0..first_range.values.len() {
         let mut ok = true;
         for (r, c) in crit_ranges.iter().zip(crits.iter()) {
-            if !matches_criteria(&r.values[idx], c) {
+            if !c.matches(&r.values[idx])? {
                 ok = false;
                 break;
             }
@@ -353,7 +327,7 @@ pub(crate) fn eval_averageifs(
 
     let avg_range = flatten_range_expr(ctx, current_sheet, &args[0])?;
     let mut crit_ranges: Vec<FlatRange> = Vec::new();
-    let mut crits: Vec<Criteria> = Vec::new();
+    let mut crits: Vec<Condition> = Vec::new();
 
     let mut i = 1;
     while i + 1 < args.len() {
@@ -363,14 +337,7 @@ pub(crate) fn eval_averageifs(
                 "AVERAGEIFS criteria ranges must have the same size as average_range".to_string(),
             ));
         }
-        let crit_val = super::evaluate_expression(ctx, current_sheet, &args[i + 1])?;
-        let crit_str = to_text(&crit_val);
-        let c = match parse_criteria(&crit_str) {
-            Some(c) => c,
-            None => {
-                return Ok(CellValue::Error("Invalid AVERAGEIFS criteria".to_string()));
-            },
-        };
+        let c = Condition::evaluate(ctx, current_sheet, &args[i + 1])?;
         crit_ranges.push(r);
         crits.push(c);
         i += 2;
@@ -382,21 +349,26 @@ pub(crate) fn eval_averageifs(
     for idx in 0..avg_range.values.len() {
         let mut ok = true;
         for (r, c) in crit_ranges.iter().zip(crits.iter()) {
-            if !matches_criteria(&r.values[idx], c) {
+            if !c.matches(&r.values[idx])? {
                 ok = false;
                 break;
             }
         }
-        if ok && let Some(n) = to_number(&avg_range.values[idx]) {
+        if !ok {
+            continue;
+        }
+        let target = &avg_range.values[idx];
+        if matches!(target, CellValue::Error(_)) {
+            return Ok(target.clone());
+        }
+        if let Some(n) = to_number(target) {
             total += n;
             count += 1;
         }
     }
 
     if count == 0 {
-        return Ok(CellValue::Error(
-            "AVERAGEIFS has no matching numeric values".to_string(),
-        ));
+        return Ok(CellValue::Error("#DIV/0!".to_string()));
     }
 
     Ok(CellValue::Float(total / count as f64))
@@ -564,7 +536,7 @@ mod tests {
         let args = vec![range_expr("Sheet1", 1, 1, 1, 2), str_expr(">100")];
         let result = eval_averageif(ctx, "Sheet1", &args).unwrap();
         match result {
-            CellValue::Error(e) => assert!(e.contains("no matching")),
+            CellValue::Error(e) => assert_eq!(e, "#DIV/0!"),
             _ => panic!("Expected Error result"),
         }
     }

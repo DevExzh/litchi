@@ -31,6 +31,9 @@ pub(super) fn eval_function(
 }
 
 #[cfg(test)]
+mod arguments;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine::test_helpers::TestEngine;
@@ -738,15 +741,9 @@ mod tests {
     fn test_eval_function_mround() {
         let engine = TestEngine::new();
         let ctx = engine.ctx();
-        // Test calling MROUND function through dispatch
-        // MROUND(10, 3) = 12 (implementation rounds to 12)
         let args = vec![num_expr(10.0), num_expr(3.0)];
         let result = eval_function(ctx, "Sheet1", "MROUND", &args).unwrap();
-        match result {
-            CellValue::Int(v) => assert_eq!(v, 12),
-            CellValue::Float(v) => assert!((v - 12.0).abs() < 1e-9),
-            _ => panic!("Expected 12, got {:?}", result),
-        }
+        assert_eq!(result, CellValue::Int(9));
     }
 
     #[test]
