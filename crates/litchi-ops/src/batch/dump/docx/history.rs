@@ -187,6 +187,66 @@ struct Step {
     least: usize,
 }
 
+/// The table writer creates a grid and an empty paragraph in every cell.
+/// In a new document the default widths have at most four decimal digits.
+/// Recurring single-property edits then add just their own markup.
+fn table_markup(item: &BatchItem<'_>) -> Option<usize> {
+    use crate::{Key, PropValue};
+    let props = item.props.as_ref()?;
+    if is(item, &["table"]) && props.len() == 2 {
+        let count = |key| match props.get(Key::wire(key))? {
+            PropValue::Int(n) => usize::try_from(*n).ok(),
+            _ => None,
+        };
+        let (rows, cols) = (count("rows")?, count("cols")?);
+        let cell = r#"<w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr><w:p/></w:tc>"#;
+        let grid = r#"<w:gridCol w:w="9360"/>"#;
+        let row = cell
+            .len()
+            .checked_mul(cols)?
+            .checked_add("<w:tr></w:tr>".len())?;
+        return 1024usize
+            .checked_add(grid.len().checked_mul(cols)?)?
+            .checked_add(row.checked_mul(rows)?);
+    }
+    if item.command == "set" && props.len() == 1 && item.path.as_deref()?.contains("/tc[") {
+        if let Some(value) = props.get(Key::wire("valign"))
+            && matches!(value.as_text(), Some("center" | "top" | "bottom"))
+        {
+            return Some(r#"<w:vAlign w:val="center"/>"#.len());
+        }
+        if matches!(props.get(Key::wire("snapToGrid")), Some(PropValue::Bool(_))) {
+            return Some(
+                r#"<w:p><w:pPr><w:snapToGrid w:val="0"/></w:pPr></w:p>"#.len() - EMPTY.len(),
+            );
+        }
+    }
+    None
+}
+
+fn steps(items: &[BatchItem<'_>]) -> Vec<Step> {
+    let mut formatted = None;
+    items
+        .iter()
+        .map(|item| {
+            let mut step = Step::read(item);
+            // The first run can turn <w:p/> into a pair of tags unless a
+            // preceding paragraph edit has already paid for the end tag.
+            if is(item, &["run"])
+                && item.parent.as_deref() != formatted
+                && item
+                    .parent
+                    .as_deref()
+                    .is_some_and(|path| path.contains("/tc["))
+            {
+                step.most = step.most.plus(AppendSize::at_most(0, 0, EMPTY.len()));
+            }
+            formatted = item.path.as_deref();
+            step
+        })
+        .collect()
+}
+
 impl Step {
     /// The conditions and the markup of the append code itself: [`Item`] and
     /// [`Cell`] decide what joins a run, and the size is that of the native
@@ -199,7 +259,8 @@ impl Step {
             least: 0,
         };
         if !is(item, &["paragraph", "run"]) {
-            step.most = added(item);
+            step.most =
+                table_markup(item).map_or_else(|| added(item), |n| AppendSize::at_most(0, 0, n));
             return step;
         }
         step.kind = Kind::Inserts;
@@ -337,7 +398,7 @@ pub(super) fn fits(
     if ceiling(items, ordinary, stories) <= limit {
         return true;
     }
-    let steps: Vec<_> = items[..ordinary].iter().map(Step::read).collect();
+    let steps = steps(&items[..ordinary]);
     let (main, alone) = separate(&steps);
     let import = import(main, items.len() - ordinary, stories);
     (atomic(&steps).saturating_add(import) <= limit || uncertain(BatchMode::Atomic))
