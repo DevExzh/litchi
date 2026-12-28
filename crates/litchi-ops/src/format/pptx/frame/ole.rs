@@ -96,12 +96,21 @@ pub(in crate::format::pptx) struct Metadata {
 impl Metadata {
     pub(in crate::format::pptx) fn read(file: &Pptx, tree: &TreeItem) -> Result<Self> {
         let shape = tree.handle.view();
-        let relationship = litchi_pptx::shape::raw::payload(shape)
-            .ok()
-            .flatten()
+        let payload = litchi_pptx::shape::raw::payload(shape).ok().flatten();
+        let relationship = payload
             .and_then(|p| p.relationship_id().ok())
             .map(|s| s.into_owned());
-        let mut reader = quick_xml::Reader::from_reader(shape.xml()?);
+        // The scene already resolved r:id to the real p:oleObj. Start at
+        // that tag, skipping unrelated extensions with the same local name.
+        // Without a relationship an incomplete frame can still name a program.
+        let xml = shape.xml()?;
+        let start = shape.span()?.start();
+        let tag = payload
+            .and_then(|p| p.span().start().checked_sub(start))
+            .and_then(|end| xml.get(..end as usize))
+            .and_then(|before| memchr::memrchr(b'<', before))
+            .unwrap_or(0);
+        let mut reader = quick_xml::Reader::from_reader(&xml[tag..]);
         let program = loop {
             use quick_xml::events::Event;
             match reader.read_event() {

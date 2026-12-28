@@ -486,3 +486,15 @@ fn restored_previews_do_not_reuse_an_existing_drawing_id() {
     let other = next.remove(OBJECT).unwrap();
     assert_eq!(value(&other, "progId"), "Package");
 }
+
+#[test]
+fn only_the_relationship_owning_object_supplies_the_program() {
+    let file = edit_slide(&add(&slide(), TEXT), |xml| {
+        *xml = xml.replacen(
+            "<p:oleObj ",
+            r#"<v:oleObj xmlns:v="urn:vendor" progId="Vendor.Info"/><p:oleObj "#,
+            1,
+        );
+    });
+    assert_eq!(value(&file, "progId"), "Package");
+}
