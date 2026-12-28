@@ -179,10 +179,26 @@ fn level_paragraph_properties_and_marker_fonts_have_different_scopes() {
         style.size,
         Some((properties::HalfPoints(30), Source::Style("Body")))
     );
+    assert_eq!(style.before, Some((400, Source::Level(8, 0))));
     assert_eq!(style.after, Some((260, Source::Level(8, 0))));
     let mut paragraph = properties::Paragraph::default();
     paragraph.style = Some("Body".into());
     paragraph.numbering.get_or_insert_default().id = Some(7);
     let text = resolver.resolve(&paragraph, None, None, Some(&numbers));
     assert_eq!(text.before, Some((400, Source::Level(8, 0))));
+    paragraph.style = Some("Listed".into());
+    paragraph.numbering.get_or_insert_default().id = Some(0);
+    let unlisted = resolver.resolve(&paragraph, None, None, Some(&numbers));
+    assert_eq!(unlisted.before, style.before);
+}
+
+#[test]
+fn theme_luminance_and_direct_color_fallbacks() {
+    let file = document(
+        r#"<w:p><w:r><w:rPr><w:rStyle w:val="Shade"/></w:rPr><w:t>A</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Tint"/></w:rPr><w:t>B</w:t></w:r></w:p>"#,
+        r#"<w:style w:type="character" w:styleId="Shade"><w:rPr><w:color w:val="FFFFFF" w:themeColor="accent1" w:themeShade="80"/></w:rPr></w:style>
+        <w:style w:type="character" w:styleId="Tint"><w:rPr><w:color w:val="FFFFFF" w:themeColor="accent1" w:themeTint="80"/></w:rPr></w:style>"#,
+    );
+    assert_value(&file, RUN, "effective.color", "#244061");
+    assert_value(&file, "/body/p[1]/r[2]", "effective.color", "#A6BFDD");
 }

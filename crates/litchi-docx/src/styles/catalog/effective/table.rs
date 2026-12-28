@@ -101,7 +101,7 @@ impl Resolver {
         let t = cell.table;
         let chain = self.chain(t.style.as_deref(), Type::Table);
         let base = out.toggles();
-        self.apply(out, chain);
+        self.apply(out, chain, None);
         let regions = |i: usize| {
             self.styles[i]
                 .table

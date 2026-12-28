@@ -230,13 +230,18 @@ impl Resolver {
         })
     }
 
-    fn apply<'a>(&'a self, out: &mut Resolved<'a>, chain: &[usize]) {
+    fn apply<'a>(&'a self, out: &mut Resolved<'a>, chain: &[usize], numbers: Option<&Numbering>) {
         let Some(c) = self.catalog.as_ref() else {
             return;
         };
         let base = out.toggles();
-        for &i in chain {
+        for (at, &i) in chain.iter().enumerate() {
             let layer = self.layer(c, i);
+            // Word overlays level pPr where the style first names that
+            // list, before applying the style's own paragraph properties.
+            if let Some(num) = layer.paragraph.numbering {
+                self.numbering(out, &chain[..at], num, numbers);
+            }
             let src = Source::Style(c.entries[i].id());
             out.paragraph(&layer.paragraph, src);
             out.run(&layer.run, src, &self.theme, base);
@@ -261,8 +266,7 @@ impl Resolver {
                 );
             }
         }
-        self.numbering(&mut out, chain, None, numbers);
-        self.apply(&mut out, chain);
+        self.apply(&mut out, chain, numbers);
         Some(out)
     }
 
@@ -293,18 +297,16 @@ impl Resolver {
             self.table(&mut out, cell);
         }
         let chain = self.chain(p.style.as_deref(), Type::Paragraph);
-        if p.numbering.is_none() {
-            self.numbering(&mut out, chain, None, numbers);
-        }
-        self.apply(&mut out, chain);
+        self.apply(&mut out, chain, numbers);
         self.apply(
             &mut out,
             self.chain(r.and_then(|r| r.style.as_deref()), Type::Character),
+            None,
         );
         // An explicitly applied list overrides the paragraph style's spacing
         // and alignment. Direct paragraph properties still win.
-        if p.numbering.is_some() {
-            self.numbering(&mut out, chain, p.numbering, numbers);
+        if let Some(num) = p.numbering {
+            self.numbering(&mut out, chain, num, numbers);
         }
         out.paragraph(p, Source::Direct);
         if let Some(r) = r {
@@ -317,21 +319,20 @@ impl Resolver {
         &self,
         out: &mut Resolved<'_>,
         chain: &[usize],
-        direct: Option<properties::Numbering>,
+        direct: properties::Numbering,
         numbers: Option<&Numbering>,
     ) {
         let Some(numbers) = numbers else { return };
-        let inherited = self.catalog.as_ref().and_then(|c| {
-            chain
-                .iter()
-                .rev()
-                .find_map(|&i| self.layer(c, i).paragraph.numbering)
-        });
-        let id = direct.and_then(|n| n.id).or_else(|| inherited?.id);
-        let level = direct
-            .and_then(|n| n.level)
-            .or_else(|| inherited?.level)
-            .unwrap_or(0);
+        let inherited = || {
+            self.catalog.as_ref().and_then(|c| {
+                chain
+                    .iter()
+                    .rev()
+                    .find_map(|&i| self.layer(c, i).paragraph.numbering)
+            })
+        };
+        let id = direct.id.or_else(|| inherited()?.id);
+        let level = direct.level.or_else(|| inherited()?.level).unwrap_or(0);
         if let Some(id) = id.filter(|id| *id != 0)
             && let Some(def) = numbers.num(id).and_then(|n| n.abstract_num_id())
             && let Some(lvl) = numbers.level_of(id, level)

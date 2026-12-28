@@ -56,7 +56,8 @@ impl Theme {
             l * scale
         };
         let ratio = target.min(255. - target) / l.min(255. - l).max(f64::EPSILON);
-        HexColor::Rgb(channels.map(|v| (target + (f64::from(v) - l) * ratio).round() as u8))
+        // Word truncates the transformed channels when storing w:val.
+        HexColor::Rgb(channels.map(|v| (target + (f64::from(v) - l) * ratio) as u8))
     }
 }
 
