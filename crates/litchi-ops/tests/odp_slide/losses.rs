@@ -99,3 +99,23 @@ fn simple_note_links_replay_without_a_loss_warning() {
         );
     }
 }
+
+#[test]
+fn shared_latin_font_does_not_spread_to_other_scripts() {
+    let data=FLAT.replace("</office:automatic-styles>",r#"<style:style style:name="L" style:family="text"><style:text-properties fo:font-family="Georgia"/></style:style></office:automatic-styles>"#)
+    .replace(">Speak<",r#"><text:span text:style-name="L">文</text:span><text:span text:style-name="L">Word</text:span><"#);
+    for file in presentations(&data) {
+        let deck = replay(&file);
+        let path = "/slide[1]/notes/paragraph[1]/run[1]";
+        check(&deck, path, "font.latin", "Georgia");
+        assert!(
+            !deck
+                .get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| matches!(p.key(), "font.ea" | "font.cs"))
+        );
+    }
+}

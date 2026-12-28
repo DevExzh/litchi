@@ -316,6 +316,12 @@ fn formatted(
 ) -> super::Result<()> {
     let paragraph = crate::node::Node::Odp(para.clone());
     let mut props = out.props(&paragraph, ElementKind::Paragraph, Command::Set, &[])?;
+    // The paragraph shortcut writes all scripts. Keep Latin font
+    // assignments on the runs, including an inherited font on plain text.
+    let latin = props.get(crate::Key::wire("font")).is_some();
+    if latin {
+        props.retain(&mut |key, _| key != "font");
+    }
     if p.text().contains(['\r', '\n']) {
         return Err(crate::Error::new(
             crate::Code::UnsupportedProperty,
@@ -324,9 +330,11 @@ fn formatted(
     }
     let runs = p.runs();
     replay_text(para.file(), Kind::Paragraph, &props)?;
-    if !runs.iter().any(|r| {
-        r.style_name().is_some() || r.link_text_style_name().is_some() || link(r).is_some()
-    }) {
+    if !latin
+        && !runs.iter().any(|r| {
+            r.style_name().is_some() || r.link_text_style_name().is_some() || link(r).is_some()
+        })
+    {
         out.set(path, props);
         return Ok(());
     }
