@@ -119,3 +119,37 @@ fn validation_replaces_the_aliased_binding_of_just_one_cell() {
         Some("B1")
     );
 }
+
+#[test]
+fn validation_definitions_use_the_table_namespace_even_under_a_rebinding() {
+    for root in [true, false] {
+        let shadow = r#"xmlns:table="urn:foreign""#;
+        let (doc, parent) = if root { (shadow, "") } else { ("", shadow) };
+        let xml = format!(
+            r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:t="{TABLENS}" {doc} office:version="1.3"><office:body><office:spreadsheet {parent}><t:table t:name="S"><t:table-row t:number-rows-repeated="3"><t:table-cell t:number-columns-repeated="4"/></t:table-row></t:table></office:spreadsheet></office:body></office:document-content>"#
+        );
+        let mut file = packed(&xml).must();
+        for (index, range) in [(1, "B2:C2"), (2, "A1")] {
+            file = file
+                .add(
+                    format!("/S/{range}").as_str(),
+                    super::NewNode::wire("dataValidation")
+                        .prop(Key::wire("type"), "whole")
+                        .prop(Key::wire("operator"), "between")
+                        .prop(Key::wire("formula1"), "1")
+                        .prop(Key::wire("formula2"), "9"),
+                )
+                .must()
+                .file;
+            let xml = part(&file, "content.xml");
+            check(&xml);
+            let path = format!("/S/dataValidation[{index}]");
+            assert_eq!(super::prop(&file, &path, "ref").as_deref(), Some(range));
+            assert_eq!(super::prop(&file, &path, "formula2").as_deref(), Some("9"));
+            file = file
+                .set(&path, props! { Key::wire("formula2") => "17" })
+                .must();
+            assert_eq!(super::prop(&file, &path, "formula2").as_deref(), Some("17"));
+        }
+    }
+}

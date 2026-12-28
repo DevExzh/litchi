@@ -2182,7 +2182,7 @@ pub(crate) fn add_validation(
         number += 1;
     }
     let name = format!("val{number}");
-    let markup = bind(validation_markup(&name, sheet, spec), &xml, "text", TEXT);
+    let markup = validation_markup(&name, sheet, spec);
     let mut edits = set_cell_attribute(
         &xml,
         &spans,
@@ -2194,6 +2194,7 @@ pub(crate) fn add_validation(
     match container {
         Some(container) if !is_self_closing_span(&xml, &spans[container])? => {
             let at = spans[container].close_start;
+            let markup = attributes::validation(&xml, &spans, container, markup)?;
             edits.push((at..at, markup.into_bytes()));
         },
         Some(_) => return invalid("ODS content-validations container is empty"),
@@ -2212,17 +2213,13 @@ pub(crate) fn add_validation(
                 .map(|span| span.start)
                 .min()
                 .unwrap_or(spans[spreadsheet].close_start);
-            let markup = bind(
-                bind(
-                    format!("<table:content-validations>{markup}</table:content-validations>"),
-                    &xml,
-                    "table",
-                    TABLE,
-                ),
+            let markup = bind(markup, &xml, "text", TEXT);
+            let markup = attributes::validation(
                 &xml,
-                "text",
-                TEXT,
-            );
+                &spans,
+                spreadsheet,
+                format!("<table:content-validations>{markup}</table:content-validations>"),
+            )?;
             edits.push((at..at, markup.into_bytes()));
         },
     }
@@ -2261,16 +2258,15 @@ pub(crate) fn set_validation(
             "an ODS validation another sheet binds is not rewritten",
         )));
     }
-    let markup = bind(
-        validation_markup(&held.name, sheet, spec),
+    let markup = attributes::validation(
         &xml,
-        "text",
-        TEXT,
-    );
-    let mut edits = vec![(
-        spans[definition].start..spans[definition].end,
-        markup.into_bytes(),
-    )];
+        &spans,
+        spans[definition]
+            .parent
+            .ok_or_else(|| invalid_error("missing ODS validation container"))?,
+        validation_markup(&held.name, sheet, spec),
+    )?
+    .into_bytes();
     if spec.ranges != held.ranges {
         // Rebind: clear the old cells, then bind the new ones.
         let cleared = splice_part(
@@ -2302,20 +2298,11 @@ pub(crate) fn set_validation(
             "table:content-validation-name",
             Some(&held.name),
         )?;
-        edits.push((
-            spans[definition].start..spans[definition].end,
-            bind(
-                validation_markup(&held.name, sheet, spec),
-                &xml,
-                "text",
-                TEXT,
-            )
-            .into_bytes(),
-        ));
+        edits.push((spans[definition].start..spans[definition].end, markup));
         return splice_part(&cleared, "content.xml", edits, max_output);
     }
-    edits.truncate(1);
-    splice_part(source, "content.xml", edits, max_output)
+    let range = spans[definition].start..spans[definition].end;
+    splice_part(source, "content.xml", vec![(range, markup)], max_output)
 }
 
 fn used_elsewhere(xml: &str, spans: &[Span], table: usize, name: &str) -> bool {

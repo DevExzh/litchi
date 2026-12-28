@@ -54,3 +54,20 @@ pub(super) fn grid_markup(scope: &AttributeScope, markup: String) -> String {
     }
     out
 }
+
+// A newly written rule uses canonical table and text names. Its parent
+// can shadow either declaration, even when the root uses both normally.
+pub(super) fn validation(
+    xml: &str,
+    spans: &[Span],
+    parent: usize,
+    mut markup: String,
+) -> Result<String> {
+    let bindings = scope(xml, spans, parent)?;
+    for (prefix, uri) in [("table", TABLE), ("text", super::TEXT)] {
+        if bindings.prefix(uri) != Some(prefix) {
+            markup = super::bind_local(markup, prefix, uri);
+        }
+    }
+    Ok(markup)
+}
