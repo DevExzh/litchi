@@ -35,12 +35,13 @@ pub(super) fn rebound(name: &str) -> crate::Error {
 pub(super) fn original(props: &Props<'_>, adding: bool) -> Result<()> {
     for (key, _) in props {
         let name = key.as_str();
-        if !name.eq_ignore_ascii_case("text")
-            && !(adding && name.eq_ignore_ascii_case("author"))
-            && (name.eq_ignore_ascii_case("resolved")
-                || spec::COMMENT_PROPS
-                    .iter()
-                    .any(|p| p.name.eq_ignore_ascii_case(name)))
+        if name.eq_ignore_ascii_case("text") || adding && name.eq_ignore_ascii_case("author") {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("resolved")
+            || spec::COMMENT_PROPS
+                .iter()
+                .any(|p| p.name.eq_ignore_ascii_case(name))
         {
             return Err(rebound(name));
         }
