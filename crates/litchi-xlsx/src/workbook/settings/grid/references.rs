@@ -211,7 +211,11 @@ impl Shift<'_> {
                 };
                 blocked |= !known(a)
                     || !known(b)
-                    || super::markup::references_sheet(&reference.scope, ctx.sheets, ctx.index);
+                    || super::markup::references_sheet(
+                        &reference.scope,
+                        &ctx.book.inner.sheets,
+                        ctx.index,
+                    );
                 return;
             }
             // A relative defined name denotes an offset at its caller, not a

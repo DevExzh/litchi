@@ -9,7 +9,7 @@ use litchi_spreadsheet_drawing::grid;
 use std::sync::Arc;
 
 pub(super) struct Context<'a> {
-    pub sheets: &'a [Arc<SheetData>],
+    pub book: &'a crate::workbook::Workbook,
     pub index: usize,
     pub catalog: Vec<&'a str>,
 }
@@ -52,6 +52,17 @@ pub(super) fn check_parts(
     let moves = |area| shift.moves(area);
     for part in opc.iter_parts() {
         let ty = part.content_type();
+        if shift.band.is_some() {
+            use litchi_opc::constants::content_type as ct;
+            match ty {
+                ct::SML_PIVOT_CACHE_DEFINITION => {
+                    shift.pivot_source(opc.get_part(part.partname())?.blob())?;
+                    continue;
+                },
+                ct::SML_PIVOT_TABLE | ct::SML_PIVOT_CACHE_RECORDS => continue,
+                _ => {},
+            }
+        }
         if shift.band.is_some()
             && matches!(
                 ty,

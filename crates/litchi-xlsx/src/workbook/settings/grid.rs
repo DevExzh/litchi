@@ -10,6 +10,7 @@ mod body;
 mod deletions;
 mod groups;
 mod markup;
+mod pivots;
 mod references;
 mod related;
 mod rules;
@@ -172,7 +173,7 @@ impl Package {
             _ => None,
         };
         let context = band.map(|_| markup::Context {
-            sheets,
+            book,
             index: sheet,
             catalog: sheets.iter().map(|s| s.name.as_str()).collect(),
         });
@@ -205,6 +206,10 @@ impl Package {
         for rel in self.opc().get_part(owner)?.rels().iter() {
             match rel.reltype().rsplit('/').next().unwrap_or_default() {
                 "hyperlink" | "printerSettings" => {},
+                "pivotTable" if band.is_some() => {
+                    let part = self.opc().get_part(&rel.target_partname()?)?;
+                    shift.pivot_location(part.blob())?;
+                },
                 "table" | "comments" | "vmlDrawing" | "drawing"
                     if band.is_some() && live.is_empty() => {},
                 "table" => return Err(unsupported("cannot shift a worksheet table")),

@@ -332,20 +332,20 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
 // Keep only the field names and source. The full cache reader also
 // materializes every shared item, which a report never needs.
 #[derive(Default)]
-struct Cache {
+pub(crate) struct Cache {
     groups: bool,
     root: usize,
     fields: Vec<String>,
     refresh_on_load: bool,
     enable_refresh: bool,
-    worksheet: bool,
-    linked: bool,
-    source_ref: Option<String>,
-    source_worksheet: Option<String>,
-    source_name: Option<String>,
+    pub(crate) worksheet: bool,
+    pub(crate) linked: bool,
+    pub(crate) source_ref: Option<String>,
+    pub(crate) source_worksheet: Option<String>,
+    pub(crate) source_name: Option<String>,
 }
 
-fn cache_metadata(xml: &[u8]) -> Result<Cache> {
+pub(crate) fn cache_metadata(xml: &[u8]) -> Result<Cache> {
     use super::validation::{mark_once, optional_bool};
     let mut cache = Cache::default();
     let mut source = false;

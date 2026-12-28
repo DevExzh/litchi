@@ -599,3 +599,40 @@ fn three_dimensional_sums_only_block_shifts_within_the_span() {
     );
     assert!(file.apply(shift("/Other/B3", "up")).is_err());
 }
+
+fn distant_shift(path: &str, sheet: usize) {
+    let book = litchi_ops::open_bytes(
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data")
+                .join(path),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let root = format!("/sheet[{sheet}]");
+    let book = book
+        .set(&format!("{root}/ZZ901"), props! {Key::wire("value")=>5})
+        .unwrap();
+    for (at, dir) in [("ZZ900", "up"), ("ZY901", "left")] {
+        let path = format!("{root}/{at}");
+        let moved = book
+            .apply(shift(&path, dir))
+            .unwrap_or_else(|err| panic!("{path}: {err}"));
+        assert_eq!(text(moved.file(), &path).as_deref(), Some("5"));
+    }
+}
+
+#[test]
+fn pivots_only_block_shifts_through_their_source_or_location() {
+    distant_shift("ooxml/xlsx/Pivot1_Row.xlsx", 1);
+    distant_shift("ooxml/xlsx/Pivot1_Row.xlsx", 2);
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/ooxml/xlsx/Pivot1_Row.xlsx").to_vec(),
+    )
+    .unwrap();
+    for path in ["/Sheet1/A3", "/Sheet2/A3"] {
+        let error = file.apply(shift(path, "up")).unwrap_err();
+        assert!(error.message().contains("pivot"), "{error}");
+    }
+}
