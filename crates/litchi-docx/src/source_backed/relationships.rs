@@ -42,23 +42,12 @@ impl Package {
                 })
             })?;
             let Some(name) = name else { return Ok(None) };
-            let (content_type, size) = match &self.effective {
-                Some(topology) => match topology.part(&name) {
-                    Ok(part) => (
-                        part.content_type().to_owned(),
-                        part.data()?.as_bytes().len() as u64,
-                    ),
-                    Err(_) => return Ok(None),
-                },
-                None => match self.source_backed_package()?.part(&name) {
-                    Ok(part) => (
-                        part.content_type().to_owned(),
-                        part.declared_uncompressed_size()?,
-                    ),
-                    Err(_) => return Ok(None),
-                },
+            use litchi_ooxml_common::embedded;
+            let info = match &self.effective {
+                Some(topology) => embedded::prepared_part_info(topology, &name)?,
+                None => embedded::source_part_info(self.source_backed_package()?, &name)?,
             };
-            Ok(Some(EmbeddedPart { content_type, size }))
+            Ok(info.map(|(content_type, size)| EmbeddedPart { content_type, size }))
         })
     }
 }

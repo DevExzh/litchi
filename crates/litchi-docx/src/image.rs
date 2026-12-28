@@ -72,6 +72,7 @@ pub struct InlineImage {
     crop: Option<[i32; 4]>,
     /// Relationship ID referencing the image part (e.g., "rId5")
     r_embed: String,
+    drawing_id: Option<u32>,
 
     /// Image description/alt text
     description: String,
@@ -117,6 +118,7 @@ impl InlineImage {
             floating: None,
             crop: None,
             r_embed,
+            drawing_id: None,
             description,
             name,
             width_emu,
@@ -150,6 +152,12 @@ impl InlineImage {
     #[must_use]
     pub const fn crop(&self) -> Option<[i32; 4]> {
         self.crop
+    }
+
+    /// The drawing identifier on the enclosing WordprocessingML `wp:docPr`.
+    #[must_use]
+    pub const fn drawing_id(&self) -> Option<u32> {
+        self.drawing_id
     }
 
     /// Get the relationship ID for this image.
@@ -333,6 +341,7 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
     let mut description = String::new();
     let mut name = String::new();
     let mut r_embed = String::new();
+    let mut drawing_id = None;
 
     loop {
         let event = reader.read_event();
@@ -362,6 +371,7 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                         description.clear();
                         name.clear();
                         r_embed.clear();
+                        drawing_id = None;
                         link = None;
                         decorative = false;
                     },
@@ -389,6 +399,15 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                         // <wp:docPr id="1" name="Picture" descr="Description"/>
                         for attr in first_wins(&e).flatten() {
                             match attr.key.as_ref() {
+                                b"id" => {
+                                    drawing_id = attr
+                                        .decoded_and_normalized_value(
+                                            quick_xml::XmlVersion::Implicit1_0,
+                                            reader.decoder(),
+                                        )
+                                        .ok()
+                                        .and_then(|id| id.trim().parse().ok());
+                                },
                                 b"name" => {
                                     if let Ok(s) = std::str::from_utf8(&attr.value) {
                                         name = quick_xml::escape::unescape(s)
@@ -492,6 +511,7 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                                 description.clone(),
                                 name.clone(),
                             );
+                            image.drawing_id = drawing_id;
                             image.floating = floating;
                             image.crop = crop;
                             image.link = link.take();

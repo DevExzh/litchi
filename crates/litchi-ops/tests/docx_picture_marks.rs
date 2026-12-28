@@ -444,3 +444,30 @@ fn undo_restores_the_file() {
         assert_eq!(undone.to_bytes().unwrap(), before);
     }
 }
+
+#[test]
+fn picture_details_follow_the_drawing_and_its_embedded_fallback() {
+    let file = add(
+        &sample(),
+        "/body/p[1]",
+        "picture",
+        &[("src", SVG), ("fallback", PNG)],
+    );
+    for file in [
+        file.clone(),
+        litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap(),
+    ] {
+        assert_eq!(value(&file, PICTURE, "id").as_deref(), Some("1"));
+        assert_eq!(
+            value(&file, PICTURE, "contentType").as_deref(),
+            Some("image/png")
+        );
+        assert_eq!(value(&file, PICTURE, "fileSize").as_deref(), Some("75"));
+        let nodes = file
+            .query("picture[fileSize=75]")
+            .unwrap()
+            .collect::<litchi_ops::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(nodes.len(), 1);
+    }
+}
