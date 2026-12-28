@@ -216,3 +216,44 @@ fn notes_in_cells_and_in_the_following_paragraph_stay_with_their_hosts() {
         }
     }
 }
+
+#[test]
+fn compare_notes_in_reference_order_and_name_each_unreferenced_definition() {
+    use litchi_convert::{Category, Location, Story};
+    for (kind, story) in [
+        (NoteKind::Footnote, Story::Footnote),
+        (NoteKind::Endnote, Story::Endnote),
+    ] {
+        let mut model = notes(kind, &[&["First"], &["Second"]]);
+        model.body.reverse();
+        let source = docx(&model);
+        model.body.pop();
+        let orphan = docx(&model);
+        for target in [
+            FileFormat::Doc,
+            #[cfg(feature = "odt")]
+            FileFormat::Odt,
+            #[cfg(feature = "rtf")]
+            FileFormat::Rtf,
+        ] {
+            let strict = Options::new().on_loss(OnLoss::Fail);
+            let result = convert(&source, target, &strict).unwrap();
+            assert_eq!(
+                bodies(&readback(&result.output)),
+                [["Second"], ["First"]],
+                "{target:?} {kind:?}"
+            );
+            let result = convert(&orphan, target, &Options::new()).unwrap();
+            assert!(
+                result
+                    .report
+                    .findings_in(Category::FootnotesEndnotes)
+                    .any(|f| f.location == Location::Note { story, index: 0 }),
+                "{target:?} {kind:?} {:?}",
+                result.report.findings()
+            );
+            assert_eq!(result.report.findings_in(Category::Text).count(), 0);
+            assert!(convert(&orphan, target, &strict).is_err());
+        }
+    }
+}

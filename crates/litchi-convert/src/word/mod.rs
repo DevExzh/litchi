@@ -16,6 +16,7 @@ mod from_doc;
 #[cfg(any(feature = "rtf", feature = "odt"))]
 mod highlight;
 mod loss;
+mod note_order;
 #[cfg(feature = "odt")]
 mod odt;
 #[cfg(any(feature = "odt", feature = "rtf"))]
@@ -246,7 +247,11 @@ fn audit_source_doc_shape(
         let target_content = compose_story_content(target, story);
         let source_content =
             cached_text.unwrap_or_else(|| doc_story_content(&source, source_story));
-        record_story_loss(story, &source_content, &target_content, recorder)?;
+        if matches!(story, Story::Footnote | Story::Endnote) {
+            record_text_loss(story, source_content, target_content, recorder)?;
+        } else {
+            record_story_loss(story, &source_content, &target_content, recorder)?;
+        }
     }
     let mut target_header_footer = compose_header_footer_content(target, Story::Header);
     target_header_footer.push_str(&compose_header_footer_content(target, Story::Footer));
@@ -316,10 +321,11 @@ fn read_docx(
     source: &litchi_docx::Package,
     recorder: &mut Recorder<'_>,
 ) -> Result<model::Composition> {
-    let (document, resources, notices) =
+    let (mut document, resources, notices) =
         litchi_docx::compose::read_with_resources(source, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
+    note_order::order(&mut document, recorder)?;
     bridge::count(&document, recorder);
     Ok((document, resources))
 }
@@ -381,10 +387,11 @@ fn audit_compose_shape(
 
     #[cfg(test)]
     OUTPUT_READS.with(|reads| reads.set(reads.get() + 1));
-    let (target, notices) =
+    let (mut target, notices) =
         litchi_docx::compose::read_for_verification(package, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
+    note_order::order(&mut target, recorder)?;
     for (story, text) in stories.into_iter().zip(expected) {
         record_written_loss(story, &text, &written_text(&target, story), recorder)?;
     }
@@ -495,6 +502,7 @@ fn audit_doc_shape(
             let mut content = String::new();
             // Each written note has its own field scope and text range.
             for text in document.note_texts_for_conversion(target_story) {
+                content.push('\u{2}');
                 append_doc_text(text, &mut Vec::new(), &mut content);
             }
             content
@@ -565,7 +573,8 @@ fn record_text_loss(
 }
 
 /// Records a text loss when the package written from a model does not read
-/// back as the same text, in the same order. The text is compared as
+/// back as the same text, in the same order. Compare notes exactly,
+/// including each body delimiter and empty paragraph. Other stories use
 /// [`text_tokens`]: a paragraph mark that the writer turns into a line
 /// break, or a run of white space it reflows, is the same word break.
 fn record_written_loss(
@@ -574,7 +583,10 @@ fn record_written_loss(
     target: &str,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
-    if source != target && !text_tokens(source).eq(text_tokens(target)) {
+    if source != target
+        && (matches!(story, Story::Footnote | Story::Endnote)
+            || !text_tokens(source).eq(text_tokens(target)))
+    {
         recorder.degraded(
             Category::Text,
             Location::Paragraph { story, index: 0 },
@@ -694,6 +706,9 @@ fn compose_story_content_as(document: &model::Document, story: Story, form: Form
             };
             let mut content = String::new();
             for note in notes {
+                // Keep each note's own paragraph boundaries. The reference
+                // delimiter cannot occur as literal XML text.
+                content.push('\u{2}');
                 append_model_blocks(&note.blocks, false, form, &mut Vec::new(), &mut content);
             }
             return content;
@@ -844,6 +859,7 @@ fn doc_story_content(
         litchi_doc::body_text::Story::Footnote => {
             if let Ok(notes) = document.footnotes() {
                 for note in notes {
+                    content.push('\u{2}');
                     append_doc_text(note.text(), &mut Vec::new(), &mut content);
                 }
                 return content;
@@ -852,6 +868,7 @@ fn doc_story_content(
         litchi_doc::body_text::Story::Endnote => {
             if let Ok(notes) = document.endnotes() {
                 for note in notes {
+                    content.push('\u{2}');
                     append_doc_text(note.text(), &mut Vec::new(), &mut content);
                 }
                 return content;

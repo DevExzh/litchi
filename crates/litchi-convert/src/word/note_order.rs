@@ -1,0 +1,93 @@
+//! DOCX stores a note part independently of the references in the body.
+
+use super::model::{Block, Document, Inline, Note, NoteKind};
+use super::{Category, Location, Reason, Recorder, Result, Story};
+
+/// Other readers encounter notes in story order. Give DOCX the same order
+/// on input and on verification, preserving the binding of every reference.
+pub(super) fn order(document: &mut Document, rec: &mut Recorder<'_>) -> Result<()> {
+    if document.footnotes.is_empty() && document.endnotes.is_empty() {
+        return Ok(());
+    }
+    let mut foot = Order::new(document.footnotes.len());
+    let mut end = Order::new(document.endnotes.len());
+    visit(&mut document.body, &mut foot, &mut end);
+    foot.apply(&mut document.footnotes, Story::Footnote, rec)?;
+    end.apply(&mut document.endnotes, Story::Endnote, rec)
+}
+
+fn visit(blocks: &mut [Block], foot: &mut Order, end: &mut Order) {
+    for block in blocks {
+        match block {
+            Block::Paragraph(p) => {
+                for inline in &mut p.inlines {
+                    if let Inline::NoteReference { kind, index, .. } = inline {
+                        match kind {
+                            NoteKind::Footnote => foot.reference(index),
+                            NoteKind::Endnote => end.reference(index),
+                        }
+                    }
+                }
+            },
+            Block::Table(t) => {
+                for row in &mut t.rows {
+                    for cell in &mut row.cells {
+                        visit(&mut cell.blocks, foot, end);
+                    }
+                }
+            },
+        }
+    }
+}
+
+struct Order {
+    destination: Vec<usize>,
+    next: usize,
+}
+
+impl Order {
+    fn new(count: usize) -> Self {
+        Self {
+            destination: vec![usize::MAX; count],
+            next: 0,
+        }
+    }
+
+    fn reference(&mut self, index: &mut usize) {
+        if let Some(dest) = self.destination.get_mut(*index) {
+            if *dest == usize::MAX {
+                *dest = self.next;
+                self.next += 1;
+            }
+            *index = *dest;
+        }
+    }
+
+    fn apply(mut self, notes: &mut Vec<Note>, story: Story, rec: &mut Recorder<'_>) -> Result<()> {
+        let count = self.next;
+        if count < notes.len() {
+            for (index, dest) in self.destination.iter_mut().enumerate() {
+                if *dest == usize::MAX {
+                    rec.dropped(
+                        Category::FootnotesEndnotes,
+                        Location::Note { story, index },
+                        Reason::NotRepresentable,
+                    )?;
+                    *dest = self.next;
+                    self.next += 1;
+                }
+            }
+        }
+        // Swap each definition into its final position once. The unreferenced
+        // definitions occupy the tail and do not participate in text checks.
+        for index in 0..notes.len() {
+            while self.destination[index] != index {
+                let dest = self.destination[index];
+                self.destination.swap(index, dest);
+                notes.swap(index, dest);
+            }
+        }
+        notes.truncate(count);
+        Ok(())
+    }
+}
