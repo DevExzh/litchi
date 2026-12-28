@@ -939,6 +939,7 @@ use crate::format::workbook::feature::{
     BOOL, FONT_SIZE, INT, SCALAR, SHEET_COLOR, TEXT, alias, clearable, entry, keyed, read,
     write_only,
 };
+mod drawings;
 mod picture;
 pub(crate) use crate::format::workbook::drawing::{PICTURE_PROPS, PICTURE_TABLE, PictureKey};
 
@@ -1037,6 +1038,7 @@ fn runs_json(runs: &[xlsx::workbook::comments::TextRun]) -> String {
             if let Some(name) = &font.name {
                 item.insert("font".into(), name.clone().into());
             }
+            item.sort_keys();
             serde_json::Value::Object(item)
         })
         .collect();

@@ -4,6 +4,7 @@ mod action_extras;
 pub(super) mod animation;
 mod background;
 mod comments;
+mod copy;
 mod drawing_order;
 #[cfg(feature = "equation")]
 mod equation;
@@ -24,6 +25,7 @@ mod smartart;
 mod table;
 mod text;
 mod theme;
+pub(crate) mod transfer;
 
 pub use animation::{MediaPlayback, MediaPlaybackChange};
 pub use background::BackgroundEdit;
@@ -37,7 +39,7 @@ pub use smartart::SmartArtParts;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock, Weak};
 
-use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, TargetMode};
+use litchi_opc::{BlobPart, OpcPackage, PackURI, Part};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -1675,250 +1677,13 @@ impl Edit {
         source_shape: impl Into<crate::shape::Key<'sk>>,
         destination_slide: impl Into<crate::slide::Selector<'ds>>,
     ) -> Result<u32> {
-        let source_slide = resolve_snapshot_slide(source, source_slide.into())?;
-        let destination = self.resolve_slide(destination_slide.into())?;
-        let source_owner = source.package.get_part(&source_slide.part_name)?;
-        let source_shape_limits = source.semantic_limits().shape();
-        let source_scene = crate::shape::Scene::read(source_owner.blob(), source_shape_limits)?;
-        let key = source_shape.into();
-        let shape = source_scene.shape(key)?;
-        let source_roots: Vec<_> = source_scene.roots().collect();
-        let selected_root = source_roots
-            .iter()
-            .position(|root| root.common().index() == shape.common().index());
-        let Some(selected_root) = selected_root else {
-            return Err(shape_transfer_refusal(
-                crate::ShapeTransferRefusal::NestedShape,
-                "transfer requires the selected shape's top-level owner",
-            ));
-        };
-        let mut root_by_shape_id = HashMap::new();
-        for (root_index, root) in source_roots.iter().copied().enumerate() {
-            let mut root_ids = BTreeSet::new();
-            collect_routable_shape_ids(root, &mut root_ids)?;
-            for shape_id in root_ids {
-                if root_by_shape_id.insert(shape_id, root_index).is_some() {
-                    return Err(invalid(
-                        "opened-presentation source slide repeats a shape identity",
-                    ));
-                }
-            }
-        }
-        let mut pending = VecDeque::from([selected_root]);
-        let mut included_roots = BTreeSet::new();
-        let mut planned_roots = Vec::new();
-        let mut source_shape_ids = BTreeSet::new();
-        let mut relationship_ids = BTreeSet::new();
-        while let Some(root_index) = pending.pop_front() {
-            if !included_roots.insert(root_index) {
-                continue;
-            }
-            if included_roots.len() > self.source_ref()?.limits.max_parts() {
-                return Err(Error::Limit {
-                    kind: crate::opened::LimitKind::Parts,
-                    observed: included_roots.len(),
-                    maximum: self.source_ref()?.limits.max_parts(),
-                });
-            }
-            let root = source_roots
-                .get(root_index)
-                .copied()
-                .ok_or_else(|| invalid("opened-presentation transferred shape root disappeared"))?;
-            collect_transfer_shape_ids(root, &mut source_shape_ids)?;
-            // Discover the complete root set from the original fragments
-            // before choosing a single transfer route for all of them.
-            let span = crate::tag::shape::selected_raw_span_for_shape(
-                source_owner.blob(),
-                &source_scene,
-                root,
-            )?;
-            let fragment = super::xml::span_bytes(source_owner.blob(), span.clone())?;
-            relationship_ids.extend(shape_relationship_ids(fragment, source_owner.rels())?);
-            for connected_id in super::xml::connector_connection_ids(fragment)? {
-                let endpoint_root =
-                    root_by_shape_id
-                        .get(&connected_id)
-                        .copied()
-                        .ok_or_else(|| {
-                            shape_transfer_refusal(
-                                crate::ShapeTransferRefusal::UnresolvedConnectorEndpoint,
-                                "connector endpoint does not identify a transferable source shape",
-                            )
-                        })?;
-                pending.push_back(endpoint_root);
-            }
-            planned_roots.push((root_index, root, span));
-        }
-        planned_roots.sort_unstable_by_key(|(root_index, _, _)| *root_index);
-        let source_shape_id = shape.id().ok_or_else(|| {
-            shape_transfer_refusal(
-                crate::ShapeTransferRefusal::MissingIdentity,
-                "selected shape has no non-visual identity",
-            )
-        })?;
-        if !source_shape_ids.contains(&source_shape_id) {
-            return Err(invalid(
-                "opened-presentation transferred root identity is absent from its XML",
-            ));
-        }
-        let mut roots = Vec::new();
-        let mut relationships = Vec::new();
-        for relationship_id in relationship_ids {
-            let relationship = source_owner.rels().get(&relationship_id).ok_or_else(|| {
-                invalid("opened-presentation transferred shape relationship is missing")
-            })?;
-            if !relationship.is_external() {
-                roots.push(relationship.target_partname()?);
-            }
-            relationships.push(relationship.clone());
-        }
-        let mapping = plan_transfer_roots(
-            source.package.as_ref(),
-            &self.working,
-            roots,
-            self.source_ref()?.limits.max_parts(),
-        )?;
-        let mut candidate = self.working.clone();
-        publish_transfer(source.package.as_ref(), &mut candidate, &mapping)?;
-        let destination_xml = candidate.get_part(&destination.part_name)?.blob();
-        let destination_scene =
-            crate::shape::Scene::read(destination_xml, self.semantic_limits().shape())?;
-        let destination_len = destination_scene.len();
-        let plain = super::xml::plain_transfer(
-            source_owner.blob(),
-            planned_roots.iter().map(|(_, _, span)| span.clone()),
-            destination_xml,
-        );
-        let floor = if plain {
-            let source_conformance = crate::media_parts::edit_conformance(
-                source_owner.blob(),
-                source.semantic_limits().media_parts(),
-                source.package.read_limits(),
-            )?;
-            if source_conformance
-                != crate::media_parts::edit_conformance(
-                    destination_xml,
-                    self.semantic_limits().media_parts(),
-                    candidate.read_limits(),
-                )?
-            {
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "transfer_shape",
-                    "shape transfer requires matching source and destination slide namespaces",
-                ));
-            }
-            shape_id_floor(&destination_scene, destination_xml)?
-        } else {
-            destination_scene
-                .iter()
-                .filter_map(crate::shape::Shape::id)
-                .max()
-                .unwrap_or(1)
-        };
-        let shape_id_mapping = plan_shape_identity_transfer(floor, &source_shape_ids)?;
-        let shape_id = *shape_id_mapping.get(&source_shape_id).ok_or_else(|| {
-            invalid("opened-presentation transferred root identity mapping disappeared")
-        })?;
-        let mut relationship_mapping = HashMap::new();
-        for relationship in relationships {
-            let target = if relationship.is_external() {
-                relationship.target_ref().to_owned()
-            } else {
-                let source_target = relationship.target_partname()?;
-                let copied_target = mapping.get(&source_target).ok_or_else(|| {
-                    invalid("opened-presentation transferred shape dependency is missing")
-                })?;
-                copied_target.relative_ref(destination.part_name.base_uri())
-            };
-            let new_id = candidate
-                .get_part_mut(&destination.part_name)?
-                .relate_to(&target, relationship.reltype());
-            relationship_mapping.insert(relationship.r_id().to_owned(), new_id);
-        }
-        let mut xml = candidate.get_part(&destination.part_name)?.blob().to_vec();
-        for (_root_index, root, span) in planned_roots {
-            let root_source_id = root.id().ok_or_else(|| {
-                invalid("opened-presentation transferred root has no non-visual identity")
-            })?;
-            let root_destination_id = shape_id_mapping.get(&root_source_id).ok_or_else(|| {
-                invalid("opened-presentation transferred root identity mapping disappeared")
-            })?;
-            let name = format!(
-                "{} Copy {root_destination_id}",
-                root.name().unwrap_or("Shape")
-            );
-            let fragment = if plain {
-                litchi_ooxml_common::mce::self_contained_fragment(
-                    source_owner.blob(),
-                    span.start,
-                    span.len(),
-                    &litchi_ooxml_common::mce::Limits {
-                        max_input_bytes: source_shape_limits.input_bytes(),
-                        max_depth: source_shape_limits.depth(),
-                        max_output_bytes: self.semantic_limits().shape().output_bytes(),
-                        ..Default::default()
-                    },
-                )?
-            } else {
-                std::borrow::Cow::Borrowed(super::xml::span_bytes(source_owner.blob(), span)?)
-            };
-            let fragment = super::xml::remap_shape_fragment(
-                &fragment,
-                plain,
-                root_source_id,
-                &name,
-                &shape_id_mapping,
-                &relationship_mapping,
-            )?;
-            xml = super::xml::append_with_placement(
-                &xml,
-                &fragment,
-                self.semantic_limits().shape().output_bytes(),
-                plain,
-            )?;
-        }
-        let copied_timing = animation::copy(
-            source_owner.blob(),
-            &mut xml,
-            &shape_id_mapping,
-            self.semantic_limits().animations(),
-        )?;
-        if plain {
-            // Check every copied root and descendant in source order. An ID
-            // alone cannot prove the destination still recognizes the text body.
-            let published = crate::shape::Scene::read(&xml, self.semantic_limits().shape())?;
-            let expected = source_scene.iter().filter_map(|shape| {
-                let id = *shape_id_mapping.get(&shape.id()?)?;
-                Some((Some(id), shape.text()))
-            });
-            let actual = published
-                .iter()
-                .skip(destination_len)
-                .map(|shape| (shape.id(), shape.text()));
-            if published.len().checked_sub(destination_len) != Some(shape_id_mapping.len())
-                || !expected.eq(actual)
-            {
-                return Err(invalid(
-                    "transferred shapes did not retain their identities and text",
-                ));
-            }
-        } else {
-            ensure_shape_id(
-                &xml,
-                shape_id,
-                "transferred shape",
-                self.semantic_limits().shape(),
-            )?;
-        }
-        candidate
-            .get_part_mut(&destination.part_name)?
-            .set_blob(xml);
-        self.working = candidate;
-        if copied_timing {
-            self.preserve_timing(&destination.part_name);
-        }
-        Ok(shape_id)
+        self.transfer_shape_inner(
+            source,
+            source_slide.into(),
+            source_shape.into(),
+            destination_slide.into(),
+            transfer::Mode::Transfer(super::xml::plain_transfer),
+        )
     }
 
     /// Apply a bounded batch of rich text edits to the shapes of one slide's
@@ -3704,13 +3469,40 @@ pub(super) fn lexical_reference_max(xml: &[u8]) -> Result<Option<u32>> {
     scan_shape_ids(xml, false, |_| {}, |_| {})
 }
 
+pub(super) fn shape_id_attribute(namespace: &[u8], local: &[u8]) -> Option<&'static [u8]> {
+    const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
+    Some(match (namespace, local) {
+        (
+            crate::namespace::PRESENTATIONML_NAMESPACE
+            | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
+            b"cNvPr",
+        ) => b"id".as_slice(),
+        (
+            crate::namespace::PRESENTATIONML_NAMESPACE
+            | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
+            b"spTgt" | b"bldP" | b"bldDgm" | b"bldOleChart" | b"bldGraphic" | b"control",
+        )
+        | (P14, b"bmkTgt") => b"spid".as_slice(),
+        (
+            P14,
+            b"triggerEvt" | b"playEvt" | b"stopEvt" | b"pauseEvt" | b"resumeEvt" | b"seekEvt"
+            | b"nullEvt",
+        ) => b"objId".as_slice(),
+        (
+            litchi_ooxml_common::xml::DRAWINGML_NAMESPACE
+            | litchi_ooxml_common::xml::STRICT_DRAWINGML_NAMESPACE,
+            b"stCxn" | b"endCxn",
+        ) => b"id".as_slice(),
+        _ => return None,
+    })
+}
+
 fn scan_shape_ids(
     xml: &[u8],
     decoded: bool,
     mut non_visual: impl FnMut(u32),
     mut reference: impl FnMut(u32),
 ) -> Result<Option<u32>> {
-    const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut maximum = None;
@@ -3732,29 +3524,8 @@ fn scan_shape_ids(
             ResolveResult::Bound(Namespace(value)) => value,
             _ => continue,
         };
-        let attribute_name = match (namespace, local.as_ref()) {
-            (
-                crate::namespace::PRESENTATIONML_NAMESPACE
-                | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
-                b"cNvPr",
-            ) => b"id".as_slice(),
-            (
-                crate::namespace::PRESENTATIONML_NAMESPACE
-                | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
-                b"spTgt" | b"bldP" | b"bldDgm" | b"bldOleChart" | b"bldGraphic" | b"control",
-            )
-            | (P14, b"bmkTgt") => b"spid".as_slice(),
-            (
-                P14,
-                b"triggerEvt" | b"playEvt" | b"stopEvt" | b"pauseEvt" | b"resumeEvt" | b"seekEvt"
-                | b"nullEvt",
-            ) => b"objId".as_slice(),
-            (
-                litchi_ooxml_common::xml::DRAWINGML_NAMESPACE
-                | litchi_ooxml_common::xml::STRICT_DRAWINGML_NAMESPACE,
-                b"stCxn" | b"endCxn",
-            ) => b"id".as_slice(),
-            _ => continue,
+        let Some(attribute_name) = shape_id_attribute(namespace, local.as_ref()) else {
+            continue;
         };
         for attribute in element.checked_attributes() {
             let attribute = attribute.map_err(|error| Error::Xml(error.to_string()))?;
@@ -4189,7 +3960,7 @@ fn picture_fragment(
     )
 }
 
-fn shape_relationship_ids(
+pub(super) fn shape_relationship_ids(
     fragment: &[u8],
     owner_relationships: &litchi_opc::Relationships,
 ) -> Result<BTreeSet<String>> {
@@ -4228,7 +3999,9 @@ fn shape_relationship_ids(
                             if prefix.as_slice() == b"r"
                                 || owner_relationships.get(value.as_ref()).is_some()
                     );
-                    if is_relationship_namespace || is_inherited_relationship_alias {
+                    if (is_relationship_namespace || is_inherited_relationship_alias)
+                        && !value.is_empty()
+                    {
                         relationships.insert(value.into_owned());
                     }
                 }
@@ -4336,41 +4109,26 @@ fn plan_transfer(
     root: &PackURI,
     limit: usize,
 ) -> Result<HashMap<PackURI, PackURI>> {
-    plan_transfer_roots(source, destination, vec![root.clone()], limit)
+    plan_transfer_roots(
+        source,
+        transfer_reservations(destination),
+        std::slice::from_ref(root),
+        limit,
+        false,
+    )
 }
 
 fn plan_transfer_roots(
     source: &OpcPackage,
-    destination: &OpcPackage,
-    roots: Vec<PackURI>,
+    mut reserved: HashSet<PartNameKey>,
+    roots: &[PackURI],
     limit: usize,
+    same_deck: bool,
 ) -> Result<HashMap<PackURI, PackURI>> {
-    let mut queue = VecDeque::from(roots);
-    let mut seen = HashSet::new();
-    while let Some(name) = queue.pop_front() {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        if seen.len() > limit {
-            return Err(Error::Limit {
-                kind: crate::opened::LimitKind::Parts,
-                observed: seen.len(),
-                maximum: limit,
-            });
-        }
-        let part = source.get_part(&name)?;
-        for relationship in part.rels().iter().filter(|item| !item.is_external()) {
-            if relationship.target_query().is_some() || relationship.target_fragment().is_some() {
-                return Err(invalid(
-                    "opened-presentation transfer dependency has a query or fragment",
-                ));
-            }
-            queue.push_back(relationship.target_partname()?);
-        }
-    }
-    let mut names: Vec<_> = seen.into_iter().collect();
-    names.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
-    let mut reserved = transfer_reservations(destination);
+    let names = super::copy_plan::graph::dependencies(roots, limit, same_deck, &|name| {
+        Ok(source.get_part(name)?.rels())
+    })?;
+
     let mut mapping = HashMap::new();
     for source_name in names {
         let target = available_transfer_name(&source_name, &reserved)?;
@@ -4391,20 +4149,13 @@ fn available_transfer_name(source: &PackURI, reserved: &HashSet<PartNameKey>) ->
     if !reserved.contains(&PartNameKey::from(source)) {
         return Ok(source.clone());
     }
-    let value = source.as_str();
-    let (stem, extension) = value
-        .rfind('.')
-        .map_or((value, ""), |position| value.split_at(position));
-    for index in 1..=u32::MAX {
-        let candidate = PackURI::new(format!("{stem}-transfer{index}{extension}"))
-            .map_err(|_error| invalid("opened-presentation transferred part name is invalid"))?;
-        if !reserved.contains(&PartNameKey::from(&candidate)) {
-            return Ok(candidate);
-        }
-    }
-    Err(invalid(
-        "opened-presentation transfer part-name space is exhausted",
-    ))
+    super::copy_plan::next_part_name(
+        source,
+        "transfer",
+        &mut 0,
+        reserved.len().saturating_add(1),
+        &|candidate| !reserved.contains(&PartNameKey::from(candidate)),
+    )
 }
 
 fn publish_transfer(
@@ -4420,32 +4171,7 @@ fn publish_transfer(
         let target_name = mapping
             .get(&source_name)
             .ok_or_else(|| invalid("opened-presentation transfer mapping disappeared"))?;
-        let mut part = BlobPart::new_shared(
-            target_name.clone(),
-            source_part.content_type().to_owned(),
-            source_part.blob_arc(),
-        );
-        for relationship in source_part.rels().iter() {
-            let target = if relationship.is_external() {
-                relationship.target_ref().to_owned()
-            } else {
-                let source_target = relationship.target_partname()?;
-                let copied_target = mapping.get(&source_target).ok_or_else(|| {
-                    invalid("opened-presentation transfer dependency closure is incomplete")
-                })?;
-                copied_target.relative_ref(target_name.base_uri())
-            };
-            part.rels_mut().try_add_relationship(
-                relationship.reltype().to_owned(),
-                target,
-                relationship.r_id().to_owned(),
-                if relationship.is_external() {
-                    TargetMode::External
-                } else {
-                    TargetMode::Internal
-                },
-            )?;
-        }
+        let part = super::copy_plan::graph::part(source_part, target_name, mapping)?;
         staged.push(part);
     }
     for part in staged {

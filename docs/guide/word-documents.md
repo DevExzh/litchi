@@ -562,11 +562,15 @@ URI. These properties go beyond its size, crop and placement:
 
 | Property | Use | Value |
 | --- | --- | --- |
+| `id` | get | the picture's drawing identifier in Word |
+| `contentType` | get | the embedded image's MIME type, such as `image/png` |
+| `fileSize` | get | the embedded image's uncompressed size in bytes |
 | `decorative` | add, set, get | `true` tells screen readers to skip the picture |
 | `link` | add, get | the address a click opens, or `#` and a bookmark name |
 | `effectExtent` | add | `left,top,right,bottom` in EMUs, the space effects take around the picture |
 | `fallback` | add | a PNG, JPEG or other raster image for readers that cannot show the SVG image in `src` |
 
+For SVG pictures, `contentType` and `fileSize` describe the raster fallback.
 An SVG picture without a `fallback` is transparent in readers that do not
 support SVG. Replacing its `src` later takes a raster image and removes the
 SVG image from the picture.

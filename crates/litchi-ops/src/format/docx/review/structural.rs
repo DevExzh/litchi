@@ -56,7 +56,7 @@ struct Frame {
 struct Index<'a> {
     xml: &'a [u8],
     elements: Vec<Element>,
-    positions: HashMap<usize, usize>,
+    positions: Vec<(usize, R)>,
 }
 
 fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
@@ -103,7 +103,7 @@ impl<'a> Index<'a> {
         let origin = ReaderOrigin::of(xml);
         let mut frames = Vec::<Frame>::new();
         let mut elements = Vec::<Element>::new();
-        let mut positions = HashMap::new();
+        let mut positions = Vec::with_capacity(selected.len());
         let fields = selected.values().any(|r| *r == R::NumberingChange);
         loop {
             let at = origin
@@ -195,8 +195,8 @@ impl<'a> Index<'a> {
                             strict,
                             attributes,
                         });
-                        if selected.contains_key(&at) {
-                            positions.insert(at, i);
+                        if let Some(&kind) = selected.get(&at) {
+                            positions.push((i, kind));
                         }
                         Some(i)
                     } else {
@@ -337,11 +337,21 @@ pub(super) fn apply(
     let mut historical_merges = HashMap::new();
     let mut removed_cells = HashSet::new();
     let mut removed_rows = HashSet::new();
-    for (&at, &revision) in selected {
-        let i = *index
-            .positions
-            .get(&at)
-            .ok_or_else(|| unsupported_kind(revision, "the source marker is missing"))?;
+    if index.positions.len() != selected.len()
+        && let Some((_, &revision)) = selected
+            .iter()
+            .filter(|(at, _)| {
+                index
+                    .positions
+                    .binary_search_by_key(at, |(i, _)| &index.elements[*i].start)
+                    .is_err()
+            })
+            .min_by_key(|(at, _)| *at)
+    {
+        return Err(unsupported_kind(revision, "the source marker is missing"));
+    }
+    // The scanner recorded the selected revisions in document order.
+    for &(i, revision) in &index.positions {
         let node = &index.elements[i];
         match revision {
             R::ParagraphMarkInsert | R::ParagraphMarkDelete => {
@@ -471,7 +481,7 @@ pub(super) fn apply(
         }
     }
     let edits = combine(remaining, drops)?;
-    check_ranges(&index, &edits, selected)?;
+    check_ranges(&index, &edits)?;
     // The content editor pairs both ranges by name. Either selected run
     // or mark can therefore remove the paragraph mark on the opposite side.
     if selected.values().any(|r| {
@@ -505,19 +515,14 @@ pub(super) fn apply(
     }
 }
 
-fn check_ranges(
-    index: &Index<'_>,
-    edits: &[(Range<usize>, Vec<u8>)],
-    selected: &HashMap<usize, R>,
-) -> Result<()> {
+fn check_ranges(index: &Index<'_>, edits: &[(Range<usize>, Vec<u8>)]) -> Result<()> {
     // Keep the offset of a removed delimiter so that a refusal identifies
     // its particular revision even when the request selected many changes.
     let failure = |at, reason| {
         let owner = index
             .positions
             .iter()
-            .filter_map(|(offset, &i)| {
-                let kind = *selected.get(offset)?;
+            .filter_map(|&(i, kind)| {
                 let marker = &index.elements[i];
                 let node = match kind {
                     R::Insert | R::Delete | R::MoveFrom | R::MoveTo => marker,
@@ -533,9 +538,10 @@ fn check_ranges(
             .min_by_key(|(length, _)| *length)
             .map(|(_, kind)| kind)
             .or_else(|| {
-                selected
-                    .values()
-                    .copied()
+                index
+                    .positions
+                    .iter()
+                    .map(|&(_, r)| r)
                     .find(|r| matches!(r, R::MoveFrom | R::MoveTo))
             });
         owner.map_or_else(

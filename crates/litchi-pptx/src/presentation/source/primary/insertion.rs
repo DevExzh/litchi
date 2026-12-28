@@ -770,18 +770,7 @@ fn next_slide_id(package: &Package) -> Result<u32> {
             used.insert(change.key.slide_id);
         }
     }
-    let mut candidate = MIN_SLIDE_ID;
-    while used.contains(&candidate) {
-        candidate = candidate
-            .checked_add(1)
-            .ok_or_else(|| unsafe_edit("the PresentationML slide-ID space is exhausted"))?;
-    }
-    if candidate > MAX_SLIDE_ID {
-        return Err(unsafe_edit(
-            "the PresentationML slide-ID space is exhausted",
-        ));
-    }
-    Ok(candidate)
+    crate::opened::copy_plan::reserve_id(&mut used, MIN_SLIDE_ID)
 }
 
 fn next_relationship_id(package: &Package, root: &[u8]) -> Result<String> {
@@ -810,16 +799,9 @@ fn next_relationship_id(package: &Package, root: &[u8]) -> Result<String> {
             used.insert(change.key.relationship_id.clone());
         }
     }
-    let mut candidate = 1u32;
-    loop {
-        let value = format!("rId{candidate}");
-        if !used.contains(&value) && !root_ids.contains(&value) {
-            return Ok(value);
-        }
-        candidate = candidate
-            .checked_add(1)
-            .ok_or_else(|| unsafe_edit("the presentation relationship-ID space is exhausted"))?;
-    }
+    crate::opened::copy_plan::reserve_relationship(&mut 0, &|value| {
+        used.contains(value) || root_ids.contains(value)
+    })
 }
 
 fn root_relationship_ids(root: &[u8]) -> Result<HashSet<String>> {

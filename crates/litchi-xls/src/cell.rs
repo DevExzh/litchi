@@ -344,6 +344,17 @@ impl Cell {
         })
     }
 
+    /// A shared cell stores a link instead of its expression.
+    pub(crate) fn expression_tokens(&self) -> Option<&[u8]> {
+        match self.formula.as_ref()?.bytes.as_ref()? {
+            FormulaBytes::Link {
+                template: Some(shared),
+                ..
+            } => Some(&shared.tokens),
+            _ => self.formula_bytes(),
+        }
+    }
+
     /// Typed BIFF8 calculation flags and application cache for a formula read
     /// from a workbook.
     #[must_use]
@@ -358,6 +369,13 @@ impl Cell {
     #[must_use]
     pub fn array_formula(&self) -> Option<&ArrayFormula> {
         self.formula_metadata()?.array_owner()
+    }
+
+    /// Whether the stored tokens describe a standalone worksheet formula
+    /// that can be replayed without consulting the workbook tables.
+    #[must_use]
+    pub fn is_standalone_formula(&self) -> bool {
+        !self.is_array_formula() && self.rendered_formula().is_some_and(|r| r.local)
     }
 
     /// Formula with native literal spelling and written grouping, without the leading equals sign.

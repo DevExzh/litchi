@@ -18,9 +18,9 @@ use litchi_opc::{BlobPart, CompressedPartTransfer, OpcPackage, PackURI, Part, Ta
 use sha2::{Digest, Sha256};
 
 use super::copy_plan::{
-    available_copy_name_avoiding, collect_owned_closure, has_signature_infrastructure, reject_mce,
-    reject_unknown_non_part_members, resolve_slide, validate_registered_layout,
-    validate_slide_surface,
+    available_copy_name_avoiding, collect_owned_closure, has_signature_infrastructure,
+    next_relationship_id, next_slide_id, reject_mce, reject_unknown_non_part_members,
+    resolve_slide, validate_registered_layout, validate_slide_ids, validate_slide_surface,
 };
 use super::model::{Limits, PartDigests, Slide, Snapshot, invalid};
 use super::patch::Patch as OpenedPatch;
@@ -162,6 +162,7 @@ struct CandidateInputs<'a> {
     /// or the reopen of its serialization when the copy transfers media and
     /// the destination is not an unmodified owned source.
     destination_view: &'a OpcPackage,
+    keep_order: bool,
 }
 
 /// What one candidate build does about its archive and its copied media.
@@ -280,6 +281,11 @@ impl Eq for RetainedCandidateSlot {}
 enum CandidateArchive<'a> {
     /// Serialize the archive and drop it with the candidate package.
     Build,
+    /// Verify the exact presentation relationships recorded by a durable copy.
+    Recorded {
+        patch: &'a OpenedPatch,
+        forward: bool,
+    },
     /// Serialize the archive and hand it back for the plan to retain, when the
     /// operation's retained-candidate budget admits its length.
     BuildAndRetain,
@@ -969,7 +975,10 @@ pub(crate) fn apply_patch(
         destination_slide.clone(),
         patch.position,
         CandidateBuild {
-            archive: CandidateArchive::Build,
+            archive: CandidateArchive::Recorded {
+                patch: &patch.patch,
+                forward: true,
+            },
             media: MediaPolicy::Recorded(patch.copied_media),
         },
     )
@@ -1042,7 +1051,10 @@ pub(crate) fn apply_patch(
                         restored_destination,
                         patch.position,
                         CandidateBuild {
-                            archive: CandidateArchive::Build,
+                            archive: CandidateArchive::Recorded {
+                                patch: &patch.patch,
+                                forward: false,
+                            },
                             media: MediaPolicy::Recorded(patch.copied_media),
                         },
                     )
@@ -1316,7 +1328,8 @@ fn prepare_cross_slide_copy_for_slides(
         });
     }
     crate::master_layout::validate_master_layout_graph(source.package.as_ref())?;
-    crate::master_layout::validate_master_layout_graph(destination.package.as_ref())?;
+    let keep_order =
+        crate::master_layout::package::validate_copy_destination(&destination.package)?;
 
     let source_part = source.package.get_part(&source_slide.part_name)?;
     crate::parts::validate_content_type(source_part, ct::PML_SLIDE)?;
@@ -1441,7 +1454,9 @@ fn prepare_cross_slide_copy_for_slides(
     }
     let reuse = match build.archive {
         CandidateArchive::Reuse(held) => Some(held),
-        CandidateArchive::Build | CandidateArchive::BuildAndRetain => None,
+        CandidateArchive::Build
+        | CandidateArchive::Recorded { .. }
+        | CandidateArchive::BuildAndRetain => None,
     };
     let mut media = media.capture(&parts, reuse, limits.max_patch_bytes())?;
     // A transferring copy is built from the bytes the destination publishes,
@@ -1490,6 +1505,7 @@ fn prepare_cross_slide_copy_for_slides(
             archive: build.archive,
             transfers: media.members,
             destination_view: &destination_view,
+            keep_order,
         },
     )?;
     let patch = OpenedPatch::capture(
@@ -1831,6 +1847,7 @@ fn build_candidate(
         archive,
         transfers,
         destination_view,
+        keep_order,
     } = inputs;
     // A recompressing candidate is published by clone-and-apply when its
     // candidate reopen is refused by the destination's read policy: adding
@@ -1949,6 +1966,15 @@ fn build_candidate(
             presentation_relationship_id.to_owned(),
             TargetMode::Internal,
         )?;
+        if keep_order {
+            // Older durable patches always used ID order. Only a competing
+            // theme needs this comparison during replay.
+            let by_id = matches!(archive, CandidateArchive::Recorded {patch, forward}
+                if staged.rels().to_xml().as_bytes() == patch.presentation_links(forward));
+            if !by_id {
+                staged.rels_mut().keep_source_order();
+            }
+        }
         staged.set_blob(xml);
     }
     // A retained candidate archive is the serialization of this exact graph.
@@ -2205,11 +2231,13 @@ fn selected_layout(package: &OpcPackage, slide: &dyn Part) -> Result<PackURI> {
                 "a slide has more than one layout relationship",
             );
         }
-        let target = relationship.target_partname()?;
-        crate::parts::validate_content_type(package.get_part(&target)?, ct::PML_SLIDE_LAYOUT)?;
-        selected = Some(target);
+        selected = Some(relationship);
     }
-    selected.ok_or_else(|| Error::slide_copy_refused(SlideCopyRefusal::AmbiguousTopology))
+    let link =
+        selected.ok_or_else(|| Error::slide_copy_refused(SlideCopyRefusal::AmbiguousTopology))?;
+    let target = link.target_partname()?;
+    crate::parts::validate_content_type(package.get_part(&target)?, ct::PML_SLIDE_LAYOUT)?;
+    Ok(target)
 }
 
 #[derive(Clone, Copy)]
@@ -2220,11 +2248,11 @@ enum InheritanceSurface {
 }
 
 fn reject_inheritance_edges(
-    part: &dyn Part,
+    links: &[&litchi_opc::Relationship],
     surface: InheritanceSurface,
     label: &'static str,
 ) -> Result<()> {
-    for relationship in part.rels().iter() {
+    for relationship in links {
         if relationship.is_external()
             || relationship.target_query().is_some()
             || relationship.target_fragment().is_some()
@@ -2376,26 +2404,10 @@ fn prove_inherited_part(
             format!("source and destination {label} parts are not byte-equivalent"),
         );
     }
-    reject_inheritance_edges(left, surface, label)?;
-    reject_inheritance_edges(right, surface, label)?;
-    let mut left_relationships = Vec::new();
-    left_relationships
-        .try_reserve_exact(left.rels().len())
-        .map_err(|source| Error::Allocation {
-            resource: "cross-slide source inheritance relationships",
-            source,
-        })?;
-    left_relationships.extend(left.rels().iter());
-    let mut right_relationships = Vec::new();
-    right_relationships
-        .try_reserve_exact(right.rels().len())
-        .map_err(|source| Error::Allocation {
-            resource: "cross-slide destination inheritance relationships",
-            source,
-        })?;
-    right_relationships.extend(right.rels().iter());
-    left_relationships.sort_unstable_by(|a, b| a.r_id().cmp(b.r_id()));
-    right_relationships.sort_unstable_by(|a, b| a.r_id().cmp(b.r_id()));
+    let left_relationships = super::copy_plan::graph::by_id(left.rels())?;
+    let right_relationships = super::copy_plan::graph::by_id(right.rels())?;
+    reject_inheritance_edges(&left_relationships, surface, label)?;
+    reject_inheritance_edges(&right_relationships, surface, label)?;
     if left_relationships.len() != right_relationships.len() {
         return refusal(
             SlideCopyRefusal::SharedOwner,
@@ -2657,82 +2669,6 @@ fn intersect_limits(left: Limits, right: Limits) -> Result<Limits> {
         )
     })
     .ok_or_else(|| invalid("cross-slide copy limits are invalid"))
-}
-
-fn validate_slide_ids(slides: &[Slide]) -> Result<()> {
-    if slides
-        .iter()
-        .any(|slide| !(256..=2_147_483_647).contains(&slide.id))
-    {
-        return refusal(
-            SlideCopyRefusal::AmbiguousTopology,
-            "an existing slide ID is outside the PresentationML range",
-        );
-    }
-    Ok(())
-}
-
-fn next_slide_id(slides: &[Slide]) -> Result<u32> {
-    let mut used = Vec::new();
-    used.try_reserve_exact(slides.len())
-        .map_err(|source| Error::Allocation {
-            resource: "cross-slide used slide IDs",
-            source,
-        })?;
-    used.extend(slides.iter().map(|slide| slide.id));
-    used.sort_unstable();
-    let mut candidate = used.last().copied().unwrap_or(255).max(255);
-    if candidate < 2_147_483_647 {
-        return candidate
-            .checked_add(1)
-            .ok_or_else(|| invalid("cross-slide slide ID overflow"));
-    }
-    candidate = 256;
-    for value in used {
-        if value == candidate {
-            candidate = candidate
-                .checked_add(1)
-                .ok_or_else(|| invalid("cross-slide slide ID overflow"))?;
-        } else if value > candidate {
-            return Ok(candidate);
-        }
-    }
-    if candidate <= 2_147_483_647 {
-        Ok(candidate)
-    } else {
-        refusal(
-            SlideCopyRefusal::AmbiguousTopology,
-            "the PresentationML slide-ID space is exhausted",
-        )
-    }
-}
-
-fn next_relationship_id(relationships: &litchi_opc::Relationships) -> Result<String> {
-    let mut used = Vec::new();
-    used.try_reserve_exact(relationships.len())
-        .map_err(|source| Error::Allocation {
-            resource: "cross-slide used relationship IDs",
-            source,
-        })?;
-    used.extend(relationships.iter().filter_map(|relationship| {
-        relationship
-            .r_id()
-            .strip_prefix("rId")
-            .and_then(|value| value.parse::<u32>().ok())
-    }));
-    used.sort_unstable();
-    used.dedup();
-    let mut candidate = 1u32;
-    for value in used {
-        if value == candidate {
-            candidate = candidate
-                .checked_add(1)
-                .ok_or_else(|| invalid("cross-slide relationship-ID space is exhausted"))?;
-        } else if value > candidate {
-            break;
-        }
-    }
-    Ok(format!("rId{candidate}"))
 }
 
 fn reject_protected(
@@ -3345,6 +3281,8 @@ mod digest_reuse_tests;
 mod media_transfer_tests;
 #[cfg(test)]
 mod memo_path_tests;
+#[cfg(test)]
+mod relationship_order;
 #[cfg(test)]
 mod retention_tests;
 #[cfg(test)]

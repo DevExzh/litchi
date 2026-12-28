@@ -240,7 +240,7 @@ fn parse_separator(
         distance_after: take(&mut values, "distance-after-sep")
             .and_then(|value| Length::new(value).ok()),
     };
-    if let Some(((namespace, local), _)) = values.iter().next() {
+    if let Some((namespace, local)) = values.keys().min_by_key(|(ns, name)| (name, *ns as u8)) {
         return invalid(format!(
             "unsupported style:footnote-sep attribute {namespace:?}:{local}"
         ));

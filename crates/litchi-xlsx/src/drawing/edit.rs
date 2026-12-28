@@ -163,11 +163,9 @@ pub(crate) fn source_elements(
     Ok(objects::DrawingSource::Source(data).read(
         part.rels(),
         |target| {
-            let image = package.part(target).ok()?;
-            Some((
-                image.content_type().to_owned(),
-                image.declared_uncompressed_size().ok()?,
-            ))
+            litchi_ooxml_common::embedded::source_part_info(package, target)
+                .ok()
+                .flatten()
         },
         &limits,
     )?)
