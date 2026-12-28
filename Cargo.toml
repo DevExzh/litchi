@@ -220,11 +220,13 @@ debug = "line-tables-only"
 debug = false
 
 # Replay and corpus tests repeatedly scan XML and recompress snapshots.
-# Optimize those loops while keeping test assertions and overflow checks.
-[profile.test.package.memchr]
+# Optimize those loops. The settings belong to the development profile, which
+# tests inherit: under the test profile, builds and tests would each compile
+# their own copy of these crates and of everything that depends on them.
+[profile.dev.package.memchr]
 opt-level = 2
 
-[profile.test.package.zlib-rs]
+[profile.dev.package.zlib-rs]
 opt-level = 2
 
 [profile.release]
