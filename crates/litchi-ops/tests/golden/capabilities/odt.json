@@ -3228,10 +3228,64 @@
         "author": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "date": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "initials": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "done": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "parentId": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "runStart": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "range": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "runEnd": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "endParagraph": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "anchoredTo": {
           "type": "string",
           "add": false,
           "set": false,

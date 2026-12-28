@@ -17,9 +17,12 @@ use crate::value::text::StackStr;
 use crate::value::{Color, Length, LengthContext};
 use litchi_odf_common::value::{ColorOrTransparent, TextAlign};
 
+type CommentEnd = Option<(usize, Option<usize>)>;
+
 /// Where a node's `format` values come from.
 #[derive(Debug)]
 pub(crate) enum Props<'a> {
+    Comment(LeafNode<'a>, &'a Node<'a>, Option<CommentEnd>),
     Body(Kind, LeafNodeRef<'a>),
     Table(&'a super::Odt, LeafNode<'a>),
     Drawing(LeafNode<'a>, Box<litchi_odt::body::FrameStyle<'a>>),
@@ -159,7 +162,7 @@ impl std::fmt::Debug for StyleRef<'_> {
 }
 
 impl<'a> Props<'a> {
-    pub(super) fn of(node: &Node<'a>) -> Result<Self> {
+    pub(super) fn of(node: &'a Node<'a>) -> Result<Self> {
         Ok(match node.target {
             Target::Body(..) => match node.leaf() {
                 Some(leaf)
@@ -172,6 +175,7 @@ impl<'a> Props<'a> {
                         Box::new(leaf.parent().map(LeafNode::frame_style).unwrap_or_default()),
                     )
                 },
+                Some(leaf) if node.kind == Kind::Comment => Self::Comment(leaf, node, None),
                 Some(leaf) if node.kind == Kind::Table => Self::Table(node.odt, leaf),
                 Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf)),
                 None => Self::Empty,
@@ -290,6 +294,24 @@ impl<'a> Props<'a> {
                     _ => super::write::drawing::value(*child, style, i),
                 }
             },
+            Self::Comment(leaf, _, _) if index >= 3 && leaf.body().has_rebound_prefixes() => None,
+            Self::Comment(_, node, _) if index == 11 => {
+                let mut path = node.path().to_string();
+                path.truncate(path.rfind('/').unwrap_or(0));
+                Some(Value::Text(Cow::Owned(path)))
+            },
+            Self::Comment(leaf, _, end) if (8..=10).contains(&index) => {
+                let end = *end.get_or_insert_with(|| leaf.comment_range_end());
+                match index {
+                    8 => Some(Value::Bool(end.is_some())),
+                    9 => {
+                        let (n, p) = end?;
+                        (p != Some(0)).then(|| count(n))
+                    },
+                    _ => end?.1.filter(|&i| i != 0).map(count),
+                }
+            },
+            Self::Comment(leaf, _, _) => super::write::comment::value(*leaf, index),
             Self::Table(odt, leaf) if index == 7 => super::parts::column_widths(odt, *leaf),
             Self::Table(_, leaf) => body_value(Kind::Table, *leaf, index),
             Self::Body(Kind::Cell, leaf) if (20..=28).contains(&index) => {
@@ -673,12 +695,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             })),
             _ => None,
         },
-        Kind::Comment => match index {
-            0 => leaf.text().ok().map(Value::Text),
-            1 => text(leaf.author()),
-            2 => text(leaf.date()),
-            _ => None,
-        },
+
         Kind::Bookmark => match index {
             0 => text(leaf.attribute(Attribute::Name)),
             _ => None,
