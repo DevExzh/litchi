@@ -203,3 +203,11 @@ fn left_shift_through_a_rules_right_edge_keeps_its_straddling_area() {
         );
     }
 }
+
+#[test]
+fn alternate_control_anchors_must_stay_in_place() {
+    let body = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="x14"><controls><control><controlPr><anchor><from><col>1</col><row>5</row></from><to><col>2</col><row>6</row></to></anchor></controlPr></control></controls></mc:Choice></mc:AlternateContent>"#;
+    assert!(edit(body, "ZZ900", true).is_ok());
+    assert!(edit(body, "B5", true).is_err());
+    assert!(edit(&body.replace("<col>1</col>", ""), "ZZ900", true).is_err());
+}

@@ -6,6 +6,11 @@ use quick_xml::{Reader, events::Event};
 
 const INVALID: &str = "unreadable drawing, control or sparkline formula";
 
+#[inline(never)]
+pub(super) fn alternate(bytes: &[u8]) -> bool {
+    memchr::memmem::find(bytes, b"AlternateContent").is_some()
+}
+
 impl Shift<'_> {
     pub(super) fn links(self, bytes: &[u8], sheet: &str, local: Option<bool>) -> GridResult<()> {
         let mut reader = Reader::from_reader(bytes);
@@ -27,7 +32,9 @@ impl Shift<'_> {
             Ok(())
         };
         let mut sparkline = None;
+        let stationary = local == Some(true) && alternate(bytes);
         loop {
+            let start = bytes.len() - reader.get_ref().len();
             let event = reader.read_event().map_err(|_| INVALID)?;
             let empty = matches!(event, Event::Empty(_));
             let tag = match event {
@@ -46,6 +53,22 @@ impl Shift<'_> {
                 _ => continue,
             };
             let key = tag.local_name();
+            if stationary && matches!(key.as_ref(), b"from" | b"to") {
+                if empty {
+                    return Err(INVALID);
+                }
+                reader.read_to_end(tag.name()).map_err(|_| INVALID)?;
+                let (across, (at, _), _) =
+                    self.marker(&bytes[start..bytes.len() - reader.get_ref().len()], 0)?;
+                if self
+                    .bounds()
+                    .is_some_and(|(lo, hi)| (lo..=hi).contains(&across))
+                    && at >= self.at
+                {
+                    return Err("cell shift intersects a control or alternate drawing anchor");
+                }
+                continue;
+            }
             if key.as_ref() == b"sparkline"
                 && (empty || sparkline.replace((false, false)).is_some())
             {

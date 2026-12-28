@@ -11,7 +11,40 @@ use crate::{
 use litchi_opc::{PackURI, constants::content_type as ct};
 use quick_xml::{NsReader, events::Event};
 
+type Field = (u32, std::ops::Range<usize>);
+
 impl Shift<'_> {
+    #[inline(never)]
+    pub(super) fn marker(
+        self,
+        marker: &[u8],
+        start: usize,
+    ) -> GridResult<(u32, Field, Option<Field>)> {
+        let children = WorksheetLayout::scan(marker).map_err(|_| "invalid drawing anchor")?;
+        let axis = |key: &str| -> GridResult<_> {
+            let bad = "ambiguous drawing anchor";
+            let field = children.child(key).ok_or(bad)?.span.clone();
+            let raw = &marker[field.clone()];
+            let span =
+                memchr::memchr(b'>', raw).ok_or(bad)? + 1..memchr::memrchr(b'<', raw).ok_or(bad)?;
+            let n = std::str::from_utf8(raw.get(span.clone()).ok_or(bad)?)
+                .map_err(|_| bad)?
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| bad)?;
+            let base = start + field.start;
+            Ok((n, base + span.start..base + span.end))
+        };
+        let (r, c) = (axis("row")?, axis("col")?);
+        let off = if self.rows { "rowOff" } else { "colOff" };
+        let offset = children.child(off).map(|_| axis(off)).transpose()?;
+        Ok(if self.rows {
+            (c.0, r, offset)
+        } else {
+            (r.0, c, offset)
+        })
+    }
+
     pub(super) fn related(
         self,
         package: &crate::Package,
@@ -47,6 +80,11 @@ impl Shift<'_> {
                 return Err(unsupported("duplicate worksheet relationship"));
             }
             let bytes = staged.blob(&name)?;
+            // Markers inside compatibility branches were checked in both
+            // alternatives by the read-only link pass.
+            if kind == "drawing" && super::links::alternate(bytes) {
+                continue;
+            }
             let updated = match kind {
                 "comments" => relocate::shift_notes(bytes, &dest),
                 "vmlDrawing" => relocate::shift_boxes(
@@ -210,31 +248,7 @@ impl Shift<'_> {
                     .ok_or("missing drawing anchor")?
                     .span
                     .clone();
-                let marker = &body[at.clone()];
-                let children =
-                    WorksheetLayout::scan(marker).map_err(|_| "invalid drawing anchor")?;
-                let axis = |key: &str| -> GridResult<_> {
-                    let bad = "ambiguous drawing anchor";
-                    let field = children.child(key).ok_or(bad)?.span.clone();
-                    let raw = &marker[field.clone()];
-                    let span = memchr::memchr(b'>', raw).ok_or(bad)? + 1
-                        ..memchr::memrchr(b'<', raw).ok_or(bad)?;
-                    let n = std::str::from_utf8(raw.get(span.clone()).ok_or(bad)?)
-                        .map_err(|_| bad)?
-                        .trim()
-                        .parse::<u32>()
-                        .map_err(|_| bad)?;
-                    let base = anchor.span.start + at.start + field.start;
-                    Ok((n, base + span.start..base + span.end))
-                };
-                let (r, c) = (axis("row")?, axis("col")?);
-                let off = if self.rows { "rowOff" } else { "colOff" };
-                let offset = children.child(off).map(|_| axis(off)).transpose()?;
-                Ok(if self.rows {
-                    (c.0, r, offset)
-                } else {
-                    (r.0, c, offset)
-                })
+                self.marker(&body[at.clone()], anchor.span.start + at.start)
             };
             let (first, (old, span), start_offset) = marker("from").map_err(unsupported)?;
             let (lo, hi) = self.bounds().ok_or_else(super::invalid)?;

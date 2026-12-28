@@ -141,7 +141,6 @@ fn scan(
                         continue;
                     }
                     if shift.band.is_some()
-                        && !selected
                         && !workbook
                         && ns == guard::MC
                         && local.as_ref() == b"AlternateContent"
@@ -153,7 +152,9 @@ fn scan(
                         if memchr::memmem::find(body, b"controls").is_none() {
                             return Err(reason);
                         }
-                        shift.links(body, sheet, Some(false)).map_err(|_| reason)?;
+                        shift
+                            .links(body, sheet, Some(selected))
+                            .map_err(|_| reason)?;
                         continue;
                     }
                     if shift.band.is_some()

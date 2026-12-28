@@ -654,6 +654,11 @@ fn unrelated_formula_syntax_and_rule_styles_are_inert() {
 
 #[test]
 fn unrelated_chart_shapes_and_controls_allow_both_shifts() {
+    distant_shift(
+        "libreoffice-core/chart2/qa/extras/data/xlsx/boxWhisker.xlsx",
+        1,
+    );
+    distant_shift("microsoft-office/excel/excel-form-controls.xlsx", 1);
     distant_shift("ooxml/defined-names/chart-usershape.xlsx", 2);
     distant_shift("ooxml/defined-names/vml-br.xlsx", 2);
 }
