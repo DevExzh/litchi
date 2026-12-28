@@ -363,3 +363,30 @@ fn missing_shapes_use_the_current_group_scene() {
     );
     compare(result.file(), &changes, Unsupported::Refuse);
 }
+
+#[test]
+fn missing_click_owners_precede_validation_of_other_shape_keys() {
+    let file = deck();
+    for key in ["LiNk", "ToolTip"] {
+        for order in [true, false] {
+            let mut props = [("height", "bad"), (key, "none")];
+            if order {
+                props.reverse();
+            }
+            let mut set = BatchItem::new("set");
+            set.path = Some("/slide[1]/shape[10]".into());
+            set.props = Some(Props::from_wire(props));
+            let commands = [set.clone(), set];
+            let batch = file.batch(&commands, BatchMode::BestEffort).unwrap();
+            for item in batch.value() {
+                let ItemResult::Failed(error) = item else {
+                    panic!("missing shape")
+                };
+                assert_eq!(error.code(), litchi_ops::Code::PathNotFound);
+            }
+            for policy in [Unsupported::Warn, Unsupported::Refuse] {
+                compare(&file, &commands, policy);
+            }
+        }
+    }
+}

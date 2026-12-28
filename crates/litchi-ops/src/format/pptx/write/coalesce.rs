@@ -712,9 +712,11 @@ fn shape_plan(
     let Some(kind) = super::request::target_kind(target) else {
         return Ok(None);
     };
-    // Nonvisual properties use the native frame editor, including when mixed with text.
+    // Nonvisual properties use the native frame editor. Click commands
+    // resolve their owner before admitting any accompanying shape values.
     if props.iter().any(|(key, _)| {
         super::super::stacking::key(key.as_str())
+            || super::super::links::is_click_key(key.as_str())
             || ["name", "alt", "animation"]
                 .iter()
                 .any(|s| key.as_str().eq_ignore_ascii_case(s))
