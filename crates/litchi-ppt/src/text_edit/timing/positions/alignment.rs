@@ -1,7 +1,7 @@
 //! A position map is built once per edit, before projecting any effect.
 //! Each span records the positions of surviving characters. An edit
 //! can change the distance between them without creating new endpoints.
-use super::MARK;
+use super::{MARK, myers};
 use std::{collections::HashMap, ops::Range};
 
 #[derive(Default)]
@@ -65,9 +65,47 @@ impl Positions {
         Some(map)
     }
 
+    fn keep(&mut self, a: Range<usize>, b: usize, gaps: Vec<myers::Gap>) {
+        let (mut from, mut to) = (a.start, b);
+        for (left, right) in gaps {
+            self.copy(from..a.start + left.start, to);
+            from = a.start + left.end;
+            to = b + right.end;
+        }
+        self.copy(from..a.end, to);
+    }
+
+    fn local(old: &[u16], new: &[u16]) -> Option<Self> {
+        let mut map = Self::default();
+        let (a, b) = myers::middle(old, new);
+        map.copy(0..a.start, 0);
+        if !a.is_empty() && !b.is_empty() {
+            let (x, y) = (&old[a.clone()], &new[b.clone()]);
+            let space = |u: u16| char::from_u32(u.into()).is_some_and(char::is_whitespace);
+            if x.len() == y.len()
+                && x.iter()
+                    .zip(y)
+                    .all(|(&l, &r)| l == r || space(l) && space(r))
+            {
+                map.copy(a.clone(), b.start);
+            } else {
+                let changes = myers::characters(x, y)?;
+                if changes.len() > 4 {
+                    return None;
+                }
+                map.keep(a.clone(), b.start, changes);
+            }
+        }
+        map.copy(a.end..old.len(), b.end);
+        Some(map)
+    }
+
     /// Move intact paragraphs, including their marks, before looking
     /// for words in the remaining text.
     pub(super) fn align(old: &[u16], new: &[u16]) -> Self {
+        if let Some(local) = Self::local(old, new) {
+            return local;
+        }
         let mut map = Self::default();
         let (before, after) = (paragraphs(old), paragraphs(new));
         // Index the source occurrences as queues. The second entry

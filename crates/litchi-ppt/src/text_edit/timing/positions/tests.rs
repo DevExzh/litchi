@@ -681,3 +681,40 @@ fn removing_an_empty_line_cannot_split_an_effect_on_the_preceding_lines() {
         [Some((6, 14)), Some((11, 15))]
     );
 }
+
+#[test]
+fn joins_and_splits_preserve_both_occurrences_of_a_repeated_word() {
+    for word in ["red", "🌵", "𐐷"] {
+        let n = word.encode_utf16().count();
+        let spans = [(0, n), (n + 1, n + 4), (n + 5, 2 * n + 5)];
+        let separate = units(&[word, "sky", word]);
+        let joined = units(&[&format!("{word} sky"), word]);
+        assert_eq!(follow(&separate, &joined, &spans), spans.map(Some));
+        assert_eq!(follow(&joined, &separate, &spans), spans.map(Some));
+    }
+}
+
+#[test]
+fn two_short_edits_preserve_a_long_unspaced_interior() {
+    let body = format!(
+        "Q{}mercury{}venus{}mars{}Q",
+        "abc".repeat(350),
+        "def".repeat(350),
+        "ghi".repeat(350),
+        "jkl".repeat(350)
+    );
+    let old = units(&[&body]);
+    let new = units(&[&body.replace('Q', "ZZZ")]);
+    let spans = [(1051, 1058), (2108, 2113), (3163, 3167)];
+    let expected = [Some((1053, 1060)), Some((2110, 2115)), Some((3165, 3169))];
+    assert_eq!(follow(&old, &new, &spans), expected);
+    let exact = [(0, 1, 3), (old.len() - 1, old.len(), new.len())];
+    assert_eq!(
+        super::follow_matches(&old, &new, &spans, &exact).unwrap(),
+        expected
+    );
+    assert_eq!(
+        follow(&units(&["QplanetQ"]), &units(&["ZZZplanetZZZ"]), &[(1, 7)]),
+        [Some((3, 9))]
+    );
+}

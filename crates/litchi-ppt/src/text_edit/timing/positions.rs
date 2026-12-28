@@ -1,6 +1,7 @@
 //! One UTF-16 position map for the entire shape, including its implicit
 //! final mark. A split or join changes the text like any other edit.
 mod alignment;
+mod myers;
 use alignment::Positions;
 
 const MARK: u16 = 13;
