@@ -374,8 +374,8 @@ impl Modes {
     }
 }
 
-#[cfg(feature = "xlsx")]
-fn passes(blank: &File, items: &[BatchItem<'static>], mode: BatchMode) -> bool {
+#[cfg(any(feature = "xlsx", feature = "docx"))]
+pub(super) fn passes(blank: &File, items: &[BatchItem<'static>], mode: BatchMode) -> bool {
     replay(blank, &mut items.iter(), mode).is_ok_and(|failed| failed.is_empty())
 }
 
