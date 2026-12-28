@@ -197,8 +197,8 @@ pub(crate) fn set(
         .iter()
         .flat_map(|(nodes, props)| nodes.iter().map(move |node| (node, *props)))
     {
-        for (key, value) in props.iter() {
-            let key = key.as_str();
+        for assignment in super::write::assignments(props) {
+            let (key, value) = assignment?;
             operations += 1;
             bound(LimitKind::Operations, operations, limits.max_operations())?;
             match (node.item().type_name(), key) {
@@ -337,8 +337,9 @@ pub(crate) fn add(
     let mut tag = None;
     let mut content = None;
     let mut variant = None;
-    for (key, value) in node.props().iter() {
-        match key.as_str() {
+    for assignment in super::write::assignments(node.props()) {
+        let (key, value) = assignment?;
+        match key {
             "tag" => tag = super::write::text(value, "tag")?,
             "text" => content = super::write::text(value, "text")?,
             "mathvariant" => variant = super::write::text(value, "mathvariant")?,

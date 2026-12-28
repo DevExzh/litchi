@@ -1802,15 +1802,12 @@ fn reject_spoofed_declaration_name(namespace: Option<&str>, local: &str) -> Resu
 }
 
 fn reject_unexpected(attributes: &Attributes, allowed: &[(&str, &str)]) -> Result<()> {
-    for (namespace, local) in attributes.keys() {
-        if !allowed.iter().any(|(allowed_namespace, allowed_local)| {
-            namespace == allowed_namespace && local == allowed_local
-        }) && matches!(namespace.as_str(), OFFICE | TEXT)
-        {
-            return Err(invalid(format!(
-                "unexpected declaration attribute {namespace}:{local}"
-            )));
-        }
+    if let Some((namespace, local)) =
+        crate::elements::xml::unexpected_attribute(attributes, allowed, &[OFFICE, TEXT])
+    {
+        return Err(invalid(format!(
+            "unexpected declaration attribute {namespace}:{local}"
+        )));
     }
     Ok(())
 }

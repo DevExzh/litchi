@@ -333,15 +333,12 @@ fn collect_attributes(
 
 fn reject_unexpected(attributes: &Attributes) -> Result<()> {
     let allowed = [(XLINK, "href"), (XLINK, "type")];
-    for (namespace, local) in attributes.keys() {
-        if !allowed.iter().any(|(allowed_namespace, allowed_local)| {
-            namespace == allowed_namespace && local == allowed_local
-        }) && matches!(namespace.as_str(), OFFICE | TEXT | XLINK)
-        {
-            return invalid(format!(
-                "unexpected auto-mark-file attribute {namespace}:{local}"
-            ));
-        }
+    if let Some((namespace, local)) =
+        crate::elements::xml::unexpected_attribute(attributes, &allowed, &[OFFICE, TEXT, XLINK])
+    {
+        return invalid(format!(
+            "unexpected auto-mark-file attribute {namespace}:{local}"
+        ));
     }
     Ok(())
 }
