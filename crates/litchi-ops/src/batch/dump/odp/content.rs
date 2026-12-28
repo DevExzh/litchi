@@ -203,11 +203,13 @@ impl Content {
             return true;
         }
         let required = out.items.len();
+        let drawings_only = self.items.is_empty();
         let mut ranks = vec![0; header];
         out.items.extend(self.items);
         ranks.extend(1..=(out.items.len() - header) as u32);
         let limits = SemanticLimits::default();
-        let near = near || super::replay::bound(&out.items) > limits.max_snapshot_bytes();
+        let near =
+            near && drawings_only || super::replay::bound(&out.items) > limits.max_snapshot_bytes();
         let mut lost = [false; 5];
         trial::settle(
             out.format,
