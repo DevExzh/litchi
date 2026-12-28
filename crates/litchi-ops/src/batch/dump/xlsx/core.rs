@@ -1,11 +1,11 @@
 //! The scalar worksheet projection. Keep this plan independent of
 //! additional content, including empty strings and hidden names.
 use super::{
-    BatchItem, CELLS, EXTENSION, Key, LINKED, Label, NAMES, Out, PREFIX, RULES, SemanticLimits,
-    Sheets, TABLES, blocks, extent, fallback, order, place, sheet_number, trial,
+    BatchItem, EXTENSION, Key, LINKED, Label, NAMES, Out, PREFIX, RULES, SemanticLimits, Sheets,
+    TABLES, blocks, extent, fallback, order, place, sheet_number, trial,
 };
 use litchi_sheet::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn project(
     sheets: &mut Sheets,
@@ -52,32 +52,50 @@ fn field<'a>(item: &'a Item, key: &'static str) -> Option<&'a str> {
     item.props.as_ref()?.get(Key::wire(key))?.as_text()
 }
 
-// Paths identify sets. Named ranges also have a scope, while several
-// validations or comments can share a parent.
-fn key(item: &Item) -> (&str, &str, &str, &str) {
-    let kind = item.kind.as_deref().unwrap_or_default();
-    let path = item
-        .path
-        .as_deref()
-        .or(item.parent.as_deref())
-        .unwrap_or_default();
-    let first = item
-        .props
-        .as_ref()
-        .and_then(|p| p.as_slice().first())
-        .map_or("", |(k, _)| k.as_str());
-    (
-        path,
-        kind,
-        if kind == "namedrange" {
-            field(item, "scope").unwrap_or_default()
-        } else {
-            first
+/// An addition has a parent, not a path. Its position, reference or
+/// scoped name completes the target. A sheet setting also needs its
+/// property, since several sets address the same sheet.
+#[derive(PartialEq, Eq, Hash)]
+enum Target<'a> {
+    Header,
+    Set(&'a str, &'a str),
+    Named(&'a str, &'a str),
+    Break(&'a str, &'a str, i64),
+    Add(&'a str, &'a str, &'a str),
+}
+
+fn key(item: &Item) -> Option<Target<'_>> {
+    if item.dump_version.is_some() {
+        return Some(Target::Header);
+    }
+    if let Some(path) = item.path.as_deref() {
+        return Some(Target::Set(
+            path,
+            item.props.as_ref()?.as_slice().first()?.0.as_str(),
+        ));
+    }
+    let parent = item.parent.as_deref()?;
+    let kind = item.kind.as_deref()?;
+    Some(match kind {
+        "namedrange" => Target::Named(
+            field(item, "scope").unwrap_or_default(),
+            field(item, "name")?,
+        ),
+        "rowbreak" | "colbreak" => {
+            let axis = if kind == "rowbreak" { "row" } else { "col" };
+            let crate::PropValue::Int(n) = item.props.as_ref()?.get(Key::wire(axis))? else {
+                return None;
+            };
+            Target::Break(parent, axis, *n)
         },
-        field(item, "name")
-            .or_else(|| field(item, "ref"))
-            .unwrap_or_default(),
-    )
+        _ => Target::Add(
+            parent,
+            kind,
+            field(item, "ref")
+                .or_else(|| field(item, "range"))
+                .or_else(|| field(item, "name"))?,
+        ),
+    })
 }
 
 /// Keep every mode in which the original scalar commands work. If all
@@ -161,13 +179,15 @@ pub(super) fn extend(
     let mut rules = Vec::new();
     let mut cells = Vec::new();
     let mut empty = Vec::new();
-    let kept: HashSet<_> = core.items.iter().filter_map(cell).collect();
-    let other: HashSet<_> = core
-        .items
-        .iter()
-        .filter(|i| cell(i).is_none())
-        .map(key)
-        .collect();
+    let mut kept = HashSet::new();
+    let mut other = HashMap::new();
+    for item in &core.items {
+        if let Some(at) = cell(item) {
+            kept.insert(at);
+        } else if let Some(target) = key(item) {
+            other.insert(target, (item, std::cell::Cell::new(false)));
+        }
+    }
     let tabs = 1 + core
         .items
         .iter()
@@ -175,6 +195,7 @@ pub(super) fn extend(
         .count();
     let mut packed = false;
     let mut added_tabs = 0;
+    debug_assert_eq!(out.items.len(), tags.len());
     for (mut item, &tag) in std::mem::take(&mut out.items).into_iter().zip(tags) {
         let label = tag.checked_sub(1).map(|i| &labels[i as usize]);
         let what = label.map(|l| l.what);
@@ -233,20 +254,39 @@ pub(super) fn extend(
                 continue;
             }
             &mut cells
-        } else if other.contains(&key(&item)) {
-            continue;
-        } else if let Some(label) = label {
-            let referenced_table = label.what == TABLES
-                && field(&item, "name").is_some_and(|n| tables.contains(&n.to_uppercase()));
-            if label.name.is_some_and(|n| used[n]) || referenced_table {
-                &mut dependencies
-            } else if label.what == NAMES {
-                &mut names
+        } else if matches!(what, Some("pictures" | "shapes")) {
+            // These indexed objects are never present in a scalar plan.
+            &mut settings
+        } else {
+            let target = key(&item);
+            debug_assert!(
+                target.is_some(),
+                "missing XLSX target for {:?} at {:?}",
+                item.kind,
+                item.path
+            );
+            if let Some(target) = target
+                && let Some((original, matched)) = other.get(&target)
+                && *original == &item
+                && !matched.replace(true)
+            {
+                continue;
+            }
+            if let Some(label) = label {
+                let referenced_table = label.what == TABLES
+                    && field(&item, "name").is_some_and(|n| tables.contains(&n.to_uppercase()));
+                if label.name.is_some_and(|n| used[n]) || referenced_table {
+                    &mut dependencies
+                } else if label.what == NAMES {
+                    &mut names
+                } else {
+                    &mut settings
+                }
             } else {
+                // Grid commands such as links have no optional label but can
+                // still lie beyond the scalar operation limit.
                 &mut settings
             }
-        } else {
-            continue;
         };
         group.push((tag as usize, item));
     }
@@ -312,13 +352,17 @@ impl Additions<'_> {
             let label = tag.checked_sub(1).map(|i| &self.labels[i]);
             let sheet = label
                 .map(|l| l.sheet)
-                .or_else(|| item.path.as_deref().and_then(sheet_number))
+                .or_else(|| {
+                    item.path
+                        .as_deref()
+                        .or(item.parent.as_deref())
+                        .and_then(sheet_number)
+                })
                 .unwrap_or(0);
             let what = match label.map(|l| l.what) {
                 Some(LINKED | EXTENSION | PREFIX) => RULES,
                 Some(kind) => kind,
-                None if item.kind.as_deref() == Some("sheet") => "sheets",
-                None => CELLS,
+                None => super::unlabelled(&item),
             };
             if let Some(label) = label {
                 self.sheets.unnamed.extend(label.name);
@@ -483,4 +527,83 @@ fn a_scalar_retry_keeps_the_name_and_validation_around_a_forward_formula() {
     assert_eq!(out.items[2].kind.as_deref(), Some("namedrange"));
     assert_eq!(out.items[4].kind.as_deref(), Some("dataValidation"));
     assert!(trial::accepts(out.format, &out.items));
+}
+
+#[cfg(test)]
+#[test]
+fn breaks_and_links_are_each_retained_or_counted_once() {
+    use super::super::ElementKind;
+    use crate::Props;
+    let make = |n, ref_: &'static str, valid| {
+        let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+        for (kind, axis) in [
+            (ElementKind::RowBreak, "row"),
+            (ElementKind::ColBreak, "col"),
+        ] {
+            out.add("/sheet[1]", kind, Props::new().with(Key::wire(axis), n));
+        }
+        out.add(
+            "/sheet[1]",
+            ElementKind::Hyperlink,
+            Props::from_wire([
+                ("ref", ref_),
+                ("location", if valid { "Sheet1!A1" } else { "" }),
+            ]),
+        );
+        out
+    };
+    for valid in [true, false] {
+        let mut out = make(1_i64, "B1", true);
+        let core = make(1_i64, "B1", true);
+        let mut extra = make(2, "B2", valid);
+        if !valid {
+            extra.items[2].parent = Some("/sheet[9]".into());
+        }
+        out.items.append(&mut extra.items);
+        let mut sheets = Sheets::default();
+        let label = || Label {
+            sheet: 1,
+            what: "page breaks",
+            name: None,
+        };
+        extend(
+            &mut sheets,
+            &mut out,
+            (core, trial::Modes::Both),
+            &[label(), label(), label(), label()],
+            &[1, 2, 0, 3, 4, 0],
+            &[],
+            &HashSet::new(),
+        );
+        sheets.skipped.emit(&mut out);
+        let count = |kind| {
+            out.items
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some(kind))
+                .count()
+        };
+        let omitted = |kind: &str| {
+            out.warnings
+                .iter()
+                .filter(|w| w.message().contains(kind))
+                .map(|w| {
+                    w.message()
+                        .split_once(" (")
+                        .unwrap()
+                        .1
+                        .split_once(',')
+                        .unwrap()
+                        .0
+                        .parse::<usize>()
+                        .unwrap()
+                })
+                .sum::<usize>()
+        };
+        assert_eq!(count("hyperlink") + omitted("hyperlinks"), 2);
+        assert_eq!(
+            count("rowbreak") + count("colbreak") + omitted("page breaks"),
+            4
+        );
+        assert_eq!(out.items.len(), if valid { 6 } else { 3 });
+    }
 }

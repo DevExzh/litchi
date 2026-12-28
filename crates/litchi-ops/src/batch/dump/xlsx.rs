@@ -715,17 +715,28 @@ impl Sheets {
                 }
                 let path = item.path.as_deref().or(item.parent.as_deref());
                 let sheet = path.and_then(sheet_number).unwrap_or(0);
-                let what = match item.kind.as_deref() {
-                    Some("sheet") => "sheets",
-                    Some("hyperlink") => "hyperlinks",
-                    Some(_) => "sheet content",
-                    None if path.is_some_and(|p| p.matches('/').count() == 2) => "cells",
-                    None => "settings",
+                let count = if item.kind.as_deref() == Some("cells") {
+                    blocks::count(item)
+                } else {
+                    extent(item)
                 };
-                skipped.count(sheet, what, 1, &|| place(item));
+                skipped.count(sheet, unlabelled(item), count, &|| place(item));
                 false
             });
         }
+    }
+}
+
+fn unlabelled(item: &BatchItem<'_>) -> &'static str {
+    let path = item.path.as_deref();
+    match item.kind.as_deref() {
+        Some("sheet") => "sheets",
+        Some("hyperlink") => "hyperlinks",
+        Some("cells") => CELLS,
+        Some(_) => "sheet content",
+        None if path.and_then(row_sheet).is_some() => ROWS,
+        None if path.is_some_and(|p| p.matches('/').count() == 2) => "cells",
+        None => "settings",
     }
 }
 
