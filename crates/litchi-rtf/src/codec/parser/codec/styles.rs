@@ -1969,8 +1969,8 @@ impl<'a> Parser<'a> {
             ControlWord::CharacterLeftIndent(_) => "char-left",
             ControlWord::CharacterRightIndent(_) => "char-right",
             ControlWord::MirrorIndents(_) => "mirror-indent",
-            ControlWord::KeepTogether => "keep",
-            ControlWord::KeepNext => "keep-next",
+            ControlWord::KeepTogether(_) => "keep",
+            ControlWord::KeepNext(_) => "keep-next",
             ControlWord::SideBySide(_) => "side-by-side",
             ControlWord::PageBreakBefore(_) => "page-break",
             ControlWord::WidowControl | ControlWord::NoWidowControl(_) => "widow",
@@ -3703,8 +3703,8 @@ impl<'a> Parser<'a> {
                 strict_paragraph_selector(*v, "indmirror")?;
                 state.paragraph.logical_indentation.mirrored = true;
             },
-            ControlWord::KeepTogether => state.paragraph.keep_together = true,
-            ControlWord::KeepNext => state.paragraph.keep_next = true,
+            ControlWord::KeepTogether(value) => state.paragraph.keep_together = *value,
+            ControlWord::KeepNext(value) => state.paragraph.keep_next = *value,
             ControlWord::SideBySide(value) => state.paragraph.side_by_side = *value,
             ControlWord::PageBreakBefore(value) => state.paragraph.page_break_before = *value,
             ControlWord::WidowControl => state.paragraph.widow_control = true,

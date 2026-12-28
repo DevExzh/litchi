@@ -39,6 +39,8 @@ mod paragraph_layout;
 mod picture_payload;
 mod producer_paragraphs;
 mod resources;
+mod run_boundary;
+mod run_fields;
 mod run_format;
 mod scripts;
 mod table;
@@ -141,7 +143,10 @@ mod limits;
 pub use limits::{EditOptions, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder};
 pub use marks::{
     SectionValue,
-    inline::{InlineChange, InlineKind, InlineObject, InlinePlace, InlinePlaces, StoryText},
+    inline::{
+        BreakKind, CommentPatch, InlineChange, InlineKind, InlineObject, InlinePlace, InlinePlaces,
+        StoryText,
+    },
     picture::PicturePatch,
     story::{StoryContent, StoryId, StoryPlaces, StoryUpdate},
 };
@@ -3275,9 +3280,8 @@ impl Edit {
     /// its boundary, including authored resources and character metadata; a
     /// native default boundary uses native defaults. The insertion
     /// batch publishes one source splice and preserves all bytes outside the
-    /// new grouped runs. Inserted scalars are emitted as one scoped sequence
-    /// of UTF-16 `\\uN` controls, so Unicode fallback fragmentation cannot
-    /// split the inserted native run or its projected created path.
+    /// new grouped runs. Scoped Unicode controls keep fallback bytes
+    /// out of the inserted text. Long ASCII runs use escaped literal spans.
     pub fn insert_body_runs(
         &mut self,
         insertions: &[RunTextInsertion],
@@ -4820,7 +4824,7 @@ impl Edit {
             .iter()
             .all(|operation| matches!(operation, Operation::RunInsert { .. }))
         {
-            return commit_body_run_insertions(self, operation_count);
+            return commit_body_run_insertions(self, operation_count, None);
         }
         if self
             .operations
@@ -5831,7 +5835,7 @@ fn commit_body_run_formats(
         matches!(op,
         Operation::RunFormat { after, .. } if after.has_script_controls())
     });
-    let source_runs = mapped_run_sources(&edit.source, scripts)?;
+    let source_runs = run_fields::sources(&edit.source, scripts)?;
     let mut replacements = Vec::new();
     replacements
         .try_reserve_exact(edit.operations.len().saturating_mul(2))
@@ -5866,6 +5870,11 @@ fn commit_body_run_formats(
                 count: 0,
             })?;
         source_run_index = source_run_index.saturating_add(1);
+        if source_run.detached_result {
+            return Err(Error::unsupported_source(
+                "the RTF run contains a detached field result",
+            ));
+        }
         let changed = RunFormatPatch::changed_from(*before, *after);
         if changed.font.is_some()
             || changed.color.is_some()
@@ -5906,6 +5915,7 @@ fn commit_body_run_formats(
         Package::from_bytes_with_options(&bytes, edit.source.options())?
     };
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
+    run_fields::verify(&edit.source, &snapshot)?;
     validate_run_format_candidate(&edit.source, &snapshot, &edit.operations)?;
     Ok(Commit::new(
         edit.source,
@@ -5919,12 +5929,30 @@ fn ordinary_run_insertion_source_offsets(
     source: &Package,
     operations: &[Operation],
 ) -> Result<Vec<usize>, Error> {
-    let source_runs = ordinary_run_source_map(source)?;
-    let paragraph_run_counts = source
-        .body()
-        .paragraphs()
-        .map(|paragraph| paragraph.runs().count())
-        .collect::<Vec<_>>();
+    // Replay appends runs one paragraph at a time. Content already
+    // written elsewhere does not change this paragraph's insertion point.
+    let mut paragraph_run_counts = Vec::with_capacity(source.paragraph_count());
+    let mut targets = operations.iter().peekable();
+    let mut append = !source.list_overrides().is_empty();
+    for (i, p) in source.body().paragraphs().enumerate() {
+        let count = p.runs().count();
+        paragraph_run_counts.push(count);
+        while let Some(Operation::RunInsert { paragraph, run, .. }) = targets.peek() {
+            if *paragraph != i {
+                break;
+            }
+            let raw = p.format().raw();
+            append &= *run == count
+                && (count == 0
+                    || (raw.paragraph_style.is_none() && raw.legacy_numbering.is_none()));
+            targets.next();
+        }
+    }
+    let source_runs = if append && targets.peek().is_none() {
+        mapped_run_sources(source, true)?
+    } else {
+        ordinary_run_source_map(source)?
+    };
     let paragraph_boundaries = ordinary_run_paragraph_source_boundaries(source)?;
     let mut offsets = Vec::new();
     offsets
@@ -5991,7 +6019,11 @@ fn ordinary_run_insertion_source_offsets(
     Ok(offsets)
 }
 
-fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Commit, Error> {
+fn commit_body_run_insertions(
+    edit: Edit,
+    operation_count: usize,
+    paragraph_marks: Option<&[usize]>,
+) -> Result<Commit, Error> {
     let semantic_delta = semantic_changes(&edit.operations, &[]);
     if semantic_delta.is_empty() {
         return Ok(Commit::new(
@@ -6008,13 +6040,45 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
         .ok_or(Error::unsupported_operation(
             "snapshot has no exact RTF source",
         ))?;
-    let source_offsets = ordinary_run_insertion_source_offsets(&edit.source, &edit.operations)?;
     let paragraph_run_counts = edit
         .source
         .body()
         .paragraphs()
         .map(|paragraph| paragraph.runs().count())
         .collect::<Vec<_>>();
+    let replay_end = match edit.operations.as_slice() {
+        [
+            Operation::RunInsert {
+                paragraph,
+                run,
+                plain: true,
+                ..
+            },
+        ] if paragraph_run_counts.get(*paragraph) == Some(run) => {
+            paragraph_format::replay_end(&edit.source, *paragraph, *run == 0)
+        },
+        _ => None,
+    };
+    let source_offsets = if let Some(marks) = paragraph_marks {
+        // The empty paragraphs were just written and checked. Their mark
+        // offsets already identify every run insertion, including repeats.
+        edit.operations
+            .iter()
+            .map(|op| match op {
+                Operation::RunInsert {
+                    paragraph, run: 0, ..
+                } => marks
+                    .get(*paragraph)
+                    .copied()
+                    .ok_or(Error::Internal("missing RTF paragraph mark")),
+                _ => Err(Error::Internal("unexpected RTF replay insertion")),
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else if let Some((offset, _)) = &replay_end {
+        vec![*offset]
+    } else {
+        ordinary_run_insertion_source_offsets(&edit.source, &edit.operations)?
+    };
     let mut replacements = Vec::new();
     replacements
         .try_reserve_exact(edit.operations.len())
@@ -6042,13 +6106,21 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
                     position: *paragraph,
                     count: paragraph_run_counts.len(),
                 })?;
-        let encoding_format = if paragraph_run_count == 0 {
+        let encoding_format = if paragraph_run_count == 0 || replay_end.is_some() {
             RunFormatPatch::all_from_format(after, *format)
         } else {
             format.unwrap_or_default()
         };
-        let encoded = encoded_run_insertion(text, encoding_format, *plain, edit.source.limits())?;
+        let encoded = encoded_run_insertion(
+            text,
+            encoding_format,
+            *plain && replay_end.is_none(),
+            edit.source.limits(),
+        )?;
         replacements.push((*source_offset..*source_offset, encoded));
+    }
+    if let Some((_, Some(separator))) = replay_end {
+        replacements.push((separator, Vec::new()));
     }
     replacements.sort_by_key(|replacement| replacement.0.start);
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
@@ -6080,7 +6152,7 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
         .ok_or(Error::unsupported_operation(
             "snapshot has no exact RTF source",
         ))?;
-    let source_runs = ordinary_run_source_map(&edit.source)?;
+    let source_runs = run_fields::sources(&edit.source, false)?;
     let preserve_terminal_empty = terminal_paragraph_becomes_empty(&edit.source, &edit.operations);
     let terminal_run = edit
         .source
@@ -6122,11 +6194,19 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
                 count: 0,
             })?;
         source_run_index = source_run_index.saturating_add(1);
+        if source_run.detached_result {
+            return Err(Error::unsupported_source(
+                "the RTF run contains a detached field result",
+            ));
+        }
         let changed = RunFormatPatch::changed_from(*before, *after);
         if let Some(text_after) = text_after {
-            let _text_before = text_before.as_deref().ok_or(Error::Internal(
+            let original = text_before.as_deref().ok_or(Error::Internal(
                 "run-text operation has no source text precondition",
             ))?;
+            if changed.is_empty() && original == text_after {
+                continue;
+            }
             let encoded = if preserve_terminal_empty
                 && text_after.is_empty()
                 && *paragraph == edit.source.paragraph_count().saturating_sub(1)
@@ -6160,6 +6240,7 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
     let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
+    run_fields::verify(&edit.source, &snapshot)?;
     validate_run_text_candidate(&edit.source, &snapshot, &edit.operations)?;
     Ok(Commit::new(
         edit.source,
@@ -6215,7 +6296,13 @@ fn encoded_run_insertion(
     plain: bool,
     limits: crate::SourceLimits,
 ) -> Result<Vec<u8>, Error> {
-    let encoded = encoded_unicode_run_text(text, limits)?;
+    // A long ASCII run can exhaust the event budget if emitted as a
+    // Unicode control per byte. The span writer escapes its delimiters.
+    let encoded = if text.len() > crate::parser::STORY_UNITS && text.is_ascii() {
+        encoded_literal_run_text(text, limits)?
+    } else {
+        encoded_unicode_run_text(text, limits)?
+    };
     let controls = encoded_run_format_controls(format, limits)?;
     let total = 7usize
         .saturating_add(controls.len())
@@ -6328,58 +6415,24 @@ fn validate_run_insert_candidate(
             expected.push((text.clone(), *after));
             operation_index = operation_index.saturating_add(1);
         }
-        let mut expected_index = 0usize;
-        let mut expected_offset = 0usize;
-        for target_run in target_paragraph.runs() {
-            let mut remaining = target_run.text();
-            while !remaining.is_empty() {
-                let (expected_text, expected_format) =
-                    expected
-                        .get(expected_index)
-                        .ok_or(Error::unsupported_source(
-                            "candidate run-insertion publication has excess text",
-                        ))?;
-                if *expected_format != *target_run.format().raw() {
-                    return Err(Error::unsupported_source(
-                        "candidate run-insertion publication changed character formatting",
-                    ));
-                }
-                let expected_remaining =
-                    expected_text
-                        .get(expected_offset..)
-                        .ok_or(Error::unsupported_source(
-                            "candidate run-insertion expected text boundary is invalid",
-                        ))?;
-                let common_limit = expected_remaining.len().min(remaining.len());
-                let common = expected_remaining
-                    .char_indices()
-                    .map(|(offset, _)| offset)
-                    .chain(std::iter::once(expected_remaining.len()))
-                    .take_while(|offset| *offset <= common_limit)
-                    .last()
-                    .unwrap_or(0);
-                if common == 0
-                    || expected_remaining
-                        .get(..common)
-                        .is_none_or(|prefix| !remaining.starts_with(prefix))
-                {
-                    return Err(Error::unsupported_source(
-                        "candidate run-insertion publication changed run text",
-                    ));
-                }
-                expected_offset = expected_offset.saturating_add(common);
-                remaining = remaining.get(common..).ok_or(Error::unsupported_source(
-                    "candidate run-insertion suffix is not a character boundary",
-                ))?;
-                if expected_offset == expected_text.len() {
-                    expected_index = expected_index.saturating_add(1);
-                    expected_offset = 0;
-                }
+        // Each insertion returns a run path. Matching only the joined text
+        // would allow a split to redirect every later path and inline mark.
+        let mut actual = target_paragraph.runs();
+        for (text, format) in expected {
+            let Some(run) = actual.next() else {
+                return Err(Error::unsupported_source(
+                    "candidate run-insertion publication dropped expected text",
+                ));
+            };
+            if format != *run.format().raw() || run.text() != text {
+                return Err(Error::unsupported_source(
+                    "candidate run-insertion publication changed a run or its boundary",
+                ));
             }
         }
-        if expected_index != expected.len() || expected_offset != 0 {
+        if actual.next().is_some() {
             return Err(Error::unsupported_source(
-                "candidate run-insertion publication dropped expected text",
+                "candidate run-insertion publication has excess runs",
             ));
         }
     }
@@ -6399,7 +6452,12 @@ fn encoded_run_text_replacement(
     if text.is_empty() {
         return Ok(Vec::new());
     }
-    let encoded = encoded_body_text(text, limits)?;
+    // Mixing literal spans and Unicode controls creates separate run
+    // paths. Use the same continuous UTF-16 sequence as a new run.
+    if !text.is_ascii() {
+        return encoded_run_insertion(text, format, false, limits);
+    }
+    let encoded = encoded_literal_run_text(text, limits)?;
     let controls = encoded_run_format_controls(format, limits)?;
     let total = 7usize
         .saturating_add(controls.len())
@@ -6441,7 +6499,8 @@ fn validate_run_text_candidate(
                 "candidate run-text publication changed paragraph properties",
             ));
         }
-        let mut expected = Vec::new();
+        let mut actual = target_paragraph.runs();
+        let mut remainder = None;
         for (run_index, source_run) in source_paragraph.runs().enumerate() {
             while operations.get(operation_index).is_some_and(|operation| {
                 matches!(
@@ -6453,7 +6512,7 @@ fn validate_run_text_candidate(
                 operation_index = operation_index.saturating_add(1);
             }
             let mut formatting = *source_run.format().raw();
-            let mut text = source_run.text().to_owned();
+            let mut text = source_run.text();
             if let Some(Operation::RunFormat {
                 paragraph,
                 run,
@@ -6466,70 +6525,32 @@ fn validate_run_text_candidate(
             {
                 after.apply_to(&mut formatting);
                 if let Some(text_after) = text_after {
-                    text = text_after.clone();
+                    text = text_after;
                 }
                 operation_index = operation_index.saturating_add(1);
             }
-            if !text.is_empty() {
-                expected.push((text, formatting));
-            }
-        }
-        let target_runs = target_paragraph.runs().collect::<Vec<_>>();
-        let mut expected_index = 0usize;
-        let mut expected_offset = 0usize;
-        for target_run in target_runs {
-            let mut remaining = target_run.text();
-            if remaining.is_empty() {
+            if text.is_empty() {
                 continue;
             }
-            while !remaining.is_empty() {
-                let (expected_text, expected_format) =
-                    expected
-                        .get(expected_index)
-                        .ok_or(Error::unsupported_source(
-                            "candidate run-text publication has excess text",
-                        ))?;
-                if *expected_format != *target_run.format().raw() {
-                    return Err(Error::unsupported_source(
-                        "candidate run-text publication changed character formatting",
-                    ));
-                }
-                let expected_remaining =
-                    expected_text
-                        .get(expected_offset..)
-                        .ok_or(Error::unsupported_source(
-                            "candidate run-text expected text boundary is invalid",
-                        ))?;
-                let common_limit = expected_remaining.len().min(remaining.len());
-                let common = expected_remaining
-                    .char_indices()
-                    .map(|(offset, _)| offset)
-                    .chain(std::iter::once(expected_remaining.len()))
-                    .take_while(|offset| *offset <= common_limit)
-                    .last()
-                    .unwrap_or(0);
-                if common == 0
-                    || expected_remaining
-                        .get(..common)
-                        .is_none_or(|prefix| !remaining.starts_with(prefix))
-                {
-                    return Err(Error::unsupported_source(
-                        "candidate run-text publication changed run text",
-                    ));
-                }
-                expected_offset = expected_offset.saturating_add(common);
-                remaining = remaining.get(common..).ok_or(Error::unsupported_source(
-                    "candidate run-text suffix is not a character boundary",
+            // Removing a Unicode escape can join its two literal neighbors.
+            // Consume each surviving span whole, in order, under its format.
+            let (value, style) = remainder
+                .take()
+                .or_else(|| actual.next().map(|run| (run.text(), run.format().raw())))
+                .ok_or(Error::unsupported_source("missing RTF run after text edit"))?;
+            let tail = value
+                .strip_prefix(text)
+                .filter(|_| style == &formatting)
+                .ok_or(Error::unsupported_source(
+                    "candidate run-text publication changed text or formatting",
                 ))?;
-                if expected_offset == expected_text.len() {
-                    expected_index = expected_index.saturating_add(1);
-                    expected_offset = 0;
-                }
+            if !tail.is_empty() {
+                remainder = Some((tail, style));
             }
         }
-        if expected_index != expected.len() || expected_offset != 0 {
+        if remainder.is_some() || actual.next().is_some() {
             return Err(Error::unsupported_source(
-                "candidate run-text publication dropped expected text",
+                "candidate run-text publication has excess text",
             ));
         }
     }
@@ -8141,6 +8162,8 @@ fn ordinary_paragraph_source_map_inner(
 
 #[derive(Debug, Clone)]
 struct OrdinaryRunSource {
+    detached_result: bool,
+    ambiguous_anchor: bool,
     paragraph: usize,
     run: usize,
     bold: bool,
@@ -8339,6 +8362,14 @@ fn mapped_run_sources(
     source: &Package,
     paragraph_style: bool,
 ) -> Result<Vec<OrdinaryRunSource>, Error> {
+    scan_run_sources(source, paragraph_style, false)
+}
+
+fn scan_run_sources(
+    source: &Package,
+    paragraph_style: bool,
+    inline_anchor: bool,
+) -> Result<Vec<OrdinaryRunSource>, Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
         "snapshot has no exact RTF source",
     ))?;
@@ -8362,10 +8393,11 @@ fn mapped_run_sources(
             "run-format editing refuses dependent body destinations or review content",
         ));
     }
-    if source
-        .body()
-        .inlines()
-        .any(|inline| matches!(inline, crate::text::Inline::Break(crate::text::Break::Line)))
+    if !inline_anchor
+        && source
+            .body()
+            .inlines()
+            .any(|inline| matches!(inline, crate::text::Inline::Break(crate::text::Break::Line)))
     {
         return Err(Error::unsupported_source(
             "run-format editing refuses inline line breaks",
@@ -8423,6 +8455,8 @@ fn mapped_run_sources(
     result
         .try_reserve_exact(source.body().runs().count())
         .map_err(|_error| Error::Write("could not reserve run source map".to_string()))?;
+    let mut ends = run_boundary::ends(source).peekable();
+    let mut position = 0usize;
     let mut paragraph = 0usize;
     let mut run = 0usize;
     let mut run_offset = 0usize;
@@ -8431,7 +8465,9 @@ fn mapped_run_sources(
     let mut encoding = crate::codec::parser::SourceTextEncoding::default();
     let mut text_state_stack = Vec::new();
     let mut ignored_group_depth = 0usize;
+    let mut detached = run_fields::Detached::default();
     let mut text_offset = 0usize;
+    let mut suffix_start = None;
     let mut token_index = 0usize;
     while token_index < tokens.len() {
         let token = tokens
@@ -8459,11 +8495,16 @@ fn mapped_run_sources(
         match token {
             crate::lexer::Token::OpenBrace => {
                 text_state_stack.push((unicode_skip, encoding));
-                if ignored_before != 0 || ordinary_run_group_is_destination(&tokens, token_index) {
+                if ignored_before != 0
+                    || (ordinary_run_group_is_destination(&tokens, token_index)
+                        && !(paragraph_style
+                            && detached.opens(&tokens, token_index, text_state_stack.len())))
+                {
                     ignored_group_depth = ignored_group_depth.saturating_add(1);
                 }
             },
             crate::lexer::Token::CloseBrace => {
+                detached.close(text_state_stack.len());
                 (unicode_skip, encoding) = text_state_stack.pop().ok_or(
                     Error::unsupported_source("ordinary run source has an unmatched closing group"),
                 )?;
@@ -8511,7 +8552,7 @@ fn mapped_run_sources(
                     let start = absolute_span
                         .start
                         .checked_add(leading)
-                        .and_then(|start| start.checked_add(current_text_offset))
+                        .map(|start| suffix_start.take().unwrap_or(start))
                         .ok_or(Error::InputTooLarge {
                             observed: usize::MAX,
                             limit: source.limits().max_input_bytes(),
@@ -8613,16 +8654,25 @@ fn mapped_run_sources(
                                     spans.get(fallback_cursor).ok_or(Error::unsupported_source(
                                         "ordinary Unicode fallback span disappeared",
                                     ))?;
+                                let raw = body_bytes
+                                    .get(fallback_span.clone())
+                                    .ok_or(Error::PatchConflict)?;
+                                let consumed = run_fields::fallback_prefix(
+                                    raw,
+                                    remaining_fallback,
+                                    prefix_bytes,
+                                )?;
                                 partial_fallback_end = Some(
                                     fallback_span
                                         .start
-                                        .checked_add(prefix_bytes)
+                                        .checked_add(consumed)
                                         .and_then(|end| end.checked_add(body_span.start))
                                         .ok_or(Error::InputTooLarge {
                                             observed: usize::MAX,
                                             limit: source.limits().max_input_bytes(),
                                         })?,
                                 );
+                                suffix_start = partial_fallback_end;
                                 text_offset = prefix_bytes;
                                 break;
                             }
@@ -8679,6 +8729,9 @@ fn mapped_run_sources(
                     ));
                 }
                 paragraph = paragraph.saturating_add(1);
+                position = paragraphs
+                    .get(paragraph)
+                    .map_or(0, |p| p.text_range().start);
                 run = 0;
                 run_offset = 0;
                 run_source_start = None;
@@ -8690,6 +8743,11 @@ fn mapped_run_sources(
             },
             crate::lexer::Token::Control(crate::lexer::ControlWord::UnicodeSkip(value)) => {
                 unicode_skip = (*value).max(0) as usize;
+            },
+            crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
+                if inline_anchor && run_offset == 0 =>
+            {
+                position += 1
             },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
             | crate::lexer::Token::Control(crate::lexer::ControlWord::SoftLineBreak(_))
@@ -8772,6 +8830,7 @@ fn mapped_run_sources(
                     "ordinary run source token crosses a native run boundary",
                 ));
             }
+            detached.text();
             run_source_start.get_or_insert(visible_span.start);
             run_offset = run_offset.saturating_add(value.len());
             if run_offset == expected.len() {
@@ -8784,11 +8843,28 @@ fn mapped_run_sources(
                         "ordinary run source text range is empty",
                     ));
                 }
+                position += expected.len();
+                // An unconsumed token suffix belongs to the next visible run.
+                let anchor = if inline_anchor && text_offset == 0 {
+                    run_boundary::after(
+                        &tokens,
+                        &spans,
+                        token_index + 1,
+                        end - body_span.start,
+                        position,
+                        &mut ends,
+                    )
+                    .map(|at| at + body_span.start)
+                } else {
+                    Some(end)
+                };
                 result.push(OrdinaryRunSource {
+                    detached_result: detached.take(),
+                    ambiguous_anchor: anchor.is_none(),
                     paragraph,
                     run,
                     bold: selected_run.format().raw().bold,
-                    source: start..end,
+                    source: start..anchor.unwrap_or(end),
                 });
                 run = run.saturating_add(1);
                 run_offset = 0;
@@ -9410,6 +9486,12 @@ fn same_layout_resources(left: &Package, right: &Package) -> bool {
 // runs. Compare exact text and every formatting field over their shared
 // byte ranges without allocating a per-character projection.
 fn same_source_runs(left: &Package, right: &Package) -> bool {
+    compare_source_runs(left, right).is_ok()
+}
+
+/// On a mismatch, report the original run whose text or format changed.
+fn compare_source_runs(left: &Package, right: &Package) -> Result<(), usize> {
+    let mut index = 0;
     let mut left_runs = left.body().runs();
     let mut right_runs = right.body().runs();
     let mut left_run = left_runs.next();
@@ -9420,16 +9502,16 @@ fn same_source_runs(left: &Package, right: &Package) -> bool {
         match (left_run, right_run) {
             (Some(left), Some(right)) => {
                 if left.format().raw() != right.format().raw() {
-                    return false;
+                    return Err(index);
                 }
                 let (Some(left_bytes), Some(right_bytes)) = (
                     left.text().as_bytes().get(left_offset..),
                     right.text().as_bytes().get(right_offset..),
                 ) else {
-                    return false;
+                    return Err(index);
                 };
                 if left_bytes.is_empty() != right_bytes.is_empty() {
-                    return false;
+                    return Err(index);
                 }
                 let length = left_bytes.len().min(right_bytes.len());
                 if left_bytes
@@ -9437,11 +9519,12 @@ fn same_source_runs(left: &Package, right: &Package) -> bool {
                     .zip(right_bytes.get(..length))
                     .is_none_or(|(left, right)| left != right)
                 {
-                    return false;
+                    return Err(index);
                 }
                 left_offset += length;
                 right_offset += length;
                 if left_offset == left.text().len() {
+                    index += 1;
                     left_run = left_runs.next();
                     left_offset = 0;
                 }
@@ -9450,8 +9533,8 @@ fn same_source_runs(left: &Package, right: &Package) -> bool {
                     right_offset = 0;
                 }
             },
-            (None, None) => return true,
-            _ => return false,
+            (None, None) => return Ok(()),
+            _ => return Err(index),
         }
     }
 }
@@ -12292,9 +12375,31 @@ fn validate_opaque_preservation(
 
 fn encoded_body_text(text: &str, limits: crate::SourceLimits) -> Result<Vec<u8>, Error> {
     let mut output = BoundedVec::new(limits.max_input_bytes());
-    match Writer::new(&mut output).write_text(text) {
+    match Writer::new(&mut output).shared().write_text(text) {
         Ok(()) => Ok(output.into_inner()),
         Err(error) => Err(output.map_io_error(error)),
+    }
+}
+
+// A physical line ending splits lexer tokens without ending the run.
+// Both the source mapper and the header reader decode one token at a time.
+fn encoded_literal_run_text(mut text: &str, limits: crate::SourceLimits) -> Result<Vec<u8>, Error> {
+    let limit = crate::parser::MAX_TEXT_INTERMEDIATE_BYTES;
+    if text.len() <= limit || !text.is_ascii() {
+        return encoded_body_text(text, limits);
+    }
+    let mut output = BoundedVec::new(limits.max_input_bytes());
+    loop {
+        let (line, tail) = text.split_at(limit.min(text.len()));
+        Writer::new(&mut output)
+            .shared()
+            .write_text(line)
+            .map_err(|e| output.map_io_error(e))?;
+        if tail.is_empty() {
+            return Ok(output.into_inner());
+        }
+        output.append(b"\n")?;
+        text = tail;
     }
 }
 
@@ -12390,7 +12495,9 @@ fn encoded_body_with_properties(
                 "paragraph-structure and property changes cannot compose safely",
             ))?;
         output.append(br"\plain ")?;
-        let result = Writer::new(&mut output).write_formatting(&baseline);
+        let result = Writer::new(&mut output)
+            .shared()
+            .write_formatting(&baseline);
         if let Err(error) = result {
             return Err(output.map_io_error(error));
         }
@@ -12688,7 +12795,7 @@ fn encoded_body_with_paragraph_properties(
             write_bounded(&mut output, br"\plain\pard ")?;
             let result = {
                 let mut writer = Writer::new(&mut output);
-                writer.write_paragraph_properties(properties)
+                writer.shared().write_paragraph_properties(properties)
             };
             if let Err(error) = result {
                 return Err(output.map_io_error(error));
@@ -12724,6 +12831,7 @@ fn encoded_body_with_paragraph_properties(
                 write_bounded(&mut output, br"\plain\pard ")?;
                 let result = {
                     let mut writer = Writer::new(&mut output);
+                    let writer = writer.shared();
                     writer
                         .write_formatting(run.format().raw())
                         .and_then(|()| writer.write_paragraph_properties(properties))
@@ -12998,7 +13106,7 @@ fn write_text_with_body_opaque(
                                 "bookmark metadata references a missing bookmark",
                             ))?;
                     let mut writer = Writer::new(&mut *output);
-                    writer.write_bookmark_start(bookmark)
+                    writer.shared().write_bookmark_start(bookmark)
                 },
                 BodyLayoutEventKind::BookmarkEnd(index) => {
                     let bookmark =
@@ -13009,7 +13117,7 @@ fn write_text_with_body_opaque(
                                 "bookmark metadata references a missing bookmark",
                             ))?;
                     let mut writer = Writer::new(&mut *output);
-                    writer.write_bookmark_end(bookmark.name.as_ref())
+                    writer.shared().write_bookmark_end(bookmark.name.as_ref())
                 },
                 BodyLayoutEventKind::PageBreak => {
                     let mut writer = Writer::new(&mut *output);
@@ -13129,7 +13237,7 @@ fn write_encoded_fragment(
     let fragment = text.get(range).ok_or(Error::unsupported_source(
         "property span is not a UTF-8 text boundary",
     ))?;
-    match Writer::new(&mut *output).write_text(fragment) {
+    match Writer::new(&mut *output).shared().write_text(fragment) {
         Ok(()) => Ok(()),
         Err(error) => Err(output.map_io_error(error)),
     }

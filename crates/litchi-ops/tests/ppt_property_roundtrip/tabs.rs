@@ -94,3 +94,64 @@ fn slide_text_uses_the_legacy_master_fonts_and_native_ruler() {
     );
     same(&deck, first, &[&format!("tabs={tabs}")]);
 }
+
+#[test]
+fn a_new_group_of_paragraphs_owns_its_ruler_levels_together() {
+    use litchi_ops::{Key, NewNode, Placement};
+    let source = open(SHAPES);
+    let mut fields = [
+        ("text", "Prefix\nSecond"),
+        ("level", "2"),
+        ("marginLeft", "18pt"),
+        ("indent", "-6pt"),
+    ];
+    for _ in 0..2 {
+        fields.reverse();
+        let mut item = NewNode::wire("paragraph").at(Placement::Start);
+        for (name, v) in fields {
+            item = item.prop(Key::wire(name), v);
+        }
+        let result = source.add(RECT, item).unwrap().file;
+        for index in [1, 2] {
+            let after = props(&result, &format!("{RECT}/paragraph[{index}]"));
+            assert_eq!(after["marginLeft"], "18pt");
+            assert_eq!(after["indent"], "-6pt");
+        }
+        assert_eq!(
+            props(&result, &format!("{RECT}/paragraph[3]")),
+            props(&source, PARA)
+        );
+    }
+    let item = || {
+        NewNode::wire("p")
+            .prop(Key::wire("text"), "One\nTwo")
+            .prop(Key::wire("tabs"), "720:center")
+    };
+    let empty = set(&source, RECT, &["text="]);
+    let result = empty.add(RECT, item()).unwrap().file;
+    for index in [1, 2] {
+        assert_eq!(
+            props(&result, &format!("{RECT}/paragraph[{index}]"))["tabs"],
+            "720:center"
+        );
+    }
+    let error = source.add(RECT, item()).unwrap_err();
+    assert_eq!(error.property_wire(), Some("tabs"));
+}
+
+#[test]
+fn new_paragraphs_reject_repeated_tab_keys_before_applying_text() {
+    use litchi_ops::{Key, NewNode};
+    let empty = set(&open(SHAPES), RECT, &["text="]);
+    for second in ["720:center", "720:left"] {
+        for (a, b) in [("tabs", "TaBs"), ("TaBs", "tabs")] {
+            let item = NewNode::wire("p")
+                .prop(Key::wire(a), "720:center")
+                .prop(Key::wire("text"), "One\nTwo")
+                .prop(Key::wire(b), second);
+            let error = empty.add(RECT, item).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidArgument);
+            assert_eq!(error.property_wire(), Some(b));
+        }
+    }
+}

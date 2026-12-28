@@ -94,10 +94,16 @@ pub(in crate::format::doc) fn set(
     };
     let mut edit = doc.native_edit(limits)?;
     let mut count = 0usize;
+    let mut registered = false;
     for r in runs(node, first)? {
         count += 1;
         for (key, f) in &requested {
             if !f.matches_saved(doc.reader()?, r)? {
+                if story == Story::Main && !registered && f.font_name().is_some() {
+                    super::story_text::fonts(&mut edit, std::slice::from_ref(f))
+                        .map_err(|error| super::story_text::named(error, key))?;
+                    registered = true;
+                }
                 edit.stage_story_character(story, r, f.value(false))
                     .map_err(|e| {
                         let error = Error::from(e);

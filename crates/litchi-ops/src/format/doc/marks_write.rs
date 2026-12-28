@@ -530,6 +530,12 @@ impl Doc {
         limits: &SemanticLimits,
     ) -> Result<Option<(WriteCommit, Path<'static>)>> {
         let kind = node.kind_name();
+        if kind.eq_ignore_ascii_case("table") || kind.eq_ignore_ascii_case("tbl") {
+            if parent.element_kind() != Kind::Body {
+                return Err(unsupported("add a DOC table directly under the body"));
+            }
+            return table::add(self, node, limits).map(Some);
+        }
         if let Some(added) = self.add_break(parent, node, limits)? {
             return Ok(Some(added));
         }

@@ -415,27 +415,15 @@ impl Docx {
             Err(props)
         };
         let editor = self.edit_for_write_with_snapshot_budget(snapshot_budget)?;
-        let all_revisions = target.path().is_some_and(|p|
-            matches!(p.path().steps(), [step] if step.name().eq_ignore_ascii_case("revision") && step.predicates().is_empty())
-        );
-        let nodes = if all_revisions {
-            let root = Node::root(self);
-            let mut nodes = Few::with_capacity(0);
-            for node in super::children::Children::of(
-                &root,
-                crate::path::navigate::KindSet::of(Kind::Revision),
-            )? {
-                nodes.push(node?);
-            }
-            nodes
-        } else {
-            self.resolve_targets(target)?
+        let nodes = match super::review::selection::select(self, target)? {
+            Some(nodes) => nodes,
+            None => self.resolve_targets(target)?,
         };
         let props = match props {
             Ok(props) => props,
             Err(props) => Props::from_props(props)?,
         };
-        if all_revisions {
+        if nodes.iter().all(|node| node.kind == Kind::Revision) {
             return self
                 .review(editor, &nodes, &props, snapshot_budget)
                 .map(O::from_commit);
@@ -443,11 +431,6 @@ impl Docx {
         if nodes.iter().all(|node| node.kind == Kind::Sdt) {
             return self
                 .set_controls(editor, &nodes, &props, snapshot_budget)
-                .map(O::from_commit);
-        }
-        if nodes.iter().all(|node| node.kind == Kind::Revision) {
-            return self
-                .review(editor, &nodes, &props, snapshot_budget)
                 .map(O::from_commit);
         }
         if nodes.iter().all(|node| node.kind == Kind::Section) {
@@ -800,7 +783,7 @@ impl Docx {
     pub(super) fn resolve_targets<'f>(&'f self, target: &TargetArg<'_>) -> Result<Few<Node<'f>>> {
         let nav = Nav::new(self);
         let nodes = if let Some(path) = target.path() {
-            Few::One([crate::path::resolve::get(&nav, path)?])
+            Few::One([self.get_path(path)?])
         } else if let Some(query) = target.query() {
             let walk = nav.query(query)?;
             // Query diagnostics are harmless for reads because an unknown

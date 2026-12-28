@@ -49,13 +49,16 @@ impl Transaction {
     ) -> Result<()> {
         self.insert_slides(
             position,
-            &mut std::iter::once(NewSlide {
-                layout: Geometry::Blank,
-                name,
-                title: None,
-                body: None,
-                hidden: false,
-            }),
+            &mut std::iter::once((
+                NewSlide {
+                    layout: Geometry::Blank,
+                    name,
+                    title: None,
+                    body: None,
+                    hidden: false,
+                },
+                Default::default(),
+            )),
         )
     }
 }

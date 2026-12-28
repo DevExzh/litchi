@@ -743,13 +743,14 @@ mod layout;
 pub(crate) mod navigation;
 mod notes;
 mod objects;
+pub(crate) use objects::tag_version;
 mod order;
 mod photo_album;
 mod scheme;
 mod stacking;
 mod table;
 mod undo;
-pub use insert::NewSlide;
+pub use insert::{NewSlide, SlideSettings};
 pub use layout::SlideLayout;
 pub use table::TableChange;
 mod link_cache;
@@ -1292,6 +1293,7 @@ impl Snapshot {
         Ok(Transaction {
             dual_text_only,
             edit_report: Default::default(),
+            animation_warnings: Vec::new(),
             source: self.clone(),
             allocation_base: self.clone(),
             working: self.clone(),
@@ -1566,6 +1568,7 @@ pub struct ShapeTextReplacement {
     text: String,
     // Original paragraph ordinals and the UTF-16 width of one replacement.
     pub(crate) paragraphs: Option<(Vec<usize>, usize)>,
+    pub(crate) matches: Box<[(usize, usize, usize)]>,
 }
 
 impl ShapeTextReplacement {
@@ -1577,6 +1580,7 @@ impl ShapeTextReplacement {
             target,
             text: text.into(),
             paragraphs: None,
+            matches: Box::default(),
         }
     }
 
@@ -1614,7 +1618,17 @@ impl ShapeTextReplacement {
             target,
             text,
             paragraphs: Some((indices, value.encode_utf16().count())),
+            matches: Box::default(),
         })
+    }
+
+    /// Preserve effects between separate find matches in a shape. Each
+    /// triple gives the old start, old end and new end in UTF-16 units,
+    /// in match order. Only unchanged text can keep a partial effect.
+    #[must_use]
+    pub fn with_matches(mut self, matches: Vec<(usize, usize, usize)>) -> Self {
+        self.matches = matches.into_boxed_slice();
+        self
     }
 
     /// Semantic target in the transaction's projected slide order.
@@ -2033,6 +2047,7 @@ impl DocumentChange {
 pub(crate) struct Transaction {
     pub(crate) dual_text_only: bool,
     pub(crate) edit_report: crate::leniency::ToleranceReport,
+    pub(crate) animation_warnings: Vec<String>,
     source: Snapshot,
     /// New persist identifiers follow those of this presentation, also after
     /// the edit released records. A stored patch replays in several
@@ -2643,7 +2658,7 @@ impl Transaction {
             },
             Err(error) => return Err(error.into()),
         }
-        let (commit, verified) = text_edit.commit_verified()?;
+        let (commit, verified) = text_edit.commit_verified(&mut self.animation_warnings)?;
         if commit.patch().is_empty() {
             return Ok(());
         }
@@ -2715,6 +2730,7 @@ impl Transaction {
             source_position,
             &after,
             self.source.limits.max_package_bytes,
+            (position, &mut self.animation_warnings),
         )?
         else {
             return Ok(());
@@ -2825,11 +2841,13 @@ impl Transaction {
             return Ok(0);
         }
 
+        let mut warnings = Vec::new();
         let Some(mut publication) = crate::text_edit::replace_shape_texts_batch(
             self.working.shared_bytes(),
             &mapped,
             self.source.limits.max_package_bytes,
             self.opened_source(),
+            &mut warnings,
         )?
         else {
             return Ok(0);
@@ -2865,6 +2883,7 @@ impl Transaction {
             });
         self.dual_text_only = false;
         self.edit_report.append(&repairs);
+        self.animation_warnings.extend(warnings);
         self.live_document_changed |= document_changed;
         let changes = published_changes
             .into_iter()
@@ -3172,7 +3191,7 @@ impl Transaction {
     ///
     /// Returns an error if publication, preservation checks, full reopen, or
     /// semantic readback fails.
-    pub(crate) fn commit(self) -> Result<Commit> {
+    pub(crate) fn commit(mut self) -> Result<Commit> {
         if self.source.has_signature && self.source.bytes() != self.working.bytes() {
             return Err(Error::Refused(Refusal::Signed));
         }
@@ -3184,7 +3203,7 @@ impl Transaction {
             self.document.commit()?
         } else {
             let mut rebased = self.working.document.edit();
-            replay_structural_changes(&mut rebased, &self.structural)?;
+            replay_structural_changes(&mut rebased, &mut self.structural)?;
             rebased.commit()?
         };
         let source = self.source;
@@ -3324,7 +3343,7 @@ impl Transaction {
     /// Returns the same typed error as [`Self::commit`].
     #[cfg(feature = "performance-diagnostics")]
     pub(crate) fn commit_profiled(
-        self,
+        mut self,
         mut observer: impl FnMut(DiagnosticEvent),
     ) -> Result<Commit> {
         if self.source.has_signature && self.source.bytes() != self.working.bytes() {
@@ -3341,7 +3360,7 @@ impl Transaction {
         } else {
             observe_phase(&mut observer, DiagnosticPhase::DocumentCommit, || {
                 let mut rebased = self.working.document.edit();
-                replay_structural_changes(&mut rebased, &self.structural)?;
+                replay_structural_changes(&mut rebased, &mut self.structural)?;
                 Ok(rebased.commit()?)
             })?
         };
@@ -6679,8 +6698,7 @@ fn scan_slide_relationships(root: &crate::Record) -> Result<SlideRelationships> 
 }
 
 fn scan_ppt_record(record: &crate::Record, output: &mut SlideRelationships) -> Result<()> {
-    if record.record_type == crate::RecordType::ProgBinaryTag
-        && objects::tag_version(&record.data).is_none()
+    if record.record_type == crate::RecordType::ProgBinaryTag && tag_version(&record.data).is_none()
     {
         return Ok(());
     }
@@ -7622,9 +7640,7 @@ fn rewrite_slide_relationships(
     pictures: &BTreeMap<u32, u32>,
     drawings: &BTreeMap<u32, u32>,
 ) -> Result<()> {
-    if root.record_type == crate::RecordType::ProgBinaryTag
-        && objects::tag_version(&root.data).is_none()
-    {
+    if root.record_type == crate::RecordType::ProgBinaryTag && tag_version(&root.data).is_none() {
         return Ok(());
     }
     if root.record_type == crate::RecordType::InteractiveInfoAtom {
@@ -8161,9 +8177,9 @@ fn inverse_structural(structural_change: &StructuralChange) -> StructuralChange 
 
 fn replay_structural_changes(
     document: &mut document_structure::Transaction,
-    changes: &[StructuralChange],
+    changes: &mut [StructuralChange],
 ) -> Result<()> {
-    let mut changes = changes.iter().peekable();
+    let mut changes = changes.iter_mut().peekable();
     while let Some(structural_change) = changes.next() {
         match structural_change {
             // Additions to many slides set the flag of each of them.
@@ -8194,12 +8210,16 @@ fn replay_structural_changes(
             },
             StructuralChange::Remove(remove_change) => {
                 let removed = document.remove_slide(remove_change.position.get())?;
-                if removed != remove_change.payload.group {
+                // The first record names the slide. The outline text after it
+                // can differ: a title edited before its slide was removed is
+                // in the live document only. Undo has to restore that text.
+                if removed.first() != remove_change.payload.group.first() {
                     return Err(PackageError::Corrupted(
                         "PPT structural rebase selected a different slide-list group".into(),
                     )
                     .into());
                 }
+                remove_change.payload.group = removed;
             },
             StructuralChange::Insert(insert_change) => {
                 document.insert_slide_group(
