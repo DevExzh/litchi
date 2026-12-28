@@ -242,3 +242,20 @@ fn stock_presets_leave_series_paint_alone() {
 
 #[path = "preset/colors.rs"]
 mod colors;
+#[test]
+fn unknown_preset_lists_choices() {
+    let err = workbook()
+        .add("/Sheet1", column().prop(keys::chart::PRESET, "pastel"))
+        .unwrap_err();
+    for choice in [
+        "minimal",
+        "dark",
+        "corporate",
+        "magazine",
+        "dashboard",
+        "colorful",
+        "monochrome",
+    ] {
+        assert!(err.message().contains(choice), "{}", err.message());
+    }
+}

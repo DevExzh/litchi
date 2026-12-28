@@ -97,7 +97,7 @@ fn parse(value: Option<Scalar<'_>>) -> Result<&'static Preset> {
     PRESETS
         .iter()
         .find(|p| p.name.eq_ignore_ascii_case(name))
-        .ok_or_else(|| invalid("unknown chart preset", "preset"))
+        .ok_or_else(|| invalid("unknown chart preset. Choose minimal, dark, corporate, magazine, dashboard, colorful or monochrome (mono)", "preset"))
 }
 
 impl Preset {
@@ -275,17 +275,14 @@ impl ChartEdit {
                 .max()
                 .unwrap_or(0);
             for (i, color) in colors.into_iter().take(count).enumerate() {
-                self.formats.push((
-                    None,
-                    "preset",
-                    super::SeriesFormat::SliceColor(i as u32, color),
-                ));
+                self.formats
+                    .push((None, "preset", SeriesFormat::SliceColor(i as u32, color)));
                 for &(id, override_color) in &self.series_colors {
                     if let Some(rgb) = override_color {
                         self.formats.push((
                             Some(id),
                             "preset",
-                            super::SeriesFormat::SliceColor(i as u32, rgb),
+                            SeriesFormat::SliceColor(i as u32, rgb),
                         ));
                     }
                 }
