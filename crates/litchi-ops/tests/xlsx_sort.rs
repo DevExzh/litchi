@@ -338,3 +338,27 @@ fn deleting_the_sorted_column_names_the_stored_order() {
         sorted.remove("/Sheet1/col[C]").unwrap();
     }
 }
+
+#[test]
+fn auto_filter_precedes_sort_and_later_worksheet_elements() {
+    for next in [
+        r#"<sortState ref="A2:B3"><sortCondition ref="B2:B3"/></sortState>"#,
+        r#"<dataConsolidate/>"#,
+        r#"<customSheetViews/>"#,
+    ] {
+        let file = sheet(DATA, next);
+        let filtered = file
+            .set("/Sheet1", Props::from_wire([("autoFilter", "A1:B3")]))
+            .unwrap();
+        let output = xml(&filtered);
+        assert!(
+            output.find("<autoFilter").unwrap() < output.find(next).unwrap(),
+            "{output}"
+        );
+        file.set(
+            "/Sheet1",
+            Props::from_wire([("headings", "false"), ("autoFilter", "A1:B3")]),
+        )
+        .unwrap();
+    }
+}
