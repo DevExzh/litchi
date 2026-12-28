@@ -68,11 +68,20 @@ impl Pptx {
             return;
         }
         let mut cached = None;
+        let mut previous: Option<(&str, crate::Error)> = None;
         for item in items {
             let Ok(BatchOp::Remove { target }) = BatchOp::try_from(item) else {
                 break;
             };
             let Some(path) = target.path() else { break };
+            // Only identical spellings share the available-child diagnostic:
+            // the offset is relative to the original path.
+            if let Some((text, error)) = &previous
+                && path.text() == Some(*text)
+            {
+                report(error.clone());
+                continue;
+            }
             let Some((slide, kind, ordinal, None)) = direct_path(path.path()) else {
                 break;
             };
@@ -91,6 +100,7 @@ impl Pptx {
             let Some(error) = scene.missing_shape(self, path, slide, kind, ordinal) else {
                 break;
             };
+            previous = path.text().map(|text| (text, error.clone()));
             report(error);
         }
     }

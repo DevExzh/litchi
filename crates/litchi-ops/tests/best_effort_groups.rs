@@ -352,6 +352,8 @@ fn missing_shapes_use_the_current_group_scene() {
     let changes = items(
         r#"[
         {"command":"remove","path":"/slide[1]/shape[7]"},
+        {"command":"remove","path":"/slide[1]/shape[7]"},
+        {"command":"remove","path":"/slide[1]/shape[7]","parent":"/"},
         {"command":"remove","path":"/slide[1]/shape[8]"},
         {"command":"remove","path":"/slide[1]/shape[1]"},
         {"command":"remove","path":"/slide[1]/shape[6]"},
