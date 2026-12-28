@@ -101,7 +101,8 @@ pub(crate) struct LinkSpan {
 
 #[derive(Debug, Clone)]
 pub(crate) enum LinkPart {
-    Instruction(Range<u32>),
+    // The last byte of a maximum-length instruction still fits in u16.
+    Instruction(std::ops::RangeInclusive<u16>),
     Text(LinkFormat),
     Cache { stale: bool },
 }

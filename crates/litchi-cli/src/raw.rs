@@ -22,6 +22,8 @@ pub(crate) fn dump(args: &cli::Dump, json: bool, out: &mut impl Write) -> Result
     }
     let file = crate::limits::open(&args.file)?;
     let dump = file.dump()?;
+    // Release source ranges and field text before allocating the JSON buffer.
+    drop(file);
     // Warnings go to stderr, so a dump piped into `batch --input -` stays
     // a JSON array.
     render::warnings(dump.warnings());

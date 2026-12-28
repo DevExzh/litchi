@@ -210,7 +210,7 @@ fn instruction(
             }
             continue;
         };
-        let offset = offset.start as usize..offset.end as usize;
+        let offset = usize::from(*offset.start())..usize::from(*offset.end()) + 1;
         let original = code.get(offset.clone()).ok_or_else(refused)?;
         let mut piece = Cow::Borrowed(original);
         for (r, value) in edits.iter().rev() {

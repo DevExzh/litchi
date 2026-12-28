@@ -81,7 +81,7 @@ impl Capture {
         let part = if result {
             LinkPart::Text(self.format)
         } else {
-            LinkPart::Instruction(before as u32..after as u32)
+            LinkPart::Instruction(before as u16..=(after - 1) as u16)
         };
         self.spans.push(LinkSpan {
             field: 0,
