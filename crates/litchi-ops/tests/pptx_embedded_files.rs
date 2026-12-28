@@ -85,7 +85,7 @@ fn package_bytes_and_frame_survive_reopening_and_equal_assignments() {
         let presentation = package.presentation().unwrap();
         let slide = presentation.slide(0).unwrap().unwrap();
         assert_eq!(slide.embedded_part(&rel).unwrap().blob(), bytes);
-        let mut assignments = vec![
+        let mut assignments = [
             ("src", uri.as_str()),
             ("progId", "Excel.Sheet.12"),
             ("preview", PREVIEW),
