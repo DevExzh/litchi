@@ -108,7 +108,7 @@ pub(in crate::format::pptx) struct TextValues {
     strike: Option<Option<Strike>>,
     fill: Option<Option<CellFill>>,
     span: [Option<u16>; 2],
-    borders: Vec<(
+    pub(super) borders: Vec<(
         litchi_pptx::table::CellEdge,
         Option<litchi_pptx::table::CellBorder>,
     )>,
