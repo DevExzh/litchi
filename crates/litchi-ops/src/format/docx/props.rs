@@ -4,8 +4,8 @@
 //! `format` reads the node's typed direct properties once
 //! (`Paragraph::direct_properties`, `Run::direct_properties`,
 //! `Table::properties`, `Row::properties`, `Cell::properties`) and yields
-//! the entries by table index. Values are local, never effective: nothing
-//! is inherited from styles or document defaults. An
+//! the entries by table index. Direct values stay local. The optional
+//! effective properties follow them in a separate projection. An
 //! explicitly-off flag is `false`, an unset one absent; theme colours stay
 //! theme references. Each value is printed the way OfficeCLI prints its key
 //! (`12pt`, `1.15x`, `#1F4E79`, `"2880dxa"`).
@@ -182,7 +182,7 @@ fn listed_blocks(blocks: &litchi_docx::Blocks) -> usize {
 
 /// The node's `format` entries.
 pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
-    entries(node, true)
+    entries(node, true, false)
 }
 
 impl Node<'_> {
@@ -191,13 +191,13 @@ impl Node<'_> {
     pub(crate) fn dump_format(&self) -> Result<Format<'_>> {
         let owner = self.document().owner();
         owner.check_source()?;
-        owner.finish(entries(self, false))
+        owner.finish(entries(self, false, false))
     }
 }
 
 /// The node's `format` entries, with what the runs of a paragraph have in
 /// common only when `runs` asks for it.
-fn entries<'n>(node: &'n Node<'_>, runs: bool) -> Result<Format<'n>> {
+pub(super) fn entries<'n>(node: &'n Node<'_>, runs: bool, resolve: bool) -> Result<Format<'n>> {
     let props = match &node.value {
         Value::Document => Props::Document(Box::new(DocumentProps {
             docx: node.docx,
@@ -351,6 +351,11 @@ fn entries<'n>(node: &'n Node<'_>, runs: bool) -> Result<Format<'n>> {
         _ => false,
     };
     require_valid(invalid)?;
+    if resolve && let Some(start) = super::effective::start(node.kind) {
+        let values = super::effective::read(node, &props);
+        let source = Source::Docx(Props::Resolved(Box::new((props, start, values))));
+        return Ok(Format::new(node.kind.spec().props, source).without(node.kind.spec().identities));
+    }
     // A part element's semantic identity (`type`) is an ordinary property;
     // its native identifiers (`id`, `ilvl`) are raw-only, as list ids are
     // for RTF.
@@ -374,7 +379,14 @@ fn entries<'n>(node: &'n Node<'_>, runs: bool) -> Result<Format<'n>> {
     // Skip the initial-run add keys and, on ordinary paragraphs, all
     // paragraph-mark keys. The prefix keeps query indices unchanged.
     let table = match &props {
+        Props::Run(_) if !runs => &RUN_PROPS[..R_PATTERN],
+        Props::Run(_) => RUN_PROPS,
         Props::Paragraph { props, .. } if props.mark.is_none() => &table[..P_MARK],
+        Props::Paragraph { props, .. }
+            if runs && props.mark.as_ref().is_some_and(|m| m.kerning.is_some()) =>
+        {
+            PARAGRAPH_PROPS
+        },
         Props::Paragraph { .. } => &table[..P_TEXT],
         _ => table,
     };
@@ -431,6 +443,7 @@ pub(crate) struct SdtProps {
 /// A DOCX node's parsed property set, read once per `format` request; the
 /// node view's and the query walker's source of `format` values.
 pub(crate) enum Props<'a> {
+    Resolved(Box<(Props<'a>, usize, super::effective::Values)>),
     /// No readable properties.
     None,
     /// An equation: its mode, its LaTeX and its OMML.
@@ -487,6 +500,13 @@ impl<'a> Props<'a> {
     /// The value of the property at `index` in the node kind's table.
     pub(crate) fn get(&self, index: usize) -> Option<NodeValue<'a>> {
         match self {
+            Self::Resolved(full) => {
+                if index < full.1 {
+                    full.0.get(index)
+                } else {
+                    full.2.get(index - full.1)?.clone()
+                }
+            },
             Self::None => None,
             Self::Equation(equation) => super::equation::value(equation, index),
             Self::Document(props) => props.value(index),
@@ -496,6 +516,10 @@ impl<'a> Props<'a> {
                 text,
                 id,
             } => match index {
+                P_KERN => {
+                    let value = props.mark.as_ref()?.kerning?;
+                    text.empty().then_some(NodeValue::Int(value.0))
+                },
                 P_RUNS..P_MARK => text.value(docx, index - P_RUNS),
                 P_STYLE_NAME | P_NUM_FMT | P_LIST_STYLE | P_START => {
                     super::parts::paragraph_part_value(docx, props, index)
@@ -532,6 +556,7 @@ impl<'a> Props<'a> {
 impl std::fmt::Debug for Props<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::Resolved(_) => "Props::Resolved",
             Self::None => "Props::None",
             Self::Equation(_) => "Props::Equation",
             Self::Document(..) => "Props::Document",
@@ -571,7 +596,7 @@ fn twips(value: i64) -> Option<NodeValue<'static>> {
         .map(|twips| NodeValue::Length(Length::from_twips(twips)))
 }
 
-fn half_points(value: i64) -> Option<NodeValue<'static>> {
+pub(super) fn half_points(value: i64) -> Option<NodeValue<'static>> {
     i32::try_from(value)
         .ok()
         .map(|half| NodeValue::Length(Length::from_half_points(half)))
@@ -619,7 +644,7 @@ const fn scheme(theme: Theme) -> Option<Scheme> {
     })
 }
 
-const fn hex_color(value: HexColor) -> Color {
+pub(super) const fn hex_color(value: HexColor) -> Color {
     match value {
         HexColor::Auto => Color::AUTO,
         HexColor::Rgb([red, green, blue]) => Color::rgb(red, green, blue),
@@ -793,6 +818,17 @@ const D_EXTENDED_TOTAL_TIME: usize = index_of(DOCUMENT_PROPS, "extended.totalTim
 // Paragraph
 // ---------------------------------------------------------------------------
 
+fn shading_foreground(s: direct::Shading) -> Option<NodeValue<'static>> {
+    (s.color.is_some() || s.theme_color.is_some()).then(|| {
+        word_color(&direct::Color {
+            value: s.color.unwrap_or(HexColor::Auto),
+            theme: s.theme_color,
+            theme_tint: s.theme_tint,
+            theme_shade: s.theme_shade,
+        })
+    })
+}
+
 pub(super) fn shading_pattern(s: direct::Shading) -> NodeValue<'static> {
     let channel = |c: HexColor| match c {
         HexColor::Rgb([r, g, b]) => format!("{r:02X}{g:02X}{b:02X}"),
@@ -860,6 +896,7 @@ const P_LEFT_CHARS: usize = index_of(PARAGRAPH_PROPS, "leftChars");
 const P_RIGHT_CHARS: usize = index_of(PARAGRAPH_PROPS, "rightChars");
 const P_TEXT: usize = index_of(PARAGRAPH_PROPS, "text");
 const P_RUNS: usize = index_of(PARAGRAPH_PROPS, "font.latin");
+const P_KERN: usize = index_of(PARAGRAPH_PROPS, "kern");
 const P_MARK: usize = index_of(PARAGRAPH_PROPS, "markRPr.rtl");
 const P_TABS: usize = index_of(PARAGRAPH_PROPS, "tabs");
 const P_KEEP_NEXT: usize = index_of(PARAGRAPH_PROPS, "keepNext");
@@ -1005,17 +1042,7 @@ pub(super) fn paragraph_value<'a>(
             "border.between" | "pbdr.between" => props.borders?.between.map(border_value),
             "border.bar" | "pbdr.bar" => props.borders?.bar.map(border_value),
             "shading" | "fill" | "shading.fill" => shading_fill(props.shading?),
-            "shading.foreground" | "shading.color" => {
-                let s = props.shading?;
-                (s.color.is_some() || s.theme_color.is_some()).then(|| {
-                    word_color(&direct::Color {
-                        value: s.color.unwrap_or(HexColor::Auto),
-                        theme: s.theme_color,
-                        theme_tint: s.theme_tint,
-                        theme_shade: s.theme_shade,
-                    })
-                })
-            },
+            "shading.foreground" | "shading.color" => shading_foreground(props.shading?),
             "shading.pattern" => {
                 let pattern = props.shading?.pattern.as_str();
                 super::paragraph::SHADING_PATTERNS
@@ -1075,6 +1102,9 @@ const R_CHAR_SPACING: usize = index_of(RUN_PROPS, "charSpacing");
 const R_STYLE: usize = index_of(RUN_PROPS, "rStyle");
 const R_RTL: usize = index_of(RUN_PROPS, "rtl");
 const R_VERT_ALIGN: usize = index_of(RUN_PROPS, "vertAlign");
+const R_PATTERN: usize = index_of(RUN_PROPS, "shading.val");
+const R_BACKGROUND: usize = index_of(RUN_PROPS, "shading.fill");
+const R_FOREGROUND: usize = index_of(RUN_PROPS, "shading.color");
 const R_KERN: usize = index_of(RUN_PROPS, "kern");
 const R_FILL: usize = index_of(RUN_PROPS, "fill");
 const R_SHADING: usize = index_of(RUN_PROPS, "shading");
@@ -1172,6 +1202,18 @@ pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>
         R_STYLE => props.style.as_deref().map(owned),
         R_RTL => Character::Rtl.read(props),
         R_VERT_ALIGN => Character::Vertical.read(props),
+        R_PATTERN | R_BACKGROUND | R_FOREGROUND => {
+            use direct::ShadingPattern::{Clear, Nil, Solid};
+            let s = props.shading?;
+            if matches!(s.pattern, Clear | Nil | Solid) {
+                return None;
+            }
+            match index {
+                R_PATTERN => Some(NodeValue::Token(s.pattern.as_str())),
+                R_BACKGROUND => shading_fill(s),
+                _ => shading_foreground(s),
+            }
+        },
         R_KERN => Character::Kern.read(props),
         R_FILL => Character::Fill.read(props),
         R_SHADING => Character::Shading.read(props),
