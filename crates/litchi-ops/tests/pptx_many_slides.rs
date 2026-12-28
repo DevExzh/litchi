@@ -206,3 +206,23 @@ fn reverting_every_slide_across_the_boundary_restores_the_original_zip() {
         assert_eq!(commit.file().to_bytes().unwrap(), before);
     }
 }
+
+#[test]
+fn an_append_after_the_slide_boundary_resumes_the_entire_suffix() {
+    let file = deck(80);
+    let items = (1..=80).map(|i| {
+        let mut item = BatchItem::new("add");
+        item.kind = Some("shape".into());
+        item.parent = Some(format!("/slide[{i}]").into());
+        item.props = Some(Props::from_wire([
+            ("width", "2cm"),
+            ("height", "1cm"),
+            ("text", "added"),
+        ]));
+        item
+    });
+    let done = file.batch(items, BatchMode::BestEffort).unwrap();
+    assert_eq!(done.diagnostics().commits(), 3);
+    assert_eq!(done.diagnostics().operations(), 80);
+    assert!(done.file().get("/slide[80]/shape[2]").is_ok());
+}

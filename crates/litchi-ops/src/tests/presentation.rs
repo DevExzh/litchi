@@ -391,6 +391,68 @@ mod source_pptx_path {
     }
 
     #[test]
+    fn rejected_shape_adds_do_not_reread_the_slide_or_split_the_commit() {
+        use crate::{BatchItem, BatchMode, ItemResult, Props};
+
+        let mut builder = litchi_pptx::builder::Builder::new().unwrap();
+        builder
+            .presentation()
+            .unwrap()
+            .add_slide()
+            .unwrap()
+            .add_text_box("seed", 0, 0, 914400, 914400);
+        let bytes = builder.build().unwrap().to_bytes().unwrap();
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/slide[1]".into());
+        add.kind = Some("shape".into());
+        add.props = Some(Props::from_wire([
+            ("width", "2cm"),
+            ("height", "1cm"),
+            ("text", "x"),
+        ]));
+        // The missing-slide diagnostic enumerates the root's available
+        // children. Measure that fixed cost apart from reading the slide.
+        let probe = crate::open_bytes(bytes.clone()).unwrap();
+        let initial = cold_loads(&probe);
+        assert!(probe.get("/slide[77]").is_err());
+        let diagnostic = cold_loads(&probe) - initial;
+        for count in [0, 1, 10, 30, 350] {
+            for layout in 0..3 {
+                let file = crate::open_bytes(bytes.clone()).unwrap();
+                let before = cold_loads(&file);
+                let mut items = vec![add.clone(); 700];
+                for i in 0..count {
+                    let at = match layout {
+                        0 => i,
+                        1 => (700 - count) / 2 + i,
+                        _ => (2 * i + 1) * 700 / (2 * count),
+                    };
+                    if i % 2 == 0 {
+                        items[at].props =
+                            Some(Props::from_wire([("width", "bad"), ("height", "1cm")]));
+                    } else {
+                        items[at].parent = Some("/slide[77]".into());
+                    }
+                }
+                let done = file.batch(items, BatchMode::BestEffort).unwrap();
+                let reads = cold_loads(&file) - before;
+                assert!(
+                    reads <= 1 + if count > 1 { diagnostic } else { 0 },
+                    "{count} invalid, layout {layout}, {reads} cold loads"
+                );
+                assert_eq!(done.diagnostics().commits(), 1);
+                assert_eq!(done.diagnostics().operations(), 700 - count);
+                assert_eq!(done.value().len(), 700);
+                for (i, outcome) in done.value().iter().enumerate() {
+                    if let ItemResult::Failed(e) = outcome {
+                        assert_eq!(e.item(), Some(i));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn source_slide_catalog_is_ordered_metadata_only_and_defers_bad_slide() {
         let temporary = super::super::temporary_with(&corrupt_unselected_slide_package(), ".pptx");
         let file = crate::open(temporary.path()).unwrap();

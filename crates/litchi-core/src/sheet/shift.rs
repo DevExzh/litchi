@@ -13,8 +13,10 @@ pub enum Sensitivity {
     OtherAxis,
     /// Reads cell metadata, optionally at a supplied reference.
     Cell,
-    /// Can read cells outside the ranges given in the formula.
-    Dynamic,
+    /// Reads a range displaced from a base reference.
+    Offset,
+    /// Reads a reference resolved from text.
+    Indirect,
     /// May depend on the shape or ordering of an argument.
     General,
 }
@@ -30,7 +32,8 @@ pub fn sensitivity(name: &str, rows: bool) -> Sensitivity {
         "COLUMNS" if !rows => Length,
         "ROW" | "COLUMN" | "ROWS" | "COLUMNS" => OtherAxis,
         "CELL" | "GET.CELL" => Cell,
-        "OFFSET" | "INDIRECT" => Dynamic,
+        "OFFSET" => Offset,
+        "INDIRECT" => Indirect,
         "COUNT" | "SUM" | "AVERAGE" | "MIN" | "MAX" | "STDEV" | "AND" | "OR" | "VAR" | "COUNTA"
         | "PRODUCT" | "STDEVP" | "VARP" | "MEDIAN" | "AVEDEV" | "DEVSQ" | "GEOMEAN" | "HARMEAN"
         | "SUMSQ" | "KURT" | "SKEW" | "AVERAGEA" | "MAXA" | "MINA" | "STDEVPA" | "VARPA"

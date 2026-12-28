@@ -342,19 +342,19 @@ fn small_tables_do_not_trigger_trial_replays() {
             } else {
                 h.total
             };
-            let result = blank.batch(items, mode);
-            if mode == BatchMode::BestEffort && formatted && paras == 200 {
-                let plain = items
+            let result = blank.batch(items, mode).unwrap();
+            let real = result.diagnostics().snapshot_bytes();
+            assert!(bound >= real, "{mode:?} {bound} < {real}");
+            assert!(
+                result
+                    .value()
                     .iter()
-                    .take_while(|i| i.kind.as_deref() != Some("table"));
-                assert_eq!(
-                    blank.batch(plain, mode).unwrap_err().code(),
-                    Code::LimitExceeded
-                );
-                assert_eq!(result.unwrap_err().code(), Code::LimitExceeded);
-            } else {
-                let real = result.unwrap().diagnostics().snapshot_bytes();
-                assert!(bound >= real, "{mode:?} {bound} < {real}");
+                    .all(|r| matches!(r, ItemResult::Applied(_)))
+            );
+            if formatted && paras == 200 {
+                let text = result.file().text().unwrap();
+                assert_eq!(text.matches("word").count(), 10 * paras);
+                assert!(text.contains("Cell"));
             }
         }
     }

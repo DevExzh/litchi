@@ -186,6 +186,8 @@ impl Edit {
             Change::Splice(ShapeBatch::Remove(_)) => SlideEditSurface::Expanded,
             Change::Move(..) => SlideEditSurface::Local("move_drawing"),
         };
+        let cache = Arc::clone(&self.working.owner.text_boxes);
+        let physical = self.working.owner.limits;
         let mut counts = Some((0, 0));
         self.stage_slide_edit(
             slide,
@@ -209,6 +211,21 @@ impl Edit {
                     },
                     Change::Splice(batch) => {
                         edit.refuse_enclosed("edit_direct_shapes")?;
+                        if let ShapeBatch::Append(items) = batch
+                            && let Some(input) = edit.working.unmanaged_bytes()
+                            && let Some((xml, scene, shapes)) = cache.append_batch(
+                                input,
+                                items,
+                                edit.source.max_output_bytes,
+                                limits,
+                                physical,
+                            )
+                        {
+                            counts = Some((scene, shapes));
+                            edit.working = SourcePayload::Edited(xml);
+                            edit.operation_used = true;
+                            return Ok(1);
+                        }
                         let (xml, scene, shapes) =
                             batch.splice(bytes, limits, edit.source.max_output_bytes)?;
                         counts = Some((scene, shapes));

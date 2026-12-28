@@ -16,6 +16,8 @@ pub(crate) struct ShiftFormula {
     pub three: Vec<Formula3dSpan>,
     pub origin: bool,
     pub dynamic: bool,
+    // A direct OFFSET base is local or supplies an EXTERNSHEET index.
+    pub offset_bases: Vec<Option<u16>>,
     pub names: Vec<(usize, Option<u16>, u32)>,
     addresses: Vec<Range<usize>>,
     aggregates: Vec<Range<usize>>,
@@ -70,16 +72,34 @@ impl ShiftFormula {
                     }
                 }
                 // ROW and COLUMN with no argument read the formula cell.
-                // CELL, GET.CELL, OFFSET and INDIRECT can depend on it too.
+                // CELL, GET.CELL and INDIRECT can depend on it too.
                 let axis = matches!(kind, Sensitivity::Position | Sensitivity::Length);
                 result.origin |= (axis && count == 0)
-                    || matches!(kind, Sensitivity::Dynamic | Sensitivity::Cell);
-                // OFFSET can reach past its base and INDIRECT can select
-                // any cell, even when none of their operands moved.
-                result.dynamic |= kind == Sensitivity::Dynamic;
-                let arg = match id {
-                    78 => Some(first), // OFFSET's base, not the scalar offsets
-                    125 | 185 if count == 2 => Some(first + 1),
+                    || matches!(kind, Sensitivity::Indirect | Sensitivity::Cell);
+                result.dynamic |= kind == Sensitivity::Indirect;
+                if kind == Sensitivity::Offset {
+                    let base = &tokens[starts[first]..starts[first + 1]];
+                    let len = match base[0] & 31 {
+                        4 | 12 => 5,
+                        5 | 13 => 9,
+                        26 => 7,
+                        27 => 11,
+                        _ => 0,
+                    };
+                    if len != 0 && base[0] >= 0x20 && base.get(len..).is_some_and(parentheses) {
+                        let xti =
+                            matches!(len, 7 | 11).then(|| u16::from_le_bytes([base[1], base[2]]));
+                        result.offset_bases.push(xti);
+                        // An explicit height or width can produce a range
+                        // even from a single cell. It may intersect the caller.
+                        result.origin |= count >= if vertical { 4 } else { 5 };
+                    } else {
+                        result.dynamic = true;
+                    }
+                }
+                let arg = match kind {
+                    Sensitivity::Offset => Some(first), // OFFSET's base, not the scalar offsets
+                    Sensitivity::Cell if count == 2 => Some(first + 1),
                     _ if axis && count == 1 => Some(first),
                     _ => None,
                 };
@@ -142,8 +162,9 @@ fn direct_reference(tokens: &[u8]) -> bool {
         27 => 11,
         _ => return false,
     };
-    op >= 0x20
-        && tokens
-            .get(len..)
-            .is_some_and(|tail| tail.iter().all(|&b| b == 0x15))
+    op >= 0x20 && tokens.get(len..).is_some_and(parentheses)
+}
+
+fn parentheses(tail: &[u8]) -> bool {
+    tail.iter().all(|&b| b == 0x15)
 }

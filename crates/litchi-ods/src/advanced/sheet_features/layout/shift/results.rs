@@ -337,7 +337,7 @@ impl Results {
                     let function = token.to_ascii_uppercase();
                     formula_text = matches!(function.as_str(), "FORMULA" | "FORMULATEXT");
                     call = sensitivity(&function, rows);
-                    if call == Dynamic {
+                    if matches!(call, Offset | Indirect) {
                         dynamic.push(index);
                     }
                     if (moved || named)
