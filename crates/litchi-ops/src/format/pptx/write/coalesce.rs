@@ -47,7 +47,7 @@ use std::sync::Arc;
 /// One direct shape or placeholder assignment admitted for a coalesced run.
 pub(crate) struct Plan {
     // A branch refusal can occur only during the deferred physical splice.
-    mixed_key: Option<Box<str>>,
+    pub(crate) mixed_key: Option<Box<str>>,
     target: Target,
     text: Option<String>,
     /// Rich formatting of the shape's body, a paragraph or a run;

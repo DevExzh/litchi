@@ -342,7 +342,7 @@ impl File {
                                 return Err(error.with_item(index));
                             },
                         };
-                        match edit.coalesce_set(path, props, index) {
+                        match edit.coalesce_set_with_policy(path, props, index, unsupported) {
                             Ok(joined) => joined,
                             // A closing prior run already carries its originating
                             // wire index. Do not reattribute it to the next item.

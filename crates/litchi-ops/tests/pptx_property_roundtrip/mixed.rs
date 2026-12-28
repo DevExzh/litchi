@@ -191,3 +191,39 @@ fn an_alternate_group_does_not_prevent_reordering_other_group_members() {
         assert_eq!(value(&moved, child, "id").as_deref(), Some("5"));
     }
 }
+
+#[test]
+fn a_deferred_refusal_names_its_item_and_warn_keeps_both_neighbours() {
+    let (bytes, block) = deck();
+    let warn = litchi_ops::batch::Options::new().unsupported(litchi_ops::batch::Unsupported::Warn);
+    for file in owners(&bytes) {
+        for field in [("BoLD", "true"), ("FiLL", "334455"), ("X", "2in")] {
+            let items = [
+                (SECOND, ("fill", "123456")),
+                (SHAPE, field),
+                (SECOND, ("fill", "654321")),
+            ]
+            .map(|(path, pair)| {
+                let mut item = BatchItem::new("set");
+                item.path = Some(path.into());
+                item.props = Some(Props::from_wire([pair]));
+                item
+            });
+            let err = file.batch(&items, BatchMode::Atomic).unwrap_err();
+            assert_eq!(err.item(), Some(1));
+            assert_eq!(err.property_wire(), Some(field.0));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = file.batch_with(&items, &warn.mode(mode)).unwrap();
+                assert!(
+                    matches!(&batch.value()[1], litchi_ops::ItemResult::Applied(done)
+                    if done.warnings.len() == 1 && done.warnings[0].property_wire() == Some(field.0))
+                );
+                assert_eq!(
+                    value(batch.file(), SECOND, "fill").as_deref(),
+                    Some("#654321")
+                );
+                assert!(slide_xml(batch.file()).contains(&block));
+            }
+        }
+    }
+}

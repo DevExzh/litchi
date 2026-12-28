@@ -949,7 +949,13 @@ impl Edit {
                 return Ok(());
             }
             if self
-                .coalesce_parsed(&target, &props, index, None)?
+                .coalesce_parsed(
+                    &target,
+                    &props,
+                    index,
+                    None,
+                    crate::batch::Unsupported::Refuse,
+                )?
                 .is_some()
             {
                 return Ok(());
@@ -2389,6 +2395,16 @@ impl Edit {
         _props: &crate::Props<'_>,
         _index: usize,
     ) -> Result<Option<bool>> {
+        self.coalesce_set_with_policy(_target, _props, _index, crate::batch::Unsupported::Refuse)
+    }
+
+    pub(crate) fn coalesce_set_with_policy(
+        &mut self,
+        _target: &str,
+        _props: &crate::Props<'_>,
+        _index: usize,
+        unsupported: crate::batch::Unsupported,
+    ) -> Result<Option<bool>> {
         self.check()?;
         let target = match _target.into_target() {
             Ok(target) => target,
@@ -2397,7 +2413,7 @@ impl Edit {
                 return Err(error);
             },
         };
-        self.coalesce_parsed(&target, _props, _index, Some(_target))
+        self.coalesce_parsed(&target, _props, _index, Some(_target), unsupported)
     }
 
     /// Command-channel entry to the shared XLSB cell-removal coordinator.
@@ -2422,6 +2438,7 @@ impl Edit {
         _props: &crate::Props<'_>,
         _index: usize,
         _spelling: Option<&str>,
+        _unsupported: crate::batch::Unsupported,
     ) -> Result<Option<bool>> {
         if crate::find::requested(_props) {
             // A find resolves its whole scope: it never joins a native run.
@@ -3054,7 +3071,13 @@ impl Edit {
                     if had_prior {
                         self.flush_pending()?;
                         if xls_staging_full(&error) {
-                            return self.coalesce_parsed(_target, _props, _index, _spelling);
+                            return self.coalesce_parsed(
+                                _target,
+                                _props,
+                                _index,
+                                _spelling,
+                                _unsupported,
+                            );
                         }
                     }
                     return Err(error);
@@ -3256,6 +3279,12 @@ impl Edit {
             let Some(mut plan) = planned? else {
                 return Ok(None);
             };
+            // A mixed-slide property may turn out to be branch-owned
+            // only at publication. Warning mode needs the isolated item
+            // to retry its remaining assignments.
+            if _unsupported == crate::batch::Unsupported::Warn && plan.mixed_key.is_some() {
+                return Ok(None);
+            }
             if self.operations >= self.limits.max_operations() {
                 return Err(Error::Limit {
                     kind: LimitKind::Operations,
