@@ -3498,6 +3498,7 @@ HyperlinkProps = TypedDict(
         "bold": bool,
         "color": Union[str, RGBColor],
         "display": str,
+        "docLocation": str,
         "font": str,
         "italic": bool,
         "link": str,
