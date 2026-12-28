@@ -191,3 +191,44 @@ fn power_point_frame_types_and_metadata() {
     assert_eq!(get(&next, slide, "target"), "4");
     assert_eq!(get(&next, slide, "name"), "Next");
 }
+
+#[test]
+fn shared_relationships_follow_slide_order() {
+    let f = zoomed()
+        .add(SOURCE, NewNode::wire("zoom").prop(Key::wire("target"), 2))
+        .unwrap()
+        .file;
+    let f = f.move_to("/slide[2]", litchi_ops::Placement::End).unwrap();
+    assert_eq!(get(&f, FIRST, "target"), "3");
+    let second = "/slide[1]/zoom[2]";
+    let f = f.set(FIRST, wire_entries(["target=2"])).unwrap();
+    assert_eq!(get(&f, second, "target"), "3");
+    assert_eq!(get(&f, "/slide[1]/picture[2]", "link"), "slide[3]");
+    assert!(f.remove("/slide[3]").is_err());
+    let f = f.remove(second).unwrap().remove("/slide[3]").unwrap();
+    assert_eq!(get(&f, FIRST, "target"), "2");
+}
+
+#[test]
+fn grouped_zoom_additions_and_warning_mode() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let mut add = BatchItem::new("add");
+    add.parent = Some(SOURCE.into());
+    add.kind = Some("zoom".into());
+    add.props = Some(Props::from_wire([("slide", 2)]));
+    let deck = deck();
+    let batch = deck.batch(vec![add; 12], BatchMode::Atomic).unwrap();
+    assert_eq!(batch.file().query("zoom[target=2]").unwrap().count(), 12);
+    let f = batch.file();
+    let mut item = BatchItem::new("set");
+    item.path = Some(FIRST.into());
+    item.props = Some(Props::from_wire([("TyPe", "summary"), ("name", "Renamed")]));
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let updated = f.apply_with(&item, &options).unwrap();
+    assert_eq!(updated.value().warnings[0].property_wire(), Some("TyPe"));
+    assert_eq!(get(updated.file(), FIRST, "name"), "Renamed");
+    item.props = Some(Props::from_wire([("sLiDe", "999"), ("name", "Renamed")]));
+    let err = f.apply_with(&item, &options).unwrap_err();
+    assert_eq!(err.code(), Code::InvalidValue);
+    assert_eq!(err.property_wire(), Some("sLiDe"));
+}
