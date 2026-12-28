@@ -3123,6 +3123,14 @@ impl Element {
                 "Only direct paragraph markers are listed. Removing one marker leaves its partner and the enclosed text in place.",
             ),
             ElementKind::Ptab => Some("Only tabs in direct paragraph runs are listed."),
+            #[cfg(feature = "docx")]
+            ElementKind::Chart if self.adapter == Adapter::Docx => Some(crate::format::chart::NOTE),
+            #[cfg(feature = "pptx")]
+            ElementKind::Chart if self.adapter == Adapter::Pptx => Some(crate::format::chart::NOTE),
+            #[cfg(feature = "xlsx")]
+            ElementKind::Chart if self.adapter == Adapter::Xlsx => Some(crate::format::chart::NOTE),
+            #[cfg(feature = "xlsb")]
+            ElementKind::Chart if self.adapter == Adapter::Xlsb => Some(crate::format::chart::NOTE),
             _ => None,
         }
     }

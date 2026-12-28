@@ -318,6 +318,23 @@ impl SourceWorksheet {
         Ok(links)
     }
 
+    /// Visit extended charts within the remaining workbook dump budget and return
+    /// the total number of chart frames, including those skipped.
+    ///
+    /// # Errors
+    /// Returns an error when the worksheet drawing cannot be read.
+    pub fn visit_charts_for_dump(
+        &self,
+        spent: &mut usize,
+        visit: &mut litchi_spreadsheet_drawing::chart::replay::Visitor<'_>,
+    ) -> Result<usize> {
+        let rels = self.owner.package.part(&self.data.part_uri)?.rels();
+        Ok(
+            litchi_spreadsheet_drawing::chart::replay::Package::Source(&self.owner.package)
+                .visit(rels, true, spent, visit)?,
+        )
+    }
+
     /// Parse this worksheet's data-validation collections.
     ///
     /// The first block read of a worksheet scans its part once and retains
