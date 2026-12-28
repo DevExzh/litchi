@@ -1,7 +1,7 @@
 //! Add from a path in the current presentation. Resolve the old position
 //! before any insertion, then assign properties only on the new identity.
 use super::node::Item;
-use super::spec::{Kind, SLIDE_WRITE_COUNT, SLIDE_WRITE_TABLE, SlideProperty};
+use super::spec::{Kind, SHAPE_WRITE_TABLE, SLIDE_WRITE_COUNT, SLIDE_WRITE_TABLE, SlideProperty};
 use super::stacking::numbered;
 use super::structure::{bound, error};
 use super::write::Commit;
@@ -12,7 +12,7 @@ use crate::path::resolve::get;
 use crate::registry::Operation;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
-use crate::{Code, IntoTarget, Key, NewNode, PathArg, Placement, Props, Result};
+use crate::{Code, IntoTarget, NewNode, PathArg, Placement, Props, Result};
 use litchi_core::selector::{Path, Predicate};
 
 fn slide_path(index: usize) -> Path<'static> {
@@ -132,21 +132,56 @@ impl Pptx {
                 let to = slide.position as usize;
                 let source = self.editable_owner_for_write()?;
                 let mut edit = self.native_edit(&source, limits)?;
-                let id = edit.duplicate_drawing(from, tree.handle.position().get(), to)?;
-                let commit = self.commit_native(source, edit)?;
-                // PowerPoint offsets a paste on the same slide by 12 points.
-                if from == to
-                    && let Some(bounds) = tree.handle.view().bounds()
-                {
-                    for (key, coordinate) in [("x", bounds.x()), ("y", bounds.y())] {
-                        if !props.iter().any(|(k, _)| k.eq_ignore_ascii_case(key)) {
-                            props.push(
-                                Key::wire(key),
-                                format!("{}emu", coordinate.saturating_add(152_400)),
-                            );
-                        }
+                let mut axes = [None; 4];
+                let mut names = [None; 4];
+                let mut rest = Props::new();
+                for (key, value) in node.props().iter() {
+                    let Some((_, entry)) = SHAPE_WRITE_TABLE.lookup(key.as_str()) else {
+                        rest.push(key.reborrow(), value.reborrow());
+                        continue;
+                    };
+                    let axis = match entry.spec.name {
+                        "x" => 0,
+                        "y" => 1,
+                        "width" if tree.kind == Kind::Shape => 2,
+                        "height" if tree.kind == Kind::Shape => 3,
+                        _ => {
+                            rest.push(key.reborrow(), value.reborrow());
+                            continue;
+                        },
+                    };
+                    if names[axis].replace(key.as_str()).is_some() {
+                        return Err(error(
+                            Code::InvalidArgument,
+                            "a drawing coordinate was assigned more than once",
+                        )
+                        .with_property_wire(key.as_str()));
                     }
+                    axes[axis] = entry
+                        .prepare(Operation::Set, value, |_, scalar| {
+                            let Some(Scalar::Length(length)) = scalar else {
+                                unreachable!("geometry coercion")
+                            };
+                            Ok(Some(length.emu()))
+                        })
+                        .map_err(|e| e.with_property_wire(key.as_str()))?;
                 }
+                props = rest;
+                let id = edit
+                    .duplicate_drawing_at(from, tree.handle.position().get(), to, axes)
+                    .map_err(|e| {
+                        if let Some(r) = e.refusal()
+                            && let Some(axis) = ["x", "y", "width", "height"]
+                                .iter()
+                                .position(|&key| r.operation() == key)
+                            && let Some(key) = names[axis]
+                        {
+                            return error(Code::UnsupportedProperty, r.reason())
+                                .with_property_wire(key);
+                        }
+                        super::write::native_error(e)
+                    })?;
+                let commit = self.commit_native(source, edit)?;
                 let path = commit.after.copied_drawing(to, tree.kind, id)?;
                 (commit, path, Some((to, tree.kind, id)))
             },

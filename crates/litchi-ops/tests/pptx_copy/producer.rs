@@ -1,5 +1,5 @@
 //! Copying drawings and whole slides from producer decks.
-use super::{File, Key, NewNode, open_bytes};
+use super::{File, Key, NewNode, open_bytes, property};
 use std::io::{Cursor, Read};
 
 fn fixture(path: &str) -> File {
@@ -142,4 +142,25 @@ fn empty_relationship_ids_on_actions_are_inert() {
             .unwrap();
         assert!(member(&copy, "ppt/slides/slide1.xml").contains("r:id=\"\""));
     }
+}
+
+#[test]
+fn offset_ignores_other_branches_and_accepts_aliases() {
+    let deck = fixture("libreoffice-core/oox/qa/unit/data/import-mce.pptx");
+    deck.add("/slide[1]", NewNode::copy_from("/slide[1]/shape[1]"))
+        .unwrap();
+    let lines = fixture("poi/test-data/slideshow/45545_Comment.pptx");
+    lines
+        .add("/slide[8]", NewNode::copy_from("/slide[8]/shape[1]"))
+        .unwrap();
+    let copy = super::deck()
+        .add(
+            "/slide[1]",
+            NewNode::copy_from("/slide[1]/shape[1]")
+                .prop(Key::wire("left"), "5cm")
+                .prop(Key::wire("top"), "2cm"),
+        )
+        .unwrap();
+    assert_eq!(property(&copy, "/slide[1]/shape[2]", "x"), "5cm");
+    assert_eq!(property(&copy, "/slide[1]/shape[2]", "y"), "2cm");
 }

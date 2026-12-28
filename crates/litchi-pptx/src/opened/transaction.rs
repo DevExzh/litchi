@@ -1681,7 +1681,7 @@ impl Edit {
             source_slide.into(),
             source_shape.into(),
             destination_slide.into(),
-            false,
+            None,
         )
     }
 
@@ -1691,8 +1691,9 @@ impl Edit {
         source_slide: crate::slide::Selector<'_>,
         source_shape: crate::shape::Key<'_>,
         destination_slide: crate::slide::Selector<'_>,
-        duplicate: bool,
+        axes: Option<[Option<i64>; 4]>,
     ) -> Result<u32> {
+        let duplicate = axes.is_some();
         let source_slide = resolve_snapshot_slide(source, source_slide)?;
         let destination = self.resolve_slide(destination_slide)?;
         let source_owner = source.package.get_part(&source_slide.part_name)?;
@@ -1936,6 +1937,15 @@ impl Edit {
                 )?
             } else {
                 fragment
+            };
+            let fragment = match axes {
+                Some(axes) => copy::placement::place(
+                    fragment,
+                    source_slide.part_name == destination.part_name,
+                    axes,
+                    self.semantic_limits().shape().output_bytes(),
+                )?,
+                None => fragment,
             };
             xml = super::xml::append_with_placement(
                 &xml,
