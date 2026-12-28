@@ -1535,8 +1535,8 @@ impl AddProps {
             let values = data.iter().map(|series| series.values[0]).collect();
             data = vec![Series::new("Series 1", values)];
         }
-        self.finish_preset(variant.kind, &data);
         let mut spec = Spec::new(variant);
+        self.finish_preset(&mut spec, data.len());
         if let Some(title) = self.title {
             spec = spec.with_title(title);
         }

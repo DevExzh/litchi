@@ -507,6 +507,7 @@ pub struct Spec {
     binding: Binding,
     /// The first bound column holds the X values of every series.
     shared_x: bool,
+    slice_palette: bool,
     appearance: Appearance,
     series_kinds: Vec<Kind>,
     pub(super) extended_text: Option<Box<super::chartex::TextSettings>>,
@@ -573,6 +574,7 @@ impl Spec {
             value_axis_title: None,
             binding: Binding::Literal,
             shared_x: false,
+            slice_palette: false,
             appearance: Appearance::default(),
             series_kinds: Vec::new(),
             extended_text: None,
@@ -583,6 +585,12 @@ impl Spec {
             series_references: Vec::new(),
             name_cells: names::Cells::default(),
         }
+    }
+
+    /// Apply the palette by point index on every pie or doughnut ring.
+    /// A series override then applies to each slice of its own ring.
+    pub fn use_slice_palette(&mut self) {
+        self.slice_palette = true;
     }
 
     /// Apply presentation changes to all applicable series in order.
@@ -1363,10 +1371,10 @@ impl Spec {
                 let points = series.values.len();
                 let appearance = &self.appearance;
                 let per_point = matches!(self.variant.kind, Kind::Pie | Kind::Doughnut)
-                    && self.series.len() == 1
-                    && appearance.colors.len() > 1;
+                    && (self.slice_palette || self.series.len() == 1 && appearance.colors.len() > 1);
                 if per_point {
                     for (point, color) in appearance.colors.iter().take(points).enumerate() {
+                        let color = if self.slice_palette { series.color.as_ref().unwrap_or(color) } else { color };
                         let mut data_point =
                             crate::chart::series::DataPoint::new(u32::try_from(point).unwrap_or(u32::MAX));
                         data_point.shape_properties =
@@ -1376,7 +1384,7 @@ impl Spec {
                     }
                     // The series' own color fills the whole series; the
                     // point colors above override it point by point.
-                    if let Some(color) = &series.color {
+                    if !self.slice_palette && let Some(color) = &series.color {
                         built.shape_properties =
                             shape_properties(&format!("<a:solidFill>{}</a:solidFill>", srgb(color)))
                                 .ok();

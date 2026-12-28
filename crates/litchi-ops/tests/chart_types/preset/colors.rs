@@ -17,6 +17,7 @@ fn open(path: &str) -> File {
 }
 
 const EXCEL: &str = "microsoft-office/excel/excel-chart-families.xlsx";
+const FIRST: &str = "/Sheet1/chart[1]";
 const CHART: &str = "/xl/charts/chart1.xml";
 
 fn first_series(chart: &str) -> &str {
@@ -89,5 +90,38 @@ fn preset_respects_marker_only_scatter_and_three_dimensional_bands() {
         } else {
             assert!(!s.contains("<a:ln"), "{s}");
         }
+    }
+}
+
+#[test]
+fn preset_colors_each_doughnut_ring_by_slice() {
+    for add in [false, true] {
+        let mut node = chart("doughnut");
+        if add {
+            node = node.prop(Key::wire("preset"), "colorful");
+        }
+        let mut f = ok(workbook().add("/Sheet1", node)).file;
+        let fields = Props::from_wire([("preset", "colorful")]);
+        if !add {
+            f = ok(f.set(FIRST, &fields));
+        }
+        let source = xml(&f, CHART);
+        let mut rings = Vec::new();
+        for series in source.split("<c:ser>").skip(1) {
+            let s = series.split_once("</c:ser>").unwrap().0;
+            assert_eq!(s.matches("<c:dPt>").count(), 3);
+            assert!(!s.split_once("<c:dPt>").unwrap().0.contains("<c:spPr"));
+            let colors: Vec<_> = s
+                .split(r#"<a:srgbClr val=""#)
+                .skip(1)
+                .map(|v| &v[..6])
+                .collect();
+            assert_eq!(colors.len(), 3);
+            assert_ne!(colors[0], colors[1]);
+            rings.push(colors);
+        }
+        assert_eq!(rings.len(), 2);
+        assert_eq!(rings[0], rings[1]);
+        assert!(ok(f.set(FIRST, &fields)).to_bytes().unwrap() == f.to_bytes().unwrap());
     }
 }

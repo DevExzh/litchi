@@ -167,21 +167,19 @@ impl Preset {
 }
 
 impl AddProps {
-    // A single-series pie uses a multi-color palette for its points.
-    // Explicit series paint must also win over those individual fills.
-    pub(super) fn finish_preset(&mut self, kind: Kind, data: &[super::Series]) {
-        if !self.requested.contains(&Key::Preset) || self.requested.contains(&Key::Colors) {
+    pub(super) fn finish_preset(&mut self, spec: &mut super::Spec, count: usize) {
+        if !self.requested.contains(&Key::Preset) {
             return;
         }
-        if kind.is_extended() {
-            self.appearance.colors.truncate(data.len());
-        } else if matches!(kind, Kind::Pie | Kind::Doughnut)
-            && let [series] = data
-        {
-            if let Some(color) = series.color {
-                self.appearance.colors.fill(color);
-            } else if self.appearance.vary_colors == Some(false) {
-                self.appearance.colors.truncate(1);
+        let kind = spec.variant().kind;
+        if kind.is_extended() && !self.requested.contains(&Key::Colors) {
+            self.appearance.colors.truncate(count);
+        } else if matches!(kind, Kind::Pie | Kind::Doughnut) && !self.appearance.colors.is_empty() {
+            spec.use_slice_palette();
+            if self.appearance.vary_colors == Some(false) && !self.requested.contains(&Key::Colors)
+            {
+                let first = self.appearance.colors[0];
+                self.appearance.colors.fill(first);
             }
         }
     }
@@ -230,41 +228,52 @@ impl ChartEdit {
         if colors.is_empty() {
             return Ok(());
         }
-        let pie = matches!(kind, Kind::Pie | Kind::Doughnut)
-            && self
-                .rebuild
-                .as_ref()
-                .map_or(summary.series.len(), |spec| spec.series().len())
-                == 1;
-        if pie && !self.requested.contains(&Key::Colors) {
-            if let [(_, Some(color))] = self.series_colors.as_slice() {
-                colors.fill(*color);
-            } else if self.requested.contains(&Key::VaryColors)
-                && let Some(spec) = &mut self.rebuild
-                && spec.appearance().vary_colors == Some(false)
-            {
-                spec.appearance_mut().colors.clear();
-                colors.truncate(1);
-            }
-        }
-        let slices = colors.len() > 1 && pie;
+        let slices = matches!(kind, Kind::Pie | Kind::Doughnut);
         if let Some(spec) = &mut self.rebuild {
             if slices {
+                if self.requested.contains(&Key::VaryColors)
+                    && !self.requested.contains(&Key::Colors)
+                    && spec.appearance().vary_colors == Some(false)
+                {
+                    let first = colors[0];
+                    colors.fill(first);
+                }
+                spec.use_slice_palette();
+                for series in spec.series_mut() {
+                    series.color = None;
+                }
                 spec.appearance_mut().colors = colors;
                 return Ok(());
             }
             for (series, color) in spec.series_mut().iter_mut().zip(colors) {
                 series.color = Some(color);
             }
-        } else if slices && let [series] = summary.series.as_slice() {
-            let count = self
-                .series_values
-                .last()
-                .map_or(series.values.len(), |(_, v)| v.len());
+        } else if slices {
+            // All rings share category indices. A dotted override applies to
+            // the slices of the specified ring, never to the series fill.
+            let count = summary
+                .series
+                .iter()
+                .map(|s| s.values.len())
+                .max()
+                .unwrap_or(0);
             for (i, color) in colors.into_iter().take(count).enumerate() {
-                let change = super::SeriesFormat::SliceColor(i as u32, color);
-                self.formats.push((None, "preset", change));
+                self.formats.push((
+                    None,
+                    "preset",
+                    super::SeriesFormat::SliceColor(i as u32, color),
+                ));
+                for &(id, override_color) in &self.series_colors {
+                    if let Some(rgb) = override_color {
+                        self.formats.push((
+                            Some(id),
+                            "preset",
+                            super::SeriesFormat::SliceColor(i as u32, rgb),
+                        ));
+                    }
+                }
             }
+            self.series_colors.clear();
         } else {
             for (series, color) in summary.series.iter().zip(colors) {
                 if !self.series_colors.iter().any(|(i, _)| *i == series.index) {

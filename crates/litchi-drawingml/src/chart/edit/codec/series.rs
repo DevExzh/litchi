@@ -141,7 +141,11 @@ impl Update<'_> {
                 "marker spPr solidFill"
             },
             F::SliceColor(index, value) => {
-                body = self.solid_fill(drawing, value);
+                body = Self {
+                    worksheet: false,
+                    ..*self
+                }
+                .solid_fill(drawing, value);
                 for point in self.children(ser) {
                     let node = self.doc.node(point);
                     if node.local != b"dPt" || !self.doc.matches_namespace(node, Chart) {
@@ -160,6 +164,18 @@ impl Update<'_> {
                     }
                 }
                 if parent == ser {
+                    // Rings can have different numbers of slices.
+                    if let Some(values) = self.find(ser, "val", Chart)
+                        && let Some(cache) = self.find(values, "numLit", Chart).or_else(|| {
+                            self.find(values, "numRef", Chart)
+                                .and_then(|r| self.find(r, "numCache", Chart))
+                        })
+                        && let Some(count) = self.find(cache, "ptCount", Chart)
+                        && let Some(n) = self.doc.attribute_from(self.xml, count, b"val")?
+                        && index >= parse_u32(&n)?
+                    {
+                        return Ok(Some((0..0, String::new())));
+                    }
                     let point = c("idx", &index.to_string()) + &element(chart, "spPr", "", &body);
                     let fragment = element(chart, "dPt", "", &point);
                     return self.insert_ordered(ser, "dPt", Chart, fragment).map(Some);
