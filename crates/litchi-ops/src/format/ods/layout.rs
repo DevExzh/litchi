@@ -171,6 +171,15 @@ impl Ods {
         error: litchi_odf_common::Error,
         key: Option<&str>,
     ) -> Error {
+        if let litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(reason)) = &error
+            && reason == sf::drawing::UNUSUAL_PREFIXES
+        {
+            return match key {
+                Some(key) => unsupported(key, reason),
+                None => Error::new(Code::UnsupportedCapability, sf::drawing::UNUSUAL_PREFIXES)
+                    .with_format(FileFormat::Ods),
+            };
+        }
         let error = write::odf_leaf(error, Code::UnsupportedCapability);
         if let Some(key) = key
             && matches!(
