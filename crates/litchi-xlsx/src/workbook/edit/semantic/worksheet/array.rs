@@ -111,3 +111,30 @@ impl Sheet<'_> {
         Ok(())
     }
 }
+
+impl crate::Worksheet {
+    /// The array owning a cell, including a follower with no stored value.
+    /// Build the index only for an edit of a sheet containing array anchors.
+    #[doc(hidden)]
+    pub fn array_at(&self, at: Address) -> Result<Option<Rect>> {
+        let store = self.store_for_cell(at)?;
+        let Some(index) = &store.arrays else {
+            return Ok(None);
+        };
+        if let Some(index) = index.get() {
+            return Ok(index.containing(at));
+        }
+        let areas = store.entries().iter().filter_map(|entry| {
+            let Cell::Formula(f) = &entry.cell else {
+                return None;
+            };
+            matches!(f.kind(), Kind::Array { .. }).then(|| {
+                f.kind()
+                    .result_range()
+                    .unwrap_or(Rect::single(entry.address))
+            })
+        });
+        let ranges = crate::merge::Index::new(areas.collect())?;
+        Ok(index.get_or_init(|| ranges).containing(at))
+    }
+}

@@ -456,7 +456,8 @@ impl Xlsx {
         let mut cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         if cells.operation.payload.is_some()
-            && let Some(area) = array::existing(&source, &cells.targets)?
+            && let Some(area) =
+                array::existing(&source, &cells.targets).map_err(|e| payload_error(e, &props))?
         {
             let sheet = cells.targets[0].sheet;
             edit.sheet(sheet)?
@@ -3358,6 +3359,12 @@ pub(crate) mod coalesce {
                 let Some((sheet, address)) = node.write_cell_target() else {
                     return Ok(None);
                 };
+                if let super::super::XlsxOwner::Eager(source) = &resolved.0.owner
+                    && let Some(ws) = source.workbook_ref().sheet(sheet)?
+                    && ws.array_at(address)?.is_some()
+                {
+                    return Ok(None);
+                }
                 super::check_range_area(1, staged_bytes, limits)?;
                 Ok(Some(Plan {
                     target: CellTarget { sheet, address },

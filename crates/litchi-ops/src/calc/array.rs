@@ -18,7 +18,7 @@ pub(crate) fn results(
     if is_volatile(formula) {
         return None;
     }
-    let mut grid = Grid::new(file, &Options::new(), true).ok()?;
+    let grid = Grid::new(file, &Options::new(), true).ok()?;
     let mut loaded = grid.load(sheet).ok()?;
     let expr = text::parse(formula).ok()?;
     let mut project = false;

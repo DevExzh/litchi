@@ -123,19 +123,22 @@ pub(in crate::format::xlsx) fn existing(
     let Some(sheet) = source.workbook_ref().sheet(first.sheet)? else {
         return Ok(None);
     };
-    let xlsx::cell::View::Stored(xlsx::Cell::Formula(formula)) = sheet.cell(first.address)? else {
+    let Some(area) = sheet.array_at(first.address)? else {
         return Ok(None);
     };
-    let Some(area) = formula.kind().result_range() else {
-        return Ok(None);
-    };
-    Ok((matches!(formula.kind(), xlsx::formula::Kind::Array { .. })
-        && area.start() == first.address
-        && range_cells(area) == cells.len()
-        && cells
+    if area.start() != first.address
+        || range_cells(area) != cells.len()
+        || !cells
             .iter()
-            .all(|c| c.sheet == first.sheet && area.contains(c.address)))
-    .then_some(area))
+            .all(|c| c.sheet == first.sheet && area.contains(c.address))
+    {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            format!("edit the entire array {area}"),
+        )
+        .with_format(FileFormat::Xlsx));
+    }
+    Ok(Some(area))
 }
 
 #[cfg(feature = "eval")]
