@@ -14,6 +14,7 @@ pub(crate) struct ShiftFormula {
     pub offsets: Vec<FormulaReferenceSpan>,
     pub three: Vec<Formula3dSpan>,
     pub origin: bool,
+    pub dynamic: bool,
     pub names: Vec<(usize, Option<u16>, u32)>,
     addresses: Vec<Range<usize>>,
     aggregates: Vec<Range<usize>>,
@@ -71,6 +72,9 @@ impl ShiftFormula {
                 // CELL, GET.CELL, OFFSET and INDIRECT can depend on it too.
                 let axis = matches!((vertical, id), (true, 8 | 76) | (false, 9 | 77));
                 result.origin |= (axis && count == 0) || matches!(id, 78 | 125 | 148 | 185);
+                // OFFSET can reach past its base and INDIRECT can select
+                // any cell, even when none of their operands moved.
+                result.dynamic |= matches!(id, 78 | 148);
                 let arg = match id {
                     78 => Some(first), // OFFSET's base, not the scalar offsets
                     125 | 185 if count == 2 => Some(first + 1),

@@ -208,7 +208,8 @@ impl Band {
                 } else {
                     col
                 };
-                changed |= self.touches(Area::new(row, col, row, last));
+                results.cells_moved |= self.touches(Area::new(row, col, row, last));
+                changed |= results.cells_moved;
             }
             match k {
                 CONDFMT | rules::CONDFMT12 | rules::CFEX => ruleset.header(k, p)?,

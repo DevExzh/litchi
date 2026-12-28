@@ -263,7 +263,305 @@ fn long_formula_results_allow_undo_beyond_the_json_export_limit() {
         let error = patch.to_deterministic_json().unwrap_err();
         assert!(matches!(error, litchi_xls::Error::Refused(_)), "{error}");
         assert!(error.to_string().contains("Apply it in memory"));
+        assert!(!error.to_string().contains("fewer lines"));
     }
     let restored = commit.package().apply_semantic(inverse.semantic()).unwrap();
     assert!(restored.package().to_bytes().unwrap() == bytes);
+}
+
+// Values after each edit were recalculated in LibreOffice Calc. A writer
+// that cannot calculate them must leave an empty, flagged Formula instead.
+fn check_results(file: &File, sheet: usize, expected: &[(u32, u32, f64)]) {
+    use litchi_core::sheet::{Cell as _, CellValue};
+    let book =
+        litchi_xls::raw::Reader::new(std::io::Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let sheet = book.xls_worksheet(sheet).unwrap();
+    for &(row, col, value) in expected {
+        let cell = sheet.get_cell(row, col).unwrap();
+        if let CellValue::Float(actual) = cell.value() {
+            assert_eq!(*actual, value, "{:?}", cell.formula());
+        } else {
+            assert_eq!(cell.value(), &CellValue::String(String::new()));
+            assert!(cell.formula_metadata().unwrap().always_calculate());
+        }
+    }
+}
+
+fn series() -> Sheet {
+    let mut data = Sheet::new("Data");
+    for row in 0..12 {
+        for (column, factor) in [(1, 10.), (2, 100.)] {
+            data.cells.push(Cell {
+                row,
+                column,
+                xf: 0,
+                value: Value::Number(f64::from(row + 1) * factor),
+                formula: None,
+            });
+        }
+    }
+    data
+}
+
+#[test]
+fn indirect_and_offset_follow_changes_outside_their_explicit_references() {
+    let mut refs = Sheet::new("Refs");
+    refs.cells = vec![
+        formula(0, 0, "INDEX(Data!B1:B9,6)", 60.),
+        formula(11, 0, "OFFSET(Data!A1,5,1)", 60.),
+        formula(12, 0, "A12+1", 61.),
+        formula(13, 0, r#"INDIRECT("Refs!A1")+1"#, 61.),
+        formula(14, 0, r#"INDIRECT("Data!B6")"#, 60.),
+        formula(15, 0, "A15+1", 61.),
+        formula(19, 0, "SUM(NOff)", 60.),
+        formula(20, 0, "A20+1", 61.),
+    ];
+    let bytes = source(series(), refs, &[("NOff", "OFFSET(Data!$B$1,5,0)")]);
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3", "down")] {
+        let edit = file.apply(item).unwrap();
+        check_results(
+            edit.file(),
+            1,
+            &[
+                (11, 0, 50.),
+                (12, 0, 51.),
+                (13, 0, 51.),
+                (14, 0, 50.),
+                (15, 0, 51.),
+                (19, 0, 50.),
+                (20, 0, 51.),
+            ],
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+    // Inserting after all cells does not disturb the dynamic references.
+    let after = file.apply(insert("row", 49)).unwrap();
+    cell_moves::caches(
+        after.file(),
+        &[],
+        &[
+            ("/Refs/A12", "60"),
+            ("/Refs/A15", "60"),
+            ("/Refs/A20", "60"),
+        ],
+    );
+}
+
+#[test]
+fn indirect_reads_a_cleared_result_even_when_no_input_cell_moves() {
+    let mut refs = Sheet::new("Refs");
+    refs.cells = vec![
+        formula(0, 0, "ROWS(Data!B1:B9)", 9.),
+        formula(1, 0, r#"INDIRECT("A1")"#, 9.),
+        formula(2, 0, "A2+1", 10.),
+    ];
+    let mut data = Sheet::new("Data");
+    data.cells.push(formula(0, 0, "1+1", 2.));
+    let bytes = source(data, refs, &[]);
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3", "down")] {
+        let edit = file.apply(item).unwrap();
+        cell_moves::caches(
+            edit.file(),
+            &["/Refs/A1", "/Refs/A2", "/Refs/A3"],
+            &[("/Data/A1", "2")],
+        );
+    }
+}
+
+#[test]
+fn three_dimensional_sums_follow_changes_on_every_sheet() {
+    let mut refs = Sheet::new("Refs");
+    refs.cells.push(formula(0, 0, "INDEX(Data!B1:B9,6)", 60.));
+    let mut more = Sheet::new("More");
+    more.cells.push(formula(0, 0, "5", 5.));
+    let mut last = Sheet::new("Last");
+    last.cells = vec![
+        formula(0, 0, "SUM(Refs:More!A1)", 65.),
+        formula(1, 0, "SUM(Refs:More!$A$1:$A$2)", 65.),
+        formula(2, 0, "A2+1", 66.),
+        formula(3, 0, "SUM(Before:More!A1)", 65.),
+        formula(4, 0, "SUM(Before:Refs!A1)", 60.),
+    ];
+    let written = book::write(&Book {
+        sheets: vec![series(), Sheet::new("Before"), refs, more, last],
+        ..Book::default()
+    })
+    .unwrap();
+    assert!(written.findings.is_empty(), "{:?}", written.findings);
+    let bytes = written.package.to_bytes().unwrap();
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3", "down")] {
+        let edit = file.apply(item).unwrap();
+        check_results(
+            edit.file(),
+            4,
+            &[
+                (0, 0, 55.),
+                (1, 0, 55.),
+                (2, 0, 56.),
+                (3, 0, 55.),
+                (4, 0, 50.),
+            ],
+        );
+        cell_moves::caches(edit.file(), &[], &[("/More/A1", "5")]);
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn implicit_intersection_tracks_the_formula_and_the_range() {
+    let mut data = series();
+    data.cells.extend([
+        formula(8, 8, "Refs!F5:F12*1", 9.),
+        formula(8, 9, "ABS(Refs!F5:F12)", 9.),
+        formula(8, 10, "C5:C10*1", 900.),
+        formula(8, 11, "IVals", 900.),
+    ]);
+    data.cells.sort_by_key(|c| (c.row, c.column));
+    let mut refs = Sheet::new("Refs");
+    for r in 0..12 {
+        refs.cells
+            .push(formula(r, 5, &(r + 1).to_string(), f64::from(r + 1)));
+    }
+    refs.cells.extend([
+        formula(8, 0, "Data!C5:C10*1", 900.),
+        formula(8, 1, "Data!C5:C10", 900.),
+        formula(8, 2, "ABS(Data!C5:C10)", 900.),
+        formula(8, 3, "IVals", 900.),
+        formula(8, 4, "SUM(Data!C5:C10*1)", 900.),
+        formula(8, 6, "SUM(IVals)", 4500.),
+        formula(8, 7, "A9+1", 901.),
+        formula(8, 8, "SUM(Data!C5:C10)", 4500.),
+        formula(8, 9, "Alias", 900.),
+    ]);
+    refs.cells.sort_by_key(|c| (c.row, c.column));
+    let bytes = source(
+        data,
+        refs,
+        &[("IVals", "Data!$C$5:$C$10"), ("Alias", "IVals")],
+    );
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3:L3", "down")] {
+        let edit = file.apply(item).unwrap();
+        check_results(
+            edit.file(),
+            1,
+            &[
+                (8, 0, 800.),
+                (8, 1, 800.),
+                (8, 2, 800.),
+                (8, 3, 800.),
+                (8, 4, 800.),
+                (8, 7, 801.),
+                (8, 9, 800.),
+            ],
+        );
+        check_results(edit.file(), 0, &[(9, 8, 10.), (9, 9, 10.)]);
+        cell_moves::caches(
+            edit.file(),
+            &[],
+            &[
+                ("/Data/K10", "900"),
+                ("/Data/L10", "900"),
+                ("/Refs/G9", "4500"),
+                ("/Refs/I9", "4500"),
+            ],
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn horizontal_intersection_distinguishes_columns_from_rows() {
+    let mut data = Sheet::new("Data");
+    let mut refs = Sheet::new("Refs");
+    for c in 4..12 {
+        data.cells.push(formula(
+            0,
+            c,
+            &(100 * (c + 1)).to_string(),
+            100. * f64::from(c + 1),
+        ));
+        refs.cells
+            .push(formula(5, c, &(c + 1).to_string(), f64::from(c + 1)));
+    }
+    refs.cells.insert(0, formula(1, 8, "Data!E1:J1*1", 900.));
+    data.cells.extend([
+        formula(2, 8, "Refs!E6:L6*1", 9.),
+        formula(3, 8, "ABS(E1:J1)", 900.),
+        formula(4, 8, "SUM(Refs!E6:L6)", 68.),
+    ]);
+    let bytes = source(data, refs, &[]);
+    let file = open_owner(&bytes, true);
+    for item in [
+        insert("column", 2),
+        cell_moves::shift("/Data/C1:C5", "right"),
+    ] {
+        let edit = file.apply(item).unwrap();
+        check_results(edit.file(), 1, &[(1, 8, 800.)]);
+        check_results(edit.file(), 0, &[(2, 9, 10.)]);
+        cell_moves::caches(edit.file(), &[], &[("/Data/J4", "900"), ("/Data/J5", "68")]);
+    }
+}
+
+#[test]
+fn a_single_line_can_exceed_the_result_history_limit() {
+    // Calc changes the suffix from 4 to 5 through 903 to 904 on insertion.
+    let mut data = Sheet::new("Data");
+    for row in 3..903 {
+        let mut cell = formula(row, 0, r#"REPT("x",4000)&ROW()"#, 0.);
+        cell.value = Value::Text(book::RichText::plain(format!(
+            "{}{}",
+            "x".repeat(4000),
+            row + 1
+        )));
+        data.cells.push(cell);
+    }
+    let bytes = source(data, Sheet::new("Refs"), &[]);
+    let file = open_owner(&bytes, true);
+    let err = file.apply(insert("row", 2)).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert!(err.message().contains("too many formula results"));
+    assert!(!err.message().contains("fewer lines"));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+
+    // A cell shift has an exact inverse without the whole-line patch limit.
+    let shifted = file.apply(cell_moves::shift("/Data/A3", "down")).unwrap();
+    cell_moves::caches(shifted.file(), &["/Data/A5", "/Data/A904"], &[]);
+    assert!(
+        shifted
+            .patch()
+            .inverse()
+            .apply(shifted.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
 }

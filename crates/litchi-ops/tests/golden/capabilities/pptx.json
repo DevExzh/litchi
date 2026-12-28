@@ -2686,6 +2686,24 @@
           "set": true,
           "get": true
         },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "src": {
           "type": "string",
           "add": true,
@@ -6224,6 +6242,24 @@
           "set": true,
           "get": true
         },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "src": {
           "type": "string",
           "add": true,
@@ -6357,6 +6393,24 @@
           "set": true,
           "get": true
         },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "src": {
           "type": "string",
           "add": true,
@@ -6488,6 +6542,24 @@
           "type": "bool",
           "add": true,
           "set": true,
+          "get": true
+        },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
           "get": true
         },
         "src": {
@@ -8049,14 +8121,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "the slide's notes live in another part; read /slide[N]/notes"
-    },
-    {
-      "subject": "property",
-      "element": "picture",
-      "key": "mediaType",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "a picture node does not report its media kind; read /slide[N]/video[N] or audio[N]"
     },
     {
       "subject": "operation",

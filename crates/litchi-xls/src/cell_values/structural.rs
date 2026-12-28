@@ -1156,8 +1156,7 @@ pub(super) fn certify_shift(
         Some(&mut scan),
     )?;
     book.finish()?;
-    history.caches =
-        band::axis::Caches::prepare(source, scan, workbook_index, restore, &records, &bounds)?;
+    history.caches = band::axis::Caches::prepare(source, scan, sheet, restore, &records, &bounds)?;
     let bound = bounds
         .get(workbook_index)
         .ok_or(Error::Internal("worksheet dependency owner disappeared"))?;
