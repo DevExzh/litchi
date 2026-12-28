@@ -285,17 +285,3 @@ pub(crate) fn shape_value<'a>(shape: &'a litchi_rtf::Shape<'a>, index: usize) ->
         _ => None,
     }
 }
-
-impl Rtf {
-    pub(crate) fn has_section_settings(&self) -> bool {
-        self.0.package.sections().iter().any(|section| {
-            let p = &section.properties;
-            p.page_number_start != 1
-                || p.page_number_format != PageNumberFormat::Decimal
-                || p.page_number_restart.is_some()
-                || p.direction.is_some()
-                || !p.line_numbering.is_empty()
-                || !p.paper_source.is_empty()
-        })
-    }
-}

@@ -5,8 +5,8 @@
 //! columns; seed `text` for its cells) at a start, end or position
 //! placement; `set width` resizes it; `remove` deletes it with its cell in
 //! every row. The frame's width follows the sum of the column widths, as
-//! OfficeCLI keeps it. Tables with cells merged across columns refuse
-//! insertion and removal.
+//! OfficeCLI keeps it. Horizontal merges grow or shrink when columns
+//! change inside them.
 //!
 //! Source owners are promoted to an eager package, as for theme writes.
 
@@ -223,15 +223,17 @@ impl Pptx {
             })?;
         }
         let slide = slide_table(&table)?;
-        let (commit, inserted) = self.change_columns(
-            &table,
-            Change::Insert {
-                position,
-                width,
-                text,
-            },
-            limits,
-        )?;
+        let (commit, inserted) = self
+            .change_columns(
+                &table,
+                Change::Insert {
+                    position,
+                    width,
+                    text,
+                },
+                limits,
+            )
+            .map_err(|err| super::rows::insertion_error(err, node.props()))?;
         let inserted = inserted
             .ok_or_else(|| error(Code::InternalError, "missing grid insertion position"))?;
         let path = Path::from_steps([

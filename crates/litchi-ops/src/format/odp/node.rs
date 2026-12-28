@@ -464,16 +464,7 @@ impl<'f> Node<'f> {
 
 /// The text of an annotation: its paragraphs joined by `\n`.
 pub(crate) fn annotation_text(info: &litchi_odp::annotation::Info) -> String {
-    let mut text = String::new();
-    for child in info.annotation.children() {
-        if child.name().ends_with(":p") || child.name().ends_with(":h") {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(&child.plain_text());
-        }
-    }
-    text
+    info.body_text()
 }
 
 /// The annotations of slide `page`, as indices into the inventory.
@@ -934,9 +925,11 @@ impl<'a> Props<'a> {
             },
             PropValues::Comment(info) => match key {
                 "text" => Some(Value::Text(Cow::Owned(annotation_text(info)))),
-                "author" => owned(info.annotation.creator()),
-                "initials" => owned(info.annotation.initials()),
-                "date" => owned(info.annotation.date()),
+                "author" => owned(info.author()),
+                "initials" => owned(info.initials()),
+                "date" => owned(info.date()),
+                "x" => length(info.coordinate("x")),
+                "y" => length(info.coordinate("y")),
                 _ => None,
             },
             PropValues::Master(master) => match key {
@@ -1083,6 +1076,9 @@ fn object_value<'a>(object: &'a Object, key: &str) -> Option<Value<'a>> {
     match key {
         "name" => text(object.name()),
         "id" => text(object.id()),
+        "alt" if object.content() == FrameContent::Image => {
+            text(object.description().or(object.title()))
+        },
         "alt" => text(object.title().or(object.description())),
         "shapeType" => Some(Value::Text(Cow::Borrowed(shape_type(object)))),
         "placeholderType" => text(object.class()),

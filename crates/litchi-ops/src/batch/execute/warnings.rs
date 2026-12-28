@@ -66,6 +66,15 @@ pub(super) fn apply_item(
         }
         .with_matched(edit.take_matched())
     };
+    #[cfg(feature = "ppt")]
+    if result.changed && !edit.animation_warnings(None).is_empty() {
+        let mut warnings = result.warnings.into_vec();
+        warnings.extend(animations(edit, index, false));
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
     #[cfg(feature = "xlsx")]
     if result.changed
         && edit.skipped_sort_anchors()
@@ -89,7 +98,7 @@ pub(super) fn apply_item(
             ..result
         });
     }
-    #[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb"))]
+    #[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
     if result.changed
         && let Some(warning) = step_warning(edit)
     {
@@ -101,6 +110,21 @@ pub(super) fn apply_item(
         });
     }
     Ok(result)
+}
+
+#[cfg(feature = "ppt")]
+pub(super) fn animations(
+    edit: &Edit,
+    index: usize,
+    joined: bool,
+) -> impl Iterator<Item = Error> + '_ {
+    edit.animation_warnings(joined.then_some(index))
+        .iter()
+        .map(move |text| {
+            Error::new(Code::UnsupportedElement, text.clone())
+                .with_format(litchi_core::FileFormat::Ppt)
+                .with_item(index)
+        })
 }
 
 // Direct Writer text replacement reports a structural refusal. In warning
@@ -151,6 +175,10 @@ pub(super) fn retry_join(
                 },
             }
         };
+        #[cfg(feature = "ppt")]
+        if changed {
+            warnings.extend(animations(edit, index, true));
+        }
         return Ok(Some(Applied {
             path: None,
             changed,
@@ -175,8 +203,22 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
 }
 
 /// What the latest native edit could not do although it succeeded.
-#[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb"))]
+#[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
 fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "ods")]
+    if let Some(displaced) = edit.calc_only_rule() {
+        let message = if displaced.is_empty() {
+            "The Excel copy of this ODS conditional format was not updated. LibreOffice Calc uses the sheet rule.".to_owned()
+        } else {
+            format!(
+                "The worksheet limit removed Excel formatting for {displaced}. LibreOffice Calc still uses the sheet rules."
+            )
+        };
+        return Some(
+            Error::new(Code::UnsupportedCapability, message)
+                .with_format(litchi_core::FileFormat::Ods),
+        );
+    }
     #[cfg(feature = "ppt")]
     if let Some(message) = edit.preview_warning() {
         return Some(
@@ -296,13 +338,13 @@ fn apply_skipping(
         } else {
             error
         };
-        // Row and column layout names the key that a protected sheet refuses.
-        // The rest of the batch does not depend on it.
+        // Layout refusals identify one independent key. Keep the other
+        // assignments when a page fit cannot be used, including on add.
         #[cfg(feature = "xlsx")]
-        let error = if verb == Verb::Set
-            && format == Some(litchi_core::FileFormat::Xlsx)
-            && error.code() == Code::DocumentProtected
-            && error.property_wire().is_some()
+        let error = if format == Some(litchi_core::FileFormat::Xlsx)
+            && let Some(key) = error.property_wire()
+            && ((verb == Verb::Set && error.code() == Code::DocumentProtected)
+                || (error.code() == Code::InvalidValue && key.eq_ignore_ascii_case("fitToPage")))
         {
             error.caused_by_argument(Code::UnsupportedProperty)
         } else {

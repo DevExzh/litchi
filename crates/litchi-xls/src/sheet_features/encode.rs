@@ -20,7 +20,7 @@ fn invalid(message: &'static str) -> Error {
     Error::InvalidData(message.into())
 }
 
-pub(super) fn ref8(out: &mut Vec<u8>, area: Area) {
+pub(crate) fn ref8(out: &mut Vec<u8>, area: Area) {
     for value in [
         area.first_row,
         area.last_row,
@@ -395,7 +395,7 @@ fn cond_fmt_body(ranges: &[Area], rules: u16, identifier: u16) -> Result<Vec<u8>
 }
 
 /// The `CondFmt` structure body with its `fToughRecalc` flag.
-pub(super) fn cond_fmt_header(
+pub(crate) fn cond_fmt_header(
     ranges: &[Area],
     rules: u16,
     identifier: u16,

@@ -849,3 +849,140 @@ fn media_topology_change_regenerates_custom_source_manifest() {
         .unwrap();
     assert_eq!(source.as_bytes(), source_bytes);
 }
+
+#[test]
+fn typed_hyperlinks_put_character_styles_around_the_link() {
+    let source = Package::from_bytes(&Builder::new().build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut tx = source.edit().unwrap();
+    tx.add("Links", "body").unwrap();
+    let link = Run::new("Read docs")
+        .unwrap()
+        .with_style("Strong")
+        .unwrap()
+        .with_href("https://example.org/")
+        .unwrap();
+    let text = RichText::new(vec![Paragraph::new(vec![link]).unwrap()]).unwrap();
+    tx.add_text_box(0usize, &TextBox::new("Link", text).unwrap())
+        .unwrap();
+    let file = tx.commit().unwrap().into_package();
+    let xml = file.presentation().unwrap();
+    assert!(xml.content_xml().contains(
+        r#"text:style-name="Strong"><text:a xlink:type="simple" xlink:href="https://example.org/">Read docs</text:a></text:span>"#
+    ));
+}
+#[test]
+fn typed_tables_have_a_frame_matching_the_grid() {
+    let source = Package::from_bytes(&Builder::new().build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut tx = source.edit().unwrap();
+    tx.add("Table", "body").unwrap();
+    let table = Table::new(
+        "Grid",
+        vec![vec![Cell::new(RichText::plain("Cell").unwrap()); 3]; 3],
+    )
+    .unwrap();
+    tx.add_table(0usize, &table).unwrap();
+    let file = tx.commit().unwrap().into_package();
+    let p = file.presentation().unwrap();
+    let xml = p.content_xml();
+    let scene = litchi_odp::scene::Scene::parse(xml).unwrap();
+    let frame = scene.pages()[0]
+        .objects()
+        .iter()
+        .find(|o| o.table().is_some())
+        .unwrap();
+    assert_eq!(frame.width(), Some("15cm"));
+    assert_eq!(frame.height(), Some("6cm"));
+    let styles = scene.automatic_styles(xml).unwrap();
+    for (key, want) in [
+        (
+            litchi_odp::scene::TableAttribute::ColumnWidth,
+            "5cm,5cm,5cm",
+        ),
+        (litchi_odp::scene::TableAttribute::RowHeight, "2cm"),
+    ] {
+        assert_eq!(
+            scene
+                .table_property(xml, &styles, frame.table().unwrap(), key)
+                .as_deref(),
+            Some(want)
+        );
+    }
+}
+
+#[test]
+fn slides_created_with_the_typed_edit_use_presentation_roles() {
+    let source = Package::from_bytes(&Builder::new().build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.add("My title", "My text").unwrap();
+    let saved = edit.commit().unwrap().into_package();
+    let presentation = saved.presentation().unwrap();
+    let xml = presentation.content_xml();
+    assert!(xml.contains(r#"presentation:class="outline""#));
+    assert!(xml.contains(r#"presentation:style-name="Default-title""#));
+    assert!(xml.contains(r#"presentation:style-name="Default-outline1""#));
+}
+
+#[test]
+fn typed_tables_accept_missing_or_empty_automatic_styles() {
+    let mut builder = Builder::new();
+    builder.add_slide("Hello").unwrap();
+    let src = builder.build().unwrap().to_bytes().unwrap();
+    let source = Package::from_bytes(&src).unwrap();
+    let owned = OwnedPackage::from_bytes(src).unwrap();
+    let doc = source.presentation().unwrap();
+    let (before, rest) = doc
+        .content_xml()
+        .split_once("<office:automatic-styles>")
+        .unwrap();
+    let (_, after) = rest.split_once("</office:automatic-styles>").unwrap();
+    for styles in ["", "<office:automatic-styles />"] {
+        let xml = format!("{before}{styles}{after}").replace(" draw:style-name=\"dp1\"", "");
+        let mut archive = StreamingArchiveWriter::new(Default::default());
+        archive
+            .write_stored("mimetype", &owned.get_file("mimetype").unwrap())
+            .unwrap();
+        archive
+            .write_deflated("content.xml", xml.as_bytes())
+            .unwrap();
+        let manifest = "META-INF/manifest.xml";
+        archive
+            .write_deflated(manifest, &owned.get_file(manifest).unwrap())
+            .unwrap();
+        let pkg = Package::from_bytes(&archive.finish_to_bytes().unwrap()).unwrap();
+        let mut tx = pkg.edit().unwrap();
+        let table = Table::new(
+            "Grid",
+            vec![vec![Cell::new(RichText::plain("cell").unwrap())]],
+        )
+        .unwrap();
+        tx.add_table(0usize, &table).unwrap();
+        let grid = tx.commit().unwrap().into_package();
+        assert!(
+            grid.presentation()
+                .unwrap()
+                .content_xml()
+                .contains("style:column-width=\"5cm\"")
+        );
+    }
+}
+
+#[test]
+fn replacing_a_staged_table_publishes_its_new_dimensions() {
+    let source = Package::from_bytes(&Builder::new().build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut tx = source.edit().unwrap();
+    tx.add("Table", "body").unwrap();
+    let cell = Cell::new(RichText::plain("Cell").unwrap());
+    let first = Table::new("Grid", vec![vec![cell.clone()]]).unwrap();
+    let next = Table::new("Replaced", vec![vec![cell; 2]; 3]).unwrap();
+    tx.add_table(0usize, &first).unwrap();
+    tx.replace_table("Grid", &next).unwrap();
+    let file = tx.commit().unwrap().into_package();
+    let presentation = file.presentation().unwrap();
+    let scene = litchi_odp::scene::Scene::parse(presentation.content_xml()).unwrap();
+    let frame = scene.pages()[0]
+        .objects()
+        .iter()
+        .find(|o| o.table().is_some())
+        .unwrap();
+    assert_eq!((frame.width(), frame.height()), (Some("10cm"), Some("6cm")));
+}

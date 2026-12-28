@@ -1838,7 +1838,7 @@ fn a_split_after_replacement_checks_the_original_run_markup() -> Result<()> {
 }
 
 #[test]
-fn replacement_text_refuses_frame_drawing_and_border_formatting() -> Result<()> {
+fn replacement_text_accepts_cell_formatting_but_refuses_shape_geometry() -> Result<()> {
     let source = String::from_utf8(slide_xml(&deck()?)?).unwrap();
     let wrap = super::TextFrameFormat {
         wrap: Some(None),
@@ -1874,6 +1874,13 @@ fn replacement_text_refuses_frame_drawing_and_border_formatting() -> Result<()> 
     for (target, properties) in cases {
         for text in ["", "CHANGE"] {
             let edits = [TextAssignment::new(target, properties.with_text(text))];
+            if target == cell {
+                let plain = TextProperties::default().with_text(text);
+                let replaced = stage(&source, &[TextAssignment::new(cell, plain)])?;
+                let formatted = stage(&replaced, &[TextAssignment::new(cell, properties)])?;
+                assert_eq!(stage(&source, &edits)?, formatted);
+                continue;
+            }
             assert_eq!(
                 refusal(stage(&source, &edits)),
                 litchi_core::edit::RefusalKind::UnsupportedProperty,

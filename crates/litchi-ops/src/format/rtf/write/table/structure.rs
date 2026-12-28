@@ -77,6 +77,7 @@ fn missing(key: &'static str) -> Error {
 }
 
 struct Seed<'a> {
+    position: litchi_rtf::edit::TableFormat,
     rows: usize,
     widths: Vec<u16>,
     data: Vec<Vec<&'a str>>,
@@ -97,7 +98,11 @@ fn table(
     let mut resources = RunTables::new(&file.0.package);
     let seed = seed(file, props, limits, &mut resources)?;
     Ok(resources.commit(native_edit(file, limits)?, |edit| {
-        edit.commit_table_change(seed.change())
+        edit.commit_table_with_position(
+            seed.change(),
+            seed.position.alignment,
+            seed.position.indent,
+        )
     })?)
 }
 
@@ -110,15 +115,16 @@ pub(in crate::format::rtf::write) fn stage(
     after: usize,
 ) -> Result<Option<usize>> {
     resources.try_stage(|resources| {
-        let seed = match seed(file, props, limits, resources) {
-            Ok(seed) => seed,
-            Err(e) if e.code() == Code::UnsupportedProperty => return Ok(None),
-            Err(e) => return Err(e.with_format(FileFormat::Rtf)),
-        };
-        Ok(Some(tables.push(
+        // Keep a refused key on the joined path so a warning can retry
+        // this table before the next paragraph is materialized.
+        let seed =
+            seed(file, props, limits, resources).map_err(|e| e.with_format(FileFormat::Rtf))?;
+        Ok(Some(tables.push_with_position(
             &native_edit(file, limits)?,
             after,
             seed.change(),
+            seed.position.alignment,
+            seed.position.indent,
         )?))
     })
 }
@@ -129,6 +135,7 @@ fn seed<'a>(
     limits: &SemanticLimits,
     resources: &mut RunTables,
 ) -> Result<Seed<'a>> {
+    let mut position = litchi_rtf::edit::TableFormat::default();
     let mut rows = None;
     let mut cols = None;
     let mut data = Vec::new();
@@ -143,6 +150,9 @@ fn seed<'a>(
                 .find(|(_, p)| p.access.add && key.eq_ignore_ascii_case(p.name))
                 .ok_or_else(unsupported)?;
             if seen & (1 << index) != 0 {
+                if matches!(index, 2 | 3) {
+                    return Err(unsupported());
+                }
                 return Ok(());
             }
             seen |= 1 << index;
@@ -165,6 +175,15 @@ fn seed<'a>(
                         cols = Some(n as usize);
                     }
                 },
+                2 | 3 => value.with_coerced(entry.ty, |v| {
+                    super::assign(
+                        file,
+                        &mut position,
+                        &[Target::Table(0)],
+                        index,
+                        v.ok_or_else(invalid)?,
+                    )
+                })?,
                 5 => {
                     for width in text()?.split(',') {
                         if widths.len() >= MAX_TABLE_CELLS_PER_ROW {
@@ -256,12 +275,23 @@ fn seed<'a>(
     if widths.is_empty() {
         widths.resize(cols, 8640 / cols as u16);
     }
+    if position.indent.is_some()
+        && litchi_rtf::edit::TableFormat::added_left_edge(
+            position.alignment,
+            position.indent,
+            widths.iter().map(|&n| i32::from(n)).sum(),
+        )
+        .is_none()
+    {
+        return Err(conflict("indent"));
+    }
     bound(
         LimitKind::StagedBytes,
         rows.saturating_mul(cols).saturating_mul(48),
         limits.max_staged_bytes(),
     )?;
     Ok(Seed {
+        position,
         rows,
         widths,
         data,

@@ -4602,9 +4602,20 @@ where
             ),
             // A streamed formula needs its value and both spellings only
             // once. Decode the borrowed tokens without building a lazy Cell.
-            CellRecord::Formula { formula, .. } => (
+            CellRecord::Formula {
+                formula,
+                value,
+                metadata,
+                ..
+            } => (
                 value_from_record(record, Some(scan.formatting)).expect("a formula has a value"),
-                self.formulas.render(formula),
+                self.formulas.render(formula).or_else(|| {
+                    if matches!(value, FormulaValue::Empty) && metadata.always_calculate() {
+                        crate::formula::render_cell_result(formula, None, true)
+                    } else {
+                        None
+                    }
+                }),
             ),
             _ => (
                 value_from_record(record, Some(scan.formatting)).expect("non-SST cell has a value"),

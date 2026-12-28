@@ -47,9 +47,18 @@ pub(super) fn add_text_props<'a>(
         return Ok(inline_text_props(props));
     }
     if format == Some(FileFormat::Odp)
-        && ["shape", "textbox", "connector", "connection", "line"]
-            .iter()
-            .any(|k| kind.eq_ignore_ascii_case(k))
+        && [
+            "shape",
+            "textbox",
+            "connector",
+            "connection",
+            "line",
+            "slide",
+            "comment",
+            "notes",
+        ]
+        .iter()
+        .any(|k| kind.eq_ignore_ascii_case(k))
     {
         // The ODP drawing writer accepts one paragraph per line.
         return Ok(inline_text_props(props));
@@ -71,7 +80,9 @@ pub(super) fn add_text_props<'a>(
         return Ok(std::borrow::Cow::Borrowed(props));
     }
     if format == Some(FileFormat::Rtf)
-        && (kind.eq_ignore_ascii_case("cell") || kind.eq_ignore_ascii_case("tc"))
+        && ["cell", "tc", "footnote", "endnote", "comment"]
+            .iter()
+            .any(|name| kind.eq_ignore_ascii_case(name))
     {
         return Ok(inline_text_props(props));
     }

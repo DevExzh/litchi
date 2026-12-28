@@ -7,7 +7,7 @@ use super::super::{
     MAX_TABLE_CELLS_PER_ROW, MAX_TABLE_NESTING_DEPTH, NavigationEntry, Revision, RevisionType, Row,
     ShadingPattern, StoryDrawing, Table, TableAutoformatFlag, TableCellBorders, TableCellMergeRole,
     TableCellTextFlow, TableCellVerticalAlignment, TableDistanceUnit, TableEdgeDistances,
-    TableHorizontalPosition, TableHorizontalReference, TableIndentUnit, TablePreferredWidth,
+    TableHorizontalPosition, TableHorizontalReference, TablePreferredWidth,
     TablePreferredWidthUnit, TableRowAlignment, TableRowBandIndex, TableRowBorders,
     TableRowCellDefaults, TableRowGeometry, TableRowHeight, TableShading, TableVerticalPosition,
     TableVerticalReference, TextDirection, Write, Writer, invalid_story_reference, io,
@@ -844,17 +844,13 @@ impl<W: Write + ?Sized> Writer<W> {
         if geometry.auto_fit() {
             self.write_control_word("trautofit", Some(1))?;
         }
-        if let Some(indent) = geometry.indent() {
-            self.write_control_word("tblind", Some(indent.value()))?;
-            self.write_control_word(
-                "tblindtype",
-                Some(match indent.unit() {
-                    TableIndentUnit::Auto => 0,
-                    TableIndentUnit::Twips => 1,
-                    TableIndentUnit::Nil => 2,
-                    TableIndentUnit::Percent => 3,
-                }),
-            )?;
+        if let Some((unit, value)) = geometry.wire_indent() {
+            if value.is_some() {
+                self.write_control_word("tblind", value)?;
+            }
+            if unit.is_some() {
+                self.write_control_word("tblindtype", unit)?;
+            }
         }
         Ok(())
     }

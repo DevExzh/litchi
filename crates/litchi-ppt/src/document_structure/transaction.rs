@@ -804,7 +804,7 @@ impl Transaction {
     fn encoded_candidate(&self) -> Result<Vec<u8>> {
         let mut candidate = self.candidate.clone();
         if self.is_changed() {
-            codec::place_external_objects(&mut candidate);
+            codec::place_external_objects(&mut candidate, &self.changes);
         }
         codec::synchronize(&mut candidate)?;
         validation::validate_document(&candidate, self.source.limits)?;

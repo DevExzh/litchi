@@ -635,6 +635,15 @@ pub(super) fn text_atom_record(kind: TextKind, encoded: &[u8]) -> Result<Vec<u8>
     Ok(data)
 }
 
+/// The header identifies title and centered-title bodies even when their
+/// text lives in the outline. Count the resulting atom, including old text.
+pub(super) fn check_title(header: &[u8], bytes: usize) -> Result<()> {
+    if matches!(drawing_payload(header)?, [0 | 6, 0, 0, 0]) {
+        super::check_slide_text_bytes(bytes)?;
+    }
+    Ok(())
+}
+
 /// Gives an empty text body its first text atom.
 ///
 /// `records` must open with the body's `TextHeaderAtom`, followed only by
@@ -660,6 +669,7 @@ pub(super) fn insert_text_atom<'a>(
             record_type(header).is_ok_and(|kind| kind == RecordType::TextHeaderAtom as u16)
         })
         .ok_or(Error::Refused(Refusal::NoTextAtom))?;
+    check_title(header, encoded.len())?;
     let change = TextChange::between(&[], &TextChange::units(kind, encoded));
     let mut data = Vec::with_capacity(encoded.len().saturating_add(64));
     data.extend_from_slice(header);
@@ -694,6 +704,9 @@ pub(super) fn new_textbox_records(
     kind: TextKind,
     encoded: &[u8],
 ) -> Result<Vec<u8>> {
+    if matches!(text_type, 0 | 6) {
+        super::check_slide_text_bytes(encoded.len())?;
+    }
     let units = TextChange::units(kind, encoded).len();
     let coverage = u32::try_from(units)
         .ok()

@@ -6,6 +6,12 @@
 
 #[path = "ods_features/drawing.rs"]
 mod drawing;
+#[path = "ods_features/maps.rs"]
+mod maps;
+#[path = "ods_features/picture_dump.rs"]
+mod picture_dump;
+#[path = "ods_features/picture_frames.rs"]
+mod picture_frames;
 #[path = "ods_features/wrapped_comments.rs"]
 mod wrapped_comments;
 
@@ -289,7 +295,7 @@ fn pictures_and_shapes() {
         let error = edited
             .set(
                 "/Sheet1/shape[1]",
-                props! { litchi_ops::Key::wire("rotation") => 45 },
+                props! { litchi_ops::Key::wire("flipH") => true },
             )
             .unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty);

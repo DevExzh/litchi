@@ -537,6 +537,12 @@ impl Run {
         self.modifiers.snap_to_grid
     }
 
+    /// Whether a character modifier specifies the vertical position, including baseline.
+    #[must_use]
+    pub fn vertical_position_specified(&self) -> bool {
+        self.modifiers.vertical_position_specified
+    }
+
     /// Whether a Kul operand specifies the underline, including explicit none.
     #[must_use]
     pub fn underline_specified(&self) -> bool {

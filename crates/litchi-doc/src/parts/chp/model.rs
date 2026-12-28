@@ -754,6 +754,8 @@ impl CharacterProperties {
 pub(crate) struct RunModifiers {
     /// Whether a Kul operand explicitly selects the underline, including none.
     pub underline_specified: bool,
+    /// An explicit baseline overrides superscript and subscript in a style.
+    pub vertical_position_specified: bool,
     /// East Asian emphasis mark (sprmCKcd).
     pub emphasis: Option<u8>,
     /// Whether the characters follow the document grid.
