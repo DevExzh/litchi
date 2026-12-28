@@ -466,7 +466,11 @@ impl Reader<'_> {
         let authors = self.comment_authors(&main_name);
         let mut retained = Vec::with_capacity(slide_names.len());
         for (index, name) in slide_names.iter().enumerate() {
-            let Some(slide) = name.as_ref().and_then(|name| self.load(name)) else {
+            let Some(slide) = name
+                .as_ref()
+                .and_then(|name| self.load(name))
+                .filter(|part| part.root.is_slide())
+            else {
                 self.issue(
                     Subject::Text,
                     Effect::Unreadable,

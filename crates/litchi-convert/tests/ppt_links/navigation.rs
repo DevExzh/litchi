@@ -429,3 +429,24 @@ fn aliased_picture_relationships_keep_both_pictures_and_clicks() {
     assert_eq!(result.report.converted(Category::Hyperlinks), 5);
     assert_eq!(result.report.findings_in(Category::Hyperlinks).count(), 0);
 }
+
+#[test]
+fn a_foreign_root_cannot_be_a_slide_destination() {
+    for name in ["num-invalid-part", "wrong-part-namespace"] {
+        let result = binary(name);
+        let (out, actions) = reopen(&result.output);
+        assert_eq!(out.slides.len(), 3, "{name}");
+        assert!(out.slides[0].shapes[0].click.is_none());
+        assert_eq!(actions.screen_tips.len(), 2);
+        assert_eq!(result.report.converted(Category::Hyperlinks), 3);
+        assert_eq!(result.report.findings_in(Category::Hyperlinks).count(), 2);
+        assert!(
+            convert(
+                &deck(name),
+                FileFormat::Ppt,
+                &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+            )
+            .is_err()
+        );
+    }
+}

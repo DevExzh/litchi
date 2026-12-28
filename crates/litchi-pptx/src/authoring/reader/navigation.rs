@@ -20,6 +20,26 @@ pub struct DrawingActions {
     pub omitted_members: Vec<String>,
 }
 
+impl Element {
+    /// A slide part is a complete document, so its root must declare its own namespace.
+    pub(super) fn is_slide(&self) -> bool {
+        use crate::namespace::{PRESENTATIONML_NAMESPACE, STRICT_PRESENTATIONML_NAMESPACE};
+        self.is("sld")
+            && self.attributes.iter().any(|(key, uri)| {
+                let binding = if self.prefix.is_empty() {
+                    key == "xmlns"
+                } else {
+                    key.strip_prefix("xmlns:") == Some(self.prefix.as_str())
+                };
+                binding
+                    && matches!(
+                        uri.as_bytes(),
+                        PRESENTATIONML_NAMESPACE | STRICT_PRESENTATIONML_NAMESPACE
+                    )
+            })
+    }
+}
+
 impl Reader<'_> {
     pub(super) fn slide_part(&self, owner: &PackURI, slide: &Element) -> Option<PackURI> {
         let (target, external, kind) = self.target(owner, slide.attr("r:id")?)?;
