@@ -1,5 +1,6 @@
 //! Namespace-aware, range-preserving XML edits for the transaction root.
 
+mod alternate;
 mod empty_slides;
 mod single_text;
 use super::text_format::paragraphs;
@@ -2403,6 +2404,7 @@ pub(crate) fn remap_shape_fragment(
     let mut output = Vec::with_capacity(source.len());
     let mut depth = 0usize;
     let mut roots = 0usize;
+    let mut branches = alternate::Branches::default();
     let mut remap = ShapeRemap {
         self_contained,
         root_source_id,
@@ -2423,6 +2425,12 @@ pub(crate) fn remap_shape_fragment(
                 depth = depth
                     .checked_add(1)
                     .ok_or_else(|| invalid("opened-presentation shape depth overflow"))?;
+                branches.start(
+                    depth,
+                    reader.resolver(),
+                    &element,
+                    &mut remap.written_shape_ids,
+                );
                 write_remapped_shape_start(
                     &mut output,
                     &element,
@@ -2446,6 +2454,7 @@ pub(crate) fn remap_shape_fragment(
                 )?;
             },
             Event::End(element) => {
+                branches.end(depth, &mut remap.written_shape_ids)?;
                 depth = depth
                     .checked_sub(1)
                     .ok_or_else(|| invalid("opened-presentation shape depth underflow"))?;
@@ -3505,33 +3514,19 @@ fn is_drawing(namespace: &ResolveResult<'_>) -> bool {
 
 /// Whether the selected raw shape starts inside an alternate-content element.
 pub(super) fn inside_alternate_content(xml: &[u8], shape_start: usize) -> Result<bool> {
-    let mut reader = NsReader::from_reader(xml);
-    let origin = ReaderOrigin::of(xml);
-    while position(&reader, origin)? < shape_start {
-        let (namespace, event) = reader
-            .read_resolved_event()
-            .map_err(|e| Error::Xml(e.to_string()))?;
-        match event {
-            Event::Start(tag)
-                if matches!(
-                    namespace,
-                    ResolveResult::Bound(Namespace(
-                        b"http://schemas.openxmlformats.org/markup-compatibility/2006"
-                    ))
-                ) && tag.local_name().as_ref() == b"AlternateContent" =>
-            {
-                reader
-                    .read_to_end(tag.name())
-                    .map_err(|e| Error::Xml(e.to_string()))?;
-                if position(&reader, origin)? > shape_start {
-                    return Ok(true);
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    Ok(false)
+    Ok(alternate::enclosing(xml, shape_start)?.is_some())
+}
+
+pub(super) fn alternate_error() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "copy_drawing",
+        "mc:AlternateContent branches cannot be copied with a consistent drawing identity",
+    )
+}
+
+pub(super) fn drawing_span(xml: &[u8], span: Range<usize>) -> Result<Range<usize>> {
+    Ok(alternate::enclosing(xml, span.start)?.unwrap_or(span))
 }
 
 pub(super) fn is_presentation_namespace(namespace: &ResolveResult<'_>) -> bool {

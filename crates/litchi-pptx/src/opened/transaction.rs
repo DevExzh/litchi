@@ -1750,6 +1750,12 @@ impl Edit {
                 &source_scene,
                 root,
             )?;
+            // An active fallback is only a projection of the drawing.
+            let span = if duplicate {
+                super::xml::drawing_span(source_owner.blob(), span)?
+            } else {
+                span
+            };
             let fragment = super::xml::span_bytes(source_owner.blob(), span.clone())?;
             relationship_ids.extend(shape_relationship_ids(fragment, source_owner.rels())?);
             for connected_id in super::xml::connector_connection_ids(fragment)? {
@@ -1910,7 +1916,17 @@ impl Edit {
                 &name,
                 &shape_id_mapping,
                 &relationship_mapping,
-            )?;
+            )
+            .map_err(|err| {
+                if duplicate
+                    && matches!(err, Error::Invalid(_))
+                    && memchr::memmem::find(&fragment, b"AlternateContent").is_some()
+                {
+                    super::xml::alternate_error()
+                } else {
+                    err
+                }
+            })?;
             let fragment = if duplicate && memchr::memmem::find(&fragment, b"creationId").is_some()
             {
                 super::copy_plan::identities::rewrite(
@@ -1965,7 +1981,7 @@ impl Edit {
             .get_part_mut(&destination.part_name)?
             .set_blob(xml);
         self.working = candidate;
-        if copied_timing {
+        if copied_timing || duplicate {
             self.preserve_timing(&destination.part_name);
         }
         Ok(shape_id)

@@ -246,3 +246,6 @@ fn jumps_within_the_slide_follow_the_copy_and_other_links_keep_their_target() {
         }
     }
 }
+
+#[path = "pptx_copy/producer.rs"]
+mod producer;

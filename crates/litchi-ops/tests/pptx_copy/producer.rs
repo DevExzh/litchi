@@ -1,0 +1,97 @@
+//! Copying drawings and whole slides from producer decks.
+use super::{File, Key, NewNode, open_bytes};
+use std::io::{Cursor, Read};
+
+fn fixture(path: &str) -> File {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data")
+        .join(path);
+    open_bytes(std::fs::read(path).unwrap()).unwrap()
+}
+
+fn office(name: &str) -> File {
+    fixture(&format!(
+        "microsoft-office/powerpoint/powerpoint-{name}.pptx"
+    ))
+}
+
+fn member(file: &File, part: &str) -> String {
+    let mut z = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut text = String::new();
+    z.by_name(part).unwrap().read_to_string(&mut text).unwrap();
+    text
+}
+
+#[test]
+fn alternate_content_keeps_model_chart_and_fallback() {
+    let deck = office("modern-media");
+    for (from, kind) in [(6, "model3d"), (8, "chartEx")] {
+        let copy = deck
+            .add(
+                "/slide[1]",
+                NewNode::copy_from(&format!("/slide[{from}]/picture[1]")),
+            )
+            .unwrap();
+        let xml = member(&copy, "ppt/slides/slide1.xml");
+        assert!(
+            xml.contains("<mc:Choice") && xml.contains("<mc:Fallback"),
+            "{kind}"
+        );
+        let rels = member(&copy, "ppt/slides/_rels/slide1.xml.rels");
+        assert!(rels.contains(kind) && rels.contains("/image"), "{kind}");
+    }
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn equation_box_keeps_math_and_preview() {
+    let deck = super::deck()
+        .add(
+            "/slide[1]",
+            NewNode::wire("equation").prop(Key::wire("formula"), "x^2"),
+        )
+        .unwrap();
+    let copy = deck
+        .add("/slide[2]", NewNode::copy_from("/slide[1]/shape[2]"))
+        .unwrap();
+    let xml = member(&copy, "ppt/slides/slide2.xml");
+    assert!(xml.contains("oMath") && xml.contains("Fallback"));
+}
+
+fn rewrite(deck: &File, part: &str, replace: impl Fn(String) -> String) -> File {
+    use std::io::Write;
+    let mut zip = zip::ZipArchive::new(Cursor::new(deck.to_bytes().unwrap())).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..zip.len() {
+        let mut m = zip.by_index(i).unwrap();
+        let name = m.name().unwrap().into_owned();
+        let mut data = Vec::new();
+        m.read_to_end(&mut data).unwrap();
+        if name == part {
+            data = replace(String::from_utf8(data).unwrap()).into_bytes();
+        }
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&data).unwrap();
+    }
+    open_bytes(out.finish().unwrap().into_inner()).unwrap()
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn grouped_equation_keeps_both_branches() {
+    let deck = super::deck()
+        .add(
+            "/slide[1]",
+            NewNode::wire("equation").prop(Key::wire("formula"), "x^2"),
+        )
+        .unwrap();
+    let grouped = rewrite(&deck, "ppt/slides/slide1.xml", |s| {
+        s.replace("<mc:AlternateContent ",r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="90" name="G"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><mc:AlternateContent "#).replace("</mc:AlternateContent>","</mc:AlternateContent></p:grpSp>")
+    });
+    let copy = grouped
+        .add("/slide[2]", NewNode::copy_from("/slide[1]/group[1]"))
+        .unwrap();
+    let xml = member(&copy, "ppt/slides/slide2.xml");
+    assert!(xml.contains("oMath") && xml.contains("Fallback"));
+}
