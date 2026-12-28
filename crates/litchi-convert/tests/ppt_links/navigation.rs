@@ -94,3 +94,20 @@ fn numeric_jumps_and_custom_shows_keep_their_destinations() {
         shape.click
     );
 }
+
+#[test]
+fn count_only_faithful_clicks_once() {
+    for (name, count) in [
+        ("one", 1),
+        ("one_shape", 1),
+        ("matrix", 36),
+        ("frames", 0),
+        ("skip", 6),
+    ] {
+        assert_eq!(
+            binary(name).report.converted(Category::Hyperlinks),
+            count,
+            "{name}"
+        );
+    }
+}

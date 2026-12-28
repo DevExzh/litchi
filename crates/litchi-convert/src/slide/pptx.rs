@@ -259,20 +259,8 @@ fn count(deck: &Deck, recorder: &mut Recorder<'_>) {
             if shape.placeholder.is_some() {
                 recorder.converted(Category::Placeholders, 1);
             }
-            if shape.click.is_some() {
-                recorder.converted(Category::Hyperlinks, 1);
-            }
-            if let Some(text) = &shape.text {
-                if !text.is_empty() {
-                    recorder.converted(Category::Text, 1);
-                }
-                let links = text
-                    .paragraphs
-                    .iter()
-                    .flat_map(|paragraph| &paragraph.runs)
-                    .filter(|run| run.props.link.is_some())
-                    .count();
-                recorder.converted(Category::Hyperlinks, links as u64);
+            if shape.text.as_ref().is_some_and(|body| !body.is_empty()) {
+                recorder.converted(Category::Text, 1);
             }
         }
     }

@@ -497,6 +497,8 @@ impl Writer<'_, '_, '_> {
                 };
                 options = options.placeholder(kind);
             }
+            self.recorder
+                .converted(Category::Hyperlinks, retained_clicks(&properties));
             out.push((properties, options));
         }
         Ok(())
@@ -1080,21 +1082,24 @@ impl Writer<'_, '_, '_> {
                             lossy = true;
                         }
                         if !cell.text.is_empty() {
+                            let actions = self.text_links(
+                                &cell.text,
+                                location,
+                                ClickSite {
+                                    cell: Some((row, column)),
+                                    ..site
+                                },
+                            )?;
+                            let count = actions.len() as u64;
                             converted
                                 .set_cell_content(
                                     row,
                                     column,
                                     self.paragraphs(&cell.text, location, TextOwner::TableCell)?,
-                                    self.text_links(
-                                        &cell.text,
-                                        location,
-                                        ClickSite {
-                                            cell: Some((row, column)),
-                                            ..site
-                                        },
-                                    )?,
+                                    actions,
                                 )
                                 .map_err(write_error)?;
+                            self.recorder.converted(Category::Hyperlinks, count);
                         }
                         if let Some(Fill::Solid { color, alpha }) = cell.fill.as_ref() {
                             if *alpha > 0 {
@@ -1258,9 +1263,11 @@ impl Writer<'_, '_, '_> {
             return Ok(());
         };
         if let Some((properties, options)) = self.drawing_shape(shape, xfrm, location)? {
+            let retained = retained_clicks(&properties);
             self.builder
                 .add_shape_with(slide, properties, options)
                 .map_err(write_error)?;
+            self.recorder.converted(Category::Hyperlinks, retained);
             self.recorder.converted(Category::Shapes, 1);
         }
         Ok(())
@@ -1710,6 +1717,15 @@ impl Writer<'_, '_, '_> {
             return Ok(interactions);
         }
         let limits = litchi_ppt::TextInteractionLimits::default();
+        let oversized = body
+            .paragraphs
+            .iter()
+            .flat_map(|p| &p.runs)
+            .map(|r| r.text.len().max(1))
+            .sum::<usize>()
+            .saturating_add(body.paragraphs.len())
+            > limits.max_text_units as usize
+            && body.text().encode_utf16().count() > limits.max_text_units as usize;
         let mut offset = 0u32;
         for (index, paragraph) in body.paragraphs.iter().enumerate() {
             offset = offset.saturating_add(u32::from(index > 0));
@@ -1721,7 +1737,8 @@ impl Writer<'_, '_, '_> {
                     u32::try_from(run.text.encode_utf16().count()).unwrap_or(u32::MAX)
                 });
                 if let Some(link) = &run.props.link {
-                    if interactions.len() < limits.max_interactions
+                    if !oversized
+                        && interactions.len() < limits.max_interactions
                         && let Ok(range) = litchi_ppt::TextRange::new(start, offset)
                         && let Some(click) = self.interaction(
                             link,
@@ -1742,14 +1759,6 @@ impl Writer<'_, '_, '_> {
                     }
                 }
             }
-        }
-        if offset > limits.max_text_units {
-            self.recorder.unmapped(
-                Category::Hyperlinks,
-                location,
-                "text hyperlink length limit",
-            )?;
-            interactions.clear();
         }
         Ok(interactions)
     }
@@ -1791,7 +1800,6 @@ impl Writer<'_, '_, '_> {
             Link::LastSlideViewed => HyperlinkTarget::LastSlideViewed,
             Link::EndShow => HyperlinkTarget::EndShow,
         };
-        self.recorder.converted(Category::Hyperlinks, 1);
         self.builder.add_hyperlink_with_tip(
             Hyperlink {
                 target,
@@ -1859,6 +1867,10 @@ impl Writer<'_, '_, '_> {
         }
         converted
     }
+}
+
+fn retained_clicks(properties: &ShapeProperties) -> u64 {
+    properties.text_interactions.len() as u64 + u64::from(properties.hyperlink_id.is_some())
 }
 
 fn clamp32(value: i64) -> i32 {
