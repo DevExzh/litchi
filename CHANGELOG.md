@@ -929,6 +929,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX to PPT conversion keeps links and screen tips on text boxes, placeholders, grouped shapes and table cell text, and warns when PowerPoint may discard drawing properties or actions.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
 - Adding shapes to older PPT files preserves document record order. PPT conversions keep WAV files with trailing data or streaming headers, retain intact sounds beside damaged ones and report inconsistent G.711 headers.
 - Saved ODS patches for conditional formatting, validation, sheet and drawing edits can be loaded, applied and undone.
