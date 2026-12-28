@@ -13,6 +13,8 @@ mod fills;
 mod layouts;
 #[path = "odp_slide/links.rs"]
 mod links;
+#[path = "odp_slide/losses.rs"]
+mod losses;
 #[path = "odp_slide/outline.rs"]
 mod outline;
 #[path = "odp_slide/paint.rs"]

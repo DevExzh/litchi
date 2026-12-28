@@ -88,6 +88,7 @@ impl Content {
         });
         let mut skipped = false;
         let mut date_lost = false;
+        let mut details = [false; 3];
         let mut found = false;
         while let Some(info) = list.get(self.comment) {
             let page = match info.anchor.position() {
@@ -106,6 +107,9 @@ impl Content {
                 continue;
             }
             found = true;
+            for (lost, present) in details.iter_mut().zip(info.review_details()) {
+                *lost |= present;
+            }
             let Some(author) = info.author().filter(|a| !a.is_empty()) else {
                 skipped = true;
                 continue;
@@ -136,6 +140,15 @@ impl Content {
         if skipped || !found {
             warn(out, "comments", path);
         }
+        for (lost, label) in details.into_iter().zip([
+            "comment resolved state",
+            "comment reply links",
+            "comment text formatting",
+        ]) {
+            if lost {
+                warn(out, label, path);
+            }
+        }
         if date_lost {
             warn(out, "comment dates", path);
         }
@@ -153,6 +166,11 @@ impl Content {
         let Some(story) = root.scene().story(&owner) else {
             return;
         };
+        let inherited = root
+            .scene()
+            .object(&owner.object)
+            .is_some_and(|frame| frame.style_name().is_some() || frame.text_style_name().is_some());
+        let mut losses = [false; 3];
         let text = story.text();
         if text.is_empty() {
             return;
@@ -165,12 +183,18 @@ impl Content {
         for (i, p) in story.paragraphs().iter().enumerate() {
             let position = i + offset + 1;
             offset += p.text().matches('\n').count();
-            if p.style_name().is_none()
-                && !p
-                    .runs()
-                    .iter()
-                    .any(|r| r.style_name().is_some() || r.link_text_style_name().is_some())
-            {
+            let mut styled = inherited || p.style_name().is_some();
+            let mut linked = false;
+            losses[0] |= p.level() != 0;
+            for run in p.runs() {
+                if run.kind() == litchi_odp::scene::RunKind::Link {
+                    linked = true;
+                    losses[1] |= link(run).is_none();
+                }
+                losses[2] |= run.kind() == litchi_odp::scene::RunKind::Field;
+                styled |= run.style_name().is_some() || run.link_text_style_name().is_some();
+            }
+            if !styled && !linked {
                 continue;
             }
             let first = out.items.len();
@@ -178,11 +202,21 @@ impl Content {
             let target = format!("{path}/notes/paragraph[{position}]");
             let result = formatted(out, &para, p, &owner, i, &target);
             if result.is_err() {
-                lost = true;
+                lost |= styled;
+                losses[1] |= linked;
                 out.items.truncate(first);
             } else if out.items.len() > first + 1 {
                 let at = self.items.len() + first - start;
                 self.blocks.push(at..at + out.items.len() - first);
+            }
+        }
+        for (lost, label) in losses.into_iter().zip([
+            "speaker note lists and bullets",
+            "speaker note links",
+            "speaker note fields",
+        ]) {
+            if lost {
+                warn(out, label, path);
             }
         }
         if lost {
@@ -223,7 +257,7 @@ impl Content {
                 }
                 match item.kind.as_deref() {
                     Some("comment") => lost[0] = true,
-                    Some("notes" | "run") => lost[1] = true,
+                    Some("notes" | "run" | "hyperlink") => lost[1] = true,
                     _ if item
                         .path
                         .as_deref()
@@ -264,6 +298,14 @@ impl Content {
     }
 }
 
+fn link(run: &litchi_odp::scene::Run) -> Option<&str> {
+    run.href().filter(|url| {
+        !url.eq_ignore_ascii_case("none")
+            && !run.text().is_empty()
+            && crate::format::odp::check_url(url).is_ok()
+    })
+}
+
 fn formatted(
     out: &mut Out,
     para: &Node<'_>,
@@ -282,10 +324,9 @@ fn formatted(
     }
     let runs = p.runs();
     replay_text(para.file(), Kind::Paragraph, &props)?;
-    if !runs
-        .iter()
-        .any(|r| r.style_name().is_some() || r.link_text_style_name().is_some())
-    {
+    if !runs.iter().any(|r| {
+        r.style_name().is_some() || r.link_text_style_name().is_some() || link(r).is_some()
+    }) {
         out.set(path, props);
         return Ok(());
     }
@@ -324,6 +365,19 @@ fn formatted(
     out.set(path, props);
     for run in tail {
         out.add(path, ElementKind::Run, run);
+    }
+    // Wrapping a span can split its whitespace controls into separate runs.
+    // Link from the end so that earlier ordinals stay valid.
+    for (r, run) in runs.iter().enumerate().rev() {
+        if let Some(url) = link(run) {
+            let mut props = Props::new();
+            put(&mut props, "link", url.to_owned().into());
+            out.add(
+                &format!("{path}/run[{}]", r + 1),
+                ElementKind::Hyperlink,
+                props,
+            );
+        }
     }
     Ok(())
 }

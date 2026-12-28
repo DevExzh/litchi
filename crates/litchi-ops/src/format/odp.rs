@@ -33,6 +33,7 @@ pub(crate) use nav::Nav;
 pub(crate) use node::Item;
 pub use node::Node;
 pub(crate) use node::Props;
+pub(crate) use parts::check_url;
 pub(crate) use registry::{ADDABLE, REMOVABLE, SETTABLE, WRITE_GAPS, capability_props};
 pub use spec::Kind;
 pub(crate) use spec::SPEC;
