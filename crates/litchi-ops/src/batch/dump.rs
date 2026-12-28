@@ -2685,8 +2685,10 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         false
     });
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
-        #[cfg(feature="xls")]
-        if separate {out.xls_runs.formulas=true;}
+        #[cfg(feature = "xls")]
+        if separate {
+            out.xls_runs.formulas = true;
+        }
         content.push(crate::Key::wire("formula"), formula);
     } else if let Some(runs) = xlsb_runs {
         content.push(crate::Key::wire("runs"), runs);

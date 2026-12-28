@@ -188,5 +188,18 @@ fn dump_keeps_caches_and_formats_for_unwritable_formulas() {
 
 #[test]
 fn hidden_names_are_not_published_by_replay() {
-    replay("IFERROR(SecretTax,0)", 8.0, false);
+    let formula = "IFERROR(SecretTax,0)";
+    let dump = fixture(Some(formula), 8.0, false).dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.property_wire() == Some("formula"))
+    );
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("namedrange"))
+    );
+    replay(formula, 8.0, false);
 }
