@@ -10,6 +10,9 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 use std::collections::HashSet;
 
+#[cfg(test)]
+mod relationship_order;
+
 use super::codec::{
     IdListAnchor, MAX_NAME_CHARS, MAX_PLACEHOLDERS_PER_OPERATION, MAX_SCAN_DEPTH, MAX_SCAN_NODES,
     P_NS, R_NS, STRICT_SLIDE_LAYOUT_REL, STRICT_SLIDE_MASTER_REL, check_size, escape_xml,
@@ -447,7 +450,25 @@ pub(crate) fn remove_slide_layout(
 ///
 /// Returns an error if the input cannot be read or is malformed.
 pub fn validate_master_layout_graph(package: &OpcPackage) -> Result<()> {
+    validated_first_master(package, package.main_document_part()?).map(|_| ())
+}
+
+/// Reuse the master list already needed for copy validation. Only competing
+/// presentation themes need a lookup in the first master's relationships.
+pub(crate) fn validate_copy_destination(package: &OpcPackage) -> Result<bool> {
     let presentation = package.main_document_part()?;
+    let first = validated_first_master(package, presentation)?;
+    Ok(crate::shape::theme::package::order_selects_theme(
+        presentation.rels(),
+        first,
+    ))
+}
+
+fn validated_first_master<'a>(
+    package: &'a OpcPackage,
+    presentation: &dyn Part,
+) -> Result<Option<&'a litchi_opc::Relationships>> {
+    let mut first = None;
     require_presentation_part(presentation.content_type())?;
     let entries = parse_master_id_list(presentation.blob())?;
     let mut master_parts = HashSet::new();
@@ -485,8 +506,11 @@ pub fn validate_master_layout_graph(package: &OpcPackage) -> Result<()> {
             )));
         }
         validate_master_layouts(package, master_part)?;
+        if first.is_none() {
+            first = Some(master_part.rels());
+        }
     }
-    Ok(())
+    Ok(first)
 }
 
 fn validate_master_layouts(package: &OpcPackage, master_part: &dyn Part) -> Result<()> {
@@ -959,11 +983,16 @@ fn next_part_index(package: &OpcPackage, prefix: &str, suffix: &str) -> Result<u
 }
 
 fn layout_relationship_id(master_part: &dyn Part, target: &str) -> String {
-    if let Some(existing) = master_part.rels().iter().find(|relationship| {
-        relationship.reltype() == rt::SLIDE_LAYOUT
-            && relationship.target_ref() == target
-            && !relationship.is_external()
-    }) {
+    if let Some(existing) = master_part
+        .rels()
+        .iter()
+        .filter(|relationship| {
+            relationship.reltype() == rt::SLIDE_LAYOUT
+                && relationship.target_ref() == target
+                && !relationship.is_external()
+        })
+        .min_by_key(|r| r.r_id())
+    {
         return existing.r_id().to_owned();
     }
     let mut used: Vec<u32> = master_part
@@ -992,36 +1021,26 @@ fn theme_target_for_new_master(
     package: &OpcPackage,
     master_dir: &str,
 ) -> Result<(String, Option<(PackURI, String)>)> {
-    // Prefer the theme used by an existing slide master.
-    for part in package.iter_parts() {
-        if part.content_type() != ct::PML_SLIDE_MASTER {
-            continue;
-        }
-        for relationship in part.rels().iter() {
-            if relationship.reltype() != rt::THEME || relationship.is_external() {
-                continue;
-            }
-            let Ok(target) = relationship.target_partname() else {
-                continue;
-            };
-            match package.get_part(&target) {
-                Ok(_) => return Ok((relative_target(master_dir, target.as_str())?, None)),
-                Err(litchi_opc::OpcError::PartNotFound(_)) => {},
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
-    // Otherwise reuse any existing theme part.
-    for part in package.iter_parts() {
-        if part.content_type() == ct::OFC_THEME {
-            // Metadata iteration deliberately has no payload route. Force an
-            // orphan theme before linking a new master to it; otherwise a
-            // deferred ZIP/CRC refusal would be discovered only after the
-            // presentation graph had been mutated.
-            let theme_uri = part.partname().clone();
-            package.get_part(&theme_uri)?;
-            return Ok((relative_target(master_dir, theme_uri.as_str())?, None));
-        }
+    // Reuse the theme the presentation exposes. A package without a
+    // resolvable presentation theme can still have an unlinked theme.
+    let theme = crate::shape::theme::presentation_theme(package)?
+        .filter(|name| {
+            package
+                .part_metadata(name)
+                .is_some_and(|part| part.content_type() == ct::OFC_THEME)
+        })
+        .or_else(|| {
+            package
+                .iter_parts()
+                .filter(|part| part.content_type() == ct::OFC_THEME)
+                .map(|part| part.partname())
+                .min_by_key(|name| name.as_str())
+                .cloned()
+        });
+    if let Some(name) = theme {
+        // Force only the selected theme before linking it to the new master.
+        package.get_part(&name)?;
+        return Ok((relative_target(master_dir, name.as_str())?, None));
     }
     // Otherwise author a fresh theme part from the default template.
     let index = next_part_index(package, "/ppt/theme/theme", ".xml")?;

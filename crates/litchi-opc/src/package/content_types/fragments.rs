@@ -183,6 +183,7 @@ impl ContentTypeFragmentPlan<'_> {
             ));
         };
         Ok(OwnedContentTypes {
+            unused: self.source.unused.clone(),
             xml,
             binding: if noop {
                 Arc::clone(&self.source.binding)
