@@ -11,24 +11,29 @@
 //! Formulas (CF values and rules, validation formulas) are written in A1
 //! syntax without a leading `=` and converted to OpenFormula references
 //! (`[.A1]`). Drawings are placed on the sheet in lengths (`2cm`,
-//! `914400emu`); cell counts are refused.
+//! `914400emu`) or anchored to cells.
+
+mod drawings;
+mod placement;
+pub(super) use drawings::drawing_plan;
+use drawings::{add_drawing, set_drawing};
 
 use std::collections::BTreeMap;
 
 use litchi_core::FileFormat;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_ods::advanced::sheet_features::{
-    self as sf, DrawingChange, DrawingKind, DrawingSpec, FormatStyle, Rect, ValidationSpec, address,
+    self as sf, DrawingKind, FormatStyle, Rect, ValidationSpec, address,
 };
-use litchi_ods::document::{Collision, Resource};
+
 use litchi_ods::model::conditional_format::{self as cf, EntryType};
 use litchi_ods::model::hyperlink::Link as LeafLink;
 use litchi_ods::{Cell, CellValue};
 
 use super::Ods;
 use super::features::{
-    self, AutofilterKey, BreakKey, CF_OPERATORS, CfKey, CfKind, Data, Feature, GEOMETRIES,
-    HyperlinkKey, PERIODS, PictureKey, ShapeKey, VALIDATION_OPERATORS, ValidationKey,
+    self, AutofilterKey, BreakKey, CF_OPERATORS, CfKey, CfKind, Data, Feature, HyperlinkKey,
+    PERIODS, VALIDATION_OPERATORS, ValidationKey,
 };
 use super::node::{Item, Node};
 use super::spec::Kind;
@@ -159,6 +164,7 @@ impl Arg {
 }
 
 /// Admit `props` through `table` for `operation`: each property once.
+#[inline(never)]
 fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
     table: &Table<S, N, A>,
     operation: Operation,
@@ -246,6 +252,7 @@ pub(super) struct Parent {
     pub(super) reference: Option<Rect>,
 }
 
+#[inline(never)]
 pub(super) fn sheet_name(file: &Ods, sheet: u32) -> Result<String> {
     Ok(file
         .worksheets()?
@@ -290,8 +297,11 @@ pub(super) fn add(
     match kind {
         Kind::Chart => super::charts::publish::add(file, parent, node, limits),
         Kind::Hyperlink => add_hyperlink(file, parent, props, limits),
-        Kind::Picture => add_drawing(file, parent, true, props, limits),
-        Kind::Shape => add_drawing(file, parent, false, props, limits),
+        Kind::Picture => {
+            add_drawing(file, parent, true, props, limits).map_err(|e| placement::spelled(e, props))
+        },
+        Kind::Shape => add_drawing(file, parent, false, props, limits)
+            .map_err(|e| placement::spelled(e, props)),
         Kind::Cf => add_cf(file, parent, implied, props, limits),
         Kind::DataValidation => add_validation(file, parent, props, limits),
         Kind::Autofilter => add_autofilter(file, parent, props, limits),
@@ -341,7 +351,8 @@ pub(super) fn try_set(
     Ok(Some(match feature.kind {
         Kind::Chart | Kind::Axis => super::charts::set(file, sheet, feature, props, limits)?,
         Kind::Hyperlink => set_hyperlink(file, sheet, feature, props, limits)?,
-        Kind::Picture | Kind::Shape => set_drawing(file, sheet, feature, props, limits)?,
+        Kind::Picture | Kind::Shape => set_drawing(file, sheet, feature, props, limits)
+            .map_err(|e| placement::spelled(e, props))?,
         Kind::Cf => set_cf(file, sheet, feature, props, limits)?,
         Kind::DataValidation => set_validation(file, sheet, feature, props, limits)?,
         Kind::Autofilter => set_autofilter(file, sheet, feature, props, limits)?,
@@ -649,37 +660,6 @@ fn set_hyperlink(
 // ---------------------------------------------------------------------------
 // Pictures and shapes
 
-/// The largest image a picture embeds.
-const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
-
-/// A picture source: a base64 `data:` URI or a local file path.
-fn read_source(src: &str) -> Result<Vec<u8>> {
-    Ok(crate::format::picture_source::read(src, MAX_IMAGE_BYTES, FileFormat::Ods)?.0)
-}
-
-/// The extension and media type of image bytes.
-fn image_type(data: &[u8]) -> Option<(&'static str, &'static str)> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("png", "image/png"))
-    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some(("jpg", "image/jpeg"))
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some(("gif", "image/gif"))
-    } else {
-        None
-    }
-}
-
-/// A stable package name for image bytes (FNV-1a).
-fn image_path(data: &[u8], extension: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in data {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("Pictures/litchi-{hash:016x}.{extension}")
-}
-
 /// A drawing length in centimetres: a length with a unit, or EMU.
 fn length_cm(key: &'static str, arg: &Arg) -> Result<f64> {
     let emu = match arg {
@@ -734,7 +714,7 @@ fn shape_geometry(key: &'static str, value: &str) -> Result<&'static str> {
     if value.eq_ignore_ascii_case("oval") {
         return Ok("ellipse");
     }
-    GEOMETRIES
+    features::GEOMETRIES
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(value))
         .map(|(_, odf)| *odf)
@@ -787,7 +767,11 @@ struct Frame([Option<f64>; 4]);
 
 impl Frame {
     fn set(&mut self, axis: usize, key: &'static str, arg: &Arg) -> Result<()> {
-        self.0[axis] = Some(length_cm(key, arg)?);
+        let length = length_cm(key, arg)?;
+        if length.abs() > 10000. || axis >= 2 && length <= 0. {
+            return Err(invalid(key, "invalid drawing length"));
+        }
+        self.0[axis] = Some(length);
         Ok(())
     }
 
@@ -804,286 +788,6 @@ impl Frame {
         }
         out
     }
-}
-
-fn add_drawing(
-    file: &Ods,
-    parent: &Parent,
-    picture: bool,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<(Commit, Path<'static>)> {
-    let kind = if picture { Kind::Picture } else { Kind::Shape };
-    let mut format = Vec::new();
-    let mut frame = Frame::default();
-    let original = &[];
-    let mut spec = DrawingSpec {
-        name: String::new(),
-        description: None,
-        title: None,
-        frame: [0.0; 4],
-        end_cell: None,
-        geometry: (!picture).then(|| "rectangle".to_owned()),
-        text: None,
-        fill: None,
-        line: None,
-        image: None,
-    };
-    let mut src = None;
-    let mut textbox = false;
-    if picture {
-        for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
-            if let Some(attr) = key.attr() {
-                super::drawing::stage(&mut format, original, attr, name, &arg)?;
-                continue;
-            }
-            match key {
-                PictureKey::Src => src = arg.text(),
-                PictureKey::Name => spec.name = arg.text().unwrap_or_default(),
-                PictureKey::Alt => spec.description = arg.text(),
-                PictureKey::Title => spec.title = arg.text(),
-                PictureKey::X => frame.set(0, name, &arg)?,
-                PictureKey::Y => frame.set(1, name, &arg)?,
-                PictureKey::Width => frame.set(2, name, &arg)?,
-                PictureKey::Height => frame.set(3, name, &arg)?,
-                _ => {},
-            }
-        }
-    } else {
-        for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Add, props)? {
-            let text = || arg.text().unwrap_or_default();
-            if let Some(attr) = key.attr() {
-                super::drawing::stage(&mut format, original, attr, name, &arg)?;
-                continue;
-            }
-            match key {
-                ShapeKey::Name => spec.name = text(),
-                ShapeKey::Text => spec.text = Some(text().replace("\\n", "\n")),
-                ShapeKey::Geometry => {
-                    textbox = text().trim().eq_ignore_ascii_case("textbox");
-                    spec.geometry = Some(shape_geometry(name, &text())?.to_owned());
-                },
-                ShapeKey::X => frame.set(0, name, &arg)?,
-                ShapeKey::Y => frame.set(1, name, &arg)?,
-                ShapeKey::Width => frame.set(2, name, &arg)?,
-                ShapeKey::Height => frame.set(3, name, &arg)?,
-                ShapeKey::Fill => {
-                    let value = text();
-                    spec.fill = Some(if value.trim().eq_ignore_ascii_case("none") {
-                        None
-                    } else {
-                        Some(arg_color(name, &arg, ColorContext::Drawing)?)
-                    });
-                },
-                ShapeKey::Line => spec.line = Some(stroke(name, &text())?),
-                ShapeKey::Alt => spec.description = arg.text(),
-                _ => {},
-            }
-        }
-        if textbox {
-            spec.fill.get_or_insert(None);
-            spec.line.get_or_insert(None);
-        }
-    }
-    // Defaults: a 5.08 cm square for a picture, a 5 by 2.5 cm shape, at
-    // the parent cell's corner when the parent is a cell (approximated by
-    // LibreOffice's default 2.258 cm columns and 0.452 cm rows).
-    let origin = parent.reference.map_or([0.0, 0.0], |(row, column, _, _)| {
-        [f64::from(column) * 2.258, f64::from(row) * 0.452]
-    });
-    let defaults = if picture {
-        [origin[0], origin[1], 5.08, 5.08]
-    } else {
-        [origin[0], origin[1], 5.0, 2.5]
-    };
-    spec.frame = frame.resolve(defaults);
-    let existing = features::list(file, parent.sheet, kind)?;
-    if spec.name.is_empty() {
-        let prefix = if picture { "Picture" } else { "Shape" };
-        spec.name = format!("{prefix} {}", existing.len() + 1);
-    }
-    let resource = if picture {
-        let src = src.ok_or_else(|| missing("src", "a picture needs a src"))?;
-        let data = read_source(&src)?;
-        let (extension, media_type) = image_type(&data).ok_or_else(|| {
-            error(
-                Code::UnsupportedCapability,
-                "the ODS picture editor embeds PNG, JPEG and GIF images",
-            )
-            .with_property_wire("src")
-        })?;
-        let path = image_path(&data, extension);
-        spec.image = Some(path.clone());
-        Some((
-            Resource::new(path, media_type, data).map_err(native)?,
-            Collision::ReuseEquivalent,
-        ))
-    } else {
-        None
-    };
-    let name = sheet_name(file, parent.sheet)?;
-    let mut index = 0;
-    let commit = publish(file, limits, |edit| {
-        index = edit
-            .add_sheet_drawing(&name, &spec, resource)
-            .map_err(native)?;
-        if !format.is_empty() {
-            edit.format_sheet_drawings(
-                &name,
-                &[sf::drawing::Assignment {
-                    kind: drawing_kind(kind),
-                    index,
-                    format,
-                }],
-            )
-            .map_err(native)?;
-        }
-        Ok(())
-    })?;
-    Ok((
-        commit,
-        feature_path(parent.sheet, features::step_name(kind), Some(index)),
-    ))
-}
-
-/// Only drawing style changes are independent across distinct positions.
-pub(super) fn drawing_plan(
-    feature: &Feature,
-    props: &Props<'_>,
-) -> Result<Option<sf::drawing::Assignment>> {
-    let Data::Drawing(_, original) = &feature.data else {
-        return Ok(None);
-    };
-    let mut format = Vec::new();
-    if feature.kind == Kind::Picture {
-        for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
-            let Some(attr) = key.attr() else {
-                return Ok(None);
-            };
-            super::drawing::stage(&mut format, original, attr, name, &arg)?;
-        }
-    } else {
-        for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
-            let Some(attr) = key.attr() else {
-                return Ok(None);
-            };
-            super::drawing::stage(&mut format, original, attr, name, &arg)?;
-        }
-    }
-    Ok(Some(sf::drawing::Assignment {
-        kind: drawing_kind(feature.kind),
-        index: feature.index as usize,
-        format,
-    }))
-}
-
-fn set_drawing(
-    file: &Ods,
-    sheet: u32,
-    feature: &Feature,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<Commit> {
-    let Data::Drawing(drawing, original) = &feature.data else {
-        return Err(error(
-            Code::InternalError,
-            "a drawing node holds no drawing",
-        ));
-    };
-    let picture = feature.kind == Kind::Picture;
-    let mut change = DrawingChange::default();
-    let mut format = Vec::new();
-    let mut frame = Frame::default();
-    let mut set_name = |value: Option<String>| -> Result<()> {
-        change.name = Some(
-            value
-                .filter(|name| !name.is_empty())
-                .ok_or_else(|| invalid("name", "a drawing name cannot be empty"))?,
-        );
-        Ok(())
-    };
-    let mut description = None;
-    if picture {
-        for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
-            if let Some(attr) = key.attr() {
-                super::drawing::stage(&mut format, original, attr, name, &arg)?;
-                continue;
-            }
-            match key {
-                PictureKey::Name => set_name(arg.text())?,
-                PictureKey::Alt => description = Some(arg.text()),
-                PictureKey::X => frame.set(0, name, &arg)?,
-                PictureKey::Y => frame.set(1, name, &arg)?,
-                PictureKey::Width => frame.set(2, name, &arg)?,
-                PictureKey::Height => frame.set(3, name, &arg)?,
-                _ => {
-                    return Err(
-                        error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property_wire(name),
-                    );
-                },
-            }
-        }
-    } else {
-        for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
-            if let Some(attr) = key.attr() {
-                super::drawing::stage(&mut format, original, attr, name, &arg)?;
-                continue;
-            }
-            match key {
-                ShapeKey::Name => set_name(arg.text())?,
-                ShapeKey::Alt => description = Some(arg.text()),
-                ShapeKey::X => frame.set(0, name, &arg)?,
-                ShapeKey::Y => frame.set(1, name, &arg)?,
-                ShapeKey::Width => frame.set(2, name, &arg)?,
-                ShapeKey::Height => frame.set(3, name, &arg)?,
-                _ => {
-                    return Err(
-                        error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property_wire(name),
-                    );
-                },
-            }
-        }
-    }
-    change.description = description;
-    if !frame.is_empty() {
-        if drawing.cell.is_some() && (frame.0[0].is_some() || frame.0[1].is_some()) {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "a cell-anchored ODS drawing is positioned by its cell; its x and y are offsets the unified layer does not author",
-            )
-            .with_property_wire("x"));
-        }
-        let current = [
-            drawing.frame[0].unwrap_or(0.0),
-            drawing.frame[1].unwrap_or(0.0),
-            drawing.frame[2].unwrap_or(1.0),
-            drawing.frame[3].unwrap_or(1.0),
-        ];
-        change.frame = Some(frame.resolve(current));
-    }
-    let name = sheet_name(file, sheet)?;
-    let kind = drawing_kind(feature.kind);
-    let index = feature.index as usize;
-    publish(file, limits, |edit| {
-        if change != DrawingChange::default() {
-            edit.set_sheet_drawing(&name, kind, index, &change)
-                .map_err(native)?;
-        }
-        if !format.is_empty() {
-            edit.format_sheet_drawings(
-                &name,
-                &[sf::drawing::Assignment {
-                    kind,
-                    index,
-                    format,
-                }],
-            )
-            .map_err(native)?;
-        }
-        Ok(())
-    })
 }
 
 // ---------------------------------------------------------------------------
