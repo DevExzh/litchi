@@ -97,9 +97,7 @@ fn reject_duplicate_and_invalid_layout_properties() {
     ] {
         for props in [fields, [fields[1], fields[0]]] {
             assert_eq!(
-                file.apply(&set(Props::from_wire(props)))
-                    .unwrap_err()
-                    .code(),
+                file.apply(set(Props::from_wire(props))).unwrap_err().code(),
                 Code::InvalidArgument
             );
         }
@@ -111,7 +109,7 @@ fn reject_duplicate_and_invalid_layout_properties() {
         ("legend.y", "-1"),
     ] {
         assert_eq!(
-            file.apply(&set(Props::from_wire([(key, value)])))
+            file.apply(set(Props::from_wire([(key, value)])))
                 .unwrap_err()
                 .code(),
             Code::InvalidValue
@@ -132,11 +130,11 @@ fn plot_coordinates_require_the_corresponding_dimension() {
             [(position, "0.12"), (size, "0.75")],
             [(size, "0.75"), (position, "0.12")],
         ] {
-            let changed = added.file.apply(&set(Props::from_wire(props))).unwrap();
+            let changed = added.file.apply(set(Props::from_wire(props))).unwrap();
             assert!(
                 !changed
                     .file()
-                    .apply(&set(Props::from_wire([(position, "0.12")])))
+                    .apply(set(Props::from_wire([(position, "0.12")])))
                     .unwrap()
                     .value()
                     .changed
@@ -144,7 +142,7 @@ fn plot_coordinates_require_the_corresponding_dimension() {
             assert!(
                 changed
                     .file()
-                    .apply(&set(Props::from_wire([(position, "0.15")])))
+                    .apply(set(Props::from_wire([(position, "0.15")])))
                     .unwrap()
                     .value()
                     .changed
@@ -207,5 +205,42 @@ fn shared_hosts_keep_manual_layout_during_data_edits() {
                 check(file.batch(dump.items(), mode).unwrap().file());
             }
         }
+    }
+}
+
+#[test]
+fn replay_keeps_the_secondary_axis_and_exact_alpha_on_manual_plots() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    for (kind, data, colors, setting) in [
+        (
+            "combo",
+            "Plan:2,3;Actual:1,4",
+            "4472C4,ED7D31",
+            ("secondaryAxis", "2"),
+        ),
+        ("radar", "Team:1,2,3,4", "4472C4", ("transparency", "30")),
+    ] {
+        let node = NewNode::wire("chart")
+            .with_props(Props::from_wire([
+                ("chartType", kind),
+                ("data", data),
+                ("plotLayout", "0.1,0.1,0.8,0.8"),
+                ("colors", colors),
+                setting,
+            ]))
+            .unwrap();
+        let file = blank.add("/Sheet1", node).unwrap().file;
+        let dump = file.dump().unwrap();
+        let last = dump.items().last().unwrap();
+        assert_eq!(last.kind.as_deref(), Some("chart"), "{kind}");
+        assert_eq!(
+            last.props
+                .as_ref()
+                .unwrap()
+                .get(Key::wire(setting.0))
+                .unwrap()
+                .as_text(),
+            Some(setting.1)
+        );
     }
 }

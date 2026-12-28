@@ -5,6 +5,7 @@ use super::{
 };
 use crate::format::chart::{self, FormatKey, Summary, defaults::Notices, formatting::Field};
 use crate::format::xlsx::node::SheetHandle;
+use crate::node::Value;
 use crate::{Key, Props};
 use litchi_xlsx::builder::chart::Anchor;
 
@@ -54,11 +55,35 @@ fn rebuild(
         return None;
     }
     let mut props = Props::new().with(Key::wire("name"), name);
+    let mut separate_alpha = false;
+    if !summary.extended {
+        if spec.secondary_axis_ids().is_some() {
+            let mut secondary = Vec::new();
+            for (i, series) in summary.series.iter().enumerate() {
+                if let Some(Value::Bool(true)) = summary.series_value(i, "secondaryAxis") {
+                    secondary.push((series.index.checked_add(1)?).to_string());
+                }
+            }
+            props.push(Key::wire("secondaryAxis"), secondary.join(","));
+        }
+        // An eight-bit color alone cannot reproduce every alpha in thousandths
+        // of a percent. The chart-level transparency must apply to all series.
+        if let Some(Value::Int(alpha)) = summary.series_value(0, "alpha")
+            && (1..summary.series.len())
+                .all(|i| summary.series_value(i, "alpha") == Some(Value::Int(alpha)))
+        {
+            separate_alpha = true;
+            props.push(
+                Key::wire("transparency"),
+                (100. - alpha as f64 / 1000.).to_string(),
+            );
+        }
+    }
     let cells = Some(anchor_cells(&anchor));
     for (i, key) in CHART_WRITE_TABLE.props.iter().enumerate() {
         if key.access.get
             && key.access.add
-            && (summary.extended || classic(CHART_WRITE_TABLE.format_key(i)))
+            && (summary.extended || classic(CHART_WRITE_TABLE.format_key(i), separate_alpha))
             && let Some(v) = chart_value_at(&summary, cells, i)
         {
             props.push(Key::wire(key.name), v.to_string());
@@ -68,6 +93,13 @@ fn rebuild(
         props.push(Key::wire("axisTitle"), title.to_owned());
     }
     for (i, series) in spec.series().iter().enumerate() {
+        if separate_alpha && let Some(color) = series.color {
+            // A color with an alpha channel also changes the outline on radar charts.
+            props.push(
+                Key::wire(chart::dotted_key(i + 1, chart::SeriesField::Color)),
+                color.rgb().to_string(),
+            );
+        }
         props.push(
             Key::wire(chart::dotted_key(i + 1, chart::SeriesField::Name)),
             series.name.clone(),
@@ -89,10 +121,11 @@ fn rebuild(
 // Use the individual coordinates so the shorthand does not assign the plot twice.
 // Leave implicit formatting defaults to the author. The byte comparison checks
 // that the command carries everything this chart needs.
-fn classic(key: Option<FormatKey>) -> bool {
+fn classic(key: Option<FormatKey>, separate_alpha: bool) -> bool {
     use FormatKey as K;
     match key {
-        None | Some(K::Colors | K::ComboTypes | K::SecondaryAxis | K::LegendOverlay) => true,
+        Some(K::Colors) => !separate_alpha,
+        None | Some(K::ComboTypes | K::RadarStyle | K::LegendOverlay) => true,
         Some(K::Formatting(Field::PlotLayout)) => false,
         Some(K::Formatting(
             Field::TitleBold
