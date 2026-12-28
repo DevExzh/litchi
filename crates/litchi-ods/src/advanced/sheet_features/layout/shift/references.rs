@@ -9,6 +9,8 @@ use crate::advanced::{TABLE, children, resolved_attribute};
 pub(super) struct Origin {
     pub local: bool,
     pub fixed_offsets: bool,
+    /// The result tracker follows ranges across unedited sheet endpoints.
+    pub planes: bool,
 }
 
 /// One end of a reference as it is spelled: `$'It''s'`, `.` or `!`, `$A$1`.
@@ -81,6 +83,15 @@ impl Cell {
             }
         }
     }
+}
+
+/// Whether the referenced cells can vary with a name's caller or a repeated formula.
+pub(super) fn relative(token: &str) -> bool {
+    let raw = token.trim_start_matches('[').trim_end_matches(']');
+    sf::split_unquoted(raw, ':').iter().any(|part| {
+        let cell = part.rsplit_once('.').map_or(part.as_str(), |(_, c)| c);
+        Cell::read(cell).is_some_and(|c| c.fixed != [true, true])
+    })
 }
 
 /// The cells of a reference, or nothing when its ends do not fit together.
@@ -216,6 +227,9 @@ impl Grid<'_> {
                 first.is_none_or(|first| first.to_lowercase() != last.to_lowercase())
             })
         {
+            if origin.planes && !local && !last_local && !ends[0].sheet.is_empty() {
+                return Ok(None);
+            }
             return invalid(format!(
                 "unsupported ODS cross-sheet range endpoints '{}'",
                 text()

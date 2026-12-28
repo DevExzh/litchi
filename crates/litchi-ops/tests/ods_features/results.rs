@@ -39,7 +39,7 @@ fn cache(file: &File, path: &str) -> Option<String> {
 
 #[test]
 fn insert_updates_plain_numeric_results_and_preserves_unaffected_bytes() {
-    let stable = cell("SUM([Data.A1:.A6])", 21).replace(" office:value=", "   office:value=");
+    let stable = cell("SUM([Data.A1:.A6])", 21).replace(">21<", ">21.00<");
     let refs = format!(
         "<table:table-row>{}{}{}{}{stable}</table:table-row>",
         cell("MATCH(4;[Data.A1:.A6];0)", 4),
@@ -106,7 +106,7 @@ fn indirect_reads_names_intersections_and_chains_lose_both_caches() {
 #[test]
 fn column_changes_matrix_followers_and_repeated_cells() {
     let matrix=cell("TRANSPOSE([Data.A1:.D1])",1).replace(" table:formula",r#" table:number-matrix-columns-spanned="1" table:number-matrix-rows-spanned="4" table:formula"#);
-    let repeats = cell("COLUMNS([Data.A1:.D1])", 4).replace(
+    let repeats = cell("COLUMNS([$Data.$A$1:.$D$1])", 4).replace(
         " table:formula",
         r#" table:number-columns-repeated="3" table:formula"#,
     );
@@ -174,4 +174,57 @@ fn ordered_inserts_match_single_edits_and_undo_exactly() {
             file.to_bytes().must()
         );
     }
+}
+
+#[test]
+fn a_changed_result_on_an_interior_sheet_reaches_a_three_dimensional_sum() {
+    let other = format!("<table:table-row>{}</table:table-row>", cell("", 5));
+    let refs = format!(
+        "{other}</table:table><table:table table:name=\"Mid\"><table:table-row>{}</table:table-row></table:table><table:table table:name=\"More\">{other}<table:table-row>{}{}</table:table-row>",
+        cell("INDEX([Data.A1:.A6];4;1)", 4),
+        cell("SUM([Refs.A1:More.A1])", 14),
+        cell("[.A2]+1", 15)
+    );
+    let file = sheet(&refs, "");
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(2)))
+        .must()
+        .file;
+    assert_eq!(cache(&changed, "/Mid/A1").as_deref(), Some("3"));
+    assert_eq!(cache(&changed, "/More/A2"), None);
+    assert_eq!(cache(&changed, "/More/B2"), None);
+}
+
+#[test]
+fn a_relative_name_and_a_repeated_lookup_cannot_share_an_assumed_value() {
+    let names = r#"<table:named-expressions><table:named-expression table:name="Prior" table:base-cell-address="$Data.$A$2" table:expression="of:=[$Data.A1]"/></table:named-expressions>"#;
+    let repeated = cell("INDEX([Data.A1:.A6];4;1)", 4).replace(
+        " table:formula",
+        r#" table:number-columns-repeated="2" table:formula"#,
+    );
+    let refs = format!(
+        "<table:table-row>{repeated}</table:table-row><table:table-row table:number-rows-repeated=\"3\"/><table:table-row>{}</table:table-row>",
+        cell("Prior+1", 5)
+    );
+    let file = sheet(&refs, names);
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(2)))
+        .must()
+        .file;
+    for path in ["/Refs/A1", "/Refs/B1", "/Refs/A5"] {
+        assert_eq!(cache(&changed, path), None, "{path}");
+    }
+}
+
+#[test]
+fn a_lookup_with_the_same_result_keeps_its_numeric_spelling_and_display() {
+    let stable = cell("MATCH(1;[$Data.$A$1:.$A$6];0)", 1)
+        .replace("office:value=\"1\"", "office:value=\"1.0\"")
+        .replace(">1<", ">1.00<");
+    let file = sheet(&format!("<table:table-row>{stable}</table:table-row>"), "");
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(3)))
+        .must()
+        .file;
+    assert!(part(&changed, "content.xml").contains(&stable.replace("$A$6", "$A$7")));
 }

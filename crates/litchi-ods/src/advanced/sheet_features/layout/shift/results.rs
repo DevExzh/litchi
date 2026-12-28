@@ -1,0 +1,606 @@
+//! Track dependencies at their original coordinates while the splice planner
+//! reads the tags. A repeated run and a matrix each have a single owner.
+
+use super::{Action, Change, Grid, Result, Splice, TABLE, put, sf};
+use crate::codec::formula::pieces::pieces;
+use litchi_core::sheet::shift::{Sensitivity, sensitivity};
+use std::collections::{BTreeMap, HashMap};
+
+mod numeric;
+
+#[derive(Clone, Copy, Default)]
+struct Area {
+    sheet: usize,
+    lo: [u32; 2],
+    hi: [u32; 2],
+}
+
+impl Area {
+    fn overlaps(self, b: Self) -> bool {
+        self.sheet == b.sheet && (0..2).all(|i| self.lo[i] <= b.hi[i] && b.lo[i] <= self.hi[i])
+    }
+}
+
+struct Formula {
+    span: usize,
+    edit: usize,
+    at: Area,
+    matrix: bool,
+    text: String,
+}
+
+type Block = (usize, [u32; 2], [u32; 2]);
+
+// A range occupies at most four blocks at its own scale. A notification
+// checks only occupied blocks, even for a million repeated rows.
+#[derive(Default)]
+struct Readers {
+    scales: Vec<[u32; 2]>,
+    blocks: BTreeMap<Block, Vec<(Area, usize)>>,
+}
+
+impl Readers {
+    fn add(&mut self, area: Area, index: usize) {
+        let scale = [0, 1].map(|i| (area.hi[i] - area.lo[i] + 1).next_power_of_two());
+        if !self.scales.contains(&scale) {
+            self.scales.push(scale);
+        }
+        for r in area.lo[0] / scale[0]..=area.hi[0] / scale[0] {
+            for c in area.lo[1] / scale[1]..=area.hi[1] / scale[1] {
+                self.blocks
+                    .entry((area.sheet, scale, [r, c]))
+                    .or_default()
+                    .push((area, index));
+            }
+        }
+    }
+
+    fn visit(&mut self, at: Area, pending: &mut Vec<usize>) {
+        for &scale in &self.scales {
+            let key = |p: [u32; 2]| (at.sheet, scale, [p[0] / scale[0], p[1] / scale[1]]);
+            for (_, block) in self.blocks.range_mut(key(at.lo)..=key(at.hi)) {
+                block.retain(|&(a, i)| {
+                    let hit = a.overlaps(at);
+                    if hit {
+                        pending.push(i);
+                    }
+                    !hit
+                });
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Results {
+    sheets: HashMap<String, usize>,
+    names: HashMap<(usize, String), usize>,
+    formulas: Vec<Formula>,
+    cells: Vec<(Area, usize)>,
+    here: Area,
+    next_row: u32,
+    next_column: u32,
+    target: usize,
+    moved: bool,
+    matrices: Vec<usize>,
+    removed: Vec<(u32, u32)>,
+}
+
+impl Results {
+    pub(super) fn collect(
+        &mut self,
+        grid: &Grid<'_>,
+        index: usize,
+        attrs: &[(String, String)],
+        change: Change<'_>,
+        edit: usize,
+        deleted: bool,
+    ) {
+        let s = &grid.spans[index];
+        let attr = |key: &str| {
+            attrs
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.as_str())
+        };
+        let last = |n: u32, key| {
+            n.saturating_add(
+                attr(key)
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(1)
+                    .saturating_sub(1),
+            )
+        };
+        if s.namespace.as_deref() != Some(TABLE) {
+            return;
+        }
+        match s.local.as_str() {
+            "table" => {
+                self.here = Area {
+                    sheet: index,
+                    ..Area::default()
+                };
+                self.next_row = 0;
+                if index == grid.table {
+                    self.target = index;
+                }
+                if let Some(name) = attr("table:name") {
+                    self.sheets.insert(name.to_lowercase(), index);
+                }
+            },
+            "table-row" => {
+                self.here.lo[0] = self.next_row;
+                self.here.hi[0] = last(self.next_row, "table:number-rows-repeated");
+                self.next_row = self.here.hi[0].saturating_add(1);
+                self.next_column = 0;
+            },
+            "table-cell" | "covered-table-cell" => {
+                self.here.lo[1] = self.next_column;
+                self.here.hi[1] = last(self.next_column, "table:number-columns-repeated");
+                self.next_column = self.here.hi[1].saturating_add(1);
+                let f = attr("table:formula");
+                if f.is_none() && s.end == s.tag_end && attr("office:value-type").is_none() {
+                    return;
+                }
+                self.cells.push((self.here, index));
+                if let Change::Line {
+                    rows,
+                    action: Action::Remove(n),
+                } = change
+                {
+                    let d = usize::from(!rows);
+                    if self.here.sheet == self.target
+                        && (self.here.lo[d]..=self.here.hi[d]).contains(&n)
+                    {
+                        self.removed
+                            .push((self.here.lo[1 - d], self.here.hi[1 - d]));
+                    }
+                }
+                self.moved |= self.touched(self.here, change);
+                if let Some(text) = f.filter(|_| !deleted) {
+                    let mut at = self.here;
+                    at.hi[0] = last(at.hi[0], "table:number-matrix-rows-spanned");
+                    at.hi[1] = last(at.hi[1], "table:number-matrix-columns-spanned");
+                    if at.hi != self.here.hi && self.matrices.last() != Some(&at.sheet) {
+                        self.matrices.push(at.sheet);
+                    }
+                    self.formulas.push(Formula {
+                        span: index,
+                        edit,
+                        at,
+                        matrix: at.hi != self.here.hi,
+                        text: text.to_owned(),
+                    });
+                }
+            },
+            "named-expression" | "named-range" => {
+                let Some(name) = attr("table:name") else {
+                    return;
+                };
+                let local = s
+                    .parent
+                    .and_then(|p| grid.spans[p].parent)
+                    .filter(|&p| sf::is_element(&grid.spans[p], TABLE, "table"))
+                    .unwrap_or(0);
+                self.names
+                    .insert((local, name.to_lowercase()), self.formulas.len());
+                let text = attr("table:expression").map_or_else(
+                    || format!("[{}]", attr("table:cell-range-address").unwrap_or("")),
+                    str::to_owned,
+                );
+                self.formulas.push(Formula {
+                    span: index,
+                    edit,
+                    at: Area {
+                        sheet: local,
+                        ..Area::default()
+                    },
+                    matrix: false,
+                    text,
+                });
+            },
+            _ => {},
+        }
+    }
+
+    fn touched(&self, at: Area, change: Change<'_>) -> bool {
+        if at.sheet != self.target {
+            return false;
+        }
+        let d = usize::from(change.rows() == Some(false));
+        let (a, b) = (at.lo[d], at.hi[d]);
+        match change {
+            Change::Line {
+                action: Action::Move { from, to },
+                ..
+            } => from != to && a <= from.max(to) && b >= from.min(to),
+            _ => change.range(a, b) != Some((a, b)),
+        }
+    }
+}
+
+fn body(text: &str) -> &str {
+    text.split_once(":=")
+        .map_or_else(|| text.trim_start_matches('='), |(_, s)| s)
+        .trim()
+}
+
+impl Results {
+    fn name(&self, sheet: usize, token: &str) -> Option<usize> {
+        if self.names.is_empty() {
+            return None;
+        }
+        let mut key = (sheet, token.trim_start_matches('$').to_lowercase());
+        self.names
+            .get(&key)
+            .or_else(|| {
+                key.0 = 0;
+                self.names.get(&key)
+            })
+            .copied()
+    }
+
+    fn area(&self, sheet: usize, token: &str) -> Option<(Area, usize)> {
+        let raw = token
+            .strip_prefix('[')
+            .and_then(|t| t.strip_suffix(']'))
+            .unwrap_or(token);
+        let (name, (r, c, y, x)) = sf::parse_address(raw)?;
+        let sheet = match name {
+            Some(n) => *self.sheets.get(&n.to_lowercase())?,
+            None => sheet,
+        };
+        let last = if let Some((_, tail)) = raw.rsplit_once(':')
+            && !tail.starts_with('.')
+            && let Some((Some(name), _)) = sf::address_cell(tail)
+        {
+            *self.sheets.get(&name.to_lowercase())?
+        } else {
+            sheet
+        };
+        Some((
+            Area {
+                sheet,
+                lo: [r, c],
+                hi: [y, x],
+            },
+            last,
+        ))
+    }
+
+    fn scan(
+        &self,
+        grid: &Grid<'_>,
+        change: Change<'_>,
+        inputs: &mut Vec<(Area, usize)>,
+        links: &mut HashMap<usize, Vec<usize>>,
+        pending: &mut Vec<usize>,
+        dynamic: &mut Vec<usize>,
+    ) {
+        use Sensitivity::*;
+        let rows = change.rows() == Some(true);
+        let d = usize::from(!rows);
+        let mut stack = Vec::new();
+        let offset = |a: Area| {
+            let n = a.lo[d];
+            if a.sheet == self.target {
+                change
+                    .range(n, n)
+                    .map_or(0, |(p, _)| i64::from(p) - i64::from(n))
+            } else {
+                0
+            }
+        };
+        for (index, f) in self.formulas.iter().enumerate() {
+            let named = grid.spans[f.span].local != "table-cell";
+            let moved = self.touched(f.at, change);
+            let text = body(&f.text);
+            let mut rest = text;
+            let mut call = General;
+            let mut direct = false;
+            stack.clear();
+            for p in pieces(text) {
+                let token = p.text;
+                rest = &rest[token.len()..];
+                if token.trim().is_empty() || p.in_array {
+                    continue;
+                }
+                match token {
+                    "(" => {
+                        stack.push(call);
+                        call = General;
+                        direct = true;
+                        continue;
+                    },
+                    ")" => {
+                        stack.pop();
+                        direct = false;
+                        continue;
+                    },
+                    ";" | "," => {
+                        direct = true;
+                        continue;
+                    },
+                    ":" | "!" => {
+                        pending.push(index);
+                        continue;
+                    },
+                    _ => {},
+                }
+                if rest.trim_start().starts_with('(') && token.starts_with(char::is_alphabetic) {
+                    call = sensitivity(&token.to_ascii_uppercase(), rows);
+                    if call == Dynamic {
+                        dynamic.push(index);
+                    }
+                    if (moved || named)
+                        && (call == Cell
+                            || call == Position
+                                && rest.trim_start()[1..].trim_start().starts_with(')'))
+                    {
+                        pending.push(index);
+                    }
+                    continue;
+                }
+                let arg = direct && rest.trim_start().starts_with([')', ',', ';']);
+                direct = false;
+                if !token.starts_with(['[', '$'])
+                    && !token.starts_with(char::is_alphabetic)
+                    && !token.starts_with('_')
+                {
+                    continue;
+                }
+                let mut addr = token;
+                if let Some(n) = self.name(f.at.sheet, token) {
+                    let definition = body(&self.formulas[n].text);
+                    if definition.eq_ignore_ascii_case("ROW()")
+                        || definition.eq_ignore_ascii_case("COLUMN()")
+                    {
+                        if (named || moved)
+                            && definition.eq_ignore_ascii_case(if rows {
+                                "ROW()"
+                            } else {
+                                "COLUMN()"
+                            })
+                        {
+                            pending.push(index);
+                        }
+                        continue;
+                    }
+                    if definition.starts_with('[')
+                        && definition.ends_with(']')
+                        && !definition[1..].contains('[')
+                    {
+                        addr = definition;
+                    } else {
+                        links.entry(n).or_default().push(index);
+                        continue;
+                    }
+                }
+                // A relative name denotes a displacement from its base cell.
+                // Its operand can point at a different cell at every call site.
+                // Repeated formulas likewise have only one shared cache.
+                if (named || addr != token || f.at.lo != f.at.hi)
+                    && super::references::relative(addr)
+                {
+                    dynamic.push(index);
+                }
+                let Some((area, last)) = self.area(f.at.sheet, addr) else {
+                    if addr.starts_with('[') {
+                        pending.push(index);
+                    }
+                    continue;
+                };
+                let kind = stack.last().copied().unwrap_or(General);
+                let position = stack.iter().any(|k| matches!(k, Position | Cell));
+                if arg && kind == OtherAxis {
+                    continue;
+                }
+                if area.sheet != last {
+                    let planes = area.sheet.min(last)..=area.sheet.max(last);
+                    for &sheet in self.sheets.values().filter(|s| planes.contains(s)) {
+                        let part = Area { sheet, ..area };
+                        if self.touched(part, change) {
+                            pending.push(index);
+                        }
+                        inputs.push((part, index));
+                    }
+                    continue;
+                }
+                let translated = self.touched(area, change);
+                let (lo, hi) = (area.lo[d], area.hi[d]);
+                let pair = change.range(lo, hi);
+                let resized = translated && pair.is_none_or(|(a, b)| b - a != hi - lo);
+                let reorder = translated
+                    && lo != hi
+                    && matches!(change,Change::Line{action:Action::Move{from,to},..} if (lo..=hi).contains(&from)||(lo..=hi).contains(&to));
+                let aggregate = arg && kind == Aggregate;
+                // A deletion can take data with it. Keep SUM and similar
+                // direct aggregates when the removed part was blank.
+                let lost = aggregate
+                    && resized
+                    && self
+                        .removed
+                        .get(
+                            self.removed
+                                .partition_point(|&(_, end)| end < area.lo[1 - d]),
+                        )
+                        .is_some_and(|&(start, _)| start <= area.hi[1 - d]);
+                if (translated && position)
+                    || (resized || reorder) && (!aggregate || lost || reorder && resized)
+                    || (lo != hi
+                        && !aggregate
+                        && !f.matrix
+                        && kind == General
+                        && (offset(area) != offset(f.at)
+                            || named
+                            || (moved && f.at.lo[d] != f.at.hi[d])))
+                {
+                    pending.push(index);
+                }
+                if !(arg && matches!(kind, Position | Length)) {
+                    inputs.push((area, index));
+                }
+            }
+        }
+    }
+
+    pub(super) fn finish(
+        self,
+        grid: &Grid<'_>,
+        change: Change<'_>,
+        edits: &mut Vec<Splice>,
+    ) -> Result<()> {
+        if self.formulas.is_empty() {
+            return Ok(());
+        }
+        let mut inputs = Vec::new();
+        let mut links = HashMap::new();
+        let mut pending = Vec::new();
+        let mut dynamic = Vec::new();
+        self.scan(
+            grid,
+            change,
+            &mut inputs,
+            &mut links,
+            &mut pending,
+            &mut dynamic,
+        );
+        if self.moved {
+            pending.append(&mut dynamic);
+        }
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let mut readers = Readers::default();
+        for (area, index) in inputs {
+            readers.add(area, index);
+        }
+        let mut members = None;
+        let mut followers = Vec::new();
+        let mut seen = vec![false; self.formulas.len()];
+        while let Some(i) = pending.pop() {
+            if std::mem::replace(&mut seen[i], true) {
+                continue;
+            }
+            let f = &self.formulas[i];
+            if let Some(next) = links.remove(&i) {
+                pending.extend(next);
+            }
+            if grid.spans[f.span].local != "table-cell" {
+                continue;
+            }
+            pending.append(&mut dynamic);
+            readers.visit(f.at, &mut pending);
+            let value = if f.matrix {
+                // Matrix followers look like ordinary constants on disk.
+                // Index them once even when many matrices need refreshing.
+                members
+                    .get_or_insert_with(|| {
+                        let mut cells = Readers::default();
+                        for &(area, span) in &self.cells {
+                            let s = &grid.spans[span];
+                            if !grid.xml[s.start..s.tag_end].contains("table:formula") {
+                                cells.add(area, span);
+                            }
+                        }
+                        cells
+                    })
+                    .visit(f.at, &mut followers);
+                None
+            } else {
+                self.number(grid, f, change)
+            };
+            grid.cache(f.span, Some(f.edit), value, edits)?;
+        }
+        followers.sort_unstable();
+        followers.dedup();
+        for span in followers {
+            grid.cache(span, None, None, edits)?;
+        }
+        Ok(())
+    }
+}
+
+impl Grid<'_> {
+    fn cache(
+        &self,
+        index: usize,
+        edit: Option<usize>,
+        number: Option<f64>,
+        edits: &mut Vec<Splice>,
+    ) -> Result<()> {
+        let s = &self.spans[index];
+        let original = &self.xml[s.start..s.tag_end];
+        let changed = edit
+            .and_then(|i| edits.get_mut(i))
+            .filter(|e| e.0.start == s.start);
+        let tag = changed
+            .as_ref()
+            .and_then(|e| std::str::from_utf8(&e.1).ok())
+            .unwrap_or(original);
+        let (_, attrs, _) = sf::tag_parts(tag)?;
+        let value = number
+            .filter(|_| {
+                attrs
+                    .iter()
+                    .any(|(k, v)| k == "office:value-type" && v == "float")
+                    && attrs.iter().any(|(k, _)| k == "office:value")
+            })
+            .map(|v| v.to_string());
+        if let Some(n) = number
+            && value.is_some()
+            && attrs
+                .iter()
+                .any(|(k, v)| k == "office:value" && v.parse::<f64>() == Ok(n))
+        {
+            return Ok(());
+        }
+        let new = if let Some(v) = &value {
+            super::database::replace(tag, "office:value", v)?
+        } else {
+            let mut new = tag.to_owned();
+            // Remove just the cached fields, retaining the exact spelling
+            // of the formula, style, repetition and any local declarations.
+            for (key, _) in attrs
+                .iter()
+                .rev()
+                .filter(|(k, _)| k.starts_with("office:") || k == "calcext:value-type")
+            {
+                let range = crate::advanced::lexical_attribute_value_range(
+                    &new,
+                    0..new.len(),
+                    key.as_bytes(),
+                )?;
+                if let Some(start) = new[..range.start].rfind(key) {
+                    new.replace_range(start.saturating_sub(1)..range.end + 1, "");
+                }
+            }
+            new
+        };
+        if new != tag {
+            if let Some(e) = changed {
+                e.1 = new.into_bytes();
+            } else {
+                put(edits, s.start..s.tag_end, new);
+            }
+        }
+        let mut value = value;
+        for p in self.spans[index + 1..]
+            .iter()
+            .take_while(|p| p.start < s.end)
+            .filter(|p| p.parent == Some(index) && sf::is_element(p, sf::TEXT, "p"))
+        {
+            if let Some(v) = value.take()
+                && p.tag_end != p.end
+            {
+                let mut paragraph = self.xml[p.start..p.tag_end].to_owned();
+                paragraph.push_str(&v);
+                paragraph.push_str(&self.xml[p.close_start..p.end]);
+                put(edits, p.start..p.end, paragraph);
+            } else {
+                put(edits, p.start..p.end, String::new());
+            }
+        }
+        Ok(())
+    }
+}

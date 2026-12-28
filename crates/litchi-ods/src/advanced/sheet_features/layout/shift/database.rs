@@ -181,7 +181,7 @@ impl Grid<'_> {
                         change,
                         Origin {
                             local,
-                            fixed_offsets: false,
+                            ..Origin::default()
                         },
                         false,
                     )?;

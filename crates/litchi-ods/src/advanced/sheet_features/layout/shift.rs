@@ -18,6 +18,7 @@ mod parts;
 mod pictures;
 mod references;
 mod removal;
+mod results;
 use references::Origin;
 
 use super::compact;
@@ -163,6 +164,11 @@ impl Grid<'_> {
         let mut column = 0u32;
         let mut deleted_row = false;
         let mut positions = None;
+        let mut results = (parent.is_some()
+            && change.rows().is_some()
+            && xml.contains("table:formula")
+            && sf::map_namespaces(xml, None))
+        .then(results::Results::default);
         for (index, s) in spans.iter().enumerate() {
             if parent.is_some_and(|i| s.start >= spans[i].end) {
                 break;
@@ -292,9 +298,13 @@ impl Grid<'_> {
                         || !rows && advance(&mut column, "table:number-columns-repeated");
                 }
             }
+            if let Some(results) = &mut results {
+                results.collect(self, index, &attrs, change, edits.len(), deleted);
+            }
             let mut origin = Origin {
                 local: selected,
                 fixed_offsets: named,
+                planes: results.is_some() && (s.local == "table-cell" || named),
             };
             if map || validation || conditional || named {
                 let base = attrs
@@ -382,6 +392,9 @@ impl Grid<'_> {
             if let Some(tag) = tag {
                 put(edits, s.start..s.tag_end, tag);
             }
+        }
+        if let Some(results) = results {
+            results.finish(self, change, edits)?;
         }
         Ok(())
     }
