@@ -59,7 +59,7 @@ impl Ods {
         // by binary search over the cached row runs.
         let node = crate::path::resolve::get(&Nav::with_indexed_rows(self), path)?;
         if let super::super::node::Item::Feature(feature) = node.item()
-            && let Some(drawing) = feature_write::drawing_plan(feature, props)?
+            && let Some(drawing) = feature_write::drawing_plan(self, feature, props)?
         {
             let bytes = drawing.format.iter().map(|(_, v)| v.len()).sum();
             return Ok(Some(Plan {

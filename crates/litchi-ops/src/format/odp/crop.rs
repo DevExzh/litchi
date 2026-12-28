@@ -6,28 +6,7 @@ use litchi_odf_common::drawing::GraphicAttribute as Attr;
 
 pub(super) static KEYS: &[&str] = &["crop", "cropLeft", "cropTop", "cropRight", "cropBottom"];
 
-// Read a producer rectangle once for all five properties. ODF 1.2 and
-// later use commas. Older producers also wrote space-separated lengths.
-pub(super) fn rectangle(raw: &str) -> Option<[&str; 4]> {
-    if raw == "auto" {
-        return Some(["auto"; 4]);
-    }
-    let raw = raw.trim().strip_prefix("rect(")?.strip_suffix(')')?;
-    let mut parts = [""; 4];
-    let mut count = 0;
-    for edge in raw.split(|c: char| c == ',' || c.is_ascii_whitespace()) {
-        if edge.is_empty() {
-            continue;
-        }
-        if edge != "auto" && litchi_odf_common::value::length_or_none(edge).is_none() {
-            return None;
-        }
-        *parts.get_mut(count)? = edge;
-        count += 1;
-    }
-    let [t, r, b, l] = parts;
-    (count == 4).then_some([l, t, r, b])
-}
+pub(super) use crate::format::odf_picture::rectangle;
 
 #[derive(Default)]
 pub(super) struct Crop {
