@@ -45,6 +45,10 @@ You can write a formula in this syntax or the way Excel shows it:
   means the same.
 - References to tables, such as `Sales[Total]`, are not translated.
 
+After you insert, remove or move ODS rows or columns, litchi shows an empty
+value for each affected formula until a spreadsheet application recalculates
+and saves the file.
+
 ```rust
 use litchi::{FileFormat, NewNode, props};
 
