@@ -277,3 +277,22 @@ fn preset_reads_a_common_ring_palette_even_over_previous_series_colors() {
         Some("2E75B6,44546A,4472C4")
     );
 }
+
+#[test]
+fn visible_paint_preserves_explicit_outline_widths() {
+    for kind in ["line3d", "scatter"] {
+        let mut node = chart(kind)
+            .prop(Key::wire("lineWidth"), "4")
+            .prop(Key::wire("preset"), "dark");
+        if kind == "scatter" {
+            node = node.prop(Key::wire("scatterStyle"), "marker");
+        }
+        let added = ok(workbook().add("/Sheet1", node));
+        let source = xml(&added.file, CHART);
+        let series = first_series(&source);
+        assert!(series.contains(r#"<a:ln w="50800""#), "{kind} {series}");
+        if kind == "scatter" {
+            assert!(series.contains("<a:noFill/>"));
+        }
+    }
+}

@@ -1408,8 +1408,12 @@ impl Spec {
                     let width = appearance
                         .line_width
                         .map_or(28_575, |points| (points * 12_700.0).round() as i64);
-                    let body = match (&color, lined) {
-                        _ if marker_only => Some("<a:ln><a:noFill/></a:ln>".to_owned()),
+                    let mut body = match (&color, lined) {
+                        _ if marker_only => Some(if appearance.line_width.is_some() {
+                            format!(r#"<a:ln w="{width}"><a:noFill/></a:ln>"#)
+                        } else {
+                            "<a:ln><a:noFill/></a:ln>".to_owned()
+                        }),
                         (Some(color), true) => Some(format!(
                             r#"<a:ln w="{width}" cap="rnd"><a:solidFill>{color}</a:solidFill><a:round/></a:ln>"#
                         )),
@@ -1419,6 +1423,9 @@ impl Spec {
                         (Some(color), false) => Some(format!("<a:solidFill>{color}</a:solidFill>")),
                         (None, _) => None,
                     };
+                    if family == Kind::Line && self.variant.three_d && appearance.line_width.is_some() {
+                        body.get_or_insert_default().push_str(&format!(r#"<a:ln w="{width}" cap="rnd"><a:round/></a:ln>"#));
+                    }
                     if let Some(body) = body {
                         built.shape_properties = shape_properties(&body).ok();
                     }
