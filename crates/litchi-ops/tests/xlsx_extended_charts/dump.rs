@@ -9,7 +9,7 @@ fn charts_cannot_displace_validations() {
         use std::fmt::Write as _;
         let mut rules = String::from(r#"<dataValidations count="900">"#);
         for i in 1..=900 {
-            write!(rules,r#"<dataValidation type="list" sqref="D{i}"><formula1>"a,b,c{i}"</formula1></dataValidation>"#).unwrap();
+            write!(rules, r#"<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" sqref="D{i}"><formula1>&quot;a,b,c{}&quot;</formula1></dataValidation>"#, i-1).unwrap();
         }
         rules.push_str("</dataValidations><drawing ");
         s.replace("<drawing ", &rules)
