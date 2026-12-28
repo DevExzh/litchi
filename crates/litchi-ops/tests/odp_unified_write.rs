@@ -812,7 +812,7 @@ fn repeated_style_edits_preserve_identity_and_compact_percentages() {
             props! { Key::wire("fill") => "abcdef" },
         )
         .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.code(), Code::UnsupportedProperty);
     assert!(prop(&open("odf/odp/tdf169979.odp"), path, "margin").is_none());
 }
 
