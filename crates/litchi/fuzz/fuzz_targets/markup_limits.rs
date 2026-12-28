@@ -331,8 +331,7 @@ fn odf(u: &mut Unstructured<'_>) -> Result<()> {
 }
 
 fn rtf_groups(u: &mut Unstructured<'_>) -> Result<()> {
-    // Within the reader's nesting bound the event budget decides; past it the
-    // document is refused as malformed before the groups are parsed.
+    // Within the nesting bound the event budget decides.
     let bound = rtf_bound::MAX_OPEN_GROUPS;
     let depth = *u.choose(&[
         1usize,
@@ -362,12 +361,7 @@ fn rtf_groups(u: &mut Unstructured<'_>) -> Result<()> {
         )
     };
     if rtf_bound::too_deep(depth) {
-        let refused = open(events);
-        assert!(
-            matches!(refused, Err(rtf::Error::MalformedDocument(_))),
-            "depth {depth}: {:?}",
-            refused.err()
-        );
+        rtf_bound::assert_depth_limit(open(events));
     } else {
         let refused = open(events - 1);
         assert!(
