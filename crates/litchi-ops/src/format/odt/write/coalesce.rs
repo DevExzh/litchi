@@ -45,6 +45,7 @@ pub(crate) struct Run {
     styles: Vec<bool>,
     added_styles: std::collections::HashSet<String>,
     definitions: usize,
+    outline: Option<(usize, usize)>,
     /// Number of children after sequential appends, by parent and kind.
     appended: [BTreeMap<NodeId, usize>; 7],
     frames: BTreeMap<NodeId, usize>,
@@ -85,6 +86,7 @@ impl Run {
             styles: Vec::new(),
             added_styles: Default::default(),
             definitions: 0,
+            outline: None,
             appended: Default::default(),
             frames: BTreeMap::new(),
             comments: BTreeMap::new(),
@@ -111,13 +113,14 @@ impl Run {
     }
 
     pub(crate) fn has_appends(&self) -> bool {
-        self.definitions > 0
+        self.outline.is_some()
+            || self.definitions > 0
             || !self.frames.is_empty()
             || self.has_children()
             || !self.added_styles.is_empty()
     }
 
-    /// Only end insertions preserve the source ordinals. A later operation
+    /// Appends and ordered heading insertions preserve ordinals. A later operation
     /// addressing newly inserted content must resolve after publication.
     pub(crate) fn append(
         &mut self,
@@ -125,8 +128,11 @@ impl Run {
         node: &NewNode<'_>,
         index: usize,
     ) -> Result<Option<Path<'static>>> {
-        if !matches!(node.placement(), None | Some(crate::Placement::End))
-            || self.operations >= MAX_RUN_OPERATIONS
+        let kind = super::add_kind(node.kind_name());
+        if self.operations >= MAX_RUN_OPERATIONS
+            || self.outline.is_some() && kind != Some(Kind::Heading)
+            || kind != Some(Kind::Heading)
+                && !matches!(node.placement(), None | Some(crate::Placement::End))
         {
             return Ok(None);
         }
@@ -140,7 +146,10 @@ impl Run {
         {
             return Ok(None);
         }
-        if super::add_kind(node.kind_name()) == Some(Kind::AbstractNum) {
+        if kind == Some(Kind::Heading) {
+            return self.outline_heading(parent, node, index);
+        }
+        if kind == Some(Kind::AbstractNum) {
             let cost = node.props().iter().fold(16384usize, |n, (_, v)| {
                 n.saturating_add(v.as_text().map_or(0, str::len).saturating_mul(6))
             });
@@ -173,7 +182,7 @@ impl Run {
         if self.definitions > 0 {
             return Ok(None);
         }
-        if super::add_kind(node.kind_name()) == Some(Kind::Style) {
+        if kind == Some(Kind::Style) {
             return self.append_style(parent, node, index);
         }
         if !self.added_styles.is_empty() {
@@ -189,7 +198,7 @@ impl Run {
             | Kind::Bookmark
             | Kind::Footnote
             | Kind::Endnote),
-        ) = super::add_kind(node.kind_name())
+        ) = kind
         else {
             return Ok(None);
         };
@@ -317,7 +326,10 @@ impl Run {
             | LeafNew::FormattedNote { .. }
             | LeafNew::Bookmark { .. }
                 if !self.base.is_flat()
-                    && target.kind() == LeafKind::Paragraph
+                    && (target.kind() == LeafKind::Paragraph
+                        || (kind == Kind::Bookmark
+                            && target.kind() == LeafKind::Heading
+                            && body.contents_ranges().len() > 0))
                     && target.admits(new.kind())
                     && !self.appends_to(NodeId::BODY) =>
             {
@@ -353,6 +365,83 @@ impl Run {
         let path = super::child_path(&parent, kind, *count);
         *count += 1;
         Ok(Some(path))
+    }
+
+    // A dump restores outline headings in order, using the next paragraph
+    // or table as anchor. Heading ordinals are stable once the preceding
+    // headings have all been staged. Other operations publish this run.
+    #[cold]
+    fn outline_heading(
+        &mut self,
+        parent: &PathArg<'_>,
+        node: &NewNode<'_>,
+        index: usize,
+    ) -> Result<Option<Path<'static>>> {
+        if self.operations > 0 && self.outline.is_none()
+            || node
+                .props()
+                .iter()
+                .any(|(k, _)| !matches!(k.as_str(), "level" | "text"))
+        {
+            return Ok(None);
+        }
+        let Ok(parent) = super::body_node(&self.base, parent) else {
+            return Ok(None);
+        };
+        if parent.kind != Kind::Body || self.base.is_flat() {
+            return Ok(None);
+        }
+        let body = self.base.body()?;
+        if body.contents_ranges().len() == 0 {
+            return Ok(None);
+        }
+        let (placement, at) = match node.placement() {
+            None | Some(crate::Placement::End) => (LeafPlacement::End, usize::MAX),
+            Some(crate::Placement::Before(path)) => {
+                let Ok(anchor) = super::body_node(&self.base, path) else {
+                    return Ok(None);
+                };
+                let Some(n) = anchor.leaf().filter(|n| {
+                    matches!(n.kind(), LeafKind::Paragraph | LeafKind::Table)
+                        && n.parent().is_some_and(|n| n.id() == NodeId::BODY)
+                }) else {
+                    return Ok(None);
+                };
+                (LeafPlacement::Before(n.id()), n.range().start)
+            },
+            _ => return Ok(None),
+        };
+        let (last, count) = match self.outline {
+            Some(pair) => pair,
+            None => self
+                .base
+                .last_child(&parent, Kind::Heading)?
+                .map_or((0, 0), |(id, i)| {
+                    (body.node(id).map_or(usize::MAX, |n| n.range().end), i + 1)
+                }),
+        };
+        if at < last {
+            return Ok(None);
+        }
+        let Ok(new) = super::new_node(Kind::Heading, node.props(), body) else {
+            return Ok(None);
+        };
+        let LeafNew::Heading { text, .. } = &new else {
+            return Ok(None);
+        };
+        let bytes =
+            authored_size(body, text, &Default::default(), &Default::default()).saturating_add(128);
+        if bytes > MAX_APPEND_AUTHORED || self.authored.saturating_add(bytes) > MAX_RUN_AUTHORED {
+            return Ok(None);
+        }
+        self.edit
+            .insert(Location::new(NodeId::BODY, placement), &new)
+            .map_err(super::staging_error)?;
+        self.outline = Some((at, count + 1));
+        self.operations += 1;
+        self.authored += bytes;
+        self.first_index.get_or_insert(index);
+        Ok(Some(super::child_path(&parent, Kind::Heading, count)))
     }
 
     #[cold]
@@ -435,7 +524,7 @@ impl Run {
     /// earlier set replaces, replaces content an earlier set edits, or
     /// would exceed the run's ceilings.
     pub(crate) fn requires_barrier(&self, plan: &Planned) -> bool {
-        if self.definitions > 0 {
+        if self.outline.is_some() || self.definitions > 0 {
             return true;
         }
         let plan = match plan {
