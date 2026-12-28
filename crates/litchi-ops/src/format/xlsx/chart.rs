@@ -309,11 +309,30 @@ impl Xlsx {
         } else {
             None
         };
-        if last.is_some() && item.summary()?.extended {
+        if last.is_some() {
+            use crate::registry::Access;
+            use chart::formatting::Field;
+            // Existing chart settings take the last value. Check only the
+            // extended area paints for repeated writes through aliases.
             let mut assigned = chart::Assigned::default();
             for (key, _) in props.iter() {
-                let (i, entry) = CHART_WRITE_TABLE.resolve(key.as_str())?;
-                assigned.assign(i, entry.spec.name, key.as_str())?;
+                if let Some((i, entry)) = CHART_WRITE_TABLE.lookup(key.as_str())
+                    && !assigned.insert(i)
+                    && let Access::SetAndAdd(ChartSetter::Format(chart::FormatKey::Formatting(
+                        field,
+                    ))) = entry.access
+                    && matches!(
+                        field,
+                        Field::ChartFill
+                            | Field::ChartAreaFill
+                            | Field::PlotFill
+                            | Field::ChartBorder
+                            | Field::PlotBorder
+                    )
+                    && item.summary()?.extended
+                {
+                    return Err(chart::Assigned::duplicate(entry.spec.name, key.as_str()));
+                }
             }
         }
         let props = last.as_ref().unwrap_or(props);
