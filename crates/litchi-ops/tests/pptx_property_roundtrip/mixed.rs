@@ -17,7 +17,7 @@ fn deck() -> (Vec<u8>, String) {
                 r#"<compat:AlternateContent xmlns:compat="http://schemas.openxmlformats.org/markup-compatibility/2006">
   <compat:Choice Requires="a">{shape}</compat:Choice>
   <compat:Fallback> <!-- unknown --> {other} </compat:Fallback>
-</compat:AlternateContent>"#
+<!--preserved--></compat:AlternateContent>"#
             );
             replace(xml, shape, &block)
         },

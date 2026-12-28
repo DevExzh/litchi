@@ -43,7 +43,24 @@ fn position(scene: &Scene<'_>, id: u32) -> Option<usize> {
 /// Source ranges of the drawings at `positions`.
 fn ranges(scene: &Scene<'_>, xml: &[u8], positions: &[usize]) -> Result<Vec<Range<usize>>> {
     if scene.is_rewritten() {
-        let spans = crate::opened::enclosed_removal::source_spans(scene, xml, true)?;
+        let spans = match crate::opened::enclosed_removal::source_spans(scene, xml, true) {
+            Ok(spans) => spans,
+            Err(Error::Refused(_)) => {
+                // A zoom can project a whole group from a single tree
+                // child. Its ordinary siblings still have source IDs.
+                let targets = crate::opened::mixed::Targets::new(scene, xml)?;
+                return positions
+                    .iter()
+                    .map(|&at| {
+                        targets
+                            .direct(scene.at(at)?, "group_drawings")?
+                            .span()?
+                            .range(xml.len())
+                    })
+                    .collect();
+            },
+            Err(e) => return Err(e),
+        };
         return positions
             .iter()
             .map(|&at| {
