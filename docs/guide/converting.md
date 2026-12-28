@@ -38,6 +38,9 @@ to `File::convert_to_with`.
 
 The default policy records constructs the target cannot preserve exactly.
 Use `ConversionOnLoss::Fail` when a conversion must stop at the first degradation.
+The CLI option `--fail-on-loss` also covers small losses such as a dropped
+link tooltip. ODT tables use fixed layout. Converting an automatically sized
+DOCX, DOC or RTF table to fixed layout in ODT does not produce a finding.
 Unsupported family pairs, disabled conversion features, protected inputs and
 resource-limit failures return typed errors before publication.
 

@@ -650,6 +650,9 @@ impl<'q> Compiler<'q> {
             let kind = self.model("shape")?;
             return Ok((bit_of(kind), None, Some(refine)));
         }
+        if self.tables.format == FileFormat::Rtf && name.eq_ignore_ascii_case(vocabulary.root) {
+            return Ok((bit_of(self.model(vocabulary.root)?), None, None));
+        }
         if let Some(canonical) = vocabulary.canonical(name) {
             if self.tables.placeholder_shapes && canonical == "placeholder" {
                 // Placeholders are walked as shapes.

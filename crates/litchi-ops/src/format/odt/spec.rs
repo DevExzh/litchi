@@ -100,6 +100,8 @@ pub enum Kind {
     Column,
     /// A body ruby annotation in content order. `/ruby[N]` excludes headers and footers.
     Ruby,
+    /// A hard page or column break of a paragraph.
+    Break,
 }
 
 impl Kind {
@@ -147,6 +149,7 @@ impl Kind {
             Self::Equation => "equation",
             Self::Column => "column",
             Self::Ruby => "ruby",
+            Self::Break => "break",
         }
     }
 
@@ -186,7 +189,7 @@ impl Kind {
     }
 
     /// The number of kinds, for per-kind counters.
-    pub(crate) const COUNT: usize = 35;
+    pub(crate) const COUNT: usize = 36;
     /// The structural kinds, `Document` through `Metadata`; the parts
     /// follow them.
     pub(crate) const STRUCTURAL: usize = Self::Metadata as usize + 1;
@@ -233,6 +236,7 @@ impl ElementKind for Kind {
             "equation" => Self::Equation,
             "col" => Self::Column,
             "ruby" => Self::Ruby,
+            "break" => Self::Break,
             _ => return None,
         })
     }
@@ -274,6 +278,7 @@ impl ElementKind for Kind {
             Self::Equation => "equation",
             Self::Column => "col",
             Self::Ruby => "ruby",
+            Self::Break => "break",
         }
     }
 
@@ -488,10 +493,30 @@ pub(crate) static NOTE_PROPS: &[PropSpec] = &[
     RUN_PROPS[19],
 ];
 
-pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
+pub(crate) static BREAK_PROPS: &[PropSpec] = &[
+    create("breakType", ValueType::Token(&super::write::breaks::HARD)),
+    prop(
+        "type",
+        ValueType::Token(&super::write::breaks::HARD),
+        false,
+        false,
+        true,
+    ),
+];
+
+pub(crate) static COMMENT_PROPS: &[PropSpec] = &[
     create("text", ValueType::Text),
-    prop("author", ValueType::Text, true, false, true),
-    read("date", ValueType::Text),
+    create("author", ValueType::Text),
+    create("date", ValueType::Text),
+    create("initials", ValueType::Text),
+    create("done", ValueType::Bool),
+    read("id", ValueType::Int),
+    prop("parentId", ValueType::Int, true, false, true),
+    prop("runStart", ValueType::Int, true, false, true),
+    prop("range", ValueType::Bool, true, false, true),
+    prop("runEnd", ValueType::Int, true, false, true),
+    prop("endParagraph", ValueType::Int, true, false, true),
+    read("anchoredTo", ValueType::Text),
 ];
 
 pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[create("name", ValueType::Text)];
@@ -778,6 +803,7 @@ const PARAGRAPH_CHILDREN: &[Kind] = &[
     K::Comment,
     K::Frame,
     K::Tab,
+    K::Break,
 ];
 
 const fn element(
@@ -1188,6 +1214,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &["/ruby[N]"],
             RUBY_PROPS,
         ),
+        element(
+            K::Break,
+            "break",
+            &["br", "break", "pagebreak"],
+            &[K::Paragraph, K::Heading],
+            &[],
+            &["/body/p[N]/break[M]"],
+            BREAK_PROPS,
+        ),
     ],
     gaps: &[
         read_gap("chart"),
@@ -1198,7 +1233,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             follow_up: "follow-up: ODT tracked changes as revision nodes",
             reason: "the ODT body index skips text:tracked-changes",
         },
-        read_gap("break"),
         read_gap("group"),
         GapSpec {
             subject: Subject::ElementWire("formfield"),
@@ -1311,6 +1345,7 @@ pub(crate) const ABSENT: &[&str] = &[
 /// Canonical element names whose properties `set` writes.
 pub(crate) const SETTABLE: &[&str] = &[
     "bookmark",
+    "break",
     "comment",
     "document",
     "endnote",
@@ -1340,6 +1375,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 pub(crate) const ADDABLE: &[&str] = &[
     "abstractNum",
     "bookmark",
+    "break",
     "comment",
     "endnote",
     "footer",

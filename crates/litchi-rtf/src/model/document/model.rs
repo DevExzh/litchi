@@ -5999,6 +5999,7 @@ impl<'a> Tree<'a> {
             crate::Error::MalformedDocument("RTF note index is outside the store".to_string())
         })? = candidate;
         self.text_provenance.note_lines.remove(&index);
+        self.text_provenance.note_fonts.remove(&index);
         Ok(())
     }
 
@@ -6049,10 +6050,20 @@ impl<'a> Tree<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// UTF-8 offsets and font IDs where the note changes from its initial font or back.
+    #[must_use]
+    pub fn note_font_changes(&self, index: usize) -> &[(u32, u16)] {
+        self.text_provenance
+            .note_fonts
+            .get(&index)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Remove all footnotes and endnotes.
     pub fn clear_notes(&mut self) {
         self.notes.clear();
         self.text_provenance.note_lines.clear();
+        self.text_provenance.note_fonts.clear();
         self.note_in_body_text.clear();
         self.body_story_events
             .retain(|event| !matches!(event, crate::BodyStoryEvent::Note(_)));
