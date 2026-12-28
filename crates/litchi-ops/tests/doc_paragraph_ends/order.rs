@@ -319,7 +319,7 @@ fn a_refused_layout_names_the_property_and_the_reason() {
             },
         )
         .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.code(), Code::UnsupportedCapability);
     assert_eq!(error.property_wire(), Some("Indent"));
     assert_eq!(
         error.message(),

@@ -557,6 +557,27 @@ pub(in crate::format::doc) fn layout_error(
         return super::run::unsupported(name, "this DOC list has only level zero");
     }
     if let litchi_doc::package::edit::Error::Body(Refused(
+        reason @ (Refusal::TrackedText | Refusal::ParagraphLayoutDependency),
+    )) = &err
+    {
+        if let Some(key) = super::lists::key(props) {
+            return super::run::unsupported(
+                key,
+                "DOC list or level is unavailable on this paragraph",
+            );
+        }
+        for (key, _) in props.iter() {
+            if matches!(
+                property_index(key.as_str()),
+                Some(23 | 25..=30 | 32..=33 | 53..=65 | 67..=74)
+            ) {
+                return Error::new(Code::UnsupportedProperty, reason.to_string())
+                    .with_format(litchi_core::FileFormat::Doc)
+                    .with_property_wire(key.as_str());
+            }
+        }
+    }
+    if let litchi_doc::package::edit::Error::Body(Refused(
         reason @ (Refusal::TrackedText
         | Refusal::ParagraphLayoutDependency
         | Refusal::ParagraphLayoutConflict { .. }),
@@ -566,21 +587,15 @@ pub(in crate::format::doc) fn layout_error(
             Refusal::ParagraphLayoutConflict { control } => *control,
             _ => "",
         };
-        if control.is_empty()
-            && let Some(key) = super::lists::key(props)
-        {
-            return super::run::unsupported(
-                key,
-                "DOC list or level is unavailable on this paragraph",
-            );
-        }
         for (key, value) in props.iter() {
             let name = key.as_str();
             if governs(control, name)
                 && (name.eq_ignore_ascii_case("tabs")
                     || matches!(super::paragraph_value(name, value), Ok(Some(_))))
             {
-                return super::run::unsupported(name, &reason.to_string());
+                return Error::new(Code::UnsupportedCapability, reason.to_string())
+                    .with_format(litchi_core::FileFormat::Doc)
+                    .with_property_wire(name);
             }
         }
     }
