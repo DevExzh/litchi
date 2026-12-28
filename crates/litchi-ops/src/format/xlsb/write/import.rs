@@ -155,14 +155,14 @@ pub(crate) fn import(
                     Some(serial) => {
                         edit.set_scalar(reference, NativeScalar::Number(serial))
                             .map_err(native_error)?;
-                        let code = if *time {
-                            "yyyy-mm-dd hh:mm:ss"
-                        } else {
-                            "yyyy-mm-dd"
-                        };
-                        let mut format = NativeFormat::default();
-                        format.number_format = Some(code.to_owned());
-                        edit.set_format(reference, &format).map_err(native_error)?;
+                        let kind = super::DateFormat::calendar(*time);
+                        if let Some(code) =
+                            super::date::default_code(&package, sheet, reference, kind)?
+                        {
+                            let mut format = NativeFormat::default();
+                            format.number_format = Some(code.to_owned());
+                            edit.set_format(reference, &format).map_err(native_error)?;
+                        }
                         Written::Date
                     },
                     None => {

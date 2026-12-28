@@ -8,6 +8,8 @@
 
 pub(super) mod cell;
 mod content;
+mod date;
+use crate::format::workbook::date::DateFormat;
 
 use cell::admit_cell_properties;
 use std::collections::{BTreeMap, HashSet};
@@ -1335,6 +1337,7 @@ struct CellAssignments {
     value: Option<NativeScalar>,
     /// `type` without a value: each target's stored value is converted.
     retype: Option<CellType>,
+    date: Option<DateFormat>,
     formula: Option<String>,
     format: NativeFormat,
     staged_bytes: usize,
@@ -1344,6 +1347,21 @@ struct CellAssignments {
 pub(crate) struct CellTarget {
     pub(crate) sheet: usize,
     pub(crate) reference: Reference,
+}
+
+fn cell_assignments(
+    file: &Xlsb,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<CellAssignments> {
+    let mut assignments = admit_cell_properties(props, limits)?;
+    if assignments.retype == Some(CellType::Date)
+        && let Some(value) = assignments.value.take()
+    {
+        assignments.value = Some(date::convert(file, value, &mut assignments.date)?);
+        assignments.retype = None;
+    }
+    Ok(assignments)
 }
 
 fn set_cells_with_limits(
@@ -1356,7 +1374,7 @@ fn set_cells_with_limits(
         .path()
         .and_then(|path| path.path().steps().last())
         .and_then(|step| step.cell_range())
-        .map(|_| admit_cell_properties(props, limits))
+        .map(|_| cell_assignments(file, props, limits))
         .transpose()?;
     if let Some(assignments) = admitted.as_ref() {
         let cells = target
@@ -1378,9 +1396,9 @@ fn set_cells_with_limits(
     if props.is_empty() {
         return Ok(Some(identity_commit(file, limits)?));
     }
-    let assignments = match admitted {
+    let mut assignments = match admitted {
         Some(assignments) => assignments,
-        None => admit_cell_properties(props, limits)?,
+        None => cell_assignments(file, props, limits)?,
     };
     check_cell_limits(targets.len(), &assignments, limits)?;
 
@@ -1442,9 +1460,11 @@ fn set_cells_with_limits(
             None
         };
         for target in targets {
+            let mut date = assignments.date;
             let mut value = match assignments.retype {
                 Some(cell_type) => {
-                    match content::retype(&mut edit, target.reference, cell_type)? {
+                    match content::retype(&mut edit, target.reference, cell_type, file, &mut date)?
+                    {
                         Some(value) => Some(value),
                         // No value to convert, but the format still applies.
                         None => {
@@ -1466,6 +1486,16 @@ fn set_cells_with_limits(
                 },
                 None => assignments.value.clone(),
             };
+            let implicit = if let Some(kind) = date
+                && assignments.format.number_format.is_none()
+            {
+                date::default_code(&package, sheet, target.reference, kind)?
+            } else {
+                None
+            };
+            if let Some(code) = implicit {
+                assignments.format.number_format = Some(code.to_owned());
+            }
             if let Some(headers) = &mut headers
                 && headers.holds(target.reference)
             {
@@ -1473,6 +1503,9 @@ fn set_cells_with_limits(
                 headers.take(file, target.reference, value.as_mut(), code, key)?;
             }
             apply_cell_assignments(&mut edit, target.reference, value, &assignments, key)?;
+            if implicit.is_some() {
+                assignments.format.number_format = None;
+            }
         }
         if let Some(headers) = headers {
             headers.check(key)?;
