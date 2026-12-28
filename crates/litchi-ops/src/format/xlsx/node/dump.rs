@@ -67,6 +67,7 @@ impl super::Node<'_> {
         if let Some(area) = f.kind().result_range()
             && let Item::Cell(cell) = self.item()
             && area.start() == cell.at
+            && super::super::write::array::fits_dump(area, f.text())
             && let CellSource::Record { grid, .. } | CellSource::Grid(grid) = &cell.source
             && !grid.cells(Rect::single(cell.at))?.has_cell_metadata()
         {

@@ -1,6 +1,6 @@
 //! Replay each array once, after its inputs and the individual cell formats.
 
-use super::{Key, Out, Props, SemanticLimits, order};
+use super::{BatchItem, Key, Out, Props, SemanticLimits, order};
 use litchi_xlsx::{Address, formula::ResultRanges};
 
 pub(in crate::batch::dump) fn finish(out: &mut Out, start: usize, sheet: usize) {
@@ -11,14 +11,20 @@ pub(in crate::batch::dump) fn finish(out: &mut Out, start: usize, sheet: usize) 
             "dynamic or unsupported array ranges, retaining individual cells",
         );
     }
+    if areas.is_empty() {
+        return;
+    }
     let limits = SemanticLimits::default();
-    let too_large = areas.iter().any(|r| {
-        u64::from(r.rows()) * u64::from(r.columns()) > limits.max_expanded_targets() as u64
-    });
     let cells = &out.items[start..];
-    if too_large
-        || cells.len().saturating_add(areas.len()) >= limits.max_operations()
+    // Unlike ordinary contiguous cells, each array retains a whole sheet
+    // edit. Estimate those steps before dropping any cached followers.
+    let mut step = BatchItem::new("set");
+    step.path = Some(format!("/sheet[{sheet}]/A1").into());
+    step.props = Some(Props::new().with(Key::wire("arrayformula"), ""));
+    let mut replay = cells.iter().chain(std::iter::repeat_n(&step, areas.len()));
+    if out.items.len().saturating_add(areas.len()) >= limits.max_operations()
         || order::near_limit(cells)
+        || order::history(&mut replay) > limits.max_snapshot_bytes() / 4
     {
         out.skip_sheet_format(sheet, "array formula ranges");
         return;

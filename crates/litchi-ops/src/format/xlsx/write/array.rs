@@ -36,6 +36,15 @@ pub(in crate::format::xlsx) fn split<'a>(
     Ok((area, rest))
 }
 
+pub(in crate::format::xlsx) fn fits_dump(area: Rect, text: &str) -> bool {
+    super::check_range_area(
+        range_cells(area),
+        super::WRITE_ENTRY_OVERHEAD.saturating_add(text.len()),
+        &SemanticLimits::default(),
+    )
+    .is_ok()
+}
+
 pub(in crate::format::xlsx) fn path(sheet: usize, area: Rect) -> String {
     format!("/sheet[{}]/{area}", sheet + 1)
 }
