@@ -1001,6 +1001,19 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     Recipe {
+        format: "doc",
+        element: "table",
+        fixture: "create()",
+        parent: "/body",
+        props: &[
+            ("rows", "2"),
+            ("cols", "2"),
+            ("data", "a,b;c,d"),
+            ("layout", "autofit"),
+        ],
+        start: false,
+    },
+    Recipe {
         format: "docx",
         element: "table",
         fixture: "seed",
@@ -1766,6 +1779,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/slide[1]",
         props: &[("src", PNG)],
+        start: false,
+    },
+    Recipe {
+        format: "odp",
+        element: "group",
+        fixture: "odf/corpus/impress-basic.odp",
+        parent: "/slide[1]",
+        props: &[("shapes", "1,2")],
         start: false,
     },
     Recipe {

@@ -19,6 +19,8 @@ pub(crate) enum Setter {
     Name,
     Page(super::slide::Setting),
     Connector(u8),
+    Members,
+    Ungroup,
     Alt,
     Source,
     Crop(u8),
@@ -344,7 +346,7 @@ const NOTES_WRITABLE: &[&str] = &[
 const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + super::slide::SETTINGS.len();
 const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + super::placement::KEYS.len() + 1;
 const FRAME_WRITE_COUNT: usize = FRAME_PROPS.len();
-const GROUP_WRITE_COUNT: usize = GROUP_PROPS.len();
+const GROUP_WRITE_COUNT: usize = GROUP_PROPS.len() + 2;
 const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 1;
 const RUN_WRITE_COUNT: usize = RUN_PROPS.len() + 1;
 const NOTES_WRITE_COUNT: usize = NOTES_PROPS.len();
@@ -365,7 +367,7 @@ static SLIDE: Properties<SLIDE_WRITE_COUNT, 0> = {
     entries[6].access = Access::Add(Setter::Slide(6));
     compact(entries, [])
 };
-static SHAPE: Properties<SHAPE_WRITE_COUNT, 1> = {
+static SHAPE: Properties<SHAPE_WRITE_COUNT, 2> = {
     let mut entries = text_entries::<SHAPE_WRITE_COUNT>(
         SHAPE_PROPS,
         SHAPE_WRITABLE,
@@ -398,10 +400,16 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 1> = {
     place_placement(&mut entries, SHAPE_PROPS.len());
     compact(
         entries,
-        [Alias {
-            name: "lineColor",
-            entry: super::spec::SHAPE_BASE.len() + super::graphic::LINE_START,
-        }],
+        [
+            Alias {
+                name: "lineColor",
+                entry: super::spec::SHAPE_BASE.len() + super::graphic::LINE_START,
+            },
+            Alias {
+                name: "imageFill",
+                entry: SHAPE_PROPS.len() - 2,
+            },
+        ],
     )
 };
 pub(super) const CROP_START: usize = FRAME_WRITE_COUNT + 2;
@@ -501,8 +509,18 @@ static PICTURE: Properties<PICTURE_COUNT, 5> = {
 pub(super) static PICTURE_PROPS: &[PropSpec] = PICTURE.specs.split_at(PICTURE.specs.len() - 1).0;
 pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(FRAME_PROPS, GEOMETRY), []);
-pub(crate) const GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> =
-    crate::registry::Table::new(write_entries(GROUP_PROPS, &["name"]), []);
+pub(crate) static GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> = {
+    let mut entries = write_entries::<GROUP_WRITE_COUNT>(GROUP_PROPS, &["name"]);
+    entries[0].access = Access::SetAndAdd(Setter::Name);
+    let i = GROUP_PROPS.len();
+    entries[i] = Entry::read(PropSpec::new("shapes", ValueType::List));
+    entries[i].spec.access.get = false;
+    entries[i].access = Access::Add(Setter::Members);
+    entries[i + 1] = Entry::read(PropSpec::new("ungroup", ValueType::Bool));
+    entries[i + 1].spec.access.get = false;
+    entries[i + 1].access = Access::Set(Setter::Ungroup);
+    crate::registry::Table::new(entries, [])
+};
 const fn insertable<const N: usize>(mut entries: [Entry<Setter>; N]) -> Properties<N, 0> {
     let mut i = 0;
     while i < entries.len() {
@@ -555,15 +573,22 @@ static PLACEHOLDER_CAPABILITY_PROPS: std::sync::LazyLock<Box<[PropSpec]>> =
     });
 pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE.specs;
 pub(crate) const FRAME_CAPABILITY_PROPS: &[PropSpec] = &FRAME_WRITE_TABLE.readable();
-pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
+pub(crate) static GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
 pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH.specs;
 pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN.specs;
 pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES.specs;
 
-static CONNECTOR: Properties<20, 1> = {
+const SIDE_START: usize = GROUP_PROPS.len() + super::connector::COLOR + super::graphic::PEN.len();
+const CONNECTOR_COUNT: usize = SIDE_START + 3;
+
+static CONNECTOR: Properties<CONNECTOR_COUNT, 1> = {
     use crate::value::LengthSpec;
-    use litchi_odf_common::drawing::GraphicAttribute as A;
-    let mut entries = write_entries::<20>(GROUP_PROPS, &["name"]);
+    let mut entries = write_entries::<CONNECTOR_COUNT>(GROUP_PROPS, &["name"]);
+    entries[3].access = Access::SetAndAdd(Setter::ZIndex);
+    entries[3].constraint = Constraint::Int {
+        min: 0,
+        max: u32::MAX as i64,
+    };
     entries[0].access = Access::SetAndAdd(Setter::Name);
     let extra = [
         ("startShape", ValueType::Text, None),
@@ -599,12 +624,6 @@ static CONNECTOR: Properties<20, 1> = {
             ValueType::Length(LengthSpec::EXTENT),
             Some(Setter::Connector(8)),
         ),
-        ("color", ValueType::Text, Some(Setter::Graphic(A::Stroke))),
-        (
-            "lineWidth",
-            ValueType::Length(LengthSpec::LINE_WIDTH),
-            Some(Setter::Graphic(A::StrokeWidth)),
-        ),
     ];
     let mut i = 0;
     while i < extra.len() {
@@ -616,7 +635,31 @@ static CONNECTOR: Properties<20, 1> = {
         }
         i += 1;
     }
-    entries[19].access = Access::SetAndAdd(Setter::Text);
+    i = 0;
+    while i < super::graphic::PEN.len() {
+        let (attr, spec) = super::graphic::PEN[i];
+        let mut entry = Entry::read(spec);
+        entry.access = Access::SetAndAdd(Setter::Graphic(attr));
+        if i == 0 {
+            entry.spec.name = "color";
+        }
+        if matches!(spec.ty, ValueType::Number) {
+            entry.constraint = Constraint::Number { min: 0., max: 1. };
+        }
+        entries[GROUP_PROPS.len() + super::connector::COLOR + i] = entry;
+        i += 1;
+    }
+    i = 0;
+    while i < 2 {
+        let spec = PropSpec::new(
+            ["fromSide", "toSide"][i],
+            ValueType::Token(&super::connector::SIDES),
+        );
+        entries[SIDE_START + i] = Entry::read(spec);
+        entries[SIDE_START + i].access = Access::SetAndAdd(Setter::Connector(9 + i as u8));
+        i += 1;
+    }
+    entries[CONNECTOR_COUNT - 1].access = Access::SetAndAdd(Setter::Text);
     compact(
         entries,
         [Alias {
@@ -673,6 +716,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 pub(crate) const ADDABLE: &[&str] = &[
     "slide",
     "shape",
+    "group",
     "connector",
     "picture",
     "paragraph",
