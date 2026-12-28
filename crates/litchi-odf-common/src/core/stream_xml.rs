@@ -592,8 +592,7 @@ where
             source,
         })?;
 
-    let guarded = GuardedBufRead::new(reader, limits.max_bytes, limits.max_token_bytes)
-        .map_err(|error| map_window_io(error, 0))?;
+    let guarded = GuardedBufRead::new(reader, limits.max_bytes, limits.max_token_bytes)?;
     let mut parser = Reader::from_reader(guarded);
     parser.config_mut().trim_text(false);
     parser.config_mut().check_end_names = true;
@@ -886,7 +885,7 @@ struct GuardedBufRead<R> {
 }
 
 impl<R: BufRead> GuardedBufRead<R> {
-    fn new(inner: R, max_total: u64, max_token: usize) -> io::Result<Self> {
+    fn new(inner: R, max_total: u64, max_token: usize) -> Result<Self> {
         let mut guarded = Self {
             inner,
             prefix: [0; UTF8_BOM_LEN],
@@ -896,38 +895,39 @@ impl<R: BufRead> GuardedBufRead<R> {
             token: 0,
             max_total,
             max_token,
-            max_token_window: max_token.checked_add(1).ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "XML token window overflows usize",
-                )
-            })?,
+            max_token_window: max_token.checked_add(1).ok_or_else(invalid_memory_bound)?,
         };
-        // Never pull fixed-prefix bytes past the total input ceiling. A
-        // partial BOM is left as ordinary pending source and will hit the
-        // total window when the parser asks for the next byte.
-        let prefix_limit = max_total.min(UTF8_BOM.len() as u64) as usize;
-        while guarded.prefix_len < prefix_limit {
-            let available = guarded.inner.fill_buf()?;
-            if available.is_empty() {
-                break;
+        // Some producers write a second signature. Consume both here so
+        // quick-xml never sees a chunk-dependent BOM or counts it as markup.
+        loop {
+            let remaining = max_total - guarded.total;
+            let limit = remaining.min(UTF8_BOM_LEN as u64) as usize;
+            while guarded.prefix_len < limit {
+                let available = guarded
+                    .inner
+                    .fill_buf()
+                    .map_err(|e| map_window_io(e, guarded.total))?;
+                if available.is_empty() {
+                    break;
+                }
+                let count = available.len().min(limit - guarded.prefix_len);
+                guarded.prefix[guarded.prefix_len..guarded.prefix_len + count]
+                    .copy_from_slice(&available[..count]);
+                guarded.inner.consume(count);
+                guarded.prefix_len += count;
             }
-            let count = available
-                .len()
-                .min(prefix_limit.saturating_sub(guarded.prefix_len));
-            guarded.prefix[guarded.prefix_len..guarded.prefix_len + count]
-                .copy_from_slice(&available[..count]);
-            guarded.inner.consume(count);
-            guarded.prefix_len += count;
-        }
-        if guarded.prefix_len == UTF8_BOM.len() && guarded.prefix == UTF8_BOM {
-            if max_total < UTF8_BOM.len() as u64 {
-                return Err(window_total_error(UTF8_BOM.len() as u64, max_total));
+            if guarded.pending() != UTF8_BOM {
+                return Ok(guarded);
             }
-            guarded.prefix_pos = guarded.prefix_len;
-            guarded.total = UTF8_BOM.len() as u64;
+            if guarded.total == 2 * UTF8_BOM_LEN as u64 {
+                return Err(invalid_xml(
+                    guarded.total,
+                    "unexpected third UTF-8 byte order mark",
+                ));
+            }
+            guarded.total += UTF8_BOM_LEN as u64;
+            guarded.prefix_len = 0;
         }
-        Ok(guarded)
     }
 
     fn begin_token(&mut self) {
