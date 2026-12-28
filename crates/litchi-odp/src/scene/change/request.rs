@@ -1,8 +1,8 @@
 //! Native scene changes and their dispatch to the splice planner.
 use super::{
     Attribute, Connector, Fragment, GraphicAttribute, NewPage, NewTextBox, ObjectKind, ObjectRef,
-    PageSettings, PictureSource, Planner, Result, ShapeAction, StoryRef, TextPropertyUpdate,
-    invalid, missing, properties_tag,
+    PageSettings, PictureSource, Planner, Result, ShapeAction, SlideContent, StoryRef,
+    TextPropertyUpdate, invalid, missing, properties_tag,
 };
 /// One edit of a scene, resolved against the scene it is planned on.
 ///
@@ -74,6 +74,22 @@ pub enum Change {
         /// Zero-based paragraph position.
         paragraph: usize,
         /// The new text; `\n` is a line break, `\t` a tab.
+        text: String,
+    },
+    /// Write a slide annotation as a checked element splice.
+    WriteComment {
+        /// Slide for a new comment.
+        page: usize,
+        /// Existing annotation in document order, or append when absent.
+        index: Option<usize>,
+        /// Only the comment fields to assign.
+        annotation: Box<crate::annotation::Annotation>,
+    },
+    /// Add the missing speaker notes frame of a slide.
+    InsertNotes {
+        /// Zero-based slide index.
+        page: usize,
+        /// Speaker text, one paragraph per line.
         text: String,
     },
     /// Insert an independent text span in a paragraph.
@@ -285,6 +301,15 @@ pub enum Change {
         /// The other object, on the same page.
         second: ObjectRef,
     },
+    /// Insert a slide with optional placeholders and speaker notes.
+    InsertSlide {
+        /// Zero-based insertion position.
+        index: usize,
+        /// Name and model page.
+        page: NewPage,
+        /// Initial layout and text.
+        content: Box<SlideContent>,
+    },
     /// Insert a blank page at a final position.
     InsertPage {
         /// Zero-based final position.
@@ -406,6 +431,17 @@ impl<'a> Planner<'a> {
                 paragraph,
                 text,
             } => self.set_paragraph_text(story, *paragraph, text),
+            Change::WriteComment {
+                page,
+                index,
+                annotation,
+            } => {
+                self.edits.extend(crate::annotation::comment_splice(
+                    self.xml, *page, *index, annotation,
+                )?);
+                Ok(())
+            },
+            Change::InsertNotes { page, text } => self.insert_notes(*page, text),
             Change::MergeCells { target, span } => self.merge_cells(target, *span),
             Change::InsertRun {
                 story,
@@ -544,7 +580,12 @@ impl<'a> Planner<'a> {
             },
             Change::MoveObject { object, to } => self.move_object(object, *to),
             Change::SwapObjects { first, second } => self.swap_objects(first, second),
-            Change::InsertPage { index, page } => self.insert_page(*index, page),
+            Change::InsertPage { index, page } => self.insert_page(*index, page, None),
+            Change::InsertSlide {
+                index,
+                page,
+                content,
+            } => self.insert_page(*index, page, Some(content)),
             Change::RemovePage { page } => self.remove_page(*page),
             Change::MovePage { page, to } => self.move_page(*page, *to),
             Change::SwapPages { first, second } => self.swap_pages(*first, *second),

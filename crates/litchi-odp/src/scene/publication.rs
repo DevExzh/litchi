@@ -22,7 +22,7 @@ pub(crate) fn apply_changes(
     } else {
         Scene::parse(content)?
     };
-    let mut plan = change::plan(content, &scene, changes)?;
+    let mut plan = change::plan_in(content, &scene, changes, Some(source))?;
     if plan.is_empty() {
         return Ok(None);
     }

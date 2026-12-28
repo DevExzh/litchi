@@ -910,6 +910,8 @@ impl<'a> Props<'a> {
                 "author" => owned(info.author()),
                 "initials" => owned(info.initials()),
                 "date" => owned(info.date()),
+                "x" => length(info.coordinate("x")),
+                "y" => length(info.coordinate("y")),
                 _ => None,
             },
             PropValues::Master(master) => match key {

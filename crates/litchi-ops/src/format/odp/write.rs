@@ -8,6 +8,7 @@
 //! every other byte and member keeps its source.
 
 mod admission;
+mod comments;
 mod connector;
 mod fill;
 mod group;
@@ -96,6 +97,7 @@ struct Values {
     connector: Option<Box<connector::Request>>,
     members: Option<String>,
     ungroup: bool,
+    comment: [Option<String>; 3],
     text: Option<String>,
     name: Option<String>,
     alt: Option<String>,
@@ -103,6 +105,7 @@ struct Values {
     crop_key: Option<String>,
     link: Option<String>,
     page: litchi_odp::scene::PageSettings,
+    slide: Option<Box<litchi_odp::scene::SlideContent>>,
     geometry: [Option<String>; 4],
     /// Character formatting (paragraphs and runs).
     format: TextPropertyUpdate,
@@ -142,6 +145,11 @@ pub(crate) fn set_with_limits<'p, 'v>(
     let nodes = resolve_nodes(file, &target, limits)?;
     if matches!(nodes.as_slice(), [node] if node.element() == Kind::Presentation) {
         return set_presentation(file, &props, limits);
+    }
+    if let [node] = nodes.as_slice()
+        && node.element() == Kind::Comment
+    {
+        return comments::write(node, &props, limits);
     }
     if nodes.iter().any(|node| node.element() == Kind::Hyperlink) {
         let changes = plan_links(file, &nodes, &props)?;
@@ -482,6 +490,8 @@ fn commit_scene(
                 matches!(
                     c,
                     Change::InsertConnector { .. }
+                        | Change::InsertSlide { .. }
+                        | Change::InsertNotes { .. }
                         | Change::InsertStyledTextBox { .. }
                         | Change::SetPageSettings { .. }
                         | Change::SetGraphicProperties { .. }

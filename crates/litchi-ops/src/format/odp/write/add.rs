@@ -1,9 +1,10 @@
 //! Insert an element under its resolved parent.
 use super::{
     Change, Code, Error, FileFormat, Item, Kind, Nav, NewPage, Odp, PathArg, Placement, Position,
-    Result, SemanticLimits, WriteCommit, add_property, admit, check_link_run, commit_changes,
-    commit_scene, connector, group, insertion_index, link_refusal, link_values, missing_link,
-    new_text_box, owned_path, picture, shape_click_change, text, unsupported_target,
+    Result, SemanticLimits, WriteCommit, add_property, admit, check_link_run, comments,
+    commit_changes, commit_scene, connector, drawing_path, group, insertion_index, link_refusal,
+    link_values, missing_link, new_text_box, owned_path, picture, shape_click_change, text,
+    unsupported_target,
 };
 /// Add a slide under `/`, a frame under a slide, or a paragraph under a
 /// text story (shape, notes, table cell).
@@ -27,7 +28,10 @@ pub(crate) fn add_with_limits(
             }
             let count = scene.pages().len();
             let index = insertion_index(file, count, node.placement(), Kind::Slide)?;
-            let insert = [Change::InsertPage { index, page: new_page }];
+            let insert = [match values.slide {
+                Some(content)=>Change::InsertSlide{index,page:new_page,content},
+                None=>Change::InsertPage { index, page: new_page },
+            }];
             let commit = if values.page == Default::default() {
                 commit_changes(file, &insert, limits)?
             } else {
@@ -38,6 +42,15 @@ pub(crate) fn add_with_limits(
                 .with(crate::path::Predicate::Index(Position::new(index)))]);
             Ok((commit, path))
         },
+        (Item::Slide(page), "comment") => {
+            if !matches!(node.placement(),None|Some(Placement::End)){
+                return Err(unsupported_target("comment insertion supports end placement"));
+            }
+            let ordinal=super::super::node::page_comments(file,*page)?.count();
+            let commit=comments::write(&parent,node.props(),limits)?;
+            Ok((commit,drawing_path(&parent,Kind::Comment,ordinal)))
+        },
+        (Item::Slide(page), "notes") => text::add_notes(&parent, *page, &node, limits),
         (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "group") => group::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits),

@@ -155,12 +155,16 @@ impl<'a> Planner<'a> {
     /// it, and insert the new styles into `office:automatic-styles`.
     pub(super) fn finish_formats(&mut self, changes: &[Change]) -> Result<()> {
         let formats = std::mem::take(&mut self.formats).ordered;
+        let mut definitions = self
+            .roles
+            .take()
+            .map(|roles| roles.pending)
+            .unwrap_or_default();
         if formats.is_empty() && self.drawings.is_empty() && self.tables.is_empty() {
-            return Ok(());
+            return self.insert_styles(definitions);
         }
         let mut styles = self.scene.automatic_styles(self.xml)?;
         self.style_tags = std::mem::take(&mut styles.tags);
-        let mut definitions = String::new();
         let mut taken: Vec<String> = Vec::new();
         if !self.tables.is_empty() {
             self.table_properties(&styles, &mut definitions, &mut taken, changes)?;

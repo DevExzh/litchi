@@ -55,10 +55,11 @@ use std::ops::Range;
 use litchi_core::Result;
 
 mod publication;
+pub(crate) use change::Fragment;
 pub(crate) use change::frame::audited_parts;
 pub use change::{
     Attribute, Change, Connector, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource,
-    Scope, ShapeAction, StoryRef,
+    Scope, ShapeAction, SlideContent, StoryRef,
 };
 pub(crate) use publication::apply_changes;
 pub use styles::{
