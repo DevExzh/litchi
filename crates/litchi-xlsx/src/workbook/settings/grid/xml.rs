@@ -182,7 +182,7 @@ fn scan(
                             kept += 1;
                         }
                     },
-                    "protectedRanges" if band.is_some() => {
+                    "protectedRanges" | "ignoredErrors" if band.is_some() => {
                         let (begin, _, checkpoint) = group.take().ok_or(INVALID)?;
                         if kept == 0 {
                             edits.0.truncate(checkpoint);
@@ -307,6 +307,7 @@ fn scan(
                     | "sortState"
                     | "hyperlink"
                     | "protectedRange"
+                    | "ignoredError"
             ) || name == "f" && !matches!(attr.value(b"t")?, "" | "normal"))
         {
             return Err("worksheet metadata needs individual shifts");
@@ -612,11 +613,11 @@ fn scan(
                     group = Some((start, attr.span(b"count")?, edits.0.len()));
                     kept = 0;
                 },
-                "protectedRanges" if band.is_some() && !empty => {
+                "protectedRanges" | "ignoredErrors" if band.is_some() && !empty => {
                     group = Some((start, start..start, edits.0.len()));
                     kept = 0;
                 },
-                "protectedRange" if band.is_some() => {
+                "protectedRange" | "ignoredError" if band.is_some() => {
                     let range = attr.span(b"sqref")?;
                     let input = field(xml, range.clone());
                     if input.is_empty() {

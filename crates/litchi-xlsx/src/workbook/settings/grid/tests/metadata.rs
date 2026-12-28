@@ -79,3 +79,15 @@ fn protected_ranges_follow_only_the_shifted_strip() {
             .contains("protectedRange")
     );
 }
+
+#[test]
+fn ignored_errors_follow_each_surviving_strip() {
+    let body = r#"<ignoredErrors><ignoredError sqref="A3:C6 D9" numberStoredAsText="1"/><ignoredError sqref="B3" evalError="1"/></ignoredErrors>"#;
+    let after = edit(body, "B3", true).unwrap();
+    assert!(
+        after.contains(r#"sqref="A3:A6 C3:C6 B3:B5 D9" numberStoredAsText="1""#),
+        "{after}"
+    );
+    assert!(!after.contains("evalError"));
+    assert!(!edit(body, "A1:D9", false).unwrap().contains("ignoredError"));
+}
