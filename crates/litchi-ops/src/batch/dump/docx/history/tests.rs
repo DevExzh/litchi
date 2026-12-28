@@ -280,3 +280,26 @@ fn mixed_stories_need_only_the_uncertain_best_effort_replay() {
     assert_eq!(REPLAYS.get(), 1);
     assert_eq!(items.last().unwrap().command, "import");
 }
+
+#[test]
+fn a_default_language_after_plain_paragraphs_needs_no_trial() {
+    let mut commands = vec![json!({"command":"meta", "dumpVersion":2})];
+    for _ in 0..700 {
+        commands.push(json!({"command":"add","parent":"/body","type":"paragraph","props":{"text":"word ".repeat(8)}}));
+    }
+    commands.push(json!({"command":"set","path":"/","props":{"locale":"en-GB"}}));
+    let file = crate::create(FileFormat::Docx)
+        .unwrap()
+        .batch(&parse(&commands), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(dump.items().iter().any(|item| {
+        item.props
+            .as_ref()
+            .and_then(|p| p.get(crate::Key::wire("locale")))
+            .is_some()
+    }));
+}
