@@ -84,6 +84,12 @@ impl Charts {
     #[cfg(feature = "xlsx")]
     fn extend(out: &mut Out, base: usize) {
         let mut keep = out.items.len() - base;
+        if keep == 0
+            || out.items.len() <= crate::transaction::SemanticLimits::default().max_operations()
+                && super::xlsx::history_fits(&out.items)
+        {
+            return;
+        }
         for attempt in 0..4 {
             if keep == 0 || super::trial::accepts(out.format, &out.items) {
                 break;
