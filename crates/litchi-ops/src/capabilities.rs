@@ -2091,7 +2091,7 @@ static XLSB_WRITE_GAPS: [GapSpec; 27] = [
         },
         code: Code::UnsupportedElement,
         follow_up: "XLSB non-cell removal handlers",
-        reason: "XLSB removal deletes complete-catalog sheet tabs and stored cell records; workbook, row, column, table and other non-sheet structural elements require their own native lifecycle owners",
+        reason: "XLSB can remove sheet tabs, rows, columns and cells. Removing the workbook or converting a table to a range is unsupported.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3498,7 +3498,7 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series"
+                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series" | "row" | "col"
                 ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "doc")]
@@ -3598,7 +3598,7 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "cell" | "sheet" | "namedrange" | "chart"
+                    "cell" | "sheet" | "namedrange" | "chart" | "row" | "col"
                 ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "xls")]

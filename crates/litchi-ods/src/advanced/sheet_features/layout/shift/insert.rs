@@ -72,17 +72,25 @@ pub(super) fn batch(
         let inner = super::columns::nested(s, &mut edits[..refs]);
         let mut start = r.first;
         let mut text = String::new();
-        let piece = |n| grid.fragment(&r, n, "table:number-rows-repeated", inner);
+        let piece = |start, end| {
+            grid.fragment(
+                &r,
+                end - start,
+                "table:number-rows-repeated",
+                inner,
+                start == r.first,
+            )
+        };
         while let Some(&cut) = cuts.first() {
             if start < cut {
-                bounded_append(&mut text, &piece(cut - start)?, max)?;
+                bounded_append(&mut text, &piece(start, cut)?, max)?;
             }
             let count = cuts.partition_point(|&x| x == cut);
             bounded_append(&mut text, &blank(count, filtered)?, max)?;
             cuts = &cuts[count..];
             start = cut;
         }
-        bounded_append(&mut text, &piece(end - start)?, max)?;
+        bounded_append(&mut text, &piece(start, end)?, max)?;
         super::columns::consume(inner);
         put_lines(&mut edits, s.start..s.end, text)?;
     }

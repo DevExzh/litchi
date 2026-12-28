@@ -83,24 +83,36 @@ impl Grid<'_> {
         run: &RowRun,
         n: u32,
         repeat: &str,
-        refs: &[Splice],
+        mut refs: &[Splice],
+        keep_objects: bool,
     ) -> Result<String> {
         let s = &self.spans[run.span];
         let xml = self.xml;
         let mut out = String::new();
         let mut cursor = s.start;
         let mut tag_end = s.tag_end - s.start;
-        for (range, bytes) in refs {
-            out.push_str(&xml[cursor..range.start]);
-            if range.start == s.start {
-                tag_end = bytes.len();
+        // Merge the sorted reference edits with the objects omitted
+        // from later copies. A changed end marker belongs to its object.
+        let removed = sf::drawing::anchor::objects(self.spans, run.span)
+            .take(if keep_objects { 0 } else { usize::MAX })
+            .map(|obj| obj.start..obj.end);
+        for omit in removed.chain(std::iter::once(s.end..s.end)) {
+            while let Some((range, bytes)) = refs.first().filter(|(r, _)| r.start < omit.start) {
+                out.push_str(&xml[cursor..range.start]);
+                if range.start == s.start {
+                    tag_end = bytes.len();
+                }
+                out.push_str(
+                    std::str::from_utf8(bytes)
+                        .map_err(|_| sf::invalid_error("invalid formula XML"))?,
+                );
+                cursor = range.end;
+                refs = &refs[1..];
             }
-            out.push_str(
-                std::str::from_utf8(bytes).map_err(|_| sf::invalid_error("invalid formula XML"))?,
-            );
-            cursor = range.end;
+            out.push_str(&xml[cursor..omit.start]);
+            cursor = omit.end;
+            refs = &refs[refs.partition_point(|(r, _)| r.start < omit.end)..];
         }
-        out.push_str(&xml[cursor..s.end]);
         if n == run.repeat {
             return Ok(out);
         }
@@ -148,19 +160,34 @@ impl Grid<'_> {
             return invalid("ODS line edit exceeds the grid");
         }
         let find = |i: u32| runs.iter().find(|r| i < r.first.saturating_add(r.repeat));
-        let fragment = |run: &RowRun, n: u32, refs: &[Splice]| self.fragment(run, n, repeat, refs);
+        let fragment =
+            |run: &RowRun, n: u32, refs: &[Splice], keep| self.fragment(run, n, repeat, refs, keep);
         let mut data = blank.to_owned();
         if let Some(r) = cut.and_then(find) {
             let s = &spans[r.span];
+            let first = cut == Some(r.first);
+            let inner = nested(s, &mut edits[..refs]);
             if put.is_some_and(|i| i >= r.first && i <= r.first.saturating_add(r.repeat)) {
+                // A move within identical data can still move its sole object.
+                if let Some(at) = action.point(r.first)
+                    && at != r.first
+                    && sf::drawing::anchor::objects(self.spans, r.span)
+                        .next()
+                        .is_some()
+                {
+                    let offset = at - r.first;
+                    let text = fragment(r, offset, inner, false)?
+                        + &fragment(r, r.repeat - offset, inner, true)?;
+                    consume(inner);
+                    put_lines(edits, s.start..s.end, text)?;
+                }
                 return Ok(());
             }
-            let inner = nested(s, &mut edits[..refs]);
             if put.is_some() {
-                data = fragment(r, 1, inner)?;
+                data = fragment(r, 1, inner, first)?;
             }
             let replacement = if r.repeat > 1 {
-                compact(fragment(r, r.repeat - 1, inner)?)?
+                compact(fragment(r, r.repeat - 1, inner, !first)?)?
             } else {
                 if (rows || columns) && s.parent != Some(self.table) && put.is_some() {
                     return invalid("ODS move or removal would cross a line group");
@@ -194,7 +221,9 @@ impl Grid<'_> {
             } else {
                 let n = at - r.first;
                 let inner = nested(s, &mut edits[..refs]);
-                let text = fragment(r, n, inner)? + &data + &fragment(r, r.repeat - n, inner)?;
+                let text = fragment(r, n, inner, true)?
+                    + &data
+                    + &fragment(r, r.repeat - n, inner, false)?;
                 consume(inner);
                 put_lines(edits, s.start..s.end, text)?;
             }
