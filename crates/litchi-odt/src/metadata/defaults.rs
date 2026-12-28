@@ -15,6 +15,7 @@ pub(crate) struct Index {
     text: usize,
     inside: bool,
     invalid: bool,
+    notes: Vec<usize>,
 }
 
 impl Index {
@@ -32,6 +33,9 @@ impl Index {
             }
             self.inside = false;
         } else if depth == 2 {
+            if self.in_common && local == b"notes-configuration" {
+                self.notes.push(at);
+            }
             self.inside = self.in_common
                 && local == b"default-style"
                 && opening(xml, at).is_some_and(|tag| {
@@ -116,9 +120,11 @@ impl Index {
         if !p.element(common, Ns::Office, "styles") {
             return None;
         }
+        let notes = super::notes::Notes::read(xml, &self.notes, &p);
         if self.style == 0 {
             return Some(Defaults {
                 root,
+                notes,
                 prefixes: Some(p),
                 ..Defaults::default()
             });
@@ -167,6 +173,7 @@ impl Index {
         Some(Defaults {
             root,
             tags: [style, paragraph, text],
+            notes,
             tab_stop: attr(Ns::Style, "tab-stop-distance").and_then(|s| s.parse().ok()),
             hyphenate: match xml::attribute(text, &chars, Ns::Fo, "hyphenate").as_deref() {
                 Some("true" | "1") => Some(true),
@@ -218,7 +225,7 @@ fn candidate<'a>(faces: &'a str, id: &str, bindings: &xml::Bindings) -> Option<&
 }
 
 #[inline(never)]
-fn opening(xml: &str, at: usize) -> Option<&str> {
+pub(super) fn opening(xml: &str, at: usize) -> Option<&str> {
     xml.get(at..xml::tag_end(xml.as_bytes(), at)?)
 }
 
@@ -226,6 +233,7 @@ fn opening(xml: &str, at: usize) -> Option<&str> {
 #[derive(Default, Debug)]
 #[non_exhaustive]
 pub struct Defaults<'a> {
+    pub(crate) notes: super::notes::Notes<'a>,
     /// Distance between default tab stops.
     pub tab_stop: Option<litchi_odf_common::value::Length>,
     /// Automatic word hyphenation.
@@ -251,10 +259,21 @@ pub struct Defaults<'a> {
     pub relative: bool,
 }
 
+impl Defaults<'_> {
+    /// Numbering for footnotes and endnotes, in that order. An ambiguous
+    /// declaration has no usable value.
+    #[must_use]
+    pub fn note_numbering(&self, index: usize) -> Option<super::NoteNumbering> {
+        (!*self.notes.ambiguous.get(index)?).then_some(self.notes.values[index])
+    }
+}
+
 /// Assignments to the default paragraph style.
 #[derive(Default, Debug)]
 #[non_exhaustive]
 pub struct DefaultsUpdate {
+    /// Numbering changes for footnotes and endnotes, in that order.
+    pub notes: [super::NoteNumbering; 2],
     pub(crate) slots: Vec<(Ns, &'static str, String)>,
     /// Distance between default tab stops.
     pub tab_stop: Option<litchi_odf_common::value::Length>,

@@ -28,8 +28,9 @@ static ALIGN: Tokens = Tokens::new(
     &[("both", 3)],
 );
 
+use super::super::document::{NUMBER_CODES, NUMBERS};
 use spec::write;
-pub(in crate::format::odt) static FIELDS: [PropSpec; 16] = [
+pub(in crate::format::odt) static FIELDS: [PropSpec; 20] = [
     write("docDefaults.font", ValueType::Text),
     write("docDefaults.font.eastAsia", ValueType::Text),
     write("docDefaults.font.complexScript", ValueType::Text),
@@ -46,6 +47,10 @@ pub(in crate::format::odt) static FIELDS: [PropSpec; 16] = [
     write("autoHyphenation", ValueType::Bool),
     write("kinsoku", ValueType::Bool),
     write("overflowPunct", ValueType::Bool),
+    write("footnotePr.numFmt", ValueType::Token(&NUMBERS)),
+    write("footnotePr.numStart", ValueType::Int),
+    write("endnotePr.numFmt", ValueType::Token(&NUMBERS)),
+    write("endnotePr.numStart", ValueType::Int),
 ];
 
 fn valid_font(name: &str) -> bool {
@@ -132,6 +137,14 @@ fn value(d: &Defaults<'_>, i: usize) -> Option<Value<'static>> {
         13 => d.hyphenate.map(Value::Bool),
         14 => d.strict.map(Value::Bool),
         15 => d.hanging.map(Value::Bool),
+        16 | 18 => {
+            let code = d.note_numbering((i - 16) / 2)?.format?;
+            let n = NUMBER_CODES.iter().position(|s| s.starts_with(code))?;
+            Some(Value::Token(NUMBERS.values()[n]))
+        },
+        17 | 19 => Some(Value::Int(i64::from(
+            d.note_numbering((i - 17) / 2)?.start?,
+        ))),
         _ => None,
     }
 }
@@ -323,7 +336,18 @@ impl<'a> Assignments<'a> {
                 .then_some(())
                 .ok_or_else(|| wrong(key));
         }
-        let c = coerce(v, PROPS[i].ty, key)?.ok_or_else(unsupported)?;
+        let c = coerce(v, PROPS[i].ty, key)
+            .map_err(|e| {
+                if matches!(i, 16 | 18)
+                    && v.as_text()
+                        .is_some_and(|s| s.trim().parse::<crate::tokens::NoteNumFmt>().is_ok())
+                {
+                    unsupported()
+                } else {
+                    e
+                }
+            })?
+            .ok_or_else(unsupported)?;
         let d = &mut self.change;
         match (i, c) {
             (0..=2, Coerced::Text(font)) => {
@@ -354,6 +378,18 @@ impl<'a> Assignments<'a> {
             (13, Coerced::Bool(v)) => d.hyphenate = Some(v),
             (14, Coerced::Bool(v)) => d.strict = Some(v),
             (15, Coerced::Bool(v)) => d.hanging = Some(v),
+            (16 | 18, Coerced::Token(v)) => {
+                d.notes[(i - 16) / 2].format =
+                    super::super::document::odf_token(7, v).chars().next();
+            },
+            (17 | 19, Coerced::Int(n @ 0..=2_147_483_647)) => {
+                d.notes[(i - 17) / 2].start = Some(
+                    u16::try_from(n)
+                        .ok()
+                        .filter(|&n| n > 0)
+                        .ok_or_else(unsupported)?,
+                );
+            },
             (7, Coerced::Bool(rtl)) => d.rtl = Some(rtl),
             (8, Coerced::Token(align)) => {
                 d.paragraph.align = Some(align.parse().map_err(|_| unsupported())?)
@@ -460,7 +496,28 @@ impl<'a> Assignments<'a> {
         {
             d.tab_stop = None;
         }
-        if !d.has_slots()
+        for (index, note) in d.notes.iter_mut().enumerate() {
+            if *note == Default::default() {
+                continue;
+            }
+            let key = self.names[16 + index * 2]
+                .or(self.names[17 + index * 2])
+                .unwrap_or(first);
+            let Some(old) = held.note_numbering(index) else {
+                return Err(unsupported().with_property_wire(key));
+            };
+            if file.body()?.has_rebound_prefixes() {
+                return Err(super::comment::rebound(key));
+            }
+            if old.start == note.start {
+                note.start = None;
+            }
+            if old.format == note.format {
+                note.format = None;
+            }
+        }
+        if d.notes == [litchi_odt::metadata::NoteNumbering::default(); 2]
+            && !d.has_slots()
             && d.tab_stop.is_none()
             && d.hyphenate.is_none()
             && d.strict.is_none()

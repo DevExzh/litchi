@@ -23,6 +23,7 @@ pub(super) mod link;
 mod list_ids;
 pub(super) mod named;
 mod note;
+mod note_numbering;
 mod numbering;
 mod page;
 mod paragraph;

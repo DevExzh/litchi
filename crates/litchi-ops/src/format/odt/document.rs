@@ -13,7 +13,7 @@ use litchi_odt::page_layout::{Geometry, Property as P};
 
 static ORIENTATION: Tokens = Tokens::new("orientation", &["portrait", "landscape"], &[]);
 pub(super) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
-static NUMBERS: Tokens = Tokens::new(
+pub(super) static NUMBERS: Tokens = Tokens::new(
     "page format",
     &[
         "decimal",
@@ -58,7 +58,7 @@ static PAGE_FIELDS: [PropSpec; PAGE_KEYS.len()] = [
     write("marginGutter", EXTENT),
 ];
 
-static NUMBER_CODES: &[&str] = &["1", "I", "i", "A", "a"];
+pub(super) static NUMBER_CODES: &[&str] = &["1", "I", "i", "A", "a"];
 static MODES: &[&str] = &["lr-tb", "rl-tb"];
 
 pub(super) fn odf_token(i: usize, token: &'static str) -> &'static str {

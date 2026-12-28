@@ -26,6 +26,8 @@
 //! ```
 
 pub(crate) mod defaults;
+mod notes;
+pub use notes::NoteNumbering;
 pub use defaults::{Defaults, DefaultsUpdate};
 
 /// The family error: typed limits plus the common-core payload.
