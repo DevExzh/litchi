@@ -533,3 +533,35 @@ fn replay_path_suggestions_include_the_pending_paragraphs() {
     assert_eq!(grouped.message(), separate.message());
     assert_eq!(grouped.suggestion(), separate.suggestion());
 }
+
+#[test]
+fn paragraph_retry_buffer_respects_the_staging_budget() {
+    let source = create(FileFormat::Rtf).unwrap();
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_staged_bytes(4096)
+        .unwrap()
+        .build()
+        .unwrap();
+    let data = (0..64).map(|i| add(i, "")).collect::<Vec<_>>().join(",");
+    for mode in [BatchMode::BestEffort, BatchMode::Atomic] {
+        let json = format!(r#"[{{"command":"meta","dumpVersion":2}},{data}]"#);
+        let commands = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let options = batch::Options::new()
+            .mode(mode)
+            .edit_options(litchi_ops::EditOptions::new().semantic_limits(limits));
+        let result = source.batch_with(&commands, &options).unwrap();
+        assert!(result.diagnostics().commits() >= 8);
+        assert_eq!(result.value().len(), commands.len());
+        assert_eq!(result.file().text().unwrap().lines().count(), 64);
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source.to_bytes().unwrap()
+        );
+    }
+}
