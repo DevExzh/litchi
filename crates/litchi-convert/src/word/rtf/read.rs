@@ -98,6 +98,42 @@ fn plain(s: &str, p: &RunProps, budget: &mut Budget) -> Result<Vec<Block>> {
     Ok(blocks)
 }
 
+/// The RTF reader keeps a note's first format and the changes to its font.
+/// Split only at those changes, including a return to the surrounding font.
+fn note_blocks(
+    raw: &r::Tree<'_>,
+    index: usize,
+    text: &str,
+    mut props: RunProps,
+    budget: &mut Budget,
+) -> Result<Vec<Block>> {
+    let mut changes = raw.note_font_changes(index).iter().peekable();
+    if changes.peek().is_none() {
+        return plain(text, &props, budget);
+    }
+    let mut blocks = Vec::new();
+    let mut start = 0;
+    for part in text.split('\n') {
+        let end = start + part.len();
+        let mut inlines = Vec::new();
+        while let Some(&(at, font)) = changes.next_if(|(at, _)| (*at as usize) <= end) {
+            text_items(&mut inlines, &text[start..at as usize], &props, budget)?;
+            start = at as usize;
+            let name = raw.font_table().get(font).map(|f| f.name.to_string());
+            props.fonts.ascii.clone_from(&name);
+            props.fonts.high_ansi = name;
+        }
+        text_items(&mut inlines, &text[start..end], &props, budget)?;
+        budget.reserve(&mut blocks, 1)?;
+        blocks.push(Block::Paragraph(Paragraph {
+            inlines,
+            ..Default::default()
+        }));
+        start = end + 1;
+    }
+    Ok(blocks)
+}
+
 fn field(
     index: usize,
     raw: &r::Tree<'_>,
@@ -328,7 +364,7 @@ pub(super) fn lower(
             },
         ));
     }
-    if source.has_formatted_cell_text() || source.has_mixed_story_formatting() {
+    if source.has_formatted_cell_text() || source.has_flattened_story_formatting() {
         unsupported(rec, Category::CharacterFormatting)?;
     }
     if source.has_discarded_field_result_controls() {
@@ -646,7 +682,7 @@ pub(super) fn lower(
             Reason::Approximated,
         )?;
     }
-    for (note_index, note) in source.notes().iter().enumerate() {
+    for (note_index, (note, in_body)) in raw.notes_with_placement().into_iter().enumerate() {
         let (kind, notes) = if note.is_footnote {
             (NoteKind::Footnote, &mut doc.footnotes)
         } else {
@@ -663,21 +699,34 @@ pub(super) fn lower(
         };
         budget.reserve(notes, 1)?;
         let index = notes.len();
-        audit_run(
-            &note.formatting,
-            raw,
-            Location::Note {
-                story: if note.is_footnote {
-                    Story::Footnote
-                } else {
-                    Story::Endnote
-                },
-                index,
+        let at = Location::Note {
+            story: if note.is_footnote {
+                Story::Footnote
+            } else {
+                Story::Endnote
             },
-            None,
-            rec,
+            index,
+        };
+        if !in_body {
+            // The RTF reader gives only the preceding body offset for a
+            // reference inside a cell or a field result.
+            rec.degraded(Category::FootnotesEndnotes, at, Reason::Approximated)?;
+        }
+        audit_run(&note.formatting, raw, at, None, rec)?;
+        if raw
+            .note_font_changes(note_index)
+            .iter()
+            .any(|&(_, id)| raw.font_table().get(id).is_none())
+        {
+            rec.degraded(Category::Fonts, at, Reason::UnreadableSource)?;
+        }
+        let mut blocks = note_blocks(
+            raw,
+            note_index,
+            &note.content,
+            styles.run(&note.formatting, raw),
+            budget,
         )?;
-        let mut blocks = plain(&note.content, &styles.run(&note.formatting, raw), budget)?;
         if let Some(Block::Paragraph(para)) = blocks.first_mut() {
             budget.reserve(&mut para.inlines, 1)?;
             para.inlines.insert(
@@ -1021,7 +1070,10 @@ pub(super) fn lower(
                     {
                         resolved.color = Some(Some(litchi_core::RGBColor::new(0, 0, 0)));
                     }
-                    (r.text(), resolved.minus(&doc.defaults.run))
+                    (
+                        r.text(),
+                        super::format::direct_run(resolved, paragraph.props.style, &doc),
+                    )
                 },
             );
             let end = position + s.len();
@@ -2045,7 +2097,25 @@ fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<
     if layout != Default::default() {
         unsupported(rec, Category::Settings)?;
     }
-    nondefault!(Category::FootnotesEndnotes, note_options);
+    let mut notes = *t.note_options();
+    if notes.footnote_placement == Some(r::NotePlacement::BottomOfPage) {
+        notes.footnote_placement = None;
+    }
+    if let Some(kinds) = notes.present_kinds {
+        let foot = source.notes().iter().any(|n| n.is_footnote);
+        let end = source.notes().iter().any(|n| !n.is_footnote);
+        if matches!(
+            (kinds, foot, end),
+            (r::PresentNoteKinds::FootnotesOnly, true, false)
+                | (r::PresentNoteKinds::EndnotesOnly, false, true)
+                | (r::PresentNoteKinds::FootnotesAndEndnotes, true, true)
+        ) {
+            notes.present_kinds = None;
+        }
+    }
+    if !notes.is_empty() {
+        unsupported(rec, Category::FootnotesEndnotes)?;
+    }
     nondefault!(Category::Protection, write_reservations);
     nondefault!(Category::ExternalLinks, external_references);
     for (present, category) in [
