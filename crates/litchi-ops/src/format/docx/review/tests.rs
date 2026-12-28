@@ -879,3 +879,32 @@ fn text_before_a_move_range_joins_the_next_paragraph_in_either_order() {
         }
     }
 }
+
+#[test]
+fn reviewing_only_the_mark_above_a_toc_preserves_independent_text_revisions() {
+    let toc = "<w:sdt><w:sdtContent><w:p><w:r><w:t>Contents</w:t></w:r></w:p><w:p/></w:sdtContent></w:sdt>";
+    for (kind, action, tag) in [("ins", "reject", "t"), ("del", "accept", "delText")] {
+        let run = marker(kind, 2, &format!("<w:r><w:{tag}>undecided</w:{tag}></w:r>"));
+        let body = format!("{}{toc}", marked_paragraph(kind, &run));
+        let input = open(&body, false);
+        let output = put(&input, "/revision[1]", "action", action);
+        assert_eq!(output.query("revision").unwrap().count(), 1);
+        assert!(doc_xml(&output).contains(&format!("{run}</w:p>{toc}")));
+    }
+}
+
+#[test]
+fn terminal_marks_inside_block_controls_do_not_join_outside_the_story() {
+    for (kind, action) in [("ins", "reject"), ("del", "accept")] {
+        let p = marked_paragraph(kind, "<w:r><w:t>last</w:t></w:r>");
+        let inner = format!("<w:sdt><w:sdtContent><w:p/>{p}</w:sdtContent></w:sdt>");
+        let body = format!("<w:tbl><w:tr><w:tc>{inner}</w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>");
+        let file = open(&body, false);
+        let reviewed = put(&file, "/revision", "action", action);
+        assert_eq!(reviewed.query("revision").unwrap().count(), 0);
+        assert!(
+            doc_xml(&reviewed)
+                .contains("<w:t>last</w:t></w:r></w:p></w:sdtContent></w:sdt></w:tc>")
+        );
+    }
+}

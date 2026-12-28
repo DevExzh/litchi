@@ -80,7 +80,20 @@ pub(super) fn merge_paragraphs(
                     "the moved paragraph still contains content outside the moved runs",
                 ));
             }
-            let Some(boundary) = index.following_paragraph(last, revision)? else {
+            let following = match index.following_paragraph(last, revision) {
+                // Only the mark is selected. If the following block cannot
+                // take these runs, retain the independent revision in its
+                // own paragraph until its text has also been reviewed.
+                Err(error)
+                    if error.code() == crate::Code::UnsupportedCapability
+                        && preceding.is_empty()
+                        && index.pending_only(last, revision) =>
+                {
+                    break;
+                },
+                result => result?,
+            };
+            let Some(boundary) = following else {
                 // The final mark belongs to its story. There is no paragraph
                 // across a cell, text box or document boundary to absorb it.
                 if index.at_story_end(last) {
@@ -182,6 +195,8 @@ pub(super) fn role(local: &[u8]) -> Option<&'static str> {
         b"txbxContent" | b"footnote" | b"endnote" | b"comment" | b"hdr" | b"ftr" => "story",
         b"sdtContent" => "sdtContent",
         b"customXml" => "customXml",
+        b"ins" => "ins",
+        b"del" => "del",
         name if litchi_docx::revision::authoring::is_paragraph_anchor(name) => "anchor",
         _ => return None,
     })
@@ -192,7 +207,20 @@ impl Index<'_> {
         self.xml[range].iter().all(u8::is_ascii_whitespace)
     }
 
-    fn only_anchors(&self, parent: usize, mut content: Range<usize>) -> bool {
+    fn pending_only(&self, p: usize, revision: R) -> bool {
+        let kind = match revision {
+            R::ParagraphMarkInsert => "ins",
+            R::ParagraphMarkDelete => "del",
+            _ => return false,
+        };
+        self.only_anchors_or(p, self.paragraph_content(p), kind)
+    }
+
+    fn only_anchors(&self, parent: usize, content: Range<usize>) -> bool {
+        self.only_anchors_or(parent, content, "")
+    }
+
+    fn only_anchors_or(&self, parent: usize, mut content: Range<usize>, pending: &str) -> bool {
         for i in self.children(parent) {
             let node = &self.elements[i];
             if node.start >= content.end {
@@ -201,9 +229,9 @@ impl Index<'_> {
             if node.end <= content.start {
                 continue;
             }
-            if node.kind != "anchor"
-                || !self.blank(content.start..node.start)
-                || !self.blank(node.head..node.tail)
+            if !self.blank(content.start..node.start)
+                || (node.kind != pending
+                    && (node.kind != "anchor" || !self.blank(node.head..node.tail)))
             {
                 return false;
             }
@@ -220,29 +248,40 @@ impl Index<'_> {
         out.extend_from_slice(&self.xml[para.end..wrapper.end]);
     }
 
-    fn at_story_end(&self, p: usize) -> bool {
-        let para = &self.elements[p];
-        let Some(parent) = para.parent else {
-            return false;
-        };
-        let owner = &self.elements[parent];
-        if !matches!(owner.kind, "tc" | "body" | "story") {
-            return false;
-        }
-        let mut end = para.end;
-        for node in &self.elements[para.after..owner.after] {
-            if node.parent != Some(parent) || !self.blank(end..node.start) {
+    fn at_story_end(&self, mut p: usize) -> bool {
+        loop {
+            let para = &self.elements[p];
+            let Some(parent) = para.parent else {
+                return false;
+            };
+            let owner = &self.elements[parent];
+            let mut end = para.end;
+            for node in &self.elements[para.after..owner.after] {
+                if node.parent != Some(parent) || !self.blank(end..node.start) {
+                    return false;
+                }
+                if owner.kind == "body" && node.kind == "sectPr" {
+                    return self.blank(node.end..owner.tail);
+                }
+                if node.kind != "anchor" {
+                    return false;
+                }
+                end = node.end;
+            }
+            if !self.blank(end..owner.tail) {
                 return false;
             }
-            if owner.kind == "body" && node.kind == "sectPr" {
-                return self.blank(node.end..owner.tail);
+            match owner.kind {
+                "sdtContent" => {
+                    let Some(sdt) = owner.parent.filter(|&i| self.elements[i].kind == "sdt") else {
+                        return false;
+                    };
+                    p = sdt;
+                },
+                "customXml" => p = parent,
+                kind => return matches!(kind, "tc" | "body" | "story"),
             }
-            if node.kind != "anchor" {
-                return false;
-            }
-            end = node.end;
         }
-        self.blank(end..owner.tail)
     }
 
     fn removable_tail(&self, p: usize, merge: &HashMap<usize, (R, usize)>) -> bool {
@@ -302,6 +341,9 @@ impl Index<'_> {
                 .iter()
                 .all(|n| n.kind == "anchor")
         {
+            if self.at_story_end(p) {
+                return Ok(None);
+            }
             match elements[parent].kind {
                 "sdtContent" => {
                     block = self.parent(parent, "sdt", revision)?;
