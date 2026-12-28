@@ -2292,7 +2292,7 @@
       "parent": "paragraph",
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -2306,13 +2306,13 @@
         "text": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "url": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "anchor": {
@@ -2332,6 +2332,91 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "docLocation": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": true,
+          "set": true,
+          "get": true,
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          }
         }
       },
       "predicates": {
@@ -3926,15 +4011,6 @@
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF story lifecycle editor",
       "reason": "text alone is spliced into the retained note, and notes with drawings, fields or page breaks refuse it; tables and bookmarks cannot be added to a note"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "hyperlink",
-      "context": "native-field-editor",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "hyperlink targets and results are read-only field metadata"
     },
     {
       "subject": "operation",

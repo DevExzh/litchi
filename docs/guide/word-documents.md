@@ -818,6 +818,25 @@ Litchi converts offsets to UTC, treats zone-less times as UTC and returns
 times with a `Z` suffix. Changing a property leaves `modified` alone unless
 you set it. Dumps warn when a value cannot be replayed.
 
+## Hyperlinks in RTF documents
+
+Add a `hyperlink` under a body paragraph. Use `url` for a file or web
+address and `docLocation` for a place inside that document. For a link
+within the current document, use `anchor` on add. RTF uses the same
+location for both, so setting `docLocation` also updates `anchor`.
+
+```sh
+litchi add report.rtf '/body/p[1]' --type hyperlink --prop url=https://example.org/report --prop docLocation=Summary --prop text=Details
+litchi set report.rtf '/body/p[1]/hyperlink[1]' --prop 'color=#123456' --prop underline=double
+litchi query report.rtf 'hyperlink[docLocation=Summary]'
+```
+
+Use `text` for the displayed label. Read and set `font`, `size`, `bold`,
+`italic`, `color` and `underline` on the link. Sizes use half-point
+increments. Colors accept opaque RGB or `auto`. Reads show the first
+displayed run. Formatting changes apply to all displayed runs. A dump
+warns if it cannot reproduce mixed formatting or a field's extra switches.
+
 ## Headers and footers in RTF documents
 
 Add a `header` or `footer` at `/` for the last section or at `/section[N]`
