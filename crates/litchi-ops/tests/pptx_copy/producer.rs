@@ -377,3 +377,46 @@ fn single_copies_keep_the_source_backed_package() {
         );
     }
 }
+
+#[test]
+fn missing_smartart_render_cache_does_not_lose_the_data_model() {
+    let deck = fixture("ooxml/pptx/smartart-autoTxRot.pptx");
+    for n in 1..=3 {
+        let copy = deck
+            .add("/", NewNode::copy_from(&format!("/slide[{n}]")))
+            .unwrap();
+        let z = zip::ZipArchive::new(Cursor::new(copy.to_bytes().unwrap())).unwrap();
+        let name = z
+            .file_names()
+            .map(Result::unwrap)
+            .find(|n| n.starts_with("ppt/diagrams/data") && n.contains("-copy"))
+            .unwrap()
+            .into_owned();
+        let model = member(&copy, &name);
+        assert!(model.contains("dgm:ptLst") && !model.contains("dataModelExt"));
+        assert!(member(&copy, &format!("ppt/diagrams/data{n}.xml")).contains("dataModelExt"));
+    }
+}
+
+#[test]
+fn dangling_private_reference_names_its_part_and_type() {
+    let deck = super::deck()
+        .add(
+            "/slide[1]",
+            NewNode::wire("chart").prop(Key::wire("data"), "S:1,2"),
+        )
+        .unwrap();
+    let deck = rewrite(&deck, "ppt/charts/_rels/chart1.xml.rels", |s| {
+        s.replace("Microsoft_Excel_Worksheet1.xlsx", "absent.xlsx")
+            .replace(
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package",
+                "urn:custom:workbook",
+            )
+    });
+    let e = deck.add("/", NewNode::copy_from("/slide[1]")).unwrap_err();
+    assert!(
+        e.message().contains("absent.xlsx") && e.message().contains("urn:custom:workbook"),
+        "{e} {}",
+        e.message()
+    );
+}

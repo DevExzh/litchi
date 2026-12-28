@@ -154,6 +154,9 @@ impl Deck<'_> {
                         super::identities::Owner::Slide,
                     )?);
                 }
+                if original.content_type() == ct::DML_DIAGRAM_DATA {
+                    clear_missing_cache(package, slide.part_name(), &mut copied)?;
+                }
                 output.try_add_part(Box::new(copied))?;
             }
             output
@@ -178,4 +181,29 @@ impl Deck<'_> {
         output.get_part_mut(self.presentation_name)?.set_blob(xml);
         Ok(additions.swap_remove(0))
     }
+}
+
+fn clear_missing_cache(
+    package: &OpcPackage,
+    slide: &litchi_opc::PackURI,
+    data: &mut super::BlobPart,
+) -> Result<()> {
+    use litchi_drawingml::diagram::{Limits, MS_DIAGRAM_DRAWING_REL, edit};
+    let rels = package.get_part(slide)?.rels();
+    if !rels.iter().any(|r| {
+        r.reltype() == MS_DIAGRAM_DRAWING_REL
+            && r.target_partname()
+                .is_ok_and(|n| !package.contains_part(&n))
+    }) {
+        return Ok(());
+    }
+    let limits = Limits::default();
+    if let Some(id) = edit::Outline::read(data.blob(), &limits)?.drawing_relationship
+        && let Some(rel) = rels.get(&id)
+        && rel.reltype() == MS_DIAGRAM_DRAWING_REL
+        && !package.contains_part(&rel.target_partname()?)
+    {
+        data.set_blob(edit::set_drawing_reference(data.blob(), None, &limits)?);
+    }
+    Ok(())
 }

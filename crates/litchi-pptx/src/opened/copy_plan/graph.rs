@@ -4,6 +4,7 @@ use super::{
     BlobPart, Error, HashMap, HashSet, OpcPart, PackURI, Result, SlideCopyRefusal, TargetMode,
     VecDeque, office_relationship,
 };
+use litchi_drawingml::diagram::MS_DIAGRAM_DRAWING_REL;
 use litchi_opc::Relationships;
 
 pub(super) fn walk(
@@ -45,7 +46,24 @@ pub(crate) fn dependencies<'a>(
             if same_deck && shared(edge.reltype()) {
                 continue;
             }
-            queue.push_back(edge.target_partname()?);
+            let target = edge.target_partname()?;
+            if same_deck && let Err(err) = rels(&target) {
+                if !matches!(err, Error::Opc(litchi_opc::OpcError::PartNotFound(_))) {
+                    return Err(err);
+                }
+                // SmartArt can be laid out again from the data model. Discard
+                // an absent render cache only on the new, independent slide.
+                if edge.reltype() == MS_DIAGRAM_DRAWING_REL {
+                    continue;
+                }
+                return Err(Error::Relationship(format!(
+                    "cannot copy {} through {} because {} is missing",
+                    name.as_str(),
+                    edge.reltype(),
+                    target.as_str()
+                )));
+            }
+            queue.push_back(target);
         }
         Ok(())
     })?;
@@ -81,6 +99,9 @@ pub(in crate::opened) fn part(
             (rel.target_ref().to_owned(), TargetMode::External)
         } else {
             let original = rel.target_partname()?;
+            if rel.reltype() == MS_DIAGRAM_DRAWING_REL && !mapping.contains_key(&original) {
+                continue;
+            }
             let target = if shared(rel.reltype()) && !mapping.contains_key(&original) {
                 &original
             } else {
