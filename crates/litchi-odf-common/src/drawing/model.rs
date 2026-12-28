@@ -53,6 +53,14 @@ crate::odf_keyword_enum! {
     /// Standard names in `style:graphic-properties` (ODF 1.3 Part 3 §17.21).
     pub enum GraphicAttribute("graphic property") {
         Fill => "draw:fill",
+        FillGradientName => "draw:fill-gradient-name",
+        FillHatchName => "draw:fill-hatch-name",
+        FillHatchSolid => "draw:fill-hatch-solid",
+        FillImageName => "draw:fill-image-name",
+        FillImageWidth => "draw:fill-image-width",
+        FillImageHeight => "draw:fill-image-height",
+        FillImageRefPoint => "draw:fill-image-ref-point",
+        Repeat => "style:repeat",
         FillColor => "draw:fill-color",
         Opacity => "draw:opacity",
         Clip => "fo:clip",

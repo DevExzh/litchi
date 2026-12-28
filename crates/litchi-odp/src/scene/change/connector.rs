@@ -134,6 +134,7 @@ impl Planner<'_> {
         object: Option<&Object>,
         edit: &Connector,
         style: Option<&str>,
+        sites: [Option<u32>; 2],
     ) -> Result<()> {
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
         if object.is_none() && edit.points.is_none() {
@@ -161,6 +162,15 @@ impl Planner<'_> {
                 attribute(&mut attrs, draw, "type", Some(kind));
             }
             for (i, target) in edit.ends.iter().enumerate() {
+                if let Some(site) = sites[i] {
+                    attribute(
+                        &mut attrs,
+                        draw,
+                        ["start-glue-point", "end-glue-point"][i],
+                        Some(&site.to_string()),
+                    );
+                    continue;
+                }
                 let (id, site) = if let Some((index, site)) = *target {
                     (
                         Some(self.endpoint_id(page, index, draw)?),
