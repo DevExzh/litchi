@@ -55,3 +55,17 @@ fn functions_preserve_arrays_and_scalar_arguments() {
         assert_eq!(areas, classes, "{formula}");
     }
 }
+
+#[test]
+fn aggregate_consumers_keep_array_and_reference_returns() {
+    for (formula, class) in [
+        ("SUM(SEQUENCE(3))", 0x62),
+        ("SUM(FILTER(B1:B3,A1:A3>1))", 0x62),
+        ("SUM(XLOOKUP(2,A1:A3,B1:C3))", 0x22),
+        ("SUM(XLOOKUP(2,A1:A3,B1:B3)*2)", 0x62),
+    ] {
+        let bytes = tokens(formula);
+        let call = bytes.windows(4).find(|t| t[2..] == [255, 0]).unwrap();
+        assert_eq!(call[0], class, "{formula}");
+    }
+}

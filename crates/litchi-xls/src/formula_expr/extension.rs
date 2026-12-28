@@ -193,6 +193,14 @@ pub(crate) struct Signature {
     pub(super) returns: Class,
 }
 
+pub(crate) fn spelling(name: &str) -> &str {
+    match name.strip_prefix("_xlfn.").unwrap_or(name) {
+        "FILTER" => "_xlws.FILTER",
+        "SORT" => "_xlws.SORT",
+        other => other,
+    }
+}
+
 pub(crate) fn signature(name: &str) -> Option<Signature> {
     if let Some((i, min, max)) = functions::biff12_by_name(name).filter(|(i, ..)| *i >= 380) {
         return Some(Signature {
@@ -268,12 +276,7 @@ pub(super) fn validate(expr: &mut Expr) -> Result<()> {
         if functions::biff8_by_name(name).is_some() || result.is_err() {
             return;
         }
-        let bare = name.strip_prefix("_xlfn.").unwrap_or(name);
-        let bare = match bare {
-            "FILTER" => "_xlws.FILTER",
-            "SORT" => "_xlws.SORT",
-            _ => bare,
-        };
+        let bare = spelling(name);
         let arity = signature(bare);
         let Some(Signature {
             min, max, returns, ..
@@ -353,6 +356,7 @@ fn check_spills(expr: &Expr) -> Result<()> {
                     && signature(name).is_some_and(|s| s.returns != V)
                     && !(name == "XLOOKUP" && scalar_lookup(args))
                 {
+                    let name = name.strip_prefix("_xlws.").unwrap_or(name);
                     return Err(Error::UnsupportedFeature(format!(
                         "XLS function {name} can return multiple cells and requires an array formula"
                     )));

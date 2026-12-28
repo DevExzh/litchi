@@ -1464,12 +1464,15 @@ impl Encoder<'_> {
             },
         }
         let signature = match function {
-            Function::Named(name) => {
-                extension::signature(name.strip_prefix("_xlfn.").unwrap_or(name))
-            },
+            Function::Named(name) => extension::signature(extension::spelling(name)),
             Function::Custom(_) => None,
         };
-        let class = slot.function_class(signature.map_or(Class::Value, |f| f.returns));
+        // A reference returned through an operator inside SUM is consumed
+        // as an array. Directly inside SUM the reference itself is retained.
+        let class = match signature.map_or(Class::Value, |f| f.returns) {
+            Class::Reference if slot.reference_class() == Class::Value => slot.array_class(),
+            returns => slot.function_class(returns),
+        };
         for (i, argument) in arguments.iter().enumerate() {
             let place = signature.map_or_else(
                 || slot.named_argument(class),
