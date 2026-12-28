@@ -47,7 +47,7 @@ static PRESETS: &[Preset] = &[
         properties: "gridlines=none minorGridlines=none axisVisible=false axisLine=none majorTickMark=none
                      title.bold=true title.size=20 title.color=333333 plotFill=none chartFill=none
                      plotborder=none chartborder=none dataLabels=value labelPos=outsideEnd
-                     labelfont=11:555555 roundedCorners=false",
+                     labelFont.size=11 labelFont.color=555555 roundedCorners=false",
     },
     Preset {
         name: "dashboard",
@@ -104,6 +104,7 @@ impl Preset {
         title: bool,
         legend: &mut Option<Option<LegendPosition>>,
         explicit: &[Key],
+        labels: Option<super::Labels>,
     ) -> Result<Vec<(Key, Scalar<'static>)>> {
         use Key::{Axis as A, Formatting as F};
         use axis::Key as Axis;
@@ -118,6 +119,8 @@ impl Preset {
             self.legend
         };
         let show = legend.get_or_insert(position).is_some();
+        let hidden = explicit.contains(&Key::DataLabels)
+            && labels.is_some_and(|l| !(l.value || l.category || l.series || l.percent));
         let mut fields = Vec::with_capacity(15);
         for pair in self.properties.split_ascii_whitespace() {
             let (name, text) = pair.split_once('=').expect("preset assignment");
@@ -132,13 +135,19 @@ impl Preset {
                 Key::Gridlines | Key::MinorGridlines => axes && kind != Kind::Funnel,
                 Key::GapWidth => matches!(kind, Kind::Bar | Kind::Column),
                 Key::LabelPos => {
-                    !variant.three_d
+                    !hidden
+                        && !variant.three_d
+                        && !(explicit.contains(&Key::DataLabels)
+                            && labels.is_some_and(|l| l.position.is_some()))
                         && (kind == Kind::Pie
                             || matches!(kind, Kind::Bar | Kind::Column)
                                 && variant.grouping == super::Grouping::Standard)
                 },
                 F(Field::TitleColor | Field::TitleSize | Field::TitleBold) => title,
                 F(_) if kind.is_extended() => false,
+                F(Field::LabelSize | Field::LabelColor) => {
+                    !hidden && !explicit.contains(&F(Field::LabelFont))
+                },
                 F(Field::LegendFont) => show,
                 F(Field::ChartFill) => !explicit.contains(&F(Field::ChartAreaFill)),
                 _ => true,
@@ -224,6 +233,7 @@ impl AddProps {
             self.title.is_some(),
             &mut self.legend,
             &self.requested,
+            self.appearance.labels,
         )? {
             self.format(key, Some(value))?;
         }
@@ -256,11 +266,18 @@ impl ChartEdit {
         summary: &Summary,
         preset: &Preset,
         variant: Variant,
+        mut plot: AddProps,
     ) -> Result<()> {
         use litchi_drawingml::chart::edit::AxisChange;
         let title = self.title.as_ref().unwrap_or(&summary.title).is_some();
-        let mut plot = AddProps::default();
-        for (key, value) in preset.fields(variant, title, &mut self.legend, &self.requested)? {
+        let labels = self
+            .rebuild
+            .as_ref()
+            .and_then(|s| s.appearance().labels)
+            .or(plot.appearance.labels);
+        for (key, value) in
+            preset.fields(variant, title, &mut self.legend, &self.requested, labels)?
+        {
             let name = admission::property(key);
             if !summary.extended && self.rebuild.is_none() {
                 match key {
@@ -293,9 +310,23 @@ impl ChartEdit {
             }
             self.format(summary, key, name, Some(value))?;
         }
-        if plot.appearance.labels.is_some() || plot.appearance.gap_width.is_some() {
+        if let Some(id) = value_axis(summary, variant.kind) {
+            if let Some(Some(line)) = plot.appearance.gridlines {
+                self.axis_changes
+                    .push((id, AxisChange::MajorGridlineStyle(line)));
+            }
+            if let Some(Some(line)) = plot.appearance.minor_gridlines {
+                self.axis_changes
+                    .push((id, AxisChange::MinorGridlineStyle(line)));
+            }
+        }
+        if plot.appearance.labels.is_some()
+            || plot.appearance.gap_width.is_some()
+            || plot.appearance.vary_colors.is_some()
+        {
             let style = self.formatting.get_or_insert_default();
             style.gap = plot.appearance.gap_width;
+            style.vary = plot.appearance.vary_colors;
             style.labels = plot.appearance.labels;
         }
         Ok(())
@@ -316,12 +347,20 @@ impl ChartEdit {
             self.rebuild_format = Some(Key::Preset);
             self.rebuild(summary, "preset")?;
         }
+        let mut plot = self.local_overrides(summary)?;
         let mut colors = if kind == Kind::Stock {
             Vec::new()
+        } else if self.requested.contains(&Key::Colors) && !summary.extended {
+            let ap = self
+                .rebuild
+                .as_mut()
+                .map_or(&mut plot.appearance, super::Spec::appearance_mut);
+            std::mem::take(&mut ap.colors)
         } else {
-            self.preset_palette(summary, preset)?
+            preset.colors(&self.requested)?
         };
-        self.apply_defaults(summary, preset, variant)?;
+        let uniform = plot.appearance.vary_colors == Some(false);
+        self.apply_defaults(summary, preset, variant, plot)?;
         if colors.is_empty() {
             return Ok(());
         }
@@ -335,6 +374,10 @@ impl ChartEdit {
                 .push((None, "preset", SeriesFormat::MatchMarkerColor));
         }
         let slices = matches!(kind, Kind::Pie | Kind::Doughnut);
+        if uniform && slices && !self.requested.contains(&Key::Colors) {
+            let first = colors[0];
+            colors.fill(first);
+        }
         if let Some(spec) = &mut self.rebuild {
             if slices {
                 if self.requested.contains(&Key::VaryColors)
@@ -387,32 +430,53 @@ impl ChartEdit {
         Ok(())
     }
 
-    // An explicit palette has already been validated by the colors setter.
-    // When it was the only reason to rebuild a classic chart, apply it through
-    // the same series edits as the preset. Rebuilding would lose prior styling.
-    fn preset_palette(&mut self, summary: &Summary, preset: &Preset) -> Result<Vec<Argb>> {
-        if !summary.extended
-            && self.requested.contains(&Key::Colors)
-            && let Some(spec) = &mut self.rebuild
-            && let Some(source) = summary.spec()
-        {
-            let colors = std::mem::take(&mut spec.appearance_mut().colors);
-            // Only a preset-sized palette can use individual series edits.
-            // Longer explicit lists stay on the one-pass authoring path.
-            if self.rebuild_format == Some(Key::Colors)
-                && !self.data_replaced
-                && colors.len() <= preset.palette.split(',').count()
-            {
-                spec.appearance_mut()
-                    .colors
-                    .clone_from(&source.appearance().colors);
-                if spec == source {
-                    self.rebuild = None;
-                    self.rebuild_format = None;
-                }
-            }
-            return Ok(colors);
+    // Some explicit assignments normally trigger a rebuild. When the
+    // preset can apply all of them locally, keep the rest of the original
+    // chart intact, including any previous preset formatting.
+    fn local_overrides(&mut self, summary: &Summary) -> Result<AddProps> {
+        let mut plot = AddProps::default();
+        if self.rebuild_format.is_none() || summary.extended || self.data_replaced {
+            return Ok(plot);
         }
-        preset.colors(&self.requested)
+        let Some(spec) = self.rebuild.as_ref() else {
+            return Ok(plot);
+        };
+        let ap = spec.appearance();
+        if self.requested.contains(&Key::Colors)
+            && (ap.colors.len() > 8 || spec.variant().kind == Kind::Stock)
+        {
+            return Ok(plot);
+        }
+        for key in &self.requested {
+            match key {
+                Key::Colors => plot.appearance.colors.clone_from(&ap.colors),
+                Key::Gridlines => plot.appearance.gridlines.clone_from(&ap.gridlines),
+                Key::MinorGridlines => plot
+                    .appearance
+                    .minor_gridlines
+                    .clone_from(&ap.minor_gridlines),
+                Key::DataLabels | Key::LabelPos => plot.appearance.labels = ap.labels,
+                Key::GapWidth => plot.appearance.gap_width = ap.gap_width,
+                Key::VaryColors => plot.appearance.vary_colors = ap.vary_colors,
+                Key::Axis(_)
+                | Key::Formatting(_)
+                | Key::Series(_)
+                | Key::Preset
+                | Key::Marker
+                | Key::MarkerSize
+                | Key::LineWidth
+                | Key::Smooth
+                | Key::AxisMin
+                | Key::AxisMax
+                | Key::MajorUnit => {},
+                _ => return Ok(AddProps::default()),
+            }
+        }
+        admission::check(spec, &self.requested)?;
+        spec.validate_appearance()
+            .map_err(|e| admission::invalid_spec(e, &self.requested))?;
+        self.rebuild = None;
+        self.rebuild_format = None;
+        Ok(plot)
     }
 }

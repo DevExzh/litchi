@@ -264,3 +264,82 @@ fn unknown_preset_lists_choices() {
         assert!(err.message().contains(choice), "{}", err.message());
     }
 }
+
+#[test]
+fn preset_overrides_survive_reapplication() {
+    for (file, parent) in hosts() {
+        for (name, key, value) in [
+            ("magazine", "dataLabels", "none"),
+            ("magazine", "dataLabels", "category"),
+            ("magazine", "labelPos", "center"),
+            ("dashboard", "gapWidth", "120"),
+            ("dark", "gridlines", "CC0000:2"),
+            ("dark", "minorGridlines", "00FF00:1"),
+            ("dark", "varyColors", "true"),
+        ] {
+            let node = litchi_ops::NewNode::wire("chart").prop(Key::wire("data"), "A:1,2");
+            let added = ok(file.add(parent, node));
+            let path = added.path.to_string();
+            let changes = Props::from_wire([("preset", name), (key, value)]);
+            let one = ok(added.file.set(&path, &changes));
+            let two = ok(one.set(&path, Props::from_wire([(key, value), ("theme", name)])));
+            assert!(
+                one.to_bytes().unwrap() == two.to_bytes().unwrap(),
+                "{parent} {key}"
+            );
+            if ["labelPos", "gapWidth", "varyColors"].contains(&key) {
+                assert_eq!(
+                    prop(&two, &path, key).as_deref(),
+                    Some(value),
+                    "{parent} {key}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn magazine_respects_explicit_label_fonts_and_hidden_labels() {
+    for (file, parent) in hosts() {
+        for reverse in [false, true] {
+            let mut fields = [
+                ("preset", "magazine"),
+                ("labelFont.size", "13"),
+                ("labelFont.color", "123456"),
+            ];
+            if reverse {
+                fields.reverse();
+            }
+            let mut node = column();
+            for (key, value) in fields {
+                node = node.prop(Key::wire(key), value);
+            }
+            let added = ok(file.add(parent, node));
+            let path = added.path.to_string();
+            for item in [
+                &added.file,
+                &ok(added.file.set(&path, Props::from_wire(fields))),
+            ] {
+                assert_eq!(
+                    prop(item, &path, "labelFont.size").as_deref(),
+                    Some("13pt"),
+                    "{parent}"
+                );
+                assert_eq!(
+                    prop(item, &path, "labelFont.color").as_deref(),
+                    Some("#123456")
+                );
+            }
+            let hidden = ok(file.add(
+                parent,
+                column()
+                    .prop(Key::wire("preset"), "magazine")
+                    .prop(Key::wire("dataLabels"), "none"),
+            ));
+            assert_ne!(
+                prop(&hidden.file, &hidden.path.to_string(), "dataLabels").as_deref(),
+                Some("value")
+            );
+        }
+    }
+}

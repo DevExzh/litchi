@@ -25,7 +25,7 @@ fn validate(change: &AxisChange) -> Result<()> {
         C::Font(size, _, name) => {
             size.is_none_or(|n| (100..=400000).contains(&n)) && name.as_deref().is_none_or(text_ok)
         },
-        C::Line(Some(line)) | C::MajorGridlineStyle(line) => {
+        C::Line(Some(line)) | C::MajorGridlineStyle(line) | C::MinorGridlineStyle(line) => {
             line.width.is_none_or(|n| (0.0..=1584.0).contains(&n))
         },
         C::CrossesAt(n) => n.is_finite(),
@@ -241,13 +241,18 @@ impl Patch {
                 };
                 self.font(axis, &font)
             },
-            C::Line(_) | C::MajorGridlineStyle(_) => {
+            C::Line(_) | C::MajorGridlineStyle(_) | C::MinorGridlineStyle(_) => {
                 use crate::chart::edit::formatting::{Color, Fill};
                 self.drawing()?;
                 let (owner, line) = match change {
-                    C::MajorGridlineStyle(line) => {
+                    C::MajorGridlineStyle(line) | C::MinorGridlineStyle(line) => {
                         self.worksheet = false;
-                        (self.child(axis, "majorGridlines")?, Some(line))
+                        let key = if matches!(change, C::MajorGridlineStyle(_)) {
+                            "majorGridlines"
+                        } else {
+                            "minorGridlines"
+                        };
+                        (self.child(axis, key)?, Some(line))
                     },
                     C::Line(line) => (axis, line.as_ref()),
                     _ => unreachable!(),
