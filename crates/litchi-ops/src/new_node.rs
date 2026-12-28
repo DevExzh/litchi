@@ -47,6 +47,8 @@ enum Source<'a> {
     Kind(Cow<'a, str>),
     #[cfg(feature = "ods")]
     Sheet(&'a str),
+    #[cfg(feature = "pptx")]
+    Copy(&'a str),
 }
 
 impl fmt::Debug for NewNode<'_> {
@@ -70,10 +72,25 @@ impl<'a> NewNode<'a> {
         self
     }
 
-    #[cfg(feature = "ods")]
+    /// Copy a slide or a top-level drawing within a PPTX presentation.
+    /// The source is resolved when the add is staged.
+    #[cfg(feature = "pptx")]
+    #[must_use]
+    pub fn copy_from(path: &'a str) -> Self {
+        Self {
+            source: Source::Copy(path),
+            props: Props::new(),
+            placement: None,
+        }
+    }
+
+    #[cfg(any(feature = "ods", feature = "pptx"))]
     pub(crate) fn copy_source(&self) -> Option<&str> {
         match self.source {
+            #[cfg(feature = "ods")]
             Source::Sheet(path) => Some(path),
+            #[cfg(feature = "pptx")]
+            Source::Copy(path) => Some(path),
             Source::Kind(_) => None,
         }
     }
@@ -140,6 +157,8 @@ impl<'a> NewNode<'a> {
             Source::Kind(kind) => kind,
             #[cfg(feature = "ods")]
             Source::Sheet(_) => "sheet",
+            #[cfg(feature = "pptx")]
+            Source::Copy(_) => "copy",
         }
     }
 

@@ -167,9 +167,26 @@ DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
 `/header[1]/p[1]/shape[1]` or `/footer[1]/p[1]/ole[1]`. A DOCX revision
 exposes its integer `id`, `type`, `author` and `date` when present.
+`query revision` returns one node per live XML marker in the main story,
+including text boxes. It omits changes in headers, footers, notes and
+comments. Word can group several markers into one item in its Revisions
+collection. For paragraph marks, the metadata also appears as `paraMarkIns.author`, `paraMarkIns.date`
+and `paraMarkIns.id`, or with the `paraMarkDel` prefix. Section, table, row
+and cell formatting changes use `sectPrChange`, `tblPrChange`, `trPrChange`
+and `tcPrChange` respectively with the same three suffixes. Their prefixed
+IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
+the current formatting alone would lose previous settings.
 
-Set `action` to `accept` or `reject` on `/revision[N]` to review one
-DOCX change, or on `/revision` to review the main story atomically.
+Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
+to review one DOCX change, or on `/revision` to review the main story atomically.
+The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
+works with `get` and as a review target in single commands, batches and
+transactions. Keep the XML names and their casing exactly
+as returned. Read the path again after edits that shift positions.
+For example, `query revision[@author=Ada][@type=del]` finds Ada's deletions.
+Setting `revision.action=reject` on `/revision[@author=Ada][@type=del]`
+rejects them together. Both author filters ignore case. A single `get` by
+author still requires a unique, exact match.
 Removing a paragraph mark joins adjacent paragraphs in the same story. The
 join keeps the first paragraph's formatting if it retains any content. If the
 first paragraph is fully removed, the following paragraph keeps its own formatting.
@@ -539,11 +556,15 @@ URI. These properties go beyond its size, crop and placement:
 
 | Property | Use | Value |
 | --- | --- | --- |
+| `id` | get | the picture's drawing identifier in Word |
+| `contentType` | get | the embedded image's MIME type, such as `image/png` |
+| `fileSize` | get | the embedded image's uncompressed size in bytes |
 | `decorative` | add, set, get | `true` tells screen readers to skip the picture |
 | `link` | add, get | the address a click opens, or `#` and a bookmark name |
 | `effectExtent` | add | `left,top,right,bottom` in EMUs, the space effects take around the picture |
 | `fallback` | add | a PNG, JPEG or other raster image for readers that cannot show the SVG image in `src` |
 
+For SVG pictures, `contentType` and `fileSize` describe the raster fallback.
 An SVG picture without a `fallback` is transparent in readers that do not
 support SVG. Replacing its `src` later takes a raster image and removes the
 SVG image from the picture.

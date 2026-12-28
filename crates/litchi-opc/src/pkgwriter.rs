@@ -636,22 +636,6 @@ fn write_preserved<'w>(
     {
         return Ok(PreservationWrite::Fallback(writer));
     }
-    if topology_add
-        && provenance
-            .members
-            .iter()
-            .zip(entries)
-            .any(|(member, indexed_entry)| {
-                preservation_member_name(member, indexed_entry).is_none()
-                    || matches!(&member.kind, SourceMemberKind::Unknown)
-            })
-    {
-        // Appending generated entries after a source member whose identity is
-        // not modeled would silently change an opaque archive topology. The
-        // caller turns this fallback into a typed capability error for owned
-        // sources; only new or borrowed packages may use the full writer.
-        return Ok(PreservationWrite::Fallback(writer));
-    }
     if topology_add {
         let mut member_names = HashSet::new();
         member_names
@@ -664,6 +648,13 @@ fn write_preserved<'w>(
             let Some(name) = preservation_member_name(member, indexed_entry) else {
                 return Ok(PreservationWrite::Fallback(writer));
             };
+            // Empty ZIP directories have no OPC identity. Copy their records
+            // unchanged, but never append beside an opaque payload.
+            if matches!(member.kind, SourceMemberKind::Unknown)
+                && !(name.ends_with('/') && indexed_entry.uncompressed_size() == 0)
+            {
+                return Ok(PreservationWrite::Fallback(writer));
+            }
             // The output leaves out the members of removed parts, so a new
             // part can have such a name in another case.
             if omitted_ids.contains(&indexed_entry.id()) {
@@ -755,7 +746,7 @@ fn write_preserved<'w>(
                 }
             }
         }
-        if has_final_member_prefix_conflict(&final_member_names) {
+        if has_final_member_prefix_conflict(&final_member_names, &member_names) {
             return Ok(PreservationWrite::Fallback(writer));
         }
 
@@ -1089,8 +1080,12 @@ fn insert_final_member_name(
     Ok(names.insert(name))
 }
 
-fn has_final_member_prefix_conflict(names: &HashSet<String>) -> bool {
-    for name in names {
+fn has_final_member_prefix_conflict(names: &HashSet<String>, source: &HashSet<String>) -> bool {
+    // A new file must not shadow a retained directory or any of its parents.
+    for name in names
+        .iter()
+        .chain(source.iter().filter(|s| s.ends_with('/')))
+    {
         for (index, byte) in name.as_bytes().iter().enumerate().skip(1) {
             if *byte != b'/' {
                 continue;

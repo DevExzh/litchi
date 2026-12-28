@@ -465,7 +465,7 @@ pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 /// `compatMode` (bool): presentation in pptx.
 pub const COMPAT_MODE: PropKey<bool> = PropKey::new("compatMode");
 
-/// `contentType` (string): ole, picture in docx, ods, xls, xlsb, xlsx.
+/// `contentType` (string): audio, media, ole, picture, video in docx, ods, pptx, xls, xlsb, xlsx.
 pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
 /// `contextualSpacing` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -522,7 +522,7 @@ pub const CUSTOM_STYLE: PropKey<bool> = PropKey::new("customStyle");
 /// `customWidth` (bool, read only): column in xls, xlsb, xlsx.
 pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 
-/// `data` (string): chart, table in docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
+/// `data` (string): chart, table in doc, docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
 /// `dataCaption` (string, read only): pivottable in xls, xlsb, xlsx.
@@ -729,7 +729,7 @@ pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
 /// `fieldType` (string): field in doc, docx, odm, odt, oth, rtf.
 pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
 
-/// `fileSize` (int, read only): ole, picture in docx, ods, xls, xlsb, xlsx.
+/// `fileSize` (int, read only): audio, media, ole, picture, video in docx, ods, pptx, xls, xlsb, xlsx.
 pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
 /// `fill` (color | string): cell, conditionalFormatting, heading, paragraph, placeholder, range, run, shape, tc, textbox in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -1242,7 +1242,7 @@ pub const MAX_COLOR: PropKey<Color> = PropKey::new("maxColor");
 /// `maxLength` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const MAX_LENGTH: PropKey<i64> = PropKey::new("maxLength");
 
-/// `mediaType` (string, read only): audio, frame, video in odi, odp.
+/// `mediaType` (string, read only): audio, frame, media, picture, video in odi, odp, pptx.
 pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
 /// `mergeAnchor` (bool, read only): cell in numbers, ods, xls, xlsb, xlsx.
@@ -1307,6 +1307,9 @@ pub const NAME: PropKey<Text> = PropKey::new("name");
 
 /// `nameRef` (string, read only): series in docx, odp, pptx, xls, xlsb, xlsx.
 pub const NAME_REF: PropKey<Text> = PropKey::new("nameRef");
+
+/// `nativePath` (string, read only): revision in docx.
+pub const NATIVE_PATH: PropKey<Text> = PropKey::new("nativePath");
 
 /// `negative` (bool): sparkline in xlsb, xlsx.
 pub const NEGATIVE: PropKey<bool> = PropKey::new("negative");
@@ -2433,6 +2436,14 @@ pub mod audio {
     /// Declared by pptx.
     pub const AUTO_PLAY: PropKey<bool> = PropKey::new("autoPlay");
 
+    /// `contentType` (string, read only), scoped to the `audio` element.
+    /// Declared by pptx.
+    pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
+    /// `fileSize` (int, read only), scoped to the `audio` element.
+    /// Declared by pptx.
+    pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
+
     /// `flipH` (bool, read only), scoped to the `audio` element.
     /// Declared by pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
@@ -2450,7 +2461,7 @@ pub mod audio {
     pub const LOOP: PropKey<bool> = PropKey::new("loop");
 
     /// `mediaType` (string, read only), scoped to the `audio` element.
-    /// Declared by odp.
+    /// Declared by odp, pptx.
     pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `mimeType` (string, read only), scoped to the `audio` element.
@@ -7003,6 +7014,14 @@ pub mod media {
     /// Declared by pptx.
     pub const AUTO_PLAY: PropKey<bool> = PropKey::new("autoPlay");
 
+    /// `contentType` (string, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
+    /// `fileSize` (int, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
+
     /// `flipH` (bool, read only), scoped to the `media` element.
     /// Declared by pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
@@ -7018,6 +7037,10 @@ pub mod media {
     /// `loop` (bool), scoped to the `media` element.
     /// Declared by pptx.
     pub const LOOP: PropKey<bool> = PropKey::new("loop");
+
+    /// `mediaType` (string, read only), scoped to the `media` element.
+    /// Declared by pptx.
+    pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `name` (string), scoped to the `media` element.
     /// Declared by odp, ppt, pptx.
@@ -7202,8 +7225,8 @@ pub mod namedrange {
     /// Declared by xls, xlsb, xlsx.
     pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 
-    /// `hidden` (bool, read only), scoped to the `namedrange` element.
-    /// Declared by xlsb.
+    /// `hidden` (bool), scoped to the `namedrange` element.
+    /// Declared by xlsb, xlsx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `namedrange` element.
@@ -7539,6 +7562,34 @@ pub mod paper_src {
 
     /// `paperSrc.other` (int): section in doc, docx, rtf.
     pub const OTHER: PropKey<i64> = PropKey::new("paperSrc.other");
+}
+
+/// The `paraMarkDel.*` properties.
+pub mod para_mark_del {
+    use super::*;
+
+    /// `paraMarkDel.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("paraMarkDel.author");
+
+    /// `paraMarkDel.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("paraMarkDel.date");
+
+    /// `paraMarkDel.id` (int, read only): revision in docx.
+    pub const ID: PropKey<i64> = PropKey::new("paraMarkDel.id");
+}
+
+/// The `paraMarkIns.*` properties.
+pub mod para_mark_ins {
+    use super::*;
+
+    /// `paraMarkIns.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("paraMarkIns.author");
+
+    /// `paraMarkIns.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("paraMarkIns.date");
+
+    /// `paraMarkIns.id` (int, read only): revision in docx.
+    pub const ID: PropKey<i64> = PropKey::new("paraMarkIns.id");
 }
 
 /// The `paragraph.*` properties.
@@ -8194,7 +8245,7 @@ pub mod picture {
     pub const COMPRESSION_STATE: PropKey<tokens::picture::CompressionState> = PropKey::new("compressionState");
 
     /// `contentType` (string, read only), scoped to the `picture` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// Declared by docx, ods, pptx, xls, xlsb, xlsx.
     pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
     /// `contrast` (int | number), scoped to the `picture` element.
@@ -8234,7 +8285,7 @@ pub mod picture {
     pub const FALLBACK: PropKey<Text> = PropKey::new("fallback");
 
     /// `fileSize` (int, read only), scoped to the `picture` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// Declared by docx, ods, pptx, xls, xlsb, xlsx.
     pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
     /// `flip` (string), scoped to the `picture` element.
@@ -8298,7 +8349,7 @@ pub mod picture {
     pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
 
     /// `id` (int, read only), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// Declared by docx, ppt, pptx.
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `line` (string), scoped to the `picture` element.
@@ -8328,6 +8379,10 @@ pub mod picture {
     /// `link` (string), scoped to the `picture` element.
     /// Declared by docx, odp, ppt, pptx.
     pub const LINK: PropKey<Text> = PropKey::new("link");
+
+    /// `mediaType` (string, read only), scoped to the `picture` element.
+    /// Declared by pptx.
+    pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `name` (string), scoped to the `picture` element.
     /// Declared by docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -9730,6 +9785,9 @@ pub mod reply {
 pub mod revision {
     use super::*;
 
+    /// `revision.beforeLost` (bool, read only): revision in docx.
+    pub const BEFORE_LOST: PropKey<bool> = PropKey::new("revision.beforeLost");
+
     /// `action` (enum), scoped to the `revision` element.
     /// Declared by doc, docx.
     pub const ACTION: PropKey<tokens::revision::Action> = PropKey::new("action");
@@ -9749,6 +9807,10 @@ pub mod revision {
     /// `id` (int, read only), scoped to the `revision` element.
     /// Declared by docx.
     pub const ID: PropKey<i64> = PropKey::new("id");
+
+    /// `nativePath` (string, read only), scoped to the `revision` element.
+    /// Declared by docx.
+    pub const NATIVE_PATH: PropKey<Text> = PropKey::new("nativePath");
 
     /// `start` (int, read only), scoped to the `revision` element.
     /// Declared by doc.
@@ -10342,6 +10404,20 @@ pub mod sdt {
     /// `date.storeMappedDataAs` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const STORE_MAPPED_DATA_AS: PropKey<Text> = PropKey::new("date.storeMappedDataAs");
+}
+
+/// The `sectPrChange.*` properties.
+pub mod sect_pr_change {
+    use super::*;
+
+    /// `sectPrChange.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("sectPrChange.author");
+
+    /// `sectPrChange.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("sectPrChange.date");
+
+    /// `sectPrChange.id` (string, read only): revision in docx.
+    pub const ID: PropKey<Text> = PropKey::new("sectPrChange.id");
 }
 
 /// The `section.*` properties.
@@ -12792,7 +12868,7 @@ pub mod table {
     pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
     /// `data` (string), scoped to the `table` element.
-    /// Declared by docx, keynote, pages, pptx, rtf.
+    /// Declared by doc, docx, keynote, pages, pptx, rtf.
     pub const DATA: PropKey<Text> = PropKey::new("data");
 
     /// `description` (string), scoped to the `table` element.
@@ -12844,7 +12920,7 @@ pub mod table {
     pub const LAST_ROW: PropKey<bool> = PropKey::new("lastRow");
 
     /// `layout` (enum), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const LAYOUT: PropKey<tokens::table::Layout> = PropKey::new("layout");
 
     /// `mergeCount` (int, read only), scoped to the `table` element.
@@ -12950,6 +13026,20 @@ pub mod table {
     /// `border.vertical` (string), scoped to the `table` element.
     /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
+}
+
+/// The `tblPrChange.*` properties.
+pub mod tbl_pr_change {
+    use super::*;
+
+    /// `tblPrChange.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("tblPrChange.author");
+
+    /// `tblPrChange.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("tblPrChange.date");
+
+    /// `tblPrChange.id` (string, read only): revision in docx.
+    pub const ID: PropKey<Text> = PropKey::new("tblPrChange.id");
 }
 
 /// The `tc.*` properties.
@@ -13151,6 +13241,20 @@ pub mod tc {
     /// `textOutline.width` (string), scoped to the `tc` element.
     /// Declared by pptx.
     pub const WIDTH: PropKey<Text> = PropKey::new("textOutline.width");
+}
+
+/// The `tcPrChange.*` properties.
+pub mod tc_pr_change {
+    use super::*;
+
+    /// `tcPrChange.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("tcPrChange.author");
+
+    /// `tcPrChange.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("tcPrChange.date");
+
+    /// `tcPrChange.id` (string, read only): revision in docx.
+    pub const ID: PropKey<Text> = PropKey::new("tcPrChange.id");
 }
 
 /// The `textOutline.*` properties.
@@ -13596,6 +13700,20 @@ pub mod tr {
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 }
 
+/// The `trPrChange.*` properties.
+pub mod tr_pr_change {
+    use super::*;
+
+    /// `trPrChange.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("trPrChange.author");
+
+    /// `trPrChange.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("trPrChange.date");
+
+    /// `trPrChange.id` (string, read only): revision in docx.
+    pub const ID: PropKey<Text> = PropKey::new("trPrChange.id");
+}
+
 /// The `trendline.*` properties.
 pub mod trendline {
     use super::*;
@@ -13627,6 +13745,14 @@ pub mod video {
     /// Declared by pptx.
     pub const AUTO_PLAY: PropKey<bool> = PropKey::new("autoPlay");
 
+    /// `contentType` (string, read only), scoped to the `video` element.
+    /// Declared by pptx.
+    pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
+
+    /// `fileSize` (int, read only), scoped to the `video` element.
+    /// Declared by pptx.
+    pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
+
     /// `flipH` (bool, read only), scoped to the `video` element.
     /// Declared by pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
@@ -13644,7 +13770,7 @@ pub mod video {
     pub const LOOP: PropKey<bool> = PropKey::new("loop");
 
     /// `mediaType` (string, read only), scoped to the `video` element.
-    /// Declared by odp.
+    /// Declared by odp, pptx.
     pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
     /// `mimeType` (string, read only), scoped to the `video` element.

@@ -60,9 +60,16 @@ fn main() -> litchi::Result<()> {
     let deck = deck.add("/slide[1]", text_box)?.file;
     assert_eq!(deck.presentation()?.slide_count()?, 1);
     assert!(deck.text()?.contains("Welcome"));
+    let copy = deck.add("/", NewNode::copy_from("/slide[1]"))?;
+    assert_eq!(copy.path.to_string(), "/slide[2]");
     Ok(())
 }
 ```
+
+In PPTX, `NewNode::copy_from` takes a path in the same presentation.
+Add a slide under `/` or a top-level drawing under the destination slide.
+Properties passed with `prop` apply to the copy. See
+[copying slides and drawings](../cli.md#copy-slides-and-drawings-in-a-pptx-presentation).
 
 For PPTX, `layout` takes a layout's name, a layout type such as `blank`,
 `title` or `titleOnly`, or a position counted from 1. An exact name wins, then
@@ -690,6 +697,12 @@ Set text, click actions and extended formatting in separate requests on
 existing objects. Replacing a paragraph rebuilds its runs, and replacing
 a click action can discard custom content nested inside the action.
 Set a picture's `name` when adding it.
+
+On a PPTX slide, `mediaType` identifies a `picture`, `audio` or `video`.
+Read `contentType` for the MIME type and `fileSize` for the uncompressed
+byte count. For a video, `/slide[1]/picture[1]` describes the poster
+image and `/slide[1]/video[1]` describes the clip. The `audio` and `media`
+paths also describe the clip. Only embedded files have a type and size.
 
 For a text frame, `margin` takes
 one length or four comma-separated lengths in left, top, right, bottom order.
