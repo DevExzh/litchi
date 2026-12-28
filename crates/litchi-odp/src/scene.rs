@@ -115,6 +115,7 @@ litchi_odf_common::odf_keyword_enum! {
 pub struct Scene {
     inline: Vec<scan::Piece>,
     pub(crate) pages: Vec<Page>,
+    pub(crate) direct: Option<Vec<Range<usize>>>,
     pub(crate) prefixes: Prefixes,
     /// Where an inserted page goes when the body has no page yet: just
     /// before the end tag of `office:presentation`.
