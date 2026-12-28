@@ -1245,7 +1245,6 @@ fn formula_error(error: litchi_xls::package::edit::Error) -> Error {
             Error::new(Code::UnsupportedProperty, reason.clone())
                 .with_format(FileFormat::Xls)
                 .with_property_wire("formula")
-                .with_suggestion("use a cell range or defined name in this workbook")
         },
         Native::CellValues(litchi_xls::Error::InvalidFormula(reason)) => {
             Error::new(Code::InvalidValue, reason.clone())

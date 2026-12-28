@@ -254,3 +254,17 @@ fn shifting_inputs_keeps_future_functions_and_name_bindings() {
         before
     );
 }
+
+#[test]
+fn unsupported_functions_do_not_suggest_a_different_reference() {
+    let source = fixture(None, 0.0, false);
+    for formula in ["SEQUENCE(3)", "LET(x,1,x+1)", "UnknownRate+1"] {
+        let error = set(&source, formula).unwrap_err();
+        assert_eq!(error.property_wire(), Some("FoRmUlA"));
+        assert_ne!(
+            error.suggestion(),
+            Some("use a cell range or defined name in this workbook"),
+            "{formula}"
+        );
+    }
+}
