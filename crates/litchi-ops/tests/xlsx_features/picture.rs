@@ -347,7 +347,7 @@ fn unformatted_picture_in_a_strict_drawing_can_be_formatted_later() {
 }
 
 #[test]
-fn picture_anchors_follow_worksheet_merges() {
+fn picture_anchor_paths_follow_the_drawing_markers() {
     use litchi_ops::Key;
     let file = workbook()
         .set("/Sheet1/B2:C4", props! {Key::wire("merge")=>true})
@@ -371,11 +371,10 @@ fn picture_anchors_follow_worksheet_merges() {
             prop(&copy, path, "anchoredTo").as_deref(),
             Some("/Sheet1/B2:C4")
         );
-        assert_eq!(prop(&copy, path, "mergeAnchor").as_deref(), Some("true"));
         assert_eq!(
-            prop(&copy, "/Sheet1/picture[2]", "mergeAnchor").as_deref(),
-            Some("false")
+            prop(&copy, "/Sheet1/picture[2]", "anchoredTo").as_deref(),
+            Some("/Sheet1/D1:F5")
         );
-        assert_eq!(copy.query("picture[mergeAnchor=true]").unwrap().count(), 1);
+        assert_eq!(copy.query("picture[anchoredTo~=D1]").unwrap().count(), 1);
     }
 }

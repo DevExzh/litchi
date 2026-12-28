@@ -498,9 +498,8 @@ code such as `0.00%`, or a cell format keyword such as `date`. Supply a
 `width` in the same edit if the column has no stored width. Existing
 cells with their own styles keep them.
 
-On a worksheet picture, `anchoredTo` gives the cell or range path and
-`mergeAnchor` identifies a merged region. Absolute positions have no
-cell address. Set `src` to replace the image file.
+On a worksheet picture, `anchoredTo` gives the cell or range path
+from the drawing markers. Absolute positions have no cell address. Set `src` to replace the image file.
 
 | Property | Value |
 |---|---|

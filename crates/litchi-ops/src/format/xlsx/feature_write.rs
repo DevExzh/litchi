@@ -598,7 +598,7 @@ impl Xlsx {
                     limits.max_snapshot_bytes(),
                 )?));
             },
-            Data::Drawing(..) => {
+            Data::Drawing(_) => {
                 let kind = if feature.kind == Kind::Picture {
                     ElementKind::Picture
                 } else {

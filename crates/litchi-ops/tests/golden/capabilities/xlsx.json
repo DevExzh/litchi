@@ -5279,12 +5279,6 @@
           "add": false,
           "set": false,
           "get": true
-        },
-        "mergeAnchor": {
-          "type": "bool",
-          "add": false,
-          "set": false,
-          "get": true
         }
       },
       "predicates": {
