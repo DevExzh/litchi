@@ -327,3 +327,33 @@ fn vertical_bands_count_cells_after_spans_and_grid_offsets() {
         }
     }
 }
+
+#[test]
+fn repeated_headers_precede_the_first_row_band() {
+    let header = "<w:trPr><w:tblHeader/></w:trPr>";
+    let row = |properties: &str| {
+        format!("<w:tr>{properties}<w:tc><w:p><w:r><w:t>Y</w:t></w:r></w:p></w:tc></w:tr>")
+    };
+    let file = document(
+        &format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Bands"/><w:tblLook w:val="0420"/></w:tblPr>{}{}</w:tbl>"#,
+            row(header).repeat(2),
+            row("").repeat(3)
+        ),
+        r#"<w:style w:type="table" w:styleId="Bands"><w:tblPr><w:tblStyleRowBandSize w:val="1"/></w:tblPr>
+        <w:tblStylePr w:type="firstRow"><w:rPr><w:color w:val="770000"/></w:rPr></w:tblStylePr>
+        <w:tblStylePr w:type="band1Horz"><w:rPr><w:color w:val="330000"/></w:rPr></w:tblStylePr>
+        <w:tblStylePr w:type="band2Horz"><w:rPr><w:color w:val="440000"/></w:rPr></w:tblStylePr></w:style>"#,
+    );
+    for (i, color) in ["#770000", "#770000", "#330000", "#440000", "#330000"]
+        .iter()
+        .enumerate()
+    {
+        assert_value(
+            &file,
+            &format!("/body/tbl[1]/tr[{}]/tc[1]/p[1]", i + 1),
+            "effective.color",
+            color,
+        );
+    }
+}

@@ -8,7 +8,8 @@ use crate::properties::{self, Table};
 pub struct Cell<'a> {
     /// The table's direct properties.
     pub table: &'a Table,
-    /// Row index and row count.
+    /// Row index and count for styling. Leading repeated headers share
+    /// the first position when the first-row style is active.
     pub row: (usize, usize),
     /// Cell index and cell count within the row, independent of grid spans.
     pub column: (usize, usize),
