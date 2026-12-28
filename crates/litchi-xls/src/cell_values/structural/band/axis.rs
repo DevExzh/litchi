@@ -47,6 +47,51 @@ fn stale() -> Error {
     }
 }
 
+// The low seven bytes identify the column, row and sheet (at most
+// 32 bits for a sheet index in a BIFF stream). For results without
+// String records use the high byte for a marker, the calculation bit
+// and the number of low zero bytes omitted from the little-endian value.
+// A zero high byte keeps the original layout, including old patches.
+fn save(out: &mut Vec<u8>, key: u64, value: &[u8], string: &[u8]) {
+    let mut header = key.to_le_bytes();
+    let flag = value[8] & 1;
+    if string.is_empty() {
+        let zeros = value[..8].iter().take_while(|&&n| n == 0).count();
+        header[7] = 0x80 | (zeros as u8) << 1 | flag;
+        out.extend_from_slice(&header);
+        out.extend_from_slice(&value[zeros..8]);
+    } else {
+        out.extend_from_slice(&header);
+        out.extend_from_slice(&(string.len() as u32).to_le_bytes());
+        out.extend_from_slice(&value[..8]);
+        out.push(flag);
+        out.extend_from_slice(string);
+    }
+}
+
+fn restore_value(input: &mut &[u8]) -> Result<Vec<u8>> {
+    let (header, rest) = input.split_at_checked(8).ok_or_else(stale)?;
+    let tag = header[7];
+    if tag == 0 {
+        let len = binary::read_u32_le_at(rest, 0)? as usize;
+        let (value, remaining) = rest[4..]
+            .split_at_checked(9usize.saturating_add(len))
+            .ok_or_else(stale)?;
+        *input = remaining;
+        return Ok(value.to_vec());
+    }
+    if !(0x80..=0x91).contains(&tag) {
+        return Err(stale());
+    }
+    let zeros = usize::from((tag & 0x7f) >> 1);
+    let (bytes, remaining) = rest.split_at_checked(8 - zeros).ok_or_else(stale)?;
+    *input = remaining;
+    let mut value = vec![0; 9];
+    value[zeros..8].copy_from_slice(bytes);
+    value[8] = tag & 1;
+    Ok(value)
+}
+
 impl Caches {
     pub(in crate::cell_values::structural) fn write(
         &self,
@@ -170,37 +215,22 @@ impl Caches {
             let key = |a: Area| {
                 ((index as u64) << 24) | (u64::from(a.first_row) << 8) | u64::from(a.first_column)
             };
-            // Already empty and flagged results need no undo bytes. On
-            // replay only entries explicitly saved for this cell are restored.
-            if p[6..14] == results::empty()
-                && p[14] & 1 != 0
-                && !input.starts_with(&key(point).to_le_bytes())
-            {
+            let saved = input.starts_with(&key(point).to_le_bytes()[..7]);
+            let empty = p[6..14] == results::empty() && p[14] & 1 != 0;
+            if empty && !saved {
                 continue;
             }
             let value = if plan.forward.is_empty() {
                 let string = results::string_records(records, i).map_or(&[][..], |r| &bytes[r]);
-                plan.inverse.extend_from_slice(&key(to).to_le_bytes());
-                plan.inverse
-                    .extend_from_slice(&(string.len() as u32).to_le_bytes());
-                plan.inverse.extend_from_slice(&p[6..14]);
-                plan.inverse.push(p[14] & 1);
-                plan.inverse.extend_from_slice(string);
-                let mut empty = results::empty().to_vec();
-                empty.push(1);
-                empty
+                save(&mut plan.inverse, key(to), &p[6..15], string);
+                let mut value = results::empty().to_vec();
+                value.push(1);
+                value
             } else {
-                let (header, rest) = input.split_at_checked(12).ok_or_else(stale)?;
-                if header[..8] != key(point).to_le_bytes()
-                    || p[6..14] != results::empty()
-                    || p[14] & 1 == 0
-                {
+                if !saved || !empty {
                     return Err(stale());
                 }
-                let len = binary::read_u32_le_at(header, 8)? as usize;
-                let (value, remaining) = rest.split_at_checked(9 + len).ok_or_else(stale)?;
-                input = remaining;
-                value.to_vec()
+                restore_value(&mut input)?
             };
             plan.entries.insert((sheet, cell), value);
         }
@@ -263,4 +293,24 @@ pub(in crate::cell_values::structural) fn apply(
         return Err(stale());
     }
     Ok(())
+}
+
+#[test]
+fn compact_and_legacy_results_replay_together() {
+    let old = [0; 21];
+    let mut bytes = old.to_vec();
+    for (n, bits) in [0, 4f64.to_bits(), u64::MAX].into_iter().enumerate() {
+        let mut value = bits.to_le_bytes().to_vec();
+        value.push(1);
+        save(&mut bytes, n as u64, &value, &[]);
+    }
+    assert!(bytes.len() < 21 + 3 * 16);
+    let mut input = bytes.as_slice();
+    assert_eq!(restore_value(&mut input).unwrap(), [0; 9]);
+    for bits in [0, 4f64.to_bits(), u64::MAX] {
+        let restored = restore_value(&mut input).unwrap();
+        assert_eq!(restored[..8], bits.to_le_bytes());
+        assert_eq!(restored[8], 1);
+    }
+    assert!(input.is_empty());
 }

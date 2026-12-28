@@ -58,3 +58,23 @@ fn text_len(value: &Value) -> usize {
         _ => 0,
     }
 }
+
+pub(super) fn inverse_error(error: litchi_core::patch::PatchError, has_results: bool) -> Error {
+    use litchi_core::patch::{JsonLimitKind, PatchError};
+    if has_results
+        && matches!(
+            error,
+            PatchError::JsonLimit {
+                kind: JsonLimitKind::OutputBytes | JsonLimitKind::PayloadBytes,
+                ..
+            }
+        )
+    {
+        return Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedOperation,
+            "edit cells",
+            "too many formula results change for one XLS undo patch. Move fewer lines or make this edit in Excel",
+        );
+    }
+    super::patch_error(error)
+}
