@@ -53,6 +53,14 @@ fn source() -> Vec<u8> {
     writer.build().unwrap().to_bytes().unwrap()
 }
 
+fn word_review() -> File {
+    litchi_ops::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/microsoft-office/word/word-review-controls.doc"),
+    )
+    .unwrap()
+}
+
 fn text(file: &File, path: &str) -> String {
     file.get(path)
         .unwrap()
@@ -135,7 +143,7 @@ fn edits_beside_a_deletion_keep_the_original_mark() {
     let p = "/body/p[1]";
     let assign = |value| set(p, Props::from_wire([("text", value)]));
     assert_eq!(
-        file.apply(&assign("A😀rightnew"))
+        file.apply(assign("A😀rightnew"))
             .unwrap()
             .file()
             .to_bytes()
@@ -143,7 +151,7 @@ fn edits_beside_a_deletion_keep_the_original_mark() {
         bytes
     );
     for value in ["B😀rightnew", "A😀longernew", "A😀+rightnew", "togethernew"] {
-        let changed = file.apply(&assign(value)).unwrap();
+        let changed = file.apply(assign(value)).unwrap();
         assert_eq!(text(changed.file(), p), value);
         assert_eq!(text(changed.file(), "/revision[1]"), "gone😀");
     }
@@ -187,11 +195,7 @@ fn edits_beside_a_deletion_keep_the_original_mark() {
 
 #[test]
 fn a_shared_save_id_does_not_make_a_replacement_a_move() {
-    let file = litchi_ops::open(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../test-data/microsoft-office/word/word-review-controls.doc"),
-    )
-    .unwrap();
+    let file = word_review();
     assert_eq!(file.query("revision[@type=del]").unwrap().count(), 1);
     assert_eq!(text(&file, "/revision[3]"), "REVIEW_DELETE_003");
     assert!(!file.text().unwrap().contains("REVIEW_DELETE_003"));
@@ -239,4 +243,34 @@ fn bookmark_uses_the_visible_occurrence_after_a_deletion() {
     let package = litchi_doc::Package::from_bytes(&marked.file.to_bytes().unwrap()).unwrap();
     let mark = &package.document().bookmarks().unwrap()[0];
     assert_eq!((mark.start, mark.end), (9, 15));
+}
+
+#[test]
+fn warning_keeps_the_other_property_in_either_order() {
+    use litchi_ops::{
+        ItemResult,
+        batch::{Options, Unsupported},
+    };
+    let file = word_review();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        for properties in [
+            [("TeXt", "overwrite"), ("markRPr.bold", "true")],
+            [("markRPr.bold", "true"), ("TeXt", "overwrite")],
+        ] {
+            let item = set("/body/p[4]", Props::from_wire(properties));
+            let result = file.batch_with(&[item], &options).unwrap();
+            let ItemResult::Applied(applied) = &result.value()[0] else {
+                panic!("expected a warning")
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some("TeXt"));
+            let p = result.file().get("/body/p[4]").unwrap();
+            assert!(
+                p.view()
+                    .format()
+                    .unwrap()
+                    .any(|v| v.key() == "markRPr.bold" && v.to_string() == "true")
+            );
+        }
+    }
 }
