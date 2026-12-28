@@ -681,14 +681,14 @@
         },
         "paperSize": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "fitToPage": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "rowBreaks": {
@@ -2817,6 +2817,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "preset": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         },
         "catAxisVisible": {
           "type": "bool",

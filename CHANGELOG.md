@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOC styles now support editing and replaying gallery visibility, priority, locking, vertical alignment, shading, line spacing, grid snapping and paragraph direction.
+- DOCX, PPTX, XLSX and XLSB charts accept seven named style presets on add and set. Explicit properties override the preset in either order.
+- XLSX workbooks gain an Office theme on the first colour or font edit. Sheets accept paper size and fit-to-page dimensions alongside margins, print titles and view settings. Dumps replay theme colours, fonts and page setup.
 - PPTX tables support resizing and splitting merged cells, inserting and deleting rows and columns through merges, proportional table resizing, and setting cell text together with borders and paragraph formatting.
 - Excel now displays ODS comparison and formula rules, including overlapping and disjoint ranges. Rule edits preserve shared formatting and the original formula text, even in repeated conditions. Moving or removing a rule restores the original cell style. Litchi warns when an edit removes another rule’s Excel formatting.
 - DOCX cells accept `shd` and `shading` as aliases for `fill`. Runs and styles also accept `shd`. Cell text and vertical alignment can change together. Dumps preserve cell shading when it fits alongside the table layout.
@@ -19,6 +22,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
 - XLSX dumps replay row and column bands, merges, notes, frozen panes, margins, print titles, page breaks, sheet protection, and supported filters, named ranges and validations. For external formulas, dumps warn and keep cached values when available. Best-effort batches accept long runs of plain cells.
+- XLS users can insert cells by shifting right or down and delete cells by shifting left or up, with formulas and references adjusted across worksheets.
 - XLS users can insert sized or hidden rows and columns, edit named range scopes and comments, add typed cells with hyperlinks, read array formula ranges, create hidden sheets and control validation dropdowns.
 - XLSX users can sort and filter PivotTables, display percentages and running totals, repeat or merge labels, and separate row groups with blank lines.
 - Subtotal captions of XLSX and XLSB PivotTables now show dates as Excel does when a column mixes dates with other values.
@@ -33,6 +37,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPT users can insert formatted text runs before or after a run or line break without extending a neighboring hyperlink.
 - PPT users can add paragraphs with alignment, level, indents, tabs, spacing and lists, set the direction and language of speaker notes, add slides with a background, transition and timing, and add shapes with links and screen tips. Assigning the displayed text preserves blank paragraphs and tabs. Text animations follow surviving characters and paired paragraphs. Removing an effect reports the slide, shape and a sample of its old text. A batch can change a title and remove the slide.
 - RTF users can add, format, edit, remove and replay default, first-page and even-page headers and footers in every section, change the text of existing footnotes and endnotes, and remove them. The character formatting of text in a named paragraph style, as in most headers from Word, cannot be changed in place yet.
+- RTF users can add and edit footnotes, endnotes, comments, lists, headers and footers, insert page, column and line breaks, and edit styled text beside fields. Dumps retain section settings, table alignment and indentation. They warn about unsupported section boundaries, list formats, cell line breaks and objects omitted to fit replay limits. Best-effort replay keeps numbered text and note anchors in large documents, and batch warnings identify the affected property.
+- RTF users can edit pagination on styled and numbered paragraphs, read list number formats and start paragraphs with right-to-left text. Table indents take precedence over padding changes. Replacing or deleting Unicode text preserves the surrounding formatting. Replay keeps text directly after tables, accepts large batches of formatted paragraphs and reports skipped numbering properties. Best-effort replay keeps valid paragraphs even when many commands fail. Adding headers and footers with different fonts or colors is faster.
 - PPTX dumps rebuild simple tables with column widths, uniform row heights, standard styles and alternative text. Dumps skip tables that would prevent later drawings from replaying. Warnings count omitted tables and lost properties, including formatting, merges, uneven heights and frame actions, and identify the first affected table. Batches can add formatted text boxes after inserting slides, and equation queries run faster on dense slides.
 - PPTX users can group shapes, pictures, charts and connectors with `add --type group`, take a group apart with `ungroup`, and read and set the `x`, `y`, `width` and `height` of equations. New notes pages show the slide, and formatting a paragraph also formats its end, so that PowerPoint no longer reports mixed formats.
 - XLSB users can read and query pivot table sources, fields, values, layout, styles and totals. Dumps and conversion to XLS or XLSX report omitted pivot tables.
@@ -928,6 +934,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
+- XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
 - Adding shapes to older PPT files preserves document record order. PPT conversions keep WAV files with trailing data or streaming headers, retain intact sounds beside damaged ones and report inconsistent G.711 headers.
 - Saved ODS patches for conditional formatting, validation, sheet and drawing edits can be loaded, applied and undone.
 - `VLOOKUP` and `HLOOKUP` evaluate to `#N/A`, as in Excel, when the value is missing and the column or row number is too large. An error as the value to look for is then returned itself.

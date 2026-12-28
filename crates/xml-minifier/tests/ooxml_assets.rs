@@ -156,9 +156,10 @@ fn assets() -> Vec<Asset> {
             "../../litchi-xlsb/src/host/resources/docProps/core.xml",
             "xlsb/resources/docProps/core.xml"
         ),
-        asset!(
-            "../../litchi-xlsb/src/host/resources/theme/theme1.xml",
-            "xlsb/resources/theme/theme1.xml"
+        asset_at!(
+            "../../litchi-drawingml/src/theme/resources/theme/theme1.xml",
+            "drawingml/resources/theme/theme1.xml",
+            "../litchi-drawingml/src/theme/resources/generated/theme/theme1.xml"
         ),
         asset!(
             "../../litchi-xlsx/src/package/resources/docProps/app.xml",
@@ -179,10 +180,6 @@ fn assets() -> Vec<Asset> {
         asset!(
             "../../litchi-xlsx/src/package/resources/styles.xml",
             "xlsx/resources/styles.xml"
-        ),
-        asset!(
-            "../../litchi-xlsx/src/package/resources/theme/theme1.xml",
-            "xlsx/resources/theme/theme1.xml"
         ),
         asset!(
             "../../litchi-xlsx/src/package/resources/workbook.xml",
