@@ -140,21 +140,24 @@ fn charge((mut main, mut spent): (usize, usize), items: &[BatchItem<'_>]) -> (us
 
 /// Charge the ordinary commands once. Commit each optional table only if
 /// the final story import still fits after it in both replay modes.
-pub(super) fn room_for_tables(out: &super::Out) -> impl FnMut(&[BatchItem<'_>]) -> bool + use<> {
+/// Only a table that would fit without the import can justify a retry.
+pub(super) fn room_for_tables(
+    out: &super::Out,
+) -> impl FnMut(&[BatchItem<'_>], &mut bool) -> bool + use<> {
     let limits = SemanticLimits::default();
     let (imports, bytes) = out
         .docx_stories
         .as_ref()
         .map_or((0, 0), |s| (1 + usize::from(s.even), s.bytes()));
-    let mut room = limits
-        .max_operations()
-        .saturating_sub(out.items.len() + imports);
+    let mut room = limits.max_operations().saturating_sub(out.items.len());
     let mut current = charge((BLANK, 0), &out.items);
-    move |items| {
+    move |items, displaced| {
         let (main, spent) = charge(current, items);
-        if items.len() > room
+        if items.len() + imports > room
             || spent.saturating_add(import(main, imports, bytes)) > limits.max_snapshot_bytes()
         {
+            *displaced |= items.len() <= room
+                && spent.saturating_add(import(main, 0, 0)) <= limits.max_snapshot_bytes();
             return false;
         }
         current = (main, spent);
