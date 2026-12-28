@@ -937,3 +937,15 @@ fn a_move_does_not_claim_an_unrelated_mark_in_a_discarded_row() {
     assert_eq!(result.query("revision").unwrap().count(), 0);
     assert_eq!(doc_xml(&result).matches("<w:t>S</w:t>").count(), 1);
 }
+
+#[test]
+fn an_empty_middle_paragraph_does_not_hide_the_prefix_before_a_control() {
+    let left = marked_paragraph("ins", "<w:r><w:t>A</w:t></w:r>");
+    let middle = marked_paragraph("ins", "");
+    let right = "<w:p><w:r><w:t>B</w:t></w:r></w:p>";
+    let wrap = |p: &str| format!("<w:sdt><w:sdtContent>{p}</w:sdtContent></w:sdt>");
+    let body = format!("{}{middle}{}", wrap(&left), wrap(right));
+    let result = put(&open(&body, false), "/revision", "action", "reject");
+    assert_eq!(result.text().unwrap(), "AB");
+    assert_eq!(doc_xml(&result).matches("<w:sdt>").count(), 2);
+}

@@ -68,6 +68,7 @@ pub(super) fn merge_paragraphs(
         let mut last = first;
         let mut target = first;
         let mut preceding = Vec::new();
+        let mut empty_chain = true;
         while let Some(&(revision, start)) = merge.get(&index.elements[last].start) {
             // The move splices have already removed the outgoing runs.
             // A restored deletion or an untracked run must not become part
@@ -80,7 +81,8 @@ pub(super) fn merge_paragraphs(
                     "the moved paragraph still contains content outside the moved runs",
                 ));
             }
-            let following = match index.following_paragraph(last, revision) {
+            empty_chain = empty_chain && index.blank(index.paragraph_content(last));
+            let following = match index.following_paragraph(last, revision, empty_chain) {
                 // Only the mark is selected. If the following block cannot
                 // take these runs, retain the independent revision in its
                 // own paragraph until its text has also been reviewed.
@@ -112,11 +114,7 @@ pub(super) fn merge_paragraphs(
                     {
                         break;
                     }
-                } else if index.blank(index.paragraph_content(last))
-                    && preceding
-                        .iter()
-                        .all(|(p, _, _)| index.blank(index.paragraph_content(*p)))
-                {
+                } else if empty_chain {
                     // Removing an empty chain leaves the following block
                     // intact, including any intervening range markers.
                     for (p, _, _) in preceding {
@@ -339,7 +337,12 @@ impl Index<'_> {
         Ok(p)
     }
 
-    fn following_paragraph(&self, p: usize, revision: R) -> Result<Option<Boundary>> {
+    fn following_paragraph(
+        &self,
+        p: usize,
+        revision: R,
+        empty_chain: bool,
+    ) -> Result<Option<Boundary>> {
         let elements = &self.elements;
         let mut block = p;
         let mut owner = &elements[p];
@@ -398,9 +401,7 @@ impl Index<'_> {
             } else {
                 next
             };
-            if matches!(elements[next_block].kind, "sdt" | "customXml")
-                && self.blank(self.paragraph_content(p))
-            {
+            if empty_chain && matches!(elements[next_block].kind, "sdt" | "customXml") {
                 return Ok(None);
             }
             let next = match elements[next_block].kind {
