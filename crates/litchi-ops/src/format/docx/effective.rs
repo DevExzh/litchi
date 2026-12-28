@@ -67,7 +67,9 @@ pub(super) fn read(node: &Node<'_>, local: &Props<'_>) -> Values {
         ))
     });
     let first;
-    let context = cache.context.read(node);
+    let Some(context) = cache.context.read(node) else {
+        return Vec::new();
+    };
     let (p, r) = match (&node.value, local) {
         (Item::Part(parts::PartValue::Style(i)), _) => {
             let value = parts::styles(docx)

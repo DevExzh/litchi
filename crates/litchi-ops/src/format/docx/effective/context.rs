@@ -1,55 +1,68 @@
-//! A run carries its address but no parents. Cache the most recent table,
-//! row, cell and paragraph so that querying successive runs does not scan
-//! the preceding rows, cells or runs again.
-use super::super::{
-    Kind, Node, element::path_with, nested::parent_node, node::Step, structure::resolve_path,
-};
-use litchi_core::{Position, selector::Path};
+//! Keep the current ancestry during a depth-first query. A sibling reuses
+//! all of its parent's indexes, including enclosing controls and tables.
+use super::super::{Docx, Kind, Node, nav, node::Step, parts, shape};
+use litchi_core::Position;
 use litchi_docx::{Blocks, Row, properties, styles::catalog::effective::Cell};
 use std::sync::{Arc, Mutex};
 
-struct Table {
-    path: Vec<Step>,
-    properties: Arc<properties::Table>,
-    rows: Vec<Row>,
-    row: Option<RowCells>,
+enum Layer {
+    Notes,
+    Blocks(Blocks),
+    Table(Arc<properties::Table>, Vec<Row>),
+    Row(Vec<(usize, litchi_docx::Cell)>, usize),
+    Paragraph(Arc<properties::Paragraph>),
 }
 
-struct RowCells {
-    index: usize,
-    cells: Vec<(usize, litchi_docx::Cell)>,
-    columns: usize,
-    blocks: Option<(usize, Blocks)>,
-}
-
-impl RowCells {
-    fn read(row: &Row, index: usize) -> Option<Self> {
-        let properties = row.properties().ok()?;
-        let mut columns = properties.grid_before.unwrap_or_default() as usize;
-        let mut cells = Vec::new();
-        for cell in row.cells().ok()? {
-            let column = columns;
-            columns = columns.saturating_add(cell.grid_span().unwrap_or(1));
-            cells.push((column, cell));
-        }
-        columns = columns.saturating_add(properties.grid_after.unwrap_or_default() as usize);
-        Some(Self {
-            index,
-            cells,
-            columns,
-            blocks: None,
+impl Layer {
+    fn open(docx: &Docx, parent: Option<&Self>, step: Step) -> Option<Self> {
+        let i = step.ordinal as usize;
+        let pos = Position::new(i);
+        Some(match (parent, step.kind) {
+            (_, Kind::Body) => Self::Blocks(nav::load_body(docx).ok()?),
+            (_, Kind::Footnotes | Kind::Endnotes) => Self::Notes,
+            (_, Kind::Header | Kind::Footer | Kind::Footnote | Kind::Endnote) => {
+                let (_, story) = parts::story_of(docx, step.kind, i).ok()?;
+                Self::Blocks(parts::story_blocks(docx, story).ok()??)
+            },
+            (_, Kind::TextBox) => {
+                Self::Blocks(shape::text_box(docx, i).ok()?.blocks().ok()??.clone())
+            },
+            (Some(Self::Blocks(blocks)), Kind::Sdt) => {
+                Self::Blocks(blocks.content_control(pos)?.blocks().ok()?)
+            },
+            (Some(Self::Blocks(blocks)), Kind::Table) => {
+                let table = blocks.table(pos)?;
+                Self::Table(
+                    Arc::new(table.properties().ok()?),
+                    table.rows().ok()?.into_vec(),
+                )
+            },
+            (Some(Self::Table(_, rows)), Kind::Row) => {
+                let row = rows.get(i)?;
+                let props = row.properties().ok()?;
+                let mut columns = props.grid_before.unwrap_or_default() as usize;
+                let mut cells = Vec::new();
+                for cell in row.cells().ok()? {
+                    let column = columns;
+                    columns = columns.saturating_add(cell.grid_span().unwrap_or(1));
+                    cells.push((column, cell));
+                }
+                Self::Row(
+                    cells,
+                    columns.saturating_add(props.grid_after.unwrap_or_default() as usize),
+                )
+            },
+            (Some(Self::Row(cells, _)), Kind::Cell) => Self::Blocks(cells.get(i)?.1.blocks().ok()?),
+            (Some(Self::Blocks(blocks)), Kind::Paragraph) => {
+                Self::Paragraph(Arc::new(blocks.paragraph(pos)?.direct_properties().ok()?))
+            },
+            _ => return None,
         })
     }
 }
 
 #[derive(Default)]
-pub(super) struct Cache(Mutex<Option<Box<State>>>);
-
-#[derive(Default)]
-struct State {
-    table: Option<Table>,
-    paragraph: Option<(Vec<Step>, Arc<properties::Paragraph>)>,
-}
+pub(super) struct Cache(Mutex<Vec<(Step, Layer)>>);
 
 #[derive(Default)]
 pub(super) struct Context {
@@ -67,73 +80,48 @@ impl Context {
             column: self.column,
         })
     }
-}
 
-impl State {
-    fn table(&mut self, node: &Node<'_>, at: usize) -> Option<&mut Table> {
-        let path = &node.address.steps()[..=at];
-        if self.table.as_ref().is_none_or(|t| t.path != path) {
-            let address = path_with(node, None);
-            let prefix = Path::from_steps(address.steps()[..=at].to_vec());
-            let table = resolve_path(node.docx, &prefix.into())
-                .ok()?
-                .table()
-                .ok()??;
-            self.table = Some(Table {
-                properties: Arc::new(table.properties().ok()?),
-                rows: table.rows().ok()?.into_vec(),
-                path: path.to_vec(),
-                row: None,
-            });
+    fn read(docx: &Docx, path: &[Step], stack: &mut Vec<(Step, Layer)>) -> Option<Self> {
+        let shared = stack
+            .iter()
+            .zip(path)
+            .take_while(|((prev, _), step)| prev == *step)
+            .count();
+        stack.truncate(shared);
+        for &step in &path[shared..] {
+            let layer = Layer::open(docx, stack.last().map(|(_, l)| l), step)?;
+            stack.push((step, layer));
         }
-        self.table.as_mut()
-    }
-
-    fn position(
-        &mut self,
-        node: &Node<'_>,
-        para: &[Step],
-        ctx: &mut Context,
-    ) -> Option<litchi_docx::Paragraph> {
-        let at = para.iter().rposition(|s| s.kind == Kind::Table)?;
-        let [r, c, rest @ ..] = &para[at + 1..] else {
-            return None;
-        };
-        let (r, c) = (r.ordinal as usize, c.ordinal as usize);
-        let table = self.table(node, at)?;
-        if table.row.as_ref().is_none_or(|row| row.index != r) {
-            table.row = RowCells::read(table.rows.get(r)?, r);
+        let mut ctx = Self::default();
+        if let Some((_, Layer::Paragraph(p))) = stack.last() {
+            ctx.paragraph = Some(Arc::clone(p));
         }
-        let row = table.row.as_mut()?;
-        let (col, cell) = row.cells.get(c)?;
-        ctx.row = (r, table.rows.len());
-        ctx.column = (
-            *col,
-            table.properties.grid.as_ref().map_or(row.columns, Vec::len),
-        );
-        ctx.table = Some(Arc::clone(&table.properties));
-        let [p] = rest else { return None };
-        if node.kind != Kind::Run || ctx.paragraph.is_some() {
-            return None;
+        if let Some(at) = path.iter().rposition(|s| s.kind == Kind::Table) {
+            let [
+                (_, Layer::Table(props, rows)),
+                (row, Layer::Row(cells, columns)),
+                (cell, _),
+                ..,
+            ] = &stack[at..]
+            else {
+                return None;
+            };
+            ctx.table = Some(Arc::clone(props));
+            ctx.row = (row.ordinal as usize, rows.len());
+            ctx.column = (
+                cells.get(cell.ordinal as usize)?.0,
+                props.grid.as_ref().map_or(*columns, Vec::len),
+            );
         }
-        if row.blocks.as_ref().is_none_or(|(n, _)| *n != c) {
-            row.blocks = Some((c, cell.blocks().ok()?));
-        }
-        row.blocks
-            .as_ref()?
-            .1
-            .paragraph(Position::new(p.ordinal as usize))
+        Some(ctx)
     }
 }
 
 impl Cache {
-    pub(super) fn read(&self, node: &Node<'_>) -> Context {
-        let mut ctx = Context::default();
-        let path = node.address.steps();
-        let run = node.kind == Kind::Run;
-        let para = &path[..path.len() - usize::from(run)];
-        if !run && !para.iter().any(|s| s.kind == Kind::Table) {
-            return ctx;
+    pub(super) fn read(&self, node: &Node<'_>) -> Option<Context> {
+        let (_, path) = node.address.steps().split_last()?;
+        if node.kind != Kind::Run && !path.iter().any(|s| s.kind == Kind::Table) {
+            return Some(Context::default());
         }
         // A concurrent query can use its own state. Never hold the cache
         // lock while reading a part or traversing table contents.
@@ -142,27 +130,9 @@ impl Cache {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
-        let mut state = slot().take().unwrap_or_default();
-        if run && let Some((_, p)) = state.paragraph.as_ref().filter(|(s, _)| s == para) {
-            ctx.paragraph = Some(p.clone());
-        }
-        let p = state.position(node, para, &mut ctx);
-        if run
-            && ctx.paragraph.is_none()
-            && let Some(p) = p.or_else(|| {
-                parent_node(node.docx, node)
-                    .ok()?
-                    .as_paragraph()
-                    .ok()?
-                    .cloned()
-            })
-            && let Ok(p) = p.direct_properties()
-        {
-            let p = Arc::new(p);
-            state.paragraph = Some((para.to_vec(), p.clone()));
-            ctx.paragraph = Some(p);
-        }
-        *slot() = Some(state);
-        ctx
+        let mut stack = std::mem::take(&mut *slot());
+        let context = Context::read(node.docx, path, &mut stack);
+        *slot() = stack;
+        context
     }
 }
