@@ -152,3 +152,86 @@ fn authoring_reads_the_same_presentation_color_without_recoloring_the_master() {
         model.masters[0].theme.colors.accent[0]
     );
 }
+
+fn presentation_links(bytes: &[u8]) -> String {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    archive
+        .by_name("ppt/_rels/presentation.xml.rels")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    xml
+}
+
+fn accent(file: &litchi_ops::File) -> String {
+    file.get("/theme")
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == "accent1")
+        .unwrap()
+        .value()
+        .to_string()
+}
+
+#[test]
+fn slide_copy_preserves_theme_order_and_edits_after_reopen() {
+    let bytes = deck(false, None);
+    let links = presentation_links(&bytes);
+    let (prefix, _) = links.rsplit_once("</Relationships>").unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let opts = OpenOptions::new().source_mode(mode);
+        let file = open_bytes_with(bytes.clone(), &opts).unwrap();
+        assert_eq!(accent(&file), "#112233");
+        for (named, edit_before) in [
+            (false, None),
+            (true, None),
+            (true, Some(true)),
+            (true, Some(false)),
+        ] {
+            let commit = file
+                .edit(|edit| {
+                    let color = || Props::new().with(Key::wire("accent1"), "#ABCDEF");
+                    if edit_before == Some(true) {
+                        edit.set("/theme", color())?;
+                    }
+                    let mut copy = litchi_ops::NewNode::copy_from("/slide[1]");
+                    if named {
+                        copy = copy.prop(Key::wire("name"), "Review");
+                    }
+                    edit.add("/", copy)?;
+                    if edit_before == Some(false) {
+                        edit.set("/theme", color())?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let expected = if edit_before.is_some() {
+                "#ABCDEF"
+            } else {
+                "#112233"
+            };
+            assert_eq!(accent(commit.file()), expected);
+            let saved = commit.file().to_bytes().unwrap();
+            let reopened = open_bytes_with(saved.clone(), &opts).unwrap();
+            assert_eq!(
+                accent(&reopened),
+                expected,
+                "{mode:?}, named={named}, before={edit_before:?}"
+            );
+            assert!(presentation_links(&saved).starts_with(prefix));
+            assert!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(&reopened)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == bytes
+            );
+        }
+    }
+}

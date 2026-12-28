@@ -558,3 +558,39 @@ fn restricted_presentation_lists_name_the_cause() {
         assert!(error.message().contains(reason), "{error}");
     }
 }
+
+#[test]
+fn cross_deck_copy_appends_to_the_destination_relationships() {
+    use litchi_pptx::{Package, builder::Builder};
+    let mut builder = Builder::new().unwrap();
+    builder.presentation().unwrap().add_slide().unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let source = Package::from_reader(bytes.as_slice()).unwrap();
+    let name = "ppt/_rels/presentation.xml.rels";
+    let renamed = open_bytes(bytes)
+        .unwrap()
+        .set(
+            "/slide[1]",
+            litchi_ops::Props::new().with(Key::wire("name"), "Destination"),
+        )
+        .unwrap();
+    let deck = rewrite(&renamed, name, |links| {
+        links.replace("</Relationships>", "<!--retain--></Relationships>")
+    });
+    let opc =
+        litchi_opc::OpcPackage::from_bytes(&deck.to_bytes().unwrap(), Default::default()).unwrap();
+    let input = litchi_opc::PackageWriter::to_bytes(&opc).unwrap();
+    let destination = Package::from_reader(input.as_slice()).unwrap();
+    let plan = destination
+        .opened_presentation()
+        .unwrap()
+        .plan_cross_slide_copy(&source.opened_presentation().unwrap(), 0, 0, 1)
+        .unwrap();
+    let copied = destination
+        .apply_cross_slide_copy(&source, plan.patch())
+        .unwrap();
+    let after = open_bytes(copied.package().to_bytes().unwrap()).unwrap();
+    let old = member(&deck, name);
+    let prefix = old.split_once("</Relationships>").unwrap().0;
+    assert!(member(&after, name).starts_with(prefix));
+}

@@ -1941,16 +1941,18 @@ fn build_candidate(
         slide_id,
         presentation_relationship_id,
     )?;
-    {
-        let staged = candidate.get_part_mut(&destination.presentation_name)?;
-        staged.rels_mut().try_add_relationship(
-            destination_relationship.reltype().to_owned(),
+    super::copy_plan::duplicate::append_slide_links(
+        &mut candidate,
+        &destination.presentation_name,
+        vec![(
+            destination_relationship.reltype(),
             copied_slide.relative_ref(destination.presentation_name.base_uri()),
             presentation_relationship_id.to_owned(),
-            TargetMode::Internal,
-        )?;
-        staged.set_blob(xml);
-    }
+        )],
+    )?;
+    candidate
+        .get_part_mut(&destination.presentation_name)?
+        .set_blob(xml);
     // A retained candidate archive is the serialization of this exact graph.
     // Both input packages were proved unchanged before this call -- semantic
     // graph and serialized archive alike -- and `write_to` is a deterministic

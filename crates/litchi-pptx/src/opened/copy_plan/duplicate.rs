@@ -6,10 +6,11 @@ use super::{
     Error, HashMap, OpcPackage, OpcPart, Result, Snapshot, TargetMode, ct, graph, invalid,
 };
 use crate::opened::{sections, xml};
+use litchi_opc::PackURI;
 
 pub(crate) struct Deck<'a> {
     pub package: &'a OpcPackage,
-    pub presentation_name: &'a litchi_opc::PackURI,
+    pub presentation_name: &'a PackURI,
     pub slides: &'a [super::Slide],
     pub limits: crate::opened::Limits,
     pub reserved: std::collections::HashSet<crate::parts::PartNameKey>,
@@ -75,6 +76,7 @@ impl Deck<'_> {
         let mut rel_number = 0u32;
         let mut used: std::collections::HashSet<_> = self.slides.iter().map(|s| s.id()).collect();
         let mut additions = Vec::with_capacity(copies.len());
+        let mut links = Vec::with_capacity(copies.len());
         let mut number = 0usize;
         let reserved = &self.reserved;
         for &index in copies {
@@ -161,17 +163,14 @@ impl Deck<'_> {
                 }
                 output.try_add_part(Box::new(copied))?;
             }
-            output
-                .get_part_mut(self.presentation_name)?
-                .rels_mut()
-                .try_add_relationship(
-                    rel.reltype().to_owned(),
-                    mapping[slide.part_name()].relative_ref(self.presentation_name.base_uri()),
-                    rid.clone(),
-                    TargetMode::Internal,
-                )?;
+            links.push((
+                rel.reltype(),
+                mapping[slide.part_name()].relative_ref(self.presentation_name.base_uri()),
+                rid.clone(),
+            ));
             additions.push((id, rid));
         }
+        append_slide_links(output, self.presentation_name, links)?;
         if fixed_index {
             additions.reverse();
         }
@@ -188,9 +187,36 @@ impl Deck<'_> {
     }
 }
 
+/// Presentation relationship order determines the fallback theme. Append
+/// the entire batch in one splice, before any reversal of the slide list.
+pub(in crate::opened) fn append_slide_links(
+    output: &mut OpcPackage,
+    owner: &PackURI,
+    links: Vec<(&str, String, String)>,
+) -> Result<()> {
+    if output.has_retained_relationship_member(owner) {
+        let limits = output.read_limits();
+        let before = output.source_relationships(owner, limits)?;
+        let edits: Vec<_> = links
+            .iter()
+            .map(|(kind, target, id)| (*kind, target.as_str(), id.as_str(), TargetMode::Internal))
+            .collect();
+        let after = before.with_relationships(&edits, limits.max_relationship_xml_bytes())?;
+        output.try_replace_relationships(&before, &after, limits)?;
+    } else {
+        // Authored packages have no source member. The projected source
+        // editor also stages its own append over the original archive.
+        let rels = output.get_part_mut(owner)?.rels_mut();
+        for (kind, target, id) in links {
+            rels.try_add_relationship(kind.to_owned(), target, id, TargetMode::Internal)?;
+        }
+    }
+    Ok(())
+}
+
 fn clear_missing_cache(
     package: &OpcPackage,
-    slide: &litchi_opc::PackURI,
+    slide: &PackURI,
     data: &mut super::BlobPart,
 ) -> Result<()> {
     use litchi_drawingml::diagram::{Limits, MS_DIAGRAM_DRAWING_REL, edit};
