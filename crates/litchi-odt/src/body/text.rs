@@ -28,6 +28,7 @@ pub(super) fn text<'a>(node: Node<'a>) -> Result<Cow<'a, str>> {
         content,
         &mut out,
         preceding_space(node),
+        Some(node),
     )?;
     Ok(Cow::Owned(out))
 }
@@ -55,7 +56,7 @@ pub(super) fn text_of(prefixes: &Prefixes, root: Kind, content: &str) -> Result<
         return Ok(content.to_owned());
     }
     let mut out = String::new();
-    walk(prefixes, root, content, &mut out, true)?;
+    walk(prefixes, root, content, &mut out, true, None)?;
     Ok(out)
 }
 
@@ -73,13 +74,16 @@ fn is_plain(content: &str) -> bool {
 }
 
 /// Whether the element `ns:local` is left out of the text of a `root` node.
-pub(super) fn skipped(root: Kind, ns: Ns, local: &[u8]) -> bool {
+pub(super) fn skipped(root: Kind, ns: Ns, local: &[u8], node: Option<Node<'_>>) -> bool {
     match (ns, local) {
         (Ns::Text, b"tracked-changes" | b"ruby-text" | b"note-citation") => true,
         (Ns::Text, b"note") => !matches!(root, Kind::Footnote | Kind::Endnote),
         (Ns::Office, b"annotation") => root != Kind::Annotation,
         (Ns::Office, b"forms" | b"binary-data") => true,
         (Ns::Draw, _) => !matches!(root, Kind::Frame | Kind::TextBox | Kind::Image),
+        (Ns::Meta, b"creator-initials") | (Ns::Loext | Ns::Text, b"sender-initials") => {
+            root == Kind::Annotation && node.is_none_or(|n| !n.body().has_rebound_prefixes())
+        },
         (Ns::Svg, b"title" | b"desc") | (Ns::Dc, _) | (Ns::Meta, b"date-string") => true,
         _ => false,
     }
@@ -91,6 +95,7 @@ fn walk(
     content: &str,
     out: &mut String,
     last_space: bool,
+    node: Option<Node<'_>>,
 ) -> Result<()> {
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(false);
@@ -162,7 +167,7 @@ fn walk(
             state.last_space = false;
         }
         match resolved {
-            Some((ns, local)) if skipped(root, ns, local) => {
+            Some((ns, local)) if skipped(root, ns, local, node) => {
                 if !empty {
                     state.skip_depth = 1;
                 }
@@ -287,6 +292,13 @@ pub(super) fn child_element_text<'a>(node: Node<'a>, ns: Ns, local: &str) -> Opt
             Event::Text(text) => {
                 if let Some(capture) = capture.as_mut() {
                     capture.push_str(std::str::from_utf8(text.as_ref()).ok()?);
+                }
+            },
+            Event::CData(data) => {
+                if let Some(capture) = capture.as_mut()
+                    && (node.kind() != Kind::Annotation || !node.body().has_rebound_prefixes())
+                {
+                    capture.push_str(std::str::from_utf8(data.as_ref()).ok()?);
                 }
             },
             Event::GeneralRef(reference) => {

@@ -159,6 +159,7 @@ pub(super) fn list(
     paragraphs: &mut usize,
     depth: u8,
 ) -> Result<()> {
+    let before = *paragraphs;
     for child in super::children(node) {
         let item = child?;
         for block in super::children(&item) {
@@ -179,6 +180,12 @@ pub(super) fn list(
                 _ => out.skip(&block),
             }
         }
+    }
+    if depth == 0 && *paragraphs != before {
+        let expanded = out.marks.lists.last().map_or(0, |pair| pair.1);
+        out.marks
+            .lists
+            .push((before - expanded, expanded + *paragraphs - before));
     }
     Ok(())
 }
@@ -357,6 +364,9 @@ pub(super) fn plain_link(
             .with_property_wire("url")
             .with_format(FileFormat::Odt),
         );
+    }
+    if let Some(leaf) = link.as_odt().and_then(|node| node.leaf()) {
+        out.marks.extra_runs.push(leaf.range().end);
     }
     out.add(
         path,

@@ -12,7 +12,7 @@
 //! changed ranges keeps its source spelling.
 
 mod cell;
-mod comment;
+pub(super) mod comment;
 mod defaults;
 pub(super) mod drawing;
 pub(super) mod edges;
@@ -190,6 +190,8 @@ pub enum NewNode {
         /// Character and paragraph formatting.
         properties: Box<(TextPropertyUpdate, ParagraphPropertyUpdate)>,
     },
+    /// An annotation with its fields and optional range.
+    Comment(Box<comment::NewComment>),
     /// An annotation (comment) with one paragraph.
     Annotation {
         /// The comment text.
@@ -216,7 +218,7 @@ impl NewNode {
             Self::Section { .. } => Kind::Section,
             Self::Footnote { .. } | Self::FormattedNote { endnote: false, .. } => Kind::Footnote,
             Self::Endnote { .. } | Self::FormattedNote { .. } => Kind::Endnote,
-            Self::Annotation { .. } => Kind::Annotation,
+            Self::Annotation { .. } | Self::Comment(_) => Kind::Annotation,
         }
     }
 }
@@ -260,6 +262,7 @@ pub const fn admits(parent: Kind, child: Kind) -> bool {
 
 #[derive(Clone, Debug, Default)]
 struct NodeEdit {
+    comment: Option<Box<comment::CommentUpdate>>,
     attributes: Vec<(Ns, &'static str, Option<String>)>,
     text: Option<String>,
     /// What a text set keeps: elements of the old content that add no text, at
@@ -340,6 +343,8 @@ pub(crate) struct BodyEdits {
 /// Names and counters for generated tables, sections and notes.
 #[derive(Debug, Default)]
 struct Generated {
+    next_comment: Option<u32>,
+    comment_extension: bool,
     tables: usize,
     notes: Option<Box<note::Notes>>,
 }
@@ -758,6 +763,9 @@ impl BodyEdits {
                 new.kind()
             )));
         }
+        if let NewNode::Comment(comment) = new {
+            return self.insert_comment(body, location, comment);
+        }
         let markup = self.render(body, parent, new)?;
         self.place(body, parent, location.placement, Fragment::Markup(markup))?;
         Ok(())
@@ -1150,6 +1158,9 @@ impl BodyEdits {
             NewNode::Annotation { text, author } => {
                 comment::render(&mut out, prefixes, text, author.as_deref())?;
             },
+            NewNode::Comment(_) => {
+                return Err(invalid("an ODT comment is placed by its own insertion"));
+            },
         }
         Ok(out)
     }
@@ -1319,6 +1330,9 @@ fn end_marker(node: Node<'_>) -> Option<Range<usize>> {
                 return None;
             }
             (Ns::Text, "bookmark-end", Ns::Text)
+        },
+        Kind::Annotation if !node.body().has_rebound_prefixes() => {
+            return node.comment_end().map(|(_, range)| range);
         },
         Kind::Annotation => (Ns::Office, "annotation-end", Ns::Office),
         _ => return None,
@@ -1986,8 +2000,12 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     edits.declare_list_fonts(body)?;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
+    if edits.generated.comment_extension {
+        comment::bind_extension(body, &mut splices);
+    }
     splices.append(&mut edits.flat_page);
     edits.expand_cells(body)?;
+    let mut moves = comment::structure::Moves::default();
     let node_edits = std::mem::take(&mut edits.nodes);
     for (id, edit) in &node_edits {
         let target = node(body, NodeId(*id))?;
@@ -2003,6 +2021,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             expansion.as_deref(),
             &mut edits.styles,
             &mut splices,
+            &mut moves,
         )?;
         if let Some(label) = &edit.numbering {
             numbering::wrap(target, &label.open, &mut splices, first);
@@ -2017,6 +2036,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             Some(&fragments),
             &mut edits.styles,
             &mut splices,
+            &mut moves,
         )?;
     }
     for (offset, fragments) in &edits.inserts {
@@ -2025,7 +2045,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         }
         let mut bytes = String::new();
         for fragment in fragments {
-            push_fragment(&mut bytes, content, fragment);
+            push_fragment(&mut bytes, content, fragment, &mut moves, splices.len());
         }
         splices.push(Splice {
             range: *offset..*offset,
@@ -2033,6 +2053,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             start_tag: false,
         });
     }
+    moves.repair(body, &node_edits, &mut splices)?;
     for marker in &edits.marker_removals {
         splices.push(Splice {
             range: marker.clone(),
@@ -2236,10 +2257,19 @@ fn classify(bytes: String, start_tag: bool) -> Result<AuthoredXmlFragment> {
     }
 }
 
-fn push_fragment(out: &mut String, content: &str, fragment: &Fragment) {
+fn push_fragment(
+    out: &mut String,
+    content: &str,
+    fragment: &Fragment,
+    moves: &mut comment::structure::Moves,
+    index: usize,
+) {
     match fragment {
         Fragment::Markup(markup) => out.push_str(markup),
-        Fragment::Copy(range) => out.push_str(&content[range.clone()]),
+        Fragment::Copy(range) => {
+            moves.copied(range, index, out.len());
+            out.push_str(&content[range.clone()]);
+        },
     }
 }
 
@@ -2251,11 +2281,13 @@ fn node_splices(
     expansion: Option<&[Fragment]>,
     styles: &mut StyleAllocator,
     out: &mut Vec<Splice>,
+    moves: &mut comment::structure::Moves,
 ) -> Result<()> {
     let content = body.content();
     let prefixes = body.prefixes();
     match &edit.replacement {
         Some(Replacement::Remove) => {
+            moves.removed(target.block_range());
             out.push(Splice {
                 range: target.block_range(),
                 bytes: String::new(),
@@ -2264,6 +2296,7 @@ fn node_splices(
             return Ok(());
         },
         Some(Replacement::Bytes(range)) => {
+            moves.copied(range, out.len(), 0);
             out.push(Splice {
                 range: target.block_range(),
                 bytes: content[range.clone()].to_owned(),
@@ -2378,7 +2411,12 @@ fn node_splices(
         changes.push((Ns::Table, "formula", None));
     }
     let original = target.start_tag();
-    let tag = if changes.is_empty() {
+    let tag = if let Some(update) = edit.comment.as_deref() {
+        if edit.text.is_none() {
+            return comment::splices(target, update, out);
+        }
+        comment::tag(target, update.done)
+    } else if changes.is_empty() {
         normalize_tag(original)
     } else if kind == Kind::Hyperlink
         && let Some(prefix) = target.href_prefix()
@@ -2408,11 +2446,18 @@ fn node_splices(
             render_kept_paragraph(&mut bytes, prefixes, Some(style), content, text, &edit.kept);
         } else {
             let style = edit.cell_paragraph.as_deref();
-            whole_content(target, text, &edit.kept, style, &mut bytes)?;
+            whole_content(
+                target,
+                text,
+                &edit.kept,
+                style,
+                edit.comment.as_deref(),
+                &mut bytes,
+            )?;
         }
     } else if let Some(fragments) = expansion {
         for fragment in fragments {
-            push_fragment(&mut bytes, content, fragment);
+            push_fragment(&mut bytes, content, fragment, moves, out.len());
         }
     }
     bytes.push_str(&end_tag(&tag));
@@ -2430,6 +2475,7 @@ fn whole_content(
     text: &str,
     kept: &[Kept],
     note_style: Option<&str>,
+    comment: Option<&comment::CommentUpdate>,
     out: &mut String,
 ) -> Result<()> {
     let body = target.body();
@@ -2465,18 +2511,7 @@ fn whole_content(
             prefixes.tag(out, "</", Ns::Text, "note-body", ">");
         },
         Kind::Annotation => {
-            let range = target.content_range();
-            for (name, child) in direct_children(&content[range.clone()])? {
-                let keep = prefixes
-                    .resolve(name.as_bytes())
-                    .is_some_and(|(ns, local)| {
-                        ns == Ns::Dc || (ns == Ns::Meta && local == b"date-string")
-                    });
-                if keep {
-                    let child = range.start + child.start..range.start + child.end;
-                    out.push_str(&content[child]);
-                }
-            }
+            comment::whole_header(target, comment, out)?;
             render_kept_paragraph(out, prefixes, None, content, text, kept);
         },
         other => {

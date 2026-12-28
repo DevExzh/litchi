@@ -54,6 +54,7 @@ use std::ops::Range;
 use litchi_core::Result;
 
 #[doc(hidden)]
+pub use edit::comment::{CommentUpdate, NewComment};
 pub use edit::drawing::{FrameProperty, FrameStyle, FrameTarget, FrameUpdate};
 pub use edit::levels::ListLevelUpdate;
 pub use edit::link::NewLink;
@@ -209,6 +210,10 @@ pub struct Tree {
     prefixes: Prefixes,
     style_prefixes: Prefixes,
     nodes: Vec<NodeData>,
+    rebound_prefixes: std::sync::OnceLock<bool>,
+    comments: std::sync::OnceLock<Box<edit::comment::Index>>,
+    comment_runs: edit::comment::RunIndex,
+    comment_ends: Vec<(u32, Range<u32>)>,
     links: std::sync::OnceLock<links::Bindings>,
     numbered: Vec<numbering::Wrapper>,
     list_ids: Vec<(Box<str>, u32)>,

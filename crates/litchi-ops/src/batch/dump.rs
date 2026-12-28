@@ -603,6 +603,13 @@ impl Out {
     // Many callers share one copy.
     #[inline(never)]
     fn skip(&mut self, node: &Node<'_>) {
+        #[cfg(feature = "odt")]
+        if self.format == FileFormat::Odt
+            && node.kind() == ElementKind::Heading
+            && odt::marks::heading(self, node)
+        {
+            return;
+        }
         self.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!(
@@ -1246,6 +1253,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     if format == FileFormat::Odt {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
+        odt::marks::finish(out);
     }
     Ok(())
 }
@@ -1568,6 +1576,7 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         out.items.truncate(first_item);
         out.warnings.truncate(warnings);
         out.omitted_odt = 0;
+        out.marks = Default::default();
         out.list_counts.0.clear();
         out.list_counts.1 = None;
         return self::body(out, body, path, doc, false);
@@ -1845,6 +1854,10 @@ fn paragraph(
     if existing {
         let mut props =
             out.props_from(node, ElementKind::Paragraph, Command::Set, excluded, framed)?;
+        #[cfg(feature = "odt")]
+        if out.format == FileFormat::Odt {
+            odt::marks::defer_break(out, node, path, &mut props);
+        }
         props = settings(out, props);
         if let Some(text) = text {
             props.push(crate::Key::wire("text"), break_lines(&text));
@@ -1871,6 +1884,10 @@ fn paragraph(
             out.split(node, ElementKind::Paragraph, excluded)?
         };
         let mut add = out.known_styles(node, add, &doc.styles);
+        #[cfg(feature = "odt")]
+        if out.format == FileFormat::Odt {
+            odt::marks::defer_break(out, node, path, &mut add);
+        }
         let rest = settings(out, rest);
         #[cfg(feature = "rtf")]
         if let Node::Rtf(native) = node {
