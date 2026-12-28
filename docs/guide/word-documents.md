@@ -153,6 +153,23 @@ the role’s base font. A dump uses concrete names because the new file has its 
 font table. Near the RTF event limit, a dump keeps the primary font and
 warns when it omits script settings to allow replay.
 
+DOCX accepts OfficeCLI spellings on add and set. For example, use
+`font.size=14pt`, `font.color=224488`, `font.eastAsia=SimSun` or
+`letterSpacing=1pt` on a run. Readable settings use their usual names
+in the result, such as `size`, `color`, `font.ea` and `charSpacing`.
+Use one spelling per setting. Aliases take the same units as the main name.
+
+Paragraphs, including those at `/body/textbox[1]/p[1]`, accept
+`leftIndent`, `indentRight`, `hanging`, `keepTogether` and `halign`.
+Use `border=single;8;FF0000` to set all four outside edges together.
+Each edge reads back separately, for example as `border.top`.
+Tables accept `tableStyleId`, `border.insideH` and `border.insideV`.
+On a cell, `gridspan` has the same merge restrictions as `colspan`.
+Use `numFmt`, `text` and `jc` for a list level's format, label and
+justification, or `level0.numFmt`, `level0.lvlText` and `level0.jc`
+when creating a list. On sections, `width`, `height`, `columns.count`
+and `columns.space` set page dimensions and column layout.
+
 On DOCX paragraphs, `markRPr.bold`, `markRPr.size` and the other `markRPr.*`
 keys format the paragraph mark independently of the text runs. Use `tabs` to
 replace the direct tab stops. It accepts comma-separated positions in twips
@@ -177,7 +194,11 @@ Word creates no frame from `framePr.hSpace`, `framePr.lines` or
 For a dropped initial, put the letter in its own paragraph before the
 remaining text. Set `framePr.dropCap` to `drop` or `margin` and
 `framePr.lines` to the number of lines (1 through 10). A new drop cap
-defaults to `framePr.wrap=around` when no wrapping is specified. Use JSON
+defaults to `framePr.wrap=around` when no wrapping is specified. Word
+drops the initial's drop-cap formatting when it cannot wrap the text,
+for example with automatic wrapping and no frame width. A dump warns
+when replay will supply `around` for a drop cap without stored wrapping.
+Use JSON
 `null` to clear an attribute. Clear a drop cap before or alongside its
 wrapping. Clearing the last setting removes the frame unless that would
 discard unrecognized XML. A dump warns when it leaves out unsupported
