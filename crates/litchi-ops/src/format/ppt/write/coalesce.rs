@@ -72,6 +72,7 @@ pub(crate) struct Plan {
     staged_bytes: usize,
     /// Original shape text retained for a signed cancellation proof.
     original_text: Option<String>,
+    warnings: Box<[String]>,
 }
 
 impl Plan {
@@ -188,6 +189,13 @@ impl Run {
     /// native failure.
     pub(crate) fn first_index(&self) -> Option<usize> {
         self.items.first().map(|item| item.index)
+    }
+
+    pub(crate) fn animation_warnings(&self, index: usize) -> &[String] {
+        self.items
+            .last()
+            .filter(|item| item.index == index)
+            .map_or(&[], |item| &item.plan.warnings)
     }
 
     /// Close the run before a repeated native target or any aggregate limit.
@@ -644,12 +652,18 @@ pub(crate) fn shape_plan(
     let native = body.as_ref().map(|body| body.text());
     let text_changed =
         values.text.as_deref() != displayed.as_deref() && values.text.as_deref() != native;
-    if text_changed
-        && let Some((before, after)) = native.zip(values.text.as_deref())
-        && !cached.effects.survive(shape.id(), before, after)
+    // Coalesced commands report their results before the shared native
+    // publication. Use the writer's projection on the same source text.
+    let warnings = if text_changed && let Some((before, after)) = native.zip(values.text.as_deref())
     {
-        return Err(super::text::authored_key(super::text::lost_effect(), props));
-    }
+        cached
+            .effects
+            .warnings_for_text(litchi_core::Position::new(slide), shape.id(), before, after)
+            .ok_or_else(|| super::text::authored_key(super::text::lost_effect(), props))?
+            .into_boxed_slice()
+    } else {
+        Box::default()
+    };
     let original_text = (file.signature() == crate::format::signature::Signature::Signed)
         .then(|| native.or(displayed.as_deref()).map(str::to_owned))
         .flatten();
@@ -688,6 +702,7 @@ pub(crate) fn shape_plan(
         changed,
         staged_bytes,
         original_text,
+        warnings,
     }))
 }
 

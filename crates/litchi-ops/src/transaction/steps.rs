@@ -115,6 +115,31 @@ impl super::Edit {
 
 #[cfg(feature = "ppt")]
 impl super::Edit {
+    // A joined set owns its plan's warnings. An isolated item has
+    // already published a patch, including any exact find matches.
+    pub(crate) fn animation_warnings(&self, joined: Option<usize>) -> &[String] {
+        use crate::format::ppt::write::StepPatch;
+        if let Some(index) = joined {
+            return match &self.pending {
+                super::RunState::PptShapes(run) => run.animation_warnings(index),
+                _ => &[],
+            };
+        }
+        let Some(step) = self.steps.last.as_ref() else {
+            return &[];
+        };
+        let leaf = match &step.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            other => other,
+        };
+        if let Leaf::Ppt(patch) = leaf
+            && let StepPatch::Primary(patch) = patch.as_ref()
+        {
+            return patch.animation_warnings();
+        }
+        &[]
+    }
+
     /// Warning about a stale slide picture after the latest native edit.
     /// A deferred operation only replaces this result once it runs.
     #[must_use]

@@ -553,6 +553,7 @@ impl Transaction {
         self.require_position(target.slide())?;
         let shape_id = self.table_cell_shape_id(target, row, column)?;
         let mut repairs = crate::ToleranceReport::default();
+        let mut warnings = Vec::new();
         let persist_id = self.document.slides()?[target.slide().get()].persist_id();
         self.stage_records(Some(target.slide()), false, |view| {
             let slide = view.slide.ok_or_else(missing_record)?;
@@ -562,6 +563,7 @@ impl Transaction {
                     shape_id,
                     text,
                     &mut repairs,
+                    (target.slide(), &mut warnings),
                 )?,
                 document: None,
             })
@@ -574,6 +576,7 @@ impl Transaction {
             },
         );
         self.edit_report.append(&repairs);
+        self.animation_warnings.extend(warnings);
         Ok(())
     }
 }
@@ -753,18 +756,20 @@ impl Transaction {
         text: &str,
     ) -> Result<()> {
         let limits = crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
+        let mut warnings = Vec::new();
         self.stage_records(Some(target.slide()), true, |view| {
             let (slide, document) = crate::text_edit::runs::splice(
                 view.slide.ok_or_else(missing_record)?.bytes,
                 view.document.ok_or_else(missing_record)?,
-                persist_id,
-                id,
+                (persist_id, id),
                 range,
                 text,
                 limits,
+                (target.slide(), &mut warnings),
             )?;
             Ok(Replacement { slide, document })
         })?;
+        self.animation_warnings.extend(warnings);
         Ok(())
     }
 

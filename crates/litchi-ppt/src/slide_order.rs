@@ -1293,6 +1293,7 @@ impl Snapshot {
         Ok(Transaction {
             dual_text_only,
             edit_report: Default::default(),
+            animation_warnings: Vec::new(),
             source: self.clone(),
             allocation_base: self.clone(),
             working: self.clone(),
@@ -2046,6 +2047,7 @@ impl DocumentChange {
 pub(crate) struct Transaction {
     pub(crate) dual_text_only: bool,
     pub(crate) edit_report: crate::leniency::ToleranceReport,
+    pub(crate) animation_warnings: Vec<String>,
     source: Snapshot,
     /// New persist identifiers follow those of this presentation, also after
     /// the edit released records. A stored patch replays in several
@@ -2656,7 +2658,7 @@ impl Transaction {
             },
             Err(error) => return Err(error.into()),
         }
-        let (commit, verified) = text_edit.commit_verified()?;
+        let (commit, verified) = text_edit.commit_verified(&mut self.animation_warnings)?;
         if commit.patch().is_empty() {
             return Ok(());
         }
@@ -2728,6 +2730,7 @@ impl Transaction {
             source_position,
             &after,
             self.source.limits.max_package_bytes,
+            (position, &mut self.animation_warnings),
         )?
         else {
             return Ok(());
@@ -2838,11 +2841,13 @@ impl Transaction {
             return Ok(0);
         }
 
+        let mut warnings = Vec::new();
         let Some(mut publication) = crate::text_edit::replace_shape_texts_batch(
             self.working.shared_bytes(),
             &mapped,
             self.source.limits.max_package_bytes,
             self.opened_source(),
+            &mut warnings,
         )?
         else {
             return Ok(0);
@@ -2878,6 +2883,7 @@ impl Transaction {
             });
         self.dual_text_only = false;
         self.edit_report.append(&repairs);
+        self.animation_warnings.extend(warnings);
         self.live_document_changed |= document_changed;
         let changes = published_changes
             .into_iter()

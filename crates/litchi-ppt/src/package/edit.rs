@@ -317,6 +317,7 @@ pub struct Patch {
     operation_count: usize,
     /// Built by a durable replay: exact bytes, no semantic operations.
     replayed: bool,
+    animation_warnings: Box<[String]>,
 }
 
 impl fmt::Debug for Patch {
@@ -337,7 +338,15 @@ impl Patch {
             inner,
             operation_count,
             replayed: false,
+            animation_warnings: Box::default(),
         }
+    }
+
+    /// Warnings for effects removed by this edit because the animated
+    /// text did not survive. These messages are not part of the undo data.
+    #[must_use]
+    pub fn animation_warnings(&self) -> &[String] {
+        &self.animation_warnings
     }
 
     /// Whether exact package bytes are identical.
@@ -371,6 +380,7 @@ impl Patch {
             inner: self.inner.inverse(),
             operation_count: self.operation_count,
             replayed: self.replayed,
+            animation_warnings: Box::default(),
         }
     }
 
@@ -1370,12 +1380,16 @@ impl Edit {
         inner.release_objects(removals)?;
         let verified = inner.verified_shapes();
         let repairs = inner.edit_report.clone();
+        let warnings = std::mem::take(&mut inner.animation_warnings);
         let native_commit = native(inner);
         ensure_source_version(&self.package, self.expected_source)?;
         let native_commit = native_commit?;
         let operation_count = self.operation_count;
         let (snapshot, native_patch) = native_commit.into_parts();
-        let patch = Patch::from_native(native_patch, operation_count);
+        let mut patch = Patch::from_native(native_patch, operation_count);
+        if !patch.is_noop() {
+            patch.animation_warnings = warnings.into_boxed_slice();
+        }
         let source = self.package.clone();
         let package = if patch.is_noop() {
             Ok(source.clone())

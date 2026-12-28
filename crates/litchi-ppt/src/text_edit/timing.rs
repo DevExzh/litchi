@@ -1,7 +1,7 @@
 //! Keep text targets in the slide timing tree with the text they name.
 //! PowerPoint 97 AnimationInfoAtom and paragraph build records select
 //! levels, not offsets. Only VisualShapeAtom text targets have positions.
-use super::{Error, Refusal, Result, ShapeTextRewrite, body::TextChange};
+use super::{Error, Position, Refusal, Result, ShapeTextRewrite, body::TextChange};
 use crate::{RecordType as T, record_wire as wire};
 
 mod positions;
@@ -47,6 +47,22 @@ fn targets(page: &[u8]) -> Result<Vec<Target>> {
 
 type Patch = (usize, Option<(u32, u32)>);
 
+pub(crate) type Notices<'a> = (Position, &'a mut Vec<String>);
+
+fn warn(notices: &mut Notices<'_>, id: u32, old: &[u16], (start, end): (usize, usize)) {
+    // The final mark is implicit. Keep the diagnostic short even if the
+    // effect covers the entire body, and never split a surrogate pair.
+    let text = &old[start..end.min(old.len())];
+    let mut chars =
+        char::decode_utf16(text.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER));
+    let mut sample: String = chars.by_ref().take(60).collect();
+    if chars.next().is_some() {
+        sample.push('…');
+    }
+    let slide = notices.0.get() + 1;
+    notices.1.push(format!("Removed a text animation on slide {slide}, shape {id}, because its target {sample:?} no longer survives."));
+}
+
 /// Preflight and publication use the same ranges from the native atom.
 fn changes(
     targets: &[Target],
@@ -55,6 +71,7 @@ fn changes(
     new: &[u16],
     edits: &[(usize, usize, usize)],
     patches: &mut Vec<Patch>,
+    notices: &mut Notices<'_>,
 ) -> Result<()> {
     let own = targets.iter().filter(|t| t.shape == id);
     let ranges: Vec<_> = own.clone().map(|t| t.range).collect();
@@ -65,6 +82,9 @@ fn changes(
         }
         if !target.sized || range.is_some_and(|(_, right)| right > i32::MAX as usize) {
             return Err(unsafe_range());
+        }
+        if range.is_none() {
+            warn(notices, id, old, target.range);
         }
         patches.push((target.at, range.map(|(a, b)| (a as u32, b as u32))));
     }
@@ -115,16 +135,34 @@ impl TextEffects {
     /// the untrimmed text of the native atom becomes `after`.
     #[must_use]
     pub fn survive(&self, shape: u32, before: &str, after: &str) -> bool {
-        !self.targets(shape)
-            || changes(
+        self.warnings_for_text(Position::new(0), shape, before, after)
+            .is_some()
+    }
+
+    /// Losses for a proposed whole-shape edit. Returns `None` when the
+    /// timing data prevents the edit. The slide position is zero based.
+    #[must_use]
+    pub fn warnings_for_text(
+        &self,
+        slide: Position,
+        shape: u32,
+        before: &str,
+        after: &str,
+    ) -> Option<Vec<String>> {
+        let mut warnings = Vec::new();
+        if self.targets(shape) {
+            changes(
                 &self.0,
                 shape,
                 &before.encode_utf16().collect::<Vec<_>>(),
                 &after.encode_utf16().collect::<Vec<_>>(),
                 &[],
                 &mut Vec::new(),
+                &mut (slide, &mut warnings),
             )
-            .is_ok()
+            .ok()?;
+        }
+        Some(warnings)
     }
 }
 
@@ -155,6 +193,7 @@ pub(super) fn grouped(
     source: &[u8],
     staged: &mut Option<Vec<u8>>,
     updates: &[ShapeTextRewrite<'_>],
+    mut notices: Notices<'_>,
 ) -> Result<()> {
     let effects = TextEffects(targets(wire::payload(
         staged.as_deref().unwrap_or(source),
@@ -169,6 +208,7 @@ pub(super) fn grouped(
                 &TextChange::units(item.after_kind, item.after),
                 item.matches,
                 &mut patches,
+                &mut notices,
             )?;
         }
     }
@@ -181,11 +221,12 @@ pub(super) fn single(
     staged: &mut Option<Vec<u8>>,
     id: u32,
     (old, new): &(Vec<u16>, Vec<u16>),
+    mut notices: Notices<'_>,
 ) -> Result<()> {
     let targets = targets(wire::payload(staged.as_deref().unwrap_or(source))?)?;
     let mut patches = Vec::new();
     if targets.iter().any(|t| t.shape == id) {
-        changes(&targets, id, old, new, &[], &mut patches)?;
+        changes(&targets, id, old, new, &[], &mut patches, &mut notices)?;
     }
     publish(source, staged, patches)
 }

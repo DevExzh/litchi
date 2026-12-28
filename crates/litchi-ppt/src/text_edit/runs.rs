@@ -948,11 +948,11 @@ pub(crate) fn replace_run(
 pub(crate) fn splice(
     source: &[u8],
     document: &[u8],
-    persist_id: u32,
-    id: u32,
+    (persist_id, id): (u32, u32),
     range: std::ops::Range<usize>,
     text: &str,
     limits: InteractionLimits,
+    notices: super::timing::Notices<'_>,
 ) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>)> {
     let texts = std::cell::OnceCell::new();
     let (mut slide, document) = rewrite(source, document, persist_id, id, &|records| {
@@ -965,7 +965,7 @@ pub(crate) fn splice(
         Ok(Some(bytes))
     })?;
     if let Some(texts) = texts.get() {
-        super::timing::single(source, &mut slide, id, texts)?;
+        super::timing::single(source, &mut slide, id, texts, notices)?;
     }
     Ok((slide, document))
 }

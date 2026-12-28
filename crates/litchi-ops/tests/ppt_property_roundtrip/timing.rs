@@ -270,11 +270,13 @@ fn a_replacement_can_itself_contain_the_animated_word() {
 
 /// Give each of the Office fixture's three effects a separate text range.
 fn targeted(text: &str, spans: [(u32, u32); 3]) -> File {
-    // Start with all three effects on the same mark. Changing the
-    // fixture's text must not delete one before we set its range.
+    // Keep the original third bullet intact until all three effects
+    // have moved to the test text. Then remove the unused suffix.
     let seed = retarget(&open(TEXT), [(42, 60); 3]);
-    let file = set(&seed, BODY, &[&format!("text={text}")]);
-    retarget(&file, spans)
+    let file = set(&seed, BODY, &[&format!("text={text}\rThird bullet: tea")]);
+    let file = set(&retarget(&file, spans), BODY, &[&format!("text={text}")]);
+    assert_eq!(ranges(&file), spans);
+    file
 }
 
 pub(super) fn retarget(file: &File, spans: [(u32, u32); 3]) -> File {
@@ -502,5 +504,108 @@ fn long_direct_edits_and_exact_matches_keep_the_same_three_words() {
         }
         before.reverse();
         after.reverse();
+    }
+}
+
+#[test]
+fn removed_effects_warn_on_the_responsible_command_in_all_modes() {
+    use litchi_ops::batch::{BatchMode, ItemResult, Options, Unsupported};
+    let source = open(TEXT);
+    let op = |path: &'static str, fields: Vec<(&'static str, &'static str)>| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire(fields));
+        item
+    };
+    let before = op("/slide[2]/shape[1]", vec![("x", "2cm")]);
+    let next = op(BODY, vec![("y", "3cm")]);
+    for request in [
+        op(
+            BODY,
+            vec![("text", "Second bullet: pears\rThird bullet: tea")],
+        ),
+        op(FIRST, vec![("text", "")]),
+        op("/slide[2]/shape[2]/paragraph[1]/run[1]", vec![("text", "")]),
+        op(
+            BODY,
+            vec![("find", "First bullet: apples"), ("replace", "")],
+        ),
+    ] {
+        let check = |warnings: &[litchi_ops::Error], item| {
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].item(), Some(item));
+            let message = warnings[0].message();
+            for part in ["slide 2", "shape 5122", "First bullet: apples"] {
+                assert!(message.contains(part), "{message}");
+            }
+        };
+        let single = source.apply(&request).unwrap();
+        check(&single.value().warnings, 0);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            for options in [
+                Options::new(),
+                Options::new().unsupported(Unsupported::Warn),
+            ] {
+                let result = source
+                    .batch_with([&before, &request, &next], &options.mode(mode))
+                    .unwrap();
+                for (i, entry) in result.value().iter().enumerate() {
+                    let ItemResult::Applied(applied) = entry else {
+                        panic!("expected success")
+                    };
+                    if i == 1 {
+                        check(&applied.warnings, i)
+                    } else {
+                        assert!(applied.warnings.is_empty());
+                    }
+                }
+                let undo = result.patch().inverse().apply(result.file()).unwrap();
+                assert!(undo.to_bytes().unwrap() == source.to_bytes().unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn one_warning_per_effect_with_a_bounded_unicode_sample() {
+    let word = "🦊".repeat(100);
+    let file = targeted(&word, [(0, 200); 3]);
+    let mut item = BatchItem::new("set");
+    item.path = Some(BODY.into());
+    item.props = Some(Props::from_wire([("text", "abc")]));
+    let result = file.apply(item).unwrap();
+    assert!(ranges(result.file()).is_empty());
+    let warnings = &result.value().warnings;
+    assert_eq!(warnings.len(), 3);
+    for warning in warnings {
+        assert!(warning.message().contains("🦊…"));
+        assert!(!warning.message().contains(&word));
+    }
+}
+
+#[test]
+fn skipped_assignments_and_lost_effects_have_independent_warnings() {
+    use litchi_ops::batch::{BatchMode, ItemResult, Options, Unsupported};
+    let source = open(TEXT);
+    let mut request = BatchItem::new("set");
+    request.path = Some(BODY.into());
+    request.props = Some(Props::from_wire([
+        ("TeXt", "Second bullet: pears\rThird bullet: tea"),
+        ("UnknownEffectKey", "ignored"),
+    ]));
+    let check = |warnings: &[litchi_ops::Error]| {
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(warnings[0].property_wire(), Some("UnknownEffectKey"));
+        assert!(warnings[1].message().contains("First bullet: apples"));
+    };
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    check(&source.apply_with(&request, &warn).unwrap().value().warnings);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let changed = source.batch_with([&request], &warn.mode(mode)).unwrap();
+        let ItemResult::Applied(applied) = &changed.value()[0] else {
+            panic!("failed edit")
+        };
+        check(&applied.warnings);
+        assert_eq!(ranges(changed.file()), [(0, 21), (21, 39)]);
     }
 }

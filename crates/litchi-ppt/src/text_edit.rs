@@ -1970,13 +1970,15 @@ impl Transaction {
     /// Returns an error if package publication or source-checked readback
     /// fails, or a typed refusal for an unsafe replacement.
     pub(crate) fn commit(self) -> Result<RecordCommit> {
-        self.commit_verified().map(|(commit, _)| commit)
+        self.commit_verified(&mut Vec::new())
+            .map(|(commit, _)| commit)
     }
 
     /// [`Self::commit`], also returning the shapes a parse of the published
     /// slide returns when the readback proved them incrementally.
     pub(crate) fn commit_verified(
         self,
+        warnings: &mut Vec<String>,
     ) -> Result<(RecordCommit, Option<(u32, crate::slide::PatchedShapes)>)> {
         let replacement = self
             .replacement
@@ -2008,6 +2010,7 @@ impl Transaction {
             self.resolved.kind,
             &self.resolved.payload,
             &encoded,
+            (self.resolved.target.slide(), warnings),
         )?;
         let mut editor = crate::embedded::object::Editor::open_records(
             self.source.bytes.clone().to_vec(),
@@ -2675,6 +2678,7 @@ pub(crate) fn replace_shape_texts_batch(
     replacements: &[(Target, &crate::slide_order::ShapeTextReplacement)],
     max_output_bytes: usize,
     opened: Option<&Presentation>,
+    warnings: &mut Vec<String>,
 ) -> Result<Option<RootBatchPublication>> {
     let replacement_bytes =
         replacements
@@ -2714,6 +2718,7 @@ pub(crate) fn replace_shape_texts_batch(
     let mut targets = Vec::with_capacity(replacements.len());
     let mut original_slides = BTreeMap::<u32, Arc<[u8]>>::new();
     let mut requested_shapes = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut slide_positions = BTreeMap::new();
     let mut source_views = BTreeMap::<u32, Arc<readback::SourceSlideView>>::new();
     let mut deferred_resolution_error = None;
     // Resolve the semantic slide and shape positions once per request, but
@@ -2760,6 +2765,7 @@ pub(crate) fn replace_shape_texts_batch(
                 record
             },
         };
+        slide_positions.insert(slide_persist_id, replacement.target().slide());
         targets.push(BatchTextTarget {
             target: *target,
             replacement: replacement.text().to_string(),
@@ -3029,7 +3035,11 @@ pub(crate) fn replace_shape_texts_batch(
         })?;
         staged_slides.insert(
             slide_persist_id,
-            rewrite_slide_grouped(original, &replacements)?,
+            rewrite_slide_reporting(
+                original,
+                &replacements,
+                (slide_positions[&slide_persist_id], warnings),
+            )?,
         );
     }
 
@@ -3044,7 +3054,12 @@ pub(crate) fn replace_shape_texts_batch(
             .range((persist, 0)..=(persist, usize::MAX))
             .map(|(_, r)| *r)
             .collect();
-        timing::grouped(slide, &mut updated, &edits)?;
+        timing::grouped(
+            slide,
+            &mut updated,
+            &edits,
+            (slide_positions[&persist], warnings),
+        )?;
         if let Some(updated) = updated {
             staged_slides.insert(persist, updated);
         }
@@ -3405,6 +3420,7 @@ pub(crate) fn replace_notes_text(
     slide: Position,
     replacement: &str,
     max_output_bytes: usize,
+    notices: timing::Notices<'_>,
 ) -> Result<Option<RootNotesPublication>> {
     require_batch_text_budget(replacement.len(), 0, max_output_bytes)?;
     let presentation = presentation_shared(source.clone())?;
@@ -3461,7 +3477,7 @@ pub(crate) fn replace_notes_text(
             shape_id: Some(shape_id),
         },
     );
-    let staged = rewrite_slide_grouped(
+    let staged = rewrite_slide_reporting(
         &original,
         &[ShapeTextRewrite {
             matches: &[],
@@ -3473,6 +3489,7 @@ pub(crate) fn replace_notes_text(
             after: &encoded,
             change: BodyChange::Replace,
         }],
+        notices,
     )?;
     editor.replace_persisted_record(notes_persist_id, staged)?;
     let candidate = editor.finish()?;
@@ -3508,6 +3525,7 @@ pub(crate) fn rewrite_shape_text_by_id(
     shape_id: u32,
     replacement: &str,
     report: &mut crate::ToleranceReport,
+    notices: timing::Notices<'_>,
 ) -> Result<Option<Vec<u8>>> {
     let atom = match inspect_slide(slide, shape_id) {
         Ok(atom) => atom,
@@ -3529,7 +3547,7 @@ pub(crate) fn rewrite_shape_text_by_id(
         atom.resize_blocker.as_ref(),
         &atom.pins,
     )?;
-    rewrite_slide_grouped(
+    rewrite_slide_reporting(
         slide,
         &[ShapeTextRewrite {
             matches: &[],
@@ -3541,6 +3559,7 @@ pub(crate) fn rewrite_shape_text_by_id(
             after: &encoded,
             change: BodyChange::Replace,
         }],
+        notices,
     )
     .map(Some)
 }
@@ -4299,6 +4318,7 @@ fn rewrite_slide(
     kind: TextKind,
     before: &[u8],
     after: &[u8],
+    notices: timing::Notices<'_>,
 ) -> Result<Vec<u8>> {
     let mut drawing_count = 0usize;
     let mut rewritten = rewrite_ppt_record(slide, 0, &mut |record| {
@@ -4335,6 +4355,7 @@ fn rewrite_slide(
             matches: &[],
             mapping: None,
         }],
+        notices,
     )?;
     rewritten.ok_or(Error::Refused(Refusal::ShapeNotFound))
 }
@@ -4354,7 +4375,16 @@ struct ShapeTextRewrite<'a> {
     change: BodyChange,
 }
 
+#[cfg(test)]
 fn rewrite_slide_grouped(slide: &[u8], replacements: &[ShapeTextRewrite<'_>]) -> Result<Vec<u8>> {
+    rewrite_slide_reporting(slide, replacements, (Position::new(0), &mut Vec::new()))
+}
+
+fn rewrite_slide_reporting(
+    slide: &[u8],
+    replacements: &[ShapeTextRewrite<'_>],
+    notices: timing::Notices<'_>,
+) -> Result<Vec<u8>> {
     let mut drawing_count = 0usize;
     let mut match_counts = BTreeMap::<u32, usize>::new();
     for replacement in replacements {
@@ -4385,7 +4415,7 @@ fn rewrite_slide_grouped(slide: &[u8], replacements: &[ShapeTextRewrite<'_>]) ->
         // target first in wire order.
         let _ = shape_id;
     }
-    timing::grouped(slide, &mut rewritten, replacements)?;
+    timing::grouped(slide, &mut rewritten, replacements, notices)?;
     rewritten.ok_or(Error::Refused(Refusal::ShapeNotFound))
 }
 
@@ -5450,6 +5480,7 @@ mod tests {
                 resolved.kind,
                 &resolved.payload,
                 &after,
+                (target.slide(), &mut Vec::new()),
             )
             .unwrap();
             plans.push((
@@ -6235,6 +6266,7 @@ mod tests {
             ],
             usize::MAX,
             None,
+            &mut Vec::new(),
         )
         .err()
         .expect("a missing later shape must leave the earlier text error observable");
