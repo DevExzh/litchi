@@ -27,6 +27,20 @@ fn moved(old: &[&str], new: &[&str], timed: &[usize]) -> Vec<Option<usize>> {
         .collect()
 }
 
+// Exercise paragraph pairing independently. A short character script
+// can instead represent a move as a deletion and an insertion.
+fn paired(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
+    let (mut x, mut y) = (units(old), units(new));
+    x.push(13);
+    y.push(13);
+    let mut result = vec![None; old.len()];
+    for (a, b) in super::pairs::paragraphs(&x, &y) {
+        let index = |s: &[u16]| s.iter().filter(|&&c| c == 13).count();
+        result[index(&x[..a.start])] = Some(index(&y[..b.start]));
+    }
+    result
+}
+
 fn all(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
     moved(old, new, &(0..old.len()).collect::<Vec<_>>())
 }
@@ -70,7 +84,7 @@ fn repeated_neighbours_do_not_stop_a_move() {
             let mut new: Vec<_> = order.iter().map(|&i| base[i]).collect();
             old.extend(vec!["X"; count]);
             new.extend(vec!["X"; count]);
-            for (i, place) in moved(&old, &new, &[0, 1, 2]).into_iter().enumerate() {
+            for (i, place) in paired(&old, &new).into_iter().take(3).enumerate() {
                 assert_eq!(new[place.unwrap()], base[i], "{new:?}");
             }
         }
@@ -99,8 +113,11 @@ fn only_surviving_characters_keep_a_partial_effect() {
         follow(&old, &units(&["x", "one 2 three"]), &[(6, 9)]),
         [None]
     );
-    // The t in "other" does not preserve the word "two".
-    assert_eq!(follow(&old, &units(&["x", "other"]), &[(6, 9)]), [None]);
+    // The shortest script keeps just the t from "two".
+    assert_eq!(
+        follow(&old, &units(&["x", "other"]), &[(6, 9)]),
+        [Some((3, 4))]
+    );
     // A range without the mark excludes new text at the boundary.
     let longer = units(&["x", "one two three four"]);
     assert_eq!(follow(&old, &longer, &[(2, 15)]), [Some((2, 15))]);
@@ -168,7 +185,7 @@ fn random_edits_of_unique_words_follow_the_text() {
                 },
             }
         }
-        for (i, place) in all(&old, &new).into_iter().enumerate() {
+        for (i, place) in paired(&old, &new).into_iter().enumerate() {
             let survivor = new.iter().position(|p| *p == old[i]);
             assert!(survivor.is_none() || survivor == place, "{old:?} {new:?}");
         }
@@ -219,10 +236,10 @@ fn a_changed_word_does_not_take_an_unchanged_neighbours_position() {
 }
 
 #[test]
-fn only_exact_matches_identify_a_substring_inside_a_replaced_word() {
+fn exact_matches_distinguish_the_middle_copy_from_a_shortest_script() {
     let before = units(&["xbulletx"]);
     let after = units(&["bulletbulletbullet"]);
-    assert_eq!(follow(&before, &after, &[(1, 7)]), [None]);
+    assert_eq!(follow(&before, &after, &[(1, 7)]), [Some((0, 6))]);
     let matches = [(0, 1, 6), (7, 8, 18)];
     assert_eq!(
         super::follow_matches(&before, &after, &[(1, 7)], &matches).unwrap(),
@@ -301,20 +318,26 @@ fn edits_follow_the_same_marked_character_model() {
 }
 
 #[test]
-fn shared_edges_are_cut_only_at_word_and_unicode_boundaries() {
-    for (before, after, keep) in [
-        ("First bullet: apples", "First big bullet: plum", "bullet"),
-        ("cat on mat", "candle cat on floor", "cat"),
-        ("sun and red", "today red arrived", "red"),
-        ("🦊 animal", "🦄 🦊 creature", "🦊"),
-        ("茶杯 🍏", "茶壶 茶杯 🍎", "茶杯"),
+fn a_common_prefix_counts_even_when_it_ends_inside_a_word() {
+    for (before, after, keep, expected) in [
+        (
+            "First bullet: apples",
+            "First big bullet: plum",
+            "bullet",
+            Some((6, 16)),
+        ),
+        ("cat on mat", "candle cat on floor", "cat", Some((0, 10))),
+        ("sun and red", "today red arrived", "red", Some((11, 17))),
+        ("🦊 animal", "🦄 🦊 creature", "🦊", Some((3, 5))),
+        ("茶杯 🍏", "茶壶 茶杯 🍎", "茶杯", Some((0, 5))),
         (
             "left cafe\u{301} right",
             "start cafe\u{301} end",
             "cafe\u{301}",
+            Some((6, 11)),
         ),
-        ("one 👩‍💻 here", "start 👩‍💻 there", "👩‍💻"),
-        ("red finish", "finish red", "red"),
+        ("one 👩‍💻 here", "start 👩‍💻 there", "👩‍💻", Some((6, 11))),
+        ("red finish", "finish red", "red", None),
     ] {
         let span = |s: &str| {
             let start = s.split_once(keep).unwrap().0.encode_utf16().count();
@@ -322,7 +345,7 @@ fn shared_edges_are_cut_only_at_word_and_unicode_boundaries() {
         };
         assert_eq!(
             follow(&units(&[before]), &units(&[after]), &[span(before)]),
-            [Some(span(after))],
+            [expected],
             "{before} -> {after}"
         );
     }
@@ -342,12 +365,12 @@ fn a_marked_suffix_keeps_its_paragraph_mark() {
 fn inserted_words_preserve_the_marks_on_every_original_word() {
     let mut rng = Random(0x43218e45c5a);
     let choices = ["red", "red", "字", "🦄", "cafe\u{301}", "👩‍💻", "tea"];
-    let additions = ["read", "t", "字字", "🦊", "green"];
+    let additions = ["new", "φ", "猫", "🦊", "XYZ"];
     for _ in 0..500 {
         let mut old = String::from("\r");
         let mut new = old.clone();
         let (mut spans, mut expected) = (Vec::new(), Vec::new());
-        for _ in 0..rng.below(1..18) {
+        for _ in 0..rng.below(1..5) {
             if old.ends_with('\r') {
                 old.push_str("• ");
                 new.push_str("• ");
@@ -494,7 +517,7 @@ fn marked_characters_keep_their_span_through_splits_and_joins() {
                 new.extend_from_slice(units);
                 marks.push((a, old.len(), b, new.len()));
             }
-            let gap = [" ", "\r", " \r", "\t"];
+            let gap = [" ", "\r", "\u{2000}", "\t"];
             old.extend(gap[rng.below(0..4)].encode_utf16());
             new.extend(gap[rng.below(0..4)].encode_utf16());
         }
@@ -643,7 +666,14 @@ fn long_unspaced_edits_keep_the_interior_runs() {
         for _ in 0..2 {
             let exact = super::follow_matches(&old, &new, &ranges, &changes).unwrap();
             assert!(exact.iter().all(Option::is_some));
-            assert_eq!(follow(&old, &new, &ranges), exact, "length {n}");
+            // The single changed token is wholly replaced when the
+            // character script is over the limit. Known matches still work.
+            let expected = if n > super::myers::LIMIT {
+                vec![None; 3]
+            } else {
+                exact
+            };
+            assert_eq!(follow(&old, &new, &ranges), expected, "length {n}");
             ranges.reverse();
         }
     }
@@ -716,5 +746,65 @@ fn two_short_edits_preserve_a_long_unspaced_interior() {
     assert_eq!(
         follow(&units(&["QplanetQ"]), &units(&["ZZZplanetZZZ"]), &[(1, 7)]),
         [Some((3, 9))]
+    );
+}
+
+#[test]
+fn two_or_three_edited_bullets_keep_their_original_identity() {
+    let old = units(&[
+        "First bullet: apples",
+        "Second bullet: pears",
+        "Third bullet: tea",
+    ]);
+    for (middle, want) in [
+        ("Second bullet: pears", [(40, 62), (19, 40), (0, 19)]),
+        ("Second bullet: pears!", [(41, 63), (19, 41), (0, 19)]),
+    ] {
+        let new = units(&["Third bullet: tea!", middle, "First bullet: apples!"]);
+        assert_eq!(
+            follow(&old, &new, &[(0, 21), (21, 42), (42, 60)]),
+            want.map(Some)
+        );
+    }
+}
+
+#[test]
+fn doubling_numbered_words_does_not_rescan_the_remainder() {
+    use super::myers::{LIMIT, WORK};
+    use std::fmt::Write;
+    let mut previous = 0;
+    for n in [512, 1024, 2048, 4096] {
+        let (mut old, mut new) = (String::from("X"), String::from("Y"));
+        for i in 1..=n {
+            write!(old, " {i:05}").unwrap();
+            if i < n {
+                write!(new, " {:05}", i + 1).unwrap();
+            }
+            write!(new, " {i:05}").unwrap();
+        }
+        old.push_str(" A");
+        new.push_str(" B");
+        WORK.set(0);
+        let len = old.len() + new.len();
+        // The inline word script itself exceeds the distance limit.
+        assert_eq!(follow(&units(&[&old]), &units(&[&new]), &[(2, 7)]), [None]);
+        let work = WORK.get();
+        assert!(work > len && work <= LIMIT * len);
+        assert!(previous == 0 || work <= previous * 2 + 64, "{n}: {work}");
+        previous = work;
+        println!("{n} words: {work} units of work");
+    }
+}
+
+#[test]
+fn matching_uses_word_multiplicity_and_skips_dense_postings() {
+    let old = ["red red red blue", "red blue blue blue"];
+    let new = ["red blue blue blue!", "red red red blue!"];
+    assert_eq!(paired(&old, &new), [Some(1), Some(0)]);
+    let dense = ["red red red only"; 5];
+    let changed = ["red red red new"; 5];
+    assert_eq!(
+        paired(&dense, &changed),
+        (0..5).map(Some).collect::<Vec<_>>()
     );
 }

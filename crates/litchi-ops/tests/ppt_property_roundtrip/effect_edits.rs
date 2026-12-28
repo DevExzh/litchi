@@ -112,9 +112,9 @@ fn moved_paragraphs_keep_their_effects_beside_repeated_ones() {
     let moved = set(
         &extended,
         BODY,
-        &["text=Third bullet: tea\rFirst bullet: apples\rSecond bullet: pears\rX\rX"],
+        &["text=Third bullet: tea\rSecond bullet: pears\rFirst bullet: apples\rX\rX"],
     );
-    assert_eq!(ranges(&moved), [(18, 39), (39, 60), (0, 18)]);
+    assert_eq!(ranges(&moved), [(39, 60), (18, 39), (0, 18)]);
     let mixed = set(
         &source,
         BODY,

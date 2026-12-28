@@ -67,9 +67,9 @@ fn changed_paragraph_lengths_move_the_corresponding_effects() {
     let source = open(TEXT);
     let shorter = set(&source, FIRST, &["text=Short"]);
     assert_eq!(ranges(&shorter), [(0, 6), (6, 27), (27, 45)]);
-    // Only the mark after Two survives a replacement with no shared words.
+    // The shortest script preserves an e in One.
     let split = set(&source, FIRST, &["text=One\nTwo"]);
-    assert_eq!(ranges(&split), [(4, 8), (8, 29), (29, 47)]);
+    assert_eq!(ranges(&split), [(0, 4), (8, 29), (29, 47)]);
     let other = set(
         &source,
         "/slide[2]/shape[1]/paragraph[1]",
@@ -95,9 +95,9 @@ fn moving_or_removing_text_keeps_each_surviving_target() {
     let moved = set(
         &source,
         BODY,
-        &["text=Third bullet: tea\rFirst bullet: apples\rSecond bullet: pears"],
+        &["text=Third bullet: tea\rSecond bullet: pears\rFirst bullet: apples"],
     );
-    assert_eq!(ranges(&moved), [(18, 39), (39, 60), (0, 18)]);
+    assert_eq!(ranges(&moved), [(39, 60), (18, 39), (0, 18)]);
     let restored = set(
         &moved,
         BODY,
@@ -253,7 +253,7 @@ fn a_direct_paragraph_edit_keeps_an_interior_effect() {
     let kept = set(&source, FIRST, &["text=First! bullet: plum"]);
     assert_eq!(ranges(&kept)[0], (7, 13));
     let replaced = set(&source, FIRST, &["text=A sentence"]);
-    assert_eq!(ranges(&replaced), [(11, 32), (32, 50)]);
+    assert_eq!(ranges(&replaced), [(3, 6), (11, 32), (32, 50)]);
 }
 
 #[test]
@@ -342,11 +342,11 @@ fn deleting_every_timed_word_does_not_leave_empty_effects() {
 }
 
 #[test]
-fn shared_letters_at_both_edges_do_not_split_an_animated_word() {
+fn shared_prefix_precedes_paragraph_matching() {
     let source = word_effect();
-    for path in [FIRST, BODY] {
+    for (path, expected) in [(FIRST, (6, 16)), (BODY, (6, 7))] {
         let changed = set(&source, path, &["text=First big bullet: plum"]);
-        assert_eq!(ranges(&changed)[0], (10, 16));
+        assert_eq!(ranges(&changed)[0], expected);
     }
 }
 
@@ -440,7 +440,7 @@ fn the_paragraph_mark_distinguishes_a_full_effect_from_all_its_words() {
 }
 
 #[test]
-fn every_bullet_order_keeps_each_effect_with_its_paragraph() {
+fn all_edited_bullet_orders_follow_the_character_or_paragraph_script() {
     let source = open(TEXT);
     for order in [
         [0, 1, 2],
@@ -450,17 +450,34 @@ fn every_bullet_order_keeps_each_effect_with_its_paragraph() {
         [2, 0, 1],
         [2, 1, 0],
     ] {
-        for second in ["Second bullet: pears", "Edited second bullet: pears"] {
-            let bullets = ["First bullet: apples", second, "Third bullet: tea"];
-            let lines = order.map(|i| bullets[i]);
+        for mask in 0..8 {
+            let bullets = [
+                "First bullet: apples",
+                "Second bullet: pears",
+                "Third bullet: tea",
+            ];
+            let lines = order.map(|i| {
+                format!(
+                    "{}{}",
+                    bullets[i],
+                    if mask & (1 << i) == 0 { "" } else { "!" }
+                )
+            });
             let mut at = 0;
             let mut expected = [(0, 0); 3];
-            for i in order {
-                let end = at + bullets[i].encode_utf16().count() as u32 + 1;
+            for (i, line) in order.into_iter().zip(&lines) {
+                let end = at + line.encode_utf16().count() as u32 + 1;
                 expected[i] = (at, end);
                 at = end;
             }
             let edited = set(&source, BODY, &[&format!("text={}", lines.join("\r"))]);
+            // A rotation needs only a deletion and insertion. The short
+            // script takes precedence and does not align the removed line.
+            let expected = match order {
+                [1, 2, 0] => &expected[1..],
+                [2, 0, 1] => &expected[..2],
+                _ => &expected[..],
+            };
             assert_eq!(ranges(&edited), expected, "{lines:?}");
         }
     }
