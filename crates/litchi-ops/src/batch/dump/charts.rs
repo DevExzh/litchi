@@ -106,8 +106,14 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
         },
         #[cfg(feature = "xlsx")]
         Node::Xlsx(node) => {
+            if out.xlsx_core {
+                return;
+            }
             let links = node.dump_drawing_links();
-            warn_objects(out, index, links.images, links.present && !links.charts);
+            if links.present {
+                let (pictures, objects) = out.xlsx_drawings.collect(node, index, links.images);
+                warn_objects(out, index, pictures, objects);
+            }
             if !links.charts {
                 return;
             }
@@ -122,7 +128,12 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
         #[cfg(feature = "xlsb")]
         Node::Xlsb(node) => {
             let links = node.dump_drawing_links();
-            warn_objects(out, index, links.images, links.present && !links.charts);
+            warn_objects(
+                out,
+                index,
+                links.images,
+                links.present && !links.charts && !links.images,
+            );
             if !links.charts {
                 return;
             }
@@ -156,10 +167,16 @@ fn warn_objects(out: &mut Out, index: usize, images: bool, drawing: bool) {
             Code::UnsupportedElement,
             format!("dump skipped pictures on /sheet[{index}]"),
         ));
-    } else if drawing {
+    }
+    if drawing {
+        let what = if out.format == litchi_core::FileFormat::Xlsx {
+            "shapes"
+        } else {
+            "the drawing"
+        };
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            format!("dump skipped the drawing on /sheet[{index}]"),
+            format!("dump skipped {what} on /sheet[{index}]"),
         ));
     }
 }

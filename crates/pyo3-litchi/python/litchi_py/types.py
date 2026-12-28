@@ -1084,7 +1084,19 @@ class SwapItem(TypedDict):
     path2: str
 
 
-BatchItem: TypeAlias = Union[MetaItem, SetItem, AddItem, RemoveItem, MoveItem, SwapItem, WordStoriesItem]
+@final
+class ImportCellsItem(TypedDict):
+    """Imports XLSX cell properties grouped by address, such as ``A1.value``."""
+
+    command: Literal["import"]
+    path: str
+    type: Literal["cells"]
+    props: Dict[str, BatchPropValue]
+
+
+BatchItem: TypeAlias = Union[
+    MetaItem, SetItem, AddItem, RemoveItem, MoveItem, SwapItem, WordStoriesItem, ImportCellsItem
+]
 """One OfficeCLI batch item (``File.batch``, ``File.apply``, ``File.dump``).
 The keys are the canonical spellings; the extension also reads OfficeCLI's
 case-insensitive keys and the ``op`` alias of ``command`` from JSON text."""

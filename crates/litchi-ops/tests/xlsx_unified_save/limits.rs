@@ -166,7 +166,11 @@ fn notes_that_do_not_fit_are_the_last_by_row() {
     let refs: Vec<_> = refs.map(str::to_owned).collect();
     assert!((30..121).contains(&refs.len()), "{}", refs.len());
     assert!((1..).zip(&refs).all(|(row, at)| *at == format!("A{row}")));
-    let first = format!("first at /sheet[1]/A{})", refs.len() + 1);
+    let first = format!(
+        "({}, first at /sheet[1]/A{})",
+        121 - refs.len(),
+        refs.len() + 1
+    );
     let mut warnings = dump.warnings().iter();
     assert!(
         warnings.any(|w| w.message().contains("XLSX notes on") && w.message().contains(&first))
@@ -193,7 +197,7 @@ fn row_bands_keep_what_can_be_published() {
 
 #[test]
 fn names_that_formulas_need_are_kept_before_layout_at_the_item_limit() {
-    for (cells, names) in [(9_995, 3), (9_997, 2), (9_998, 1)] {
+    for cells in [9_995, 9_997, 9_998] {
         let mut xml = String::from(r#"<cols><col min="1" max="1" width="31"/></cols><sheetData>"#);
         for row in 1..=cells {
             let formula = if row == 1 { "<f>Tax_1+Tax_2</f>" } else { "" };
@@ -210,30 +214,31 @@ fn names_that_formulas_need_are_kept_before_layout_at_the_item_limit() {
             r#"<definedNames><definedName name="Free">0</definedName><definedName name="Tax_1">1</definedName><definedName name="Tax_2">2</definedName></definedNames>"#,
         );
         let dump = file.dump().unwrap();
-        assert_eq!(dump.items().len(), 10_000);
-        let kept = dump.items().iter().filter(|i| i.kind.is_some()).count();
-        assert_eq!(kept, names, "{cells}");
+        assert!(dump.items().len() <= 10_000);
+        let kept = dump
+            .items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("namedrange"))
+            .count();
+        assert_eq!(kept, 3, "{cells}");
         let (sheet, warnings) = replay(&file, BatchMode::Atomic);
         assert_eq!(sheet.matches("<c ").count(), cells);
-        assert_eq!(sheet.contains("width=\"31\""), cells == 9_995);
+        assert!(sheet.contains("width=\"31\""));
         let gap = |w: &String| w.contains("A1 depends on omitted name Tax_2");
-        assert_eq!(warnings.iter().any(gap), names == 1, "{warnings:?}");
+        assert!(!warnings.iter().any(gap), "{warnings:?}");
     }
 }
 
 #[test]
-fn cells_over_the_item_limit_are_counted() {
+fn cells_over_the_item_limit_are_packed_without_loss() {
     let mut xml = String::from("<sheetData>");
     for row in 1..=10_002 {
         write!(xml, r#"<row r="{row}"><c r="A{row}"><v>3</v></c></row>"#).unwrap();
     }
     xml.push_str("</sheetData>");
     let (sheet, warnings) = replay(&source(&xml), BatchMode::Atomic);
-    assert_eq!(sheet.matches("<c ").count(), 9_999);
-    assert_eq!(
-        warnings,
-        ["dump skipped XLSX cells on /sheet[1] (3, first at /sheet[1]/A10000)"]
-    );
+    assert_eq!(sheet.matches("<c ").count(), 10_002);
+    assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 #[test]
@@ -295,4 +300,166 @@ fn best_effort_takes_many_plain_cells_and_fails_only_the_invalid_one() {
     let bytes = result.file().to_bytes().unwrap();
     let sheet = String::from_utf8(member(&bytes, "xl/worksheets/sheet1.xml")).unwrap();
     assert_eq!(sheet.matches("<c ").count(), 2999);
+}
+
+fn many_tabs(count: usize, sheet: impl Fn(usize) -> String) -> File {
+    let blank = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    let data = settings::modify(&blank, |parts| {
+        let styles = parts.get_mut("xl/styles.xml").unwrap();
+        *styles=styles.replace(r#"<cellXfs count="1">"#,r#"<cellXfs count="2">"#).replace("</cellXfs>",r#"<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>"#);
+        for i in 1..=count {
+            let body = sheet(i);
+            parts.insert(
+                format!("xl/worksheets/sheet{i}.xml"),
+                format!(r#"<worksheet xmlns="{MAIN}">{body}</worksheet>"#),
+            );
+            if i == 1 {
+                continue;
+            }
+            for (path, end, tag) in [
+                (
+                    "xl/workbook.xml",
+                    "</sheets>",
+                    format!(
+                        r#"<sheet name="T{i}" sheetId="{i}" r:id="rId{}"/>"#,
+                        100 + i
+                    ),
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    "</Relationships>",
+                    format!(
+                        r#"<Relationship Id="rId{}" Type="{REL}/worksheet" Target="worksheets/sheet{i}.xml"/>"#,
+                        100 + i
+                    ),
+                ),
+                (
+                    "[Content_Types].xml",
+                    "</Types>",
+                    format!(
+                        r#"<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
+                    ),
+                ),
+            ] {
+                let text = parts.get_mut(path).unwrap();
+                text.insert_str(text.find(end).unwrap(), &tag);
+            }
+        }
+    });
+    open_bytes_owner(data, false)
+}
+
+#[test]
+fn atomic_scalar_replay_keeps_every_sheets_number_format() {
+    let file = many_tabs(180, |i| {
+        let mut xml = String::new();
+        if i % 20 == 0 {
+            xml.push_str("<cols>");
+            for j in 1..=5 {
+                write!(
+                    xml,
+                    r#"<col min="{j}" max="{j}" width="{}" customWidth="1"/>"#,
+                    j + 9
+                )
+                .unwrap();
+            }
+            xml.push_str("</cols>");
+        }
+        xml.push_str("<sheetData>");
+        for j in 1..=30 {
+            let style = if j == 1 { r#" s="1""# } else { "" };
+            write!(
+                xml,
+                r#"<row r="{j}"><c r="A{j}"{style}><v>{}</v></c></row>"#,
+                i * j
+            )
+            .unwrap();
+        }
+        xml.push_str("</sheetData>");
+        if i % 2 == 0 {
+            xml.push_str(r#"<dataValidations count="1"><dataValidation type="whole" operator="greaterThan" sqref="A1"><formula1>0</formula1></dataValidation></dataValidations>"#);
+        }
+        xml
+    });
+    let dump = file.dump().unwrap();
+    let result = create(FileFormat::Xlsx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let bytes = result.file().to_bytes().unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    for i in 1..=180 {
+        let mut text = String::new();
+        archive
+            .by_name(&format!("xl/worksheets/sheet{i}.xml"))
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text.matches("<c ").count(), 30, "sheet {i}");
+        assert!(text.contains(r#"r="A1" s=""#), "missing style on sheet {i}");
+    }
+}
+
+#[test]
+fn hyperlink_pressure_never_empties_the_grid() {
+    let book = many_tabs(250, |i| {
+        let mut xml = String::from("<sheetData>");
+        for j in 1..=3 {
+            write!(xml, r#"<row r="{j}"><c r="A{j}"><v>{i}</v></c></row>"#).unwrap();
+        }
+        xml.push_str("</sheetData>");
+        if i % 30 == 0 {
+            xml.push_str("<hyperlinks>");
+            for j in 1..=60 {
+                write!(
+                    xml,
+                    r#"<hyperlink ref="H{j}" location="Sheet1!A{j}" display="d"/>"#
+                )
+                .unwrap();
+            }
+            xml.push_str("</hyperlinks>");
+        }
+        xml
+    });
+    let dump = book.dump().unwrap();
+    let links = dump
+        .items()
+        .iter()
+        .filter(|i| i.kind.as_deref() == Some("hyperlink"))
+        .count();
+    let dropped: usize = dump
+        .warnings()
+        .iter()
+        .filter(|w| w.message().contains("XLSX hyperlinks on"))
+        .map(|w| {
+            w.message()
+                .split_once(" (")
+                .unwrap()
+                .1
+                .split_once(',')
+                .unwrap()
+                .0
+                .parse::<usize>()
+                .unwrap()
+        })
+        .sum();
+    assert_eq!(links + dropped, 8 * 60);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert!(
+            result
+                .value()
+                .iter()
+                .all(|i| !matches!(i, litchi_ops::ItemResult::Failed(_)))
+        );
+        let xml = String::from_utf8(member(
+            &result.file().to_bytes().unwrap(),
+            "xl/worksheets/sheet1.xml",
+        ))
+        .unwrap();
+        assert!(xml.contains("<v>1</v>"));
+    }
 }
