@@ -576,6 +576,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- CI splits workspace and operations tests across more runners and speeds up document replay and corpus checks.
 - Best-effort batches share undo history across consecutive PPTX shape edits and DOC paragraph additions and formatting. Each missing shape keeps its own error. Formatting an empty shape reports a change only when its bytes change.
 - Adding slides to a PPTX file no longer slows down with the content of the slides already in it, so batches and dumps that build large decks replay faster.
 - PPTX batches replay text boxes and append formatted runs to a paragraph faster, using less undo history.
