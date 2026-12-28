@@ -175,8 +175,8 @@ impl Package {
     /// Refuses missing or ambiguous slots, invalid typefaces and signed changes.
     pub fn set_theme_fields(
         &self,
-        colors: [Option<[u8; 3]>; 12],
-        fonts: [Option<String>; 4],
+        mut colors: [Option<[u8; 3]>; 12],
+        mut fonts: [Option<String>; 4],
         options: EditOptions,
     ) -> Result<Commit> {
         let mut staged = Staged::new_with_options(self, OP, options)?;
@@ -192,7 +192,28 @@ impl Package {
         let main = self.opc().main_document_part()?;
         let xml = match &owner {
             Some(name) => self.opc().get_part(name)?.blob(),
-            None => crate::package::template::default_theme_xml().as_bytes(),
+            None => {
+                // Match Excel 2024's implicit workbook theme. The template
+                // already supplies the system colours and empty East Asian faces.
+                static DEFAULTS: [(usize, [u8; 3]); 10] = [
+                    (0, [0x15, 0x60, 0x82]),
+                    (1, [0xe9, 0x71, 0x32]),
+                    (2, [0x19, 0x6b, 0x24]),
+                    (3, [0x0f, 0x9e, 0xd5]),
+                    (4, [0xa0, 0x2b, 0x93]),
+                    (5, [0x4e, 0xa7, 0x2e]),
+                    (6, [0x46, 0x78, 0x86]),
+                    (7, [0x96, 0x60, 0x7d]),
+                    (9, [0x0e, 0x28, 0x41]),
+                    (11, [0xe8, 0xe8, 0xe8]),
+                ];
+                for &(i, rgb) in &DEFAULTS {
+                    colors[i].get_or_insert(rgb);
+                }
+                fonts[0].get_or_insert_with(|| "Aptos Display".into());
+                fonts[2].get_or_insert_with(|| "Aptos Narrow".into());
+                crate::package::template::default_theme_xml().as_bytes()
+            },
         };
         let (expected, updated) = direct::rewrite(xml, &colors, &fonts).map_err(refused)?;
         let name = if let Some(name) = owner {

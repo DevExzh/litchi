@@ -496,8 +496,10 @@ workbooks, the application-properties part must already exist to set
 `extended.*` statistics. Setting the iteration count or threshold leaves
 `calc.iterate` unchanged.
 
-The first theme edit on a workbook without a theme installs the Office
-palette and fonts. For example, `litchi set book.xlsx / --prop
+The first theme edit on a workbook without a theme starts from Excel 2024's
+default colours and its Aptos Display and Aptos Narrow fonts. Earlier Excel
+versions can display different defaults for a workbook without a theme.
+For example, `litchi set book.xlsx / --prop
 theme.color.accent1=1177AA --prop theme.font.major.latin=Georgia` changes
 the first accent and the heading font. Existing themes must have a single
 owner. Colours must be direct RGB values or system colours with a stored RGB

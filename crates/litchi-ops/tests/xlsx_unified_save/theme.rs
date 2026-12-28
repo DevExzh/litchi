@@ -155,3 +155,55 @@ fn theme_replay_uses_the_manifest_after_sheet_creation() {
         assert_eq!(replay.file().dump().unwrap().items(), dump.items());
     }
 }
+
+#[test]
+fn missing_theme_uses_excel_defaults_except_for_the_selected_slot() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    for (key, requested) in [
+        ("theme.color.accent1", "#1177AA"),
+        ("theme.font.major.latin", "Georgia"),
+    ] {
+        let file = blank
+            .set("/", Props::from_wire([(key, requested)]))
+            .unwrap();
+        let values: std::collections::BTreeMap<_, _> = file
+            .root()
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .map(|p| (p.key(), p.to_string()))
+            .collect();
+        for (slot, rgb) in [
+            ("dk1", "000000"),
+            ("lt1", "FFFFFF"),
+            ("dk2", "0E2841"),
+            ("lt2", "E8E8E8"),
+            ("accent1", "156082"),
+            ("accent2", "E97132"),
+            ("accent3", "196B24"),
+            ("accent4", "0F9ED5"),
+            ("accent5", "A02B93"),
+            ("accent6", "4EA72E"),
+            ("hlink", "467886"),
+            ("folHlink", "96607D"),
+        ] {
+            let prop = format!("theme.color.{slot}");
+            let expected = if prop == key {
+                requested.to_owned()
+            } else {
+                format!("#{rgb}")
+            };
+            assert_eq!(values[prop.as_str()], expected, "{slot}");
+        }
+        assert_eq!(
+            values["theme.font.major.latin"],
+            if key.ends_with("latin") {
+                requested
+            } else {
+                "Aptos Display"
+            }
+        );
+        assert_eq!(values["theme.font.minor.latin"], "Aptos Narrow");
+    }
+}
