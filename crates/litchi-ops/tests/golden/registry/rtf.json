@@ -2393,9 +2393,6 @@
             "wavyHeavy",
             "wavyDouble"
           ],
-          "add": true,
-          "set": true,
-          "get": true,
           "valueAliases": {
             "0": "none",
             "1": "single",
@@ -2416,7 +2413,10 @@
             "waveheavy": "wavyHeavy",
             "wavy": "wave",
             "word": "words"
-          }
+          },
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
