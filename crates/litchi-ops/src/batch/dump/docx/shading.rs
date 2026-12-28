@@ -63,6 +63,7 @@ impl Shading {
                 out.set(&path, props);
             }
             if table.omitted || !fits(&out.items[start..]) {
+                out.docx_tables.shading_skipped |= !table.omitted;
                 out.items.truncate(start);
                 warn(
                     out,
@@ -73,5 +74,39 @@ impl Shading {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_larger_story_import_cannot_displace_cell_shading() {
+    use crate::tests::{content_type, minimal_ooxml};
+    let row = r#"<w:tr><w:tc><w:tcPr><w:shd w:val="clear" w:fill="4472C4"/></w:tcPr><w:p/></w:tc></w:tr>"#;
+    // The table fits on its own. An extra block with many smart tags
+    // pushes the import past the room left after all the shading edits.
+    let xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>{}</w:tbl><w:p>{}<w:r><w:t>tag</w:t></w:r></w:p></w:body></w:document>"#,
+        row.repeat(614),
+        format!(
+            r#"<w:smartTag w:uri="{}" w:element="e"/>"#,
+            "a".repeat(4096)
+        )
+        .repeat(800),
+    );
+    let file = crate::open_bytes(minimal_ooxml(
+        "word/document.xml",
+        content_type::DOCX,
+        xml.as_bytes(),
+        None,
+    ))
+    .unwrap();
+    for selection in [Some(0), Some(usize::MAX)] {
+        let dump = file.dump_with(true, selection).unwrap();
+        let shaded = dump
+            .items()
+            .iter()
+            .filter_map(|i| i.props.as_ref())
+            .filter(|p| p.get(Key::wire("shd")).is_some())
+            .count();
+        assert_eq!(shaded, 614, "{selection:?}");
     }
 }

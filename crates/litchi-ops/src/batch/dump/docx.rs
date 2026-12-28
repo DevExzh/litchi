@@ -172,6 +172,7 @@ pub(super) struct Tables {
     cells: usize,
     entries: Vec<Table>,
     shading: shading::Shading,
+    shading_skipped: bool,
 }
 
 impl Tables {
@@ -645,6 +646,11 @@ pub(super) fn prepare(
 pub(super) fn publish(out: &mut Out) -> Option<bool> {
     let stories = out.docx_stories.take()?;
     let selection = stories.selection;
+    // A larger import can leave less room for the ordinary cell edits.
+    // Rebuild with their original budget and positions before any trial.
+    if selection != Selection::Anchors && out.docx_tables.shading_skipped {
+        return Some(selection == Selection::All);
+    }
     let limits = crate::transaction::SemanticLimits::default();
     let even = usize::from(stories.even);
     let ordinary = out.items.len();
