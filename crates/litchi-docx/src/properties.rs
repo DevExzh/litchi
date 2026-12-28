@@ -136,7 +136,7 @@ pub(crate) use edit::{
     same_paragraph, same_run, splice_cell, splice_paragraph, splice_row, splice_run, splice_table,
     text_error,
 };
-pub(crate) use paragraph::parse as parse_paragraph;
+pub(crate) use paragraph::{parse as parse_paragraph, parse_selected as parse_paragraph_selected};
 pub(crate) use run::parse as parse_run;
 pub(crate) use table::{parse_cell, parse_row, parse_table};
 

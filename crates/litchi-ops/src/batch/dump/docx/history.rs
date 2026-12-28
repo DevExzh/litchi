@@ -45,10 +45,12 @@ fn added(item: &BatchItem<'_>) -> AppendSize {
             "text" => {
                 // A reference, or an element between two runs of text. A
                 // special hyphen starts with one of the last bytes.
-                let marks = text
-                    .bytes()
-                    .filter(|b| b"&<>\"'\t\n\r\x0b\x0c\xe2\xc2".contains(b))
-                    .count();
+                // Frame history includes long text-only runs. Count their
+                // escape and control bytes in bulk, as for the token limit.
+                let marks: usize = b"&<>\"'\t\n\r\x0b\x0c\xe2\xc2"
+                    .iter()
+                    .map(|&byte| memchr::memchr_iter(byte, text.as_bytes()).count())
+                    .sum();
                 characters += text.len();
                 markup += marks * 64;
                 equals += signs;

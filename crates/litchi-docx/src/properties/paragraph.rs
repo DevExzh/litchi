@@ -841,6 +841,14 @@ fn parse_spacing(
 
 /// Read a paragraph fragment's direct properties.
 pub(crate) fn parse(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> Result<Paragraph> {
+    parse_selected(xml, inherited, true)
+}
+
+pub(crate) fn parse_selected(
+    xml: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    include_frame: bool,
+) -> Result<Paragraph> {
     let mut reader = Reader::default();
     scan::walk(
         xml,
@@ -849,6 +857,7 @@ pub(crate) fn parse(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> Res
         &[b"pPr"],
         "paragraph",
         &mut |context, site, local, element| match site {
+            Site::Property(_) if !include_frame && local == b"framePr" => Ok(()),
             Site::Property(_) => reader.property(context, local, element),
             Site::Nested(parent) => reader.nested(context, parent, local, element),
             Site::Effect { mark, raw } => {

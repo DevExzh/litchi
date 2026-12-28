@@ -182,7 +182,11 @@ fn listed_blocks(blocks: &litchi_docx::Blocks) -> usize {
 
 /// The node's `format` entries.
 pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
-    entries(node, None)
+    entries(node, None, true)
+}
+
+pub(super) fn property<'n>(node: &'n Node<'_>, index: usize) -> Result<Option<NodeValue<'n>>> {
+    Ok(entries(node, None, (P_FRAME..P_TEXT).contains(&index))?.get(index))
 }
 
 impl Node<'_> {
@@ -194,7 +198,7 @@ impl Node<'_> {
     ) -> Result<Format<'_>> {
         let owner = self.document().owner();
         owner.check_source()?;
-        owner.finish(entries(self, Some(frames)))
+        owner.finish(entries(self, Some(frames), true))
     }
 }
 
@@ -203,6 +207,7 @@ impl Node<'_> {
 fn entries<'n>(
     node: &'n Node<'_>,
     dump: Option<&mut super::setters::frame::Dump>,
+    include_frame: bool,
 ) -> Result<Format<'n>> {
     let props = match &node.value {
         Value::Document => Props::Document(Box::new(DocumentProps {
@@ -215,7 +220,11 @@ fn entries<'n>(
         })),
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,
-            props: Box::new(paragraph.direct_properties()?),
+            props: Box::new(if include_frame {
+                paragraph.direct_properties()?
+            } else {
+                paragraph.direct_properties_without_frame()?
+            }),
             text: super::paragraph_text::Text::new(dump.is_none().then_some(paragraph)),
             id: litchi_docx::document::raw::paragraph_ids(paragraph)?
                 .para_id()

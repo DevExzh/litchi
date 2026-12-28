@@ -41,6 +41,8 @@ fn paragraph_frames_round_trip_and_undo() {
                     .count(),
                 1
             );
+            assert_eq!(file.query("p[framePr.w=4320]").unwrap().count(), 1);
+            assert_eq!(file.query("p[keepNext=true]").unwrap().count(), 0);
             assert_eq!(layout_value(file, "/body/p[2]", "framePr.w"), None);
         }
         let mut cleared = saved.clone();
