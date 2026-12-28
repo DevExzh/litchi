@@ -259,7 +259,7 @@ impl Document {
             self.0.chp_bin_table.as_ref(),
             self.0.pap_bin_table.as_ref(),
             self.revision_authors(),
-            self.fib().get_main_doc_range().1,
+            self,
         )
     }
 

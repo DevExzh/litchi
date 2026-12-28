@@ -8,8 +8,9 @@ pub(crate) fn inventory(
     characters: Option<&ChpBinTable>,
     paragraphs: Option<&PapBinTable>,
     authors: &[String],
-    main_end: u32,
+    document: &crate::Document,
 ) -> Result<Vec<Revision>> {
+    let main_end = document.fib().get_main_doc_range().1;
     let mut revisions = Vec::new();
     let mut add = |start: u32,
                    end: u32,
@@ -115,6 +116,8 @@ pub(crate) fn inventory(
     }
     revisions.sort_by_key(|r| (r.start_cp, r.end_cp, kind_order(r.kind)));
     merge_adjacent(&mut revisions);
-    infer_moves(&mut revisions);
+    infer_moves(&mut revisions, &|a, b| {
+        document.revision_text(a) == document.revision_text(b)
+    });
     Ok(revisions)
 }
