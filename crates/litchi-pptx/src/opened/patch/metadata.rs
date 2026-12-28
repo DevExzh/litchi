@@ -380,13 +380,14 @@ fn image(package: &OpcPackage, owner: &Owner, limits: SourceLimits) -> Result<Op
     })
 }
 impl super::Patch {
-    /// A spliced slide link changes one entry and no surrounding bytes.
-    /// Earlier encoders could also reorder or rewrite the existing entries.
-    pub(in crate::opened) fn rewrites_presentation_links(&self) -> bool {
-        self.metadata.members.iter().any(|member| {
-            matches!(&member.owner, Owner::Relationships(name) if name == &self.presentation_name)
-                && (member.opaque || member.changes.len() > 1)
-        })
+    pub(in crate::opened) fn presentation_links(&self, after: bool) -> &[u8] {
+        self.metadata.members.iter().find_map(|member| {
+            if !matches!(&member.owner, Owner::Relationships(name) if name == &self.presentation_name) {
+                return None;
+            }
+            let image = if after { &member.after } else { &member.before };
+            image.as_ref().map(|image|image.bytes.as_slice())
+        }).unwrap_or_default()
     }
 }
 

@@ -97,7 +97,7 @@ fn replay_a_cross_deck_patch_that_canonicalized_the_destination() -> Result<()> 
         dest.slides()[0].clone(),
         1,
         CandidateBuild {
-            archive: CandidateArchive::RebuildCanonical,
+            archive: CandidateArchive::Build,
             media: MediaPolicy::Classify,
         },
     )?;

@@ -162,6 +162,7 @@ struct CandidateInputs<'a> {
     /// or the reopen of its serialization when the copy transfers media and
     /// the destination is not an unmodified owned source.
     destination_view: &'a OpcPackage,
+    keep_order: bool,
 }
 
 /// What one candidate build does about its archive and its copied media.
@@ -280,8 +281,11 @@ impl Eq for RetainedCandidateSlot {}
 enum CandidateArchive<'a> {
     /// Serialize the archive and drop it with the candidate package.
     Build,
-    /// Reproduce a durable copy that rewrote its destination relationships.
-    RebuildCanonical,
+    /// Verify the exact presentation relationships recorded by a durable copy.
+    Recorded {
+        patch: &'a OpenedPatch,
+        forward: bool,
+    },
     /// Serialize the archive and hand it back for the plan to retain, when the
     /// operation's retained-candidate budget admits its length.
     BuildAndRetain,
@@ -964,13 +968,6 @@ pub(crate) fn apply_patch(
     remember_physical_revision(&destination_snapshot, limits, destination_physical_revision);
     let source_slide = find_slide_by_part(&source_snapshot, &patch.source_slide)?;
     let destination_slide = find_slide_by_part(&destination_snapshot, &patch.destination_slide)?;
-    // Rebuild using the recorded encoding in both directions. The entire
-    // candidate, including its physical revision, must still match below.
-    let archive = if patch.patch.rewrites_presentation_links() {
-        CandidateArchive::RebuildCanonical
-    } else {
-        CandidateArchive::Build
-    };
     let forward_candidate = prepare_cross_slide_copy_for_slides(
         &source_snapshot,
         &destination_snapshot,
@@ -978,7 +975,10 @@ pub(crate) fn apply_patch(
         destination_slide.clone(),
         patch.position,
         CandidateBuild {
-            archive,
+            archive: CandidateArchive::Recorded {
+                patch: &patch.patch,
+                forward: true,
+            },
             media: MediaPolicy::Recorded(patch.copied_media),
         },
     )
@@ -1051,7 +1051,10 @@ pub(crate) fn apply_patch(
                         restored_destination,
                         patch.position,
                         CandidateBuild {
-                            archive,
+                            archive: CandidateArchive::Recorded {
+                                patch: &patch.patch,
+                                forward: false,
+                            },
                             media: MediaPolicy::Recorded(patch.copied_media),
                         },
                     )
@@ -1325,7 +1328,8 @@ fn prepare_cross_slide_copy_for_slides(
         });
     }
     crate::master_layout::validate_master_layout_graph(source.package.as_ref())?;
-    crate::master_layout::validate_master_layout_graph(destination.package.as_ref())?;
+    let keep_order =
+        crate::master_layout::package::validate_copy_destination(&destination.package)?;
 
     let source_part = source.package.get_part(&source_slide.part_name)?;
     crate::parts::validate_content_type(source_part, ct::PML_SLIDE)?;
@@ -1451,7 +1455,7 @@ fn prepare_cross_slide_copy_for_slides(
     let reuse = match build.archive {
         CandidateArchive::Reuse(held) => Some(held),
         CandidateArchive::Build
-        | CandidateArchive::RebuildCanonical
+        | CandidateArchive::Recorded { .. }
         | CandidateArchive::BuildAndRetain => None,
     };
     let mut media = media.capture(&parts, reuse, limits.max_patch_bytes())?;
@@ -1501,6 +1505,7 @@ fn prepare_cross_slide_copy_for_slides(
             archive: build.archive,
             transfers: media.members,
             destination_view: &destination_view,
+            keep_order,
         },
     )?;
     let patch = OpenedPatch::capture(
@@ -1842,6 +1847,7 @@ fn build_candidate(
         archive,
         transfers,
         destination_view,
+        keep_order,
     } = inputs;
     // A recompressing candidate is published by clone-and-apply when its
     // candidate reopen is refused by the destination's read policy: adding
@@ -1952,38 +1958,25 @@ fn build_candidate(
         slide_id,
         presentation_relationship_id,
     )?;
-    let owner = &destination.presentation_name;
-    let target = copied_slide.relative_ref(owner.base_uri());
-    let kind = destination_relationship.reltype();
-    // Durable cross-deck patches bind the exact destination ZIP. Keep their
-    // original encoding for older patches and for destinations already
-    // in that exact order and spelling. Otherwise splice the new link.
-    let canonical = matches!(archive, CandidateArchive::RebuildCanonical)
-        || destination_view
-            .retained_relationships_xml(owner)?
-            .is_some_and(|(raw, _)| {
-                destination_view
-                    .authored_relationships_xml(owner, destination_view.read_limits())
-                    .is_ok_and(|bytes| *bytes == *raw)
-            });
-    if canonical {
-        candidate
-            .get_part_mut(owner)?
-            .rels_mut()
-            .try_add_relationship(
-                kind.to_owned(),
-                target,
-                presentation_relationship_id.to_owned(),
-                TargetMode::Internal,
-            )?;
-    } else {
-        super::copy_plan::duplicate::append_slide_links(
-            &mut candidate,
-            owner,
-            vec![(kind, target, presentation_relationship_id.to_owned())],
+    {
+        let staged = candidate.get_part_mut(&destination.presentation_name)?;
+        staged.rels_mut().try_add_relationship(
+            destination_relationship.reltype().to_owned(),
+            copied_slide.relative_ref(destination.presentation_name.base_uri()),
+            presentation_relationship_id.to_owned(),
+            TargetMode::Internal,
         )?;
+        if keep_order {
+            // Older durable patches always used ID order. Only a competing
+            // theme needs this comparison during replay.
+            let by_id = matches!(archive, CandidateArchive::Recorded {patch, forward}
+                if staged.rels().to_xml().as_bytes() == patch.presentation_links(forward));
+            if !by_id {
+                staged.rels_mut().keep_source_order();
+            }
+        }
+        staged.set_blob(xml);
     }
-    candidate.get_part_mut(owner)?.set_blob(xml);
     // A retained candidate archive is the serialization of this exact graph.
     // Both input packages were proved unchanged before this call -- semantic
     // graph and serialized archive alike -- and `write_to` is a deterministic

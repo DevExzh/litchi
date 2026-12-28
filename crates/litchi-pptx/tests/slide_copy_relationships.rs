@@ -167,3 +167,36 @@ fn slide_copy_at_exact_relationship_limit() {
         }
     }
 }
+
+#[test]
+fn cross_deck_copy_at_exact_relationship_limit() {
+    let simple = deck(1);
+    let source = Package::from_reader(simple.as_slice()).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_slide_name(0, "Source").unwrap();
+    let input = edit.commit().unwrap().package().to_bytes().unwrap();
+    let source = Package::from_reader(input.as_slice()).unwrap();
+    let src = source.opened_presentation().unwrap();
+    for comment in [false, true] {
+        for second in [None, Some(1), Some(3)] {
+            let bytes = limited_deck(comment, second);
+            let file = limited(&bytes);
+            let plan = file
+                .opened_presentation()
+                .unwrap()
+                .plan_cross_slide_copy(&src, 0, 0, 1)
+                .unwrap();
+            let copy = file.apply_cross_slide_copy(&source, plan.patch()).unwrap();
+            let saved = copy.package().to_bytes().unwrap();
+            let reopened = limited(&saved);
+            assert_eq!(
+                presentation_theme(reopened.opc().unwrap()).unwrap(),
+                presentation_theme(file.opc().unwrap()).unwrap()
+            );
+            let undo = reopened
+                .apply_cross_slide_copy(&source, &plan.patch().inverse())
+                .unwrap();
+            assert!(undo.package().to_bytes().unwrap() == bytes);
+        }
+    }
+}

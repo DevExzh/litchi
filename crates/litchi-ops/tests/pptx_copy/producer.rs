@@ -560,7 +560,7 @@ fn restricted_presentation_lists_name_the_cause() {
 }
 
 #[test]
-fn cross_deck_copy_appends_to_the_destination_relationships() {
+fn cross_deck_copy_compacts_the_destination_relationships() {
     use litchi_pptx::{Package, builder::Builder};
     let mut builder = Builder::new().unwrap();
     builder.presentation().unwrap().add_slide().unwrap();
@@ -590,9 +590,14 @@ fn cross_deck_copy_appends_to_the_destination_relationships() {
         .apply_cross_slide_copy(&source, plan.patch())
         .unwrap();
     let after = open_bytes(copied.package().to_bytes().unwrap()).unwrap();
-    let old = member(&deck, name);
-    let prefix = old.split_once("</Relationships>").unwrap().0;
-    assert!(member(&after, name).starts_with(prefix));
+    let links = member(&after, name);
+    assert!(!links.contains("<!--retain-->"));
+    assert_eq!(links.matches("Target=\"slides/").count(), 2);
+    let restored = copied
+        .package()
+        .apply_cross_slide_copy(&source, &plan.patch().inverse())
+        .unwrap();
+    assert!(restored.package().to_bytes().unwrap() == input);
 }
 
 #[test]
