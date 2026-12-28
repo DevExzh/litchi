@@ -39,14 +39,7 @@ fn project(
     let marked = old[b - 1] == MARK;
     let end = b - usize::from(marked);
     let whole = marked && (a == 0 || old[a - 1] == MARK) && !old[a..end].contains(&MARK);
-    let (mut left, right, approximate) = map.project(a, b)?;
-    if approximate {
-        let low = |i| new.get(i).is_some_and(|u| (0xdc00..=0xdfff).contains(u));
-        return Some((
-            left.saturating_sub(usize::from(low(left))),
-            right + usize::from(low(right)),
-        ));
-    }
+    let (mut left, right) = map.project(a, b)?;
     if old[a..b] == new[left..right] {
         return Some((left, right));
     }

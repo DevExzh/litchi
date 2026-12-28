@@ -67,9 +67,9 @@ fn changed_paragraph_lengths_move_the_corresponding_effects() {
     let source = open(TEXT);
     let shorter = set(&source, FIRST, &["text=Short"]);
     assert_eq!(ranges(&shorter), [(0, 6), (6, 27), (27, 45)]);
-    // Both the e in One and the paragraph mark after Two survive.
+    // Only the mark after Two survives a replacement with no shared words.
     let split = set(&source, FIRST, &["text=One\nTwo"]);
-    assert_eq!(ranges(&split), [(2, 8), (8, 29), (29, 47)]);
+    assert_eq!(ranges(&split), [(4, 8), (8, 29), (29, 47)]);
     let other = set(
         &source,
         "/slide[2]/shape[1]/paragraph[1]",
@@ -250,17 +250,15 @@ fn changes_on_both_sides_keep_the_effect_on_the_same_word() {
 #[test]
 fn a_direct_paragraph_edit_keeps_an_interior_effect() {
     let source = word_effect();
-    for (value, expected) in [
-        ("text=First! bullet: plum", (7, 13)),
-        ("text=A sentence", (3, 6)), // The e and t of bullet survive.
-    ] {
-        assert_eq!(ranges(&set(&source, FIRST, &[value]))[0], expected);
-    }
+    let kept = set(&source, FIRST, &["text=First! bullet: plum"]);
+    assert_eq!(ranges(&kept)[0], (7, 13));
+    let replaced = set(&source, FIRST, &["text=A sentence"]);
+    assert_eq!(ranges(&replaced), [(11, 32), (32, 50)]);
 }
 
 #[test]
 fn a_replacement_can_itself_contain_the_animated_word() {
-    let source = set(&word_effect(), FIRST, &["text=xbulletx"]);
+    let source = targeted("xbulletx", [(1, 7); 3]);
     assert_eq!(ranges(&source)[0], (1, 7));
     let mut item = BatchItem::new("set");
     item.path = Some(FIRST.into());
@@ -465,5 +463,27 @@ fn every_bullet_order_keeps_each_effect_with_its_paragraph() {
             let edited = set(&source, BODY, &[&format!("text={}", lines.join("\r"))]);
             assert_eq!(ranges(&edited), expected, "{lines:?}");
         }
+    }
+}
+
+#[test]
+fn long_direct_edits_and_exact_matches_keep_the_same_three_words() {
+    let mut tokens: Vec<_> = (0..512).map(|i| format!("w{i:03}")).collect();
+    tokens[10] = "amber".into();
+    tokens[256] = "开心".into();
+    tokens[502] = "cobalt".into();
+    let old = format!("Q {} Q", tokens.join(" "));
+    let edited = old.replace('Q', "ABCDE");
+    let mut before = [(52, 57), (1283, 1285), (2511, 2517)];
+    let mut after = [(56, 61), (1287, 1289), (2515, 2521)];
+    for _ in 0..2 {
+        let source = targeted(&old, before);
+        replace_and_check(&source, "Q", "ABCDE", &after);
+        for path in [FIRST, BODY] {
+            let direct = set(&source, path, &[&format!("text={edited}")]);
+            assert_eq!(ranges(&direct), after);
+        }
+        before.reverse();
+        after.reverse();
     }
 }

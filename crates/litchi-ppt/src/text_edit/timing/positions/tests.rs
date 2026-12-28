@@ -91,11 +91,7 @@ fn equal_copies_keep_the_same_identity_regardless_of_which_one_is_timed() {
 fn only_surviving_characters_keep_a_partial_effect() {
     let old = units(&["x", "one two three"]);
     // "two"
-    for (new, expected) in [
-        ("one two four", (6, 9)),
-        ("the one two three", (10, 13)),
-        ("other", (3, 4)), // The t from two remains.
-    ] {
+    for (new, expected) in [("one two four", (6, 9)), ("the one two three", (10, 13))] {
         let text = units(&["x", new]);
         assert_eq!(follow(&old, &text, &[(6, 9)]), [Some(expected)], "{new}");
     }
@@ -103,6 +99,8 @@ fn only_surviving_characters_keep_a_partial_effect() {
         follow(&old, &units(&["x", "one 2 three"]), &[(6, 9)]),
         [None]
     );
+    // The t in "other" does not preserve the word "two".
+    assert_eq!(follow(&old, &units(&["x", "other"]), &[(6, 9)]), [None]);
     // A range without the mark excludes new text at the boundary.
     let longer = units(&["x", "one two three four"]);
     assert_eq!(follow(&old, &longer, &[(2, 15)]), [Some((2, 15))]);
@@ -199,17 +197,15 @@ fn a_local_edit_only_changes_its_own_middle() {
 }
 
 #[test]
-fn a_very_long_changed_middle_is_clamped_without_dropping_effects() {
+fn a_long_replacement_keeps_only_the_paragraph_marks() {
     let from = "abc\r".repeat(20_000);
     let to = "def\r".repeat(9_000);
     let moved = follow(
         &units(&[&from]),
         &units(&[&to]),
-        &[(100, 103), (70_000, 70_003)],
+        &[(100, 103), (70_000, 70_003), (100, 104)],
     );
-    assert_eq!(moved[0], Some((100, 103)));
-    let (a, b) = moved[1].expect("the late range survives");
-    assert!(a < b && b <= to.len() + 1);
+    assert_eq!(moved, [None, None, Some((100, 104))]);
 }
 
 #[test]
@@ -223,10 +219,15 @@ fn a_changed_word_does_not_take_an_unchanged_neighbours_position() {
 }
 
 #[test]
-fn surrounding_edits_keep_the_middle_copy_of_a_word() {
+fn only_exact_matches_identify_a_substring_inside_a_replaced_word() {
     let before = units(&["xbulletx"]);
     let after = units(&["bulletbulletbullet"]);
-    assert_eq!(follow(&before, &after, &[(1, 7)]), [Some((6, 12))]);
+    assert_eq!(follow(&before, &after, &[(1, 7)]), [None]);
+    let matches = [(0, 1, 6), (7, 8, 18)];
+    assert_eq!(
+        super::follow_matches(&before, &after, &[(1, 7)], &matches).unwrap(),
+        [Some((6, 12))]
+    );
 }
 
 #[test]
@@ -379,7 +380,7 @@ fn inserted_words_preserve_the_marks_on_every_original_word() {
 fn changes_inside_words_align_each_gap_in_unicode_characters() {
     for (old, new, span, expected) in [
         ("今天很开心 结束", "明天很开心 结束", (3, 5), (3, 5)),
-        ("xbulletx test", "bulletbulletbullet test", (1, 7), (6, 12)),
+        ("x bullet x test", "open bullet end test", (2, 8), (5, 11)),
         (
             "开始 今天真好 完",
             "新的开始 现在今天真好 完",
@@ -561,4 +562,89 @@ fn moved_paragraphs_isolate_the_edited_bullet_and_its_words() {
             Some((40, 45))
         ]
     );
+}
+
+#[test]
+fn long_edits_match_the_exact_offsets_of_replacements() {
+    let mut tokens: Vec<_> = (0..512).map(|i| format!("w{i:03}")).collect();
+    let words = ["amber", "开心", "cobalt"];
+    for (i, word) in [10, 256, 502].into_iter().zip(words) {
+        tokens[i] = word.into();
+    }
+    let body = tokens.join(" ");
+    let long = format!(
+        "{} amber {} 开心 {} cobalt {}",
+        "a".repeat(4996),
+        "b".repeat(4996),
+        "c".repeat(4996),
+        "d".repeat(4993)
+    );
+    assert_eq!(long.encode_utf16().count(), 20_000);
+    for text in [&body, &long] {
+        let (left, right) = text.split_once(" 开心").unwrap();
+        for input in [
+            format!("Q {text} Q"),
+            format!("Q {left} Q 开心{right} Q"),
+            format!("Q {text}"),
+            format!("{left} Q 开心{right}"),
+            format!("{text} Q"),
+        ] {
+            let old = units(&[&input]);
+            let spans = |s: &str| {
+                words.map(|w| {
+                    let start = s.split_once(w).unwrap().0.encode_utf16().count();
+                    (start, start + w.encode_utf16().count())
+                })
+            };
+            for n in [0, 1, 5, 500] {
+                let replaced = input.replace('Q', &"Z".repeat(n));
+                let new = units(&[&replaced]);
+                let edits: Vec<_> = old
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, c)| *c == 81)
+                    .enumerate()
+                    .map(|(i, (a, _))| (a, a + 1, a - i + (i + 1) * n))
+                    .collect();
+                let mut targets = spans(&input);
+                let mut expected = spans(&replaced).map(Some);
+                for _ in 0..2 {
+                    assert_eq!(
+                        super::follow_matches(&old, &new, &targets, &edits).unwrap(),
+                        expected
+                    );
+                    assert_eq!(
+                        follow(&old, &new, &targets),
+                        expected,
+                        "{} units, {n}",
+                        old.len()
+                    );
+                    targets.reverse();
+                    expected.reverse();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn long_unspaced_edits_keep_the_interior_runs() {
+    let body = format!("Q{}Q{}Q", "x".repeat(9_999), "y".repeat(9_998));
+    let old = units(&[&body]);
+    assert_eq!(old.len(), 20_000);
+    for n in [0, 1, 5, 500] {
+        let new = units(&[&body.replace('Q', &"Z".repeat(n))]);
+        let changes = [
+            (0, 1, n),
+            (10_000, 10_001, 9_999 + 2 * n),
+            (19_999, 20_000, new.len()),
+        ];
+        let mut ranges = [(1, 42), (9_996, 10_006), (19_980, 19_999)];
+        for _ in 0..2 {
+            let exact = super::follow_matches(&old, &new, &ranges, &changes).unwrap();
+            assert!(exact.iter().all(Option::is_some));
+            assert_eq!(follow(&old, &new, &ranges), exact, "length {n}");
+            ranges.reverse();
+        }
+    }
 }
