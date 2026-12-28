@@ -41,7 +41,7 @@ pub(in crate::format::doc) fn style_name(style: B) -> Option<&'static str> {
     STYLES.iter().find(|(_, line)| *line == style).map(|s| s.0)
 }
 
-fn width(token: &str) -> Option<u8> {
+pub(in crate::format::doc) fn width(token: &str) -> Option<u8> {
     if let Ok(n) = token.parse() {
         return Some(n);
     }
@@ -55,12 +55,11 @@ fn width(token: &str) -> Option<u8> {
     None
 }
 
-pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Border> {
-    let bad = || invalid("expected STYLE;SIZE;COLOR;SPACE or SIZE STYLE COLOR", key);
+pub(in crate::format::doc) fn border_fields(wire: &str) -> Option<[&str; 4]> {
     let mut fields = [""; 4];
     if wire.contains(';') {
         for (i, token) in wire.split(';').enumerate() {
-            *fields.get_mut(i).ok_or_else(bad)? = token.trim();
+            *fields.get_mut(i)? = token.trim();
         }
     } else {
         for token in wire.split_whitespace() {
@@ -72,12 +71,17 @@ pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Bo
                 2
             };
             if !fields[i].is_empty() {
-                return Err(bad());
+                return None;
             }
             fields[i] = token;
         }
     }
-    let [name, size, rgb, space] = fields;
+    Some(fields)
+}
+
+pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Border> {
+    let bad = || invalid("expected STYLE;SIZE;COLOR;SPACE or SIZE STYLE COLOR", key);
+    let [name, size, rgb, space] = border_fields(wire).ok_or_else(bad)?;
     let mut art = false;
     let style = match name.to_ascii_lowercase().as_str() {
         "none" => B::None,

@@ -269,3 +269,89 @@ fn insertion_refusals_explain_the_block_boundary() {
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
+
+#[test]
+fn binary_line_styles_survive_add_set_and_replay() {
+    use litchi_doc::parts::tap::BorderType;
+    let file = create(FileFormat::Doc)
+        .unwrap()
+        .batch(
+            &[table(Props::from_wire([
+                ("data", "one,two"),
+                ("border.all", "wave;8;FF0000"),
+            ]))],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file()
+        .set(
+            TABLE,
+            Props::from_wire([
+                ("border.top", "triple;4"),
+                ("border.left", "thinThickSmallGap;8"),
+                ("border.bottom", "1pt wavyDouble"),
+                ("border.right", "threeDEngrave;8"),
+            ]),
+        )
+        .unwrap();
+    let dump = file.dump().unwrap();
+    for f in [
+        file,
+        create(FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap()
+            .into_file(),
+    ] {
+        let doc = litchi_doc::Package::from_bytes(&f.to_bytes().unwrap()).unwrap();
+        let tables = doc.document().tables().unwrap();
+        let t = tables[0].properties().unwrap();
+        assert_eq!(t.border_top.unwrap().border_type, BorderType::Triple);
+        assert_eq!(
+            t.border_left.unwrap().border_type,
+            BorderType::ThinThickSmall
+        );
+        assert_eq!(t.border_bottom.unwrap().border_type, BorderType::DoubleWave);
+        assert_eq!(t.border_right.unwrap().border_type, BorderType::Engrave);
+        assert_eq!(t.border_vertical.unwrap().border_type, BorderType::Wave);
+        assert_eq!(t.border_vertical.unwrap().color, Some((255, 0, 0)));
+    }
+}
+
+#[test]
+fn table_art_warns_by_wire_name_but_an_unknown_border_is_invalid() {
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let mut set = BatchItem::new("set");
+        set.path = Some(TABLE.into());
+        set.props = Some(Props::from_wire([
+            ("BorDer.Top", "apples;8"),
+            ("align", "right"),
+        ]));
+        let add = table(Props::from_wire([
+            ("data", "a,b"),
+            ("BoRder.ALL", "apples;8"),
+        ]));
+        let result = create(FileFormat::Doc)
+            .unwrap()
+            .batch_with(
+                &[add, set],
+                &Options::new().mode(mode).unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        for (item, key) in result.value().iter().zip(["BoRder.ALL", "BorDer.Top"]) {
+            let ItemResult::Applied(applied) = item else {
+                panic!("{item:?}")
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some(key));
+        }
+        assert_eq!(
+            read(result.file(), TABLE, "align").as_deref(),
+            Some("right")
+        );
+        let err = result
+            .file()
+            .set(TABLE, Props::from_wire([("border.top", "garbage;8")]))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+    }
+}
