@@ -117,3 +117,14 @@ fn sheet_operands_are_reusable_and_refusals_identify_the_reference() {
         assert!(error.message().contains(reason), "{error}");
     }
 }
+
+#[test]
+fn qualified_workbook_name_falls_back_only_on_existing_tabs() {
+    let source = fixture(None, 0.0);
+    let written = set(&source, "Data!Rate+1").unwrap();
+    assert_eq!(
+        property(&written, "/Sum/A1", "formula").as_deref(),
+        Some("Rate+1")
+    );
+    assert!(set(&source, "Missing!Rate+1").is_err());
+}

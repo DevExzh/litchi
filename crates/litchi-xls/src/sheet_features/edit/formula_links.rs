@@ -5,7 +5,7 @@ use super::{Globals, names, read, stream, u16_at};
 use crate::error::{Error, Result};
 use crate::formula_expr::{EncodeContext, NameToken, same_sheet};
 use litchi_sheet::formula::{Function, NameRef, SheetScope};
-use litchi_sheet::names::{NameScope, NameSyntax, NameTable};
+use litchi_sheet::names::{NameScope, NameTable};
 use std::sync::Arc;
 
 const INTERNAL: u16 = 0x0401;
@@ -412,27 +412,32 @@ impl EncodeContext for CellLinks {
             self.ixti(&name.scope)?;
             return None;
         }
-        let Some(binding) = self
-            .source
-            .names
-            .resolve(
-                name,
-                NameScope::Sheet(self.sheet),
-                |tab| {
-                    self.source
-                        .tabs
-                        .iter()
-                        .position(|n| crate::sheet_name::equivalent(n, tab))
-                },
-                NameSyntax::Biff,
-            )
+        let current = NameScope::Sheet(self.sheet);
+        let table = &self.source.names;
+        let binding = match &name.scope {
+            SheetScope::Local => table.lookup_biff(&name.name, current, true),
+            SheetScope::Sheet(tab) => self
+                .source
+                .tabs
+                .iter()
+                .position(|s| crate::sheet_name::equivalent(s, tab))
+                .and_then(|i| table.lookup_biff(&name.name, NameScope::Sheet(i), true)),
+            _ => None,
+        };
+        // A workbook name is read back unqualified. Do not change its
+        // binding to an identically spelled name on the formula's sheet.
+        let Some(binding) = binding
+            .filter(|b| {
+                b.scope != NameScope::Workbook
+                    || table.lookup_biff(&name.name, current, true) == Some(b)
+            })
             .filter(|b| !b.kind.is_procedure())
         else {
             self.error = Some(format!("unknown XLS defined name '{}'", name.name));
             return None;
         };
         let ordinal = u16::try_from(binding.ordinal + 1).ok()?;
-        if matches!(name.scope, SheetScope::Sheet(_)) {
+        if binding.scope != NameScope::Workbook && matches!(name.scope, SheetScope::Sheet(_)) {
             self.name_x(INTERNAL, ordinal)
         } else {
             Some(NameToken::Name(ordinal))
