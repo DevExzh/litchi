@@ -793,8 +793,12 @@ Add a `header` or `footer` at `/` for the last section or at `/section[N]`
 for another one. `type` is `default`, `first` or `even`, and a section holds
 one of each. Files can also hold an `odd` header, which takes the same place as
 the `default` one, so change or remove it instead of adding another. A `first`
-header also gives the section a different first page,
-and an `even` one switches on facing pages. `text`, `align`, `direction`,
+header or footer gives the section a different first page. An `even` header
+or footer switches on facing pages throughout the document. For example,
+adding an even footer also hides the default header on even pages. Add an
+even header with the same text if you want it on both pages.
+
+`text`, `align`, `direction`,
 `font`, `size`, `bold`, `italic` and `color` work on add and set. On add,
 `field` appends a field such as `page` or `numpages` to the text.
 
@@ -804,12 +808,40 @@ litchi add report.rtf / --type footer --prop text="Page " --prop field=page
 ```
 
 You can edit the paragraphs and runs inside, such as `/header[1]/p[1]/r[1]`,
-and add fields, links and pictures to them. In text that uses a paragraph
-style, as in most files from Word, you can set the text of a paragraph but not
-its character formatting: remove the header and add it again. At `/footnote[N]` and `/endnote[N]` you can
-set the text and formatting of an existing note, add a paragraph, or remove the
-note with its mark. Dumps recreate the headers and footers that the first
-section shows.
+and add fields, links and pictures to them. Styled text runs beside fields can
+be edited when their source boundaries are unambiguous. The field instruction
+and cached result stay intact.
+
+Add a `section` at `/` with a zero-based `--index` counting the preceding body
+paragraphs. The first section starts at zero. Add subsequent sections in
+document order. Dumps use these boundaries for page settings and the headers
+and footers of each section.
+
+## Notes, comments and lists in RTF documents
+
+Add a `footnote` or `endnote` to a body paragraph to put its reference at the
+end. Use `--index` to count the runs before the reference, or add the note
+directly to the run it should follow. Word numbers the references. At
+`/footnote[N]` or `/endnote[N]` you can set text and formatting, add a
+paragraph or remove the note with its reference.
+
+```sh
+litchi add report.rtf '/body/p[1]' --type footnote --prop text="Source" --prop italic=true
+litchi add report.rtf '/body/p[1]' --type comment --prop text="Check this" --prop author=Ada --prop initials=AB
+litchi add report.rtf '/body/p[2]' --type pagebreak --prop breakType=column
+litchi set report.rtf '/body/p[3]' --prop listStyle=ordered --prop start=5
+```
+
+Comments use `/comments/comment[N]`. Their `date` accepts an ISO timestamp
+with minute precision or the packed decimal date that RTF returns.
+A `pagebreak` defaults to a page break. Use `type` or `breakType` to select
+`page`, `column` or `line`. To start a paragraph on a fresh page, set its
+`pageBreakBefore` property.
+
+For paragraph additions and edits, `listStyle` accepts `bullet`, `ordered` or
+`none`. Use `numId` to select an existing list, `numLevel` for a level from
+zero through eight, and `start` to restart numbering. New tables can take
+`align` and an `indent` in twips.
 
 ## Section settings in binary Word documents
 

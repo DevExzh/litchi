@@ -380,17 +380,19 @@ fn short_sink_keeps_the_accepted_prefix() {
 fn slide_limit_preserves_the_first_refused_scalar_and_work_charge() {
     let (budget, _source, context) = context_with(unlimited());
     let mut bytes = Vec::new();
+    // The outline frame and paragraph use 326 bytes. The first ASCII byte
+    // fits, but only three of the four bytes of the next scalar would fit.
     let error = stream_plain_slides_to(
         &mut bytes,
         [PlainSlide::new(None, "a😀bbb")],
         &context,
-        limits_with(8, 1024, 308, u64::MAX),
+        limits_with(8, 1024, 330, u64::MAX),
     )
     .expect_err("the text span crosses the fragment limit");
     assert_eq!(
         error.to_string(),
-        "ODP slide limit for slide XML bytes exceeded: 309 > 308 after 148 byte(s)"
+        "ODP slide limit for slide XML bytes exceeded: 331 > 330 after 148 byte(s)"
     );
-    assert_eq!(budget.used(Resource::Work), 1902);
+    assert_eq!(budget.used(Resource::Work), 2065);
     assert_eq!(bytes.len(), 148);
 }

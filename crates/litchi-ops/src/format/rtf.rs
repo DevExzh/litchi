@@ -3,6 +3,7 @@
 //! The handle retains the native immutable `Package`. Existing family views
 //! borrow its advanced read-only model; unified editing can use the same owner.
 
+pub(crate) mod breaks;
 pub(crate) mod children;
 mod nav;
 mod node;
@@ -17,9 +18,10 @@ pub(crate) mod write;
 
 pub(crate) use nav::Nav;
 pub use node::Node;
-pub(crate) use node::Props;
+pub(crate) use node::{Props, look};
+pub(crate) use parts::section_value;
 pub use spec::Kind;
-pub(crate) use spec::{ADDABLE, REMOVABLE, SETTABLE, SPEC, WRITE_GAPS};
+pub(crate) use spec::{ADDABLE, NOTE_PROPS, REMOVABLE, SECTION_PROPS, SETTABLE, SPEC, WRITE_GAPS};
 pub(crate) use spec::{alignment_name, underline_name};
 pub(crate) use stories::{is_header, slot, story_type};
 
@@ -80,6 +82,8 @@ struct RtfState {
     origin: Option<Arc<Path>>,
     /// The native immutable owner, including retained open policies.
     package: Package,
+    breaks: std::sync::OnceLock<Vec<(usize, litchi_rtf::edit::BreakKind)>>,
+    lists: std::sync::OnceLock<write::lists::Catalog>,
     /// Shared with the documents of the headers and footers.
     style_names: Arc<std::sync::OnceLock<Vec<usize>>>,
     /// The documents of the headers, footers and notes that were read.
@@ -120,6 +124,8 @@ impl Rtf {
     /// A header or footer that shares the tables of this file.
     fn with_view(&self, package: Package) -> Self {
         Self(Arc::new(RtfState {
+            breaks: Default::default(),
+            lists: Default::default(),
             style_names: Arc::clone(&self.0.style_names),
             stories: Default::default(),
             origin: None,
@@ -134,6 +140,8 @@ impl Rtf {
     /// keeps saving to the same origin as its input.
     pub(crate) fn with_package(&self, package: Package) -> Self {
         Self(Arc::new(RtfState {
+            breaks: Default::default(),
+            lists: Default::default(),
             style_names: Default::default(),
             stories: Default::default(),
             origin: self.0.origin.clone(),
@@ -309,6 +317,8 @@ impl Rtf {
         }
         let package = Package::new()?;
         Ok(Self(Arc::new(RtfState {
+            breaks: Default::default(),
+            lists: Default::default(),
             style_names: Default::default(),
             stories: Default::default(),
             package,
@@ -326,6 +336,8 @@ impl Rtf {
         let package =
             Package::from_owned_bytes_with_options(bytes, options.rtf_options.unwrap_or_default())?;
         Ok(Self(Arc::new(RtfState {
+            breaks: Default::default(),
+            lists: Default::default(),
             style_names: Default::default(),
             stories: Default::default(),
             package,

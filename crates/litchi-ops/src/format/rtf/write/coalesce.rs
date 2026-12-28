@@ -108,6 +108,7 @@ struct RunMeta {
 
 #[derive(Debug)]
 struct SourceIndex {
+    dependent: bool,
     paragraphs: Box<[ParagraphMeta]>,
     runs: Box<[RunMeta]>,
     /// Native note indices of the footnotes and of the endnotes, in order,
@@ -185,7 +186,9 @@ impl SourceIndex {
         runs.try_reserve_exact(run_count)
             .map_err(|source| TransactionError::Allocation { source })?;
         let mut body_offset = 0usize;
+        let mut dependent = false;
         for paragraph in file.0.package.body().paragraphs() {
+            dependent |= super::appearance::dependent(paragraph);
             let text_start = body_offset;
             let text_end = text_start.saturating_add(paragraph.len());
             let run_start = runs.len();
@@ -239,6 +242,7 @@ impl SourceIndex {
         }
         Ok(Self {
             paragraphs: paragraphs.into_boxed_slice(),
+            dependent,
             runs: runs.into_boxed_slice(),
             notes: [footnotes.into_boxed_slice(), endnotes.into_boxed_slice()],
         })
@@ -300,6 +304,7 @@ struct Item {
 pub(crate) struct Run {
     base: Rtf,
     pictures: Option<Box<super::picture::Batch>>,
+    lists: Option<Box<super::lists::Batch>>,
     sections: Option<Box<super::marks::section::Batch>>,
     tables: Option<Box<super::RunTables>>,
     /// Built on the first plan that reads it; admitted when the run opens.
@@ -357,6 +362,7 @@ impl Run {
         Ok(Some(Self {
             base: base.clone(),
             pictures: None,
+            lists: None,
             sections: None,
             tables: None,
             // Index storage has its own check against the staging bound;
@@ -385,6 +391,27 @@ impl Run {
         props: &Props<'_>,
         index: usize,
     ) -> Result<Option<bool>> {
+        if let Some(Target::Paragraph(p)) =
+            target.path().and_then(|path| direct_target(path.path()))
+            && list_keys(props)
+        {
+            if !self.items.is_empty() || self.pictures.is_some() || self.sections.is_some() {
+                return Ok(None);
+            }
+            let batch = self
+                .lists
+                .get_or_insert_with(|| Box::new(super::lists::Batch::new(&self.base, index)));
+            if !batch.accepts(p, &self.limits) {
+                return Ok(None);
+            }
+            let fields = paragraph_properties(props)?;
+            return batch
+                .add(&self.base, p, &fields, &self.limits, Some(index))
+                .map(Some);
+        }
+        if self.lists.is_some() {
+            return Ok(None);
+        }
         if let Some(section) = target
             .path()
             .and_then(|p| super::marks::section::path(p.path(), props))
@@ -517,6 +544,7 @@ impl Run {
             .as_ref()
             .map(|batch| batch.first)
             .or_else(|| self.sections.as_ref().map(|b| b.first))
+            .or_else(|| self.lists.as_ref().map(|b| b.first))
             .or_else(|| self.items.first().map(|item| item.index))
     }
 
@@ -589,6 +617,10 @@ impl Run {
     }
 
     pub(crate) fn commit(self) -> Result<(Rtf, Commit)> {
+        if let Some(batch) = self.lists {
+            let commit = batch.commit(&self.base, &self.limits)?;
+            return Ok((self.base, commit));
+        }
         if let Some(batch) = self.sections {
             return batch.commit(&self.base, &self.limits);
         }
@@ -622,19 +654,37 @@ impl Run {
     }
 }
 
+fn list_keys(props: &Props<'_>) -> bool {
+    let mut numbered = false;
+    for (k, _) in props.iter() {
+        match super::appearance::field(k.as_str()) {
+            Some((11 | 12 | 31 | 32, _)) => numbered = true,
+            Some((1, _)) => {},
+            _ => return false,
+        }
+    }
+    numbered
+}
+
 pub(crate) fn deferred_set(props: &Props<'_>) -> bool {
-    matches!(props.as_slice(),[(key,_)] if matches!(super::appearance::field(key.as_str()), Some((10|20,_))))
+    list_keys(props)
+        || matches!(props.as_slice(),[(key,_)] if matches!(super::appearance::field(key.as_str()), Some((10|20,_))))
         || super::scripts::key(props, 0).is_some()
 }
 
 fn text_or_body_target(path: &Path<'_>, props: &Props<'_>) -> Option<Target> {
     let target = direct_target(path)?;
-    if matches!(target, Target::Paragraph(_)) && !super::appearance::can_coalesce(props) {
+    if matches!(target, Target::Paragraph(_))
+        && !super::appearance::can_coalesce(props)
+        && !list_keys(props)
+    {
         return None;
     }
     if matches!(
         target,
-        Target::DestinationPath(super::destination::DirectPath::Cell(..))
+        Target::DestinationPath(
+            super::destination::DirectPath::Cell(..) | super::destination::DirectPath::Comment(_)
+        )
     ) && props
         .iter()
         .any(|(key, _)| !key.eq_ignore_ascii_case("text"))
@@ -744,7 +794,15 @@ fn make_plan(
         Target::Paragraph(position) => {
             let meta = source.get()?.paragraph(position)?;
             let properties = paragraph_properties(props)?;
-            if !properties.appearance.is_empty() {
+            if !properties.appearance.is_empty()
+                || properties.pagination.is_some() && source.get()?.dependent
+            {
+                if properties.text.is_some() {
+                    return Err(super::appearance::unsupported(
+                        super::appearance::key(&properties),
+                        "RTF paragraph styling requires a separate text edit",
+                    ));
+                }
                 return appearance::plan(file, target, meta, &properties, tables);
             }
             let current_text = source_text(file, &meta.text);

@@ -21,13 +21,14 @@ pub(super) fn sequence(parent: &[u8]) -> &'static str {
             "dLbl delete numFmt spPr txPr dLblPos showLegendKey showVal showCatName showSerName showPercent showBubbleSize separator showLeaderLines leaderLines extLst"
         },
         group if group.ends_with(b"Chart") => {
-            "ser dLbls dropLines hiLowLines upDownBars marker smooth gapWidth gapDepth overlap splitType splitPos custSplit secondPieSize serLines firstSliceAng holeSize bubble3D bubbleScale showNegBubbles sizeRepresents shape axId extLst"
+            "varyColors ser dLbls dropLines hiLowLines upDownBars marker smooth gapWidth gapDepth overlap splitType splitPos custSplit secondPieSize serLines firstSliceAng holeSize bubble3D bubbleScale showNegBubbles sizeRepresents shape axId extLst"
         },
 
         b"ser" => {
             "idx order tx spPr invertIfNegative marker pictureOptions explosion dPt dLbls trendline errBars cat val xVal yVal bubbleSize bubble3D shape smooth extLst"
         },
         b"marker" => "symbol size spPr extLst",
+        b"dPt" => "idx invertIfNegative marker bubble3D explosion spPr pictureOptions extLst",
         b"spPr" => {
             "xfrm prstGeom custGeom noFill solidFill gradFill blipFill pattFill grpFill ln effectLst effectDag scene3d sp3d extLst"
         },

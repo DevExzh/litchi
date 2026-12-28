@@ -20,7 +20,9 @@ pub mod drawing;
 mod formula;
 mod geometry;
 pub mod layout;
+pub(crate) mod maps;
 pub(crate) use content::splice_sheet;
+pub use maps::map_namespaces;
 pub mod runs;
 pub(crate) mod view;
 pub use formula::{from_odff, to_odff};
@@ -567,7 +569,13 @@ fn attr_in(tag: &str, name: &str) -> Option<String> {
 /// Returns an error when the sheet does not exist or the XML is malformed.
 pub fn read(content_xml: &str, sheet: &str) -> Result<Features> {
     let spans = scan(content_xml)?;
-    read_spans(content_xml, &spans, sheet, &mut Vec::new())
+    read_spans(
+        content_xml,
+        &spans,
+        sheet,
+        &mut Vec::new(),
+        content_xml.contains(":map") && map_namespaces(content_xml, None),
+    )
 }
 
 fn read_spans(
@@ -575,6 +583,7 @@ fn read_spans(
     spans: &[Span],
     sheet: &str,
     drawings: &mut Vec<(usize, drawing::Role)>,
+    import_maps: bool,
 ) -> Result<Features> {
     let table = select_sheet(xml, spans, sheet)?;
     let mut out = Features::default();
@@ -596,6 +605,9 @@ fn read_spans(
         for format in children(spans, container, CALCEXT, "conditional-format") {
             out.formats.push(parse_format(xml, spans, format)?);
         }
+    }
+    if out.formats.is_empty() && import_maps {
+        out.formats = maps::imported(xml, spans, table, sheet, None)?;
     }
     // Validations bound in this sheet.
     let mut bound: BTreeMap<String, Vec<(u32, u32, u32)>> = BTreeMap::new();
@@ -825,11 +837,36 @@ fn drawing(
     })
 }
 
-fn bool_attr(xml: &str, span: &Span, name: &[u8]) -> Result<Option<bool>> {
-    Ok(attribute(xml, span, name)?.map(|value| value == "true"))
+// Conditional styles and thresholds read several attributes of each tag.
+// Decode it once and move each requested value into the rule.
+struct RuleFields(Vec<(String, String)>);
+
+impl RuleFields {
+    #[inline(never)]
+    fn read(xml: &str, span: &Span) -> Result<Self> {
+        Ok(Self(tag_parts(&xml[span.start..span.tag_end])?.1))
+    }
+
+    #[inline(never)]
+    fn take(&mut self, key: &str) -> Option<String> {
+        let at = self.0.iter().position(|(name, _)| name == key)?;
+        Some(self.0.swap_remove(at).1)
+    }
+
+    #[inline(never)]
+    fn flag(&mut self, key: &str) -> Option<bool> {
+        self.take(key).map(|value| value == "true")
+    }
+
+    #[inline(never)]
+    fn threshold(&mut self) -> Result<(cf::EntryType, String)> {
+        let kind = cf::EntryType::parse(&self.take("calcext:type").unwrap_or_default())?;
+        Ok((kind, self.take("calcext:value").unwrap_or_default()))
+    }
 }
 
 /// Parse one `calcext:conditional-format`.
+#[cold]
 fn parse_format(xml: &str, spans: &[Span], index: usize) -> Result<Format> {
     let span = &spans[index];
     let ranges = attribute(xml, span, b"calcext:target-range-address")?.unwrap_or_default();
@@ -847,27 +884,22 @@ fn parse_format(xml: &str, spans: &[Span], index: usize) -> Result<Format> {
         if rule.parent != Some(index) || rule.namespace.as_deref() != Some(CALCEXT) {
             continue;
         }
-        let entry_type = |entry: &Span| -> Result<cf::EntryType> {
-            cf::EntryType::parse(&attribute(xml, entry, b"calcext:type")?.unwrap_or_default())
-        };
-        let value = |entry: &Span| -> Result<String> {
-            Ok(attribute(xml, entry, b"calcext:value")?.unwrap_or_default())
-        };
+        let mut fields = RuleFields::read(xml, rule)?;
         let parsed = match rule.local.as_str() {
             "condition" => cf::Rule::Condition(cf::Condition {
-                condition: value(rule)?,
-                apply_style_name: attribute(xml, rule, b"calcext:apply-style-name")?
-                    .unwrap_or_default(),
-                base_cell_address: attribute(xml, rule, b"calcext:base-cell-address")?,
+                condition: fields.take("calcext:value").unwrap_or_default(),
+                apply_style_name: fields.take("calcext:apply-style-name").unwrap_or_default(),
+                base_cell_address: fields.take("calcext:base-cell-address"),
             }),
             "color-scale" => {
                 let mut entries = Vec::new();
                 for entry in children(spans, child, CALCEXT, "color-scale-entry") {
-                    let entry = &spans[entry];
+                    let mut entry = RuleFields::read(xml, &spans[entry])?;
+                    let (entry_type, value) = entry.threshold()?;
                     entries.push(cf::ColorScaleEntry {
-                        entry_type: entry_type(entry)?,
-                        value: value(entry)?,
-                        color: attribute(xml, entry, b"calcext:color")?.unwrap_or_default(),
+                        entry_type,
+                        value,
+                        color: entry.take("calcext:color").unwrap_or_default(),
                     });
                 }
                 cf::Rule::ColorScale(cf::ColorScale { entries })
@@ -875,51 +907,49 @@ fn parse_format(xml: &str, spans: &[Span], index: usize) -> Result<Format> {
             "data-bar" => {
                 let mut entries = Vec::new();
                 for entry in children(spans, child, CALCEXT, "formatting-entry") {
-                    let entry = &spans[entry];
-                    entries.push(cf::DataBarEntry {
-                        entry_type: entry_type(entry)?,
-                        value: value(entry)?,
-                    });
+                    let mut entry = RuleFields::read(xml, &spans[entry])?;
+                    let (entry_type, value) = entry.threshold()?;
+                    entries.push(cf::DataBarEntry { entry_type, value });
                 }
                 cf::Rule::DataBar(cf::DataBar {
-                    positive_color: attribute(xml, rule, b"calcext:positive-color")?,
-                    negative_color: attribute(xml, rule, b"calcext:negative-color")?,
-                    gradient: bool_attr(xml, rule, b"calcext:gradient")?,
-                    axis_position: attribute(xml, rule, b"calcext:axis-position")?
+                    positive_color: fields.take("calcext:positive-color"),
+                    negative_color: fields.take("calcext:negative-color"),
+                    gradient: fields.flag("calcext:gradient"),
+                    axis_position: fields
+                        .take("calcext:axis-position")
                         .map(|position| cf::DataBarAxisPosition::parse(&position))
                         .transpose()?,
-                    show_value: bool_attr(xml, rule, b"calcext:show-value")?,
-                    axis_color: attribute(xml, rule, b"calcext:axis-color")?,
-                    min_length: attribute(xml, rule, b"calcext:min-length")?,
-                    max_length: attribute(xml, rule, b"calcext:max-length")?,
+                    show_value: fields.flag("calcext:show-value"),
+                    axis_color: fields.take("calcext:axis-color"),
+                    min_length: fields.take("calcext:min-length"),
+                    max_length: fields.take("calcext:max-length"),
                     entries,
                 })
             },
             "icon-set" => {
                 let mut entries = Vec::new();
                 for entry in children(spans, child, CALCEXT, "formatting-entry") {
-                    let entry = &spans[entry];
+                    let mut entry = RuleFields::read(xml, &spans[entry])?;
+                    let (entry_type, value) = entry.threshold()?;
                     entries.push(cf::IconSetEntry {
-                        entry_type: entry_type(entry)?,
-                        value: value(entry)?,
-                        greater_equal: bool_attr(xml, entry, b"calcext:greater-equal")?,
+                        entry_type,
+                        value,
+                        greater_equal: entry.flag("calcext:greater-equal"),
                     });
                 }
                 cf::Rule::IconSet(cf::IconSet {
                     icon_set_type: cf::IconSetType::parse(
-                        &attribute(xml, rule, b"calcext:icon-set-type")?.unwrap_or_default(),
+                        &fields.take("calcext:icon-set-type").unwrap_or_default(),
                     )?,
-                    show_value: bool_attr(xml, rule, b"calcext:show-value")?,
-                    custom: bool_attr(xml, rule, b"calcext:custom")?,
+                    show_value: fields.flag("calcext:show-value"),
+                    custom: fields.flag("calcext:custom"),
                     custom_icons: Vec::new(),
                     entries,
                 })
             },
             "date-is" => cf::Rule::DateIs(cf::DateIs {
-                date: cf::DateType::parse(
-                    &attribute(xml, rule, b"calcext:date")?.unwrap_or_default(),
-                )?,
-                style: attribute(xml, rule, b"calcext:style")?.unwrap_or_default(),
+                date: cf::DateType::parse(&fields.take("calcext:date").unwrap_or_default())?,
+                style: fields.take("calcext:style").unwrap_or_default(),
             }),
             _ => continue,
         };
@@ -1050,12 +1080,23 @@ fn part_xml(source: &[u8], path: &str) -> Result<Option<String>> {
         .map(|part| String::from_utf8_lossy(part.bytes()).into_owned()))
 }
 
-/// Whether the content root binds `prefix`.
+/// Read declarations on the first element only. This also works on a
+/// single style opening tag, independently of the document preamble.
 fn root_namespace_declared(xml: &str, prefix: &str) -> bool {
-    let root_end = xml
-        .find("<office:document-content")
-        .and_then(|start| xml[start..].find('>').map(|end| start + end));
-    root_end.is_some_and(|end| xml[..end].contains(&format!("xmlns:{prefix}=")))
+    let mut reader = quick_xml::Reader::from_str(xml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag) | Event::Empty(tag)) => {
+                return tag
+                    .attributes()
+                    .with_checks(false)
+                    .flatten()
+                    .any(|a| a.key.as_ref().strip_prefix(b"xmlns:") == Some(prefix.as_bytes()));
+            },
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {},
+        }
+    }
 }
 
 /// Bind `prefix` on the first element of `markup` when the content root
@@ -1110,7 +1151,7 @@ fn tag_parts(tag: &str) -> Result<(String, Vec<(String, String)>, bool)> {
 fn render_tag(name: &str, attributes: &[(String, String)], empty: bool) -> String {
     let mut out = format!("<{name}");
     for (key, value) in attributes {
-        out.push_str(&format!(" {key}=\"{}\"", escape_xml(value)));
+        cf::write_attribute(&mut out, key, value);
     }
     out.push_str(if empty { "/>" } else { ">" });
     out
@@ -1134,119 +1175,154 @@ pub(crate) fn set_attr(tag: &str, name: &str, value: Option<&str>) -> Result<Str
 // ---------------------------------------------------------------------------
 // Conditional formats
 
-fn format_markup(format: &Format) -> Result<String> {
-    let mut markup = String::new();
-    cf::write_conditional_formats(&mut markup, std::slice::from_ref(format))?;
-    let inner = markup
-        .strip_prefix("<calcext:conditional-formats>")
-        .and_then(|rest| rest.strip_suffix("</calcext:conditional-formats>"))
-        .ok_or_else(|| invalid_error("ODS conditional format markup is malformed"))?;
-    Ok(inner.to_owned())
-}
-
 /// The named cell style a conditional format applies, created in
 /// `styles.xml` when it differs from every existing one this editor wrote.
+#[cold]
 fn put_format_style(
     source: &[u8],
+    format: &Format,
     style: &FormatStyle,
+    project: bool,
     max_output: usize,
 ) -> Result<(Vec<u8>, String)> {
-    if style.is_empty() {
+    if style.is_empty() && (!project || format.conditions().next().is_none()) {
         return Ok((source.to_vec(), "Default".to_owned()));
     }
-    let styles = part_xml(source, "styles.xml")?.ok_or_else(|| {
-        Error::Refused(litchi_core::edit::Refusal::new(litchi_core::edit::RefusalKind::UnsupportedOperation, "ods.advanced.sheet_features", "an ODS package without styles.xml takes no conditional-format style (authoring styles.xml is not supported yet)"))
-    })?;
-    let spans = scan(&styles)?;
-    let office_styles = spans
-        .iter()
-        .position(|span| is_element(span, OFFICE, "styles"))
-        .ok_or_else(|| invalid_error("ODS styles.xml has no office:styles"))?;
+    let source_styles = part_xml(source, "styles.xml")?;
+    if !project && source_styles.is_none() {
+        return Err(Error::Refused(litchi_core::edit::Refusal::new(
+            litchi_core::edit::RefusalKind::UnsupportedOperation,
+            "ods.advanced.sheet_features",
+            "an ODS package without styles.xml takes no conditional-format style (authoring styles.xml is not supported yet)",
+        )));
+    }
+    let styles = source_styles.as_deref().unwrap_or_default();
+    let spans = source_styles
+        .as_deref()
+        .map(scan)
+        .transpose()?
+        .unwrap_or_default();
+    let office_styles = spans.iter().position(|s| is_element(s, OFFICE, "styles"));
     let mut properties = String::new();
     if let Some(color) = &style.background {
-        properties.push_str(&format!(
-            "<style:table-cell-properties fo:background-color=\"{}\"/>",
-            escape_xml(color)
-        ));
+        properties.push_str("<style:table-cell-properties");
+        cf::write_attribute(&mut properties, "fo:background-color", color);
+        properties.push_str("/>");
     }
     let mut text = String::new();
     if let Some(color) = &style.color {
-        text.push_str(&format!(" fo:color=\"{}\"", escape_xml(color)));
+        cf::write_attribute(&mut text, "fo:color", color);
     }
-    if let Some(bold) = style.bold {
-        text.push_str(if bold {
-            " fo:font-weight=\"bold\""
-        } else {
-            " fo:font-weight=\"normal\""
-        });
-    }
-    if let Some(italic) = style.italic {
-        text.push_str(if italic {
-            " fo:font-style=\"italic\""
-        } else {
-            " fo:font-style=\"normal\""
-        });
-    }
-    if let Some(underline) = style.underline {
-        text.push_str(if underline {
-            " style:text-underline-style=\"solid\""
-        } else {
-            " style:text-underline-style=\"none\""
-        });
-    }
-    if let Some(strike) = style.strike {
-        text.push_str(if strike {
-            " style:text-line-through-style=\"solid\""
-        } else {
-            " style:text-line-through-style=\"none\""
-        });
+    for (flag, key, on, off) in [
+        (style.bold, "fo:font-weight", "bold", "normal"),
+        (style.italic, "fo:font-style", "italic", "normal"),
+        (
+            style.underline,
+            "style:text-underline-style",
+            "solid",
+            "none",
+        ),
+        (
+            style.strike,
+            "style:text-line-through-style",
+            "solid",
+            "none",
+        ),
+    ] {
+        if let Some(value) = flag {
+            cf::write_attribute(&mut text, key, if value { on } else { off });
+        }
     }
     if let Some(size) = style.size_pt {
         if !size.is_finite() || size <= 0.0 || size > 1_638.0 {
             return invalid("ODS conditional font size is out of range");
         }
-        text.push_str(&format!(" fo:font-size=\"{size}pt\""));
+        cf::write_attribute(&mut text, "fo:font-size", &format!("{size}pt"));
     }
     if let Some(font) = &style.font {
-        text.push_str(&format!(
-            " style:font-name=\"{}\" fo:font-family=\"{}\"",
-            escape_xml(font),
-            escape_xml(font)
-        ));
+        cf::write_attribute(&mut text, "style:font-name", font);
+        cf::write_attribute(&mut text, "fo:font-family", font);
     }
     if !text.is_empty() {
-        properties.push_str(&format!("<style:text-properties{text}/>"));
+        properties.push_str("<style:text-properties");
+        properties.push_str(&text);
+        properties.push_str("/>");
     }
+    let mut template = String::new();
+    super::write_style_open(&mut template, "", "table-cell", Some("Default"), None)?;
+    template.push_str(&properties);
+    template.push_str("</style:style>");
+    let aliases = BTreeMap::new();
+    let wanted = maps::meaning(&template, &aliases)?;
     // Reuse an equal style this editor wrote.
     let mut highest = 0u32;
-    for index in children(&spans, office_styles, STYLE, "style") {
-        let Some(name) = attribute(&styles, &spans[index], b"style:name")? else {
+    for index in office_styles.map_or_else(Vec::new, |i| children(&spans, i, STYLE, "style")) {
+        let Some(name) = attribute(styles, &spans[index], b"style:name")? else {
             continue;
         };
+        if style.is_empty()
+            && name == "Default"
+            && attribute(styles, &spans[index], b"style:family")?.as_deref() == Some("table-cell")
+        {
+            return Ok((source.to_vec(), name));
+        }
+        // Calc uses an encoded style:name and the old display name in
+        // calcext. A newly assigned display name must not alias either.
+        if project
+            && let Some(n) = attribute(styles, &spans[index], b"style:display-name")?
+                .as_deref()
+                .and_then(|s| s.strip_prefix(LITCHI_CF_STYLE))
+                .and_then(|s| s.parse::<u32>().ok())
+        {
+            highest = highest.max(n);
+        }
         if let Some(number) = name
             .strip_prefix(LITCHI_CF_STYLE)
             .and_then(|number| number.parse::<u32>().ok())
         {
             highest = highest.max(number);
-            let body = styles
-                .get(spans[index].tag_end..spans[index].close_start)
-                .unwrap_or("");
-            if body == properties {
+            let span = &spans[index];
+            if attribute(styles, span, b"style:family")?.as_deref() == Some("table-cell")
+                && maps::meaning(&styles[span.start..span.end], &aliases)? == wanted
+            {
                 return Ok((source.to_vec(), name));
             }
         }
     }
-    let name = format!("{LITCHI_CF_STYLE}{}", highest + 1);
-    let markup = format!(
-        "<style:style xmlns:style=\"{STYLE}\" xmlns:fo=\"{FO}\" style:name=\"{name}\" style:family=\"table-cell\" style:parent-style-name=\"Default\">{properties}</style:style>"
-    );
-    let at = spans[office_styles].close_start;
-    let bytes = splice_part(
-        source,
-        "styles.xml",
-        vec![(at..at, markup.into_bytes())],
+    let name = format!("{LITCHI_CF_STYLE}{}", u64::from(highest) + 1);
+    let markup = super::replace_attribute_value(&template, "style:name", &name)?;
+    if source_styles.is_none() {
+        use litchi_odf_common::package::{Addition, rebuild_package};
+        let package = Archive::from_bytes(source.to_vec())?;
+        let xml = format!(
+            r#"<office:document-styles xmlns:office="{OFFICE}" office:version="1.3"><office:styles>{markup}</office:styles></office:document-styles>"#
+        );
+        let part = Addition {
+            path: "styles.xml".into(),
+            bytes: xml.into_bytes(),
+            media_type: "text/xml".into(),
+        };
+        let bytes = rebuild_package(
+            package.package(),
+            package.content_xml(),
+            vec![part],
+            Vec::new(),
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        )?;
+        return Ok((bytes, name));
+    }
+    let office_styles =
+        office_styles.ok_or_else(|| invalid_error("ODS styles.xml has no office:styles"))?;
+    let owner = &spans[office_styles];
+    let edit = insert_child(
+        styles,
+        project.then_some(owner),
+        owner.close_start,
+        markup,
         max_output,
     )?;
+    let bytes = splice_part(source, "styles.xml", vec![edit], max_output)?;
     Ok((bytes, name))
 }
 
@@ -1256,45 +1332,76 @@ fn put_format_style(
 /// # Errors
 ///
 /// Returns an error when the package or its `styles.xml` is malformed.
+#[cold]
 pub fn format_styles(package: &[u8]) -> Result<BTreeMap<String, FormatStyle>> {
+    let archive = Archive::from_bytes(package.to_vec())?;
+    let styles = archive.styles_xml();
+    read_format_styles(styles, map_namespaces(archive.content_xml(), styles))
+}
+
+/// Use the same namespace decision for style lookup and map projection.
+///
+/// # Errors
+/// Returns an error if the named style part is malformed.
+#[cold]
+pub fn read_format_styles(
+    styles: Option<&str>,
+    project: bool,
+) -> Result<BTreeMap<String, FormatStyle>> {
     let mut out = BTreeMap::new();
-    let Some(styles) = part_xml(package, "styles.xml")? else {
-        return Ok(out);
-    };
-    let spans = scan(&styles)?;
+    let Some(styles) = styles else { return Ok(out) };
+    let spans = scan(styles)?;
     for (index, span) in spans.iter().enumerate() {
         if !is_element(span, STYLE, "style")
             || span
                 .parent
                 .is_none_or(|parent| !is_element(&spans[parent], OFFICE, "styles"))
-            || attribute(&styles, span, b"style:family")?.as_deref() != Some("table-cell")
+            || attribute(styles, span, b"style:family")?.as_deref() != Some("table-cell")
         {
             continue;
         }
-        let Some(name) = attribute(&styles, span, b"style:name")? else {
+        let Some(name) = attribute(styles, span, b"style:name")? else {
             continue;
         };
         let mut style = FormatStyle::default();
         for child in children(&spans, index, STYLE, "table-cell-properties") {
-            style.background = attribute(&styles, &spans[child], b"fo:background-color")?
+            style.background = attribute(styles, &spans[child], b"fo:background-color")?
                 .filter(|color| color != "transparent");
         }
         for child in children(&spans, index, STYLE, "text-properties") {
             let child = &spans[child];
-            let value = |name: &[u8]| attribute(&styles, child, name);
-            style.color = value(b"fo:color")?;
-            style.bold = value(b"fo:font-weight")?.map(|weight| {
+            let mut fields = RuleFields::read(styles, child)?;
+            style.color = fields.take("fo:color");
+            style.bold = fields.take("fo:font-weight").map(|weight| {
                 weight == "bold" || weight.parse::<u32>().is_ok_and(|weight| weight >= 600)
             });
-            style.italic =
-                value(b"fo:font-style")?.map(|font| font == "italic" || font == "oblique");
-            style.underline = value(b"style:text-underline-style")?.map(|line| line != "none");
-            style.strike = value(b"style:text-line-through-style")?.map(|line| line != "none");
-            style.size_pt = value(b"fo:font-size")?.and_then(|size| {
+            style.italic = fields
+                .take("fo:font-style")
+                .map(|font| font == "italic" || font == "oblique");
+            style.underline = fields
+                .take("style:text-underline-style")
+                .map(|line| line != "none");
+            style.strike = fields
+                .take("style:text-line-through-style")
+                .map(|line| line != "none");
+            style.size_pt = fields.take("fo:font-size").and_then(|size| {
                 size.strip_suffix("pt")
                     .and_then(|size| size.trim().parse().ok())
             });
-            style.font = value(b"style:font-name")?.or(value(b"fo:font-family")?);
+            style.font = fields
+                .take("style:font-name")
+                .or(fields.take("fo:font-family"));
+        }
+        if project {
+            for color in [&mut style.background, &mut style.color]
+                .into_iter()
+                .flatten()
+            {
+                color.make_ascii_lowercase();
+            }
+            if let Some(display) = attribute(styles, span, b"style:display-name")? {
+                out.insert(display, style.clone());
+            }
         }
         out.insert(name, style);
     }
@@ -1320,38 +1427,84 @@ fn format_spans(
 }
 
 /// Add a conditional format; returns the package and its position.
+#[cold]
 pub(crate) fn add_format(
     source: &[u8],
     sheet: &str,
-    format: &Format,
+    added: &[Format],
     style: &FormatStyle,
+    project: bool,
     max_output: usize,
 ) -> Result<(Vec<u8>, usize)> {
-    let (source, style_name) = put_format_style(source, style, max_output)?;
-    let format = styled(format, &style_name);
+    let first = added
+        .first()
+        .ok_or_else(|| invalid_error("empty conditional format list"))?;
+    let (source, style_name) = put_format_style(source, first, style, project, max_output)?;
     let (xml, spans) = content(&source)?;
     let (table, container, formats) = format_spans(&xml, &spans, sheet)?;
-    let markup = format_markup(&format)?;
-    let edit = match container {
-        Some(container) => {
-            let at = spans[container].close_start;
-            (at..at, bind(markup, &xml, "calcext", CALCEXT).into_bytes())
-        },
-        None => {
-            let at = after_rows(&spans, table);
-            let markup = bind(
-                format!("<calcext:conditional-formats>{markup}</calcext:conditional-formats>"),
-                &xml,
-                "calcext",
-                CALCEXT,
-            );
-            (at..at, markup.into_bytes())
-        },
-    };
+    let mut markup = String::new();
+    for format in added {
+        let mut rule = cf::styled_markup(format, &style_name, &[])?;
+        if !project && container.is_some() {
+            // The normal extension writer binds each inserted rule
+            // independently when the root has no calcext declaration.
+            rule = bind(rule, &xml, "calcext", CALCEXT);
+        }
+        markup.push_str(&rule);
+    }
+    let edit = insert_formats(&xml, &spans, table, container, markup, project, max_output)?;
     Ok((
         splice_part(&source, "content.xml", vec![edit], max_output)?,
         formats.len(),
     ))
+}
+
+// Only the map-aware path may expand an empty owner. On an unsupported
+// binding retain the extension writer's original insertion point.
+fn insert_child(
+    xml: &str,
+    expand: Option<&Span>,
+    at: usize,
+    markup: String,
+    max: usize,
+) -> Result<Splice> {
+    if let Some(owner) = expand
+        && is_self_closing_span(xml, owner)?
+    {
+        let bytes =
+            super::expanded_self_closing_owner(xml.as_bytes(), owner, markup.as_bytes(), max)?;
+        return Ok((owner.start..owner.end, bytes));
+    }
+    Ok((at..at, markup.into_bytes()))
+}
+
+fn insert_formats(
+    xml: &str,
+    spans: &[Span],
+    table: usize,
+    container: Option<usize>,
+    markup: String,
+    project: bool,
+    max: usize,
+) -> Result<Splice> {
+    if let Some(i) = container {
+        // Promotion uses the binding on the existing calcext container.
+        return insert_child(
+            xml,
+            project.then_some(&spans[i]),
+            spans[i].close_start,
+            markup,
+            max,
+        );
+    }
+    let catalog = format!("<calcext:conditional-formats>{markup}</calcext:conditional-formats>");
+    insert_child(
+        xml,
+        project.then_some(&spans[table]),
+        after_rows(spans, table),
+        bind(catalog, xml, "calcext", CALCEXT),
+        max,
+    )
 }
 
 /// Where a sheet extension element goes: after the last column, row or
@@ -1386,21 +1539,8 @@ pub(super) fn after_rows(spans: &[Span], table: usize) -> usize {
         .unwrap_or(spans[table].tag_end)
 }
 
-/// The format with every condition's style set (the editor's style replaces
-/// the placeholder a validated format carries) to `style`.
-fn styled(format: &Format, style: &str) -> Format {
-    let mut format = format.clone();
-    for rule in &mut format.rules {
-        match rule {
-            cf::Rule::Condition(condition) => condition.apply_style_name = style.to_owned(),
-            cf::Rule::DateIs(date) => date.style = style.to_owned(),
-            _ => {},
-        }
-    }
-    format
-}
-
 /// Replace the conditional format at `index`.
+#[cold]
 pub(crate) fn set_format(
     source: &[u8],
     sheet: &str,
@@ -1408,36 +1548,77 @@ pub(crate) fn set_format(
     format: &Format,
     style: &FormatStyle,
     max_output: usize,
+    notice: &mut maps::Projection,
 ) -> Result<Vec<u8>> {
-    let (source, style_name) = put_format_style(source, style, max_output)?;
-    let format = styled(format, &style_name);
-    let (xml, spans) = content(&source)?;
+    let (xml, spans) = content(source)?;
     let (_, _, formats) = format_spans(&xml, &spans, sheet)?;
     let at = *formats
         .get(index)
         .ok_or_else(|| invalid_error("ODS conditional format is missing"))?;
     let span = &spans[at];
+    // Changing the predicate leaves the complete producer style in place,
+    // including properties absent from the editable subset.
+    let held = parse_format(&xml, &spans, at)?;
+    let name = match held.rules.first() {
+        Some(cf::Rule::Condition(c)) => Some(&c.apply_style_name),
+        Some(cf::Rule::DateIs(d)) => Some(&d.style),
+        _ => None,
+    };
+    let (source, style_name) = if let Some(name) = name
+        && read_format_styles(part_xml(source, "styles.xml")?.as_deref(), !notice.skipped)?
+            .get(name)
+            == Some(style)
+    {
+        (source.to_vec(), name.clone())
+    } else {
+        put_format_style(source, format, style, !notice.skipped, max_output)?
+    };
     let previous: Vec<String> = editor_styles(&xml, &spans, at)
         .into_iter()
         .filter(|name| *name != style_name)
         .collect();
-    let markup = bind(format_markup(&format)?, &xml, "calcext", CALCEXT);
+    let copies = maps::predicates::unchanged(&xml, &spans, at, format)?;
+    let markup = bind(
+        cf::styled_markup(format, &style_name, &copies)?,
+        &xml,
+        "calcext",
+        CALCEXT,
+    );
+    maps::predicates::check(&markup, std::slice::from_ref(format))?;
     let bytes = splice_part(
         &source,
         "content.xml",
         vec![(span.start..span.end, markup.into_bytes())],
         max_output,
     )?;
-    drop_unused_styles(&bytes, &previous, max_output)
+    if notice.skipped {
+        drop_unused_styles(&bytes, &previous, max_output)
+    } else {
+        maps::edited(
+            bytes,
+            sheet,
+            max_output,
+            index..index + 1,
+            maps::Original {
+                xml: &xml,
+                spans: &spans,
+                formats: &formats,
+                retired: &previous,
+            },
+            notice,
+        )
+    }
 }
 
 /// Remove the conditional format at `index` (its container with the last
 /// one).
+#[cold]
 pub(crate) fn remove_format(
     source: &[u8],
     sheet: &str,
     index: usize,
     max_output: usize,
+    notice: &mut maps::Projection,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
     let (_, container, formats) = format_spans(&xml, &spans, sheet)?;
@@ -1450,7 +1631,23 @@ pub(crate) fn remove_format(
     };
     let styles_used: Vec<String> = editor_styles(&xml, &spans, formats[index]);
     let bytes = splice_part(source, "content.xml", vec![(range, Vec::new())], max_output)?;
-    drop_unused_styles(&bytes, &styles_used, max_output)
+    if notice.skipped {
+        drop_unused_styles(&bytes, &styles_used, max_output)
+    } else {
+        maps::edited(
+            bytes,
+            sheet,
+            max_output,
+            index..index,
+            maps::Original {
+                xml: &xml,
+                spans: &spans,
+                formats: &formats,
+                retired: &styles_used,
+            },
+            notice,
+        )
+    }
 }
 
 fn editor_styles(xml: &str, spans: &[Span], format: usize) -> Vec<String> {
@@ -1473,30 +1670,31 @@ fn editor_styles(xml: &str, spans: &[Span], format: usize) -> Vec<String> {
 
 /// Remove this editor's conditional-format styles nothing references any
 /// more.
+#[cold]
 fn drop_unused_styles(source: &[u8], names: &[String], max_output: usize) -> Result<Vec<u8>> {
     if names.is_empty() {
         return Ok(source.to_vec());
     }
-    let (xml, _) = content(source)?;
-    let Some(styles) = part_xml(source, "styles.xml")? else {
-        return Ok(source.to_vec());
+    let archive = Archive::from_bytes(source.to_vec())?;
+    let Some(styles) = archive.styles_xml() else {
+        return Ok(archive.into_bytes());
     };
-    let spans = scan(&styles)?;
-    let mut edits = Vec::new();
-    for name in names {
-        if xml.contains(&format!("=\"{}\"", escape_xml(name))) {
-            continue;
-        }
-        for (index, span) in spans.iter().enumerate() {
-            if is_element(span, STYLE, "style")
-                && attribute(&styles, span, b"style:name")?.as_deref() == Some(name.as_str())
-            {
-                let _ = index;
-                edits.push((span.start..span.end, Vec::new()));
-            }
+    let spans = scan(styles)?;
+    let mut candidates = BTreeMap::new();
+    for (i, s) in spans.iter().enumerate() {
+        if s.parent
+            .is_some_and(|p| is_element(&spans[p], OFFICE, "styles"))
+            && let Some(name) = maps::cell_style(styles, &spans, i)?
+            && names.contains(&name)
+            && attribute(styles, s, b"style:display-name")?.is_none()
+        {
+            candidates.insert(name, i);
         }
     }
-    edits.dedup_by_key(|(range, _)| range.start);
+    let edits = maps::unused(styles, archive.content_xml(), &spans, candidates)?;
+    if edits.is_empty() {
+        return Ok(archive.into_bytes());
+    }
     splice_part(source, "styles.xml", edits, max_output)
 }
 
@@ -1954,7 +2152,7 @@ fn definitions(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<(usize, String)
 
 /// The definitions bound in a sheet, in catalog order.
 fn sheet_validations(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<Validation>> {
-    Ok(read_spans(xml, spans, sheet, &mut Vec::new())?.validations)
+    Ok(read_spans(xml, spans, sheet, &mut Vec::new(), false)?.validations)
 }
 
 /// Add a validation bound to `spec.ranges`; returns the package and its
@@ -2582,24 +2780,23 @@ pub(crate) fn set_breaks(
 /// Remove this editor's break styles no row or column references any more.
 fn drop_unreferenced_break_styles(source: &[u8], max_output: usize) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
-    let (container, names) = automatic_styles(&xml, &spans);
-    let Some(container) = container else {
+    let Some(container) = spans
+        .iter()
+        .position(|s| is_element(s, OFFICE, "automatic-styles") && s.parent == Some(0))
+    else {
         return Ok(source.to_vec());
     };
-    let mut edits = Vec::new();
-    for name in names
-        .iter()
-        .filter(|name| name.starts_with(LITCHI_BREAK_STYLE))
-    {
-        if xml.contains(&format!("table:style-name=\"{}\"", escape_xml(name))) {
-            continue;
-        }
-        for child in children(&spans, container, STYLE, "style") {
-            if attribute(&xml, &spans[child], b"style:name")?.as_deref() == Some(name.as_str()) {
-                edits.push((spans[child].start..spans[child].end, Vec::new()));
-            }
+    let mut candidates = BTreeMap::new();
+    for i in children(&spans, container, STYLE, "style") {
+        if let Some(name) = attribute(&xml, &spans[i], b"style:name")?
+            && name.starts_with(LITCHI_BREAK_STYLE)
+            && attribute(&xml, &spans[i], b"style:display-name")?.is_none()
+        {
+            candidates.insert(name, i);
         }
     }
+    let styles = part_xml(source, "styles.xml")?.unwrap_or_default();
+    let mut edits = maps::unused(&xml, &styles, &spans, candidates)?;
     let all = spans
         .iter()
         .filter(|span| span.parent == Some(container))

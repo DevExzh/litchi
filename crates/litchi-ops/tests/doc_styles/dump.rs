@@ -125,7 +125,7 @@ fn a_run_whose_styles_supply_both_exclusive_effects_replays() {
 }
 
 #[test]
-fn a_lost_flag_of_a_user_style_is_named() {
+fn stored_style_flags_replay_and_unwritable_flags_are_named() {
     let file = blank()
         .batch(
             &[
@@ -142,12 +142,20 @@ fn a_lost_flag_of_a_user_style_is_named() {
         (0x1000_u16, "qFormat"),
         (0x100, "semiHidden"),
         (0x200, "locked"),
+        (0x800, "unhideWhenUsed"),
+        (2, "hidden"),
+        (1, "autoRedefine"),
     ] {
         let from = [0, 0, 2, 0, b'K', 0, b'k', 0];
         let mut to = from;
         to[..2].copy_from_slice(&flags.to_le_bytes());
         let changed = patch(&file, &from, &to);
         check(&changed, "/styles/Kk", key, "true");
+        if flags > 2 {
+            assert_eq!(warnings(&changed), []);
+            check(&replay(&changed), "/styles/Kk", key, "true");
+            continue;
+        }
         assert_eq!(
             warnings(&changed),
             [(

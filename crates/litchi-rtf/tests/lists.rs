@@ -130,3 +130,14 @@ fn parses_rare_libreoffice_list_fixtures() {
         |entry| entry.levels.len() >= 2 && entry.levels[0].start_at != entry.levels[1].start_at
     ));
 }
+
+#[test]
+fn canonical_bullet_spelling_survives_a_rewrite() {
+    let input = include_bytes!(
+        "../../../test-data/libreoffice-core/sw/qa/extras/rtfexport/data/tdf167569-2.rtf"
+    );
+    let doc = litchi_rtf::Package::from_bytes(input).unwrap();
+    let mut output = Vec::new();
+    Writer::new(&mut output).write_document(doc.raw()).unwrap();
+    assert!(String::from_utf8_lossy(&output).contains(r"\leveltext\'01\bullet "));
+}

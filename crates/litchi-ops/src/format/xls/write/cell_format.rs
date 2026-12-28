@@ -246,7 +246,8 @@ pub(in crate::format::xls) fn stage_format(
         | CellSetter::Clear
         | CellSetter::Formula
         | CellSetter::Runs
-        | CellSetter::Reference => {},
+        | CellSetter::Reference
+        | CellSetter::Shift => {},
     }
     Ok(())
 }

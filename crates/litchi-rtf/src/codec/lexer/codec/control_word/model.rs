@@ -765,8 +765,8 @@ pub(crate) enum ControlWord<'a> {
     MirrorIndents(Option<i32>),
 
     // Paragraph additional properties
-    KeepTogether,
-    KeepNext,
+    KeepTogether(bool),
+    KeepNext(bool),
     SideBySide(bool),
     PageBreakBefore(bool),
     WidowControl,
