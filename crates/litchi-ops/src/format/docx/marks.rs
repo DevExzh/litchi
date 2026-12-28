@@ -204,6 +204,19 @@ fn found<'f>(picked: Option<Option<Node<'f>>>) -> Lookup<Node<'f>, GapSpec> {
     }
 }
 
+pub(super) fn revision_node<'f>(
+    docx: &'f Docx,
+    index: usize,
+    rev: &Arc<litchi_docx::revision::Revision>,
+) -> Node<'f> {
+    node(
+        docx,
+        Kind::Revision,
+        MarkValue::Revision(Arc::clone(rev)),
+        Address::root().with(Step::new(Kind::Revision, ordinal(index))),
+    )
+}
+
 /// The mark child of `parent` that `step` selects.
 pub(super) fn child<'f>(
     docx: &'f Docx,
@@ -222,12 +235,8 @@ pub(super) fn child<'f>(
                         all.iter()
                             .enumerate()
                             .filter(|(_, rev)| {
-                                ids.iter().all(|(key, value)| match key.key {
-                                    "id" => rev.id() == value,
-                                    "type" => super::objects::revision_type(rev)
-                                        .eq_ignore_ascii_case(value),
-                                    "author" => rev.author() == Some(value),
-                                    _ => false,
+                                ids.iter().all(|(key, value)| {
+                                    super::objects::matches_identity(rev, key.key, value)
                                 })
                             })
                             .map(|(i, _)| i),
@@ -235,16 +244,7 @@ pub(super) fn child<'f>(
                 ),
                 _ => pick(all.len(), select),
             };
-            found(selected.map(|index| {
-                index.map(|i| {
-                    node(
-                        docx,
-                        kind,
-                        MarkValue::Revision(Arc::clone(&all[i])),
-                        address.with(Step::new(kind, ordinal(i))),
-                    )
-                })
-            }))
+            found(selected.map(|index| index.map(|i| revision_node(docx, i, &all[i]))))
         },
         (Value::Document, Kind::Section) => {
             let all = super::section::inventory(docx)?;
