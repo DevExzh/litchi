@@ -463,6 +463,25 @@ fn rewrite_or_insert(
     mut admit: impl FnMut(usize) -> Result<()>,
 ) -> Result<Vec<u8>> {
     let (core, rel) = root_namespaces(xml)?;
+    edit_extension(xml, core, uri, limits, &mut admit, &mut |_| {
+        integration_fragment(core, rel, uri, family_ns, list, item, ids, limits)
+    })
+}
+
+// Only the selected extension is replaced. Keep siblings, prefixes and
+// unknown payloads even when the list was originally empty.
+pub(crate) fn edit_extension(
+    xml: &[u8],
+    core: &str,
+    uri: &str,
+    limits: &SourceLimits,
+    admit: &mut dyn FnMut(usize) -> Result<()>,
+    change: &mut dyn FnMut(Option<&[u8]>) -> Result<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    let mut inside = false;
+    let mut insert = None;
+    let mut close = None;
+    let mut empty = None;
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let decoder = reader.decoder();
@@ -478,8 +497,27 @@ fn rewrite_or_insert(
             .map_err(|error| invalid(format!("Slicer Cache integration XML: {error}")))?;
         let (namespace, event) = event;
         match event {
+            Event::Start(ref tag) | Event::Empty(ref tag)
+                if depth == 1
+                    && exact(&namespace, core)
+                    && tag.local_name().as_ref() == b"extLst" =>
+            {
+                if insert.is_some() || empty.is_some() {
+                    return Err(invalid("duplicate extension list"));
+                }
+                if matches!(event, Event::Empty(_)) {
+                    let at = origin
+                        .offset(reader.buffer_position())
+                        .ok_or_else(|| invalid("invalid extension offset"))?;
+                    empty = Some((at, tag.name().as_ref().to_vec()));
+                } else {
+                    inside = true;
+                    depth += 1;
+                }
+            },
             Event::Start(element)
-                if depth == 2
+                if inside
+                    && depth == 2
                     && exact(&namespace, core)
                     && element.local_name().as_ref() == b"ext"
                     && attribute(&element, b"uri", decoder)?
@@ -492,7 +530,8 @@ fn rewrite_or_insert(
                 depth += 1;
             },
             Event::Empty(element)
-                if depth == 2
+                if inside
+                    && depth == 2
                     && exact(&namespace, core)
                     && element.local_name().as_ref() == b"ext"
                     && attribute(&element, b"uri", decoder)?
@@ -513,7 +552,16 @@ fn rewrite_or_insert(
                     return Err(invalid("unexpected Slicer Cache XML close"));
                 }
                 depth -= 1;
-                if start.is_some()
+                if depth == 0 {
+                    close = Some(offset)
+                }
+                if depth == 1 && inside {
+                    insert = Some(offset);
+                    inside = false;
+                }
+                if inside
+                    && start.is_some()
+                    && end.is_none()
                     && depth == 2
                     && exact(&namespace, core)
                     && element.local_name().as_ref() == b"ext"
@@ -541,44 +589,37 @@ fn rewrite_or_insert(
             return Err(invalid("Slicer Cache integration XML is too deep"));
         }
     }
-    let fragment = integration_fragment(core, rel, uri, family_ns, list, item, ids, limits)?;
-    if let (Some(start), Some(end)) = (start, end) {
-        let size = xml
-            .len()
-            .checked_sub(end.saturating_sub(start))
-            .and_then(|value| value.checked_add(fragment.len()))
-            .ok_or_else(|| invalid("Slicer Cache rewrite size overflow"))?;
-        if size > MAX_REWRITE_BYTES
-            || u64::try_from(size).unwrap_or(u64::MAX) > limits.max_part_bytes()
-        {
-            return Err(invalid("rewritten Slicer Cache XML exceeds limit"));
+    let (range, fragment) = if let (Some(start), Some(end)) = (start, end) {
+        (start..end, change(Some(&xml[start..end]))?)
+    } else {
+        let mut bytes = change(None)?;
+        if let Some(at) = insert {
+            (at..at, bytes)
+        } else if let Some((at, name)) = empty {
+            bytes.insert(0, b'>');
+            bytes.extend_from_slice(b"</");
+            bytes.extend_from_slice(&name);
+            bytes.push(b'>');
+            (at - 2..at, bytes)
+        } else {
+            let at = close.ok_or_else(|| invalid("missing XML closing element"))?;
+            let mut content = format!(r#"<extLst xmlns="{core}">"#).into_bytes();
+            content.extend_from_slice(&bytes);
+            content.extend_from_slice(b"</extLst>");
+            (at..at, content)
         }
-        admit(size)?;
-        let mut output = Vec::with_capacity(size);
-        output.extend_from_slice(&xml[..start]);
-        output.extend_from_slice(&fragment);
-        output.extend_from_slice(&xml[end..]);
-        return Ok(output);
-    }
-    let close = xml
-        .windows(b"</workbook>".len())
-        .rposition(|window| window == b"</workbook>")
-        .ok_or_else(|| invalid("workbook closing element is missing"))?;
-    let size = xml
-        .len()
+    };
+    let size = (xml.len() - range.len())
         .checked_add(fragment.len())
-        .ok_or_else(|| invalid("Slicer Cache XML size overflow"))?;
-    if size > MAX_REWRITE_BYTES || u64::try_from(size).unwrap_or(u64::MAX) > limits.max_part_bytes()
-    {
+        .ok_or_else(|| invalid("Slicer Cache rewrite size overflow"))?;
+    if size > MAX_REWRITE_BYTES || size as u64 > limits.max_part_bytes() {
         return Err(invalid("rewritten Slicer Cache XML exceeds limit"));
     }
     admit(size)?;
     let mut output = Vec::with_capacity(size);
-    output.extend_from_slice(&xml[..close]);
-    output.extend_from_slice(b"<extLst>");
+    output.extend_from_slice(&xml[..range.start]);
     output.extend_from_slice(&fragment);
-    output.extend_from_slice(b"</extLst>");
-    output.extend_from_slice(&xml[close..]);
+    output.extend_from_slice(&xml[range.end..]);
     Ok(output)
 }
 
@@ -723,6 +764,30 @@ mod native_guid_tests {
             assert_eq!(integration_ids(&rewritten).unwrap().2, ["two"]);
             let duplicate = xml.replace("</extLst>", &format!("{extension}</extLst>"));
             assert!(integration_ids(duplicate.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn cache_insertion_reuses_the_existing_extension_list() {
+        for list in ["<extLst><ext uri='keep'/></extLst>", "<extLst/>"] {
+            let xml = format!(r#"<workbook xmlns="{SML}"><sheets/>{list}</workbook>"#);
+            let updated = rewrite_or_insert(
+                xml.as_bytes(),
+                &["two".into()],
+                INTEGRATION_URI,
+                "slicerCaches",
+                "slicerCache",
+                X14,
+                &SourceLimits::default(),
+                |_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(integration_ids(&updated).unwrap().2, ["two"]);
+            let text = String::from_utf8(updated).unwrap();
+            assert_eq!(text.matches("<extLst").count(), 1, "{text}");
+            if list.contains("keep") {
+                assert!(text.contains("<ext uri='keep'/>"));
+            }
         }
     }
 }

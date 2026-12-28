@@ -1,8 +1,8 @@
 //! Workbook and worksheet extension entries. Only the referenced child changes.
 use super::{Element, PackURI, Result, Staged, invalid};
-use crate::part_edit::{WorksheetLayout, remove_unreferenced};
+use crate::part_edit::remove_unreferenced;
+use crate::slicer_cache::package::edit_extension;
 use crate::workbook::settings::splice;
-use std::ops::Range;
 
 pub(super) use crate::slicer_cache::X14;
 const SML: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -27,20 +27,6 @@ pub(super) fn append(xml: &[u8], parent: &Element, content: &str) -> Result<Vec<
                 end - 2..end,
                 format!(">{content}</{}>", String::from_utf8_lossy(name)),
             )],
-        )
-    }
-}
-
-fn extension(xml: &[u8], ext: Option<Range<usize>>, at: usize, entry: String) -> Result<Vec<u8>> {
-    if let Some(range) = ext {
-        let root = Element::parse(&xml[range.clone()])?;
-        let mut out = xml.to_vec();
-        out.splice(range.clone(), append(&xml[range], &root, &entry)?);
-        Ok(out)
-    } else {
-        splice(
-            xml,
-            vec![(at..at, format!(r#"<extLst xmlns="{SML}">{entry}</extLst>"#))],
         )
     }
 }
@@ -90,18 +76,16 @@ pub(super) fn cache_id(stage: &mut Staged, uri: &PackURI, root: &Element) -> Res
     let entry = format!(
         r#"<ext xmlns="{SML}" uri="{CACHE}" xmlns:x14="{X14}"><x14:pivotCacheDefinition pivotCacheId="{id}"/></ext>"#
     );
-    let updated = extension(
+    let updated = edit_extension(
         bytes,
-        root.child("extLst").map(|e| e.span.clone()),
-        close(bytes, root)?,
-        entry,
+        SML,
+        CACHE,
+        &stage.opc().read_limits(),
+        &mut |_| Ok(()),
+        &mut |_| Ok(entry.as_bytes().to_vec()),
     )?;
     stage.replace_blob(uri, updated)?;
     Ok(id)
-}
-
-fn close(xml: &[u8], root: &Element) -> Result<usize> {
-    memchr::memrchr(b'<', &xml[..root.span.end]).ok_or_else(|| invalid("missing end tag"))
 }
 
 pub(super) fn link(
@@ -136,37 +120,27 @@ pub(super) fn link(
         id.clone()
     };
     let xml = stage.blob(parent)?;
-    let (range, at) = if book {
-        let root = Element::parse(xml)?;
-        (
-            root.child("extLst").map(|e| e.span.clone()),
-            close(xml, &root)?,
-        )
-    } else {
-        let layout = WorksheetLayout::scan(xml)?;
-        (
-            layout.child("extLst").map(|e| e.span.clone()),
-            layout.root_close,
-        )
-    };
-    let tag = format!(r#"<x14:{item} xmlns:x14="{X14}" xmlns:r="{REL}" r:id="{id}"/>"#);
-    let ext = range
-        .as_ref()
-        .map(|r| Element::parse(&xml[r.clone()]))
-        .transpose()?;
-    let found = ext.as_ref().and_then(|e| {
-        e.children
-            .iter()
-            .find(|n| n.attr("uri").is_some_and(|v| v.eq_ignore_ascii_case(guid)))
-    });
-    let updated = if let (Some(e), Some(range)) = (found, range.as_ref()) {
-        let group = e
-            .child(list)
-            .ok_or_else(|| invalid("missing slicer list"))?;
-        let bytes = &xml[range.clone()];
-        let content = if add {
-            append(bytes, group, &tag)?
-        } else {
+    let updated = edit_extension(
+        xml,
+        SML,
+        guid,
+        &stage.opc().read_limits(),
+        &mut |_| Ok(()),
+        &mut |present| {
+            let tag = format!(r#"<x14:{item} xmlns:x14="{X14}" xmlns:r="{REL}" r:id="{id}"/>"#);
+            let Some(bytes) = present else {
+                if !add {
+                    return Err(invalid("missing slicer extension"));
+                }
+                return Ok(format!(r#"<ext xmlns="{SML}" uri="{guid}" xmlns:x14="{X14}"><x14:{list}>{tag}</x14:{list}></ext>"#).into_bytes());
+            };
+            let ext = Element::parse(bytes)?;
+            let group = ext
+                .child(list)
+                .ok_or_else(|| invalid("missing slicer list"))?;
+            if add {
+                return append(bytes, group, &tag);
+            }
             let entry = group
                 .children
                 .iter()
@@ -174,28 +148,17 @@ pub(super) fn link(
                     &*v.name == item && v.attrs.iter().any(|(k, v)| k.ends_with(":id") && **v == id)
                 })
                 .ok_or_else(|| invalid("missing slicer reference"))?;
+            if group.children.len() == 1 && ext.children.len() == 1 {
+                return Ok(Vec::new());
+            }
             let span = if group.children.len() == 1 {
-                &e.span
+                &group.span
             } else {
                 &entry.span
             };
-            splice(bytes, vec![(span.clone(), String::new())])?
-        };
-        let mut out = xml.to_vec();
-        out.splice(range.clone(), content);
-        out
-    } else if add {
-        extension(
-            xml,
-            range,
-            at,
-            format!(
-                r#"<ext xmlns="{SML}" uri="{guid}" xmlns:x14="{X14}"><x14:{list}>{tag}</x14:{list}></ext>"#
-            ),
-        )?
-    } else {
-        return Err(invalid("missing slicer extension"));
-    };
+            splice(bytes, vec![(span.clone(), String::new())])
+        },
+    )?;
     stage.replace_blob(parent, updated)?;
     if !add {
         stage
@@ -292,11 +255,13 @@ fn enable(
         xml.to_vec()
     } else {
         let entry = format!(r#"<ext xmlns="{SML}" uri="{guid}" xmlns:x14="{X14}">{payload}</ext>"#);
-        extension(
+        edit_extension(
             xml,
-            root.child("extLst").map(|e| e.span.clone()),
-            close(xml, &root)?,
-            entry,
+            SML,
+            guid,
+            &stage.opc().read_limits(),
+            &mut |_| Ok(()),
+            &mut |_| Ok(entry.as_bytes().to_vec()),
         )?
     };
     if !changes.is_empty() {
