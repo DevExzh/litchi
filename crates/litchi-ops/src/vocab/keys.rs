@@ -1491,6 +1491,9 @@ pub const PLACEHOLDER_TYPE: PropKey<Text> = PropKey::new("placeholderType");
 /// `plotFill` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const PLOT_FILL: PropKey<Text> = PropKey::new("plotFill");
 
+/// `plotLayout` (string): chart in docx, pptx, xlsb, xlsx.
+pub const PLOT_LAYOUT: PropKey<Text> = PropKey::new("plotLayout");
+
 /// `plotborder` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const PLOTBORDER: PropKey<Text> = PropKey::new("plotborder");
 
@@ -3558,6 +3561,10 @@ pub mod chart {
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const PLOT_FILL: PropKey<Text> = PropKey::new("plotFill");
 
+    /// `plotLayout` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const PLOT_LAYOUT: PropKey<Text> = PropKey::new("plotLayout");
+
     /// `plotborder` (string), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const PLOTBORDER: PropKey<Text> = PropKey::new("plotborder");
@@ -3814,9 +3821,17 @@ pub mod chart {
     /// Declared by docx, pptx, xlsb, xlsx.
     pub const LABEL_FONT_SIZE: PropKey<Length> = PropKey::new("labelFont.size");
 
+    /// `legend.h` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const H: PropKey<f64> = PropKey::new("legend.h");
+
     /// `legend.overlay` (bool), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const OVERLAY: PropKey<bool> = PropKey::new("legend.overlay");
+
+    /// `legend.w` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const W: PropKey<f64> = PropKey::new("legend.w");
 
     /// `series1.color` (string), scoped to the `chart` element.
     /// Declared by docx, ods, pptx, xlsb, xlsx.
@@ -3845,6 +3860,14 @@ pub mod chart {
     /// `title.size` (font-size), scoped to the `chart` element.
     /// Declared by docx, ods, pptx, xlsb, xlsx.
     pub const TITLE_SIZE: PropKey<Length> = PropKey::new("title.size");
+
+    /// `title.x` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TITLE_X: PropKey<f64> = PropKey::new("title.x");
+
+    /// `title.y` (number), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const TITLE_Y: PropKey<f64> = PropKey::new("title.y");
 
     /// `view3d.perspective` (int), scoped to the `chart` element.
     /// Declared by docx, pptx, xlsb, xlsx.
@@ -6438,8 +6461,20 @@ pub mod layer {
 pub mod legend {
     use super::*;
 
+    /// `legend.h` (number): chart in docx, pptx, xlsb, xlsx.
+    pub const H: PropKey<f64> = PropKey::new("legend.h");
+
     /// `legend.overlay` (bool): chart in docx, pptx, xls, xlsb, xlsx.
     pub const OVERLAY: PropKey<bool> = PropKey::new("legend.overlay");
+
+    /// `legend.w` (number): chart in docx, pptx, xlsb, xlsx.
+    pub const W: PropKey<f64> = PropKey::new("legend.w");
+
+    /// `legend.x` (number): chart in docx, pptx, xlsb, xlsx.
+    pub const X: PropKey<f64> = PropKey::new("legend.x");
+
+    /// `legend.y` (number): chart in docx, pptx, xlsb, xlsx.
+    pub const Y: PropKey<f64> = PropKey::new("legend.y");
 
     /// `position` (string), scoped to the `legend` element.
     /// Declared by odc.
@@ -9181,6 +9216,23 @@ pub mod placeholder {
     /// `font.latin` (string), scoped to the `placeholder` element.
     /// Declared by odp, ppt, pptx.
     pub const LATIN: PropKey<Text> = PropKey::new("font.latin");
+}
+
+/// The `plotArea.*` properties.
+pub mod plot_area {
+    use super::*;
+
+    /// `plotArea.h` (number): chart in docx, pptx, xlsb, xlsx.
+    pub const H: PropKey<f64> = PropKey::new("plotArea.h");
+
+    /// `plotArea.w` (number): chart in docx, pptx, xlsb, xlsx.
+    pub const W: PropKey<f64> = PropKey::new("plotArea.w");
+
+    /// `plotArea.x` (number): chart in docx, pptx, xlsb, xlsx.
+    pub const X: PropKey<f64> = PropKey::new("plotArea.x");
+
+    /// `plotArea.y` (number): chart in docx, pptx, xlsb, xlsx.
+    pub const Y: PropKey<f64> = PropKey::new("plotArea.y");
 }
 
 /// The `presentation.*` properties.
@@ -13576,6 +13628,12 @@ pub mod title {
 
     /// `title.size` (font-size): chart in docx, ods, pptx, xlsb, xlsx.
     pub const SIZE: PropKey<Length> = PropKey::new("title.size");
+
+    /// `title.x` (number): chart in docx, pptx, xlsb, xlsx.
+    pub const X: PropKey<f64> = PropKey::new("title.x");
+
+    /// `title.y` (number): chart in docx, pptx, xlsb, xlsx.
+    pub const Y: PropKey<f64> = PropKey::new("title.y");
 }
 
 /// The `toc.*` properties.
