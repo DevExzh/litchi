@@ -16,7 +16,9 @@
     "lastCol": false,
     "headerRow": true,
     "totalRow": true,
-    "columns": "Field 1,Field 2,Field 3,Field 4 ,Field 5"
+    "columns": "Field 1,Field 2,Field 3,Field 4 ,Field 5",
+    "totalFunction": "none,average,sum,sum,sum",
+    "totalLabel": "Ergebnis,,,,"
   },
   "children": []
 },
