@@ -98,6 +98,42 @@ fn plain(s: &str, p: &RunProps, budget: &mut Budget) -> Result<Vec<Block>> {
     Ok(blocks)
 }
 
+/// The RTF reader keeps a note's first format and the changes to its font.
+/// Split only at those changes, including a return to the surrounding font.
+fn note_blocks(
+    raw: &r::Tree<'_>,
+    index: usize,
+    text: &str,
+    mut props: RunProps,
+    budget: &mut Budget,
+) -> Result<Vec<Block>> {
+    let mut changes = raw.note_font_changes(index).iter().peekable();
+    if changes.peek().is_none() {
+        return plain(text, &props, budget);
+    }
+    let mut blocks = Vec::new();
+    let mut start = 0;
+    for part in text.split('\n') {
+        let end = start + part.len();
+        let mut inlines = Vec::new();
+        while let Some(&(at, font)) = changes.next_if(|(at, _)| (*at as usize) <= end) {
+            text_items(&mut inlines, &text[start..at as usize], &props, budget)?;
+            start = at as usize;
+            let name = raw.font_table().get(font).map(|f| f.name.to_string());
+            props.fonts.ascii.clone_from(&name);
+            props.fonts.high_ansi = name;
+        }
+        text_items(&mut inlines, &text[start..end], &props, budget)?;
+        budget.reserve(&mut blocks, 1)?;
+        blocks.push(Block::Paragraph(Paragraph {
+            inlines,
+            ..Default::default()
+        }));
+        start = end + 1;
+    }
+    Ok(blocks)
+}
+
 fn field(
     index: usize,
     raw: &r::Tree<'_>,
@@ -677,7 +713,13 @@ pub(super) fn lower(
             rec.degraded(Category::FootnotesEndnotes, at, Reason::Approximated)?;
         }
         audit_run(&note.formatting, raw, at, None, rec)?;
-        let mut blocks = plain(&note.content, &styles.run(&note.formatting, raw), budget)?;
+        let mut blocks = note_blocks(
+            raw,
+            note_index,
+            &note.content,
+            styles.run(&note.formatting, raw),
+            budget,
+        )?;
         if let Some(Block::Paragraph(para)) = blocks.first_mut() {
             budget.reserve(&mut para.inlines, 1)?;
             para.inlines.insert(

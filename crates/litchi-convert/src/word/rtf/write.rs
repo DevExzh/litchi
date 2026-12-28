@@ -18,6 +18,7 @@ macro_rules! put {
     ($w:expr,$($arg:tt)*)=>{$w.print(format_args!($($arg)*))?}
 }
 mod formatting;
+mod note_symbols;
 mod styles;
 mod tables;
 
@@ -45,6 +46,20 @@ pub(in crate::word) fn write(
     if rec.options().verify_output {
         let options = rec.options().clone().on_loss(crate::OnLoss::Degrade);
         let other = super::read::lower(&reopened, &mut Recorder::new(&options), FileFormat::Rtf)?;
+        for (story, expected, read) in [
+            (Story::Footnote, &doc.footnotes, &other.0.footnotes),
+            (Story::Endnote, &doc.endnotes, &other.0.endnotes),
+        ] {
+            for (index, (source, target)) in expected.iter().zip(read).enumerate() {
+                if !note_symbols::retained(source, target) {
+                    rec.degraded(
+                        Category::CharacterFormatting,
+                        Location::Note { story, index },
+                        Reason::OutputNotEquivalent,
+                    )?;
+                }
+            }
+        }
         for s in [
             Story::Main,
             Story::Footnote,

@@ -266,3 +266,62 @@ fn cell_terminators_keep_the_host_mark_separate_from_every_reference() {
         }
     }
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_note_glyphs_keep_their_fonts_and_surrounding_text() {
+    for kind in [Footnote, Endnote] {
+        let mut doc = Document::default();
+        let anchor = reference(&mut doc, kind, "ordinary");
+        doc.body.push(paragraph(vec![text("Host"), anchor]));
+        let note = doc
+            .footnotes
+            .iter_mut()
+            .chain(&mut doc.endnotes)
+            .next()
+            .unwrap();
+        let Block::Paragraph(p) = &mut note.blocks[0] else {
+            unreachable!()
+        };
+        for font in ["Symbol", "Wingdings"] {
+            p.inlines.push(Inline::Symbol {
+                font: font.into(),
+                character: 0xf061,
+                props: Default::default(),
+            });
+            p.inlines.push(text("after\u{f061}"));
+        }
+        let rtf = convert(
+            &docx(&doc),
+            FileFormat::Rtf,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap()
+        .output;
+        let back = readback(&rtf);
+        let n = back.footnotes.iter().chain(&back.endnotes).next().unwrap();
+        let Block::Paragraph(p) = &n.blocks[0] else {
+            unreachable!()
+        };
+        let mut fonts = Vec::new();
+        for item in &p.inlines {
+            match item {
+                Inline::Symbol {
+                    character: 0xf061,
+                    font,
+                    ..
+                } => fonts.push(font.as_str()),
+                Inline::Text { text, props } => {
+                    for _ in text.matches('\u{f061}') {
+                        fonts.push(props.fonts.high_ansi.as_deref().unwrap_or_default());
+                    }
+                },
+                _ => {},
+            }
+        }
+        assert_eq!(
+            fonts,
+            ["Symbol", "Times New Roman", "Wingdings", "Times New Roman"]
+        );
+    }
+}
