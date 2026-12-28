@@ -301,3 +301,101 @@ fn best_effort_takes_many_plain_cells_and_fails_only_the_invalid_one() {
     let sheet = String::from_utf8(member(&bytes, "xl/worksheets/sheet1.xml")).unwrap();
     assert_eq!(sheet.matches("<c ").count(), 2999);
 }
+
+fn many_tabs(count: usize, sheet: impl Fn(usize) -> String) -> File {
+    let blank = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    let data = settings::modify(&blank, |parts| {
+        let styles = parts.get_mut("xl/styles.xml").unwrap();
+        *styles=styles.replace(r#"<cellXfs count="1">"#,r#"<cellXfs count="2">"#).replace("</cellXfs>",r#"<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>"#);
+        for i in 1..=count {
+            let body = sheet(i);
+            parts.insert(
+                format!("xl/worksheets/sheet{i}.xml"),
+                format!(r#"<worksheet xmlns="{MAIN}">{body}</worksheet>"#),
+            );
+            if i == 1 {
+                continue;
+            }
+            for (path, end, tag) in [
+                (
+                    "xl/workbook.xml",
+                    "</sheets>",
+                    format!(
+                        r#"<sheet name="T{i}" sheetId="{i}" r:id="rId{}"/>"#,
+                        100 + i
+                    ),
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    "</Relationships>",
+                    format!(
+                        r#"<Relationship Id="rId{}" Type="{REL}/worksheet" Target="worksheets/sheet{i}.xml"/>"#,
+                        100 + i
+                    ),
+                ),
+                (
+                    "[Content_Types].xml",
+                    "</Types>",
+                    format!(
+                        r#"<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
+                    ),
+                ),
+            ] {
+                let text = parts.get_mut(path).unwrap();
+                text.insert_str(text.find(end).unwrap(), &tag);
+            }
+        }
+    });
+    open_bytes_owner(data, false)
+}
+
+#[test]
+fn atomic_scalar_replay_keeps_every_sheets_number_format() {
+    let file = many_tabs(180, |i| {
+        let mut xml = String::new();
+        if i % 20 == 0 {
+            xml.push_str("<cols>");
+            for j in 1..=5 {
+                write!(
+                    xml,
+                    r#"<col min="{j}" max="{j}" width="{}" customWidth="1"/>"#,
+                    j + 9
+                )
+                .unwrap();
+            }
+            xml.push_str("</cols>");
+        }
+        xml.push_str("<sheetData>");
+        for j in 1..=30 {
+            let style = if j == 1 { r#" s="1""# } else { "" };
+            write!(
+                xml,
+                r#"<row r="{j}"><c r="A{j}"{style}><v>{}</v></c></row>"#,
+                i * j
+            )
+            .unwrap();
+        }
+        xml.push_str("</sheetData>");
+        if i % 2 == 0 {
+            xml.push_str(r#"<dataValidations count="1"><dataValidation type="whole" operator="greaterThan" sqref="A1"><formula1>0</formula1></dataValidation></dataValidations>"#);
+        }
+        xml
+    });
+    let dump = file.dump().unwrap();
+    let result = create(FileFormat::Xlsx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let bytes = result.file().to_bytes().unwrap();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    for i in 1..=180 {
+        let mut text = String::new();
+        archive
+            .by_name(&format!("xl/worksheets/sheet{i}.xml"))
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text.matches("<c ").count(), 30, "sheet {i}");
+        assert!(text.contains(r#"r="A1" s=""#), "missing style on sheet {i}");
+    }
+}

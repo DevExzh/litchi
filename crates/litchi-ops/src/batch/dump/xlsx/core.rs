@@ -21,12 +21,12 @@ pub(super) fn project(
     if near || out.items.len() > SemanticLimits::default().max_operations() {
         let used = book.dump_name_uses(true, &out.items, None);
         let (mut ranks, by_rank) = super::number(tags, labels, &used);
-        trial::settle(
+        out.xlsx_verified = trial::settle(
             out.format,
             &mut out.items,
             &mut ranks,
             near,
-            &order::core_history,
+            &|items, _| order::core_history(items),
             &mut |items, rank, item| {
                 let label = &labels[by_rank[rank as usize - 1]];
                 let list = item.props.as_ref().and_then(|p| p.get(Key::wire("merge")));
@@ -80,21 +80,22 @@ fn key(item: &Item) -> (&str, &str, &str, &str) {
     )
 }
 
-/// A scalar plan can fit atomically but fail under best effort if many
-/// tabs have to precede a formula. Keep all its commands, moving only the
-/// independent cells back beside the tab that owns them.
-pub(super) fn verified(mut out: Out) -> Option<Out> {
-    if trial::accepts(out.format, &out.items) {
-        return Some(out);
+/// Keep every mode in which the original scalar commands work. If all
+/// tabs precede the cells, interleaving may recover the other mode too.
+pub(super) fn verified(mut out: Out) -> Option<(Out, trial::Modes)> {
+    if out.xlsx_verified {
+        return Some((out, trial::Modes::Both));
     }
-    if interleave(&mut out.items) && trial::accepts(out.format, &out.items) {
-        Some(out)
-    } else {
-        None
+    let modes = trial::Modes::of(out.format, &out.items);
+    if modes != Some(trial::Modes::Both)
+        && interleave(&mut out.items, |items| trial::accepts(out.format, items))
+    {
+        return Some((out, trial::Modes::Both));
     }
+    modes.map(|m| (out, m))
 }
 
-fn interleave(items: &mut [Item]) -> bool {
+fn interleave(items: &mut [Item], accept: impl FnOnce(&[Item]) -> bool) -> bool {
     let Some(end) = items
         .iter()
         .rposition(|i| i.kind.as_deref() == Some("sheet"))
@@ -123,7 +124,16 @@ fn interleave(items: &mut [Item]) -> bool {
     if moved {
         let mut order: Vec<_> = (0..items.len()).collect();
         order.sort_by_key(|&i| keys[i]);
-        order::permute(items, &mut vec![0; order.len()], order);
+        let mut original: Vec<_> = (0..items.len() as u32).collect();
+        order::permute(items, &mut original, order);
+        if !accept(items) {
+            let mut undo = vec![0; items.len()];
+            for (i, &at) in original.iter().enumerate() {
+                undo[at as usize] = i;
+            }
+            order::permute(items, &mut original, undo);
+            return false;
+        }
     }
     moved
 }
@@ -133,13 +143,18 @@ fn interleave(items: &mut [Item]) -> bool {
 pub(super) fn extend(
     sheets: &mut Sheets,
     out: &mut Out,
-    mut core: Out,
+    base: (Out, trial::Modes),
     labels: &[Label],
     tags: &[u32],
     used: &[bool],
     tables: &HashSet<String>,
 ) {
-    let mut additions = Additions { sheets, labels };
+    let (mut core, modes) = base;
+    let mut additions = Additions {
+        sheets,
+        labels,
+        modes,
+    };
     let mut dependencies = Vec::new();
     let mut settings = Vec::new();
     let mut names = Vec::new();
@@ -245,13 +260,18 @@ pub(super) fn extend(
         + cells.len()
         + empty.len()
         > SemanticLimits::default().max_operations();
-    if packed && !kept.is_empty() && (crowded || !cells.is_empty() || !empty.is_empty()) {
+    if !kept.is_empty()
+        && (modes != trial::Modes::Both
+            || packed && (crowded || !cells.is_empty() || !empty.is_empty()))
+    {
         let original = core.items.clone();
         if crowded {
             crate::format::xlsx::write::dump::remove_default_rename(&mut core.items, 1);
         }
         blocks::pack(&mut core);
-        if !trial::accepts(core.format, &core.items) {
+        if trial::accepts(core.format, &core.items) {
+            additions.modes = trial::Modes::Both;
+        } else {
             core.items = original;
         }
     }
@@ -283,6 +303,7 @@ pub(super) fn extend(
 struct Additions<'a> {
     sheets: &'a mut Sheets,
     labels: &'a [Label],
+    modes: trial::Modes,
 }
 
 impl Additions<'_> {
@@ -367,7 +388,7 @@ impl Additions<'_> {
         };
         let (tags, items): (Vec<_>, Vec<_>) = group.into_iter().unzip();
         core.items.splice(at..at, items);
-        if trial::accepts(core.format, &core.items) {
+        if self.modes.accepts(core.format, &core.items) {
             return true;
         }
         let rejected = core.items.drain(at..at + tags.len());
@@ -454,7 +475,10 @@ fn a_scalar_retry_keeps_the_name_and_validation_around_a_forward_formula() {
             ("formula1", "0"),
         ]),
     );
-    assert!(interleave(&mut out.items));
+    let original = out.items.clone();
+    assert!(!interleave(&mut out.items, |_| false));
+    assert_eq!(out.items, original);
+    assert!(interleave(&mut out.items, |_| true));
     assert_eq!(out.items[0].path.as_deref(), Some("/sheet[1]/B1"));
     assert_eq!(out.items[2].kind.as_deref(), Some("namedrange"));
     assert_eq!(out.items[4].kind.as_deref(), Some("dataValidation"));

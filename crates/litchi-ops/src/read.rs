@@ -940,19 +940,7 @@ impl File {
                     "worksheet columns and ranges do not apply to the issues view",
                 ));
             }
-            // The issues view pages findings for every validating format;
-            // iWork has no validator.
-            return match self.format() {
-                Some(format @ (FileFormat::Pages | FileFormat::Keynote | FileFormat::Numbers)) => {
-                    Err(Error::new(
-                        Code::UnsupportedCapability,
-                        "the `issues` view needs a structural validator this format does not have",
-                    )
-                    .with_format(format)
-                    .with_suggestion("use the text, annotated, outline or stats view"))
-                },
-                _ => Ok(()),
-            };
+            return Ok(());
         }
         if matches!(mode, Mode::Outline | Mode::Stats) && !options.is_unbounded() {
             return Err(Error::new(

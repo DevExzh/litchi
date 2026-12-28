@@ -23,7 +23,7 @@ impl Plan<'_> {
                 &mut prefix,
                 true,
                 true,
-                &order::history,
+                &|items, _| order::history(items),
                 &mut |_, rank, item| {
                     let path = item.path.as_deref().or(item.parent.as_deref());
                     let sheet = path.and_then(super::sheet_number).unwrap_or(0);
@@ -47,7 +47,7 @@ impl Plan<'_> {
             ranks,
             true,
             true,
-            &order::history,
+            &|items, _| order::history(items),
             &mut |items, rank, item| {
                 let label = &self.labels[self.by_rank[rank as usize - 1]];
                 self.sheets.unnamed.extend(label.name);

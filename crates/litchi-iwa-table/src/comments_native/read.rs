@@ -6,7 +6,7 @@ use litchi_iwa_common::{
     table::read::{Comment, CommentReply},
     wire::{WireFieldView, WireView},
 };
-use litchi_iwa_core::ArchiveObject;
+use litchi_iwa_core::{ArchiveObject, RawMessage};
 
 use super::{
     COMMENT_LIST_TYPE, Fault as NativeFault, LimitKind, ReplyOperation,
@@ -16,6 +16,50 @@ use super::{
     TABLE_TILE_ROW_CELL_OFFSETS_FIELD, TABLE_TILE_ROW_CELL_STORAGE_FIELD,
     TABLE_TILE_ROW_WIDE_OFFSETS_FIELD,
 };
+
+/// The two kinds of object referenced by a comment storage payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentTarget {
+    Author,
+    Reply,
+}
+
+/// A semantic author or reply must have exactly one message of its own type.
+#[must_use]
+pub fn comment_target(messages: &[RawMessage]) -> Option<CommentTarget> {
+    let [message] = messages else { return None };
+    match message.type_ {
+        super::ANNOTATION_AUTHOR_MESSAGE_TYPE => Some(CommentTarget::Author),
+        super::COMMENT_STORAGE_MESSAGE_TYPE => Some(CommentTarget::Reply),
+        _ => None,
+    }
+}
+
+/// Only local references resolve against the package's object identifiers.
+#[must_use]
+pub fn local_reference(reference: super::comment_codec::ReferenceSnapshot) -> bool {
+    reference.deprecated_is_external() != Some(true)
+        && reference.deprecated_type().unwrap_or(0) == 0
+}
+
+/// The read limits for one native comment, including its direct reply links.
+#[must_use]
+pub fn storage_options(
+    bytes: usize,
+    references: usize,
+    text: usize,
+) -> super::comment_codec::DecodeOptions {
+    super::comment_codec::DecodeOptions::new(
+        bytes.clamp(1, WireLimits::MAX_INPUT_BYTES),
+        bytes.clamp(1, WireLimits::MAX_FIELDS),
+        bytes
+            .saturating_mul(16)
+            .clamp(1, WireLimits::MAX_REWRITE_WORK),
+        64,
+        references.max(1),
+        text.max(1),
+    )
+}
 
 /// A source selection failure or a missing reply target.
 #[doc(hidden)]

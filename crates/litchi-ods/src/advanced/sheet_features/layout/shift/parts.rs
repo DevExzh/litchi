@@ -38,15 +38,28 @@ impl Grid<'_> {
         {
             parts.push(view);
         }
-        if parts.is_empty() {
-            return sf::splice_sheet(source, edits, max);
+        let bytes = if parts.is_empty() {
+            sf::splice_sheet(source, edits, max)?
+        } else {
+            sf::sort_edits(&mut edits);
+            parts.push(sf::publication(
+                &XmlSourcePart::load(package, "content.xml")?,
+                edits,
+            )?);
+            sf::rebuild_package_with_xml_splices(package, parts, max)?
+        };
+        if matches!(
+            change,
+            Change::Drop
+                | Change::Line {
+                    action: super::Action::Remove(_),
+                    ..
+                }
+        ) {
+            self.release_images(bytes)
+        } else {
+            Ok(bytes)
         }
-        sf::sort_edits(&mut edits);
-        parts.push(sf::publication(
-            &XmlSourcePart::load(package, "content.xml")?,
-            edits,
-        )?);
-        sf::rebuild_package_with_xml_splices(package, parts, max)
     }
 
     // Every Calc view has its own Tables map and active tab. ScriptConfiguration

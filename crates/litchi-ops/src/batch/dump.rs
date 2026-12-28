@@ -41,7 +41,13 @@ mod omissions;
 mod pivots;
 #[cfg(feature = "xlsx")]
 mod sorts;
-#[cfg(any(feature = "doc", feature = "odt", feature = "xlsx"))]
+#[cfg(any(
+    feature = "doc",
+    feature = "odt",
+    feature = "ods",
+    feature = "pptx",
+    feature = "xlsx"
+))]
 mod trial;
 #[cfg(feature = "xlsb")]
 mod xlsb;
@@ -437,6 +443,8 @@ struct Out {
     #[cfg(feature = "xlsx")]
     xlsx_core: bool,
     #[cfg(feature = "xlsx")]
+    xlsx_verified: bool,
+    #[cfg(feature = "xlsx")]
     omitted_arrays: bool,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
@@ -529,6 +537,8 @@ impl Out {
             xlsx_drawings: Default::default(),
             #[cfg(feature = "xlsx")]
             xlsx_core: false,
+            #[cfg(feature = "xlsx")]
+            xlsx_verified: false,
             #[cfg(feature = "xlsx")]
             omitted_arrays: false,
             #[cfg(feature = "docx")]
