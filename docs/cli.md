@@ -82,6 +82,17 @@ have a snake_case `kind` and the fields for that kind. For example,
 `biff_records` locations give the first source offset and the occurrence count.
 The `converted` object uses the same category names for its counts.
 
+## iWork packages
+
+For Pages, Numbers and Keynote, `validate` reports structural errors found by
+the package readers, including broken object references, duplicate identifiers,
+invalid table grids and missing embedded files. Use `--json` for the report
+or `view FILE issues` to list findings in a package that opens.
+
+When a chart has no readable uniform font size, `get` and `query` omit
+`font.size` from its properties and warn once on standard error. The other
+properties and nodes remain in the output.
+
 ## Markdown
 
 `litchi markdown report.docx` writes Markdown to standard output with embedded
@@ -243,14 +254,35 @@ the report. You can also
 [change the source, fields, values and position](guide/editing.md#changing-or-removing-a-pivot-table-in-xlsx-or-xlsb)
 or remove the pivot. These changes write the saved cells again.
 
-For a Numbers cell, `set --prop value=42.5` assigns text. To write a number
-or Boolean, use a JSON batch with an unquoted value. This keeps the cell
-type intact when writing a numeric value back to a numeric cell.
+### Spreadsheet cell values
+
+In XLSX, XLSB, XLS, ODS and Numbers, `--prop value=3` writes a number
+that `SUM` can use. This applies to `set` and to formats that support
+`add --type cell`. Use `--prop type=string` to preserve a product code or
+leading zeros. Shell quotes alone do not force text.
 
 ```sh
-litchi batch budget.numbers --out revised.numbers \
-  --commands '[{"command":"set","path":"/sheet[1]/table[1]/B2","props":{"value":42.5}}]'
+litchi set book.xlsx /Sheet1/A1 --prop value=3
+litchi set book.xlsx /Sheet1/A2 --prop value=01234 --prop type=string
+litchi set budget.numbers '/sheet[1]/table[1]/B2' --prop value=42.5
 ```
+
+The CLI uses the decimal syntax of `import`, including signs, fractions,
+exponents and leading zeros. Spaces, grouping separators, currency signs,
+percent signs, dates and words such as `true` keep the value as text.
+The text number format (`@`) also keeps an untyped value as text.
+An explicit type takes precedence. In Numbers, the CLI respects an existing
+Text format. To write text, use `type=string` with the value. In JSON batches,
+`{"value":"3"}` is text and `{"value":3}` is numeric.
+In Numbers, writing the same numeric value back in JSON preserves a date,
+while `type=number` turns a date into a number of seconds.
+
+Cell types include `string`, `number` and `boolean`. XLSX, XLS and ODS
+accept ISO dates with `type=date`. XLS writes the corresponding serial
+and date format. For XLSB supply the serial and a date number format.
+Excel formats also accept `type=error` for values such as `#N/A`.
+Numbers rejects decimal values that would lose precision, as it
+does on import. Use `type=string` for long identifiers in any format.
 
 For Numbers, `import` requires an existing table such as `/sheet[1]/table[1]`
 or an origin cell such as `/sheet[1]/table[1]/B2`. A table path starts at A1

@@ -55,6 +55,11 @@ enum KeyRepr<'a> {
     /// A typed key ([`PropKey`](crate::vocab::PropKey)): the canonical
     /// spelling.
     Canonical(&'static str),
+    // Keep the origin on the assignment. Its value must still behave as
+    // ordinary text for every target other than spreadsheet cells.
+    // Only ASCII case varies. Keeping those five bytes inline avoids a
+    // second heap-owning variant in every property key.
+    CliValue([u8; 5]),
 }
 
 impl<'a> Key<'a> {
@@ -90,9 +95,11 @@ impl<'a> Key<'a> {
 
     /// The spelling.
     #[must_use]
+    #[inline(never)]
     pub fn as_str(&self) -> &str {
         match &self.0 {
             KeyRepr::Text(text) => text,
+            KeyRepr::CliValue(name) => std::str::from_utf8(name).unwrap_or("value"),
             KeyRepr::Canonical(name) => name,
         }
     }
@@ -118,6 +125,7 @@ impl<'a> Key<'a> {
         match &self.0 {
             KeyRepr::Text(text) => Key(KeyRepr::Text(Cow::Borrowed(text))),
             KeyRepr::Canonical(name) => Key(KeyRepr::Canonical(name)),
+            KeyRepr::CliValue(name) => Key(KeyRepr::CliValue(*name)),
         }
     }
 
@@ -127,6 +135,7 @@ impl<'a> Key<'a> {
     pub fn into_owned(self) -> Key<'static> {
         match self.0 {
             KeyRepr::Text(text) => Key(KeyRepr::Text(Cow::Owned(text.into_owned()))),
+            KeyRepr::CliValue(name) => Key(KeyRepr::CliValue(name)),
             KeyRepr::Canonical(name) => Key(KeyRepr::Canonical(name)),
         }
     }
@@ -1229,6 +1238,8 @@ pub struct WireEntries<T>(T);
 pub const fn wire_entries<T>(entries: T) -> WireEntries<T> {
     WireEntries(entries)
 }
+
+mod cli;
 
 /// Splits one entry of OfficeCLI's string form at its first `=`.
 fn split_entry(entry: &str) -> Option<(&str, &str)> {

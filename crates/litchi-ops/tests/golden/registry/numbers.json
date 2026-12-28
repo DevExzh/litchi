@@ -173,7 +173,7 @@
         "type": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "value": {
@@ -455,13 +455,6 @@
       "code": "unsupported_capability",
       "followUp": "a row and column move in `table::topology`",
       "reason": "a swap is two moves, and the leaf topology transaction does not reorder rows or columns; sheets and tables swap"
-    },
-    {
-      "subject": "view",
-      "mode": "issues",
-      "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "iWork packages have no structural validator for the issues view to render"
     },
     {
       "subject": "view",

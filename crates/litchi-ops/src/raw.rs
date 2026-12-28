@@ -14,7 +14,7 @@
 //! | [`File::parts`], [`File::raw`] | DOCX, XLSX, PPTX, XLSB; packaged ODF | [`PartInfo`], [`Part`] |
 //! | [`File::add_part`] | DOCX, XLSX, PPTX, XLSB | [`AddedPart`]: a new handle, the part name and the relationship id |
 //! | [`File::raw_set`] | DOCX, XLSX, PPTX, XLSB (XML parts) | [`Edited`]: a new handle and the match count |
-//! | [`File::validate`] | every format but iWork | [`Validation`] |
+//! | [`File::validate`] | every supported format | [`Validation`] |
 //!
 //! Every operation works on the package the handle publishes
 //! ([`File::to_bytes`]), so a raw read sees what a save would write, edits
@@ -474,7 +474,7 @@ impl FromStr for Action {
 /// relationships and their targets, XML well-formedness, and the format
 /// owner's own checks (DOCX and PPTX main-part semantics, XLS/PPT/DOC
 /// compound-file and record structure, ODF manifest and package rules, RTF
-/// syntax). It is not OOXML schema validation (OfficeCLI runs the Open XML
+/// syntax, iWork object references, tables and media). It is not OOXML schema validation (OfficeCLI runs the Open XML
 /// SDK's schema validator). It never mutates and never fetches external
 /// targets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -704,8 +704,8 @@ impl File {
     /// checked.
     ///
     /// # Errors
-    /// Returns `unsupported_capability` naming the format for iWork
-    /// packages, `document_protected` for locked handles, and the
+    /// Returns `unsupported_capability` for unsupported variants,
+    /// `document_protected` for locked handles, and the
     /// publication's errors. Findings are not errors: they are in the
     /// report.
     pub fn validate(&self) -> Result<Validation> {

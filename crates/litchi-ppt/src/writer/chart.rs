@@ -489,6 +489,10 @@ pub(crate) struct ChartFrame {
     /// External-object identifier referenced by the frame's `ExObjRefAtom`.
     ex_obj_id: u32,
     pub(super) preview: Option<super::PictureId>,
+    pub(super) media: bool,
+    pub(super) hidden: bool,
+    pub(super) ole: bool,
+    pub(super) position: Option<super::MediaPosition>,
 }
 
 impl ChartFrame {
@@ -525,6 +529,10 @@ impl ChartFrame {
             bottom,
             ex_obj_id,
             preview: None,
+            media: false,
+            hidden: false,
+            ole: false,
+            position: None,
         })
     }
 }
@@ -610,7 +618,7 @@ pub(crate) fn chart_storage_record(
 ///
 /// Layout per [MS-ODRAW] and POI `HSLFOLEShape`: an `Sp` record with the
 /// picture-frame shape type, a `ClientAnchor`, and a `ClientData` record
-/// holding only the `ExObjRefAtom`.
+/// holding the `ExObjRefAtom` and, for media, its click action.
 pub(crate) fn build_chart_sp_container(
     frame: &ChartFrame,
     shape_id: u32,
@@ -623,7 +631,9 @@ pub(crate) fn build_chart_sp_container(
             shape_id,
             ShapeFlags::HAVE_ANCHOR
                 | ShapeFlags::HAVE_SPT
-                | if frame.preview.is_some() {
+                | if frame.media && frame.preview.is_some() {
+                    ShapeFlags::HAVE_MASTER
+                } else if frame.preview.is_some() {
                     ShapeFlags::OLE_SHAPE
                 } else {
                     ShapeFlags::empty()
@@ -633,9 +643,17 @@ pub(crate) fn build_chart_sp_container(
     );
     container.add_data(&sp.build()?);
 
-    if let Some(blip) = frame.preview {
-        let mut opt = EscherBuilder::new(header_version::OPT, 1, record_type::OPT);
-        opt.add_data(litchi_odraw::write::Property::new(0x4104, u32::from(blip)).as_bytes());
+    if frame.preview.is_some() || frame.hidden {
+        use litchi_odraw::write::Property;
+        let count = u16::from(frame.preview.is_some()) + u16::from(frame.hidden);
+        let mut opt = EscherBuilder::new(header_version::OPT, count, record_type::OPT);
+        if let Some(blip) = frame.preview {
+            opt.add_data(Property::new(0x4104, u32::from(blip)).as_bytes());
+        }
+        if frame.hidden {
+            // fHidden and its use bit in the group shape flags.
+            opt.add_data(Property::new(0x03bf, 0x0002_0002).as_bytes());
+        }
         container.add_data(&opt.build()?);
     }
 
@@ -659,6 +677,14 @@ pub(crate) fn build_chart_sp_container(
     let mut client_data =
         EscherBuilder::new(header_version::CONTAINER, 0, record_type::CLIENT_DATA);
     client_data.add_data(&reference.build()?);
+    if frame.media {
+        let click = crate::Interaction::new(
+            crate::InteractionTrigger::Click,
+            crate::InteractionAction::Media,
+            crate::InteractionLinkTarget::Nil,
+        );
+        client_data.add_data(&click.to_bytes(&Default::default()).map_err(Error::other)?);
+    }
     container.add_data(&client_data.build()?);
 
     container.build()
