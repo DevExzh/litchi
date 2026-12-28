@@ -1801,7 +1801,7 @@ fn parse_selected(
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum GroupKey {
-    Ordinary(ChangeKind, String),
+    Ordinary(usize),
     MoveRange(String),
 }
 
@@ -1837,22 +1837,21 @@ fn build_groups(
     }
 
     for wrapper in wrappers {
-        let metadata = wrapper.metadata.clone();
         let key = if wrapper.kind == ChangeKind::Move {
             let name = containing_move_range(&groups, &wrapper)?.ok_or_else(|| {
                 invalid("tracked move wrapper must be contained by its complete named move range")
             })?;
             GroupKey::MoveRange(name)
         } else {
-            GroupKey::Ordinary(wrapper.kind, metadata.key.clone())
+            // A reused w:id does not tie ordinary wrappers together. The
+            // opening position identifies the selected insertion or deletion.
+            GroupKey::Ordinary(wrapper.start.start)
         };
         ensure_group_slot(&mut groups, &key, limits.max_changes)?;
         let group = groups.entry(key).or_default();
         group.kind = Some(wrapper.kind);
         if wrapper.kind == ChangeKind::Move {
-            merge_move_wrapper_metadata(group, &metadata)?;
-        } else {
-            merge_plain_metadata(group, &metadata)?;
+            merge_move_wrapper_metadata(group, &wrapper.metadata)?;
         }
         append_wrapper(group, wrapper)?;
     }
@@ -1950,6 +1949,15 @@ fn containing_move_range(
 }
 
 fn append_wrapper(group: &mut Group, wrapper: RawWrapper) -> Result<()> {
+    if wrapper.kind != ChangeKind::Move {
+        group.change = Some(Change {
+            kind: wrapper.kind,
+            id: wrapper.metadata.id,
+            author: wrapper.metadata.author,
+            date: wrapper.metadata.date,
+            name: None,
+        });
+    }
     group.order = group.order.min(wrapper.start.start);
     push_bounded(
         &mut group.wrappers,
@@ -1968,26 +1976,6 @@ fn append_wrapper(group: &mut Group, wrapper: RawWrapper) -> Result<()> {
     )
 }
 
-fn merge_plain_metadata(group: &mut Group, metadata: &Metadata) -> Result<()> {
-    if let Some(change) = &group.change {
-        if normalize_integer(&change.id)? != metadata.key
-            || change.author != metadata.author
-            || change.date.as_deref() != metadata.date.as_deref()
-        {
-            return Err(invalid("tracked revision owner metadata is inconsistent"));
-        }
-    } else {
-        group.change = Some(Change {
-            kind: ChangeKind::Insert,
-            id: metadata.id.clone(),
-            author: metadata.author.clone(),
-            date: metadata.date.clone(),
-            name: None,
-        });
-    }
-    Ok(())
-}
-
 fn merge_range_metadata(group: &mut Group, metadata: &Metadata, name: &str) -> Result<()> {
     if metadata.name.as_deref() != Some(name) {
         return Err(invalid("tracked move range name is inconsistent"));
@@ -1997,7 +1985,9 @@ fn merge_range_metadata(group: &mut Group, metadata: &Metadata, name: &str) -> R
             || change.author != metadata.author
             || change.date.as_deref() != metadata.date.as_deref()
         {
-            return Err(invalid("tracked move range metadata is inconsistent"));
+            return Err(invalid(
+                "tracked moveFrom and moveTo ranges have conflicting metadata",
+            ));
         }
     } else {
         group.change = Some(Change {
@@ -2022,7 +2012,9 @@ fn merge_move_wrapper_metadata(group: &mut Group, metadata: &Metadata) -> Result
             .as_deref()
             .is_some_and(|date| change.date.as_deref() != Some(date))
     {
-        return Err(invalid("tracked move wrapper metadata is inconsistent"));
+        return Err(invalid(
+            "tracked moveFrom or moveTo wrapper conflicts with its named range",
+        ));
     }
     Ok(())
 }

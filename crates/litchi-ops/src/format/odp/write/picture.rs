@@ -80,12 +80,21 @@ pub(super) fn add(
         .page(page)
         .ok_or_else(|| super::unsupported_target("missing ODP slide"))?
         .objects();
+    let (order, mut edits, _) =
+        super::stack::insertion(parent.scene(), file.content_xml()?, page, objects, None);
+    let mut reorder = Vec::new();
+    super::stack::reorder(page, order, &mut reorder);
+    if !reorder.is_empty() {
+        edit.splice_scene(&reorder).map_err(leaf_error)?;
+    }
     if !graphic.is_empty() {
-        edit.splice_scene(&[Change::SetGraphicProperties {
+        edits.push(Change::SetGraphicProperties {
             object: litchi_odp::scene::ObjectRef::new(page, objects.len()),
             properties: graphic,
-        }])
-        .map_err(leaf_error)?;
+        });
+    }
+    if !edits.is_empty() {
+        edit.splice_scene(&edits).map_err(leaf_error)?;
     }
     let ordinal = objects
         .iter()
@@ -93,5 +102,8 @@ pub(super) fn add(
         .count();
     let mut steps = parent.steps().to_vec();
     steps.push(crate::node::PathStep::at("picture", Position::new(ordinal)));
-    Ok((finish(file, edit, 1, limits, false)?, owned_path(&steps)))
+    Ok((
+        finish(file, edit, 1 + edits.len() + reorder.len(), limits, false)?,
+        owned_path(&steps),
+    ))
 }
