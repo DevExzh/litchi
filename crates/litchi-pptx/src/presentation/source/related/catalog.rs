@@ -620,24 +620,17 @@ impl SourceBackedPresentation {
         // their positions in the original relationships member.
         let view = self.inner.package.part(root.source_partname())?;
         crate::shape::theme::package::presentation_target(view.rels(), &|| {
-            self.first_master_theme(&master_targets(&self.inner, root)?)
+            self.first_master_theme()
         })
     }
 
     // The relationship table identifies the theme without inflating the
     // slide master. Master order still comes from p:sldMasterIdLst.
-    fn first_master_theme(&self, masters: &[Target]) -> Result<Option<PackURI>> {
-        let Some(master) = masters.first() else {
-            return Ok(None);
-        };
-        let view = self.inner.package.part(&master.part_uri)?;
-        if view.content_type() != ct::PML_SLIDE_MASTER {
-            return Err(Error::ContentType {
-                expected: ct::PML_SLIDE_MASTER.into(),
-                actual: view.content_type().into(),
-            });
-        }
-        crate::shape::theme::package::theme_target(view.rels())
+    fn first_master_theme(&self) -> Result<Option<PackURI>> {
+        crate::shape::theme::package::resolve_master_theme(&self.inner._presentation, &|uri| {
+            let master = self.inner.package.part(uri)?;
+            Ok((master.content_type(), master.rels()))
+        })
     }
 
     fn load_theme(&self, target: &PackURI) -> Result<litchi_drawingml::theme::Theme> {
@@ -664,9 +657,7 @@ impl SourceBackedPresentation {
     ) -> Result<Option<String>> {
         super::with_fences(&self.inner, || {
             let root = &self.inner._presentation;
-            let ids = PresentationPart::from_part(root)?.font_master_references()?;
-            let masters = resolve_masters(&self.inner, root, ids)?;
-            let Some(target) = self.first_master_theme(&masters)? else {
+            let Some(target) = self.first_master_theme()? else {
                 return Ok(None);
             };
             crate::shape::theme::package::master_font(root, &target, cached.into(), || {

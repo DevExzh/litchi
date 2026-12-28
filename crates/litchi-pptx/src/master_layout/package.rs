@@ -1002,9 +1002,7 @@ fn theme_target_for_new_master(
 ) -> Result<(String, Option<(PackURI, String)>)> {
     // Reuse the theme the presentation exposes. A package without a
     // resolvable presentation theme can still have an unlinked theme.
-    let theme = crate::shape::theme::presentation_theme(package)
-        .ok()
-        .flatten()
+    let theme = crate::shape::theme::presentation_theme(package)?
         .filter(|name| {
             package
                 .part_metadata(name)

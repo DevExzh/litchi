@@ -383,21 +383,45 @@ pub fn presentation_theme(package: &OpcPackage) -> Result<Option<PackURI>> {
 }
 
 pub(crate) fn first_master_theme(package: &OpcPackage) -> Result<Option<PackURI>> {
-    let main = package.main_document_part()?;
-    let presentation = crate::parts::PresentationPart::from_part(main)?;
-    let Some(first) = presentation.slide_master_references()?.into_iter().next() else {
+    resolve_master_theme(package.main_document_part()?, &|uri| {
+        let master = package
+            .part_metadata(uri)
+            .ok_or_else(|| Error::Relationship("missing first slide master".into()))?;
+        Ok((master.content_type(), master.rels()))
+    })
+}
+
+/// Resolve only the first listed master. The relationship catalog suffices
+/// for both owners, even when a later master cannot be loaded.
+pub(crate) fn resolve_master_theme<'a>(
+    root: &dyn litchi_opc::Part,
+    lookup: &dyn Fn(&PackURI) -> Result<(&'a str, &'a Relationships)>,
+) -> Result<Option<PackURI>> {
+    let presentation = crate::parts::PresentationPart::from_part(root)?;
+    let Some(first) = presentation.font_master_references()?.into_iter().next() else {
         return Ok(None);
     };
-    let Some(relationship) = main.rels().get(&first) else {
-        return Ok(None);
-    };
-    if relationship.is_external() {
-        return Err(invalid("slide-master relationship must be internal"));
+    let relationship = root
+        .rels()
+        .get(&first)
+        .filter(|rel| {
+            !rel.is_external()
+                && matches!(
+                    rel.reltype(),
+                    rt::SLIDE_MASTER
+                        | "http://purl.oclc.org/ooxml/officeDocument/relationships/slideMaster"
+                )
+        })
+        .ok_or_else(|| {
+            Error::Relationship(format!(
+                "missing or invalid first slide-master relationship '{first}'"
+            ))
+        })?;
+    let (kind, rels) = lookup(&relationship.target_partname()?)?;
+    if kind != ct::PML_SLIDE_MASTER {
+        return Err(Error::Relationship("invalid first slide master".into()));
     }
-    let master = package
-        .part_metadata(&relationship.target_partname()?)
-        .ok_or_else(|| invalid("missing slide master"))?;
-    theme_target(master.rels())
+    theme_target(rels)
 }
 
 /// What the caller already knows about this presentation's theme.
@@ -452,7 +476,7 @@ pub(crate) fn theme_target(rels: &Relationships) -> Result<Option<PackURI>> {
 }
 
 /// Resolve the first master only if the presentation has no direct theme
-/// or competing links. An unreadable master cannot choose between links.
+/// or competing links. A broken reference cannot safely break a tie.
 pub(crate) fn presentation_target(
     rels: &Relationships,
     first_master: &dyn Fn() -> Result<Option<PackURI>>,
@@ -466,7 +490,7 @@ pub(crate) fn presentation_target(
     if themes.next().is_none() {
         return Ok(Some(first.target_partname()?));
     }
-    if let Ok(Some(master)) = first_master()
+    if let Some(master) = first_master()?
         && rels.iter().any(|rel| {
             !rel.is_external()
                 && is_theme_rel(rel.reltype())
