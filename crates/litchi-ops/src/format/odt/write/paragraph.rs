@@ -26,6 +26,18 @@ fn hard_break(index: usize, value: &PropValue<'_>) -> Result<bool> {
     }
 }
 
+// Preflight the whole request before the original property checks. A
+// warning retry must never discard an existing pageBreakBefore assignment.
+pub(super) fn check_extensions(body: litchi_odt::body::Body<'_>, props: &Props<'_>) -> Result<()> {
+    if let Some((key, _)) = props.iter().find(|(k, _)| {
+        k.eq_ignore_ascii_case("breakBefore") || k.eq_ignore_ascii_case("breakAfter")
+    }) && body.has_rebound_prefixes()
+    {
+        return Err(super::comment::rebound(key.as_str()));
+    }
+    Ok(())
+}
+
 pub(super) fn check(
     seen: &mut u128,
     index: usize,
@@ -39,15 +51,9 @@ pub(super) fn check(
     let primary = match index {
         36..=39 => index - 8,
         40 | 41 => 11,
-        47 => 10,
         _ => index,
     };
     let mut mask = 1u128 << primary;
-    // Writer stores just one break per paragraph. A second declaration
-    // would turn the order of the XML attributes into a layout decision.
-    if hard_break(index, v).map_err(|e| e.with_property_wire(supplied))? {
-        mask |= 1 << 127;
-    }
     if (28..32).contains(&primary) && v.as_text().is_some_and(|s| s.matches(';').count() == 3) {
         mask |= 1 << (primary + 4);
     }
@@ -90,7 +96,29 @@ pub(super) fn unavailable(name: &str) -> crate::Error {
     .with_property_wire(name)
 }
 
-pub(super) fn check_add(kind: Kind, props: &Props<'_>) -> Result<()> {
+fn check_body(
+    body: litchi_odt::body::Body<'_>,
+    seen: &mut u128,
+    index: usize,
+    value: &PropValue<'_>,
+    supplied: &str,
+) -> Result<()> {
+    // Writer stores just one hard break per paragraph. Reserve one extra
+    // slot for both edges, leaving the legacy checks untouched.
+    if (index != 10 || !body.has_rebound_prefixes())
+        && hard_break(index, value).map_err(|e| e.with_property_wire(supplied))?
+    {
+        check(seen, 127, value, supplied)?;
+    }
+    check(seen, if index == 47 { 10 } else { index }, value, supplied)
+}
+
+pub(super) fn check_add(
+    body: litchi_odt::body::Body<'_>,
+    kind: Kind,
+    props: &Props<'_>,
+) -> Result<()> {
+    check_extensions(body, props)?;
     let mut seen = 0;
     for (key, v) in props {
         let name = spelling(key.as_str());
@@ -99,7 +127,7 @@ pub(super) fn check_add(kind: Kind, props: &Props<'_>) -> Result<()> {
             .iter()
             .position(|s| s.access.add && s.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| unsupported(name))?;
-        check(&mut seen, index, v, key.as_str())?;
+        check_body(body, &mut seen, index, v, key.as_str())?;
     }
     Ok(())
 }
@@ -165,11 +193,8 @@ impl<'a> Assignments<'a> {
         body: litchi_odt::body::Body<'_>,
     ) -> Result<bool> {
         let (supplied, value) = assignment;
-        if matches!(index, 47 | 48) && body.has_rebound_prefixes() {
-            return Err(super::comment::rebound(supplied));
-        }
         let before = self.seen;
-        check(&mut self.seen, index, value, supplied)?;
+        check_body(body, &mut self.seen, index, value, supplied)?;
         if matches!(index, 42..=44 | 46) {
             staged.reads_paragraph = true;
             if before & (23 << 42) == 0 {

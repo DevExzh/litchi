@@ -291,3 +291,48 @@ fn break_changes_require_stable_namespace_prefixes() {
     check(&replayed, P, &[("pageBreakBefore", "true")]);
     assert!(prop(&replayed, "/body/p[2]", "breakAfter").is_none());
 }
+
+#[test]
+fn unavailable_breaks_never_hide_a_legacy_assignment() {
+    use litchi_ops::{
+        ItemResult,
+        batch::{Options, Unsupported},
+    };
+    let base = document("", r#"<text:p xmlns:loext="urn:foreign">Intro</text:p>"#);
+    let opts = Options::new().unsupported(Unsupported::Warn);
+    for key in ["BrEAkAfter", "bREakBefore"] {
+        let page = ("pageBreakBefore", "true");
+        let extra = (key, "column");
+        for props in [
+            [("text", "Next"), extra, page],
+            [("text", "Next"), page, extra],
+        ] {
+            for (item, path) in [
+                (add("/body", "paragraph", &props), "/body/p[2]"),
+                (set(P, &props), P),
+            ] {
+                super::comment_namespaces::refused(&base, item.clone(), key);
+                let single = base.apply_with(&item, &opts).unwrap();
+                assert_eq!(single.value().warnings.len(), 1);
+                assert_eq!(single.value().warnings[0].property_wire(), Some(key));
+                check(single.file(), path, &[("text", "Next"), page]);
+                for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                    let result = base.batch_with([&item], &opts.mode(mode)).unwrap();
+                    let ItemResult::Applied(change) = &result.value()[0] else {
+                        panic!("{key}")
+                    };
+                    assert_eq!(change.warnings.len(), 1);
+                    assert_eq!(change.warnings[0].property_wire(), Some(key));
+                    assert!(result.file().to_bytes().unwrap() == single.file().to_bytes().unwrap());
+                }
+            }
+        }
+        for props in [
+            [("pageBreakBefore", "bad"), extra],
+            [extra, ("pageBreakBefore", "bad")],
+        ] {
+            super::comment_namespaces::refused(&base, add("/body", "paragraph", &props), key);
+            super::comment_namespaces::refused(&base, set(P, &props), key);
+        }
+    }
+}

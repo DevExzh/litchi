@@ -371,8 +371,12 @@ fn translate(
     }
     let mut staged = Staged::default();
     let mut character = formatting::CharacterAssignments::default();
-    let mut paragraph = matches!(kind, Kind::Paragraph | Kind::Heading)
-        .then(|| paragraph::Assignments::new(props, node));
+    let mut paragraph = if matches!(kind, Kind::Paragraph | Kind::Heading) {
+        paragraph::check_extensions(body, props)?;
+        Some(paragraph::Assignments::new(props, node))
+    } else {
+        None
+    };
     let specs = spec::SPEC.elements[kind as usize].props;
     for (position, (key, value)) in props.iter().enumerate() {
         let name = if paragraph.is_some() {
@@ -1264,7 +1268,7 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
     let text = || add_text(props, "text").map(Option::unwrap_or_default);
     Ok(match kind {
         Kind::Paragraph | Kind::Heading => {
-            paragraph::check_add(kind, props)?;
+            paragraph::check_add(body, kind, props)?;
             let style = add_text(props, "style")?
                 .map(|name| styles::application(body, &name, kind))
                 .transpose()?;
