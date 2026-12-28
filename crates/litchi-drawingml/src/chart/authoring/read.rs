@@ -29,6 +29,26 @@ pub struct Parsed {
     pub external_data: Option<String>,
 }
 
+impl Kind {
+    /// Compare the source chart part with the XML a replay would write.
+    /// Older treemaps and sunbursts used a value dimension, which Excel
+    /// leaves empty. Only that spelling can change during a replay.
+    #[must_use]
+    pub fn matches_rebuild(self, source: &[u8], rebuilt: &[u8]) -> bool {
+        if source == rebuilt {
+            return true;
+        }
+        if matches!(self, Self::Treemap | Self::Sunburst)
+            && let (Ok(old), Ok(new)) = (std::str::from_utf8(source), std::str::from_utf8(rebuilt))
+        {
+            return old
+                .split(r#"<cx:numDim type="val">"#)
+                .eq(new.split(r#"<cx:numDim type="size">"#));
+        }
+        false
+    }
+}
+
 impl Parsed {
     /// Rebuild a two-axis-pair chart when existing axis formatting is the
     /// only content outside the spec. A missing result means the source
@@ -71,17 +91,8 @@ impl Parsed {
         else {
             return false;
         };
-        if rebuilt == xml {
+        if self.spec.variant().kind.matches_rebuild(xml, &rebuilt) {
             return true;
-        }
-        // Older hierarchy charts used the value dimension, which Excel
-        // leaves empty. Allow a rebuild to repair just that spelling.
-        if matches!(self.spec.variant().kind, Kind::Treemap | Kind::Sunburst)
-            && let (Ok(old), Ok(new)) = (std::str::from_utf8(xml), std::str::from_utf8(&rebuilt))
-        {
-            return old
-                .split(r#"<cx:numDim type="val">"#)
-                .eq(new.split(r#"<cx:numDim type="size">"#));
         }
         if self.spec.variant().kind.is_extended() {
             return false;

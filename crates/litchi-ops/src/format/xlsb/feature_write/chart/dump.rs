@@ -67,12 +67,19 @@ fn rebuilt(host: &Book<'_>, name: String, anchor: Anchor, xml: &[u8]) -> Option<
         notices.collect(Some(props), 0).is_empty().then_some(built)
     };
     let mut built = build(&props)?;
-    if built.xml != xml {
+    let variant = chart.summary().ok()?.variant;
+    let matches = |rebuilt: &[u8]| match variant {
+        Some(v) => v.kind.matches_rebuild(xml, rebuilt),
+        None => xml == rebuilt,
+    };
+    if !matches(&built.xml) {
         differences(&chart, &item(0, None, built.xml), &mut props);
         built = build(&props)?;
+        if !matches(&built.xml) {
+            return None;
+        }
     }
-    let same = built.xml == xml && !host.read_formula.get() && built.anchor == anchor;
-    same.then_some(props)
+    (!host.read_formula.get() && built.anchor == anchor).then_some(props)
 }
 
 /// The type, title, legend, place and data of a chart.
