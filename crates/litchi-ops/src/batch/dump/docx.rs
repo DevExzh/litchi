@@ -83,7 +83,7 @@ pub(super) fn finish(
     body: &litchi_docx::Blocks,
     docx: &crate::format::docx::Docx,
 ) -> Result<()> {
-    if out.omitted_paragraph_properties {
+    if out.docx_frames.omitted {
         out.warnings.push(
             Error::new(
                 Code::UnsupportedProperty,
@@ -172,6 +172,9 @@ pub(super) fn finish(
     }
     Lists::finish(out, docx)?;
     shading.emit(out);
+    if out.docx_frames.any {
+        history::limit_frames(out);
+    }
     Ok(())
 }
 

@@ -441,6 +441,8 @@ struct Out {
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
+    docx_frames: crate::format::docx::setters::frame::Dump,
+    #[cfg(feature = "docx")]
     docx_breaks: docx::Breaks,
     #[cfg(feature = "docx")]
     docx_lists: docx::Lists,
@@ -467,7 +469,7 @@ struct Out {
     xlsb_charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
-    #[cfg(any(feature = "rtf", feature = "docx"))]
+    #[cfg(feature = "rtf")]
     omitted_paragraph_properties: bool,
     #[cfg(feature = "rtf")]
     warned_rtf_scripts: bool,
@@ -528,6 +530,8 @@ impl Out {
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
+            docx_frames: Default::default(),
+            #[cfg(feature = "docx")]
             docx_breaks: docx::Breaks::default(),
             #[cfg(feature = "docx")]
             docx_lists: docx::Lists::default(),
@@ -553,7 +557,7 @@ impl Out {
             xlsb_charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
-            #[cfg(any(feature = "rtf", feature = "docx"))]
+            #[cfg(feature = "rtf")]
             omitted_paragraph_properties: false,
             #[cfg(feature = "rtf")]
             warned_rtf_scripts: false,
@@ -695,7 +699,7 @@ impl Out {
             None => own_format(
                 node,
                 #[cfg(feature = "docx")]
-                &mut self.omitted_paragraph_properties,
+                &mut self.docx_frames,
             )?,
         };
         #[cfg(feature = "rtf")]
@@ -1294,11 +1298,11 @@ fn style_id(style: &Node<'_>) -> Result<String> {
 /// its runs.
 fn own_format<'n>(
     node: &'n Node<'_>,
-    #[cfg(feature = "docx")] omitted: &mut bool,
+    #[cfg(feature = "docx")] frames: &mut crate::format::docx::setters::frame::Dump,
 ) -> Result<crate::node::Format<'n>> {
     match node {
         #[cfg(feature = "docx")]
-        Node::Docx(node) => node.dump_format(omitted),
+        Node::Docx(node) => node.dump_format(frames),
         _ => node.view().format(),
     }
 }
@@ -1741,7 +1745,19 @@ fn paragraph(
     let excluded = paragraph_excluded(out);
     // A plain DOCX paragraph has no formatting to split between add
     // and set.
-    let mut plain_docx = out.format == FileFormat::Docx;
+    #[cfg(feature = "docx")]
+    let (plain_docx, framed) = if let Node::Docx(docx) = node {
+        let mut format = docx.dump_format(&mut out.docx_frames)?;
+        if out.docx_frames.present {
+            (false, Some(format))
+        } else {
+            (format.next().is_none(), None)
+        }
+    } else {
+        (false, None)
+    };
+    #[cfg(not(feature = "docx"))]
+    let (plain_docx, framed) = (false, None);
     let numbered = match node {
         #[cfg(feature = "rtf")]
         Node::Rtf(native) => {
@@ -1761,17 +1777,7 @@ fn paragraph(
             }
             false
         },
-        _ => {
-            plain_docx = plain_docx
-                && own_format(
-                    node,
-                    #[cfg(feature = "docx")]
-                    &mut out.omitted_paragraph_properties,
-                )?
-                .next()
-                .is_none();
-            false
-        },
+        _ => false,
     };
     if numbered {
         out.warnings.push(Error::new(
@@ -1821,7 +1827,8 @@ fn paragraph(
             .collect()
     };
     if existing {
-        let mut props = out.props(node, ElementKind::Paragraph, Command::Set, excluded)?;
+        let mut props =
+            out.props_from(node, ElementKind::Paragraph, Command::Set, excluded, framed)?;
         props = settings(out, props);
         if let Some(text) = text {
             props.push(crate::Key::wire("text"), break_lines(&text));
@@ -1832,6 +1839,13 @@ fn paragraph(
         // before applying layout. Otherwise each add inherits the last PAPX.
         let (add, rest) = if plain_docx {
             (Props::new(), Props::new())
+        } else if framed.is_some() {
+            // DOCX accepts all direct paragraph settings on add. Reuse
+            // the frame attributes parsed during the plain-text check.
+            (
+                out.props_from(node, ElementKind::Paragraph, Command::Add, excluded, framed)?,
+                Props::new(),
+            )
         } else if out.format == FileFormat::Doc {
             (
                 Props::new(),

@@ -358,3 +358,35 @@ fn replays(items: &[BatchItem<'_>], ordinary: usize, mode: BatchMode) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// Frame markup grows the snapshots of later paragraphs, even when every
+/// setting shares an existing add. Keep the original commands when the
+/// resulting best-effort history would exceed the limit.
+pub(super) fn limit_frames(out: &mut super::Out) {
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    if ceiling(&out.items, out.items.len(), 0) <= limit {
+        return;
+    }
+    let steps: Vec<_> = out.items.iter().map(Step::read).collect();
+    if separate(&steps).1 <= limit && atomic(&steps) <= limit {
+        return;
+    }
+    for item in &mut out.items {
+        if !is(item, &["paragraph"]) {
+            continue;
+        }
+        if let Some(props) = &mut item.props {
+            props.retain(&mut |name, _| !name.starts_with("framePr."));
+            if props.is_empty() {
+                item.props = None;
+            }
+        }
+    }
+    out.warnings.push(
+        super::Error::new(
+            super::Code::UnsupportedProperty,
+            "dump omitted DOCX paragraph frames to stay within the replay history limit",
+        )
+        .with_property_wire("framePr"),
+    );
+}

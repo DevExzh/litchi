@@ -188,16 +188,22 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
 impl Node<'_> {
     /// The entries a dump reads: the runs of a paragraph are written with
     /// their own formatting, so what they have in common is not looked for.
-    pub(crate) fn dump_format(&self, omitted: &mut bool) -> Result<Format<'_>> {
+    pub(crate) fn dump_format(
+        &self,
+        frames: &mut super::setters::frame::Dump,
+    ) -> Result<Format<'_>> {
         let owner = self.document().owner();
         owner.check_source()?;
-        owner.finish(entries(self, Some(omitted)))
+        owner.finish(entries(self, Some(frames)))
     }
 }
 
 /// The node's `format` entries, with what the runs of a paragraph have in
 /// common only outside a dump.
-fn entries<'n>(node: &'n Node<'_>, dump: Option<&mut bool>) -> Result<Format<'n>> {
+fn entries<'n>(
+    node: &'n Node<'_>,
+    dump: Option<&mut super::setters::frame::Dump>,
+) -> Result<Format<'n>> {
     let props = match &node.value {
         Value::Document => Props::Document(Box::new(DocumentProps {
             docx: node.docx,
@@ -335,10 +341,12 @@ fn entries<'n>(node: &'n Node<'_>, dump: Option<&mut bool>) -> Result<Format<'n>
     };
     let invalid = match &props {
         Props::Paragraph { props, .. } => {
-            if let Some(omitted) = dump
-                && let Some(frame) = &props.frame
-            {
-                *omitted |= frame.is_empty() || frame.has_unmodeled_attributes();
+            if let Some(frames) = dump {
+                frames.present = props.frame.is_some();
+                if let Some(frame) = &props.frame {
+                    frames.any = true;
+                    frames.omitted |= frame.is_empty() || frame.has_unmodeled_attributes();
+                }
             }
             props.invalid_properties().next().is_some()
                 || props

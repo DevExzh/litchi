@@ -262,3 +262,25 @@ fn frame_refusals_keep_the_other_assignments_in_warning_mode() {
         }
     }
 }
+
+#[test]
+fn frames_never_displace_paragraphs_near_the_history_limit() {
+    let text = "A".repeat(50);
+    let p = format!(
+        r#"<w:p><w:pPr><w:keepNext/><w:framePr w:w="4320" w:h="720" w:x="120" w:y="60" w:hAnchor="margin" w:vAnchor="text" w:hSpace="180" w:vSpace="180" w:wrap="around"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+    );
+    let file = litchi_ops::open_bytes(bytes_with_xml(&XML.replace("<w:sectPr/>", &p.repeat(1500))))
+        .unwrap();
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.property_wire() == Some("framePr"))
+            .count(),
+        1
+    );
+    let json = serde_json::to_string(&dump).unwrap();
+    assert_eq!(json.matches("keepNext").count(), 1500);
+    assert_eq!(json.matches(&text).count(), 1500);
+    assert!(!json.contains("framePr."));
+}

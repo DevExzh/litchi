@@ -146,3 +146,11 @@ pub(super) fn check(props: &crate::Props<'_>) -> Result<()> {
     }
     Ok(())
 }
+
+/// Whether the current paragraph has a frame and what a dump can retain.
+#[derive(Default)]
+pub(crate) struct Dump {
+    pub(crate) present: bool,
+    pub(crate) any: bool,
+    pub(crate) omitted: bool,
+}

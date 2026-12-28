@@ -1,6 +1,7 @@
 //! Floating paragraphs and drop caps (ECMA-376 §17.3.1.11).
 use super::scan::Context;
 use super::value::{Sign, Twips, Unit, integer, measure, vocabulary};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::BytesStart;
 
 vocabulary! {
@@ -110,8 +111,7 @@ impl ParagraphFrame {
         let raw = element.attributes_raw();
         f.partial = raw.iter().filter(|&&b| b == b'=').count() > known
             && element
-                .attributes()
-                .with_checks(false)
+                .unchecked_attributes()
                 .flatten()
                 .filter(|a| a.key.as_namespace_binding().is_none())
                 .count()
