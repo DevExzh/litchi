@@ -137,6 +137,11 @@ fn append(
         return;
     };
     let path = match src {
+        // These characters would turn the id into steps or predicates.
+        Source::Style(id) if id.is_empty() || id.contains(['/', '[', ']']) => {
+            out.extend([Some(v), None]);
+            return;
+        },
         Source::Style(id) => format!("/styles/{id}"),
         Source::Defaults => "/docDefaults".into(),
         Source::Direct => node.canonical_path().to_string(),

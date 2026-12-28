@@ -202,3 +202,29 @@ fn theme_luminance_and_direct_color_fallbacks() {
     assert_value(&file, RUN, "effective.color", "#244061");
     assert_value(&file, "/body/p[1]/r[2]", "effective.color", "#A6BFDD");
 }
+
+#[test]
+fn ambiguous_style_ids_do_not_emit_unusable_source_paths() {
+    for id in ["Square[1]", "My Style [1]/x", "Has/Slash"] {
+        let file = document(
+            &format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="{id}"/></w:pPr><w:r><w:t>Z</w:t></w:r></w:p>"#
+            ),
+            &format!(
+                r#"<w:style w:type="paragraph" w:styleId="{id}"><w:rPr><w:i/></w:rPr></w:style>"#
+            ),
+        );
+        assert_value(&file, RUN, "effective.italic", "true");
+        for path in [RUN, "/body/p[1]"] {
+            assert!(
+                !file
+                    .get(path)
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .any(|k| k.key() == "effective.italic.src")
+            );
+        }
+    }
+}
