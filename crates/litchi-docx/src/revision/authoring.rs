@@ -1077,6 +1077,7 @@ pub fn content_splices(
     let selected: HashSet<_> = positions.iter().copied().collect();
     let groups = parse_selected(source, limits, Some((&selected, include_moves)))?;
     let mut found = 0;
+    let mut discarded_until = 0;
     let mut splices = Vec::new();
     for group in groups {
         let count = group
@@ -1086,6 +1087,17 @@ pub fn content_splices(
             .count();
         if count > 0 {
             found += count;
+            // Groups are in source order. Rejecting an insertion already
+            // discards every selected deletion within that insertion.
+            if group.order < discarded_until {
+                continue;
+            }
+            if disposition == Disposition::Reject
+                && let [wrapper] = group.wrappers.as_slice()
+                && wrapper.kind == ChangeKind::Insert
+            {
+                discarded_until = wrapper.whole.end;
+            }
             plan_group(source, &group, disposition, &mut splices)?;
         }
     }
@@ -1106,7 +1118,8 @@ fn parse_selected(
     focus: Option<(&HashSet<usize>, bool)>,
 ) -> Result<Vec<Group>> {
     let scan_moves = focus.is_none_or(|(_, moves)| moves);
-    let classify = |at: usize, local: &[u8], ns, parent: Option<&Frame>| {
+    let classify = |at: usize, local: &[u8], ns: NamespaceKind, frames: &[Frame]| {
+        let parent = frames.last();
         if let Some((wanted, moves)) = focus
             && !wanted.contains(&at)
             && !(moves
@@ -1114,6 +1127,16 @@ fn parse_selected(
                 && legal_run_level_parent(parent))
         {
             return Ok(None);
+        }
+        if focus.is_some()
+            && ns.is_word()
+            && local == b"del"
+            && let [.., owner, insertion] = frames
+            && insertion.namespace.is_word()
+            && insertion.local == b"ins"
+            && legal_run_level_parent(Some(owner))
+        {
+            return Ok(Some((ChangeKind::Delete, None)));
         }
         classify_wrapper(local, ns, parent)
     };
@@ -1253,7 +1276,7 @@ fn parse_selected(
                         "tracked revision property changes are outside the authoring owner",
                     ));
                 }
-                let classified = classify(begin, local.as_slice(), namespace, parent)?;
+                let classified = classify(begin, local.as_slice(), namespace, &frames)?;
                 if scan_moves && classify_range(local.as_slice(), namespace).is_some() {
                     return Err(invalid(
                         "tracked move range markers must be empty WordprocessingML elements",
@@ -1265,7 +1288,12 @@ fn parse_selected(
                             "tracked revisions inside markup-compatibility alternatives are unsupported",
                         ));
                     }
-                    if frames.iter().any(|frame| frame.wrapper.is_some()) {
+                    if frames.iter().any(|frame| frame.wrapper.is_some())
+                        && !(focus.is_some()
+                            && kind == ChangeKind::Delete
+                            && parent_wrapper
+                                .is_some_and(|i| wrappers[i].kind == ChangeKind::Insert))
+                    {
                         return Err(invalid(
                             "nested WordprocessingML tracked changes are unsupported",
                         ));
@@ -1316,7 +1344,9 @@ fn parse_selected(
                 } else {
                     None
                 };
-                if let Some(parent_wrapper) = parent_wrapper {
+                if let Some(parent_wrapper) = parent_wrapper
+                    && wrapper.is_none()
+                {
                     let (namespace_declarations, scope_attributes) = collect_hoisted_attributes(
                         source,
                         begin,
@@ -1343,7 +1373,7 @@ fn parse_selected(
                 if (local.as_slice() == b"delText"
                     || focus.is_some() && local.as_slice() == b"delInstrText")
                     && namespace.is_word()
-                    && (focus.is_none() || frames.iter().any(|f| f.wrapper.is_some()))
+                    && (focus.is_none() || selected_text_owner(&frames))
                 {
                     let wrapper = frames
                         .iter()
@@ -1427,7 +1457,7 @@ fn parse_selected(
                 )?;
                 reject_active_markup_compatibility(namespace, &frames, &open_ranges)?;
                 let parent = frames.last();
-                let parent_wrapper = parent.and_then(|frame| frame.wrapper);
+                let mut parent_wrapper = parent.and_then(|frame| frame.wrapper);
                 if scan_moves
                     && classify_range(local.as_slice(), namespace).is_some()
                     && !legal_run_level_parent(parent)
@@ -1458,13 +1488,18 @@ fn parse_selected(
                         "tracked revision property changes are outside the authoring owner",
                     ));
                 }
-                if let Some((kind, side)) = classify(begin, local.as_slice(), namespace, parent)? {
+                if let Some((kind, side)) = classify(begin, local.as_slice(), namespace, &frames)? {
                     if active_mce {
                         return Err(invalid(
                             "tracked revisions inside markup-compatibility alternatives are unsupported",
                         ));
                     }
-                    if frames.iter().any(|frame| frame.wrapper.is_some()) {
+                    if frames.iter().any(|frame| frame.wrapper.is_some())
+                        && !(focus.is_some()
+                            && kind == ChangeKind::Delete
+                            && parent_wrapper
+                                .is_some_and(|i| wrappers[i].kind == ChangeKind::Insert))
+                    {
                         return Err(invalid(
                             "nested WordprocessingML tracked changes are unsupported",
                         ));
@@ -1474,6 +1509,9 @@ fn parse_selected(
                             "tracked revisions inside fields or structured document controls are unsupported",
                         ));
                     }
+                    // Both selected wrappers disappear, so the outer
+                    // wrapper must not hoist scope onto this child.
+                    parent_wrapper = None;
                     let metadata = parse_metadata(
                         source,
                         begin,
@@ -1623,7 +1661,7 @@ fn parse_selected(
                 } else if namespace.is_word()
                     && (local.as_slice() == b"delText"
                         || focus.is_some() && local.as_slice() == b"delInstrText")
-                    && (focus.is_none() || frames.iter().any(|f| f.wrapper.is_some()))
+                    && (focus.is_none() || selected_text_owner(&frames))
                 {
                     let wrapper = frames
                         .iter()
@@ -1703,7 +1741,7 @@ fn parse_selected(
                 if frame.namespace.is_word()
                     && (frame.local.as_slice() == b"delText"
                         || focus.is_some() && frame.local.as_slice() == b"delInstrText")
-                    && (focus.is_none() || frames.iter().any(|f| f.wrapper.is_some()))
+                    && (focus.is_none() || selected_text_owner(&frames))
                 {
                     let wrapper = frames
                         .iter()
@@ -2053,6 +2091,16 @@ fn legal_run_level_parent(parent: Option<&Frame>) -> bool {
                 b"p" | b"hyperlink" | b"customXml" | b"smartTag" | b"dir" | b"bdo"
             )
     })
+}
+
+// An unselected deletion inside a selected insertion owns its own
+// delText and delInstrText. Unwrapping the insertion must leave them intact.
+fn selected_text_owner(frames: &[Frame]) -> bool {
+    frames
+        .iter()
+        .rev()
+        .find(|f| f.wrapper.is_some() || f.namespace.is_word() && f.local == b"del")
+        .is_some_and(|f| f.wrapper.is_some())
 }
 
 fn direct_run_track_change_frame(frames: &[Frame]) -> bool {

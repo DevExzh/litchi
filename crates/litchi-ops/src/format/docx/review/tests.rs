@@ -322,3 +322,82 @@ fn removing_the_mark_before_a_table_prepends_only_to_the_first_cell() {
     assert!(xml.contains("<w:body><w:tbl>"), "{xml}");
     assert!(xml.contains(r#"<w:jc w:val="right"/></w:pPr><w:r><w:t>A</w:t></w:r><w:r><w:t>B</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc>"#), "{xml}");
 }
+
+#[test]
+fn deletion_inside_an_insertion_can_be_reviewed_independently() {
+    let deletion = r#"<w:del w:id="2" w:author="Ben"><w:r><w:delText xml:space="preserve">B</w:delText></w:r></w:del>"#;
+    let body = format!(
+        r#"<w:p><w:ins w:id="1" w:author="Ada" xmlns:x="urn:kept"><w:r><w:t>A</w:t></w:r>{deletion}<w:r><w:t>C</w:t></w:r></w:ins></w:p>"#
+    );
+    for eager in [false, true] {
+        let file = open(&body, eager);
+        let inner = "/body/p[1]/ins[1]/del[1]";
+        assert_eq!(file.query("revision").unwrap().count(), 2);
+        assert_eq!(values(&file, "/revision[2]")["nativePath"], inner);
+        assert_eq!(values(&file, inner)["author"], "Ben");
+        for path in [inner, "/revision[@author=Ben]"] {
+            for (action, text) in [("accept", "AC"), ("reject", "ABC")] {
+                let reviewed = reopened(&put(&file, path, "action", action));
+                assert_eq!(reviewed.query("revision").unwrap().count(), 1);
+                assert_eq!(values(&reviewed, "/revision[1]")["author"], "Ada");
+                assert_eq!(reviewed.text().unwrap(), text);
+                assert!(!doc_xml(&reviewed).contains("delText"));
+            }
+        }
+        let outer = reopened(&put(&file, "/revision[1]", "action", "accept"));
+        assert_eq!(outer.query("revision").unwrap().count(), 1);
+        assert_eq!(values(&outer, "/revision[1]")["author"], "Ben");
+        assert!(doc_xml(&outer).contains(r#"<w:delText xml:space="preserve">B</w:delText>"#));
+        for (action, text) in [("accept", "AC"), ("reject", "")] {
+            let reviewed = reopened(&put(&file, "/revision", "action", action));
+            assert_eq!(reviewed.query("revision").unwrap().count(), 0);
+            assert_eq!(reviewed.text().unwrap(), text);
+        }
+    }
+}
+
+#[test]
+fn review_batches_use_positions_after_the_previous_edit_and_undo_exactly() {
+    use crate::{BatchMode, batch};
+    let input = open(
+        r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Ada"/></w:rPr></w:pPr><w:ins w:id="2" w:author="Ada"><w:del w:id="3" w:author="Ben"><w:r><w:delText>A</w:delText></w:r></w:del></w:ins></w:p><w:p><w:r><w:t>B</w:t></w:r></w:p>"#,
+        false,
+    );
+    let items = batch::from_bytes(
+        br#"[
+        {"command":"set","path":"/revision[1]","props":{"action":"accept"}},
+        {"command":"set","path":"/revision[2]","props":{"action":"reject"}},
+        {"command":"set","path":"/revision[1]","props":{"action":"accept"}}
+    ]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = input.batch(&items, mode).unwrap();
+        let reviewed = reopened(result.file());
+        assert_eq!(reviewed.text().unwrap(), "AB");
+        assert_eq!(reviewed.query("revision").unwrap().count(), 0);
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            input.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_nested_deletion_needs_an_inline_insertion_owner() {
+    let deletion = marker("del", 2, "<w:r><w:delText>D</w:delText></w:r>");
+    let body = format!("<w:p><w:r>{}</w:r></w:p>", marker("ins", 1, &deletion));
+    let original = open(&body, false);
+    let error = original
+        .set("/revision[2]", Props::from_wire([("action", "reject")]))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert!(doc_xml(&original).contains(&deletion));
+}

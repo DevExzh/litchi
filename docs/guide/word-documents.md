@@ -186,7 +186,9 @@ as returned. Read the path again after edits that shift positions.
 For example, `query revision[@author=Ada][@type=del]` finds Ada's deletions.
 Setting `revision.action=reject` on `/revision[@author=Ada][@type=del]`
 rejects them together. Both author filters ignore case. A single `get` by
-author still requires a unique, exact match.
+author still requires a unique, exact match. A deletion inside another
+author's insertion has its own path. Accepting the insertion leaves that
+deletion open for review. Rejecting the insertion discards both changes.
 
 When you accept a deleted paragraph mark or reject an inserted one, the
 joined paragraph takes the style, numbering and other formatting of the
