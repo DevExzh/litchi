@@ -328,3 +328,36 @@ fn table_cells_and_speaker_notes_are_searched() {
         assert_eq!(after.to_bytes().unwrap(), file.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn find_refuses_click_properties_by_name_and_keeps_the_replacement_in_warning_mode() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchMode, Code, ItemResult};
+    let file = open(&fixture(), false);
+    for key in ["LiNk", "ToolTip"] {
+        let mut command = BatchItem::new("set");
+        command.path = Some("/slide[1]/shape[1]".into());
+        command.props = Some(Props::from_wire([
+            ("find", "draft"),
+            (key, "https://a.b/"),
+            ("replace", "done"),
+        ]));
+        let error = file.apply(&command).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some(key));
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let one = file.apply_with(&command, &warn).unwrap();
+        assert_eq!(one.value().warnings[0].property_wire(), Some(key));
+        assert_eq!(text(one.file(), "/slide[1]/shape[1]"), "done one, done two");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = file.batch_with([&command], &warn.mode(mode)).unwrap();
+            let ItemResult::Applied(applied) = &batch.value()[0] else {
+                panic!("missing replacement")
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some(key));
+            assert!(one.file().to_bytes().unwrap() == batch.file().to_bytes().unwrap());
+        }
+        let best = file.batch([command], BatchMode::BestEffort).unwrap();
+        assert!(matches!(&best.value()[0], ItemResult::Failed(e) if e.item() == Some(0)));
+    }
+}
