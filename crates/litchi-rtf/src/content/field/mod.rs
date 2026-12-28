@@ -2,7 +2,10 @@
 
 //! Safe, structured RTF field-code support.
 
-const MAX_INSTRUCTION_LEN: usize = 65_536;
+/// Maximum UTF-8 byte length of a field instruction, including its switches.
+pub const MAX_INSTRUCTION_LEN: usize = 65_536;
+/// Maximum UTF-8 byte length of a cached field result.
+pub const MAX_RESULT_LEN: usize = crate::form_field::MAX_FORM_FIELD_STRING_BYTES;
 const MAX_TOKENS: usize = 256;
 pub(crate) const MAX_GENERIC_FIELDS: usize = 65_536;
 

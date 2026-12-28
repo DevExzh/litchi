@@ -199,13 +199,7 @@ impl InlineObject {
         anchor: Option<&str>,
         tooltip: Option<&str>,
     ) -> Result<String, Error> {
-        use crate::field::quoted_field_operand as quote;
-        let mut code = String::from("HYPERLINK");
-        for (prefix, value) in [(" ", url), (r" \l ", anchor), (r" \o ", tooltip)] {
-            if let Some(value) = value {
-                code = format!("{code}{prefix}{}", quote(value));
-            }
-        }
+        let code = instruction(url, anchor, tooltip);
         let field = crate::Field::parse_instruction(&code);
         let link = field.hyperlink().ok_or_else(refused)?;
         if link.external_target() != url
@@ -245,5 +239,32 @@ impl RunTables {
         };
         let controls = encoded_run_format_controls(patch, self.source.limits())?;
         InlineObject::encode_field(&code, text.to_owned(), &controls, Some(Box::new(patch)))
+    }
+}
+
+fn instruction(url: Option<&str>, anchor: Option<&str>, tooltip: Option<&str>) -> String {
+    use crate::field::quoted_field_operand as quote;
+    let mut code = String::from("HYPERLINK");
+    for (prefix, value) in [(" ", url), (r" \l ", anchor), (r" \o ", tooltip)] {
+        if let Some(value) = value {
+            code.push_str(prefix);
+            code.push_str(&quote(value));
+        }
+    }
+
+    code
+}
+
+impl crate::HyperlinkField<'_> {
+    /// Whether inserting this link can reproduce the exact trimmed field code.
+    #[must_use]
+    pub fn has_canonical_instruction(&self) -> bool {
+        let (url, location) = (self.external_target(), self.bookmark());
+        ![url, location]
+            .into_iter()
+            .flatten()
+            .any(|v| v.trim().is_empty())
+            && self.instruction().trim()
+                == instruction(url, location, self.screen_tip().filter(|s| !s.is_empty()))
     }
 }

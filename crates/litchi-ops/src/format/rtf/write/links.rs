@@ -16,7 +16,8 @@ struct Values<'a> {
     location: Option<&'a str>,
     tooltip: Option<&'a str>,
     format: RunFormatPatch,
-    first: Option<&'a str>,
+    operand: Option<&'a str>,
+    label: Option<&'a str>,
     style: Option<&'a str>,
 }
 
@@ -54,7 +55,6 @@ fn parse<'a>(
         if !(if adding { p.access.add } else { p.access.set }) {
             return Err(unsupported(key, "this RTF link property is read-only"));
         }
-        v.first.get_or_insert(key);
         let invalid = || {
             refuse(
                 Code::InvalidValue,
@@ -101,8 +101,27 @@ fn parse<'a>(
                 "use docLocation with a URL or anchor for a local link",
             ));
         }
+        if i == 0 {
+            if s.len() > litchi_rtf::field::MAX_RESULT_LEN {
+                return Err(unsupported(
+                    key,
+                    "this text exceeds the RTF field result limit",
+                ));
+            }
+            v.label = Some(key);
+            v.text = Some(s);
+            continue;
+        }
+        // An existing operand may be unquoted. The complete encoded
+        // instruction is checked again after applying all replacements.
+        if s.len() + "HYPERLINK ".len() > litchi_rtf::field::MAX_INSTRUCTION_LEN {
+            return Err(unsupported(
+                key,
+                "this value exceeds the RTF field instruction limit",
+            ));
+        }
+        v.operand = Some(key);
         match i {
-            0 => v.text = Some(s),
             1 => v.url = Some(s),
             2 | 5 => v.location = Some(s),
             3 => v.tooltip = Some(s).filter(|s| !s.is_empty()),
@@ -134,7 +153,7 @@ pub(super) fn create(
     let text = v.text.unwrap_or_default();
     tables
         .hyperlink(v.url, v.location, v.tooltip, text, v.format)
-        .map_err(|e| named_refusal(v.first, e.into()))
+        .map_err(|e| named_refusal(v.operand.or(v.label).or(v.style), e.into()))
 }
 
 pub(super) fn set(
@@ -176,15 +195,11 @@ pub(super) fn set(
         let Some(field) = package.fields().get(i) else {
             return Err(Error::new(Code::PathNotFound, "missing RTF hyperlink"));
         };
-        let text = props
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("text"))
-            .map(|(k, _)| k.as_str());
         let blocked =
             !field.result_events.is_empty() || package.hyperlink_formats(i).next().is_none();
         if blocked
             && v.text.is_some_and(|t| t != field.result)
-            && let Some(key) = text
+            && let Some(key) = v.label
         {
             return Err(unsupported(key, "this link has no editable text result"));
         }
@@ -196,6 +211,6 @@ pub(super) fn set(
     }
     let native = tables
         .commit_hyperlinks(&indices, v.url, v.location, v.text, v.format)
-        .map_err(|e| named_refusal(v.first, e.into()))?;
+        .map_err(|e| named_refusal(v.operand.or(v.label).or(v.style), e.into()))?;
     publish_format(file, native, limits)
 }

@@ -277,7 +277,9 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
     }
     // Reserve the entire replayable prefix before spending any space on
     // link formatting. It shares each later history snapshot with the text.
-    budget = budget.min(history / (2 * snapshots));
+    // Each link already reserved 256 bytes beyond its operands and text.
+    // Keep 96 for the field and switches and use the rest for run controls.
+    budget = budget.min(history / (2 * snapshots)) + links.len() * 160;
     for (item, field) in links {
         if let Some(props) = out.items.get_mut(item).and_then(|item| item.props.as_mut()) {
             exact &= link_style(package, field, props, &mut budget);
@@ -322,12 +324,9 @@ fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
     *exact &= field.status == Default::default();
     let mut props = Props::new();
     // Only a link that `add` spells the same way is written as one.
-    let link = field.hyperlink().filter(|link| {
-        let (url, anchor) = (link.external_target(), link.bookmark());
-        (url.is_some() || anchor.is_some())
-            && InlineObject::hyperlink(url, anchor, link.screen_tip(), "")
-                .is_ok_and(|object| object.instruction() == Some(code))
-    });
+    let link = field
+        .hyperlink()
+        .filter(|link| link.has_canonical_instruction());
     let kind = if let Some(link) = link {
         push(&mut props, "url", link.external_target());
         push(
@@ -361,21 +360,26 @@ fn link_style(package: &Package, i: usize, props: &mut Props<'static>, budget: &
     let mut exact = formats.all(|f| f == first);
     for (j, spec) in links::PROPS.iter().enumerate().skip(6) {
         if let Some(value) = links::style(package, &first, j) {
-            let value = value.to_string();
-            let cost = match spec.name {
-                "font" if !litchi_rtf::edit::RunTables::can_append_font(&value) => {
+            use crate::node::Value;
+            use crate::props::PropValue;
+            let (cost, value) = match value {
+                Value::Text(name) if litchi_rtf::edit::RunTables::can_append_font(&name) => {
+                    (name.len() * 8 + 48, PropValue::from(name.into_owned()))
+                },
+                Value::Bool(flag) => (4, PropValue::Bool(flag)),
+                Value::Length(size) => (10, PropValue::Length(size)),
+                Value::Color(color) => (48, PropValue::Color(color)),
+                Value::Token(token) => (16, PropValue::from(token)),
+                _ => {
                     exact = false;
                     continue;
                 },
-                "font" => value.len() * 8 + 48,
-                "color" => 48,
-                _ => 16,
             };
             if cost > *budget {
                 return false;
             }
             *budget -= cost;
-            push(props, spec.name, Some(&value));
+            props.push(Key::wire(spec.name), value);
         }
     }
     exact

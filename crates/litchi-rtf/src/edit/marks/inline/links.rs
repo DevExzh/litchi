@@ -180,6 +180,14 @@ fn targets(
             edits.push((range, operand));
         }
     }
+    let size = edits
+        .iter()
+        .fold(code.len(), |n, (r, operand)| n - r.len() + operand.len());
+    if size > crate::field::MAX_INSTRUCTION_LEN {
+        return Err(Error::unsupported_source(
+            "this instruction exceeds the RTF field length limit",
+        ));
+    }
     edits.sort_by_key(|(r, _)| r.start);
     Ok(edits)
 }

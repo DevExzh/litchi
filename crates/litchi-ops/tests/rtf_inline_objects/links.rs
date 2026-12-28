@@ -252,3 +252,41 @@ fn formatting_does_not_displace_a_replayable_link() {
         assert_eq!(replay.file().query("hyperlink").unwrap().count(), 64);
     }
 }
+
+#[test]
+fn a_selection_checks_each_link_and_conflicts_are_atomic() {
+    use litchi_core::selector::{Path, Scope};
+    use litchi_ops::query::Query;
+    let before=open_bytes(br#"{\rtf1\ansi\pard {\field{\*\fldinst HYPERLINK "same"}{\fldrslt\b First}}{\field{\*\fldinst HYPERLINK "other"}{\fldrslt\b0 Second}}\par}"#).unwrap();
+    let all = Query::parse("hyperlink")
+        .unwrap()
+        .with_scope(Scope::Path(Box::new(Path::parse("/").unwrap())));
+    let after = before
+        .set(all, wire_props! {"url"=>"same","bold"=>true})
+        .unwrap();
+    assert_eq!(
+        after
+            .query("hyperlink[url=same][bold=true]")
+            .unwrap()
+            .count(),
+        2
+    );
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let repeated = set(&[("url", "http://one"), ("URL", "http://two")]);
+    assert_eq!(
+        before.apply_with(&repeated, &warn).unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    let mut oversized = set(&[]);
+    oversized.props = Some(
+        wire_props! {"url"=>"short","DocLocation"=>"x".repeat(65_536)}
+            .into_iter()
+            .collect(),
+    );
+    let edited = before.apply_with(oversized, &warn).unwrap();
+    assert_eq!(
+        edited.value().warnings[0].property_wire(),
+        Some("DocLocation")
+    );
+    assert_eq!(property(edited.file(), LINK, "url"), "short");
+}
