@@ -106,7 +106,7 @@ impl Patch {
         self.replace(update.fill(i, Some(xml))?)
     }
 
-    fn area(&mut self, parent: usize, area: &Area) -> Result<()> {
+    pub(super) fn area(&mut self, parent: usize, area: &Area) -> Result<()> {
         if area.fill.is_none() && area.border.is_none() {
             return Ok(());
         }

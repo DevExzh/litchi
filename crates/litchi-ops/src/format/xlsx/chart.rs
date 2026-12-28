@@ -55,15 +55,7 @@ pub(crate) fn axis_value(item: &ChartItem, index: usize) -> Option<Value<'_>> {
         .or_else(|| item.summary().ok()?.axis_value(axis, index))
 }
 
-impl Node<'_> {
-    /// Whether a dump of this worksheet leaves charts out.
-    pub(crate) fn dump_omits_charts(&self) -> Result<bool> {
-        match self.item() {
-            Item::Sheet(sheet) => Ok(self.file().sheet_chart_count(sheet.position)? > 0),
-            _ => Ok(false),
-        }
-    }
-}
+mod dump;
 
 /// The workbook a chart edit runs on. Its cells are read from the package
 /// the edit is published from, which is opened on first use.
@@ -317,6 +309,32 @@ impl Xlsx {
         } else {
             None
         };
+        if last.is_some() {
+            use crate::registry::Access;
+            use chart::formatting::Field;
+            // Existing chart settings take the last value. Check only the
+            // extended area paints for repeated writes through aliases.
+            let mut assigned = chart::Assigned::default();
+            for (key, _) in props.iter() {
+                if let Some((i, entry)) = CHART_WRITE_TABLE.lookup(key.as_str())
+                    && !assigned.insert(i)
+                    && let Access::SetAndAdd(ChartSetter::Format(chart::FormatKey::Formatting(
+                        field,
+                    ))) = entry.access
+                    && matches!(
+                        field,
+                        Field::ChartFill
+                            | Field::ChartAreaFill
+                            | Field::PlotFill
+                            | Field::ChartBorder
+                            | Field::PlotBorder
+                    )
+                    && item.summary()?.extended
+                {
+                    return Err(chart::Assigned::duplicate(entry.spec.name, key.as_str()));
+                }
+            }
+        }
         let props = last.as_ref().unwrap_or(props);
         let sheet = node.sheet_position();
         let host = Book::new(self, sheet, limits);
