@@ -419,3 +419,52 @@ fn generated_equal_conditions_keep_each_anchors_source_spelling() {
         }
     }
 }
+
+#[test]
+fn generated_style_text_matches_across_xml_event_boundaries() {
+    let [add, _, _, remove] = commands();
+    let row = r#"<table:table-row><table:table-cell table:style-name="Orig"/></table:table-row>"#;
+    let data = "iVBORw0KGgo=";
+    let body = format!(
+        "<style:table-cell-properties><style:background-image><office:binary-data>{data}</office:binary-data></style:background-image></style:table-cell-properties>"
+    );
+    let original = source(&mapped("Orig", &body), row);
+    let added = apply(&original, &add, None);
+    for value in [
+        "&#105;VBORw0KGgo=",
+        "<![CDATA[iVBORw0KGgo=]]>",
+        "i<![CDATA[VB]]>O&#x52;w0KGgo=",
+        "i<!-- keep -->V<?a b?>BORw0KGgo=",
+        "zVBORw0KGgo=",
+    ] {
+        let same = !value.starts_with('z');
+        let f = raw_parts(
+            &xml(&added).replacen(data, value, 1),
+            &part(&added, "styles.xml"),
+        );
+        let result = apply(&f, &remove, None);
+        assert_eq!(
+            result.get("/S/A1").must().view().style().must().as_deref() == Some("Orig"),
+            same,
+            "{value}"
+        );
+        let rule = MAP
+            .replace(r#" style:base-cell-address="S.A1""#, "")
+            .replace("of:", "");
+        let shared = mapped("Orig", &format!("{body}{rule}"));
+        let seed = source(&shared, row);
+        let common = part(&seed, "styles.xml").replace(
+            "</office:document-styles>",
+            &format!(
+                "<office:automatic-styles>{}</office:automatic-styles></office:document-styles>",
+                shared.replace(data, value)
+            ),
+        );
+        let mirrored = raw_parts(&xml(&seed), &common);
+        assert_eq!(
+            xml(&mirrored.remove("/S").must()).contains(&shared),
+            same,
+            "{value}"
+        );
+    }
+}

@@ -49,6 +49,7 @@ fn meaning(
     let mut maps = String::new();
     let mut reader = quick_xml::Reader::from_str(&xml[s.start..s.end]);
     let mut depth = 0usize;
+    let mut text = String::new();
     let mut children = drawing::direct(spans, index, STYLE, "map").into_iter();
     let invalid = |_| super::super::invalid_error("invalid ODS style XML");
     loop {
@@ -56,6 +57,16 @@ fn meaning(
             + usize::try_from(reader.buffer_position())
                 .map_err(|_| super::super::invalid_error("invalid style offset"))?;
         let event = reader.read_event().map_err(invalid)?;
+        // A reference, CDATA section or comment can split one text node.
+        // Decide whether it was indentation only at the next element.
+        if matches!(event, Event::Start(_) | Event::Empty(_) | Event::End(_)) && !text.is_empty() {
+            if !text.as_bytes().iter().all(u8::is_ascii_whitespace) {
+                key.push('\x02');
+                key.push_str(&text);
+                key.push('\0');
+            }
+            text.clear();
+        }
         match event {
             Event::Start(ref t) | Event::Empty(ref t) => {
                 let empty = matches!(event, Event::Empty(_));
@@ -106,13 +117,15 @@ fn meaning(
                     key.push('>');
                 }
             },
-            Event::Text(ref t) if t.iter().all(u8::is_ascii_whitespace) => {},
-            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {
-                let end = s.start
-                    + usize::try_from(reader.buffer_position())
-                        .map_err(|_| super::super::invalid_error("invalid style offset"))?;
-                key.push_str(&xml[start..end]);
-            },
+            Event::Text(t) => text.push_str(
+                &t.xml_content(quick_xml::XmlVersion::Explicit1_0)
+                    .map_err(|_| super::super::invalid_error("invalid ODS style text"))?,
+            ),
+            Event::CData(t) => text.push_str(
+                &t.xml_content(quick_xml::XmlVersion::Explicit1_0)
+                    .map_err(|_| super::super::invalid_error("invalid ODS style text"))?,
+            ),
+            Event::GeneralRef(r) => litchi_odf_common::core::xml::push_reference(&mut text, &r)?,
             Event::Eof => break,
             _ => {},
         }
