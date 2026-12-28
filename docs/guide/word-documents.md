@@ -163,6 +163,26 @@ positions are rejected. An empty list clears the direct stops. Set a property
 to `null` to remove the direct setting. The `markRPr.kern` threshold accepts
 0 through 1638 half-points.
 
+To float a DOCX paragraph, add or set `framePr.w=4320` and
+`framePr.wrap=around` for a three-inch frame. Width (`w`), height (`h`),
+offsets (`x`, `y`) and clearance (`hSpace`, `vSpace`) accept integer twips or
+lengths such as `3in`, `2cm` and `9pt`. They read back as integer twips.
+Only offsets can be negative. Set `framePr.hAnchor` and `framePr.vAnchor`
+to `page`, `margin` or `text`. A numeric offset replaces alignment on that axis.
+Word groups adjacent paragraphs with the same frame settings into one frame,
+so apply a change to every paragraph in the frame to keep them together.
+Word creates no frame from `framePr.hSpace`, `framePr.lines` or
+`framePr.dropCap=none` alone.
+
+For a dropped initial, put the letter in its own paragraph before the
+remaining text. Set `framePr.dropCap` to `drop` or `margin` and
+`framePr.lines` to the number of lines (1 through 10). A new drop cap
+defaults to `framePr.wrap=around` when no wrapping is specified. Use JSON
+`null` to clear an attribute. Clear a drop cap before or alongside its
+wrapping. Clearing the last setting removes the frame unless that would
+discard unrecognized XML. A dump warns when it leaves out unsupported
+attributes or omits frames to stay within replay limits.
+
 DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
 `/header[1]/p[1]/shape[1]` or `/footer[1]/p[1]/ole[1]`. A DOCX revision
@@ -792,6 +812,31 @@ is refused.
 DOC dumps recreate headers, footers, fields, links, notes, breaks and
 contents tables. A warning names what a dump leaves out. If the commands for
 them would exceed the limits of one replay, the dump omits them and says so.
+
+## RTF document properties
+
+Read or edit the properties at `/`. To select a document by author, use
+`document[author=Ada]`. Use JSON `null` in a batch to clear a property.
+
+```sh
+litchi set report.rtf / --prop author=Ada --prop 'title=Annual report' --prop 'keywords=sales, annual'
+litchi get report.rtf / --depth 0
+```
+
+| Property | Values |
+|---|---|
+| `title`, `subject`, `author`, `category`, `lastModifiedBy` | Single-line text |
+| `description` | The comment shown in Word's document properties |
+| `extended.manager`, `extended.company` | Single-line text, also settable as `manager` and `company` |
+| `keywords` | A list or text separated by commas or semicolons |
+| `revisionNumber` | A whole number from 1 to 31681, returned as text |
+| `created`, `modified` | RFC 3339 or zone-less ISO 8601 dates and times from 1900 through 2411, to the minute |
+
+Word keeps 255 UTF-16 units per text property, including the separators
+between keywords, and 256 for `description`. RTF carries no time zone.
+Litchi converts offsets to UTC, treats zone-less times as UTC and returns
+times with a `Z` suffix. Changing a property leaves `modified` alone unless
+you set it. Dumps warn when a value cannot be replayed.
 
 ## Headers and footers in RTF documents
 

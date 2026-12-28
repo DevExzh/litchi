@@ -40,18 +40,25 @@ pub(super) fn verify(source: &Document, output: &[u8], rec: &mut Recorder<'_>) -
     ] {
         let mut actual = String::new();
         for n in body.nodes().filter(|n| n.kind() == kind) {
-            actual.push_str(&n.text().map_err(write_error)?);
-            actual.push('\n');
+            if matches!(story, Story::Footnote | Story::Endnote) {
+                actual.push('\u{2}');
+                note_paragraphs(n, &mut actual)?;
+            } else {
+                actual.push_str(&n.text().map_err(write_error)?);
+                actual.push('\n');
+            }
         }
         let mut expected = Expected::default();
         match story {
             Story::Footnote => {
                 for note in &source.footnotes {
+                    expected.text.push('\u{2}');
                     expected.blocks(&note.blocks);
                 }
             },
             Story::Endnote => {
                 for note in &source.endnotes {
+                    expected.text.push('\u{2}');
                     expected.blocks(&note.blocks);
                 }
             },
@@ -62,9 +69,12 @@ pub(super) fn verify(source: &Document, output: &[u8], rec: &mut Recorder<'_>) -
             },
             _ => expected.text = std::mem::take(&mut main.boxes),
         }
-        // Notes and annotations appear at their anchors, which can differ from
-        // the source's definition order.
-        record_story_loss(story, &expected.text, &actual, rec)?;
+        if matches!(story, Story::Footnote | Story::Endnote) {
+            record_written_loss(story, &expected.text, &actual, rec)?;
+        } else {
+            // Annotations can appear in a different order at their anchors.
+            record_story_loss(story, &expected.text, &actual, rec)?;
+        }
     }
     use litchi_odt::body::{Parts, parts::RegionKind as Region};
     let parts = Parts::build(body).map_err(write_error)?;
@@ -93,6 +103,19 @@ pub(super) fn verify(source: &Document, output: &[u8], rec: &mut Recorder<'_>) -
                     .unwrap_or_default();
                 record_written_loss(story, &expected.text, &actual, rec)?;
             }
+        }
+    }
+    Ok(())
+}
+
+// The aggregate ODT text accessor collapses consecutive empty paragraphs.
+fn note_paragraphs(node: litchi_odt::body::Node<'_>, out: &mut String) -> Result<()> {
+    for child in node.children() {
+        if matches!(child.kind(), Kind::Paragraph | Kind::Heading) {
+            out.push_str(&child.text().map_err(write_error)?);
+            out.push('\n');
+        } else {
+            note_paragraphs(child, out)?;
         }
     }
     Ok(())

@@ -12,11 +12,12 @@ use crate::paragraph::{LineSpacingRule, ParagraphSpacing};
 /// The paragraph-property elements this reader types, in schema order. A
 /// property's position here is its bit in
 /// [`Paragraph::invalid_properties`].
-const ELEMENTS: [&str; 31] = [
+const ELEMENTS: [&str; 32] = [
     "pStyle",
     "keepNext",
     "keepLines",
     "pageBreakBefore",
+    "framePr",
     "widowControl",
     "numPr",
     "suppressLineNumbers",
@@ -348,6 +349,8 @@ pub struct Paragraph {
     pub keep_lines: Option<bool>,
     /// `w:pageBreakBefore`
     pub page_break_before: Option<bool>,
+    /// `w:framePr`: a floating paragraph or dropped initial.
+    pub frame: Option<Box<super::ParagraphFrame>>,
     /// `w:widowControl`
     pub widow_control: Option<bool>,
     /// `w:numPr`
@@ -546,6 +549,14 @@ impl Reader {
                     &mut valid,
                 );
                 valid
+            },
+            b"framePr" => {
+                if let Some(frame) = &mut paragraph.frame {
+                    frame.repeated = true;
+                } else {
+                    paragraph.frame = Some(super::ParagraphFrame::read(context, element)?);
+                }
+                true
             },
             _ if repeated => true,
             b"pStyle" => {
@@ -830,6 +841,14 @@ fn parse_spacing(
 
 /// Read a paragraph fragment's direct properties.
 pub(crate) fn parse(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> Result<Paragraph> {
+    parse_selected(xml, inherited, true)
+}
+
+pub(crate) fn parse_selected(
+    xml: &[u8],
+    inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    include_frame: bool,
+) -> Result<Paragraph> {
     let mut reader = Reader::default();
     scan::walk(
         xml,
@@ -839,6 +858,7 @@ pub(crate) fn parse(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> Res
         "paragraph",
         &mut |context, site, local, element| match site {
             Site::Field => Ok(()),
+            Site::Property(_) if !include_frame && local == b"framePr" => Ok(()),
             Site::Property(_) => reader.property(context, local, element),
             Site::Nested(parent) => reader.nested(context, parent, local, element),
             Site::Effect { mark, raw } => {

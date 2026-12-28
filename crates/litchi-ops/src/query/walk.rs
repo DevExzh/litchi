@@ -25,6 +25,8 @@
 //! walk, so visiting a node allocates nothing once they have grown to the
 //! document's depth.
 
+mod document;
+
 use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 use std::iter::FusedIterator;
@@ -395,7 +397,7 @@ where
         if self.state.general {
             return false;
         }
-        self.plan.fast.is_some()
+        self.plan.fast.is_some() && !self.selects_document()
     }
 
     /// The nodes the adapter has produced for this walk so far: children
@@ -463,6 +465,11 @@ where
                 self.state.phase = Phase::Done;
                 self.engine().start()?;
                 self.state.phase = Phase::Walk;
+                if self.selects_document()
+                    && let Some(hit) = self.visit_document()?
+                {
+                    return Ok(Some(hit));
+                }
             },
             Phase::Walk => {},
         }

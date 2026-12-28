@@ -23,6 +23,7 @@ use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens,
 use litchi_docx::run_effects::EffectKind;
 
 use super::setters::character::{self, Character as C};
+use super::setters::frame::{self, Field as Frame};
 use super::setters::{LayoutKey, ParagraphEdge, Setter};
 
 /// The element kinds of a DOCX document.
@@ -769,7 +770,7 @@ const fn paragraph_registry<const N: usize>(
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
 #[rustfmt::skip]
-pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 143, 1> =
+pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 154, 1> =
     paragraph_registry([
     crate::registry::Entry::read(PropSpec::new("paraId", ValueType::Text)),
     writable("style", ValueType::Text, Setter::ParagraphStyle, Constraint::NotEmpty, true),
@@ -885,6 +886,17 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 143, 1> =
     mark!("lang.latin"),
     mark!("lang.ea"),
     mark!("lang.cs"),
+    writable("framePr.w", ValueType::Int, Setter::ParagraphFrame(Frame::Width), Constraint::Int { min: 0, max: 31_680 }, true),
+    writable("framePr.h", ValueType::Int, Setter::ParagraphFrame(Frame::Height), Constraint::Int { min: 0, max: 31_680 }, true),
+    writable("framePr.x", ValueType::Int, Setter::ParagraphFrame(Frame::X), Constraint::Int { min: -31_680, max: 31_680 }, true),
+    writable("framePr.y", ValueType::Int, Setter::ParagraphFrame(Frame::Y), Constraint::Int { min: -31_680, max: 31_680 }, true),
+    writable("framePr.hSpace", ValueType::Int, Setter::ParagraphFrame(Frame::HSpace), Constraint::Int { min: 0, max: 31_680 }, true),
+    writable("framePr.vSpace", ValueType::Int, Setter::ParagraphFrame(Frame::VSpace), Constraint::Int { min: 0, max: 31_680 }, true),
+    writable("framePr.hAnchor", ValueType::Token(&frame::ANCHOR), Setter::ParagraphFrame(Frame::HAnchor), Constraint::None, true),
+    writable("framePr.vAnchor", ValueType::Token(&frame::ANCHOR), Setter::ParagraphFrame(Frame::VAnchor), Constraint::None, true),
+    writable("framePr.wrap", ValueType::Token(&frame::WRAP), Setter::ParagraphFrame(Frame::Wrap), Constraint::None, true),
+    writable("framePr.dropCap", ValueType::Token(&frame::DROP_CAP), Setter::ParagraphFrame(Frame::DropCap), Constraint::None, true),
+    writable("framePr.lines", ValueType::Int, Setter::ParagraphFrame(Frame::Lines), Constraint::Int { min: 1, max: 10 }, true),
     write_only("text", ValueType::Text, Setter::ParagraphText),
     // Character properties seed the initial run on add. The settable
     // subset formats all runs without changing the paragraph read view.
