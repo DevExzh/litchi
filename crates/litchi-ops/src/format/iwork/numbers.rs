@@ -31,6 +31,8 @@
 //! and `col[K]`; the tree does not list them (a table's `rowCount` and
 //! `columnCount` give their extent).
 
+mod assignment;
+use assignment::cached_formula_write;
 pub(crate) mod coalesce;
 mod commit;
 mod typed;
@@ -732,7 +734,7 @@ pub(crate) struct Cells {
     axis_items: std::sync::OnceLock<Box<[super::tree::Item]>>,
     /// The table's cell comments, read on the first cell item:
     /// `(position, text)` in row-major order.
-    comments: std::sync::OnceLock<Box<[(At, String)]>>,
+    comments: std::sync::OnceLock<Option<Box<[(At, String)]>>>,
 }
 
 impl Cells {
@@ -756,28 +758,30 @@ impl Cells {
         }
     }
 
-    /// The comment text of the cell at `position`, if any. A table whose
-    /// comment list is empty costs one model and list decode; a comment
-    /// graph the leaf cannot read lists no comment.
-    fn comment(&self, package: &Package, position: At) -> Option<&str> {
+    /// A broken link can invalidate the table-wide inventory. Only then
+    /// resolve individual comments as their cached cell items are built.
+    fn comment(&self, package: &Package, position: At) -> Option<Value<'static>> {
         let comments = self.comments.get_or_init(|| {
-            package
-                .table_cell_comments(
-                    SheetSelector::index(self.sheet),
-                    TableSelector::index(self.table),
-                )
-                .map(|comments| {
-                    comments
-                        .into_iter()
-                        .map(|(at, comment)| (at, comment.text().to_owned()))
-                        .collect()
-                })
-                .unwrap_or_default()
+            match package.table_cell_comments(self.sheet, self.table) {
+                Ok(all) => Some(
+                    all.into_iter()
+                        .map(|(at, c)| (at, c.text().to_owned()))
+                        .collect(),
+                ),
+                Err(litchi_numbers::cell::comment::Error::InvalidSource { .. }) => None,
+                Err(_) => Some(Box::default()),
+            }
         });
-        comments
-            .binary_search_by(|(at, _)| at.cmp(&position))
-            .ok()
-            .map(|index| comments[index].1.as_str())
+        let Some(comments) = comments else {
+            let comment = package
+                .table_cell_comment(self.sheet, self.table, position)
+                .ok()??;
+            return text(Some(comment.text()));
+        };
+        let index = comments
+            .binary_search_by_key(&position, |(at, _)| *at)
+            .ok()?;
+        text(Some(&comments[index].1))
     }
 
     /// The first row slot.
@@ -930,7 +934,7 @@ impl Cells {
             .prop("value", value)
             .prop("formula", formula)
             .prop("cachedValue", cell.formula_cache().and_then(stored_result))
-            .prop("comment", text(comment))
+            .prop("comment", comment)
             .prop("merge", region.map(|region| region_ref(*region).into()))
             .prop(
                 "mergeAnchor",
@@ -1204,51 +1208,6 @@ fn cached_value(value: &PropValue<'_>) -> Result<CachedValue> {
         .map_err(|error| error.with_property_wire("cachedValue".to_owned()))
 }
 
-/// Parse the one cached-formula assignment in a property list before any
-/// cell changes are staged.  The last formula/cache key wins, matching the
-/// ordered property-list contract while preserving the relative order of
-/// unrelated assignments.
-fn cached_formula_write(props: &Props<'_>) -> Result<Option<(usize, CellWrite)>> {
-    if !props
-        .iter()
-        .any(|(key, _)| key.eq_ignore_ascii_case("cachedValue"))
-    {
-        return Ok(None);
-    }
-    let pair_index = props
-        .iter()
-        .enumerate()
-        .filter(|(_, (key, _))| {
-            key.eq_ignore_ascii_case("formula") || key.eq_ignore_ascii_case("cachedValue")
-        })
-        .map(|(index, _)| index)
-        .fold(None, |_, index| Some(index))
-        .expect("cachedValue key found while building cached formula");
-    let Some(formula) = props.get(crate::Key::wire("formula")) else {
-        return Err(refusal(
-            Code::InvalidArgument,
-            "`cachedValue` requires a non-null `formula` in the same cell assignment",
-        )
-        .with_property_wire("cachedValue".to_owned()));
-    };
-    let Some(expression) = formula_expression(formula)? else {
-        return Err(refusal(
-            Code::InvalidArgument,
-            "`cachedValue` requires a non-null `formula` in the same cell assignment",
-        )
-        .with_property_wire("cachedValue".to_owned()));
-    };
-    let cached = cached_value(
-        props
-            .get(crate::Key::wire("cachedValue"))
-            .expect("cachedValue key found while building cached formula"),
-    )?;
-    Ok(Some((
-        pair_index,
-        CellWrite::FormulaCached { expression, cached },
-    )))
-}
-
 /// The cell assignment of one `value` or `formula` key; `None` for keys of
 /// the other cell families.
 pub(crate) fn cell_write(key: &str, value: &PropValue<'_>) -> Result<Option<CellWrite>> {
@@ -1378,10 +1337,14 @@ pub(crate) fn set(
         admitted_operations,
         limits.max_operations(),
     )?;
+    match &targets {
+        Targets::EmptyCell(_) => super::write::check_assignments(props, "cell", CELL_PROPS)?,
+        Targets::Nodes(nodes) => super::write::check_targets(props, nodes)?,
+    }
     let cached_formula = match &targets {
-        Targets::EmptyCell(_) => cached_formula_write(props)?,
+        Targets::EmptyCell(_) => cached_formula_write(props, &targets)?,
         Targets::Nodes(nodes) if nodes.iter().any(|node| node.item().type_name() == "cell") => {
-            cached_formula_write(props)?
+            cached_formula_write(props, &targets)?
         },
         Targets::Nodes(_) => None,
     };
@@ -1463,12 +1426,26 @@ pub(crate) fn set(
                     None
                 };
                 let props = prepared.as_ref().unwrap_or(props);
+                // Dates and durations expose seconds, errors expose text.
+                // A resolved scalar can replace that type even at equal value.
+                let same = node.item().type_name() == "cell"
+                    && assignment::same_assignment(node, props)
+                    && (prepared.is_none()
+                        || matches!(
+                            node.item().value("type").and_then(Value::as_str),
+                            Some("number" | "boolean" | "text")
+                        ));
                 for (index, (key, value)) in props.iter().enumerate() {
                     operations += 1;
                     bound(LimitKind::Operations, operations, limits.max_operations())?;
                     let key = key.as_str();
                     let [sheet, table, _, _] = node.item().leaf().map(|value| value as usize);
                     match node.item().type_name() {
+                        "cell"
+                            if same
+                                && ["value", "text", "formula", "cachedValue"]
+                                    .iter()
+                                    .any(|name| name.eq_ignore_ascii_case(key)) => {},
                         "cell" => stage_cell(&mut staged, cell_address(node), index, key, value)?,
                         "chart" if key.eq_ignore_ascii_case("font.size") => {
                             staged.chart_sizes.push((

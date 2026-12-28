@@ -292,6 +292,7 @@ impl RowEnds {
 /// The read caches of one snapshot.
 #[derive(Default)]
 pub(crate) struct Cache {
+    pub(super) drawing_prefixes: OnceLock<bool>,
     pub(super) runs: OnceLock<Result<Box<litchi_ods::advanced::sheet_features::runs::Index>>>,
     pub(super) layout: OnceLock<Option<litchi_ods::advanced::sheet_features::layout::Styles>>,
     pub(super) first_style: OnceLock<Option<Box<litchi_ods::advanced::CellFormats>>>,
@@ -305,6 +306,9 @@ pub(crate) struct Cache {
     annotations: OnceLock<std::result::Result<litchi_ods::annotations::Snapshot, Error>>,
     /// Per-sheet worksheet features of `content.xml`.
     features: OnceLock<Box<[OnceLock<FeatureSlot>]>>,
+    /// This snapshot was produced by a rule edit only Calc can display.
+    pub(crate) calc_only: OnceLock<String>,
+    pub(super) map_names: OnceLock<bool>,
     /// The named cell styles conditional formats apply.
     format_styles: OnceLock<std::result::Result<FormatStyles, Error>>,
 }

@@ -376,7 +376,7 @@ impl Tables {
                     &mut out.items,
                     &mut ranks,
                     true,
-                    &super::limits::retained,
+                    &|items, _| super::limits::retained(items),
                     &mut |_, _, item| {
                         self.omit(if item.path.is_some() {
                             "character formatting"

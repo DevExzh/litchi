@@ -11,24 +11,31 @@
 //! Formulas (CF values and rules, validation formulas) are written in A1
 //! syntax without a leading `=` and converted to OpenFormula references
 //! (`[.A1]`). Drawings are placed on the sheet in lengths (`2cm`,
-//! `914400emu`); cell counts are refused.
+//! `914400emu`) or anchored to cells.
+
+mod admission;
+use admission::indexed;
+mod drawings;
+mod placement;
+pub(super) use drawings::drawing_plan;
+use drawings::{add_drawing, set_drawing};
 
 use std::collections::BTreeMap;
 
 use litchi_core::FileFormat;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_ods::advanced::sheet_features::{
-    self as sf, DrawingChange, DrawingKind, DrawingSpec, FormatStyle, Rect, ValidationSpec, address,
+    self as sf, DrawingKind, FormatStyle, Rect, ValidationSpec, address,
 };
-use litchi_ods::document::{Collision, Resource};
+
 use litchi_ods::model::conditional_format::{self as cf, EntryType};
 use litchi_ods::model::hyperlink::Link as LeafLink;
 use litchi_ods::{Cell, CellValue};
 
 use super::Ods;
 use super::features::{
-    self, AutofilterKey, BreakKey, CF_OPERATORS, CfKey, CfKind, Data, Feature, GEOMETRIES,
-    HyperlinkKey, PERIODS, PictureKey, ShapeKey, VALIDATION_OPERATORS, ValidationKey,
+    self, AutofilterKey, BreakKey, CF_OPERATORS, CfKey, CfKind, Data, Feature, HyperlinkKey,
+    PERIODS, VALIDATION_OPERATORS, ValidationKey,
 };
 use super::node::{Item, Node};
 use super::spec::Kind;
@@ -117,6 +124,7 @@ pub(super) enum Arg {
 }
 
 impl Arg {
+    #[inline(never)]
     fn of(scalar: Option<Scalar<'_>>) -> Self {
         match scalar {
             None => Self::Null,
@@ -130,6 +138,7 @@ impl Arg {
         }
     }
 
+    #[inline(never)]
     pub(super) fn text(&self) -> Option<String> {
         match self {
             Self::Null => None,
@@ -158,7 +167,26 @@ impl Arg {
     }
 }
 
+// Share the error construction across all setter types.
+#[cold]
+#[inline(never)]
+fn property_error(err: Error, name: &str) -> Error {
+    err.with_format(FileFormat::Ods)
+        .with_property_wire(name.to_owned())
+}
+
+#[cold]
+#[inline(never)]
+fn duplicate_property(name: &'static str) -> Error {
+    error(
+        Code::InvalidArgument,
+        "a property was assigned more than once",
+    )
+    .with_property_wire(name)
+}
+
 /// Admit `props` through `table` for `operation`: each property once.
+#[inline(never)]
 fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
     table: &Table<S, N, A>,
     operation: Operation,
@@ -166,11 +194,9 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
 ) -> Result<Vec<(S, &'static str, Arg)>> {
     let mut admitted: Vec<(S, &'static str, Arg)> = Vec::with_capacity(props.len());
     for (key, value) in props.iter() {
-        let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Ods)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
+        let (_, entry) = table
+            .resolve(key.as_str())
+            .map_err(|err| property_error(err, key.as_str()))?;
         let name = entry.spec.name;
         let (setter, arg) = entry
             .prepare(operation, value, |setter, scalar| {
@@ -178,11 +204,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
             })
             .map_err(|error| error.with_format(FileFormat::Ods))?;
         if admitted.iter().any(|(held, _, _)| *held == setter) {
-            return Err(error(
-                Code::InvalidArgument,
-                "a property was assigned more than once",
-            )
-            .with_property_wire(name));
+            return Err(duplicate_property(name));
         }
         admitted.push((setter, name, arg));
     }
@@ -246,6 +268,7 @@ pub(super) struct Parent {
     pub(super) reference: Option<Rect>,
 }
 
+#[inline(never)]
 pub(super) fn sheet_name(file: &Ods, sheet: u32) -> Result<String> {
     Ok(file
         .worksheets()?
@@ -290,8 +313,11 @@ pub(super) fn add(
     match kind {
         Kind::Chart => super::charts::publish::add(file, parent, node, limits),
         Kind::Hyperlink => add_hyperlink(file, parent, props, limits),
-        Kind::Picture => add_drawing(file, parent, true, props, limits),
-        Kind::Shape => add_drawing(file, parent, false, props, limits),
+        Kind::Picture => {
+            add_drawing(file, parent, true, props, limits).map_err(|e| placement::spelled(e, props))
+        },
+        Kind::Shape => add_drawing(file, parent, false, props, limits)
+            .map_err(|e| placement::spelled(e, props)),
         Kind::Cf => add_cf(file, parent, implied, props, limits),
         Kind::DataValidation => add_validation(file, parent, props, limits),
         Kind::Autofilter => add_autofilter(file, parent, props, limits),
@@ -341,7 +367,8 @@ pub(super) fn try_set(
     Ok(Some(match feature.kind {
         Kind::Chart | Kind::Axis => super::charts::set(file, sheet, feature, props, limits)?,
         Kind::Hyperlink => set_hyperlink(file, sheet, feature, props, limits)?,
-        Kind::Picture | Kind::Shape => set_drawing(file, sheet, feature, props, limits)?,
+        Kind::Picture | Kind::Shape => set_drawing(file, sheet, feature, props, limits)
+            .map_err(|e| placement::spelled(e, props))?,
         Kind::Cf => set_cf(file, sheet, feature, props, limits)?,
         Kind::DataValidation => set_validation(file, sheet, feature, props, limits)?,
         Kind::Autofilter => set_autofilter(file, sheet, feature, props, limits)?,
@@ -528,7 +555,7 @@ fn link_request(
     let mut href = None;
     let mut display = None;
     let mut tooltip = None;
-    for (key, key_name, arg) in admit(&features::HYPERLINK_TABLE, operation, props)? {
+    for (key, key_name, arg) in indexed(&features::HYPERLINK_TABLE, operation, props)? {
         match key {
             HyperlinkKey::Ref => {
                 let value = arg.text().unwrap_or_default();
@@ -649,37 +676,6 @@ fn set_hyperlink(
 // ---------------------------------------------------------------------------
 // Pictures and shapes
 
-/// The largest image a picture embeds.
-const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
-
-/// A picture source: a base64 `data:` URI or a local file path.
-fn read_source(src: &str) -> Result<Vec<u8>> {
-    Ok(crate::format::picture_source::read(src, MAX_IMAGE_BYTES, FileFormat::Ods)?.0)
-}
-
-/// The extension and media type of image bytes.
-fn image_type(data: &[u8]) -> Option<(&'static str, &'static str)> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("png", "image/png"))
-    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some(("jpg", "image/jpeg"))
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some(("gif", "image/gif"))
-    } else {
-        None
-    }
-}
-
-/// A stable package name for image bytes (FNV-1a).
-fn image_path(data: &[u8], extension: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in data {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("Pictures/litchi-{hash:016x}.{extension}")
-}
-
 /// A drawing length in centimetres: a length with a unit, or EMU.
 fn length_cm(key: &'static str, arg: &Arg) -> Result<f64> {
     let emu = match arg {
@@ -734,7 +730,7 @@ fn shape_geometry(key: &'static str, value: &str) -> Result<&'static str> {
     if value.eq_ignore_ascii_case("oval") {
         return Ok("ellipse");
     }
-    GEOMETRIES
+    features::GEOMETRIES
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(value))
         .map(|(_, odf)| *odf)
@@ -787,7 +783,11 @@ struct Frame([Option<f64>; 4]);
 
 impl Frame {
     fn set(&mut self, axis: usize, key: &'static str, arg: &Arg) -> Result<()> {
-        self.0[axis] = Some(length_cm(key, arg)?);
+        let length = length_cm(key, arg)?;
+        if length.abs() > 10000. || axis >= 2 && length <= 0. {
+            return Err(invalid(key, "invalid drawing length"));
+        }
+        self.0[axis] = Some(length);
         Ok(())
     }
 
@@ -806,286 +806,6 @@ impl Frame {
     }
 }
 
-fn add_drawing(
-    file: &Ods,
-    parent: &Parent,
-    picture: bool,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<(Commit, Path<'static>)> {
-    let kind = if picture { Kind::Picture } else { Kind::Shape };
-    let mut format = Vec::new();
-    let mut frame = Frame::default();
-    let original = &[];
-    let mut spec = DrawingSpec {
-        name: String::new(),
-        description: None,
-        title: None,
-        frame: [0.0; 4],
-        end_cell: None,
-        geometry: (!picture).then(|| "rectangle".to_owned()),
-        text: None,
-        fill: None,
-        line: None,
-        image: None,
-    };
-    let mut src = None;
-    let mut textbox = false;
-    if picture {
-        for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Add, props)? {
-            if let Some(attr) = key.attr() {
-                super::drawing::stage(&mut format, original, attr, name, &arg)?;
-                continue;
-            }
-            match key {
-                PictureKey::Src => src = arg.text(),
-                PictureKey::Name => spec.name = arg.text().unwrap_or_default(),
-                PictureKey::Alt => spec.description = arg.text(),
-                PictureKey::Title => spec.title = arg.text(),
-                PictureKey::X => frame.set(0, name, &arg)?,
-                PictureKey::Y => frame.set(1, name, &arg)?,
-                PictureKey::Width => frame.set(2, name, &arg)?,
-                PictureKey::Height => frame.set(3, name, &arg)?,
-                _ => {},
-            }
-        }
-    } else {
-        for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Add, props)? {
-            let text = || arg.text().unwrap_or_default();
-            if let Some(attr) = key.attr() {
-                super::drawing::stage(&mut format, original, attr, name, &arg)?;
-                continue;
-            }
-            match key {
-                ShapeKey::Name => spec.name = text(),
-                ShapeKey::Text => spec.text = Some(text().replace("\\n", "\n")),
-                ShapeKey::Geometry => {
-                    textbox = text().trim().eq_ignore_ascii_case("textbox");
-                    spec.geometry = Some(shape_geometry(name, &text())?.to_owned());
-                },
-                ShapeKey::X => frame.set(0, name, &arg)?,
-                ShapeKey::Y => frame.set(1, name, &arg)?,
-                ShapeKey::Width => frame.set(2, name, &arg)?,
-                ShapeKey::Height => frame.set(3, name, &arg)?,
-                ShapeKey::Fill => {
-                    let value = text();
-                    spec.fill = Some(if value.trim().eq_ignore_ascii_case("none") {
-                        None
-                    } else {
-                        Some(arg_color(name, &arg, ColorContext::Drawing)?)
-                    });
-                },
-                ShapeKey::Line => spec.line = Some(stroke(name, &text())?),
-                ShapeKey::Alt => spec.description = arg.text(),
-                _ => {},
-            }
-        }
-        if textbox {
-            spec.fill.get_or_insert(None);
-            spec.line.get_or_insert(None);
-        }
-    }
-    // Defaults: a 5.08 cm square for a picture, a 5 by 2.5 cm shape, at
-    // the parent cell's corner when the parent is a cell (approximated by
-    // LibreOffice's default 2.258 cm columns and 0.452 cm rows).
-    let origin = parent.reference.map_or([0.0, 0.0], |(row, column, _, _)| {
-        [f64::from(column) * 2.258, f64::from(row) * 0.452]
-    });
-    let defaults = if picture {
-        [origin[0], origin[1], 5.08, 5.08]
-    } else {
-        [origin[0], origin[1], 5.0, 2.5]
-    };
-    spec.frame = frame.resolve(defaults);
-    let existing = features::list(file, parent.sheet, kind)?;
-    if spec.name.is_empty() {
-        let prefix = if picture { "Picture" } else { "Shape" };
-        spec.name = format!("{prefix} {}", existing.len() + 1);
-    }
-    let resource = if picture {
-        let src = src.ok_or_else(|| missing("src", "a picture needs a src"))?;
-        let data = read_source(&src)?;
-        let (extension, media_type) = image_type(&data).ok_or_else(|| {
-            error(
-                Code::UnsupportedCapability,
-                "the ODS picture editor embeds PNG, JPEG and GIF images",
-            )
-            .with_property_wire("src")
-        })?;
-        let path = image_path(&data, extension);
-        spec.image = Some(path.clone());
-        Some((
-            Resource::new(path, media_type, data).map_err(native)?,
-            Collision::ReuseEquivalent,
-        ))
-    } else {
-        None
-    };
-    let name = sheet_name(file, parent.sheet)?;
-    let mut index = 0;
-    let commit = publish(file, limits, |edit| {
-        index = edit
-            .add_sheet_drawing(&name, &spec, resource)
-            .map_err(native)?;
-        if !format.is_empty() {
-            edit.format_sheet_drawings(
-                &name,
-                &[sf::drawing::Assignment {
-                    kind: drawing_kind(kind),
-                    index,
-                    format,
-                }],
-            )
-            .map_err(native)?;
-        }
-        Ok(())
-    })?;
-    Ok((
-        commit,
-        feature_path(parent.sheet, features::step_name(kind), Some(index)),
-    ))
-}
-
-/// Only drawing style changes are independent across distinct positions.
-pub(super) fn drawing_plan(
-    feature: &Feature,
-    props: &Props<'_>,
-) -> Result<Option<sf::drawing::Assignment>> {
-    let Data::Drawing(_, original) = &feature.data else {
-        return Ok(None);
-    };
-    let mut format = Vec::new();
-    if feature.kind == Kind::Picture {
-        for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
-            let Some(attr) = key.attr() else {
-                return Ok(None);
-            };
-            super::drawing::stage(&mut format, original, attr, name, &arg)?;
-        }
-    } else {
-        for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
-            let Some(attr) = key.attr() else {
-                return Ok(None);
-            };
-            super::drawing::stage(&mut format, original, attr, name, &arg)?;
-        }
-    }
-    Ok(Some(sf::drawing::Assignment {
-        kind: drawing_kind(feature.kind),
-        index: feature.index as usize,
-        format,
-    }))
-}
-
-fn set_drawing(
-    file: &Ods,
-    sheet: u32,
-    feature: &Feature,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<Commit> {
-    let Data::Drawing(drawing, original) = &feature.data else {
-        return Err(error(
-            Code::InternalError,
-            "a drawing node holds no drawing",
-        ));
-    };
-    let picture = feature.kind == Kind::Picture;
-    let mut change = DrawingChange::default();
-    let mut format = Vec::new();
-    let mut frame = Frame::default();
-    let mut set_name = |value: Option<String>| -> Result<()> {
-        change.name = Some(
-            value
-                .filter(|name| !name.is_empty())
-                .ok_or_else(|| invalid("name", "a drawing name cannot be empty"))?,
-        );
-        Ok(())
-    };
-    let mut description = None;
-    if picture {
-        for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
-            if let Some(attr) = key.attr() {
-                super::drawing::stage(&mut format, original, attr, name, &arg)?;
-                continue;
-            }
-            match key {
-                PictureKey::Name => set_name(arg.text())?,
-                PictureKey::Alt => description = Some(arg.text()),
-                PictureKey::X => frame.set(0, name, &arg)?,
-                PictureKey::Y => frame.set(1, name, &arg)?,
-                PictureKey::Width => frame.set(2, name, &arg)?,
-                PictureKey::Height => frame.set(3, name, &arg)?,
-                _ => {
-                    return Err(
-                        error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property_wire(name),
-                    );
-                },
-            }
-        }
-    } else {
-        for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
-            if let Some(attr) = key.attr() {
-                super::drawing::stage(&mut format, original, attr, name, &arg)?;
-                continue;
-            }
-            match key {
-                ShapeKey::Name => set_name(arg.text())?,
-                ShapeKey::Alt => description = Some(arg.text()),
-                ShapeKey::X => frame.set(0, name, &arg)?,
-                ShapeKey::Y => frame.set(1, name, &arg)?,
-                ShapeKey::Width => frame.set(2, name, &arg)?,
-                ShapeKey::Height => frame.set(3, name, &arg)?,
-                _ => {
-                    return Err(
-                        error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property_wire(name),
-                    );
-                },
-            }
-        }
-    }
-    change.description = description;
-    if !frame.is_empty() {
-        if drawing.cell.is_some() && (frame.0[0].is_some() || frame.0[1].is_some()) {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "a cell-anchored ODS drawing is positioned by its cell; its x and y are offsets the unified layer does not author",
-            )
-            .with_property_wire("x"));
-        }
-        let current = [
-            drawing.frame[0].unwrap_or(0.0),
-            drawing.frame[1].unwrap_or(0.0),
-            drawing.frame[2].unwrap_or(1.0),
-            drawing.frame[3].unwrap_or(1.0),
-        ];
-        change.frame = Some(frame.resolve(current));
-    }
-    let name = sheet_name(file, sheet)?;
-    let kind = drawing_kind(feature.kind);
-    let index = feature.index as usize;
-    publish(file, limits, |edit| {
-        if change != DrawingChange::default() {
-            edit.set_sheet_drawing(&name, kind, index, &change)
-                .map_err(native)?;
-        }
-        if !format.is_empty() {
-            edit.format_sheet_drawings(
-                &name,
-                &[sf::drawing::Assignment {
-                    kind,
-                    index,
-                    format,
-                }],
-            )
-            .map_err(native)?;
-        }
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Conditional formats
 
@@ -1097,84 +817,80 @@ struct CfType {
     below: bool,
 }
 
+// The first spelling is the element word when OfficeCLI accepts the
+// kind directly. The other spellings are aliases of the type property.
+static RULE_TYPES: &[(&str, CfKind)] = &[
+    ("cellIs highlight", CfKind::CellIs),
+    ("formulaCF formula expression", CfKind::Formula),
+    ("colorScale", CfKind::ColorScale),
+    ("dataBar", CfKind::DataBar),
+    ("iconSet", CfKind::IconSet),
+    (
+        "topN top10 top topPercent bottom bottomN bottomPercent",
+        CfKind::TopN,
+    ),
+    ("aboveAverage belowAverage", CfKind::AboveAverage),
+    ("duplicateValues", CfKind::DuplicateValues),
+    ("uniqueValues", CfKind::UniqueValues),
+    ("containsText contains", CfKind::Text(0)),
+    ("dateOccurring timePeriod", CfKind::TimePeriod),
+    ("notContainsText notContains", CfKind::Text(1)),
+    ("beginsWith", CfKind::Text(2)),
+    ("endsWith", CfKind::Text(3)),
+    ("containsBlanks", CfKind::ContainsBlanks),
+    ("notContainsBlanks", CfKind::NotContainsBlanks),
+    ("containsErrors", CfKind::ContainsErrors),
+    ("notContainsErrors", CfKind::NotContainsErrors),
+];
+
+#[inline(never)]
+fn accepts(names: &str, value: &str) -> bool {
+    names.split(' ').any(|s| s.eq_ignore_ascii_case(value))
+}
+
 fn cf_type(value: &str) -> Option<CfType> {
-    let plain = |kind| CfType {
+    let value = value.trim();
+    let &(_, kind) = RULE_TYPES.iter().find(|(names, _)| accepts(names, value))?;
+    Some(CfType {
         kind,
-        percent: false,
-        bottom: false,
-        below: false,
-    };
-    Some(match value.trim().to_ascii_lowercase().as_str() {
-        "cellis" | "highlight" => plain(CfKind::CellIs),
-        "formula" | "expression" | "formulacf" => plain(CfKind::Formula),
-        "colorscale" => plain(CfKind::ColorScale),
-        "databar" => plain(CfKind::DataBar),
-        "iconset" => plain(CfKind::IconSet),
-        "top10" | "top" | "topn" => plain(CfKind::TopN),
-        "toppercent" => CfType {
-            percent: true,
-            ..plain(CfKind::TopN)
-        },
-        "bottom" | "bottomn" => CfType {
-            bottom: true,
-            ..plain(CfKind::TopN)
-        },
-        "bottompercent" => CfType {
-            percent: true,
-            bottom: true,
-            ..plain(CfKind::TopN)
-        },
-        "aboveaverage" => plain(CfKind::AboveAverage),
-        "belowaverage" => CfType {
-            below: true,
-            ..plain(CfKind::AboveAverage)
-        },
-        "duplicatevalues" => plain(CfKind::DuplicateValues),
-        "uniquevalues" => plain(CfKind::UniqueValues),
-        "containstext" | "contains" => plain(CfKind::Text(0)),
-        "notcontains" | "notcontainstext" => plain(CfKind::Text(1)),
-        "beginswith" => plain(CfKind::Text(2)),
-        "endswith" => plain(CfKind::Text(3)),
-        "containsblanks" => plain(CfKind::ContainsBlanks),
-        "notcontainsblanks" => plain(CfKind::NotContainsBlanks),
-        "containserrors" => plain(CfKind::ContainsErrors),
-        "notcontainserrors" => plain(CfKind::NotContainsErrors),
-        "dateoccurring" | "timeperiod" => plain(CfKind::TimePeriod),
-        _ => return None,
+        percent: accepts("topPercent bottomPercent", value),
+        bottom: accepts("bottom bottomN bottomPercent", value),
+        below: value.eq_ignore_ascii_case("belowAverage"),
     })
 }
 
-/// The CF element words OfficeCLI adds directly (`--type databar`).
+/// The CF element words OfficeCLI adds directly.
+#[cold]
 pub(super) fn cf_element(name: &str) -> Option<&'static str> {
-    Some(match name.to_ascii_lowercase().as_str() {
-        "cf" | "conditionalformatting" | "cfextended" => "",
-        "databar" => "dataBar",
-        "colorscale" => "colorScale",
-        "iconset" => "iconSet",
-        "formulacf" => "formula",
-        "cellis" => "cellIs",
-        "topn" => "top10",
-        "aboveaverage" => "aboveAverage",
-        "duplicatevalues" => "duplicateValues",
-        "uniquevalues" => "uniqueValues",
-        "containstext" => "containsText",
-        "dateoccurring" => "dateOccurring",
-        _ => return None,
-    })
+    if accepts("cf conditionalFormatting cfExtended", name) {
+        return Some("");
+    }
+    element_word(&RULE_TYPES[..11], name)
+}
+
+#[inline(never)]
+fn element_word(kinds: &[(&'static str, CfKind)], name: &str) -> Option<&'static str> {
+    kinds
+        .iter()
+        .map(|(names, _)| names.split_once(' ').map_or(*names, |p| p.0))
+        .find(|word| word.eq_ignore_ascii_case(name))
 }
 
 fn cf_operator(key: &'static str, value: &str) -> Result<usize> {
-    Ok(match value.trim().to_ascii_lowercase().as_str() {
-        "between" => 0,
-        "notbetween" => 1,
-        "equal" | "eq" | "=" | "==" => 2,
-        "notequal" | "ne" | "!=" | "<>" => 3,
-        "greaterthan" | "gt" | ">" => 4,
-        "lessthan" | "lt" | "<" => 5,
-        "greaterthanorequal" | "gte" | "ge" | ">=" => 6,
-        "lessthanorequal" | "lte" | "le" | "<=" => 7,
-        _ => return Err(invalid(key, "the operator is not a cellIs comparison")),
-    })
+    static ALIASES: &[&str] = &[
+        "between",
+        "notBetween",
+        "equal eq = ==",
+        "notEqual ne != <>",
+        "greaterThan gt >",
+        "lessThan lt <",
+        "greaterThanOrEqual gte ge >=",
+        "lessThanOrEqual lte le <=",
+    ];
+    ALIASES
+        .iter()
+        .position(|names| accepts(names, value.trim()))
+        .ok_or_else(|| invalid(key, "the operator is not a cellIs comparison"))
 }
 
 /// A threshold: its entry type and value (OpenFormula for a formula).
@@ -1277,9 +993,10 @@ fn merge_style(target: &mut FormatStyle, change: &FormatStyle) {
     }
 }
 
+#[cold]
 fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
     let mut request = CfRequest::default();
-    for (key, name, arg) in admit(&features::CF_TABLE, operation, props)? {
+    for (key, name, arg) in indexed(&features::CF_TABLE, operation, props)? {
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color(name, &arg, ColorContext::Spreadsheet);
         match key {
@@ -1460,12 +1177,13 @@ impl CfState {
     }
 
     /// Apply a request; `fresh` fills the defaults a new rule needs.
+    #[cold]
     fn apply(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
         if let Some(operator) = request.operator {
             self.operator = operator;
         }
         if request.value.is_some() || request.value2.is_some() {
-            let mut values = self.values.clone();
+            let values = &mut self.values;
             values.resize(2, String::new());
             if let Some(value) = &request.value {
                 values[0].clone_from(value);
@@ -1473,10 +1191,7 @@ impl CfState {
             if let Some(value) = &request.value2 {
                 values[1].clone_from(value);
             }
-            self.values = values
-                .into_iter()
-                .filter(|value| !value.is_empty())
-                .collect();
+            values.retain(|value| !value.is_empty());
         }
         if request.formula.is_some() {
             self.formula.clone_from(&request.formula);
@@ -1511,8 +1226,8 @@ impl CfState {
     }
 
     fn apply_scale(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
-        let mut entries = match (&self.graphic, fresh) {
-            (Some(cf::Rule::ColorScale(scale)), false) => scale.entries.clone(),
+        let mut entries = match (self.graphic.take(), fresh) {
+            (Some(cf::Rule::ColorScale(scale)), false) => scale.entries,
             _ => vec![
                 cf::ColorScaleEntry::new(EntryType::Minimum, "0", "#f8696b"),
                 cf::ColorScaleEntry::new(EntryType::Maximum, "0", "#63be7b"),
@@ -1565,8 +1280,8 @@ impl CfState {
     }
 
     fn apply_bar(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
-        let mut bar = match (&self.graphic, fresh) {
-            (Some(cf::Rule::DataBar(bar)), false) => bar.clone(),
+        let mut bar = match (self.graphic.take(), fresh) {
+            (Some(cf::Rule::DataBar(bar)), false) => bar,
             _ => cf::DataBar::new(vec![
                 cf::DataBarEntry::new(EntryType::AutomaticMinimum, "0"),
                 cf::DataBarEntry::new(EntryType::AutomaticMaximum, "0"),
@@ -1615,8 +1330,8 @@ impl CfState {
     }
 
     fn apply_icons(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
-        let mut icons = match (&self.graphic, fresh) {
-            (Some(cf::Rule::IconSet(icons)), false) => icons.clone(),
+        let mut icons = match (self.graphic.take(), fresh) {
+            (Some(cf::Rule::IconSet(icons)), false) => icons,
             _ => icon_set(cf::IconSetType::ThreeTrafficLights1),
         };
         if let Some(kind) = request.iconset {
@@ -1632,7 +1347,8 @@ impl CfState {
     }
 
     /// The leaf format over `ranges` of `sheet`.
-    fn format(&self, sheet: &str, ranges: &[Rect]) -> Result<cf::Format> {
+    #[cold]
+    fn format(self, sheet: &str, ranges: &[Rect]) -> Result<cf::Format> {
         let addresses: Vec<String> = ranges.iter().map(|rect| address(sheet, *rect)).collect();
         let cells = || ranges.iter().map(|rect| (rect.0, rect.1));
         let base = litchi_sheet::formula::rule_origin(cells())
@@ -1729,7 +1445,6 @@ impl CfState {
             },
             CfKind::ColorScale | CfKind::DataBar | CfKind::IconSet => self
                 .graphic
-                .clone()
                 .ok_or_else(|| error(Code::InternalError, "the graphic rule is missing"))?,
         };
         cf::Format::new(addresses, vec![rule]).map_err(|error| leaf(error, Code::InvalidValue))
@@ -1748,6 +1463,7 @@ fn icon_set(kind: cf::IconSetType) -> cf::IconSet {
     cf::IconSet::new(kind, entries)
 }
 
+#[cold]
 fn add_cf(
     file: &Ods,
     parent: &Parent,
@@ -1755,6 +1471,25 @@ fn add_cf(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
+    let name = sheet_name(file, parent.sheet)?;
+    let (format, style) = new_cf(&name, parent.reference, implied, props)?;
+    let mut index = 0;
+    let commit = publish(file, limits, |edit| {
+        index = edit
+            .add_sheet_format(&name, &format, &style)
+            .map_err(native)?;
+        Ok(())
+    })?;
+    Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
+}
+
+#[cold]
+pub(super) fn new_cf(
+    name: &str,
+    reference: Option<Rect>,
+    implied: Option<&'static str>,
+    props: &Props<'_>,
+) -> Result<(cf::Format, FormatStyle)> {
     let mut request = cf_request(Operation::Add, props)?;
     let kind = match (
         request.kind.take(),
@@ -1771,7 +1506,7 @@ fn add_cf(
     };
     let ranges = match request.ranges.take() {
         Some(ranges) => ranges,
-        None => vec![parent.reference.unwrap_or((0, 0, 9, 0))],
+        None => vec![reference.unwrap_or((0, 0, 9, 0))],
     };
     let mut state = CfState::fresh(&kind);
     state.apply(&request, true)?;
@@ -1781,18 +1516,10 @@ fn add_cf(
             "a color scale, data bar or icon set takes no formatting",
         ));
     }
-    let name = sheet_name(file, parent.sheet)?;
-    let format = state.format(&name, &ranges)?;
-    let mut index = 0;
-    let commit = publish(file, limits, |edit| {
-        index = edit
-            .add_sheet_format(&name, &format, &request.style)
-            .map_err(native)?;
-        Ok(())
-    })?;
-    Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
+    Ok((state.format(name, &ranges)?, request.style))
 }
 
+#[cold]
 fn set_cf(
     file: &Ods,
     sheet: u32,
@@ -1834,26 +1561,20 @@ fn set_cf(
     let held = features::rectangles(&current.format.target_range_addresses);
     let ranges = request.ranges.as_ref().unwrap_or(&held);
     let name = sheet_name(file, sheet)?;
-    let mut format = state.format(&name, ranges)?;
+    let format = state.format(&name, ranges)?;
     // A rule the request leaves alone keeps its spelling and its base cell.
-    let markup = |format: &cf::Format| {
-        let mut markup = String::new();
-        cf::write_conditional_formats(&mut markup, std::slice::from_ref(format)).ok()?;
-        Some(markup)
-    };
     let kept = *ranges == held
         && CfState::of(current)
-            .and_then(|before| markup(&before.format(&name, ranges).ok()?))
-            .is_some_and(|before| markup(&format) == Some(before));
-    if kept {
-        format = current.format.clone();
-    }
+            .and_then(|before| before.format(&name, ranges).ok())
+            .as_ref()
+            == Some(&format);
+    let format = if kept { &current.format } else { &format };
     let index = feature.index as usize;
     publish(file, limits, |edit| {
         if kept && style == current.style {
-            return Ok(());
+            return edit.reconcile_sheet_maps(&name).map_err(native);
         }
-        edit.set_sheet_format(&name, index, &format, &style)
+        edit.set_sheet_format(&name, index, format, &style)
             .map_err(native)
     })
 }
@@ -1933,7 +1654,7 @@ impl DvState {
     }
 
     fn apply(&mut self, props: &Props<'_>, operation: Operation) -> Result<()> {
-        for (key, name, arg) in admit(&features::VALIDATION_TABLE, operation, props)? {
+        for (key, name, arg) in indexed(&features::VALIDATION_TABLE, operation, props)? {
             let text = || arg.text().unwrap_or_default();
             match key {
                 ValidationKey::Type => {
@@ -2217,7 +1938,7 @@ fn add_autofilter(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let mut range = parent.reference;
-    for (key, name, arg) in admit(&features::AUTOFILTER_TABLE, Operation::Add, props)? {
+    for (key, name, arg) in indexed(&features::AUTOFILTER_TABLE, Operation::Add, props)? {
         if key == AutofilterKey::Range {
             range = Some(filter_range(name, &arg.text().unwrap_or_default())?);
         }
@@ -2245,7 +1966,7 @@ fn set_autofilter(
         ));
     };
     let mut range = current.range;
-    for (key, name, arg) in admit(&features::AUTOFILTER_TABLE, Operation::Set, props)? {
+    for (key, name, arg) in indexed(&features::AUTOFILTER_TABLE, Operation::Set, props)? {
         if key == AutofilterKey::Range {
             range = filter_range(name, &arg.text().unwrap_or_default())?;
         }
@@ -2319,9 +2040,9 @@ fn break_spec(
 ) -> Result<u32> {
     let mut index = current;
     let admitted = if kind == Kind::RowBreak {
-        admit(&features::ROW_BREAK_TABLE, operation, props)?
+        indexed(&features::ROW_BREAK_TABLE, operation, props)?
     } else {
-        admit(&features::COL_BREAK_TABLE, operation, props)?
+        indexed(&features::COL_BREAK_TABLE, operation, props)?
     };
     for (key, name, arg) in admitted {
         match key {

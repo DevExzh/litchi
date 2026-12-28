@@ -10,7 +10,6 @@
 use super::super::{BatchItem, Dump, trial};
 use super::{Code, Error, FileFormat, PropValue, Props, SemanticLimits, paragraphs};
 use crate::error::Result;
-use std::cell::Cell;
 use std::collections::BTreeSet;
 
 /// Return `dump`, or what fits of it. `again` reads the document again with
@@ -55,16 +54,15 @@ pub(in crate::batch::dump) fn settle(
 fn replays_in_both_modes(mut items: Vec<BatchItem<'static>>) -> bool {
     let count = items.len();
     // Best effort counts only if the required items replay in it, and the
-    // first item alone does. A measure that rises with each call leaves
-    // nothing to try a second time.
+    // first item alone does. After a refusal, only that item has a place in
+    // this measure, so nothing is tried a second time.
     let mut ranks: Vec<u32> = (0..).take(count).collect();
-    let calls = Cell::new(0);
     trial::settle(
         FileFormat::Doc,
         &mut items,
         &mut ranks,
         true,
-        &|_| calls.replace(calls.get() + 1),
+        &|items, replay| if replay.stopped { 1 } else { items.count() },
         &mut |_, _, _| (),
     );
     items.len() == count
@@ -114,7 +112,7 @@ fn fit(dump: &mut Dump, both: bool) -> Option<usize> {
         &mut dump.items,
         &mut ranks,
         true,
-        &retained,
+        &|items, _| retained(items),
         &mut |_, rank, _| {
             lost |= rank as usize <= needed;
             skipped = true;

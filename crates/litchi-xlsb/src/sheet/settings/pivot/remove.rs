@@ -184,8 +184,15 @@ impl Package {
         let ordinal = book
             .worksheet_for_catalog_position(sheet)
             .ok_or(Error::WorksheetNotFound(Some(sheet)))?;
-        let data = super::cells(&book, ordinal, &[], &areas, Vec::new())?;
-        stage.replace_worksheet(&old.owner, data)?;
+        super::cells(
+            &mut stage,
+            &old.owner,
+            &book,
+            ordinal,
+            &[],
+            &areas,
+            Vec::new(),
+        )?;
         stage
             .opc_mut()?
             .get_part_mut(&old.owner)?
@@ -402,7 +409,7 @@ pub(super) fn recalculate(staged: Staged, book: &Workbook, options: EditOptions)
         .calc()
         .clone()
         .with_opt(crate::calc::Opts::FULL_ON_LOAD, true)?;
-    let mut edit = super::super::Edit { staged, options };
+    let mut edit = super::super::Edit::over(staged, options);
     edit.set_workbook_settings(None, Some(&calc))?;
     edit.commit()
 }

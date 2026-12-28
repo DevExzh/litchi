@@ -272,20 +272,22 @@ impl Run {
     /// # Errors
     ///
     /// A refused value or key, or the run's operation limit.
-    pub(crate) fn stage_set(&mut self, node: At, props: &Props<'_>, index: usize) -> Result<()> {
+    pub(crate) fn stage_set(&mut self, node: At, props: &Props<'_>, index: usize) -> Result<bool> {
         if !self.accepts_sets() {
             return Err(refusal(
                 Code::InternalError,
                 "a Keynote run with new slides staged a set",
             ));
         }
+        super::super::write::check_targets(props, &[Node::new(&self.base, node)])?;
         self.admit(index)?;
         let Self { base, pending, .. } = self;
         let node = Node::new(base, node);
+        let mut changed = false;
         for (key, value) in props.iter() {
-            pending.stage_set(base, &node, key.as_str(), value, index)?;
+            changed |= pending.stage_set(base, &node, key.as_str(), value, index)?;
         }
-        Ok(())
+        Ok(changed)
     }
 
     /// Stage a new slide, text box, shape or picture, returning its path;

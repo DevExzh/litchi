@@ -89,6 +89,24 @@ pub(crate) fn eval_arraytotext(
     }
 }
 
+/// Translate a byte boundary of a case-insensitive match back to the
+/// source. A uppercase conversion can shrink or expand a UTF-8 character.
+fn source_offset(text: &str, offset: usize, mode: i32) -> Result<usize> {
+    if mode != 1 || text.is_ascii() {
+        return Ok(offset);
+    }
+    let mut folded = 0;
+    for (start, ch) in text.char_indices() {
+        if folded == offset {
+            return Ok(start);
+        }
+        folded += ch.to_uppercase().map(char::len_utf8).sum::<usize>();
+    }
+    (folded == offset)
+        .then_some(text.len())
+        .ok_or(crate::UNSUPPORTED_FORMULA)
+}
+
 pub(crate) fn eval_textbefore(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
@@ -133,12 +151,12 @@ pub(crate) fn eval_textbefore(
     };
 
     let haystack = if match_mode == 1 {
-        text.to_lowercase()
+        text.to_uppercase()
     } else {
         text.clone()
     };
     let needle = if match_mode == 1 {
-        delimiter.to_lowercase()
+        delimiter.to_uppercase()
     } else {
         delimiter.clone()
     };
@@ -169,7 +187,8 @@ pub(crate) fn eval_textbefore(
         return Ok(CellValue::Error("#VALUE!".to_string()));
     };
 
-    Ok(CellValue::String(text[..idx].to_string()))
+    let start = source_offset(&text, idx, match_mode)?;
+    Ok(CellValue::String(text[..start].to_string()))
 }
 
 pub(crate) fn eval_textafter(
@@ -203,12 +222,12 @@ pub(crate) fn eval_textafter(
     };
 
     let haystack = if match_mode == 1 {
-        text.to_lowercase()
+        text.to_uppercase()
     } else {
         text.clone()
     };
     let needle = if match_mode == 1 {
-        delimiter.to_lowercase()
+        delimiter.to_uppercase()
     } else {
         delimiter.clone()
     };
@@ -239,7 +258,8 @@ pub(crate) fn eval_textafter(
         return Ok(CellValue::Error("#VALUE!".to_string()));
     };
 
-    Ok(CellValue::String(text[idx + delimiter.len()..].to_string()))
+    let end = source_offset(&text, idx + needle.len(), match_mode)?;
+    Ok(CellValue::String(text[end..].to_string()))
 }
 
 pub(crate) fn eval_textsplit(

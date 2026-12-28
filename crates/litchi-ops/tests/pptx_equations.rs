@@ -507,6 +507,22 @@ fn an_equation_enters_and_leaves_a_group_with_its_picture() {
             prop(&grouped, "/slide[1]/equation[2]", "x").as_deref(),
             Some("12.7cm")
         );
+        assert_eq!(
+            &equation_paths(&grouped)[..2],
+            [
+                "/slide[1]/group[1]/shape[1]/equation[1]",
+                "/slide[1]/group[1]/shape[2]/equation[1]"
+            ]
+        );
+        let matches: Vec<_> = grouped
+            .query("group > shape:has(equation)")
+            .unwrap()
+            .map(|n| n.unwrap().view().path().to_string())
+            .collect();
+        assert_eq!(
+            matches,
+            ["/slide[1]/group[1]/shape[1]", "/slide[1]/group[1]/shape[2]"]
+        );
         let back = grouped
             .set(
                 "/slide[1]/group[1]",
