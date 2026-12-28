@@ -244,3 +244,25 @@ fn column_presets_match_officecli_assignments() {
         );
     }
 }
+
+#[test]
+fn preset_matches_marker_edges_as_well_as_fills() {
+    for kind in ["line", "scatter", "radar"] {
+        let mut node = chart(kind);
+        if kind == "scatter" {
+            node = node.prop(Key::wire("scatterStyle"), "marker");
+        }
+        let f = ok(workbook().add("/Sheet1", node.prop(Key::wire("preset"), "monochrome"))).file;
+        let text = xml(&f, CHART);
+        for (series, color) in text.split("<c:ser>").skip(1).zip(["1A3A5C", "2E6B8A"]) {
+            let marker = series
+                .split_once("<c:marker>")
+                .unwrap()
+                .1
+                .split_once("</c:marker>")
+                .unwrap()
+                .0;
+            assert_eq!(marker.matches(color).count(), 2, "{kind} {marker}");
+        }
+    }
+}

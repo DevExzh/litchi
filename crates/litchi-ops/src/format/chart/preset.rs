@@ -211,6 +211,7 @@ impl AddProps {
             && !self.requested.contains(&Key::Series(0))
         {
             self.formats.push(SeriesFormat::MatchMarkerColor);
+            self.formats.push(SeriesFormat::MatchMarkerOutline);
         }
         if kind.is_extended() && !self.requested.contains(&Key::Colors) {
             self.appearance.colors.truncate(count);
@@ -372,6 +373,8 @@ impl ChartEdit {
         {
             self.formats
                 .push((None, "preset", SeriesFormat::MatchMarkerColor));
+            self.formats
+                .push((None, "preset", SeriesFormat::MatchMarkerOutline));
         }
         let slices = matches!(kind, Kind::Pie | Kind::Doughnut);
         if uniform && slices && !self.requested.contains(&Key::Colors) {

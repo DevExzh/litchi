@@ -45,7 +45,12 @@ impl Update<'_> {
         })
     }
 
-    fn marker_fill(&self, group: usize, series: usize) -> Result<Option<String>> {
+    fn marker_fill(
+        &self,
+        group: usize,
+        series: usize,
+        change: SeriesFormat,
+    ) -> Result<Option<String>> {
         let attr = |id| self.doc.attribute_from(self.xml, id, b"val");
         let symbol = self
             .find(series, "marker", Chart)
@@ -69,19 +74,34 @@ impl Update<'_> {
                 .flatten();
             !style.is_some_and(|v| hidden.contains(&v.as_slice()))
         };
-        if visible
-            && let Some(sp) = self.find(series, "spPr", Chart)
-            && let Some(line) = self.find(sp, "ln", Drawing)
-            && let Some(fill) = self.find(line, "solidFill", Drawing)
-        {
-            let node = self.doc.node(fill);
-            return Ok(Some(
-                std::str::from_utf8(&self.xml[node.start..node.end])
-                    .map_err(|_| invalid())?
-                    .to_owned(),
-            ));
+        if !visible {
+            return Ok(None);
         }
-        Ok(None)
+        let source = if change == SeriesFormat::MatchMarkerOutline {
+            let shape = self
+                .find(series, "marker", Chart)
+                .and_then(|m| self.find(m, "spPr", Chart));
+            if shape
+                .and_then(|sp| self.find(sp, "ln", Drawing))
+                .and_then(|ln| self.find(ln, "noFill", Drawing))
+                .is_some()
+            {
+                return Ok(None);
+            }
+            shape
+        } else {
+            self.find(series, "spPr", Chart)
+                .and_then(|sp| self.find(sp, "ln", Drawing))
+        };
+        let Some(fill) = source.and_then(|i| self.find(i, "solidFill", Drawing)) else {
+            return Ok(None);
+        };
+        let node = self.doc.node(fill);
+        Ok(Some(
+            std::str::from_utf8(&self.xml[node.start..node.end])
+                .map_err(|_| invalid())?
+                .to_owned(),
+        ))
     }
 
     // Only the type and its parameters belong to the assignment. Preserve
@@ -175,15 +195,16 @@ impl Update<'_> {
                 value = v.to_string();
                 "marker size"
             },
-            F::MatchMarkerColor if !line && family != b"radarChart" => {
-                return Ok(Some((0..0, String::new())));
-            },
-            F::MatchMarkerColor => {
-                let Some(fill) = self.marker_fill(group, ser)? else {
+            F::MatchMarkerColor | F::MatchMarkerOutline => {
+                let Some(fill) = self.marker_fill(group, ser, change)? else {
                     return Ok(Some((0..0, String::new())));
                 };
                 body = fill;
-                "marker spPr solidFill"
+                if change == F::MatchMarkerOutline {
+                    "marker spPr ln solidFill"
+                } else {
+                    "marker spPr solidFill"
+                }
             },
             F::MarkerColor(v) => {
                 body = color(v);
