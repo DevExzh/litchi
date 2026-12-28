@@ -55,9 +55,9 @@ jobs:
         working-directory: crates/${{ matrix.crate }}
     env:
       SECONDS_PER_TARGET: ${{ inputs.seconds || '60' }}
-      # Limit concurrent links on the runner and avoid repeating thin LTO
-      # for every target in a package.
-      CARGO_BUILD_JOBS: '4'
+      # Avoid repeating thin LTO for every target in a package. Three links
+      # at once fit into the 16 GB of the runner.
+      CARGO_BUILD_JOBS: '3'
       CARGO_PROFILE_RELEASE_LTO: 'off'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
@@ -71,6 +71,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
+
+      # The instrumented programs take more than 1 GB each, and a package has
+      # up to 18 of them. The preinstalled SDKs are not needed here.
+      - name: Free disk space
+        working-directory: .
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
 
       - name: Set up the nightly toolchain
         uses: dtolnay/rust-toolchain@nightly
