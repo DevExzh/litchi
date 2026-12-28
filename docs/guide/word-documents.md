@@ -169,6 +169,10 @@ offsets (`x`, `y`) and clearance (`hSpace`, `vSpace`) accept integer twips or
 lengths such as `3in`, `2cm` and `9pt`. They read back as integer twips.
 Only offsets can be negative. Set `framePr.hAnchor` and `framePr.vAnchor`
 to `page`, `margin` or `text`. A numeric offset replaces alignment on that axis.
+Word groups adjacent paragraphs with the same frame settings into one frame,
+so apply a change to every paragraph in the frame to keep them together.
+Word creates no frame from `framePr.hSpace`, `framePr.lines` or
+`framePr.dropCap=none` alone.
 
 For a dropped initial, put the letter in its own paragraph before the
 remaining text. Set `framePr.dropCap` to `drop` or `margin` and
