@@ -15,10 +15,24 @@ pub(super) fn order(
     }
     let mut foot = Order::new(document.footnotes.len());
     let mut end = Order::new(document.endnotes.len());
-    visit(&mut document.body, &mut foot, &mut end);
-    // Only the main story can retain notes. A reference lost with its
-    // container already has a finding, so its definition is not an orphan.
-    let keep = (foot.next, end.next);
+    visit(&mut document.body, &mut foot, &mut end, None)?;
+    // Only definitions reached from the main story survive conversion.
+    let keep_footnotes = foot.next;
+    let keep_endnotes = end.next;
+    // Remove unsupported anchors before reordering the definitions. Otherwise
+    // a header can bind to a different note after its original one is removed.
+    for section in &mut document.sections {
+        for set in [&mut section.headers, &mut section.footers] {
+            for blocks in [&mut set.default, &mut set.first, &mut set.even]
+                .into_iter()
+                .flatten()
+            {
+                visit(blocks, &mut foot, &mut end, Some(rec))?;
+            }
+        }
+    }
+    // Text box references already have findings from the DOCX reader.
+    // Count their definitions as used without retaining them a second time.
     for notice in notices {
         if let Place::Note { story, index } = notice.place {
             match story {
@@ -28,32 +42,61 @@ pub(super) fn order(
             };
         }
     }
-    foot.apply(&mut document.footnotes, keep.0, Story::Footnote, rec)?;
-    end.apply(&mut document.endnotes, keep.1, Story::Endnote, rec)
+    foot.apply(
+        &mut document.footnotes,
+        keep_footnotes,
+        Story::Footnote,
+        rec,
+    )?;
+    end.apply(&mut document.endnotes, keep_endnotes, Story::Endnote, rec)
 }
 
-fn visit(blocks: &mut [Block], foot: &mut Order, end: &mut Order) {
+fn visit(
+    blocks: &mut [Block],
+    foot: &mut Order,
+    end: &mut Order,
+    mut dropped: Option<&mut Recorder<'_>>,
+) -> Result<()> {
     for block in blocks {
         match block {
             Block::Paragraph(p) => {
+                let mut removed = false;
                 for inline in &mut p.inlines {
                     if let Inline::NoteReference { kind, index, .. } = inline {
-                        *index = match kind {
-                            NoteKind::Footnote => foot.reference(*index),
-                            NoteKind::Endnote => end.reference(*index),
+                        let (story, destination) = match kind {
+                            NoteKind::Footnote => (Story::Footnote, foot.reference(*index)),
+                            NoteKind::Endnote => (Story::Endnote, end.reference(*index)),
                         };
+                        if let Some(rec) = dropped.as_deref_mut() {
+                            removed = true;
+                            rec.dropped(
+                                Category::FootnotesEndnotes,
+                                Location::Note {
+                                    story,
+                                    index: *index,
+                                },
+                                Reason::NotRepresentable,
+                            )?;
+                        } else {
+                            *index = destination;
+                        }
                     }
+                }
+                if removed {
+                    p.inlines
+                        .retain(|item| !matches!(item, Inline::NoteReference { .. }));
                 }
             },
             Block::Table(t) => {
                 for row in &mut t.rows {
                     for cell in &mut row.cells {
-                        visit(&mut cell.blocks, foot, end);
+                        visit(&mut cell.blocks, foot, end, dropped.as_deref_mut())?;
                     }
                 }
             },
         }
     }
+    Ok(())
 }
 
 struct Order {

@@ -156,3 +156,47 @@ fn flattened_text_boxes_name_each_reference_and_keep_the_body_citation() {
         }
     }
 }
+
+#[test]
+fn header_and_footer_losses_are_distinct_from_unused_definitions() {
+    use litchi_convert::Story;
+    for (kind, story) in [
+        (NoteKind::Footnote, Story::Footnote),
+        (NoteKind::Endnote, Story::Endnote),
+    ] {
+        let mut model = notes(kind, &[&["header"], &["body"], &["orphan"]]);
+        model.body = vec![paragraph(vec![text("Main"), citation(kind, 1)])];
+        let mut section = compose::Section {
+            end: 1,
+            props: Default::default(),
+            headers: Default::default(),
+            footers: Default::default(),
+        };
+        section.headers.default = Some(vec![table(vec![vec![paragraph(vec![
+            text("Header"),
+            citation(kind, 0),
+            citation(kind, 1),
+        ])]])]);
+        section.footers.default = Some(vec![paragraph(vec![text("Footer"), citation(kind, 0)])]);
+        model.sections.push(section);
+        let input = docx(&model);
+        for target in [
+            FileFormat::Doc,
+            #[cfg(feature = "rtf")]
+            FileFormat::Rtf,
+            #[cfg(feature = "odt")]
+            FileFormat::Odt,
+        ] {
+            let result = convert(&input, target, &Options::new()).unwrap();
+            let mut findings = lost_notes(&result.report);
+            findings.sort_by_key(|(_, index)| *index);
+            assert_eq!(
+                findings,
+                [(story, 0), (story, 0), (story, 1), (story, 2)],
+                "{kind:?} {target:?}"
+            );
+            let back = readback(&result.output);
+            assert_eq!(bodies(&back), [["body"]]);
+        }
+    }
+}
