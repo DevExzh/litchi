@@ -109,6 +109,7 @@ fn scan(
     let mut breaks = false;
     let mut data = false;
     let mut formula = None;
+    let mut filter_name = None;
     let mut rule: Option<Rule> = None;
     let mut extended = false;
     let selected = change.is_some();
@@ -158,7 +159,15 @@ fn scan(
                             rule.formulas.push(from..start);
                         }
                     } else {
+                        let before = edits.0.len();
                         edits.formula(xml, from..start, &steps, sheet, local)?;
+                        if let Some(begin) = filter_name.take()
+                            && let Some((_, result)) = edits.0.get(before)
+                            && result.ends_with("!#REF!")
+                        {
+                            edits.0.truncate(before);
+                            edits.remove(begin..end);
+                        }
                     }
                     continue;
                 }
@@ -171,6 +180,13 @@ fn scan(
                             .finish(xml, end, shift, sheet, change, &mut edits)?
                         {
                             kept += 1;
+                        }
+                    },
+                    "protectedRanges" if band.is_some() => {
+                        let (begin, _, checkpoint) = group.take().ok_or(INVALID)?;
+                        if kept == 0 {
+                            edits.0.truncate(checkpoint);
+                            edits.remove(begin..end);
                         }
                     },
                     "mergeCells" | "dataValidations" | "hyperlinks" | "conditionalFormattings"
@@ -392,6 +408,15 @@ fn scan(
                 Some(selected)
             };
             if drop_at.is_none() || moving.is_some() {
+                if shift.band.is_some()
+                    && local == Some(true)
+                    && name == "definedName"
+                    && attr
+                        .value(b"name")?
+                        .eq_ignore_ascii_case("_xlnm._FilterDatabase")
+                {
+                    filter_name = Some(start);
+                }
                 formula = Some((end, local));
             }
             depth += 1;
@@ -401,12 +426,6 @@ fn scan(
             if selected {
                 let span = attr.span(b"ref")?;
                 let input = field(xml, span.clone());
-                if band.is_some() {
-                    shift.intact(
-                        Rect::from_a1(input).map_err(|_| INVALID)?,
-                        "cell shift would split a hyperlink",
-                    )?;
-                }
                 let (dest, _) = shift.ranges(input, RangeKind::Reference)?;
                 remove = dest.is_empty();
                 if !remove {
@@ -593,6 +612,23 @@ fn scan(
                     group = Some((start, attr.span(b"count")?, edits.0.len()));
                     kept = 0;
                 },
+                "protectedRanges" if band.is_some() && !empty => {
+                    group = Some((start, start..start, edits.0.len()));
+                    kept = 0;
+                },
+                "protectedRange" if band.is_some() => {
+                    let range = attr.span(b"sqref")?;
+                    let input = field(xml, range.clone());
+                    if input.is_empty() {
+                        return Err(INVALID);
+                    }
+                    let (out, _) = shift.ranges(&shift.split(input)?, RangeKind::Cells)?;
+                    remove = out.is_empty();
+                    if !remove {
+                        kept += 1;
+                        edits.replace(xml, range, out);
+                    }
+                },
                 "mergeCell" => {
                     let r = attr.span(b"ref")?;
                     let rect = Rect::from_a1(field(xml, r.clone())).map_err(|_| INVALID)?;
@@ -644,11 +680,7 @@ fn scan(
                 },
                 _ => {},
             }
-            if (band.is_none()
-                || matches!(
-                    name,
-                    "autoFilter" | "sortState" | "sortCondition" | "protectedRange"
-                ))
+            if (band.is_none() || matches!(name, "autoFilter" | "sortState" | "sortCondition"))
                 && !remove
                 && !matches!(
                     name,
@@ -684,18 +716,31 @@ fn scan(
                             }
                         }
                     }
-                    if band.is_some() {
+                    if let Some(cut) = band {
                         let area = Rect::from_a1(input).map_err(|_| INVALID)?;
-                        if !shift
-                            .intact(area, "cell shift would split a filter or worksheet range")?
-                        {
-                            continue;
+                        // Straddling the data rows leaves the rectangle in place.
+                        // A partial shift through the header would split it.
+                        let crosses_header =
+                            name == "autoFilter" && cut.start().row() <= area.start().row();
+                        match shift.intact(area, "cell shift crosses part of a filter header") {
+                            Ok(true) => {},
+                            Err(reason) if crosses_header => return Err(reason),
+                            _ => continue,
                         }
-                        if name == "autoFilter"
-                            && !shift.rows
-                            && shift.at >= area.start().column().get()
-                        {
-                            return Err("cannot shift filter column indexes");
+                        if name == "autoFilter" {
+                            if cut.contains(area.start())
+                                && cut.end().0 >= area.end().0
+                                && cut.end().1 >= area.end().1
+                            {
+                                remove = true;
+                                break;
+                            }
+                            if !shift.rows
+                                && shift.at + shift.count > area.start().column().get()
+                                && !empty
+                            {
+                                return Err("cannot shift filter column indexes");
+                            }
                         }
                     }
                     if name == "autoFilter" && shift.rows && !shift.insert && key == b"ref" {

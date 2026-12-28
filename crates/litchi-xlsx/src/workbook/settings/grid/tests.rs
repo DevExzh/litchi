@@ -1,3 +1,4 @@
+mod metadata;
 use super::{Change, NewRow, Shift, xml};
 use crate::raw::namespace::SPREADSHEETML_NAMESPACE;
 
