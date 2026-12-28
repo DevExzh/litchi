@@ -119,6 +119,21 @@ fn admit<'p, 'v, const N: usize, const A: usize>(
     admit_parts(&|key| table.resolve(key), operation, props)
 }
 
+fn admit_style<'p, 'v>(
+    operation: Operation,
+    props: &'p Props<'v>,
+) -> Result<Vec<Assignment<'p, 'v>>> {
+    admit_parts(
+        &|key| {
+            STYLE_REGISTRY
+                .resolve(key)
+                .map_err(|error| super::super::effective::refusal(Kind::Style, key, error))
+        },
+        operation,
+        props,
+    )
+}
+
 // The six part registries differ only in how they look a key up.
 #[inline(never)]
 fn admit_parts<'p, 'v, 'r>(
@@ -302,7 +317,7 @@ impl Docx {
         // Admit before staging.
         for node in nodes {
             match node.element_kind() {
-                Kind::Style => drop(admit(&STYLE_REGISTRY, Operation::Set, props)?),
+                Kind::Style => drop(admit_style(Operation::Set, props)?),
                 Kind::AbstractNum => drop(admit(&ABSTRACT_NUM_REGISTRY, Operation::Set, props)?),
                 Kind::Num => drop(admit(&NUM_REGISTRY, Operation::Set, props)?),
                 Kind::Level => drop(admit(&LEVEL_REGISTRY, Operation::Set, props)?),
@@ -482,7 +497,7 @@ impl Docx {
             .ok_or_else(|| error(Code::PathNotFound, "the style is gone"))?;
         let id = entry.id().to_owned();
         super::super::setters::character::check(props, crate::ElementKind::Style)?;
-        let mut assignments = admit(&STYLE_REGISTRY, Operation::Set, props)?;
+        let mut assignments = admit_style(Operation::Set, props)?;
         let change = self.style_change(
             &mut assignments,
             entry.kind().unwrap_or(StyleType::Paragraph),
@@ -873,7 +888,7 @@ impl Docx {
             ));
         }
         super::super::setters::character::check(node.props(), crate::ElementKind::Style)?;
-        let assignments = admit(&STYLE_REGISTRY, Operation::Add, node.props())?;
+        let assignments = admit_style(Operation::Add, node.props())?;
         let mut id = None;
         let mut name = None;
         let mut kind = StyleType::Paragraph;

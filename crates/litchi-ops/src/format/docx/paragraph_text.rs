@@ -55,6 +55,11 @@ impl<'a> Text<'a> {
         }
     }
 
+    pub(super) fn empty(&self) -> bool {
+        self.paragraph
+            .is_some_and(|p| p.text().is_ok_and(|t| t.is_empty()))
+    }
+
     /// The value of the key at `at`, or `None` when a run differs or has
     /// none.
     pub(super) fn value(&self, docx: &Docx, at: usize) -> Option<Value<'static>> {
