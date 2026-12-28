@@ -67,12 +67,12 @@ pub(crate) fn try_set_merge(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Option<Commit>> {
-    if !props
+    let Some((merge, _)) = props
         .iter()
-        .any(|(key, _)| key.eq_ignore_ascii_case("merge"))
-    {
+        .find(|(key, _)| key.eq_ignore_ascii_case("merge"))
+    else {
         return Ok(None);
-    }
+    };
 
     file.check_source_for_replay()?;
     let result = (|| {
@@ -85,7 +85,27 @@ pub(crate) fn try_set_merge(
         } else if resolved.family == Some(TargetFamily::Sheet) {
             (
                 None,
-                Some(admit_sheet_properties(Operation::Set, &other_props)?),
+                Some(
+                    admit_sheet_properties(Operation::Set, &other_props).map_err(|error| {
+                        if error.code() == Code::UnsupportedProperty
+                            && let Some(key) = error.property_wire()
+                            && (super::SHEET_CAPABILITY_PROPS
+                                .iter()
+                                .any(|p| p.access.set && key.eq_ignore_ascii_case(p.name))
+                                || crate::format::workbook::settings::TABLE
+                                    .lookup(key)
+                                    .is_some())
+                        {
+                            return Error::new(
+                                Code::UnsupportedProperty,
+                                "use a separate set command for merge and worksheet settings",
+                            )
+                            .with_property(merge.clone().into_owned())
+                            .with_format(FileFormat::Xlsx);
+                        }
+                        error
+                    })?,
+                ),
             )
         } else {
             (
@@ -603,7 +623,9 @@ fn apply_sheet_assignments(
             tab.rename(name.clone()).map_err(native_error)?;
         }
         if let Some(hidden) = assignments.hidden {
-            if hidden {
+            if assignments.very_hidden {
+                tab.very_hide();
+            } else if hidden {
                 tab.hide();
             } else {
                 tab.show();

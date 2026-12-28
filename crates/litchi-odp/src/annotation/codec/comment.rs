@@ -1,7 +1,12 @@
-//! Read standard comment fields by expanded name.
-use super::{DC, Info, LOEXT, META, TEXT};
+//! Edit only the known direct children of an ODP annotation.
+use super::{DC, Info, LOEXT, META, Record, Result, SVG, TEXT, invalid_error};
 use crate::attributes::Bindings;
-use litchi_odf_common::annotation::{Annotation, Element};
+use crate::scene::Fragment;
+use litchi_odf_common::{
+    XmlStreamLimits,
+    annotation::{Annotation, Element},
+};
+use std::ops::Range;
 
 // Direct annotation children. An extension may use the same local name.
 const AUTHOR: usize = 0;
@@ -76,9 +81,103 @@ impl Info {
                 .map(str::to_owned)
         })
     }
+    /// The value of a drawing coordinate in the ODF SVG-compatible namespace.
+    #[must_use]
+    pub fn coordinate(&self, name: &str) -> Option<&str> {
+        self.attribute(SVG, name)
+    }
     /// Author initials in ODF or Impress metadata.
     #[must_use]
     pub fn initials(&self) -> Option<String> {
         self.metadata(INITIALS)
+    }
+}
+
+impl Record {
+    pub(super) fn patch(
+        &self,
+        xml: &str,
+        fields: &Annotation,
+        limits: &XmlStreamLimits,
+    ) -> Result<Vec<(Range<usize>, Fragment)>> {
+        let mut edits = Vec::new();
+        let mut replacement: [String; 4] = Default::default();
+        let mut paragraphs = Vec::new();
+        for child in fields.children() {
+            let (i, prefix, uri) = match child.name() {
+                "dc:creator" => (AUTHOR, "dc", DC),
+                "dc:date" => (DATE, "dc", DC),
+                "meta:creator-initials" => (INITIALS, "meta", META),
+                "text:p" => (BODY, "text", TEXT),
+                _ => return Err(invalid_error("invalid ODP comment field")),
+            };
+            let out = &mut replacement[i];
+            let pos = out.len() + 1 + child.name().len();
+            child.write_xml(out, limits)?;
+            out.insert_str(pos, &format!(r#" xmlns:{prefix}="{uri}""#));
+            if i == BODY && self.span.close_start.is_some() {
+                paragraphs.push(std::mem::take(out));
+            }
+        }
+        let mut at = [self.span.close_start.unwrap_or(self.open_end); 4];
+        let body_changed = !paragraphs.is_empty();
+        let mut paragraphs = paragraphs.into_iter();
+        // Reuse one slot per paragraph. A thread between two paragraphs
+        // must stay between them after a multiline text replacement.
+        for (child, range) in self.annotation.children().iter().zip(&self.children) {
+            if let Some(i) = field(&self.annotation, child) {
+                for pos in &mut at[..=i] {
+                    *pos = (*pos).min(range.start);
+                }
+                if i == BODY && body_changed {
+                    edits.push((
+                        range.clone(),
+                        paragraphs.next().map_or(Fragment::Delete, Fragment::Markup),
+                    ));
+                    at[BODY] = range.end;
+                } else if !replacement[i].is_empty() {
+                    edits.push((range.clone(), Fragment::Delete));
+                }
+            }
+        }
+        replacement[BODY].extend(paragraphs);
+        let start = self.span.start..self.open_end;
+        if self.span.close_start.is_none() || !fields.attributes().is_empty() {
+            let raw = &xml[start.clone()];
+            let mut open = raw.to_owned();
+            for (key, value) in fields.attributes() {
+                let local = key.split_once(':').map_or(key.as_str(), |(_, local)| local);
+                let mut scope = Bindings::from_map(self.annotation.namespaces());
+                let current = open.clone();
+                scope.enter(&current);
+                scope.set(&mut open, SVG, "svg", local, Some(value));
+            }
+            if self.span.close_start.is_none() && replacement.iter().any(|s| !s.is_empty()) {
+                // Only the slash disappears when a source tag gains children.
+                open.remove(open.len() - 2);
+                for child in &replacement {
+                    open.push_str(child);
+                }
+                open.push_str(&format!("</{}>", self.span.qname));
+                edits.push((start, Fragment::Markup(open)));
+                return Ok(edits);
+            }
+            if open != raw {
+                // Only the escaped attribute text changed. Retain the producer's
+                // spacing and quoting, including on an empty annotation.
+                let from = 1 + self.span.qname.len();
+                let suffix = if raw.ends_with("/>") { 2 } else { 1 };
+                edits.push((
+                    start.start + from..start.end - suffix,
+                    Fragment::Text(open[from..open.len() - suffix].to_owned()),
+                ));
+            }
+        }
+        for (i, body) in replacement.into_iter().enumerate() {
+            if !body.is_empty() {
+                edits.push((at[i]..at[i], Fragment::Markup(body)));
+            }
+        }
+        Ok(edits)
     }
 }

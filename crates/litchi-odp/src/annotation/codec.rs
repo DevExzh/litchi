@@ -9,6 +9,7 @@ use super::validation::{
 };
 use crate::attributes::Bindings;
 use crate::core::OwnedPackage;
+use crate::scene::Fragment;
 use litchi_core::{Error, Result};
 use litchi_odf_common::annotation::{Annotation, Builder};
 use litchi_odf_common::{XmlStreamLimits, namespace::OFFICEOOONS};
@@ -45,6 +46,8 @@ struct Site {
 }
 
 struct Record {
+    open_end: usize,
+    children: Vec<std::ops::Range<usize>>,
     span: Span,
     annotation: Annotation,
     position: Position,
@@ -109,6 +112,39 @@ pub(crate) fn find(content: &str, name: &str, limits: &XmlStreamLimits) -> Resul
     Ok(annotations(content, limits)?
         .into_iter()
         .find(|item| item.annotation.name() == Some(name)))
+}
+
+/// Replace known comment fields with independent splices so that opaque
+/// children, whitespace and unedited metadata keep their source bytes.
+pub(crate) fn comment_splice(
+    xml: &str,
+    page: usize,
+    index: Option<usize>,
+    annotation: &Annotation,
+) -> Result<Vec<(std::ops::Range<usize>, Fragment)>> {
+    let limits = XmlStreamLimits::default();
+    let parsed = scan(xml, &limits)?;
+    if let Some(i) = index {
+        return parsed
+            .records
+            .get(i)
+            .ok_or_else(|| bounds(i, parsed.records.len()))?
+            .patch(xml, annotation, &limits);
+    }
+    let fragment = serialize_like(annotation, &limits, parsed.records.first())?;
+    validate_new_name(&parsed, annotation.name())?;
+    let site = site_for(&parsed, &Position::Page { index: page })?;
+    if let Some(at) = site.span.close_start {
+        return Ok(vec![(at..at, Fragment::Markup(fragment))]);
+    }
+    let range = site.span.start..site.span.end;
+    let open = xml[range.clone()]
+        .strip_suffix("/>")
+        .ok_or_else(|| invalid_error("invalid empty presentation anchor"))?;
+    Ok(vec![(
+        range,
+        Fragment::Markup(format!("{open}>{fragment}</{}>", site.span.qname)),
+    )])
 }
 
 /// Add an annotation at a validated page or shape anchor.
@@ -233,6 +269,14 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
         if events > MAX_EVENTS.min(limits.max_events()) {
             return invalid("presentation XML exceeds the event limit");
         }
+        if let Some(Frame {
+            kind: FrameKind::Annotation { record },
+            ..
+        }) = frames.last()
+            && matches!(event, Event::Start(_) | Event::Empty(_))
+        {
+            records[*record].children.push(start..end);
+        }
         match event {
             Event::Start(element) => {
                 let changes =
@@ -249,6 +293,8 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
                     let position = current_position(&frames, &sites)?;
                     let record = records.len();
                     records.push(Record {
+                        open_end: end,
+                        children: Vec::new(),
                         span: Span {
                             start,
                             end: 0,
@@ -314,6 +360,8 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
                     let builder =
                         Builder::new(&element, reader.decoder(), namespaces.clone(), limits)?;
                     records.push(Record {
+                        open_end: end,
+                        children: Vec::new(),
                         span: Span {
                             start,
                             end,
@@ -363,6 +411,14 @@ fn scan(xml: &str, limits: &XmlStreamLimits) -> Result<Scan> {
                     @ (FrameKind::Page { .. } | FrameKind::Shape { .. } | FrameKind::Other) => {
                         for active in &mut builders {
                             active.builder.end_element()?;
+                        }
+                        if let Some(Frame {
+                            kind: FrameKind::Annotation { record },
+                            ..
+                        }) = frames.last()
+                            && let Some(child) = records[*record].children.last_mut()
+                        {
+                            child.end = end;
                         }
                         finish_site(&kind, start, end, &mut sites);
                     },
