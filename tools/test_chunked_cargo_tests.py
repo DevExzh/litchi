@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -87,6 +88,36 @@ class CargoTestBatches(unittest.TestCase):
         self.assertEqual([*lib, *runner.select(commands, 'tests', (1, 1))], commands)
         # A partition does not split the --lib command off its part.
         self.assertEqual(runner.select(commands, 'lib', (2, 3)), lib)
+
+    def test_workflow_parts_run_each_command_once_including_mixed_batches(self):
+        workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/rust-ci.yml').read_text()
+        job = workflow.split('\n  test:\n', 1)[1]
+        parts = re.findall(r'^          - part: (\S+)\n            selection: --part (\S+)$', job, re.M)
+        self.assertCountEqual([part for _, part in parts], ['lib', *runner.TEST_GROUPS, 'other'])
+        self.assertEqual(len({name for name, _ in parts}), len(parts))
+        self.assertIn('shared-key: ws-test', job)
+        self.assertEqual(re.findall(r"save-if: .*&& matrix.part == '([^']+)' }}", job), ['lib'])
+        self.assertEqual(job.count('cargo test --workspace --all-features --doc'), 1)
+        self.assertIn("if: matrix.part == 'tests-3'", job)
+        self.assertIn('tests-3', dict(parts))
+
+        selection, commands = self.workspace_plan()
+        groups = {
+            'word': ['docx_new', 'odt_new'],
+            'sheets': ['ods_new', 'xlsx_new'],
+            'slides': ['odp_new', 'pptx_new'],
+            'corpus': ['pptx_new', 'pptx_projection_compatibility'],
+            'other': ['new_format', 'unrelated'],
+        }
+        for group, names in groups.items():
+            batch = ('test', [*selection, '--test', names[0], '--test', names[1]])
+            commands.append(batch)
+            self.assertEqual(runner.test_group(batch), group)
+        selected = [
+            command for _, part in parts
+            for command in runner.select(commands, part, (1, 1))
+        ]
+        self.assertCountEqual(selected, commands)
 
     def test_partition_argument_requires_index_within_count(self):
         self.assertEqual(runner.parse_partition('2/3'), (2, 3))
