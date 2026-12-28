@@ -8,6 +8,15 @@ pub(super) fn write(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    let change = plan(node, props, limits)?;
+    super::commit_changes(node.file(), change.as_slice(), limits)
+}
+
+pub(super) fn plan(
+    node: &Node<'_>,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Option<litchi_odp::scene::Change>> {
     let file = node.file();
     let current = match node.item() {
         Item::Comment(i) => Some(&file.annotations()?[*i]),
@@ -70,5 +79,5 @@ pub(super) fn write(
             annotation: Box::new(next),
         }
     });
-    super::commit_changes(file, change.as_slice(), limits)
+    Ok(change)
 }

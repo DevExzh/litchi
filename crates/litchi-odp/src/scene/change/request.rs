@@ -92,6 +92,12 @@ pub enum Change {
         /// Only the comment fields to assign.
         annotation: Box<crate::annotation::Annotation>,
     },
+    /// Append consecutive unnamed comments at one slide anchor.
+    #[doc(hidden)]
+    AppendComments {
+        page: usize,
+        comments: Vec<crate::annotation::Annotation>,
+    },
     /// Add the missing speaker notes frame of a slide.
     InsertNotes {
         /// Zero-based slide index.
@@ -444,7 +450,16 @@ impl<'a> Planner<'a> {
                 annotation,
             } => {
                 self.edits.extend(crate::annotation::comment_splice(
-                    self.xml, *page, *index, annotation,
+                    self.xml,
+                    *page,
+                    *index,
+                    std::slice::from_ref(annotation),
+                )?);
+                Ok(())
+            },
+            Change::AppendComments { page, comments } => {
+                self.edits.extend(crate::annotation::comment_splice(
+                    self.xml, *page, None, comments,
                 )?);
                 Ok(())
             },

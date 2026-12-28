@@ -209,6 +209,7 @@ impl Index {
 enum Append {
     Drawings { shapes: usize, connectors: usize },
     GroupsBefore(usize),
+    Comments(usize),
 }
 
 /// A pending run of coalesced sets on one base snapshot.
@@ -290,6 +291,7 @@ impl Run {
     ) -> Option<crate::path::Path<'static>> {
         use super::{Item, Kind, Nav, object_kind};
         let kind = match node.kind_name() {
+            "comment" => Kind::Comment,
             "connector" => Kind::Connector,
             "group" => Kind::Group,
             "shape"
@@ -326,6 +328,41 @@ impl Run {
         let Item::Slide(page) = *slide.item() else {
             return None;
         };
+        if kind == Kind::Comment {
+            let ordinal = match self.append {
+                None => super::super::node::page_comments(&self.base, page)
+                    .ok()?
+                    .count(),
+                Some((on, Append::Comments(n))) if page == on => n,
+                _ => return None,
+            };
+            let bytes = node
+                .props()
+                .iter()
+                .map(|(_, v)| v.as_text().map_or(0, str::len))
+                .sum::<usize>();
+            let staged = self.staged.checked_add(bytes)?;
+            if staged > limits.max_staged_bytes() {
+                return None;
+            }
+            let Change::WriteComment { annotation, .. } =
+                super::comments::plan(&slide, node.props(), limits).ok()??
+            else {
+                return None;
+            };
+            if let Some(Change::AppendComments { comments, .. }) = self.changes.last_mut() {
+                comments.push(*annotation);
+            } else {
+                self.changes.push(Change::AppendComments {
+                    page,
+                    comments: vec![*annotation],
+                });
+            }
+            self.first_index.get_or_insert(index);
+            self.staged = staged;
+            self.append = Some((page, Append::Comments(ordinal + 1)));
+            return Some(super::drawing_path(&slide, kind, ordinal));
+        }
         // Every insertion into an indexed list resolves its visible
         // slot before subsequent positional references are interpreted.
         if node.props().get(crate::Key::wire("zorder")).is_some()

@@ -10,8 +10,10 @@ use super::xlsx::Input;
 type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = (usize, BatchItem<'i>)>>;
 
 pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
-    matches!(item.kind.as_deref(), Some("shape" | "connector" | "group"))
-        && Verb::of(item) == Verb::Add
+    matches!(
+        item.kind.as_deref(),
+        Some("shape" | "connector" | "group" | "comment")
+    ) && Verb::of(item) == Verb::Add
 }
 
 pub(super) fn adds<'i>(
