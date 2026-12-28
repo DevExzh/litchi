@@ -325,3 +325,25 @@ fn rtf_note_glyphs_keep_their_fonts_and_surrounding_text() {
         );
     }
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn retained_note_fonts_do_not_hide_other_unmapped_formatting() {
+    let source = |extra: &str| {
+        format!(
+            r#"{{\rtf1\ansi{{\fonttbl{{\f0 Times New Roman;}}{{\f1 Symbol;}}}}\ftnbj Host{{\footnote \f0 First{{\f1{extra} \u-3999?}}last}}}}"#
+        )
+    };
+    // Rendering support is checked separately from retained run properties.
+    for (extra, lost) in [("", false), (r"\b", true)] {
+        let input = source(extra);
+        let result = convert(input.as_bytes(), FileFormat::Docx, &Options::new()).unwrap();
+        assert_eq!(
+            result
+                .report
+                .findings_in(litchi_convert::Category::CharacterFormatting)
+                .any(|f| f.reason == litchi_convert::Reason::NotYetSupported),
+            lost
+        );
+    }
+}

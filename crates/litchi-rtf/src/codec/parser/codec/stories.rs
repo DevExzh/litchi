@@ -546,13 +546,16 @@ impl<'a> Parser<'a> {
         first: &mut Option<Formatting>,
         fonts: &mut Vec<(u32, u16)>,
     ) -> crate::Result<()> {
-        let format = self.current_state()?.formatting;
+        let mut format = self.current_state()?.formatting;
         if let Some(initial) = first {
             let previous = fonts.last().map_or(initial.font_ref, |v| v.1);
             if previous != format.font_ref {
                 // The note body byte limit is well below the u32 range.
                 fonts.push((self.current_note_buffer.len() as u32, format.font_ref));
             }
+            // Font changes are retained separately. Compare the remaining
+            // properties with the first run as for other mixed stories.
+            format.font_ref = initial.font_ref;
         }
         self.text_provenance.mixed_story_formatting |= observe_story_formatting(
             first,

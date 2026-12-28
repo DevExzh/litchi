@@ -364,7 +364,7 @@ pub(super) fn lower(
             },
         ));
     }
-    if source.has_formatted_cell_text() || source.has_mixed_story_formatting() {
+    if source.has_formatted_cell_text() || source.has_flattened_story_formatting() {
         unsupported(rec, Category::CharacterFormatting)?;
     }
     if source.has_discarded_field_result_controls() {
@@ -713,6 +713,13 @@ pub(super) fn lower(
             rec.degraded(Category::FootnotesEndnotes, at, Reason::Approximated)?;
         }
         audit_run(&note.formatting, raw, at, None, rec)?;
+        if raw
+            .note_font_changes(note_index)
+            .iter()
+            .any(|&(_, id)| raw.font_table().get(id).is_none())
+        {
+            rec.degraded(Category::Fonts, at, Reason::UnreadableSource)?;
+        }
         let mut blocks = note_blocks(
             raw,
             note_index,
