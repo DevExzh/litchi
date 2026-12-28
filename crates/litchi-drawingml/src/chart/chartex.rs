@@ -263,7 +263,13 @@ fn write_data(xml: &mut BoundedXml, spec: &Spec, index: usize, series: &Series) 
         write_level_text(xml, spec.categories());
         xml.push_str("</cx:strDim>");
     }
-    xml.push_str(r#"<cx:numDim type="val">"#);
+    xml.push_str(
+        if matches!(spec.variant().kind, Kind::Treemap | Kind::Sunburst) {
+            r#"<cx:numDim type="size">"#
+        } else {
+            r#"<cx:numDim type="val">"#
+        },
+    );
     if let Some(formula) = spec.reference(index + 1, 1, series.values.len()) {
         let _ = write!(xml, "<cx:f>{}</cx:f>", Escaped(&formula));
     }
@@ -1197,7 +1203,7 @@ fn read_data(node: &Node, limits: Limits, total_points: &mut usize) -> Result<Da
     }
     if let Some(dimension) = node
         .all("numDim")
-        .find(|dimension| dimension.attribute("type") == Some("val"))
+        .find(|dimension| matches!(dimension.attribute("type"), Some("val" | "size")))
     {
         data.value_formula = dimension.child("f").map(|f| f.text.clone());
         if let Some(level) = dimension.child("lvl") {

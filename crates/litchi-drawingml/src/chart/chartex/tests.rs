@@ -340,3 +340,28 @@ fn editing_a_mixed_title_and_plot_keeps_other_markup() {
     assert_eq!(parsed.spec.extended_text().unwrap().title, title);
     assert_eq!(parsed.spec.extended_settings().unwrap().plot, plot);
 }
+
+#[test]
+fn numeric_dimension_matches_the_layout_and_reads_older_hierarchies() {
+    for kind in EXTENDED {
+        let spec = sample(kind);
+        let xml = String::from_utf8(spec.to_xml(None).unwrap()).unwrap();
+        let hierarchy = matches!(kind, Kind::Treemap | Kind::Sunburst);
+        let dimension = if hierarchy { "size" } else { "val" };
+        assert!(
+            xml.contains(&format!(r#"<cx:numDim type="{dimension}">"#)),
+            "{kind:?}"
+        );
+        let old = xml.replace(r#"<cx:numDim type="size">"#, r#"<cx:numDim type="val">"#);
+        for source in [&xml, &old] {
+            let parsed = read(source.as_bytes(), &Limits::DEFAULT).unwrap();
+            assert_eq!(parsed.spec.series()[0].values, spec.series()[0].values);
+            assert!(parsed.is_authored(source.as_bytes(), &Limits::DEFAULT));
+            let edited = parsed.spec.with_title("Next").to_xml(None).unwrap();
+            assert_eq!(
+                edited,
+                xml.replace("Title &amp; &lt;more&gt;", "Next").as_bytes()
+            );
+        }
+    }
+}

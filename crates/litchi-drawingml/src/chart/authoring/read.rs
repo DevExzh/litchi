@@ -54,7 +54,7 @@ impl Parsed {
 
     /// Whether rebuilding the chart from [`Self::spec`] keeps everything the
     /// chart model reads from `xml`: for a `cx:chartSpace` part, whether the
-    /// spec writes exactly `xml`; for a `c:chartSpace` part, whether the
+    /// spec writes exactly `xml` apart from legacy hierarchy dimensions; for a `c:chartSpace` part, whether the
     /// two parts read as the same chart (so a part that a source-preserving
     /// edit retouched still counts).
     #[must_use]
@@ -73,6 +73,15 @@ impl Parsed {
         };
         if rebuilt == xml {
             return true;
+        }
+        // Older hierarchy charts used the value dimension, which Excel
+        // leaves empty. Allow a rebuild to repair just that spelling.
+        if matches!(self.spec.variant().kind, Kind::Treemap | Kind::Sunburst)
+            && let (Ok(old), Ok(new)) = (std::str::from_utf8(xml), std::str::from_utf8(&rebuilt))
+        {
+            return old
+                .split(r#"<cx:numDim type="val">"#)
+                .eq(new.split(r#"<cx:numDim type="size">"#));
         }
         if self.spec.variant().kind.is_extended() {
             return false;
