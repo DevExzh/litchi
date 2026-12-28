@@ -463,6 +463,11 @@ pub(super) fn interaction_for_hyperlink(
             InteractionJump::LastSlide,
             InteractionLinkTarget::LastSlide,
         ),
+        HyperlinkTarget::LastSlideViewed => (
+            InteractionAction::Jump,
+            InteractionJump::LastSlideViewed,
+            InteractionLinkTarget::Nil,
+        ),
         HyperlinkTarget::EndShow => (
             InteractionAction::Jump,
             InteractionJump::EndShow,

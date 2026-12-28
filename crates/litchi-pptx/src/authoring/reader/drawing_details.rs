@@ -94,7 +94,8 @@ impl Reader<'_> {
                 Jump::NextSlide => Link::NextSlide,
                 Jump::PreviousSlide => Link::PreviousSlide,
                 Jump::FirstSlide => Link::FirstSlide,
-                Jump::LastSlide | Jump::LastSlideViewed => Link::LastSlide,
+                Jump::LastSlide => Link::LastSlide,
+                Jump::LastSlideViewed => Link::LastSlideViewed,
                 Jump::EndShow => Link::EndShow,
             }),
             Kind::Hyperlink | Kind::File | Kind::SlideJump => {

@@ -1785,6 +1785,7 @@ impl Writer<'_, '_, '_> {
             Link::PreviousSlide => HyperlinkTarget::PrevSlide,
             Link::FirstSlide => HyperlinkTarget::FirstSlide,
             Link::LastSlide => HyperlinkTarget::LastSlide,
+            Link::LastSlideViewed => HyperlinkTarget::LastSlideViewed,
             Link::EndShow => HyperlinkTarget::EndShow,
         };
         self.recorder.converted(Category::Hyperlinks, 1);

@@ -60,3 +60,13 @@ fn wrong_relationships_and_script_targets_are_not_links() {
         .is_err()
     );
 }
+
+#[test]
+fn last_viewed_is_distinct_from_last() {
+    let result = binary("no-meta-lastviewed");
+    let back = convert(&result.output, FileFormat::Pptx, &Options::new()).unwrap();
+    let package = litchi_pptx::Package::from_bytes(&back.output).unwrap();
+    let uri = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    let xml = std::str::from_utf8(package.opc().unwrap().get_part(&uri).unwrap().blob()).unwrap();
+    assert_eq!(xml.matches("jump=lastslideviewed").count(), 2);
+}

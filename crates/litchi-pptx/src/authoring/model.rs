@@ -449,6 +449,8 @@ pub enum Link {
     PreviousSlide,
     FirstSlide,
     LastSlide,
+    /// Return to the previous slide in viewing history.
+    LastSlideViewed,
     EndShow,
 }
 

@@ -251,6 +251,8 @@ pub enum HyperlinkTarget {
     FirstSlide,
     /// Last slide
     LastSlide,
+    /// Last slide in viewing history.
+    LastSlideViewed,
     /// End show
     EndShow,
     /// Custom show by name
@@ -359,6 +361,7 @@ impl Hyperlink {
             | HyperlinkTarget::PrevSlide
             | HyperlinkTarget::FirstSlide
             | HyperlinkTarget::LastSlide
+            | HyperlinkTarget::LastSlideViewed
             | HyperlinkTarget::EndShow => None,
         }
     }
@@ -377,6 +380,10 @@ impl Hyperlink {
             HyperlinkTarget::PrevSlide => InteractiveInfoAtom::prev_slide(),
             HyperlinkTarget::FirstSlide => InteractiveInfoAtom::first_slide(),
             HyperlinkTarget::LastSlide => InteractiveInfoAtom::last_slide(),
+            HyperlinkTarget::LastSlideViewed => InteractiveInfoAtom {
+                jump: JumpAction::LastViewed as u8,
+                ..InteractiveInfoAtom::end_show()
+            },
             HyperlinkTarget::EndShow => InteractiveInfoAtom::end_show(),
             HyperlinkTarget::CustomShow(_) => InteractiveInfoAtom {
                 action: HyperlinkAction::CustomShow as u8,
@@ -559,6 +566,9 @@ impl HyperlinkCollection {
             HyperlinkTarget::PrevSlide => ("PREV".to_string(), "1,-1,PREV".to_string(), 0x10u16),
             HyperlinkTarget::FirstSlide => ("FIRST".to_string(), "1,-1,FIRST".to_string(), 0x10u16),
             HyperlinkTarget::LastSlide => ("LAST".to_string(), "1,-1,LAST".to_string(), 0x10u16),
+            HyperlinkTarget::LastSlideViewed => {
+                ("LASTVIEWED".into(), "-1,-1,LASTVIEWED".into(), 0x30)
+            },
             HyperlinkTarget::EndShow => {
                 ("End Show".to_string(), "1,-1,End Show".to_string(), 0x10u16)
             },

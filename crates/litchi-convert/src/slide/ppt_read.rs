@@ -1817,8 +1817,8 @@ impl Reader<'_, '_, '_> {
                 litchi_ppt::InteractionJump::NextSlide => Link::NextSlide,
                 litchi_ppt::InteractionJump::PreviousSlide => Link::PreviousSlide,
                 litchi_ppt::InteractionJump::FirstSlide => Link::FirstSlide,
-                litchi_ppt::InteractionJump::LastSlide
-                | litchi_ppt::InteractionJump::LastSlideViewed => Link::LastSlide,
+                litchi_ppt::InteractionJump::LastSlide => Link::LastSlide,
+                litchi_ppt::InteractionJump::LastSlideViewed => Link::LastSlideViewed,
                 litchi_ppt::InteractionJump::EndShow => Link::EndShow,
                 litchi_ppt::InteractionJump::None => return None,
             },

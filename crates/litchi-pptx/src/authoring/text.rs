@@ -168,6 +168,7 @@ pub(super) fn hyperlink(link: &Link, part: &mut PartDraft) -> Hyperlink {
         Link::PreviousSlide => jump("previousslide"),
         Link::FirstSlide => jump("firstslide"),
         Link::LastSlide => jump("lastslide"),
+        Link::LastSlideViewed => jump("lastslideviewed"),
         Link::EndShow => jump("endshow"),
     }
 }
