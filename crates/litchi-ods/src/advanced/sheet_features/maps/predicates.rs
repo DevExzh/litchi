@@ -9,10 +9,40 @@ fn payload<'a>(xml: &'a str, s: &Span, key: &str) -> Result<(&'a str, &'a str)> 
     Ok((&xml[range.start - 1..range.start], &xml[range]))
 }
 
+// The parser already recognized the decoded call. Locate its opening
+// parenthesis in the source, even if the wrapper uses XML references.
+// Everything after it belongs to the original argument list.
+fn rewrap(decoded: &str, mut raw: &str) -> Option<String> {
+    let (name, _) = decoded.split_once('(')?;
+    loop {
+        let at = raw.find(['(', '&'])?;
+        let (marker, tail) = raw[at..].split_at(1);
+        raw = tail;
+        if marker == "&" {
+            let (reference, rest) = tail.split_once(';')?;
+            raw = rest;
+            if litchi_odf_common::core::xml::decode_reference_name(reference.as_bytes()).ok()?
+                != '('
+            {
+                continue;
+            }
+        }
+        return Some(format!("{name}({}", raw.trim_end()));
+    }
+}
+
 // Carry the original value alongside its occurrence through the priority sort.
-pub(super) fn promoted(xml: &str, s: &Span) -> Result<Option<String>> {
+pub(super) fn promoted(xml: &str, s: &Span, decoded: &str) -> Result<Option<String>> {
     let (q, raw) = payload(xml, s, "style:condition")?;
-    Ok(condition(raw).map(|value| format!("{q}{value}{q}")))
+    let value = if decoded.starts_with("formula-is(")
+        || decoded.starts_with("between(")
+        || decoded.starts_with("not-between(")
+    {
+        rewrap(decoded, raw)
+    } else {
+        condition(raw)
+    };
+    Ok(value.map(|value| format!("{q}{value}{q}")))
 }
 
 pub(in crate::advanced::sheet_features) fn unchanged(
@@ -59,7 +89,7 @@ pub(super) fn for_map(
     let (q, raw) = payload(xml, s, "calcext:value")?;
     let value = if test.starts_with("cell-content()") {
         format!("cell-content(){raw}")
-    } else if let Some(value) = expression(raw) {
+    } else if let Some(value) = rewrap(test, raw) {
         value
     } else {
         return Ok(None);
@@ -73,32 +103,24 @@ pub(in crate::advanced::sheet_features) fn check(
     markup: &str,
     formats: &[cf::Format],
 ) -> Result<()> {
-    use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_str(markup);
     let mut expected = formats.iter().flat_map(cf::Format::conditions);
     let error =
         || super::super::invalid_error("ODS calcext:value differs from the requested condition");
-    loop {
-        match reader.read_event().map_err(|_| error())? {
-            Event::Empty(t) | Event::Start(t) if t.name().as_ref() == b"calcext:condition" => {
-                let attr = t
-                    .try_get_attribute("calcext:value")
-                    .map_err(|_| error())?
-                    .ok_or_else(error)?;
-                let actual = attr
-                    .decoded_and_normalized_value(
-                        quick_xml::XmlVersion::Explicit1_0,
-                        reader.decoder(),
-                    )
-                    .map_err(|_| error())?;
-                if expected.next().is_none_or(|rule| rule.condition != actual) {
-                    return Err(error());
-                }
-            },
-            Event::Eof => break,
-            _ => {},
+    super::visit_start_tags(markup, &mut |_, t| {
+        if t.name().as_ref() == b"calcext:condition" {
+            let attr = t
+                .try_get_attribute("calcext:value")
+                .map_err(|_| error())?
+                .ok_or_else(error)?;
+            let actual = attr
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, t.decoder())
+                .map_err(|_| error())?;
+            if expected.next().is_none_or(|rule| rule.condition != actual) {
+                return Err(error());
+            }
         }
-    }
+        Ok(())
+    })?;
     if expected.next().is_some() {
         return Err(error());
     }

@@ -750,3 +750,41 @@ fn explicit_style_removal_respects_encoded_references_and_unknown_attributes() {
         assert_eq!(edit.as_bytes(), package.as_bytes());
     }
 }
+
+#[test]
+fn encoded_formula_wrappers_preserve_argument_bytes_in_both_directions() {
+    let mut add = commands()[0].clone();
+    add.props = Some(
+        Props::from_props(props! {Key::wire("ref")=>"A1:A3", Key::wire("value")=>"77"}).must(),
+    );
+    let row = r#"<table:table-row table:number-rows-repeated="3"><table:table-cell table:style-name="LitchiMap1"/></table:table-row>"#;
+    for (wrapper, open) in [
+        ("of:&#105;s-true-formula", "("),
+        ("of&#58;is-true-formul&#97;", "&#x28;"),
+    ] {
+        for entity in ["&#x0D;", "&#010;", "&#x09;"] {
+            let arg = format!("[.B1]=&quot;A{entity}B&quot;");
+            let map = MAP
+                .replace("of:cell-content()&gt;1", &format!("{wrapper}{open}{arg})"))
+                .replace('"', "'");
+            let calc = super::EXT.replace("&gt;1", &format!("formul&#97;-is{open}{arg})"));
+            for file in [
+                source(&mapped("LitchiMap1", &map), row),
+                source(
+                    "",
+                    &format!(
+                        "{}{calc}",
+                        row.replace(r#" table:style-name="LitchiMap1""#, "")
+                    ),
+                ),
+            ] {
+                let expected = prop(&file, "/S/cf[1]", "formula").unwrap();
+                for mode in MODES {
+                    let out = apply(&file, &add, mode);
+                    assert_eq!(prop(&out, "/S/cf[1]", "formula").unwrap(), expected);
+                    assert_eq!(xml(&out).matches(&arg).count(), 2);
+                }
+            }
+        }
+    }
+}

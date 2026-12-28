@@ -62,7 +62,10 @@ pub(in crate::advanced) fn references(xml: &str, visit: &mut dyn FnMut(usize, &s
     })
 }
 
-fn visit_attributes(xml: &str, visit: &mut dyn FnMut(usize, &[u8], &str, &str)) -> Result<()> {
+fn visit_start_tags(
+    xml: &str,
+    visit: &mut dyn FnMut(usize, &quick_xml::events::BytesStart<'_>) -> Result<()>,
+) -> Result<()> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
     loop {
@@ -72,25 +75,26 @@ fn visit_attributes(xml: &str, visit: &mut dyn FnMut(usize, &[u8], &str, &str)) 
             .read_event()
             .map_err(|_| super::invalid_error("invalid ODS style reference"))?
         {
-            Event::Start(tag) | Event::Empty(tag) => {
-                for attr in tag.attributes().with_checks(false) {
-                    let attr =
-                        attr.map_err(|_| super::invalid_error("invalid ODS style attribute"))?;
-                    let value = attr
-                        .decoded_and_normalized_value(
-                            quick_xml::XmlVersion::Explicit1_0,
-                            reader.decoder(),
-                        )
-                        .map_err(|_| super::invalid_error("invalid ODS style reference"))?;
-                    let key = std::str::from_utf8(attr.key.as_ref())
-                        .map_err(|_| super::invalid_error("invalid ODS attribute name"))?;
-                    visit(at, tag.name().as_ref(), key, &value);
-                }
-            },
+            Event::Start(tag) | Event::Empty(tag) => visit(at, &tag)?,
             Event::Eof => return Ok(()),
             _ => {},
         }
     }
+}
+
+fn visit_attributes(xml: &str, visit: &mut dyn FnMut(usize, &[u8], &str, &str)) -> Result<()> {
+    visit_start_tags(xml, &mut |at, tag| {
+        for attr in tag.attributes().with_checks(false) {
+            let attr = attr.map_err(|_| super::invalid_error("invalid ODS style attribute"))?;
+            let value = attr
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, tag.decoder())
+                .map_err(|_| super::invalid_error("invalid ODS style reference"))?;
+            let key = std::str::from_utf8(attr.key.as_ref())
+                .map_err(|_| super::invalid_error("invalid ODS attribute name"))?;
+            visit(at, tag.name().as_ref(), key, &value);
+        }
+        Ok(())
+    })
 }
 
 // Only the exact defining attribute is exempt. Aliases, duplicate
@@ -220,7 +224,7 @@ pub(super) fn imported(
             } else {
                 let index = rules.len();
                 let spelling = if originals.is_some() {
-                    predicates::promoted(xml, &spans[child])?
+                    predicates::promoted(xml, &spans[child], &rule.condition)?
                 } else {
                     None
                 };
