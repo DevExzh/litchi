@@ -58,6 +58,7 @@ pub struct Applied {
     /// suggestion. A changed PPT Graph object also reports that its cached
     /// slide preview needs refreshing, under either policy. Chart defaults
     /// accepted for compatibility also report unused options under either policy.
+    /// PPT text edits report removed animation targets under either policy.
     pub warnings: Box<[Error]>,
     /// A `find=` set's match count plus one; zero for any other command.
     /// Packed beside `changed` so a result stays four words.
@@ -773,6 +774,9 @@ impl File {
                     results.push(ItemResult::Applied(Applied {
                         path: None,
                         changed,
+                        #[cfg(feature = "ppt")]
+                        warnings: warnings::animations(edit, index, true).collect(),
+                        #[cfg(not(feature = "ppt"))]
                         warnings: Box::default(),
                         found: 0,
                     }));
