@@ -98,6 +98,14 @@ impl<'a> Package<'a> {
             ));
         };
         let frames = frames::inventory(&drawing.bytes)?.frames;
+        // Replaying a shared relationship expands its part once per frame.
+        // Check that cost as a group before inflating even the first copy.
+        let mut uses = std::collections::HashMap::new();
+        for frame in &frames {
+            *uses
+                .entry(frame.relationship_id.as_str())
+                .or_insert(0_usize) += 1;
+        }
         let mut remaining = MAX_MARKUP.saturating_sub(*spent);
         for (i, frame) in frames.iter().enumerate() {
             if remaining == 0 {
@@ -113,12 +121,27 @@ impl<'a> Package<'a> {
             if extended_only && !extended {
                 continue;
             }
-            if !charge(&mut remaining, FRAME) {
-                break;
-            }
             let Ok(target) = link.target_partname() else {
                 continue;
             };
+            let copies = uses.remove(frame.relationship_id.as_str()).unwrap_or(1);
+            if copies > 1 {
+                let size = match self {
+                    Self::Eager(p) => p.get_part(&target).ok().map(|p| p.blob().len()),
+                    Self::Source(p) => p
+                        .part(&target)
+                        .and_then(|p| p.declared_uncompressed_size())
+                        .ok()
+                        .and_then(|n| usize::try_from(n).ok()),
+                };
+                if size.is_some_and(|n| n.saturating_add(FRAME) > remaining / copies) {
+                    remaining = 0;
+                    break;
+                }
+            }
+            if !charge(&mut remaining, FRAME) {
+                break;
+            }
             let Ok(Some(anchor)) = frames::anchor_of(&drawing.bytes, frame) else {
                 continue;
             };

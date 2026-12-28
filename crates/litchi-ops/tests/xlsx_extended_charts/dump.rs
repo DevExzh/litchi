@@ -120,3 +120,20 @@ fn unrepresentable_frame_and_companion_changes_warn() {
         }
     }
 }
+
+#[test]
+fn shared_chart_larger_than_the_remaining_budget_is_not_expanded() {
+    let file = alter(&example(), DRAWING, |s| {
+        let start = s.find("<xdr:twoCellAnchor").unwrap();
+        let end = s.find("</xdr:twoCellAnchor>").unwrap() + "</xdr:twoCellAnchor>".len();
+        s.replace(&s[start..end], &s[start..end].repeat(1025))
+    });
+    let dump = file.dump().unwrap();
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("chart"))
+    );
+    assert!(dump.warnings().iter().any(|w| w.message().contains("1025")));
+}
