@@ -279,8 +279,7 @@ impl File {
             #[cfg(feature = "docx")]
             Self::Docx(handle) => {
                 let path = path.into_path()?;
-                crate::path::resolve::get(&crate::format::docx::Nav::new(handle), &path)
-                    .map(|node| Node::Docx(node.direct()))
+                handle.get_path(&path).map(|n| Node::Docx(n.direct()))
             },
             #[cfg(feature = "doc")]
             Self::Doc(handle) => {
@@ -373,7 +372,8 @@ impl File {
             #[cfg(feature = "docx")]
             Self::Docx(handle) => {
                 let path = path.into_path()?;
-                crate::path::resolve::find(&crate::format::docx::Nav::new(handle), &path)
+                handle
+                    .find_path(&path)
                     .map(|node| node.map(|n| Node::Docx(n.direct())))
             },
             #[cfg(feature = "doc")]

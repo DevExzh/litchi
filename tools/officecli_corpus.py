@@ -458,8 +458,8 @@ RULES: list[Rule] = [
     When(
         "G2", "gap", "Copying an element (`add --from`)",
         "`add <file> <parent> --from <path>` clones an element",
-        "the CLI passes `--from`; `File::apply` refuses it: "
-        "\"add-from copying is not integrated\"",
+        "PPTX supports slide and top-level drawing copies within a presentation. "
+        "DOCX and XLSX copies are unsupported.",
         lambda c, e: c.verb == "add" and c.kind == "(from)",
     ),
     When(

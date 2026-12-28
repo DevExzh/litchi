@@ -195,6 +195,18 @@ impl BodyEdit {
         self.insert_paragraphs(place, &[text])
     }
 
+    pub(in crate::format::doc) fn insert_table(
+        &mut self,
+        before: Option<Slot>,
+        rows: usize,
+        columns: usize,
+        data: &[Vec<&str>],
+        values: &[body_text::TableValue],
+    ) -> NativeResult<()> {
+        self.0
+            .insert_table(before.map(|slot| slot.0), rows, columns, data, values)
+    }
+
     pub(in crate::format::doc) fn remove_paragraph(&mut self, slot: Slot) -> NativeResult<()> {
         self.0.remove_paragraph(slot.0)
     }

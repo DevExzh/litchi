@@ -66,6 +66,9 @@ impl Pptx {
         items: &[BatchItem<'_>],
         limits: &SemanticLimits,
     ) -> Option<(Commit, Paths)> {
+        if items.first()?.from.is_some() && items.first()?.kind.is_none() {
+            return self.append_copies(items, limits);
+        }
         if !self.supports_shape_add() || !self.supports_shape_removal() {
             return None;
         }
