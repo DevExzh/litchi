@@ -1,24 +1,37 @@
-//! Insert worksheet pictures in document order, retaining command order at each anchor.
+//! Insert a worksheet drawing or a picture run in document order.
 use super::super::{
     DrawingKind, DrawingSpec, content, drawing_element, drawing_names, drawing_spans, invalid,
     select_sheet, splice_sheet, validate_geometry,
 };
 use super::{Placement, Role, anchor, insert_drawing};
 use litchi_core::Result;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 pub(crate) fn insert(
     source: &[u8],
     sheet: &str,
-    frames: &[(DrawingSpec, Placement)],
+    frames: &[(&DrawingSpec, &Placement)],
+    standard: bool,
     limit: usize,
 ) -> Result<(Vec<u8>, Vec<(usize, usize)>)> {
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let mut names: HashSet<_> = drawing_names(&xml, &spans, sheet)?.into_iter().collect();
-    let existing = drawing_spans(&xml, &spans, sheet, DrawingKind::Picture)?;
+    let Some(&(first, _)) = frames.first() else {
+        return Ok((source.to_vec(), Vec::new()));
+    };
+    let kind = if first.image.is_some() {
+        DrawingKind::Picture
+    } else {
+        DrawingKind::Shape
+    };
+    let mut names = BTreeSet::new();
+    for name in drawing_names(&xml, &spans, sheet)? {
+        names.insert(name);
+    }
+    let existing = drawing_spans(&xml, &spans, sheet, kind)?;
     let direct = &existing[..existing.partition_point(|p| p.role != Role::Nested)];
-    if !direct.iter().map(|p| p.cell).is_sorted() {
+    let sorted = direct.iter().map(|p| p.cell).is_sorted();
+    if !sorted && frames.len() > 1 {
         return invalid("picture anchors are out of order");
     }
     // Dumps already arrive in sheet order. Only out-of-order commands
@@ -49,14 +62,15 @@ pub(crate) fn insert(
         let before = direct.partition_point(|p| p.cell <= cell);
         let mut markup = String::new();
         for &i in group {
-            let (spec, placement) = &frames[i];
+            let (spec, placement) = frames[i];
+            validate_geometry(&spec.frame)?;
             if spec.name.is_empty() || !names.insert(spec.name.clone()) {
                 return invalid("ODS drawing name is empty or already used on the sheet");
             }
-            validate_geometry(&spec.frame)?;
-            let element = drawing_element(&xml, &spans, sheet, spec, placement, true, &mut edits)?;
+            let element =
+                drawing_element(&xml, &spans, sheet, spec, placement, standard, &mut edits)?;
             size = size.saturating_add(element.len());
-            if size > limit {
+            if frames.len() > 1 && size > limit {
                 return invalid("ODS picture markup exceeds the package limit");
             }
             markup.push_str(&element);
@@ -95,5 +109,10 @@ pub(crate) fn insert(
         }
     }
     anchor::insert_cells(&xml, &spans, table, &mut cells, None, header, &mut edits)?;
-    Ok((splice_sheet(source, edits, limit)?, positions))
+    let bytes = splice_sheet(source, edits, limit)?;
+    if !sorted {
+        let i = super::inserted(&bytes, sheet, kind, &first.name)?;
+        positions[0] = (i, i);
+    }
+    Ok((bytes, positions))
 }

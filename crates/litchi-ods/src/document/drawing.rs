@@ -154,17 +154,16 @@ impl Edit {
             (None, None) => {},
             _ => return invalid_family("ODS drawing image and resource disagree"),
         }
-        let (bytes, position) = crate::advanced::sheet_features::add_drawing(
+        let (bytes, positions) = drawing::pictures::insert(
             &candidate.candidate,
             sheet,
-            spec,
-            placement,
+            &[(spec, placement)],
             standard,
             candidate.before.limits.package_bytes,
         )?;
         candidate.stage_spliced("drawing.add", &spec.name, bytes)?;
         *self = candidate;
-        Ok(position)
+        Ok(positions[0].0)
     }
 }
 

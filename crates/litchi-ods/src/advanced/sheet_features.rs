@@ -2873,53 +2873,6 @@ fn drawing_names(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<String>> 
         .collect())
 }
 
-/// Add a picture frame or custom shape to the sheet's `table:shapes`;
-/// returns the package and its position among the sheet's drawings of its
-/// kind.
-#[inline(never)]
-pub(crate) fn add_drawing(
-    source: &[u8],
-    sheet: &str,
-    spec: &DrawingSpec,
-    placement: &drawing::Placement,
-    standard: bool,
-    max_output: usize,
-) -> Result<(Vec<u8>, usize)> {
-    let (xml, spans) = content(source)?;
-    let table = select_sheet(&xml, &spans, sheet)?;
-    validate_geometry(&spec.frame)?;
-    if spec.name.is_empty() || drawing_names(&xml, &spans, sheet)?.contains(&spec.name) {
-        return invalid("ODS drawing name is empty or already used on the sheet");
-    }
-    let picture = spec.image.is_some();
-    let kind = if picture {
-        DrawingKind::Picture
-    } else {
-        DrawingKind::Shape
-    };
-    let positions = drawing_spans(&xml, &spans, sheet, kind)?;
-    let mut edits = Vec::new();
-    let element = drawing_element(&xml, &spans, sheet, spec, placement, standard, &mut edits)?;
-    let insertion = match placement.cell {
-        Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element, None)?,
-        None => drawing::insert_drawing(&xml, &spans, table, element)?,
-    };
-    let position = positions.partition_point(|loc| {
-        loc.role != drawing::Role::Nested && spans[loc.span].start < insertion.0.start
-    });
-    let split = positions.get(position).is_some_and(|loc| {
-        loc.role != drawing::Role::Nested && spans[loc.span].start < insertion.0.end
-    });
-    edits.push(insertion);
-    let bytes = splice_sheet(source, edits, max_output)?;
-    let position = if split {
-        drawing::inserted(&bytes, sheet, kind, &spec.name)?
-    } else {
-        position
-    };
-    Ok((bytes, position))
-}
-
 fn drawing_element(
     xml: &str,
     spans: &[Span],
