@@ -54,10 +54,11 @@ impl Charts {
         if out.format == super::FileFormat::Xlsx && out.items.len() > base {
             let all_fit = self.groups.iter().map(|g| g.commands.len()).sum::<usize>()
                 == out.items.len() - base;
-            if self.ordinary != 0
-                && (!all_fit
-                    || self.markup + self.ordinary > litchi_xlsx::chart::MAX_MARKUP
-                    || !super::xlsx::history_fits(&out.items))
+            if self.ordinary == 0 || self.markup == 0 {
+                self.extend(out, base);
+            } else if !all_fit
+                || self.markup + self.ordinary > litchi_xlsx::chart::MAX_MARKUP
+                || !super::xlsx::history_fits(&out.items)
             {
                 // Restore the original ChartEx plan before trimming its prefix.
                 let mut appended = out.items.drain(base..);
@@ -74,8 +75,6 @@ impl Charts {
                 }
                 drop(appended);
                 self.append(out, limit);
-                self.extend(out, base);
-            } else if self.ordinary == 0 {
                 self.extend(out, base);
             }
         }
