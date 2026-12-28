@@ -366,3 +366,74 @@ fn a_cache_connected_to_two_reports_is_reused() {
     let f = run(&file, &format!("[{next}]"));
     assert_eq!(parts(&f, "slicerCache").len(), 1);
 }
+
+fn table_slicer() -> File {
+    let file = sample();
+    markup::edited(
+        &file,
+        &[
+            ("/xl/slicerCaches/slicerCache1.xml", &|s| {
+                let start = s.find("<pivotTables>").unwrap();
+                format!(
+                    r#"{}<extLst><ext xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"><x15:tableSlicerCache tableId="1" column="1"/></ext></extLst></slicerCacheDefinition>"#,
+                    &s[..start]
+                )
+            }),
+            ("/xl/workbook.xml", &|s| {
+                s.replace(
+                    "BBE1A952-AA13-448e-AADC-164F8A28A991",
+                    "46BE6895-7355-4a93-B00E-2C351335B9C9",
+                )
+            }),
+            ("/xl/worksheets/sheet2.xml", &|s| {
+                s.replace(
+                    "A8765BA9-456A-4dab-B4F3-ACF838C121DE",
+                    "3A4CF648-6AED-40f4-86FF-DC5316D8AED3",
+                )
+            }),
+        ],
+    )
+}
+
+#[test]
+fn table_slicers_are_refused_before_editing_any_part() {
+    let f = table_slicer();
+    let next = ADD
+        .replace("Regions", "Channels")
+        .replace("region", "Channel");
+    for file in [f.clone(), run(&f, &format!("[{next}]"))] {
+        let before = file.to_bytes().unwrap();
+        let error = file.remove(VIEW).err().unwrap();
+        assert!(error.message().contains("table slicer"), "{error}");
+        let error = file
+            .set(VIEW, props! {Key::wire("Caption")=>"Other"})
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("Caption"));
+        assert!(before == file.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn table_and_pivot_views_keep_separate_owners() {
+    let f = table_slicer();
+    let view = part(&f, "/xl/slicers/slicer1.xml");
+    let cache = part(&f, "/xl/slicerCaches/slicerCache1.xml");
+    let next = ADD
+        .replace("Regions", "Channels")
+        .replace("region", "Channel");
+    let both = run(&f, &format!("[{next}]"));
+    assert_eq!(parts(&both, "/slicers/").len(), 2);
+    let path = "/Report/slicer[2]";
+    let edited = both
+        .set(path, props! {Key::wire("caption")=>"Change"})
+        .unwrap();
+    assert_eq!(prop(&edited, path, "caption").as_deref(), Some("Change"));
+    let left = edited.remove(path).unwrap();
+    for file in [&both, &edited, &left] {
+        assert_eq!(part(file, "/xl/slicers/slicer1.xml"), view);
+        assert_eq!(part(file, "/xl/slicerCaches/slicerCache1.xml"), cache);
+    }
+    assert_eq!(parts(&left, "/slicers/").len(), 1);
+}

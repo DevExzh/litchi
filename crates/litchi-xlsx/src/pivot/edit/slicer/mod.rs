@@ -98,21 +98,35 @@ fn apply(stage: &Staged, view: &mut Slicer, change: &Change) -> Result<()> {
     Ok(())
 }
 
-fn part(stage: &Staged, sheet: &PackURI) -> Result<Option<PackURI>> {
+// A sheet may have one set of views for tables and another for pivots.
+// The public index spans all the parts in relationship order.
+fn parts(stage: &Staged, sheet: &PackURI) -> Result<Vec<PackURI>> {
     let uris = related_names(
         stage.opc().get_part(sheet)?.rels(),
         &[SLICERS_RELATIONSHIP_TYPE],
     )?;
-    match uris.as_slice() {
-        [] => Ok(None),
-        [uri]
-            if stage.opc().get_part(uri)?.content_type() == SLICERS_CONTENT_TYPE
-                && exclusively_owned(stage.opc(), [uri])? =>
+    for uri in &uris {
+        if stage.opc().get_part(uri)?.content_type() != SLICERS_CONTENT_TYPE
+            || !exclusively_owned(stage.opc(), [uri])?
         {
-            Ok(Some(uri.clone()))
-        },
-        _ => Err(unsupported("name", "ambiguous worksheet slicer parts")),
+            return Err(unsupported("name", "ambiguous worksheet slicer parts"));
+        }
     }
+    Ok(uris)
+}
+
+fn table_caches(stage: &Staged) -> Result<std::collections::HashSet<Box<str>>> {
+    let mut names = std::collections::HashSet::new();
+    for uri in cache::caches(stage)? {
+        let xml = stage.blob(&uri)?;
+        if memchr::memmem::find(xml, b"tableSlicerCache").is_some() {
+            let (name, b) = crate::slicer::binding(xml, None)?;
+            if b.table {
+                names.insert(crate::sheet::key(&name));
+            }
+        }
+    }
+    Ok(names)
 }
 
 impl Package {
@@ -158,20 +172,32 @@ impl Package {
             &attributes(&view),
         )?)
         .map_err(malformed)?;
-        let index = if let Some(uri) = part(stage, &owner)? {
+        let tables = table_caches(stage)?;
+        let mut index = 0;
+        let mut owned = None;
+        for uri in parts(stage, &owner)? {
+            let views = parse_slicers_limited(stage.blob(&uri)?, &stage.opc().read_limits())?;
+            index += views.slicers.len();
+            if views
+                .slicers
+                .iter()
+                .all(|v| !tables.contains(&crate::sheet::key(&v.cache)))
+            {
+                owned = Some((uri, index));
+            }
+        }
+        let index = if let Some((uri, index)) = owned {
             let xml = stage.blob(&uri)?;
             let root = Element::parse(xml)?;
             let updated = links::append(xml, &root, &item)?;
-            let count = parse_slicers_limited(&updated, &stage.opc().read_limits())?
-                .slicers
-                .len();
+            parse_slicers_limited(&updated, &stage.opc().read_limits())?;
             stage.replace_blob(&uri, updated)?;
-            count - 1
+            index
         } else {
             let xml = format!(r#"<slicers xmlns="{}">{item}</slicers>"#, links::X14);
             let uri = parts::part(stage, "/xl/slicers/slicer", SLICERS_CONTENT_TYPE, xml)?;
             links::link(stage, &owner, &uri, false, true)?;
-            0
+            index
         };
         let at = change
             .position
@@ -197,16 +223,29 @@ impl Package {
         let target = book
             .sheet(sheet)?
             .ok_or_else(|| invalid("missing worksheet"))?;
-        let uri = part(stage, &owner)?.ok_or_else(|| invalid("missing slicer"))?;
-        let mut views = target.slicer_views()?;
-        if index >= views.len() {
-            return Err(invalid("missing slicer"));
+        let mut local = index;
+        let mut found = None;
+        for uri in parts(stage, &owner)? {
+            let mut views =
+                parse_slicers_limited(stage.blob(&uri)?, &stage.opc().read_limits())?.slicers;
+            if local < views.len() {
+                let old = views.remove(local);
+                found = Some((uri, old, views.is_empty()));
+                break;
+            }
+            local -= views.len();
         }
-        let old = views.remove(index);
+        let (uri, old, last) = found.ok_or_else(|| invalid("missing slicer"))?;
+        if table_caches(stage)?.contains(&crate::sheet::key(&old.cache)) {
+            return Err(unsupported(
+                "edit_slicer",
+                "a table slicer cannot be changed or removed",
+            ));
+        }
         let root = Element::parse(stage.blob(&uri)?)?;
         let item = root
             .children
-            .get(index)
+            .get(local)
             .filter(|e| e.attr("name") == Some(old.name.as_str()))
             .ok_or_else(|| invalid("ambiguous slicer"))?;
         if let Some(change) = change {
@@ -255,7 +294,7 @@ impl Package {
             }
         } else {
             crate::pivot::create::occupied::ensure_unlocked(&target)?;
-            if views.is_empty() {
+            if last {
                 links::link(stage, &owner, &uri, false, false)?;
             } else {
                 let mut bytes = stage.blob(&uri)?.to_vec();

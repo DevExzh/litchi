@@ -6,7 +6,7 @@ use crate::workbook::worksheet::related_names;
 use quick_xml::escape::escape;
 use std::fmt::Write as _;
 
-fn caches(stage: &Staged) -> Result<Vec<PackURI>> {
+pub(super) fn caches(stage: &Staged) -> Result<Vec<PackURI>> {
     related_names(
         stage.opc().main_document_part()?.rels(),
         &[CACHE_RELATIONSHIP_TYPE],
