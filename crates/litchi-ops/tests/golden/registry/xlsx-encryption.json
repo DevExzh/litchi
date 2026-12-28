@@ -5194,12 +5194,20 @@
         },
         "pivotTable": {
           "type": "string",
+          "aliases": [
+            "pivot",
+            "source",
+            "tableName"
+          ],
           "add": true,
           "set": true,
           "get": true
         },
         "field": {
           "type": "string",
+          "aliases": [
+            "column"
+          ],
           "add": true,
           "set": false,
           "get": true

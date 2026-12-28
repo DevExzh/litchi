@@ -314,3 +314,24 @@ fn bare_pivot_name_resolves_on_the_host_before_equality() {
         .unwrap();
     assert!(same.to_bytes().unwrap() == changed.to_bytes().unwrap());
 }
+
+#[test]
+fn schema_lists_the_slicer_aliases() {
+    let schema = litchi_ops::schema(FileFormat::Xlsx);
+    let slicer = schema.element_named("slicer").unwrap();
+    for (name, alias) in [
+        ("pivotTable", "pivot"),
+        ("pivotTable", "source"),
+        ("pivotTable", "tableName"),
+        ("field", "column"),
+    ] {
+        assert!(
+            slicer
+                .property(Key::wire(name))
+                .unwrap()
+                .aliases()
+                .any(|a| a == alias),
+            "{alias}"
+        );
+    }
+}

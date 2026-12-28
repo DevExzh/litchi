@@ -4,6 +4,7 @@ use super::{
     error, part_edit_options,
 };
 use crate::node::{Value, spec::PropSpec};
+use crate::registry::PropAlias;
 use crate::value::{
     Scalar,
     ValueType::{self, Int, Text},
@@ -52,18 +53,33 @@ pub(crate) fn value(control: &Control, i: usize) -> Option<Value<'_>> {
     Some(Value::Text(Cow::Borrowed(text)))
 }
 
-static ALIASES: &[(&str, usize)] = &[("source", 5), ("pivot", 5), ("tableName", 5), ("column", 6)];
+pub(crate) static ALIASES: &[PropAlias] = &[
+    PropAlias {
+        alias: "pivot",
+        name: "pivotTable",
+    },
+    PropAlias {
+        alias: "source",
+        name: "pivotTable",
+    },
+    PropAlias {
+        alias: "tableName",
+        name: "pivotTable",
+    },
+    PropAlias {
+        alias: "column",
+        name: "field",
+    },
+];
 
 fn index(key: &str) -> Option<usize> {
+    let canonical = ALIASES
+        .iter()
+        .find(|a| a.alias.eq_ignore_ascii_case(key))
+        .map_or(key, |a| a.name);
     PROPS
         .iter()
-        .position(|p| p.name.eq_ignore_ascii_case(key))
-        .or_else(|| {
-            ALIASES
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(key))
-                .map(|(_, i)| *i)
-        })
+        .position(|p| p.name.eq_ignore_ascii_case(canonical))
 }
 
 impl Xlsx {
