@@ -384,7 +384,9 @@ fn audit_compose_shape(
         },
         _ => compose_story_content_as(document, story, Form::Written),
     };
-    let expected = stories.map(|story| written_text(&source, story));
+    // Keep only the used bytes of each story while the entire output is
+    // reopened for verification. The source model is released below.
+    let expected = stories.map(|story| written_text(&source, story).into_boxed_str());
     let sections = source.sections.len();
     let footnotes = source.footnotes.len();
     let endnotes = source.endnotes.len();
