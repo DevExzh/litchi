@@ -53,6 +53,7 @@ pub(crate) fn write(
         builder: Builder::with_dimensions(width, height),
         fonts: HashMap::new(),
         pictures: HashMap::new(),
+        next_shape: 0,
         tips: std::mem::take(&mut source.media.screen_tips),
         sounds: sounds::Sounds::new(&mut source.media),
     };
@@ -299,6 +300,7 @@ struct Writer<'d, 'r, 'o> {
     recorder: &'r mut Recorder<'o>,
     builder: Builder,
     fonts: HashMap<String, u16>,
+    next_shape: usize,
     tips: HashMap<ClickSite, String>,
     sounds: sounds::Sounds<'d>,
     pictures: HashMap<usize, Option<litchi_ppt::writer::PictureId>>,
@@ -558,11 +560,9 @@ impl Writer<'_, '_, '_> {
                 self.recorder.converted(Category::Backgrounds, 1);
             }
             let mut targets = HashMap::new();
-            for (shape_index, shape) in slide.shapes.iter().enumerate() {
-                let location = Location::Shape {
-                    container: ShapeContainer::Slide(index),
-                    index: shape_index,
-                };
+            self.next_shape = 0;
+            for shape in &slide.shapes {
+                let location = self.drawing_location(ShapeContainer::Slide(index));
                 let before = self
                     .builder
                     .slide_shape_count(number)
@@ -985,7 +985,10 @@ impl Writer<'_, '_, '_> {
         space: Space,
         location: Location,
     ) -> Result<()> {
-        let site = ClickSite::shape(slide, shape.id);
+        let Location::Shape { container, index } = location else {
+            unreachable!("slide drawing has a location")
+        };
+        let site = ClickSite::shape(slide, index as u32);
         let xfrm = shape.xfrm.map(|xfrm| space.apply(xfrm));
         if xfrm.is_none() {
             self.missing_links(shape, location)?;
@@ -1024,7 +1027,8 @@ impl Writer<'_, '_, '_> {
                 let frame = self.group_frame(shape, site);
                 self.builder.set_group_frame(frame).map_err(write_error)?;
                 for child_shape in children {
-                    self.shape(slide, child_shape, Space::IDENTITY, location)?;
+                    let child_location = self.drawing_location(container);
+                    self.shape(slide, child_shape, Space::IDENTITY, child_location)?;
                 }
                 self.builder.end_group(slide).map_err(write_error)?;
                 return Ok(());
@@ -1356,16 +1360,13 @@ impl Writer<'_, '_, '_> {
                 options = options.placeholder(kind);
             }
         }
-        let site = ClickSite::shape(
-            match location {
-                Location::Shape {
-                    container: ShapeContainer::Slide(slide),
-                    ..
-                } => slide,
-                _ => usize::MAX,
-            },
-            shape.id,
-        );
+        let site = match location {
+            Location::Shape {
+                container: ShapeContainer::Slide(slide),
+                index,
+            } => ClickSite::shape(slide, index as u32),
+            _ => ClickSite::shape(usize::MAX, shape.id),
+        };
         if let Some(body) = &shape.text {
             self.layout_losses(body, location)?;
             if !body.paragraphs.is_empty() && !body.is_empty() {

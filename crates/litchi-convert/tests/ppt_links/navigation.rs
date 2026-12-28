@@ -111,3 +111,23 @@ fn count_only_faithful_clicks_once() {
         );
     }
 }
+
+#[test]
+fn repeated_shape_ids_do_not_exchange_tips() {
+    let (deck, media) = reopen(&binary("no-meta-dup").output);
+    for (shape, (frame, run)) in deck.slides[0]
+        .shapes
+        .iter()
+        .zip([("A", "First"), ("B", "Second")])
+    {
+        let site = authoring::ClickSite::shape(0, shape.id);
+        assert_eq!(media.screen_tips[&site], frame);
+        assert_eq!(
+            media.screen_tips[&authoring::ClickSite {
+                run: Some((0, 0)),
+                ..site
+            }],
+            run
+        );
+    }
+}

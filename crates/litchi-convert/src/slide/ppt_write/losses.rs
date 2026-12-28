@@ -10,6 +10,12 @@ pub(super) fn linked(body: &TextBody) -> bool {
 }
 
 impl Writer<'_, '_, '_> {
+    pub(super) fn drawing_location(&mut self, container: super::ShapeContainer) -> Location {
+        let index = self.next_shape;
+        self.next_shape += 1;
+        Location::Shape { container, index }
+    }
+
     pub(super) fn missing_links(&mut self, shape: &Shape, location: Location) -> Result<()> {
         if shape.click.is_some() || shape.text.as_ref().is_some_and(linked) {
             self.recorder
@@ -30,7 +36,11 @@ impl Writer<'_, '_, '_> {
             },
             ShapeKind::Group { children, .. } => {
                 for child in children {
-                    self.missing_links(child, location)?;
+                    let child_location = match location {
+                        Location::Shape { container, .. } => self.drawing_location(container),
+                        other => other,
+                    };
+                    self.missing_links(child, child_location)?;
                 }
             },
             _ => {},

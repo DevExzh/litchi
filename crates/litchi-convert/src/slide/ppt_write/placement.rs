@@ -84,6 +84,10 @@ impl Writer<'_, '_, '_> {
         location: Location,
     ) -> Result<()> {
         for shape in children {
+            let location = match location {
+                Location::Shape { container, .. } => self.drawing_location(container),
+                other => other,
+            };
             let before = self
                 .builder
                 .slide_shape_count(slide)

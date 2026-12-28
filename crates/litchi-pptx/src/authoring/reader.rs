@@ -97,6 +97,7 @@ fn read_deck(
         theme: Theme::default(),
         slide_parts: Vec::new(),
         show_ids: HashMap::new(),
+        next_shape: 0,
         table_styles: None,
     };
     let mut deck = reader.deck(used_layouts_only)?;
@@ -170,6 +171,7 @@ struct Reader<'p> {
     theme: Theme,
     slide_parts: Vec<String>,
     show_ids: HashMap<u32, Option<usize>>,
+    next_shape: usize,
     table_styles: Option<table_style::Styles>,
 }
 
@@ -747,8 +749,12 @@ impl Reader<'_> {
         context: &MasterContext,
     ) -> Result<Vec<Shape>> {
         let mut shapes = Vec::new();
-        for (index, element) in tree.children.iter().enumerate() {
-            let location = Location::Shape { container, index };
+        self.next_shape = 0;
+        for element in &tree.children {
+            let location = Location::Shape {
+                container,
+                index: self.next_shape,
+            };
             if let Some(shape) = self.shape(element, owner, location, inherited, context, 0)? {
                 shapes.push(shape);
             }
@@ -773,6 +779,19 @@ impl Reader<'_> {
             self.issue(Subject::Shapes, Effect::Unreadable, location);
             return Ok(None);
         }
+        if !matches!(
+            element.name.as_str(),
+            "sp" | "grpSp" | "pic" | "cxnSp" | "graphicFrame"
+        ) {
+            if element.is("contentPart") {
+                self.issue(Subject::Ink, Effect::NotRead, location);
+            } else if !matches!(element.name.as_str(), "nvGrpSpPr" | "grpSpPr" | "extLst") {
+                self.issue(Subject::Other, Effect::NotRead, location);
+            }
+            return Ok(None);
+        }
+        let ordinal = self.next_shape;
+        self.next_shape += 1;
         let nv = element
             .children
             .iter()
@@ -795,7 +814,14 @@ impl Reader<'_> {
             Location::Shape {
                 container: Container::Slide(index),
                 ..
-            } => Some(ClickSite::shape(index, id)),
+            } => Some(ClickSite::shape(
+                index,
+                if self.actions.is_some() {
+                    ordinal as u32
+                } else {
+                    id
+                },
+            )),
             _ => None,
         };
         let mut shape = match element.name.as_str() {
@@ -859,6 +885,7 @@ impl Reader<'_> {
                             if let Some(props) = c_nv_pr {
                                 self.click_details(owner, props, None, location, site);
                             }
+                            self.next_shape = ordinal;
                             return Ok(None);
                         },
                     }
@@ -866,11 +893,11 @@ impl Reader<'_> {
             },
             "grpSp" => {
                 let mut children = Vec::new();
-                for (child_index, child) in element.children.iter().enumerate() {
+                for child in &element.children {
                     let child_location = match location {
                         Location::Shape { container, .. } => Location::Shape {
                             container,
-                            index: child_index,
+                            index: self.next_shape,
                         },
                         other => other,
                     };
@@ -899,19 +926,15 @@ impl Reader<'_> {
             },
             "graphicFrame" => {
                 let Some(frame) = self.graphic_frame(element, owner, location, id, context)? else {
+                    self.next_shape = ordinal;
+                    if let Some(props) = c_nv_pr {
+                        self.click_details(owner, props, None, location, site);
+                    }
                     return Ok(None);
                 };
                 frame
             },
-            "contentPart" => {
-                self.issue(Subject::Ink, Effect::NotRead, location);
-                return Ok(None);
-            },
-            "nvGrpSpPr" | "grpSpPr" | "extLst" => return Ok(None),
-            _ => {
-                self.issue(Subject::Other, Effect::NotRead, location);
-                return Ok(None);
-            },
+            _ => unreachable!("drawing families checked above"),
         };
         shape.name = c_nv_pr.and_then(|c| c.attr("name")).map(str::to_owned);
         shape.description = c_nv_pr.and_then(|c| c.attr("descr")).map(str::to_owned);
@@ -1056,10 +1079,17 @@ impl Reader<'_> {
                                 let site = match location {
                                     Location::Shape {
                                         container: Container::Slide(slide),
-                                        ..
+                                        index,
                                     } => Some(ClickSite {
                                         cell: Some((converted.rows.len(), cells.len())),
-                                        ..ClickSite::shape(slide, id)
+                                        ..ClickSite::shape(
+                                            slide,
+                                            if self.actions.is_some() {
+                                                index as u32
+                                            } else {
+                                                id
+                                            },
+                                        )
                                     }),
                                     _ => None,
                                 };
@@ -1218,6 +1248,13 @@ impl Reader<'_> {
         };
         let mut shapes = Vec::new();
         for element in &tree.children {
+            let location = match location {
+                Location::Shape { container, .. } => Location::Shape {
+                    container,
+                    index: self.next_shape,
+                },
+                other => other,
+            };
             if let Some(shape) = self.shape(element, &drawing.name, location, None, context, 1)? {
                 shapes.push(shape);
             }
