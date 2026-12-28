@@ -2,22 +2,23 @@
 
 pub(super) mod compatibility;
 pub(super) mod external;
+mod insert;
+mod width;
+use width::{twips, width_is};
 
 use super::{Edit, Error, PARAGRAPH_REVISIONS, Refusal, Result, papx_body_without};
 use crate::parts::styles::StyleSheet;
 use crate::parts::tap::{
     BorderStyle, BorderType, CellProperties, CellShading, TableJustification, TableProperties,
-    TableWidth, TextDirection, VerticalAlignment, VerticalMergeStatus, WidthType,
+    TextDirection, VerticalAlignment, VerticalMergeStatus, WidthType,
 };
 use crate::parts::tap_parser::TapParser;
 use crate::sprm::Grpprl;
 use crate::sprm_operations as op;
 use crate::writer::tap::{append_full_border, append_shading};
 
-/// Direct properties on one row mark. Distances are in twips. Side masks
-/// use top, left, bottom and right in the four low bits. For borders the
-/// next two bits select the down and up diagonals of a cell or the inside
-/// horizontal and vertical borders of a table.
+/// Direct row-mark properties in twips. Side bits select top, left, bottom,
+/// right, then diagonal down and up or inside horizontal and vertical.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TableValue {
@@ -33,6 +34,8 @@ pub enum TableValue {
     NoWrap(bool),
     /// Cell width or preferred table width.
     Width(i16),
+    /// Preferred table width in fiftieths of a percent.
+    PercentWidth(i16),
     /// Cell margins or row defaults.
     Padding(u8, i16),
     /// Cell or table borders.
@@ -45,6 +48,8 @@ pub enum TableValue {
     CantSplit(bool),
     /// Logical table alignment.
     Align(TableJustification),
+    /// Automatically resize columns to fit their contents.
+    AutoFit(bool),
     /// Preferred table indent.
     Indent(i16),
     /// Cell spacing.
@@ -229,32 +234,6 @@ fn shade(
     Ok(())
 }
 
-fn twips(n: i16) -> TableWidth {
-    TableWidth {
-        width_type: WidthType::Twips,
-        value: n,
-    }
-}
-
-fn width_is(tap: &TableProperties, column: Option<u8>, width: i16) -> bool {
-    let (preferred, first, last) = match column {
-        Some(i) => {
-            let i = usize::from(i);
-            (tap.cell_properties[i].preferred_width, i, i + 1)
-        },
-        None => (tap.preferred_width, 0, tap.cell_count),
-    };
-    if let Some(p) = preferred {
-        return p == twips(width);
-    }
-    tap.cell_boundaries.get(last).is_some_and(|&edge| {
-        // A table's derived total can differ slightly across rows due to
-        // rounding. Explicit preferences and individual cells are exact.
-        let actual = i32::from(edge) - i32::from(tap.cell_boundaries[first]);
-        actual.abs_diff(i32::from(width)) <= if column.is_none() { 2 } else { 0 }
-    })
-}
-
 fn padding_matches(cell: &CellProperties, mask: u8, width: i16) -> bool {
     [
         cell.padding_top,
@@ -328,9 +307,11 @@ fn same_value(
         V::Header(b) => tap.is_header_row == b,
         V::CantSplit(b) => tap.allow_row_break != b,
         V::Align(a) => tap.justification == a,
+        V::AutoFit(b) => tap.auto_fit == b,
         V::Indent(i) => tap.preferred_indent == Some(twips(i)),
         V::CellSpacing(n) => tap.cell_spacing.map_or(0, |v| i32::from(v.width)) == i32::from(n),
         V::Width(w) if w > 0 => width_is(tap, None, w),
+        V::PercentWidth(w) => tap.preferred_width == Some(width::percentage(w)),
         V::Columns(ref widths) if widths.len() == tap.cell_count => tap
             .cell_boundaries
             .windows(2)
@@ -378,6 +359,7 @@ fn table_borders(tap: &TableProperties) -> [Option<BorderStyle>; 6] {
 fn overlaps(a: &TableValue, b: &TableValue) -> bool {
     use TableValue as V;
     match (a, b) {
+        (V::Width(_), V::PercentWidth(_)) | (V::PercentWidth(_), V::Width(_)) => true,
         (V::Border(a, _), V::Border(b, _)) | (V::Padding(a, _), V::Padding(b, _)) => a & b != 0,
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
@@ -652,6 +634,10 @@ fn format_copy(
                 put(&mut body, op::SPRM_T_F_CANT_SPLIT90, &[], &[b.into()])?;
                 put(&mut body, op::SPRM_T_F_CANT_SPLIT, &[], &[b.into()])?;
             },
+            (None, &V::PercentWidth(w @ 0..=30000)) => {
+                let [lo, hi] = w.to_le_bytes();
+                put(&mut body, op::SPRM_T_TABLE_WIDTH, &[], &[2, lo, hi])?
+            },
             (None, &V::Width(1..=31680)) => {
                 put(&mut body, op::SPRM_T_TABLE_WIDTH, &[], &[3, lo, hi])?
             },
@@ -678,12 +664,11 @@ fn format_copy(
                 put(&mut body, op::SPRM_T_DXA_LEFT, &[], &left.to_le_bytes())?;
                 put(&mut body, op::SPRM_T_WIDTH_INDENT, &[], &[3, lo, hi])?;
             },
-            (None, &V::CellSpacing(_)) => put(
-                &mut body,
-                op::SPRM_T_CELL_SPACING_DEFAULT,
-                &[],
-                &[0, 1, 15, 3, lo, hi],
-            )?,
+            (None, &V::CellSpacing(_)) => {
+                let code = op::SPRM_T_CELL_SPACING_DEFAULT;
+                put(&mut body, code, &[], &[0, 1, 15, 3, lo, hi])?;
+            },
+            (None, &V::AutoFit(b)) => put(&mut body, op::SPRM_T_F_AUTOFIT, &[], &[b.into()])?,
             (None, &V::Style(id)) => put(&mut body, op::SPRM_T_ISTD, &[], &id.to_le_bytes())?,
             (None, &V::Align(v)) => {
                 let physical = if tap.right_to_left {
