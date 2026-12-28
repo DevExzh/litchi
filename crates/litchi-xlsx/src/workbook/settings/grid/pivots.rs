@@ -34,6 +34,13 @@ impl Shift<'_> {
         let selected = ctx.catalog[ctx.index];
         let reason = "cell shift intersects a pivot source";
         let check = |sheet: &str, range: Rect| {
+            if !ctx
+                .catalog
+                .iter()
+                .any(|s| crate::sheet::equivalent(s, sheet))
+            {
+                return Err(bad());
+            }
             if crate::sheet::equivalent(selected, sheet) {
                 self.check_pivot(range, reason)
             } else {
@@ -54,10 +61,10 @@ impl Shift<'_> {
             .iter()
             .filter(|n| crate::sheet::equivalent(&n.name, name))
         {
-            let Expr::Reference(r) = text::parse(&entry.reference).map_err(|_| bad())? else {
+            let Expr::Reference(ref r) = text::parse(&entry.reference).map_err(|_| bad())? else {
                 return Err(bad());
             };
-            let SheetScope::Sheet(sheet) = r.scope else {
+            let SheetScope::Sheet(sheet) = &r.scope else {
                 return Err(bad());
             };
             let (a, b) = match r.target {
@@ -69,7 +76,7 @@ impl Shift<'_> {
                 return Err(bad());
             }
             check(
-                &sheet,
+                sheet,
                 Rect::at(a.row, a.column, b.row + 1, b.column + 1).map_err(|_| bad())?,
             )?;
             found = true;
@@ -89,4 +96,38 @@ impl Shift<'_> {
         }
         found.then_some(()).ok_or_else(bad)
     }
+}
+
+#[test]
+fn named_cache_source_is_bound_to_its_actual_sheet() {
+    let package = crate::Package::from_bytes(include_bytes!(
+        "../../../../../../test-data/ooxml/defined-names/chart-usershape.xlsx"
+    ))
+    .unwrap();
+    let book = package.workbook_ref();
+    let check = |index, name: &str| {
+        let context = super::markup::Context {
+            book,
+            index,
+            catalog: vec!["Data", "Other"],
+        };
+        let shift = Shift {
+            context: Some(&context),
+            live: &[],
+            cuts: &[],
+            band: Some(Rect::from_a1("A1").unwrap()),
+            first_cut: 0,
+            at: 0,
+            count: 1,
+            rows: true,
+            insert: false,
+        };
+        let xml = format!(
+            r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheSource type="worksheet"><worksheetSource name="{name}"/></cacheSource></pivotCacheDefinition>"#
+        );
+        shift.pivot_source(xml.as_bytes())
+    };
+    assert!(check(0, "Label").is_ok());
+    assert!(check(1, "Label").is_err());
+    assert!(check(1, "Missing").is_err());
 }
