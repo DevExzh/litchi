@@ -6,6 +6,8 @@ pub use connector::Connector;
 mod formatting;
 pub(super) mod frame;
 pub use frame::PictureSource;
+pub(super) mod links;
+mod merge;
 mod page;
 pub use page::PageSettings;
 mod table;
@@ -163,6 +165,13 @@ pub enum Change {
         /// Changes to its endpoints or label.
         connector: Box<Connector>,
     },
+    /// Combine a rectangular region without discarding the covered cells' content.
+    MergeCells {
+        /// Upper left cell.
+        target: StoryRef,
+        /// Column and row counts, including the anchor.
+        span: [u16; 2],
+    },
     /// Change one frame's table or one cell. Widths are comma-separated ODF lengths.
     SetTableProperties {
         /// The table frame, optionally with a cell position.
@@ -188,6 +197,17 @@ pub enum Change {
         /// The new text; `\n` is a line break, `\t` a tab.
         text: String,
     },
+    /// Insert an independent text span in a paragraph.
+    InsertRun {
+        /// The story.
+        story: StoryRef,
+        /// Zero-based paragraph position.
+        paragraph: usize,
+        /// Zero-based insertion position among runs.
+        index: usize,
+        /// The new text.
+        text: String,
+    },
     /// Replace one run's content with plain text.
     SetRunText {
         /// The story.
@@ -197,6 +217,19 @@ pub enum Change {
         /// Zero-based run position.
         run: usize,
         /// The new text.
+        text: String,
+    },
+    /// Replace one matched piece of a link or its surrounding inline text.
+    SetLinkPiece {
+        /// The story.
+        story: StoryRef,
+        /// Zero-based paragraph position.
+        paragraph: usize,
+        /// Zero-based inline run.
+        run: usize,
+        /// Position in the run's text pieces, including controls.
+        piece: usize,
+        /// Plain replacement text for that piece.
         text: String,
     },
     /// Replace the displayed text of one field run (`text:page-number`,
@@ -290,7 +323,7 @@ pub enum Change {
         /// Presentation attributes and their XML lexical values.
         properties: Vec<(super::ShowAttribute, String)>,
     },
-    /// Replace a picture's accessible title or its description when no title exists.
+    /// Replace a picture's alternative text, preserving its separate title.
     SetPictureAlt {
         /// The picture frame.
         object: ObjectRef,
@@ -329,7 +362,7 @@ pub enum Change {
         /// A `draw:transform` that states the position in place of `svg:x`
         /// and `svg:y`.
         transform: Option<String>,
-        /// Accessible title.
+        /// Accessible description.
         alt: Option<String>,
         /// Package reference or inline binary data.
         source: PictureSource,
@@ -497,21 +530,21 @@ impl Plan {
     }
 
     /// Assemble the changed text.
-    pub(crate) fn assemble(&self, xml: &str) -> String {
-        let added: usize = self
-            .edits
-            .iter()
-            .map(|(_, fragment)| fragment.bytes(xml).len())
-            .sum();
+    pub(crate) fn assemble(
+        &self,
+        xml: &str,
+        joins: &mut crate::core::xml_splice::TextJoins,
+    ) -> Result<String> {
+        let added: usize = self.edits.iter().map(|(_, f)| f.bytes(xml).len()).sum();
         let mut out = String::with_capacity(xml.len() + added);
         let mut cursor = 0;
         for (range, fragment) in &self.edits {
-            out.push_str(&xml[cursor..range.start]);
-            out.push_str(fragment.bytes(xml));
+            joins.push_str(&mut out, &xml[cursor..range.start]);
+            joins.push_str(&mut out, fragment.bytes(xml));
             cursor = range.end;
         }
-        out.push_str(&xml[cursor..]);
-        out
+        joins.push_str(&mut out, &xml[cursor..]);
+        joins.finish_string(out)
     }
 }
 
@@ -557,6 +590,7 @@ struct Planner<'a> {
     names: Vec<String>,
     /// Character formatting staged per formatted node.
     formats: Formats,
+    links: std::collections::HashMap<usize, links::Edit<'a>>,
     drawings: Vec<&'a Change>,
     tables: Vec<&'a Change>,
 }
@@ -575,6 +609,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         connector_ids: None,
         names: Vec::new(),
         formats: Formats::default(),
+        links: Default::default(),
         drawings: Vec::new(),
         tables: Vec::new(),
     };
@@ -582,14 +617,34 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         planner.change(change)?;
     }
     planner.finish_formats(changes)?;
+    planner.finish_links()?;
     let mut edits = planner.edits;
+    let mut cursor = crate::attributes::Cursor::new(xml);
     for (_, (range, attributes)) in planner.tags {
         let raw = planner
             .style_tags
             .get(range.start)
             .unwrap_or(&xml[range.clone()]);
-        let tag = StartTag::parse(raw)?;
-        let rewritten = tag.write(&attributes, raw.ends_with("/>"), false);
+        let rewritten = if let [(key, Some(name))] = attributes.as_slice()
+            && let Some(prefix) = key.strip_suffix(":style-name")
+            && scene.prefixes.text.as_deref() == Some(prefix)
+        {
+            // The original paragraph or span can spell its text style
+            // with a locally bound alias, just like a formatted link.
+            let mut scope = cursor.before(range.start)?;
+            scope.enter(raw);
+            let mut tag = raw.to_owned();
+            scope.set(
+                &mut tag,
+                litchi_odf_common::namespace::TEXTNS,
+                prefix,
+                "style-name",
+                Some(name),
+            );
+            tag
+        } else {
+            StartTag::parse(raw)?.write(&attributes, raw.ends_with("/>"), false)
+        };
         if rewritten != raw {
             // Self-closing shapes and presentation settings are complete elements.
             let fragment = if raw.ends_with("/>") {
@@ -642,6 +697,17 @@ impl<'a> Planner<'a> {
         self.prefix(self.scene.prefixes.text.as_ref(), "text")
     }
 
+    // A paragraph or span is already known to be a text element.
+    // Its own prefix stays valid even when the root prefix is masked.
+    fn inline_prefix(&self, tag: &Range<usize>) -> Result<&'a str> {
+        let root = self.text_prefix()?;
+        Ok(self.xml[tag.clone()]
+            .get(1..)
+            .and_then(|raw| raw.split_ascii_whitespace().next())
+            .and_then(|name| name.split_once(':'))
+            .map_or(root, |(prefix, _)| prefix))
+    }
+
     fn page(&self, page: usize) -> Result<&'a Page> {
         self.scene.pages.get(page).ok_or_else(|| missing("page"))
     }
@@ -691,12 +757,26 @@ impl<'a> Planner<'a> {
                 paragraph,
                 text,
             } => self.set_paragraph_text(story, *paragraph, text),
+            Change::MergeCells { target, span } => self.merge_cells(target, *span),
+            Change::InsertRun {
+                story,
+                paragraph,
+                index,
+                text,
+            } => self.insert_run(story, *paragraph, *index, text),
             Change::SetRunText {
                 story,
                 paragraph,
                 run,
                 text,
             } => self.set_run_text(story, *paragraph, *run, text),
+            Change::SetLinkPiece {
+                story,
+                paragraph,
+                run,
+                piece,
+                text,
+            } => self.set_piece(story, *paragraph, *run, *piece, text),
             Change::SetFieldText {
                 story,
                 paragraph,
@@ -766,8 +846,7 @@ impl<'a> Planner<'a> {
                         "picture alt text requires an image and no outer whitespace",
                     ));
                 }
-                let desc = frame.title().is_none() && frame.description().is_some();
-                self.frame_title(frame, alt, desc)
+                self.frame_title(frame, alt, true)
             },
             Change::SetPageName { page, name } => self.set_page_name(*page, name),
             Change::InsertPicture {
@@ -808,7 +887,14 @@ impl<'a> Planner<'a> {
                 run,
                 href,
                 title,
-            } => self.set_run_link(story, *paragraph, *run, href.as_deref(), title.as_ref()),
+            } => self.link_run(
+                story,
+                *paragraph,
+                *run,
+                href.as_deref(),
+                title.as_ref().map(|s| s.as_deref()),
+                false,
+            ),
             Change::SetShapeClick { object, click } => self.set_shape_click(object, click.as_ref()),
             Change::LinkRun {
                 story,
@@ -816,7 +902,14 @@ impl<'a> Planner<'a> {
                 run,
                 href,
                 title,
-            } => self.link_run(story, *paragraph, *run, href, title.as_deref()),
+            } => self.link_run(
+                story,
+                *paragraph,
+                *run,
+                Some(href),
+                Some(title.as_deref()),
+                true,
+            ),
             Change::InsertLineBreak { story, paragraph } => {
                 self.insert_line_break(story, *paragraph)
             },
@@ -857,97 +950,6 @@ impl<'a> Planner<'a> {
             .find('>')
             .ok_or_else(|| invalid("ODP content root is malformed"))?;
         StartTag::parse(&self.xml[cursor..=cursor + end])
-    }
-
-    /// The prefix the content root binds to `uri`.
-    fn root_prefix(&self, uri: &str, _namespace: &str) -> Result<String> {
-        self.root_tag()?
-            .prefix_of(uri)
-            .map(str::to_owned)
-            .ok_or_else(|| unsupported("the ODP content root does not bind the namespace"))
-    }
-
-    fn set_run_link(
-        &mut self,
-        story: &StoryRef,
-        paragraph: usize,
-        run: usize,
-        href: Option<&str>,
-        title: Option<&Option<String>>,
-    ) -> Result<()> {
-        let paragraph = self.paragraph(story, paragraph)?;
-        let run = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
-        if run.kind != RunKind::Link {
-            return Err(unsupported("the ODP run is not a hyperlink"));
-        }
-        let Some(href) = href else {
-            // Unwrap: delete the start and end tags, keep the content.
-            if run.content.is_empty() && run.start_tag.end == run.range.end {
-                self.push(run.range.clone(), Fragment::Delete);
-                return Ok(());
-            }
-            self.push(run.start_tag.clone(), Fragment::Delete);
-            self.push(run.content.end..run.range.end, Fragment::Delete);
-            return Ok(());
-        };
-        let raw = &self.xml[run.start_tag.clone()];
-        let tag = StartTag::parse(raw)?;
-        let href_key = match tag.key_of_local("href") {
-            Some(key) => key.to_owned(),
-            None => format!(
-                "{}:href",
-                self.root_prefix("http://www.w3.org/1999/xlink", "XLink")?
-            ),
-        };
-        if run.href.as_deref() != Some(href) {
-            self.tag(&run.start_tag.clone(), href_key, Some(href.to_owned()));
-        }
-        if let Some(title) = title {
-            let current = super::parts::link_title(self.xml, run);
-            if current.as_ref() != title.as_ref() {
-                let key = match tag.key_of_local("title") {
-                    Some(key) => key.to_owned(),
-                    None => format!(
-                        "{}:title",
-                        self.prefix(self.scene.prefixes.office.as_ref(), "office")?
-                    ),
-                };
-                self.tag(&run.start_tag.clone(), key, title.clone());
-            }
-        }
-        Ok(())
-    }
-
-    fn link_run(
-        &mut self,
-        story: &StoryRef,
-        paragraph: usize,
-        run: usize,
-        href: &str,
-        title: Option<&str>,
-    ) -> Result<()> {
-        let paragraph = self.paragraph(story, paragraph)?;
-        let run = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
-        if !matches!(run.kind, RunKind::Text | RunKind::Span) {
-            return Err(unsupported(
-                "only a plain-text or span ODP run can become a hyperlink",
-            ));
-        }
-        let text = self.text_prefix()?;
-        let xlink = self.root_prefix("http://www.w3.org/1999/xlink", "XLink")?;
-        let mut open = format!(
-            "<{text}:a {xlink}:type=\"simple\" {xlink}:href=\"{}\"",
-            escape_attribute(href)
-        );
-        if let Some(title) = title {
-            let office = self.prefix(self.scene.prefixes.office.as_ref(), "office")?;
-            open.push_str(&format!(" {office}:title=\"{}\"", escape_attribute(title)));
-        }
-        open.push('>');
-        let range = run.range.clone();
-        let markup = format!("{open}{}</{text}:a>", &self.xml[range.clone()]);
-        self.push(range, Fragment::Markup(markup));
-        Ok(())
     }
 
     fn insert_line_break(&mut self, story: &StoryRef, paragraph: usize) -> Result<()> {
@@ -1055,7 +1057,7 @@ impl<'a> Planner<'a> {
         if let Some((_, name)) = paragraph.objects.first() {
             return Err(dropped(name));
         }
-        let prefix = self.text_prefix()?;
+        let prefix = self.inline_prefix(&paragraph.start_tag)?;
         let encoded = encode(prefix, text)?;
         self.replace_content(
             paragraph.range.clone(),
@@ -1116,24 +1118,35 @@ impl<'a> Planner<'a> {
         story: &StoryRef,
         index: usize,
         run: usize,
-        text: &str,
+        text: &'a str,
     ) -> Result<()> {
         let paragraph = self.paragraph(story, index)?;
         let selected = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
         if selected.text == text {
             return Ok(());
         }
+        if selected.kind == RunKind::Link {
+            self.link_edit(selected)?.replacement = Some(text);
+            return Ok(());
+        }
+        let content = &selected.content;
         if let Some((_, name)) = paragraph
             .objects
             .iter()
-            .find(|(start, _)| selected.content.contains(start))
+            .find(|(start, _)| content.contains(start))
         {
             return Err(dropped(name));
         }
-        let prefix = self.text_prefix()?;
+        let tag = if selected.kind == RunKind::Text {
+            &paragraph.start_tag
+        } else {
+            &selected.start_tag
+        };
+        let prefix = self.inline_prefix(tag)?;
         let encoded = encode(prefix, text)?;
         match selected.kind {
-            RunKind::Span | RunKind::Link => {
+            RunKind::Link => unreachable!(),
+            RunKind::Span => {
                 let tag_end = if selected.content.start > selected.range.start {
                     selected.content.start
                 } else {
@@ -1187,9 +1200,11 @@ impl<'a> Planner<'a> {
             return Err(invalid("the ODP run is not a field"));
         }
         // A formatted field is the field element inside its span.
-        let (element, content) = match &selected.field {
-            Some(field) => (field.range.clone(), field.content.clone()),
-            None => (selected.range.clone(), selected.content.clone()),
+        let (element, content) = match &selected.wrapped {
+            Some(super::WrappedInline::Field { range, content }) => {
+                (range.clone(), content.clone())
+            },
+            _ => (selected.range.clone(), selected.content.clone()),
         };
         let tag_end = if content.start > element.start {
             content.start
