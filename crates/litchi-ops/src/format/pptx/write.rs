@@ -411,7 +411,7 @@ impl Pptx {
         request: &Request,
     ) -> Result<Commit> {
         self.write_admitted(target, &props, total, request)
-            .map_err(|err| request::alternate(&props, err))
+            .map_err(|err| request::alternate(props.iter().map(|(key, _)| key.as_str()), err))
     }
 
     fn write_admitted(

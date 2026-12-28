@@ -61,7 +61,10 @@ pub(in crate::format::pptx) fn frame_key(key: &str) -> &str {
 /// Only the owning setter knows which keys are still being applied.
 /// A whole drawing can move even when none of its properties are writable.
 /// A direct shape with alternate text can still change its frame and paint.
-pub(super) fn alternate(props: &Props<'_>, err: crate::Error) -> crate::Error {
+pub(super) fn alternate<'a>(
+    mut keys: impl Iterator<Item = &'a str>,
+    err: crate::Error,
+) -> crate::Error {
     let crate::error::Source::Pptx(litchi_pptx::Error::Refused(r)) = err.leaf() else {
         return err;
     };
@@ -97,7 +100,7 @@ pub(super) fn alternate(props: &Props<'_>, err: crate::Error) -> crate::Error {
             _ => true,
         }
     };
-    let Some(key) = props.iter().map(|(k, _)| k.as_str()).find(|k| rejected(k)) else {
+    let Some(key) = keys.find(|k| rejected(k)) else {
         return err;
     };
     error(Code::UnsupportedProperty, r.reason()).with_property_wire(key)
