@@ -161,6 +161,38 @@ pub struct Hyperlink {
     pub extension: Option<HyperlinkExtension>,
 }
 
+/// A real slide ID or the legacy one-based ordinal with an ID marker of 1.
+#[derive(Clone, Copy)]
+pub(crate) enum SlideAddress {
+    Id(u32),
+    Ordinal(usize),
+}
+
+impl Hyperlink {
+    pub(crate) fn slide_address(&self) -> Option<SlideAddress> {
+        if self
+            .extension
+            .as_ref()
+            .is_some_and(|e| e.location_is_named_show)
+            || self.target.as_ref().is_some_and(|s| !s.is_empty())
+        {
+            return None;
+        }
+        let mut fields = self.location.as_deref()?.split(',');
+        match fields.next()?.trim().parse::<u32>().ok()? {
+            1 => fields
+                .next()?
+                .trim()
+                .parse::<usize>()
+                .ok()?
+                .checked_sub(1)
+                .map(SlideAddress::Ordinal),
+            id @ 256..=0x7fff_ffff => Some(SlideAddress::Id(id)),
+            _ => None,
+        }
+    }
+}
+
 /// Hyperlink definitions resolved with their `PowerPoint` 9 extensions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Hyperlinks {

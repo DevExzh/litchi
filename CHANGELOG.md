@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Pages, Numbers and Keynote report damaged package members through `validate` and `view issues`. Matching assignments preserve package bytes, including Numbers values after type conversion. Cell comments clear independently and JSON views warn once when omitting unreadable chart font sizes.
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
 - XLSX dumps replay row and column bands, merges, notes, frozen panes, margins, print titles, page breaks, sheet protection, and supported filters, named ranges and validations. For external formulas, dumps warn and keep cached values when available. Best-effort batches accept long runs of plain cells.
@@ -919,12 +920,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Word opens converted DOC files with text boxes. DOCX conversions to DOC and RTF preserve automatic note reference sizes. DOC conversions keep paragraph mark formatting separate from footnote, endnote and comment references, even when a comment is the only reference. ODT tables share the space left after indentation among columns without widths. Conversion reports flag moved references and replaced custom note marks.
+- PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports name each affected frame or control when a sound is omitted and list playback settings such as trim and volume that cannot be preserved.
 - Row and column edits in XLS and XLSX now keep merged cells and references at the last row or column aligned with Excel, and undo restores the original XLS ranges.
 - Removing a DOCX section break preserves inherited headers and footers. Batches edit fields and insert paragraphs faster, keep list numbering on replay and retain valid edits when the final section cannot be removed. Warnings identify blocked text boxes and distinct watermarks.
 - Excel opens XLSB files with `IFERROR` and `CHOOSE` and recalculates `COLUMN`, `CELL` and `SUMPRODUCT` correctly. Litchi reads nested choices and Excel array formulas, and setting the same formula again repairs older files while preserving valid references.
 - XLS, XLSX and XLSB check new and changed conditional formatting and validation formulas for errors that prevent Excel from opening a workbook. Unrelated edits preserve existing formulas. Conversions report omitted rules.
 
 - Microsoft PowerPoint opens PPT files after a slide with speaker notes is removed. Removing a slide now also removes its notes page and the links that only those notes used. To repair a file from an older version, change anything on one of its slides.
+- Deleting a PPT slide removes it from custom shows. Links follow slides through moves and copies, and a replacement slide cannot inherit a deleted slide’s incoming links. An atomic batch can remove or retarget those links in either order. Hyperlink selectors skip links that were already broken.
 - DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
 - DOC edits change the paragraph that the path names when a section break stands directly before an earlier table. They removed, moved or formatted the paragraph behind it. Swapping two paragraphs leaves the breaks of their sections in place. Swapping or moving a paragraph next to a table puts it on the side of the table that the command names.
 - DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.

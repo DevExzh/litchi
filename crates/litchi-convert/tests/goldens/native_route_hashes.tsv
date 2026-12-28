@@ -38,8 +38,8 @@ docx	doc	word-visual-objects	177664	129dbd5e175ab19f
 ppt	pptx	powerpoint-encrypted	error	cannot read the Ppt source
 ppt	pptx	powerpoint-fonts-math-handout	42851	e7e20c91681b684e
 ppt	pptx	powerpoint-master-motion	1142704	3a0b712912b96ae8
-ppt	pptx	powerpoint-media-objects	51633	db74b0ae3e60d049
-ppt	pptx	powerpoint-modern-media	239136	2600d87b861fd9fe
+ppt	pptx	powerpoint-media-objects	51782	3dd1aa85b59f4774
+ppt	pptx	powerpoint-modern-media	239285	9293333f84afb29c
 ppt	pptx	powerpoint-navigation-review	25320	d500a6162706d8b5
 ppt	pptx	powerpoint-passive-macro	13636	30747158b33cf469
 ppt	pptx	powerpoint-text-table	21047	f0b24ea60ea09bbd
@@ -48,12 +48,12 @@ pptx	ppt	powerpoint-encrypted	error	the source is encrypted and requires a passw
 pptx	ppt	powerpoint-fonts-math-handout	117248	7653c36d17ab4b6d
 pptx	ppt	powerpoint-ink-replay	12288	cc641205a5092c45
 pptx	ppt	powerpoint-ink-stroke	12288	941b6b78a25fbf65
-pptx	ppt	powerpoint-master-motion	300544	7129a3b0d741dacb
-pptx	ppt	powerpoint-media-objects	33792	5f4d084d976e94a0
-pptx	ppt	powerpoint-modern-media	214528	de798018c6fcd296
-pptx	ppt	powerpoint-navigation-review	23552	886c89ed0dba3647
+pptx	ppt	powerpoint-master-motion	300544	f5154cf28625027d
+pptx	ppt	powerpoint-media-objects	232448	217d131134fd68ba
+pptx	ppt	powerpoint-modern-media	412672	c454e693316577f0
+pptx	ppt	powerpoint-navigation-review	23552	e42fc9059ef893cd
 pptx	ppt	powerpoint-text-table	19968	3e6190422fb92760
-pptx	ppt	powerpoint-visual-objects	121344	c025286364743aaf
+pptx	ppt	powerpoint-visual-objects	121344	85883e82c64ef59d
 xls	xlsb	excel-chart-families	64451	b3cafa8381482718
 xls	xlsb	excel-conditional-drawings	7919	a6f7a09089970eb5
 xls	xlsb	excel-connections	6778	087460c6ed03ff7b

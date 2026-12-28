@@ -29,6 +29,7 @@
 mod chart_part;
 mod model;
 mod reader;
+mod sounds;
 mod text;
 mod tree;
 mod writer;
@@ -38,8 +39,9 @@ mod tests;
 
 pub use model::*;
 pub(crate) use reader::placeholder_family;
-pub use reader::{adjust_hsl, read, read_slide_content};
-pub use writer::{assemble, write};
+pub use reader::{adjust_hsl, read, read_slide_content, read_slide_content_with_media};
+pub use sounds::{MediaAssets, SoundCue, SoundTrigger};
+pub use writer::{assemble, assemble_with_media, write};
 
 /// DrawingML chart data and appearance for native chart frames.
 pub use litchi_drawingml::chart::{authoring as chart, types::LegendPosition};

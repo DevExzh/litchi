@@ -26,6 +26,8 @@ pub(super) fn tag_version(mut payload: &[u8]) -> Option<u8> {
 
 #[derive(Default)]
 struct Uses {
+    navigation: super::navigation::Navigation,
+    owner: u32,
     objects: HashSet<u32>,
     links: HashSet<u32>,
     sounds: HashSet<u32>,
@@ -34,12 +36,28 @@ struct Uses {
 }
 
 impl Uses {
+    fn action(&mut self, data: &[u8], known: bool) -> Result<()> {
+        let id = read_payload_u32(data, 4)?;
+        self.links.insert(id);
+        self.sounds.insert(read_payload_u32(data, 0)?);
+        // Keep the object and sound references even for opaque actions.
+        if known {
+            self.navigation.observe(id, data, self.owner);
+        }
+        Ok(())
+    }
+
     fn outline(&mut self, record: &crate::Record) -> Result<()> {
         if record.record_type == T::InteractiveInfo {
             for atom in &record.children {
                 if atom.record_type == T::InteractiveInfoAtom {
-                    self.links.insert(read_payload_u32(&atom.data, 4)?);
-                    self.sounds.insert(read_payload_u32(&atom.data, 0)?);
+                    self.action(
+                        &atom.data,
+                        record.version == 15
+                            && record.instance <= 1
+                            && atom.version == 0
+                            && atom.instance == 0,
+                    )?;
                 }
             }
         }
@@ -60,11 +78,7 @@ impl Uses {
                 self.objects.insert(read_payload_u32(data, 0)?);
                 return Ok(());
             },
-            T::InteractiveInfoAtom => {
-                self.sounds.insert(read_payload_u32(data, 0)?);
-                self.links.insert(read_payload_u32(data, 4)?);
-                return Ok(());
-            },
+            T::InteractiveInfoAtom => return self.action(data, false),
             T::SSSlideInfoAtom => {
                 self.sounds.insert(read_payload_u32(data, 4)?);
                 return Ok(());
@@ -111,14 +125,69 @@ impl Uses {
         }
 
         for child in wire::children(record)? {
-            self.scan(child?, depth - 1)?;
+            let child = child?;
+            if depth > 1
+                && ty == T::InteractiveInfo.as_u16()
+                && wire::record_type(child)? == T::InteractiveInfoAtom.as_u16()
+            {
+                self.action(
+                    wire::payload(child)?,
+                    matches!(record[..2], [15 | 31, 0]) && child[..2] == [0, 0],
+                )?;
+            } else {
+                self.scan(child, depth - 1)?;
+            }
         }
         Ok(())
     }
 }
 
+/// Visit only the final live pages of a batch. In particular, an earlier
+/// persisted copy of a removed page cannot keep a hyperlink alive.
+pub(super) fn surviving_actions(
+    view: &crate::Presentation,
+    navigation: super::navigation::Navigation,
+) -> Result<super::navigation::Navigation> {
+    let mut live = Uses {
+        navigation,
+        ..Uses::default()
+    };
+    let doc = view.live_document_ref()?;
+    let depth = view.source_limits().max_depth().min(64);
+    for list in &doc.children {
+        if list.record_type != T::SlideListWithText {
+            continue;
+        }
+        for r in &list.children {
+            if r.record_type == T::SlidePersistAtom {
+                live.owner = read_payload_u32(&r.data, 0)?;
+                live.scan(view.record_bytes_in_snapshot(live.owner)?, depth)?;
+            } else {
+                live.outline(r)?;
+            }
+        }
+    }
+    if let Some(info) = doc.extract_document_info() {
+        for id in [
+            info.notes_master_persist_id_ref,
+            info.handout_master_persist_id_ref,
+        ] {
+            if id != 0
+                && let Ok(page) = view.record_bytes_in_snapshot(id)
+            {
+                live.owner = id;
+                live.scan(page, depth)?;
+            }
+        }
+    }
+    Ok(live.navigation)
+}
+
 impl Transaction {
-    pub(crate) fn release_objects(&mut self) -> Result<()> {
+    pub(crate) fn release_objects(
+        &mut self,
+        removals: Option<(&mut super::navigation::SlideRemovals, usize)>,
+    ) -> Result<()> {
         let doc = &self.working.document;
         if self.working.has_signature
             || (!self.document.is_changed() && self.working.bytes() == self.source.bytes())
@@ -126,16 +195,23 @@ impl Transaction {
             return Ok(());
         }
         let mut editor = None;
-        let notes = self.without_orphaned_notes(&mut editor)?;
+        let mut cleanup = self.without_orphaned_notes(&mut editor)?;
+        let mut navigation = self.navigation()?;
+        if let Some((checks, item)) = removals {
+            checks.defer(&mut navigation, item);
+        }
         if !doc
             .record()
             .children
             .iter()
             .any(|r| matches!(r.record_type, T::ExObjList | T::SoundCollection))
         {
-            return self.publish_cleanup(notes);
+            return self.publish_cleanup(cleanup);
         }
-        let mut live = Uses::default();
+        let mut live = Uses {
+            navigation,
+            ..Uses::default()
+        };
         let mut gone = Uses::default();
         let depth = self.working.limits.max_depth().min(64);
         let mut kept: HashSet<_> = self
@@ -150,7 +226,7 @@ impl Transaction {
         if let Some(info) = doc.record().extract_document_info() {
             kept.insert(info.notes_master_persist_id_ref);
         }
-        for list in wire::children(notes.as_deref().unwrap_or(doc.bytes()))? {
+        for list in wire::children(cleanup.as_deref().unwrap_or(doc.bytes()))? {
             let list = list?;
             if wire::record_type(list)? == T::SlideListWithText.as_u16()
                 && wire::record_instance(list)? == 2
@@ -167,6 +243,7 @@ impl Transaction {
         // have equal standing with those of slides already on disk.
         for change in &self.structural {
             if let StructuralChange::Insert(insert) = change {
+                live.owner = read_payload_u32(&insert.payload.group[0].data, 0)?;
                 for r in &insert.payload.group {
                     live.outline(r)?;
                 }
@@ -177,7 +254,8 @@ impl Transaction {
             None => super::records_of(&self.working)?,
         };
         let mut pages: Vec<_> = Vec::new();
-        for page in self.inserted_records.values() {
+        for (&id, page) in &self.inserted_records {
+            live.owner = id;
             live.scan(page, depth)?;
         }
         for id in editor.persist_ids() {
@@ -203,7 +281,8 @@ impl Transaction {
             let mut active = true;
             for r in &list.children {
                 if r.record_type == T::SlidePersistAtom && matches!(list.instance, 0 | 2) {
-                    active = kept.contains(&read_payload_u32(&r.data, 0)?);
+                    live.owner = read_payload_u32(&r.data, 0)?;
+                    active = kept.contains(&live.owner);
                 }
                 if active {
                     live.outline(r)?;
@@ -258,28 +337,31 @@ impl Transaction {
         // Most edits keep every reference on the page they change. Look
         // there first and at the other pages only for those still missing.
         pages.sort_by_key(|(id, _)| !touched.contains(id));
-        for (_, page) in pages {
-            if gone.objects.is_subset(&live.objects)
+        for (id, page) in pages {
+            live.owner = id;
+            if live.navigation.is_empty()
+                && gone.objects.is_subset(&live.objects)
                 && gone.links.is_subset(&live.links)
                 && gone.sounds.is_subset(&live.sounds)
             {
-                return self.publish_cleanup(notes);
+                return self.publish_cleanup(cleanup);
             }
             live.scan(page, depth)?;
         }
+        live.navigation.finish(doc, &mut cleanup)?;
         gone.objects.retain(|id| !live.objects.contains(id));
         gone.links.retain(|id| !live.links.contains(id));
         // Actions, animations and transitions refer directly to the sound
         // collection. A media object can also keep the same sound alive.
         let mut sounds = gone.sounds;
         if gone.objects.is_empty() && gone.links.is_empty() && sounds.is_empty() {
-            return self.publish_cleanup(notes);
+            return self.publish_cleanup(cleanup);
         }
         let mut removed = BTreeSet::new();
         let mut retained = HashSet::new();
         let mut tips = HashSet::new();
         let before = doc.bytes();
-        let mut after = filter(notes.as_deref().unwrap_or(before), &mut |r| {
+        let mut after = filter(cleanup.as_deref().unwrap_or(before), &mut |r| {
             if wire::record_type(r)? != T::ExObjList.as_u16() {
                 return Ok(None);
             }
@@ -307,7 +389,7 @@ impl Transaction {
             })?;
             Ok(list.map(|list| if list.len() == 20 { Vec::new() } else { list }))
         })?;
-        after = after.or(notes);
+        after = after.or(cleanup);
         sounds.retain(|id| !live.sounds.contains(id));
         if (!tips.is_empty() || !sounds.is_empty())
             && let Some(cleaned) =
@@ -365,7 +447,7 @@ impl Transaction {
 }
 
 // (ExObjId, optional storage persist ID, optional embedded sound ID)
-fn definition(entry: &[u8]) -> Option<(u32, u32, u32)> {
+pub(super) fn definition(entry: &[u8]) -> Option<(u32, u32, u32)> {
     let ty = T::from(wire::record_type(entry).ok()?);
     if !matches!(
         ty,
