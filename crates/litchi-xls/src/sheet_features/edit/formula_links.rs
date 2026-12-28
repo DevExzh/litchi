@@ -562,6 +562,7 @@ impl FormulaReplay {
             required.clear();
         }
         if links.encode(sheet, expr).is_ok()
+            && original_names_match(links, cell)
             && links.required.iter().flatten().copied().all(available)
         {
             return true;
@@ -577,4 +578,33 @@ impl FormulaReplay {
     pub fn references_sheets(&self) -> bool {
         self.0.xti.iter().any(|entry| entry[1] != 0xfffe)
     }
+}
+
+/// A bare PtgName can point past a local declaration to the workbook
+/// declaration. Replaying just its spelling would silently change the value.
+fn original_names_match(links: &CellLinks, cell: &crate::Cell) -> bool {
+    let names = &links.source.names;
+    let current = NameScope::Sheet(links.sheet);
+    if !links
+        .required
+        .iter()
+        .flatten()
+        .any(|&i| names.entries()[i].scope == current)
+    {
+        return true;
+    }
+    let Some(tokens) = cell.expression_tokens() else {
+        return false;
+    };
+    let mut matches = true;
+    crate::formula_metadata::visit_formula_names(tokens, 0x0006, &mut |xti, n| {
+        if xti.is_none()
+            && let Some(binding) = names.indexed((n as usize).wrapping_sub(1))
+            && !binding.kind.is_procedure()
+        {
+            matches &= names.lookup_biff(&binding.spelling, current, true) == Some(binding);
+        }
+    })
+    .is_ok()
+        && matches
 }

@@ -344,6 +344,17 @@ impl Cell {
         })
     }
 
+    /// A shared cell stores a link instead of its expression.
+    pub(crate) fn expression_tokens(&self) -> Option<&[u8]> {
+        match self.formula.as_ref()?.bytes.as_ref()? {
+            FormulaBytes::Link {
+                template: Some(shared),
+                ..
+            } => Some(&shared.tokens),
+            _ => self.formula_bytes(),
+        }
+    }
+
     /// Typed BIFF8 calculation flags and application cache for a formula read
     /// from a workbook.
     #[must_use]

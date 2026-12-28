@@ -268,3 +268,24 @@ fn unsupported_functions_do_not_suggest_a_different_reference() {
         );
     }
 }
+
+#[test]
+fn dump_keeps_the_cache_when_a_sheet_name_would_shadow_the_operand() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/biff8/shadowed-workbook-name.xls");
+    let file = open_bytes(std::fs::read(path).unwrap()).unwrap();
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        let cell = replay.file();
+        assert_eq!(property(cell, "/Data/A1", "formula"), None);
+        assert_eq!(text(cell, "/Data/A1"), "14");
+        assert_eq!(
+            property(cell, "/Other/A1", "formula"),
+            property(&file, "/Other/A1", "formula")
+        );
+    }
+}
