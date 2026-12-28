@@ -55,11 +55,11 @@ pub enum Kind {
 pub struct Data(Arc<Vec<u8>>);
 
 impl Data {
-    pub(super) fn from_shared(data: Arc<Vec<u8>>) -> Self {
+    pub(crate) fn from_shared(data: Arc<Vec<u8>>) -> Self {
         Self(data)
     }
 
-    pub(super) fn into_shared(self) -> Arc<Vec<u8>> {
+    pub(crate) fn into_shared(self) -> Arc<Vec<u8>> {
         self.0
     }
 

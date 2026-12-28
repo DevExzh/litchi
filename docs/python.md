@@ -103,6 +103,10 @@ clears a property, `Length` and `RGBColor` are typed values, text is coerced
 through the key's type (`"12pt"`, `"1F4E79"`), and any other type raises
 `PropertyError`.
 
+For spreadsheet cells, `{"value": 3}` stores a number and `{"value": "3"}`
+stores text. The [CLI's numeric inference](cli.md#spreadsheet-cell-values)
+applies only to command-line assignments.
+
 ```python
 import litchi_py
 from litchi_py import BatchMode, ElementKind, FileFormat, RGBColor

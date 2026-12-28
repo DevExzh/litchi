@@ -427,8 +427,8 @@
             "Percentage",
             "Unknown"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -1240,6 +1240,23 @@
         "border.color": {
           "type": "color",
           "colorContext": "spreadsheet",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date"
+          ],
+          "valueAliases": {
+            "bool": "boolean",
+            "num": "number",
+            "str": "string"
+          },
           "add": false,
           "set": true,
           "get": false

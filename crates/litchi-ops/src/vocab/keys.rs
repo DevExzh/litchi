@@ -9519,7 +9519,7 @@ pub mod range {
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `type` (enum), scoped to the `range` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const TYPE: PropKey<tokens::range::Type> = PropKey::new("type");
 
     /// `underline` (enum), scoped to the `range` element.
@@ -9527,7 +9527,7 @@ pub mod range {
     pub const UNDERLINE: PropKey<tokens::range::Underline> = PropKey::new("underline");
 
     /// `value` (scalar), scoped to the `range` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const VALUE: PropKey<AnyScalar> = PropKey::new("value");
 
     /// `alignment.horizontal` (enum), scoped to the `range` element.

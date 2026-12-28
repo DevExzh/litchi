@@ -222,7 +222,7 @@ fn pages_error(error: crate::format::iwork::LeafError) -> Error {
 /// The visible text of every Pages body paragraph, section by section,
 /// built once per handle.
 #[cfg(feature = "pages")]
-fn pages_paragraphs<'a>(
+pub(crate) fn pages_paragraphs<'a>(
     handle: &'a crate::format::iwork::Iwork,
     package: &litchi_pages::Package,
 ) -> Result<&'a [String]> {

@@ -84,10 +84,7 @@
       "reason": "this format has no package parts"
     },
     "validate": {
-      "supported": false,
-      "code": "unsupported_capability",
-      "followUp": "follow-up: an iWork package validator from the iWork owners",
-      "reason": "iWork packages are validated by their owners on open; no report-producing validator exists"
+      "supported": true
     },
     "add-part": {
       "supported": false,
@@ -116,10 +113,7 @@
       "supported": true
     },
     "issues": {
-      "supported": false,
-      "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "iWork packages have no structural validator for the issues view to render"
+      "supported": true
     },
     "forms": {
       "supported": false,
@@ -325,7 +319,7 @@
         "type": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "value": {
@@ -602,13 +596,6 @@
       "code": "unsupported_capability",
       "followUp": "a row and column move in `table::topology`",
       "reason": "a swap is two moves, and the leaf topology transaction does not reorder rows or columns; sheets and tables swap"
-    },
-    {
-      "subject": "view",
-      "mode": "issues",
-      "code": "unsupported_capability",
-      "followUp": "validate",
-      "reason": "iWork packages have no structural validator for the issues view to render"
     },
     {
       "subject": "view",

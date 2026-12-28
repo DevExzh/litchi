@@ -390,6 +390,67 @@ pub(crate) fn cell_scalar(key: &str, value: &PropValue<'_>) -> Result<CellScalar
         .map_err(|error| error.with_property_wire("value"))
 }
 
+#[cfg(feature = "keynote")]
+use litchi_keynote::slide::table::cells::{At, TableRead, Value as Stored};
+#[cfg(all(feature = "pages", not(feature = "keynote")))]
+use litchi_pages::table::{
+    format::At,
+    read::{TableRead, Value as Stored},
+};
+
+/// Direct paths consult the sparse table without expanding its empty rows.
+#[cfg(any(feature = "keynote", feature = "pages"))]
+pub(super) fn same_stored_cell(
+    read: &TableRead,
+    row: usize,
+    column: usize,
+    key: &str,
+    value: &PropValue<'_>,
+) -> bool {
+    if row >= read.row_count() as usize || column >= read.column_count() as usize {
+        return false;
+    }
+    let cell = read.table().stored_cell(At::new(row as u32, column as u32));
+    let kind = match cell.map(|cell| cell.value()) {
+        None | Some(Stored::Empty) => "empty",
+        Some(Stored::Number(_)) => "number",
+        Some(Stored::Boolean(_)) => "boolean",
+        Some(Stored::Text(_)) => "text",
+        _ => "other",
+    };
+    let shown = cell.map(|cell| cell.display_text()).unwrap_or_default();
+    matches_cell(Some(kind), &shown, key, value)
+}
+
+#[cfg(any(feature = "keynote", feature = "pages"))]
+pub(super) fn same_cell(node: &Node<'_>, key: &str, value: &PropValue<'_>) -> bool {
+    let item = node.item();
+    let shown = item.text().unwrap_or_default();
+    let kind = item.value("type").and_then(crate::node::Value::as_str);
+    matches_cell(kind, shown, key, value)
+}
+
+/// Echoing the displayed text must keep the original cell type and formula.
+#[cfg(any(feature = "keynote", feature = "pages"))]
+fn matches_cell(kind: Option<&str>, shown: &str, key: &str, value: &PropValue<'_>) -> bool {
+    if key == "text" && !value.is_null() {
+        return text(value, "text").is_ok_and(|v| v.as_deref() == Some(shown));
+    }
+    match value {
+        PropValue::Text(text) => kind == Some("text") && shown == text,
+        PropValue::Null => matches!(kind, None | Some("empty")),
+        PropValue::Bool(flag) => {
+            kind == Some("boolean")
+                && shown.eq_ignore_ascii_case(if *flag { "true" } else { "false" })
+        },
+        PropValue::Number(n) => kind == Some("number") && shown.parse::<f64>() == Ok(*n),
+        PropValue::Int(n) => {
+            kind == Some("number") && cell_integer(*n).is_ok_and(|n| shown.parse::<f64>() == Ok(n))
+        },
+        _ => false,
+    }
+}
+
 /// The size, name and seeded text of a new Keynote or Pages table, from the
 /// OfficeCLI table keys: `rows`, `cols` (or `columns`), `name`, and `data`
 /// (rows separated by `;`, cells by `,`). A missing size is taken from
@@ -606,6 +667,58 @@ pub(crate) fn destination(
         ));
     }
     Ok(to)
+}
+
+/// Check distinct target kinds before staging any writes. Unknown keys
+/// must reach the warning policy with their original spelling.
+pub(super) fn check_targets(props: &Props<'_>, nodes: &[Node<'_>]) -> Result<()> {
+    if props.len() < 2 {
+        return Ok(());
+    }
+    let mut checked = 0_u128;
+    for node in nodes {
+        let bit = 1_u128 << (node.kind_ordinal() & 127);
+        if checked & bit == 0 {
+            let item = node.item();
+            check_assignments(props, item.type_name(), item.props())?;
+            checked |= bit;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_assignments(
+    props: &Props<'_>,
+    kind: &'static str,
+    fields: &[crate::node::spec::PropSpec],
+) -> Result<()> {
+    if props.len() < 2 {
+        return Ok(());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (key, _) in props.iter() {
+        let name = key.as_str().to_ascii_lowercase();
+        let field = match name.as_str() {
+            "creator" if kind == "metadata" => "author".to_owned(),
+            "text" | "value" | "formula" => {
+                let writable = |field| fields.iter().any(|p| p.name == field && p.access.set);
+                let cell = matches!(kind, "cell" | "tc") && writable("value");
+                if !(writable(name.as_str()) || cell && name == "text") {
+                    return Err(unwritable(kind, key.as_str()));
+                }
+                if cell { "value".to_owned() } else { name }
+            },
+            _ => name,
+        };
+        if !seen.insert(field) {
+            return Err(refusal(
+                Code::InvalidValue,
+                "repeated or conflicting iWork properties",
+            )
+            .with_property_wire(key.as_str().to_owned()));
+        }
+    }
+    Ok(())
 }
 
 /// Set properties on every target.
