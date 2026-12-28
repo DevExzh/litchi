@@ -499,10 +499,14 @@ For a paragraph alone in its text box, set `tabs=720:center,1in:right`.
 Bare numbers are twips. Tab stops share one ruler across the text box.
 
 When you split or join PPT paragraphs, a text animation follows the span
-from its first surviving character to its last. An effect on a whole
-paragraph includes its paragraph mark, so replacing all the words keeps
-the effect on the new text. Emptying the paragraph removes the effect.
-An effect on just the words disappears when none of their characters survive.
+from its first surviving character to its last. Moving a paragraph moves
+its effects with it. If reordering separates the animated text, the effect
+stays with the first surviving part in the original order.
+
+An effect on a whole paragraph includes its paragraph mark, so replacing
+all the words keeps the effect on the new text. Emptying the paragraph
+removes the effect. An effect on just the words disappears when none of
+the targeted text survives.
 
 ## Photo albums in binary PowerPoint files
 
