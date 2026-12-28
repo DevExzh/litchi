@@ -362,3 +362,31 @@ fn auto_filter_precedes_sort_and_later_worksheet_elements() {
         .unwrap();
     }
 }
+
+#[test]
+fn protect_after_sheet_sort_in_either_order() {
+    let file = sheet(DATA, r#"<autoFilter ref="A1:C3"/>"#);
+    let mut fields = [("sort", "B desc"), ("protect", "true")];
+    for _ in 0..2 {
+        let after = file.set("/Sheet1", Props::from_wire(fields)).unwrap();
+        assert_eq!(read(&after, "/Sheet1/B2", "value").as_deref(), Some("10"));
+        assert_eq!(read(&after, "/Sheet1", "protect").as_deref(), Some("true"));
+        assert_eq!(
+            after
+                .set("/Sheet1", Props::from_wire(fields))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            after.to_bytes().unwrap()
+        );
+        let unlocked = after
+            .set(
+                "/Sheet1",
+                Props::from_wire([("protect", "false"), ("sort", "B asc")]),
+            )
+            .unwrap();
+        assert_eq!(read(&unlocked, "/Sheet1/B2", "value").as_deref(), Some("2"));
+        assert!(read(&unlocked, "/Sheet1", "protect").is_none());
+        fields.reverse();
+    }
+}
