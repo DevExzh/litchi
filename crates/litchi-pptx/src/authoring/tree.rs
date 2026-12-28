@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::reader::NsReader;
+use quick_xml::reader::{NsReader, Reader};
 
 /// Nesting depth beyond which a part is refused.
 const MAX_DEPTH: usize = 256;
@@ -38,8 +38,10 @@ pub(crate) struct TreeError;
 impl Element {
     /// Parses `bytes` into the tree of its root element.
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, TreeError> {
-        let mut reader = NsReader::from_reader(bytes);
-        reader.config_mut().trim_text(false);
+        // Most parts never resolve an action. In particular, parsing the
+        // attributes of every freeform vertex twice is expensive.
+        let mut plain = Reader::from_reader(bytes);
+        let mut scoped = needs_relationships(bytes).then(|| NsReader::from_reader(bytes));
         let mut stack: Vec<Element> = Vec::new();
         // Depth inside a discarded markup-compatibility branch.
         let mut skipping: usize = 0;
@@ -48,7 +50,11 @@ impl Element {
         let mut elements = 0usize;
         let mut root = None;
         loop {
-            let event = reader.read_event().map_err(|_| TreeError)?;
+            let event = match &mut scoped {
+                Some(reader) => reader.read_event(),
+                None => plain.read_event(),
+            }
+            .map_err(|_| TreeError)?;
             match event {
                 Event::Start(_) if skipping > 0 => skipping += 1,
                 Event::Empty(_) if skipping > 0 => {},
@@ -57,9 +63,14 @@ impl Element {
                     if elements > MAX_ELEMENTS || stack.len() >= MAX_DEPTH {
                         return Err(TreeError);
                     }
-                    let element = open(&start, &reader)?;
+                    let element = open(&start, scoped.as_ref())?;
                     if element.prefix == "mc" && element.name == "AlternateContent" {
-                        let has_fallback = has_fallback(bytes, reader.buffer_position());
+                        let has_fallback = has_fallback(
+                            bytes,
+                            scoped
+                                .as_ref()
+                                .map_or_else(|| plain.buffer_position(), |r| r.buffer_position()),
+                        );
                         alternates.push((stack.len(), false, has_fallback));
                         continue;
                     }
@@ -89,7 +100,7 @@ impl Element {
                     if elements > MAX_ELEMENTS {
                         return Err(TreeError);
                     }
-                    let element = open(&start, &reader)?;
+                    let element = open(&start, scoped.as_ref())?;
                     if element.prefix == "mc" {
                         continue;
                     }
@@ -247,7 +258,20 @@ fn has_fallback(bytes: &[u8], offset: u64) -> bool {
     false
 }
 
-fn open(start: &BytesStart<'_>, reader: &NsReader<&[u8]>) -> Result<Element, TreeError> {
+/// Color references like `a:hlink` occur throughout themes and master slides.
+fn needs_relationships(bytes: &[u8]) -> bool {
+    [
+        "hlinkClick",
+        "hlinkHover",
+        "hlinkMouseOver",
+        "sldId",
+        "custShowLst",
+    ]
+    .iter()
+    .any(|name| memchr::memmem::find(bytes, name.as_bytes()).is_some())
+}
+
+fn open(start: &BytesStart<'_>, reader: Option<&NsReader<&[u8]>>) -> Result<Element, TreeError> {
     let qualified = std::str::from_utf8(start.name().into_inner()).map_err(|_| TreeError)?;
     // Most prefixes are one byte long. A colon is always a UTF-8 boundary.
     let (prefix, name) = match qualified.bytes().position(|byte| byte == b':') {
@@ -266,10 +290,12 @@ fn open(start: &BytesStart<'_>, reader: &NsReader<&[u8]>) -> Result<Element, Tre
             .into_owned();
         attributes.push((key, value));
     }
-    if matches!(
-        name.as_str(),
-        "hlinkClick" | "hlinkMouseOver" | "hlinkHover" | "sldId" | "sld"
-    ) {
+    if let Some(reader) = reader
+        && matches!(
+            name.as_str(),
+            "hlinkClick" | "hlinkMouseOver" | "hlinkHover" | "sldId" | "sld"
+        )
+    {
         // Use the same scoped relationship lookup as the in-place link reader.
         let id = crate::hyperlinks::link::attribute(reader, start, b"id", true)
             .map_err(|_| TreeError)?;
@@ -344,6 +370,15 @@ pub(crate) fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_navigation_parts_need_namespace_tracking() {
+        assert!(!needs_relationships(br#"<a:schemeClr val="hlink"/>"#));
+        let tree = Element::parse(br#"<p:custShowLst xmlns:p="p" xmlns:rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+            <p:custShow><p:sldLst><p:sld rel:id="ref"/></p:sldLst></p:custShow>
+        </p:custShowLst>"#).unwrap();
+        assert_eq!(tree.descendant("sld").unwrap().attr("r:id"), Some("ref"));
+    }
 
     #[test]
     fn parses_nested_elements_text_and_references() {
