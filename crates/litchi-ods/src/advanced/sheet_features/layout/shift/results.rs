@@ -78,6 +78,7 @@ pub(super) struct Results {
     formulas: Vec<Formula>,
     cells: Vec<(Area, usize)>,
     here: Area,
+    nested_end: usize,
     next_row: u32,
     next_column: u32,
     target: usize,
@@ -111,10 +112,11 @@ impl Results {
                     .saturating_sub(1),
             )
         };
-        if s.namespace.as_deref() != Some(TABLE) {
+        if s.start < self.nested_end || s.namespace.as_deref() != Some(TABLE) {
             return;
         }
         match s.local.as_str() {
+            "table" if s.parent != grid.spans[grid.table].parent => self.nested_end = s.end,
             "table" => {
                 self.here = Area {
                     sheet: index,
@@ -538,53 +540,48 @@ impl Grid<'_> {
             .as_ref()
             .and_then(|e| std::str::from_utf8(&e.1).ok())
             .unwrap_or(original);
-        let (_, attrs, _) = sf::tag_parts(tag)?;
-        let value = number
-            .filter(|_| {
-                attrs
-                    .iter()
-                    .any(|(k, v)| k == "office:value-type" && v == "float")
-                    && attrs.iter().any(|(k, _)| k == "office:value")
-            })
-            .map(|v| v.to_string());
+        let (name, mut attrs, empty) = sf::tag_parts(tag)?;
+        let mut value = None;
+        let old_len = attrs.len();
         if let Some(n) = number
-            && value.is_some()
             && attrs
                 .iter()
-                .any(|(k, v)| k == "office:value" && v.parse::<f64>() == Ok(n))
+                .any(|(k, v)| k == "office:value-type" && v == "float")
+            && let Some((_, current)) = attrs.iter_mut().find(|(k, _)| k == "office:value")
         {
-            return Ok(());
-        }
-        let new = if let Some(v) = &value {
-            super::database::replace(tag, "office:value", v)?
-        } else {
-            let mut new = tag.to_owned();
-            // Remove just the cached fields, retaining the exact spelling
-            // of the formula, style, repetition and any local declarations.
-            for (key, _) in attrs
-                .iter()
-                .rev()
-                .filter(|(k, _)| k.starts_with("office:") || k == "calcext:value-type")
+            if current.parse::<f64>() == Ok(n)
+                && self.spans[index + 1..]
+                    .iter()
+                    .take_while(|p| p.start < s.end)
+                    .filter(|p| {
+                        p.parent == Some(index)
+                            && sf::is_element(p, sf::TEXT, "p")
+                            && p.tag_end < p.end
+                    })
+                    .all(|p| {
+                        self.xml[p.tag_end..p.close_start]
+                            .trim()
+                            .parse::<f64>()
+                            .is_ok_and(|v| v == n)
+                    })
             {
-                let range = crate::advanced::lexical_attribute_value_range(
-                    &new,
-                    0..new.len(),
-                    key.as_bytes(),
-                )?;
-                if let Some(start) = new[..range.start].rfind(key) {
-                    new.replace_range(start.saturating_sub(1)..range.end + 1, "");
-                }
+                return Ok(());
             }
-            new
-        };
-        if new != tag {
+            *current = n.to_string();
+            value = Some(current.clone());
+        } else {
+            attrs.retain(|(key, _)| !key.starts_with("office:") && key != "calcext:value-type");
+        }
+        if value.is_some() || old_len != attrs.len() {
+            // A replacement start tag must be compact even if the input
+            // used additional spaces around its attributes.
+            let new = sf::render_tag(&name, &attrs, empty);
             if let Some(e) = changed {
                 e.1 = new.into_bytes();
             } else {
                 put(edits, s.start..s.tag_end, new);
             }
         }
-        let mut value = value;
         for p in self.spans[index + 1..]
             .iter()
             .take_while(|p| p.start < s.end)

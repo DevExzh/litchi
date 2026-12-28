@@ -228,3 +228,22 @@ fn a_lookup_with_the_same_result_keeps_its_numeric_spelling_and_display() {
         .file;
     assert!(part(&changed, "content.xml").contains(&stable.replace("$A$6", "$A$7")));
 }
+
+#[test]
+fn a_recalculated_value_corrects_stale_display_and_preserves_other_columns() {
+    let old = cell("MATCH(1;[Data.A1:.A6];0)", 1).replace(">1<", ">42<");
+    let still = cell("ROW()", 1).replace(" office:value=", "   office:value=");
+    let refs = format!("<table:table-row>{old}{still}</table:table-row>");
+    let file = sheet(&refs, "");
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(2)))
+        .must()
+        .file;
+    assert_eq!(cache(&changed, "/Refs/A1").as_deref(), Some("1"));
+    assert!(part(&changed, "content.xml").contains(&still));
+    let moved = file
+        .add("/Refs", NewNode::wire("row").at(pos(0)))
+        .must()
+        .file;
+    assert_eq!(cache(&moved, "/Refs/B2").as_deref(), Some("2"));
+}

@@ -130,7 +130,11 @@ impl Results {
             },
             "INDEX" => {
                 let y = selector(parts.next()?)?;
-                let x = selector(parts.next().unwrap_or("1"))?;
+                let x = match parts.next() {
+                    Some(column) => selector(column)?,
+                    None if w == 1 => 0,
+                    None => return None,
+                };
                 if y >= h || x >= w || parts.next().is_some() {
                     return None;
                 }
