@@ -723,6 +723,29 @@
           "set": true,
           "get": true
         },
+        "transitionDuration": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "transitionSpeed": {
+          "type": "enum",
+          "values": [
+            "fast",
+            "med",
+            "slow"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "morphMode": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "notes": {
           "type": "string",
           "add": false,
@@ -7552,6 +7575,12 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "d": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         }
       },

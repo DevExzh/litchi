@@ -508,3 +508,28 @@ fn effects_added_beside_interactive_ones_follow_the_late_step() {
     let file = check(&late, &[(WITH, "900"), (AFTER, "100")]);
     assert!(steps(&file).contains(&"1400".to_owned()));
 }
+
+#[test]
+fn assigning_the_reported_custom_path_preserves_its_spelling() {
+    let d = add(
+        &deck(),
+        SHAPE,
+        &["class=motion", "path=custom", "d=M 0 0 L 0.3 0.4 E"],
+    );
+    let source = " M 0 0 L 0.3 0.4 e ";
+    let d = rewrite(&d, |s| s.replace("M 0 0 L 0.3 0.4 E", source));
+    assert_eq!(get(&d, FIRST, "d"), source);
+    for props in [
+        Props::new()
+            .with(Key::wire("d"), source)
+            .with(Key::wire("path"), "custom"),
+        Props::new()
+            .with(Key::wire("path"), "custom")
+            .with(Key::wire("d"), source),
+    ] {
+        assert_eq!(
+            d.set(FIRST, props).unwrap().to_bytes().unwrap(),
+            d.to_bytes().unwrap()
+        );
+    }
+}
