@@ -70,6 +70,8 @@ fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
         b"rPr" => "rPr",
         b"moveFrom" => "moveFrom",
         b"moveTo" => "moveTo",
+        b"moveFromRangeStart" => "fromRange",
+        b"moveToRangeStart" => "toRange",
         b"trPr" => "trPr",
         b"tcPr" => "tcPr",
         b"numPr" => "numPr",
@@ -362,7 +364,7 @@ pub(super) fn apply(
                 let para = index.parent(properties, "p", revision)?;
                 drops.push(node.range());
                 if accept == (revision == R::ParagraphMarkDelete) {
-                    merges.push((index.elements[para].start, revision));
+                    merges.push((index.elements[para].start, revision, 0));
                 }
             },
             R::RowInsert | R::RowDelete => {
@@ -509,7 +511,17 @@ pub(super) fn apply(
                 } else {
                     R::ParagraphMarkMoveTo
                 };
-                merges.push((index.elements[p].start, revision));
+                // The paired range ends just after this paragraph. Earlier
+                // inline moves can have their own starts in the same paragraph.
+                let start = if accept { "fromRange" } else { "toRange" };
+                let at = index
+                    .children(p)
+                    .map(|i| &index.elements[i])
+                    .filter(|n| n.kind == start && deleted_at(&edits, n.start))
+                    .map(|n| n.start)
+                    .last()
+                    .ok_or_else(|| unsupported_kind(revision, "the move has no range start"))?;
+                merges.push((index.elements[p].start, revision, at));
             }
         }
     }

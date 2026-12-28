@@ -842,3 +842,40 @@ fn bookmarks_around_a_control_paragraph_remain_around_its_runs() {
     let xml = doc_xml(&result);
     assert!(xml.contains(&format!("<w:p><w:sdt><w:sdtContent>{start}{run}{end}</w:sdtContent></w:sdt><w:r><w:t>B</w:t></w:r></w:p>")),"{xml}");
 }
+
+#[test]
+fn text_before_a_move_range_joins_the_next_paragraph_in_either_order() {
+    for (side, other, kind, action) in [
+        ("moveFrom", "moveTo", "del", "accept"),
+        ("moveTo", "moveFrom", "ins", "reject"),
+    ] {
+        let first = moved_paragraph(side, 10, "");
+        let last = moved_paragraph(other, 20, "");
+        let prefix = "<w:r><w:t>keep </w:t></w:r>";
+        let mark = marked_paragraph(kind, prefix).replace("Ada", "Ben");
+        let rest =
+            format!("<w:p><w:r><w:t>mid</w:t></w:r></w:p>{last}<w:p><w:r><w:t>q</w:t></w:r></w:p>");
+        let direct = first.replace("</w:pPr>", &format!("</w:pPr>{prefix}"));
+        let file = open(&format!("{mark}{first}{rest}"), false);
+        let expected = "keep mid\nS\nq";
+        for input in [open(&format!("{direct}{rest}"), true), file.clone()] {
+            assert_eq!(
+                put(&input, "/revision", "action", action).text().unwrap(),
+                expected
+            );
+        }
+        for order in [["Ben", "Ada"], ["Ada", "Ben"]] {
+            let mut current = file.clone();
+            for author in order {
+                current = put(
+                    &current,
+                    &format!("/revision[@author={author}]"),
+                    "action",
+                    action,
+                );
+            }
+            assert_eq!(reopened(&current).text().unwrap(), expected);
+            assert_eq!(current.query("revision").unwrap().count(), 0);
+        }
+    }
+}

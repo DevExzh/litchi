@@ -11,12 +11,12 @@ use std::{
 /// Advance through the sorted edits once for all removed paragraph marks.
 /// Paragraphs inside a discarded row or cell no longer need a join.
 pub(super) fn surviving_paragraphs(
-    mut starts: Vec<(usize, R)>,
+    mut starts: Vec<(usize, R, usize)>,
     edits: &[(Range<usize>, Vec<u8>)],
-) -> HashMap<usize, R> {
+) -> HashMap<usize, (R, usize)> {
     // If an ordinary mark and a moved mark coincide, keep the move's
     // stricter requirement on the contents of the outgoing paragraph.
-    starts.sort_unstable_by_key(|&(at, kind)| {
+    starts.sort_unstable_by_key(|&(at, kind, _)| {
         (
             at,
             matches!(kind, R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo),
@@ -26,7 +26,7 @@ pub(super) fn surviving_paragraphs(
     let (mut removed, mut added) = (0, 0);
     starts
         .into_iter()
-        .filter_map(|(at, kind)| {
+        .filter_map(|(at, kind, start)| {
             while let Some((range, bytes)) = edits.next_if(|(range, _)| range.end <= at) {
                 removed += range.len();
                 added += bytes.len();
@@ -34,7 +34,19 @@ pub(super) fn surviving_paragraphs(
             if edits.peek().is_some_and(|(range, _)| range.start <= at) {
                 return None;
             }
-            Some((at.checked_sub(removed)?.checked_add(added)?, kind))
+            let paragraph = at.checked_sub(removed)?.checked_add(added)?;
+            // The range marker itself is spliced out. Translate its position
+            // through the edits in the prefix, including edits to the mark.
+            let mut boundary = paragraph;
+            if start > at {
+                boundary += start - at;
+                for (range, bytes) in edits.clone().take_while(|(range, _)| range.start < start) {
+                    boundary = boundary
+                        .checked_sub(range.len())?
+                        .checked_add(bytes.len())?;
+                }
+            }
+            Some((paragraph, (kind, boundary)))
         })
         .collect()
 }
@@ -43,7 +55,7 @@ pub(super) fn surviving_paragraphs(
 /// only the preceding inline content into the paragraph whose mark survives.
 pub(super) fn merge_paragraphs(
     xml: &Arc<Vec<u8>>,
-    merge: &HashMap<usize, R>,
+    merge: &HashMap<usize, (R, usize)>,
     budget: usize,
 ) -> Result<Arc<Vec<u8>>> {
     let index = Index::read(xml, &HashMap::new(), true)?;
@@ -56,12 +68,12 @@ pub(super) fn merge_paragraphs(
         let mut last = first;
         let mut target = first;
         let mut preceding = Vec::new();
-        while let Some(&revision) = merge.get(&index.elements[last].start) {
+        while let Some(&(revision, start)) = merge.get(&index.elements[last].start) {
             // The move splices have already removed the outgoing runs.
             // A restored deletion or an untracked run must not become part
             // of the next paragraph when we remove the moved mark.
             if matches!(revision, R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo)
-                && !index.only_anchors(last, index.paragraph_content(last))
+                && !index.only_anchors(last, start..index.elements[last].tail)
             {
                 return Err(unsupported_kind(
                     revision,
@@ -233,7 +245,7 @@ impl Index<'_> {
         self.blank(end..owner.tail)
     }
 
-    fn removable_tail(&self, p: usize, merge: &HashMap<usize, R>) -> bool {
+    fn removable_tail(&self, p: usize, merge: &HashMap<usize, (R, usize)>) -> bool {
         let para = &self.elements[p];
         let Some(parent) = para.parent else {
             return false;
@@ -241,7 +253,10 @@ impl Index<'_> {
         // Never remove the only paragraph in a cell. Moving the last one
         // would also move its cell boundary.
         if !matches!(
-            (self.elements[parent].kind, merge.get(&para.start)),
+            (
+                self.elements[parent].kind,
+                merge.get(&para.start).map(|entry| entry.0)
+            ),
             ("tc", Some(R::ParagraphMarkDelete))
                 | (
                     "body",
