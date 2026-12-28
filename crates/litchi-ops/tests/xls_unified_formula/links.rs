@@ -19,7 +19,7 @@ fn cell(row: u32, column: u32, number: f64, formula: Option<&str>) -> Cell {
     }
 }
 
-fn fixture(formula: Option<&str>, cache: f64) -> File {
+fn fixture(formula: Option<&str>, cache: f64, bold: bool) -> File {
     let mut data = Sheet::new("Data");
     for i in 0..3 {
         let n = f64::from(i + 1);
@@ -36,7 +36,7 @@ fn fixture(formula: Option<&str>, cache: f64) -> File {
         hidden,
         formula: Some(litchi_sheet::formula::text::parse(expr).unwrap()),
     };
-    let book = Book {
+    let mut book = Book {
         sheets: vec![sum, data, Sheet::new("O'Brien")],
         names: vec![
             name("Rate", "5", false),
@@ -45,6 +45,17 @@ fn fixture(formula: Option<&str>, cache: f64) -> File {
         ],
         ..Book::default()
     };
+    if bold {
+        book.styles.fonts.push(book::Font {
+            bold: true,
+            ..Default::default()
+        });
+        book.styles.cell_xfs.push(book::Xf {
+            font: 1,
+            ..Default::default()
+        });
+        book.sheets[0].cells[0].xf = 1;
+    }
     let written = book::write(&book).unwrap();
     assert!(written.findings.is_empty(), "{:?}", written.findings);
     open_bytes(written.package.to_bytes().unwrap()).unwrap()
@@ -52,7 +63,7 @@ fn fixture(formula: Option<&str>, cache: f64) -> File {
 
 #[test]
 fn renamed_functions_enforce_their_own_arity() {
-    let source = fixture(None, 0.0);
+    let source = fixture(None, 0.0, false);
     for formula in [
         "CHISQ.TEST(A1)",
         "T.TEST(1,2,3)",
@@ -67,7 +78,7 @@ fn renamed_functions_enforce_their_own_arity() {
 
 #[test]
 fn spills_are_not_reduced_to_one_cell() {
-    let source = fixture(None, 0.0);
+    let source = fixture(None, 0.0, false);
     for formula in [
         "SEQUENCE(3)",
         "FILTER(B1:B3,A1:A3>1)",
@@ -95,7 +106,7 @@ fn spills_are_not_reduced_to_one_cell() {
 
 #[test]
 fn sheet_operands_are_reusable_and_refusals_identify_the_reference() {
-    let source = fixture(None, 0.0);
+    let source = fixture(None, 0.0, false);
     let updated = set(&source, "SUMIFS(Data!B1:B3,Data!A1:A3,2)").unwrap();
     let bytes = updated.to_bytes().unwrap();
     let display = property(&updated, "/Sum/A1", "formula").unwrap();
@@ -120,7 +131,7 @@ fn sheet_operands_are_reusable_and_refusals_identify_the_reference() {
 
 #[test]
 fn qualified_workbook_name_falls_back_only_on_existing_tabs() {
-    let source = fixture(None, 0.0);
+    let source = fixture(None, 0.0, false);
     let written = set(&source, "Data!Rate+1").unwrap();
     assert_eq!(
         property(&written, "/Sum/A1", "formula").as_deref(),
@@ -131,11 +142,13 @@ fn qualified_workbook_name_falls_back_only_on_existing_tabs() {
 
 fn replay(formula: &str, cache: f64, expected: bool) {
     for format in [false, true] {
-        let mut file = fixture(Some(formula), cache);
+        let file = fixture(Some(formula), cache, format);
+        assert_eq!(text(&file, "/Sum/A1"), cache.to_string(), "{formula}");
         if format {
-            file = file
-                .set("/Sum/A1", props! {Key::wire("font.bold")=>true})
-                .unwrap();
+            assert_eq!(
+                property(&file, "/Sum/A1", "font.bold").as_deref(),
+                Some("true")
+            );
         }
         let dump = file.dump().unwrap();
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
