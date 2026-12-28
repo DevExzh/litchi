@@ -105,7 +105,8 @@ pub struct Table {
     row_heights: Vec<i32>,
     /// Cell texts in row-major order (`rows * columns` entries).
     cells: Vec<String>,
-    paragraphs: BTreeMap<usize, Vec<Paragraph>>,
+    paragraphs: BTreeMap<usize, (Vec<Paragraph>, Vec<crate::TextInteraction>)>,
+    click: Option<crate::Interaction>,
     spans: Vec<(usize, usize)>,
     /// Cell fills and borders in row-major order.
     styles: Vec<CellStyle>,
@@ -136,6 +137,7 @@ impl Table {
             row_heights: vec![pt_to_emu_i32(DEFAULT_ROW_HEIGHT_PT); rows],
             cells: vec![String::new(); rows * columns],
             paragraphs: BTreeMap::new(),
+            click: None,
             spans: vec![(1, 1); rows * columns],
             styles: vec![CellStyle::default(); rows * columns],
         })
@@ -192,6 +194,21 @@ impl Table {
         column: usize,
         paragraphs: Vec<Paragraph>,
     ) -> Result<(), WriteError> {
+        self.set_cell_content(row, column, paragraphs, Vec::new())
+    }
+
+    /// Set the cell paragraphs together with actions on UTF-16 text ranges.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the cell is outside the grid.
+    pub fn set_cell_content(
+        &mut self,
+        row: usize,
+        column: usize,
+        paragraphs: Vec<Paragraph>,
+        actions: Vec<crate::TextInteraction>,
+    ) -> Result<(), WriteError> {
         if row >= self.rows || column >= self.columns {
             return Err(invalid("table cell is outside the grid"));
         }
@@ -206,8 +223,13 @@ impl Table {
             }
         }
         self.cells[index] = text;
-        self.paragraphs.insert(index, paragraphs);
+        self.paragraphs.insert(index, (paragraphs, actions));
         Ok(())
+    }
+
+    /// Attach a click to the table frame independently of the cell text.
+    pub fn set_click(&mut self, click: crate::Interaction) {
+        self.click = Some(click);
     }
 
     /// Merge a rectangle of previously unmerged cells at its upper-left cell.
@@ -509,6 +531,9 @@ pub(crate) fn build_table_spgr_container(
     anchor.add_data(&bottom_short.to_le_bytes());
     header.add_data(&anchor.build()?);
 
+    if let Some(click) = &table.click {
+        header.add_data(&super::escher::interaction_data(click)?);
+    }
     group.add_data(&header.build()?);
 
     let coordinates = |sizes: &[i32]| {
@@ -538,7 +563,7 @@ pub(crate) fn build_table_spgr_container(
         group.add_data(&build_cell_container(
             spid,
             &table.cells[index],
-            table.paragraphs.get(&index).map(Vec::as_slice),
+            table.paragraphs.get(&index),
             bounds,
             style,
         )?);
@@ -597,7 +622,7 @@ fn build_table_properties(row_heights_emu: &[i32]) -> Result<Vec<u8>, Error> {
 fn build_cell_container(
     spid: u32,
     text: &str,
-    paragraphs: Option<&[Paragraph]>,
+    paragraphs: Option<&(Vec<Paragraph>, Vec<crate::TextInteraction>)>,
     bounds: ChildAnchor,
     style: CellStyle,
 ) -> Result<Vec<u8>, Error> {
@@ -648,8 +673,12 @@ fn build_cell_container(
     }
 
     let body = match paragraphs {
-        Some(paragraphs) => {
-            super::escher::build_client_textbox_formatted(paragraphs, CELL_TEXT_TYPE)?
+        Some((paragraphs, actions)) => {
+            super::escher::build_client_textbox_formatted_with_interactions(
+                paragraphs,
+                CELL_TEXT_TYPE,
+                actions,
+            )?
         },
         None => build_client_textbox(text, CELL_TEXT_TYPE)?,
     };

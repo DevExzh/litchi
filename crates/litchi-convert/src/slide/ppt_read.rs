@@ -1394,6 +1394,7 @@ impl Reader<'_, '_, '_> {
                         let mut table_shape = Shape::new(shape.id(), ShapeKind::Table(table));
                         table_shape.xfrm = xfrm;
                         table_shape.name = name;
+                        table_shape.click = click;
                         self.recorder.converted(Category::Shapes, 1);
                         return Ok(Some(table_shape));
                     }
@@ -2219,7 +2220,7 @@ impl Reader<'_, '_, '_> {
                     let mut props = run_at(position)
                         .map(|f| self.run_props(f))
                         .unwrap_or_default();
-                    props.link = link_at(position);
+                    props.link = link_at(utf16_position);
                     let position_utf16 = utf16_position;
                     utf16_position += character.len_utf16();
                     if character == '*'

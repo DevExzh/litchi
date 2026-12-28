@@ -47,6 +47,7 @@ fn group_shape(
         }
     };
     let mut result = GroupShape::nested(0, anchor, group.coordinate_space);
+    result.click.clone_from(&group.click);
     for child in &group.children {
         match child {
             WritableGroupChild::Shape(shape) => {

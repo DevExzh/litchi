@@ -420,7 +420,8 @@ impl HyperlinkCollection {
     /// Get hyperlink by ID
     #[must_use]
     pub fn get(&self, id: u32) -> Option<&Hyperlink> {
-        self.hyperlinks.iter().find(|h| h.id == id)
+        let first = self.hyperlinks.first()?.id;
+        self.hyperlinks.get(id.checked_sub(first)? as usize)
     }
 
     /// Get number of hyperlinks

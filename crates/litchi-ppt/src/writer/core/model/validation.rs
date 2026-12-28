@@ -152,6 +152,23 @@ impl Builder {
 }
 
 impl Builder {
+    /// Set the click action of the innermost open group.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no open group or the link is unknown.
+    pub fn set_group_hyperlink(&mut self, id: u32) -> Result<(), WriteError> {
+        let slide = self
+            .active_group_slide
+            .ok_or_else(|| WriteError::InvalidData("no group is open".into()))?;
+        let click = self
+            .hyperlink_interaction(id)
+            .ok_or_else(|| WriteError::InvalidData("unknown group hyperlink".into()))?;
+        super::semantic::group_mut(&mut self.slides[slide].groups, &self.active_group_path)?
+            .click = Some(click);
+        Ok(())
+    }
+
     /// Attach a hyperlink to the last shape added on a slide
     ///
     /// # Errors

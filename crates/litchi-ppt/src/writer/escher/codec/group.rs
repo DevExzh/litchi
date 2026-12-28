@@ -110,6 +110,9 @@ fn build_group_shape_header(group: &GroupShape, role: GroupRole) -> Result<Vec<u
         anchor.add_data(anchor_data.as_bytes());
         container.add_data(&anchor.build()?);
     }
+    if let Some(click) = &group.click {
+        container.add_data(&super::interaction_data(click)?);
+    }
     container.build()
 }
 

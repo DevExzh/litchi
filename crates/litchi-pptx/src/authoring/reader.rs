@@ -878,10 +878,14 @@ impl Reader<'_> {
                     .unwrap_or((0, 0, 0, 0));
                 let mut group = Shape::new(id, ShapeKind::Group { children, child });
                 group.xfrm = xfrm.and_then(xfrm_of);
-                group.name = c_nv_pr.and_then(|c| c.attr("name")).map(str::to_owned);
-                return Ok(Some(group));
+                group
             },
-            "graphicFrame" => return self.graphic_frame(element, owner, location, id, context),
+            "graphicFrame" => {
+                let Some(frame) = self.graphic_frame(element, owner, location, id, context)? else {
+                    return Ok(None);
+                };
+                frame
+            },
             "contentPart" => {
                 self.issue(Subject::Ink, Effect::NotRead, location);
                 return Ok(None);
@@ -898,6 +902,9 @@ impl Reader<'_> {
         shape.click = c_nv_pr
             .and_then(|c| c.child("hlinkClick"))
             .and_then(|link| self.link(link, owner));
+        if matches!(element.name.as_str(), "grpSp" | "graphicFrame") {
+            return Ok(Some(shape));
+        }
         let properties = element.child("spPr");
         shape.xfrm = properties
             .and_then(|p| p.child("xfrm"))
@@ -993,10 +1000,6 @@ impl Reader<'_> {
     ) -> Result<Option<Shape>> {
         let _ = context;
         let xfrm = element.child("xfrm").and_then(xfrm_of);
-        let name = element
-            .path(&["nvGraphicFramePr", "cNvPr"])
-            .and_then(|c| c.attr("name"))
-            .map(str::to_owned);
         let Some(data) = element.path(&["graphic", "graphicData"]) else {
             return Ok(None);
         };
@@ -1048,7 +1051,6 @@ impl Reader<'_> {
             }
             let mut shape = Shape::new(id, ShapeKind::Table(converted));
             shape.xfrm = xfrm;
-            shape.name = name;
             return Ok(Some(shape));
         }
         if let Some(chart) = data.child("chart")
@@ -1062,7 +1064,6 @@ impl Reader<'_> {
         {
             let mut shape = Shape::new(id, ShapeKind::Chart(Box::new(spec)));
             shape.xfrm = xfrm;
-            shape.name = name;
             return Ok(Some(shape));
         }
         let what = if uri.ends_with("/chart") || uri.contains("chartex") {
@@ -1096,7 +1097,6 @@ impl Reader<'_> {
                     },
                 );
                 group.xfrm = xfrm;
-                group.name = name;
                 return Ok(Some(group));
             }
         }
@@ -1144,7 +1144,6 @@ impl Reader<'_> {
             shape.ole_icon = ole.attr_bool("showAsIcon").unwrap_or(false);
         }
         shape.xfrm = xfrm;
-        shape.name = name;
         Ok(Some(shape))
     }
 
