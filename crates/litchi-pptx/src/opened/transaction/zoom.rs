@@ -1,0 +1,310 @@
+//! Edit a slide zoom and its linked fallback in one package transaction.
+use super::{Edit, Working, invalid, links::escape_attribute, picture::unqualified_value};
+use crate::{
+    Error, Result,
+    opened::xml,
+    shape::zoom::{
+        Change,
+        frame::{self, Site, Tag},
+    },
+};
+use litchi_opc::{BlobPart, PackURI, constants::relationship_type as rt};
+use std::ops::Range;
+
+fn refused(key: &'static str) -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        key,
+        "only an unambiguous slide zoom with a linked picture fallback can be edited",
+    )
+}
+
+fn preview(package: &mut Working, owner: &PackURI, rel: &str) -> Result<String> {
+    // Shared neutral light-gray PNG.
+    static PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0,
+        0, 0, 0, 58, 126, 155, 85, 0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 184, 13, 0, 0, 221,
+        0, 220, 18, 170, 38, 233, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    let mut index = 1;
+    let name = loop {
+        let name = PackURI::new(format!("/ppt/media/zoom{index}.png")).map_err(Error::Uri)?;
+        if package.part_metadata(&name).is_none() {
+            package.try_add_part(Box::new(BlobPart::new(
+                name.clone(),
+                "image/png".into(),
+                PNG.to_vec(),
+            )))?;
+            break name;
+        }
+        if package.get_part(&name)?.blob() == PNG {
+            break name;
+        }
+        index += 1;
+    };
+    Ok(package
+        .get_part_mut(owner)?
+        .relate_to(&name.relative_ref(owner.base_uri()), rel))
+}
+
+struct Jump {
+    id: u32,
+    creation: u32,
+    rel: String,
+}
+
+fn render(change: &Change, id: u32, jump: &Jump, image: &str, ns: (&str, &str, &str)) -> String {
+    let (p, a, r) = ns;
+    let [x, y, w, h] = change.bounds.map(Option::unwrap_or_default);
+    let name = change
+        .name
+        .as_deref()
+        .map(escape_attribute)
+        .unwrap_or_else(|| format!("Slide Zoom {id}"));
+    let target = jump.id;
+    let creation = jump.creation;
+    let rid = escape_attribute(&jump.rel);
+    let image = escape_attribute(image);
+    let dur = change.transition_ms.unwrap_or(1000);
+    let back = u8::from(change.return_to_parent.unwrap_or(false));
+    let guid = crate::presentation_properties::metadata::new_guid();
+    let rect = format!(r#"<a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/>"#);
+    let geom = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
+    let fill = format!(r#"<a:blip r:embed="{image}"/><a:stretch><a:fillRect/></a:stretch>"#);
+    let slide = frame::SLIDE_NS;
+    let main = frame::MAIN;
+    format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p="{p}" xmlns:a="{a}" xmlns:r="{r}"><mc:Choice xmlns:pslz="{slide}" xmlns:p166="{main}" Requires="pslz"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm>{rect}</p:xfrm><a:graphic><a:graphicData uri="{slide}"><pslz:sldZm><pslz:sldZmObj sldId="{target}" cId="{creation}"><pslz:zmPr id="{guid}" returnToParent="{back}" transitionDur="{dur}"><p166:blipFill>{fill}</p166:blipFill><p166:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>{geom}</p166:spPr></pslz:zmPr></pslz:sldZmObj></pslz:sldZm></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback><p:pic><p:nvPicPr><p:cNvPr id="{id}" name="{name}"><a:hlinkClick r:id="{rid}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill>{fill}</p:blipFill><p:spPr><a:xfrm>{rect}</a:xfrm>{geom}</p:spPr></p:pic></mc:Fallback></mc:AlternateContent>"#
+    )
+}
+
+fn patch(xml: &[u8], site: &Site, change: &Change, jump: Option<&Jump>) -> Result<Vec<u8>> {
+    use Tag::*;
+    let mut edits: Vec<(Range<usize>, Vec<u8>)> = vec![];
+    let mut set = |tag: Tag, key: &[u8], value: &str, prop: &'static str| -> Result<()> {
+        let span = &site
+            .tags
+            .iter()
+            .find(|(t, _)| *t == tag)
+            .ok_or_else(|| refused(prop))?
+            .1;
+        let raw = &xml[span.clone()];
+        if let Some(range) = unqualified_value(raw, key) {
+            let old = litchi_drawingml::lexical::spanned_string(&raw[range.clone()])?;
+            if old == value
+                || (prop == "returnToParent"
+                    && litchi_drawingml::lexical::boolean(&old) == Some(value == "1"))
+                || (prop == "transitionDur"
+                    && crate::time::Offset::parse(&old).is_ok_and(|v| v.as_str() == value))
+                || (matches!(prop, "x" | "y" | "width" | "height")
+                    && old.parse::<i64>().ok() == value.parse().ok())
+            {
+                return Ok(());
+            }
+            edits.push((
+                span.start + range.start..span.start + range.end,
+                escape_attribute(value).into_bytes(),
+            ));
+        } else {
+            let at = span.end - if raw.ends_with(b"/>") { 2 } else { 1 };
+            let name = std::str::from_utf8(key).map_err(|_| refused(prop))?;
+            edits.push((
+                at..at,
+                format!(" {name}=\"{}\"", escape_attribute(value)).into_bytes(),
+            ));
+        }
+        Ok(())
+    };
+    if let Some(jump) = jump {
+        if site.link_key.is_empty() {
+            return Err(refused("target"));
+        }
+        if site.frame.target != Some(jump.id) {
+            set(Object, b"sldId", &jump.id.to_string(), "target")?;
+        }
+        if site.creation != Some(jump.creation) {
+            set(Object, b"cId", &jump.creation.to_string(), "target")?;
+        }
+        set(Click, &site.link_key, &jump.rel, "target")?;
+        set(Click, b"action", "ppaction://hlinksldjump", "target")?;
+    }
+    if let Some(name) = change.name.as_deref() {
+        set(Name, b"name", name, "name")?;
+        set(PicName, b"name", name, "name")?;
+    }
+    for (i, (prop, attr, tags)) in [
+        ("x", "x", &[Offset, PicOffset][..]),
+        ("y", "y", &[Offset, PicOffset][..]),
+        ("width", "cx", &[Extent, PicExtent, InnerExtent][..]),
+        ("height", "cy", &[Extent, PicExtent, InnerExtent][..]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(value) = change.bounds[i] {
+            for tag in tags {
+                set(*tag, attr.as_bytes(), &value.to_string(), prop)?;
+            }
+        }
+    }
+    if let Some(back) = change.return_to_parent
+        && site.frame.return_to_parent != Some(back)
+    {
+        set(
+            Props,
+            b"returnToParent",
+            if back { "1" } else { "0" },
+            "returnToParent",
+        )?;
+    }
+    if let Some(dur) = change.transition_ms
+        && site.frame.transition_ms != Some(dur)
+    {
+        set(Props, b"transitionDur", &dur.to_string(), "transitionDur")?;
+    }
+    super::action_extras::splice(xml, edits)
+}
+
+impl Edit {
+    /// Append a slide zoom, modify one by shape ID, or remove it when
+    /// `change` is absent. New frames require a target and all four bounds.
+    ///
+    /// # Errors
+    /// Returns an error for invalid coordinates or targets, incomplete
+    /// frames, other zoom kinds or dependencies preventing removal.
+    pub fn edit_slide_zoom(
+        &mut self,
+        slide: usize,
+        id: Option<u32>,
+        change: Option<&Change>,
+    ) -> Result<u32> {
+        self.ensure_ready()?;
+        let owner = &self
+            .slides
+            .get(slide)
+            .ok_or_else(|| invalid("missing zoom slide"))?
+            .part_name;
+        let mut candidate = self.working.clone();
+        let limits = self.semantic_limits().shape();
+        let source = self.working.get_part(owner)?.blob();
+        let conformance = crate::media_parts::edit_conformance(
+            source,
+            self.semantic_limits().media_parts(),
+            candidate.read_limits(),
+        )?;
+        let ns = super::conformance_namespaces(conformance);
+        let mut jump = None;
+        if let Some(c) = change {
+            if let Some(name) = c.name.as_deref() {
+                super::validate_shape_text(name, self.source_ref()?.limits, "zoom")?;
+            }
+            if c.bounds[2..].iter().flatten().any(|x| *x <= 0) {
+                return Err(invalid("zoom extents must be positive"));
+            }
+            if let Some(index) = c.target {
+                let dest = self
+                    .slides
+                    .get(index)
+                    .ok_or_else(|| invalid("missing zoom target slide"))?;
+                let creation = crate::change_tracking::ensure_creation(
+                    &mut candidate,
+                    &dest.part_name,
+                    limits.output_bytes(),
+                )?;
+                let reltype = if matches!(conformance, crate::media_parts::Conformance::Strict) {
+                    super::links::STRICT_SLIDE_REL
+                } else {
+                    rt::SLIDE
+                };
+                let rel = candidate
+                    .get_part_mut(owner)?
+                    .relate_to(&dest.part_name.relative_ref(owner.base_uri()), reltype);
+                jump = Some(Jump {
+                    id: dest.id,
+                    creation,
+                    rel,
+                });
+            }
+        }
+        let (id, next) = if let Some(id) = id {
+            let before = candidate.get_part(owner)?.blob();
+            let mut sites = frame::sites(before)?
+                .into_iter()
+                .filter(|s| s.frame.id == id);
+            let site = sites.next().ok_or_else(|| refused("zoom"))?;
+            if site.frame.kind != "slide" || site.ambiguous || sites.next().is_some() {
+                return Err(refused("zoom"));
+            }
+            let next = if let Some(c) = change {
+                patch(before, &site, c, jump.as_ref())?
+            } else {
+                let next = xml::splice(before, &(0..before.len()), site.block, b"")?.0;
+                xml::validate_shape_removal_dependencies(
+                    &next,
+                    &std::collections::BTreeSet::from([id]),
+                )?;
+                next
+            };
+            (id, next)
+        } else {
+            let c = change
+                .filter(|c| c.bounds.iter().all(Option::is_some))
+                .ok_or_else(|| invalid("missing zoom bounds"))?;
+            let jump = jump.ok_or_else(|| invalid("missing zoom target"))?;
+            let id = super::max_shape_reference_id(source)?
+                .unwrap_or(1)
+                .checked_add(1)
+                .ok_or_else(|| invalid("zoom shape ID overflow"))?;
+            let image = preview(
+                &mut candidate,
+                owner,
+                super::conformance_image_relationship(conformance),
+            )?;
+            let fragment = render(c, id, &jump, &image, ns);
+            let next = xml::append_shape_with_limit(
+                candidate.get_part(owner)?.blob(),
+                fragment.as_bytes(),
+                limits.output_bytes(),
+            )?;
+            (id, next)
+        };
+        if next.len() > limits.output_bytes() {
+            return Err(Error::Limit {
+                kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
+                observed: next.len(),
+                maximum: limits.output_bytes(),
+            });
+        }
+        let staged = crate::shape::Scene::read(&next, limits)?;
+        if staged.iter().filter(|shape| shape.id() == Some(id)).count()
+            != usize::from(change.is_some())
+        {
+            return Err(refused("zoom"));
+        }
+        let part = candidate.get_part_mut(owner)?;
+        let mut roots = Vec::new();
+        if source != next && (change.is_none() || change.is_some_and(|c| c.target.is_some())) {
+            let before = super::shape_relationship_ids(source, part.rels())?;
+            let after = super::shape_relationship_ids(&next, part.rels())?;
+            for old in before.difference(&after) {
+                // Drop the unused relationship for either kind. Only preview
+                // images are owned by the zoom, never the destination slide.
+                let Some(rel) = part.rels_mut().remove(old) else {
+                    continue;
+                };
+                if !rel.is_external() && matches!(rel.reltype(), rt::IMAGE | rt::STRICT_IMAGE) {
+                    roots.push(rel.target_partname()?);
+                }
+            }
+        }
+        part.set_blob(next);
+        super::remove_unreferenced_dependencies(&mut candidate, roots)?;
+        self.working = candidate;
+        let owner = owner.clone();
+        self.note_scene_read(&owner);
+        if let Some(read) = self.scene_read.get_mut(&owner) {
+            read.preserve_xml = true;
+        }
+        Ok(id)
+    }
+}
