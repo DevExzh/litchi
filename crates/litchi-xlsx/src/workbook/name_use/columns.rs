@@ -140,7 +140,7 @@ impl ColumnUse {
                         if tag.local_name().as_ref() == b"tableSlicerCache" =>
                     {
                         let id = crate::pivot::reader::reports::attribute(&tag, b"tableId")
-                            .and_then(|s| s.parse().ok());
+                            .and_then(|s| s.parse::<u32>().ok());
                         if let Some(id) = id {
                             for table in &self.tables {
                                 if table.id == id {

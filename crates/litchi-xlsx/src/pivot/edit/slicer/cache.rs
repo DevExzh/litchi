@@ -1,5 +1,5 @@
 //! Connect a view to a worksheet pivot field, sharing an existing cache when possible.
-use super::{Element, PackURI, Result, Staged, bad, invalid, links, parts, unsupported};
+use super::{Element, PackURI, Result, Staged, bad, links, parts, unsupported};
 use crate::sheet::equivalent;
 use crate::slicer::{CACHE_CONTENT_TYPE, CACHE_RELATIONSHIP_TYPE};
 use crate::workbook::worksheet::related_names;

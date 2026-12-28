@@ -92,6 +92,20 @@ pub(crate) fn binding(xml: &[u8]) -> Result<(String, Binding)> {
 
 type PartReader<'a> = dyn Fn(&PackURI, &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> + 'a;
 
+// A damaged optional part should lose only the properties it supplies.
+// Keep cancellation, I/O failures and resource limits visible.
+fn optional(result: Result<()>) -> Result<()> {
+    use crate::Error;
+    match result {
+        Err(
+            Error::Package(litchi_opc::OpcError::PartNotFound(_))
+            | Error::Invalid(_)
+            | Error::Xml(litchi_ooxml_common::XmlError::Malformed(_)),
+        ) => Ok(()),
+        other => other,
+    }
+}
+
 pub(crate) fn controls(
     views: Vec<super::Slicer>,
     workbook: &Relationships,
@@ -100,20 +114,24 @@ pub(crate) fn controls(
 ) -> Result<Vec<Control>> {
     let mut bindings = HashMap::new();
     let mut positions = HashMap::new();
-    for uri in
-        crate::workbook::worksheet::related_names(workbook, &[SLICER_CACHE_RELATIONSHIP_TYPE])?
+    for rel in workbook
+        .iter()
+        .filter(|r| r.reltype() == SLICER_CACHE_RELATIONSHIP_TYPE && !r.is_external())
     {
-        read(&uri, &mut |xml| {
+        let Ok(uri) = rel.target_partname() else {
+            continue;
+        };
+        optional(read(&uri, &mut |xml| {
             let (name, b) = binding(xml)?;
             bindings.insert(key(&name), Arc::new(b));
             Ok(())
-        })?;
+        }))?;
     }
-    if let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(sheet)? {
-        read(&uri, &mut |xml| {
+    if let Ok(Some(uri)) = litchi_spreadsheet_drawing::objects::drawing_of(sheet) {
+        optional(read(&uri, &mut |xml| {
             positions = crate::pivot::positions(xml)?;
             Ok(())
-        })?;
+        }))?;
     }
     Ok(views
         .into_iter()

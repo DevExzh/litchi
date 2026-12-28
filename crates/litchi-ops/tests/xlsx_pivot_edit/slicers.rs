@@ -167,3 +167,40 @@ fn excel_views_keep_their_other_parts() {
     assert_eq!(parts(&rest, "slicerCache").len(), 1);
     assert_eq!(prop(&rest, path, "name").as_deref(), Some("Product"));
 }
+
+#[test]
+fn damaged_sibling_cache_does_not_hide_a_view() {
+    let file = fixture("microsoft-office/excel/excel-pivot-controls.xlsx");
+    let mut pkg =
+        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/slicerCaches/slicerCache2.xml").unwrap();
+    pkg.get_part_mut(&uri)
+        .unwrap()
+        .set_blob(b"<broken>".to_vec());
+    let damaged =
+        litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap()).unwrap();
+    assert_eq!(
+        prop(&damaged, "/Sheet2/slicer[1]", "field").as_deref(),
+        Some("Region")
+    );
+    assert_eq!(
+        prop(&damaged, "/Sheet2/slicer[2]", "name").as_deref(),
+        Some("Product")
+    );
+    assert_eq!(prop(&damaged, "/Sheet2/slicer[2]", "itemCount"), None);
+}
+
+#[test]
+fn shared_cache_lives_until_the_last_view() {
+    let file = sample();
+    let before = part(&file, "/xl/slicerCaches/slicerCache1.xml");
+    let second = ADD.replace("Regions", "Brands").replace("H2", "M2");
+    let next = run(&file, &format!("[{second}]"));
+    assert_eq!(parts(&next, "slicerCache").len(), 1);
+    let next = next.remove(VIEW).unwrap();
+    assert_eq!(prop(&next, VIEW, "name").as_deref(), Some("Brands"));
+    assert_eq!(part(&next, "/xl/slicerCaches/slicerCache1.xml"), before);
+    let final_file = next.remove(VIEW).unwrap();
+    assert!(parts(&final_file, "slicer").is_empty());
+    assert!(!part(&final_file, "/xl/workbook.xml").contains("Slicer_Region"));
+}
