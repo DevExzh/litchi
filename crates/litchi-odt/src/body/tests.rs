@@ -713,6 +713,7 @@ fn reading_a_numeric_point_needs_no_name_inventory() {
     let body = tree.view(content, None);
     let note = body.nodes().find(|n| n.kind() == Kind::Annotation).unwrap();
     assert_eq!(note.comment_id(), Some(7));
+    assert!(!body.has_rebound_prefixes());
     assert_eq!(note.comment_start_run(), Some(1));
     assert!(note.comment_range_end().is_none());
     assert!(tree.comments.get().is_none());
