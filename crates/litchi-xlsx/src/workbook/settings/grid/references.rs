@@ -20,6 +20,9 @@ impl Shift<'_> {
         } else {
             (left, right)
         };
+        if !self.inside(top, left, bottom, right) {
+            return false;
+        }
         let whole = a == 0 && b == self.limit() - 1;
         !whole && self.interval(a, b) != Some((a, b))
     }
@@ -130,6 +133,9 @@ impl Shift<'_> {
     fn adjust(self, target: &mut Target) -> bool {
         let (a, b) = match target {
             Target::Cell(c) => {
+                if !self.inside(c.row, c.column, c.row, c.column) {
+                    return true;
+                }
                 let v = self.axis(c);
                 if let Some(n) = self.point(*v).filter(|&n| n < self.limit()) {
                     *v = n;
@@ -137,6 +143,11 @@ impl Shift<'_> {
                 }
                 return false;
             },
+            Target::Area(a, b) if !self.inside(a.row, a.column, b.row, b.column) => {
+                self.trim_side(a, b);
+                return true;
+            },
+            Target::Rows(..) | Target::Columns(..) if self.band.is_some() => return true,
             Target::Rows(..) if !self.rows => return true,
             Target::Columns(..) if self.rows => return true,
             Target::Columns(a, b) | Target::Rows(a, b) | Target::Area(a, b) => {
@@ -178,6 +189,18 @@ impl Shift<'_> {
             let Expr::Reference(reference) = expr else {
                 return;
             };
+            // A relative defined name denotes an offset at its caller, not a
+            // fixed cell on the sheet. Excel retains mixed offsets as well.
+            if steps[0].1.defined && steps[0].0.band.is_some() {
+                let absolute = |c: CellRef| c.row_absolute && c.column_absolute;
+                if !match reference.target {
+                    Target::Cell(c) => absolute(c),
+                    Target::Area(a, b) => absolute(a) && absolute(b),
+                    _ => false,
+                } {
+                    return;
+                }
+            }
             let applies = match &reference.scope {
                 SheetScope::Sheet(name) => crate::sheet::equivalent(name, sheet),
                 SheetScope::Local => local.unwrap_or_else(|| {
@@ -202,7 +225,11 @@ impl Shift<'_> {
                     return;
                 }
                 let Some(target) = adjusted else {
-                    *expr = Expr::Error(ErrorValue::Ref);
+                    if shift.band.is_some() && matches!(reference.scope, SheetScope::Sheet(_)) {
+                        reference.target = Target::Error;
+                    } else {
+                        *expr = Expr::Error(ErrorValue::Ref);
+                    }
                     changed = true;
                     return;
                 };
@@ -243,5 +270,111 @@ fn translate(target: &mut Target, (dr, dc): (i32, i32)) -> bool {
             move_end(a) && move_end(b)
         },
         Target::Error => true,
+    }
+}
+
+impl Shift<'_> {
+    /// Check that each survivor would evaluate the same relative references
+    /// as the rewritten rule. Displacement changes only at the edges of the
+    /// cut, or where an operand crosses one of those edges.
+    pub(super) fn uniform(
+        self,
+        old: &str,
+        new: &str,
+        sheet: &str,
+        input: &str,
+        output: &str,
+    ) -> GridResult<bool> {
+        let parse = |s: &str| {
+            let expr = text::parse(&quick_xml::escape::unescape(s).map_err(|_| INVALID)?)
+                .map_err(|_| INVALID)?;
+            let mut refs = Vec::new();
+            expr.walk(&mut |e| {
+                if let Expr::Reference(r) = e {
+                    refs.push((
+                        r.target,
+                        match &r.scope {
+                            SheetScope::Local => true,
+                            SheetScope::Sheet(s) => crate::sheet::equivalent(s, sheet),
+                            _ => false,
+                        },
+                    ));
+                }
+            });
+            Ok::<_, &'static str>(refs)
+        };
+        let refs = parse(input)?;
+        if refs.is_empty() {
+            return Ok(true);
+        }
+        let mapped = parse(output)?;
+        let areas = |s: &str| {
+            s.split_ascii_whitespace()
+                .map(|s| text::parse_range(s).ok_or(INVALID))
+                .collect::<GridResult<Vec<_>>>()
+        };
+        let parts = areas(old)?;
+        let corner = |areas: &[(u32, u32, u32, u32)]| {
+            areas
+                .iter()
+                .fold((i32::MAX, i32::MAX), |(a, b), &(r, c, ..)| {
+                    (a.min(r as i32), b.min(c as i32))
+                })
+        };
+        let (r0, c0) = corner(&parts);
+        let (r1, c1) = corner(&areas(new)?);
+        let (low, high) = self.bounds().ok_or(INVALID)?;
+        for (i, (target, local)) in refs.into_iter().enumerate() {
+            let cell = match target {
+                Target::Cell(c) => c,
+                _ => continue,
+            };
+            if cell.row_absolute && cell.column_absolute {
+                continue;
+            }
+            let Some(&(dest, _)) = mapped.get(i) else {
+                return Ok(false);
+            };
+            let probes = |a: u32, b: u32, vertical: bool, delta: i32| {
+                let (lo, hi) = if vertical == self.rows {
+                    (self.at, self.at + self.count)
+                } else {
+                    (low, high + 1)
+                };
+                let clip = |n: i32| (n.clamp(a as i32, b as i32)) as u32;
+                let (x, y) = (lo as i32 - delta, hi as i32 - delta);
+                [
+                    a,
+                    b,
+                    lo.clamp(a, b),
+                    hi.clamp(a, b),
+                    clip(x - 1),
+                    clip(x),
+                    clip(y - 1),
+                    clip(y),
+                ]
+            };
+            for &(r, c, s, d) in &parts {
+                for row in probes(r, s, true, cell.row as i32 - r0) {
+                    for col in probes(c, d, false, cell.column as i32 - c0) {
+                        let (mut nr, mut nc) = (row, col);
+                        if self.inside(row, col, row, col) {
+                            let axis = if self.rows { &mut nr } else { &mut nc };
+                            let Some(n) = self.point(*axis) else { continue };
+                            *axis = n;
+                        }
+                        let (mut before, mut after) = (target, dest);
+                        if !translate(&mut before, (row as i32 - r0, col as i32 - c0))
+                            || (local && !self.adjust(&mut before))
+                            || !translate(&mut after, (nr as i32 - r1, nc as i32 - c1))
+                            || before != after
+                        {
+                            return Ok(false);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(true)
     }
 }

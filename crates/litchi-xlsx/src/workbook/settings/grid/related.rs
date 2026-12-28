@@ -1,0 +1,227 @@
+//! Worksheet dependencies stored in separate package parts.
+
+use super::{
+    GridResult, Shift, Staged,
+    body::{Edits, RangeKind},
+    guard, splice, unsupported,
+};
+use crate::{
+    Address, Rect, Result, part_edit::WorksheetLayout, workbook::comments::edit::relocate,
+};
+use litchi_opc::{PackURI, constants::content_type as ct};
+use quick_xml::{NsReader, events::Event};
+
+impl Shift<'_> {
+    pub(super) fn related(
+        self,
+        package: &crate::Package,
+        staged: &mut Staged,
+        owner: &PackURI,
+        sheet: &str,
+    ) -> Result<bool> {
+        let mut changed = false;
+        let opc = package.opc();
+        let dest = |at: Address| {
+            let (r, c) = (at.row().get(), at.column().get());
+            if !self.inside(r, c, r, c) {
+                return Some(at);
+            }
+            if self.rows {
+                Address::at(self.point(r)?, c)
+            } else {
+                Address::at(r, self.point(c)?)
+            }
+            .ok()
+        };
+        let mut parts = std::collections::HashMap::new();
+        for rel in opc.get_part(owner)?.rels().iter() {
+            let kind = rel.reltype().rsplit('/').next().unwrap_or_default();
+            if !matches!(kind, "table" | "drawing" | "comments" | "vmlDrawing") {
+                continue;
+            }
+            let name = rel.target_partname()?;
+            if parts
+                .insert(name.as_str().to_ascii_lowercase(), false)
+                .is_some()
+            {
+                return Err(unsupported("duplicate worksheet relationship"));
+            }
+            let bytes = staged.blob(&name)?;
+            let updated = match kind {
+                "comments" => relocate::shift_notes(bytes, &dest),
+                "vmlDrawing" => relocate::shift_boxes(
+                    bytes,
+                    &litchi_spreadsheet_drawing::vml::Limits::from_source_limits(opc.read_limits()),
+                    &dest,
+                    None,
+                ),
+                "drawing" => self.anchors(bytes),
+                _ => self.references(bytes, sheet, Some(true)),
+            }
+            .map_err(|_| {
+                unsupported(match kind {
+                    "drawing" => "cannot move a picture or drawing anchor",
+                    "table" => "cell shift would split a table or its filter",
+                    _ => "cannot move a comment or its VML box",
+                })
+            })?;
+            if updated != bytes {
+                changed |= staged.replace_blob(&name, updated)?;
+            }
+        }
+        if !parts.is_empty() {
+            for rel in crate::part_edit::internal_links(opc) {
+                if let Some(seen) =
+                    parts.get_mut(&rel.target_partname()?.as_str().to_ascii_lowercase())
+                    && std::mem::replace(seen, true)
+                {
+                    return Err(unsupported("shared drawing, comment or table ownership"));
+                }
+            }
+        }
+        for part in opc
+            .iter_parts()
+            .filter(|p| matches!(p.content_type(), ct::DML_CHART | ct::SML_TABLE))
+        {
+            let name = part.partname();
+            let table = part.content_type() == ct::SML_TABLE;
+            if table && parts.contains_key(&name.as_str().to_ascii_lowercase()) {
+                continue;
+            }
+            let updated = self
+                .references(staged.blob(name)?, sheet, table.then_some(false))
+                .map_err(|_| {
+                    unsupported(if table {
+                        "cannot adjust a table formula"
+                    } else {
+                        "cannot adjust a chart reference"
+                    })
+                })?;
+            changed |= staged.replace_blob(name, updated)?;
+        }
+        Ok(changed)
+    }
+
+    fn references(self, bytes: &[u8], sheet: &str, table: Option<bool>) -> Result<Vec<u8>> {
+        let xml = std::str::from_utf8(bytes).map_err(crate::error::malformed)?;
+        let mut reader = NsReader::from_reader(bytes);
+        let mut edits = Edits::default();
+        let steps = [(self, Default::default())];
+        loop {
+            let start = bytes.len() - reader.get_ref().len();
+            let (ns, event) = reader
+                .read_resolved_event()
+                .map_err(crate::error::malformed)?;
+            let empty = matches!(event, Event::Empty(_));
+            let tag = match event {
+                Event::Start(tag) | Event::Empty(tag) => tag,
+                Event::Eof => break,
+                _ => continue,
+            };
+            let uri = guard::bound(ns);
+            if table.is_some() && guard::main_namespace(uri).is_none() {
+                continue;
+            }
+            let key = tag.local_name();
+            let key = key.as_ref();
+            if table == Some(true)
+                && matches!(
+                    key,
+                    b"table" | b"autoFilter" | b"sortState" | b"sortCondition"
+                )
+            {
+                let range = guard::attribute(bytes, start, &tag, b"ref")?;
+                let input = &xml[range.clone()];
+                let rect = Rect::from_a1(input)?;
+                let reason = "cannot split a table or its filter";
+                if !self.intact(rect, reason).map_err(unsupported)? {
+                    continue;
+                }
+                let (r, c) = (rect.start().row().get(), rect.start().column().get());
+                if (!self.rows && self.at + self.count > c)
+                    || (self.rows && self.point(r).is_none())
+                {
+                    return Err(unsupported(reason));
+                }
+                let (out, _) = self.ranges(input, RangeKind::Cells).map_err(unsupported)?;
+                if out.is_empty() {
+                    return Err(unsupported(reason));
+                }
+                edits.replace(xml, range, out);
+            } else if !empty
+                && if table.is_some() {
+                    matches!(key, b"calculatedColumnFormula" | b"totalsRowFormula")
+                } else {
+                    key == b"f" && uri.ends_with(b"/chart")
+                }
+            {
+                let pos = bytes.len() - reader.get_ref().len();
+                let value = reader
+                    .read_text(tag.name())
+                    .map_err(crate::error::malformed)?;
+                edits
+                    .formula(xml, pos..pos + value.len(), &steps, sheet, table)
+                    .map_err(unsupported)?;
+            }
+        }
+        splice(bytes, edits.0)
+    }
+
+    fn anchors(self, bytes: &[u8]) -> Result<Vec<u8>> {
+        let mut edits = Edits::default();
+        for anchor in WorksheetLayout::scan(bytes)?.children {
+            let body = &bytes[anchor.span.clone()];
+            if anchor.name == b"absoluteAnchor"
+                || &body[super::super::sort::attribute(body, b"editAs")?] == b"absolute"
+            {
+                continue;
+            }
+            let layout = WorksheetLayout::scan(body)?;
+            let marker = |name: &str| -> GridResult<_> {
+                let at = layout
+                    .child(name)
+                    .ok_or("missing drawing anchor")?
+                    .span
+                    .clone();
+                let marker = &body[at.clone()];
+                let children =
+                    WorksheetLayout::scan(marker).map_err(|_| "invalid drawing anchor")?;
+                let axis = |key: &str| -> GridResult<_> {
+                    let bad = "ambiguous drawing anchor";
+                    let field = children.child(key).ok_or(bad)?.span.clone();
+                    let raw = &marker[field.clone()];
+                    let span = memchr::memchr(b'>', raw).ok_or(bad)? + 1
+                        ..memchr::memrchr(b'<', raw).ok_or(bad)?;
+                    let n = std::str::from_utf8(raw.get(span.clone()).ok_or(bad)?)
+                        .map_err(|_| bad)?
+                        .trim()
+                        .parse::<u32>()
+                        .map_err(|_| bad)?;
+                    let base = anchor.span.start + at.start + field.start;
+                    Ok((n, base + span.start..base + span.end))
+                };
+                let (r, c) = (axis("row")?, axis("col")?);
+                Ok((
+                    self.inside(r.0, c.0, r.0, c.0),
+                    if self.rows { r } else { c },
+                ))
+            };
+            let (inside, (old, span)) = marker("from").map_err(unsupported)?;
+            if !inside || old < self.at {
+                continue;
+            }
+            let new = self
+                .point(old)
+                .ok_or_else(|| unsupported("deleted drawing anchor"))?;
+            edits.push((span, new.to_string()));
+            if anchor.name == b"twoCellAnchor" {
+                let (_, (edge, tail)) = marker("to").map_err(unsupported)?;
+                let end = edge
+                    .checked_sub(old - new)
+                    .ok_or_else(|| unsupported("invalid drawing anchor"))?;
+                edits.push((tail, end.to_string()));
+            }
+        }
+        splice(bytes, edits.0)
+    }
+}

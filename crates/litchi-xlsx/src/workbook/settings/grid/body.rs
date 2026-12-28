@@ -139,6 +139,7 @@ impl Up {
         address: Range<usize>,
         dest: Cell,
         p: &str,
+        edits: &mut Edits,
     ) -> GridResult<()> {
         let row = dest.row().get();
         if self.last != Some(row) {
@@ -168,14 +169,24 @@ impl Up {
             self.last = Some(row);
         }
         let out = &mut self.edits.0.last_mut().ok_or(INVALID)?.1;
-        write!(
-            out,
-            "{}{}{}",
-            &xml[span.start..address.start],
-            dest,
-            &xml[address.end..span.end]
-        )
-        .unwrap();
+        write!(out, "{}{}", &xml[span.start..address.start], dest).unwrap();
+        // A moving cell is inserted before the old record is deleted.
+        // Consume its formula edits here so they travel with the cell.
+        let mut pos = address.end;
+        let first = edits.0.len()
+            - edits
+                .0
+                .iter()
+                .rev()
+                .take_while(|(r, _)| r.start >= pos)
+                .count();
+        edits.0[first..].sort_unstable_by_key(|(r, _)| r.start);
+        for (range, text) in edits.0.drain(first..) {
+            out.push_str(xml.get(pos..range.start).ok_or(INVALID)?);
+            out.push_str(&text);
+            pos = range.end;
+        }
+        out.push_str(xml.get(pos..span.end).ok_or(INVALID)?);
         Ok(())
     }
 
@@ -205,6 +216,14 @@ impl Shift<'_> {
         for range in value.split_ascii_whitespace() {
             let (mut r, mut c, mut bottom, mut right) = text::parse_range(range).ok_or(INVALID)?;
             before.include(r, c);
+            if !self.inside(r, c, bottom, right) {
+                after.include(r, c);
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(range);
+                continue;
+            }
             let (old_r, old_c) = (r, c);
             let (a, b) = if self.rows {
                 (&mut r, &mut bottom)
@@ -223,7 +242,13 @@ impl Shift<'_> {
                 // The axis map is monotone. Taking the minima of the
                 // surviving original coordinates maps the new corner back
                 // to the old grid even if no area contains that corner.
-                if self.insert {
+                if self.band.is_some() {
+                    if self.rows {
+                        after.include(lo, old_c);
+                    } else {
+                        after.include(old_r, lo);
+                    }
+                } else if self.insert {
                     after.include(old_r, old_c);
                 } else if self.rows {
                     after.include(self.survivor(old_r), old_c);
@@ -242,6 +267,9 @@ impl Shift<'_> {
                 out.push(' ');
             }
             out.push_str(&text::range_text(r, c, bottom, right));
+        }
+        if self.band.is_some() {
+            after.rebase(self);
         }
         Ok((out, before.offsets(after)))
     }

@@ -74,7 +74,13 @@ fn scan(
     let xml = std::str::from_utf8(bytes).map_err(|_| INVALID)?;
     let mut reader = NsReader::from_reader(bytes);
     let mut edits = Edits::default();
-    let steps = [(shift, super::rules::Offsets::default())];
+    let steps = [(
+        shift,
+        super::rules::Offsets {
+            defined: workbook,
+            ..Default::default()
+        },
+    )];
     let mut depth = 0usize;
     let mut prefix = "";
     let mut pending = change.filter(|_| shift.insert);
@@ -170,7 +176,7 @@ fn scan(
                         }
                     },
                     "mergeCells" | "dataValidations" | "hyperlinks" | "conditionalFormattings"
-                        if selected && band.is_none() =>
+                        if selected =>
                     {
                         let (begin, count, checkpoint) = group.take().ok_or(INVALID)?;
                         if kept == 0 {
@@ -192,7 +198,7 @@ fn scan(
                     },
                     "c" => {
                         if let Some((begin, address, dest)) = moving.take() {
-                            up.take(xml, begin..end, address, dest, prefix)?;
+                            up.take(xml, begin..end, address, dest, prefix, &mut edits)?;
                         }
                         if band.is_some()
                             && shift.rows
@@ -250,7 +256,7 @@ fn scan(
         } else if extended && !foreign && name != "ext" && rule.is_none() {
             return Err("unsupported extension child");
         }
-        if selected && name == "sqref" && rule.is_none() && band.is_none() {
+        if selected && name == "sqref" && rule.is_none() {
             return Err("unowned extension range");
         }
 
@@ -282,11 +288,50 @@ fn scan(
                 || !attr.value(b"r1")?.is_empty()
                 || !attr.value(b"r2")?.is_empty())
         {
-            return Err("cannot shift shared, array or data-table formulas");
+            match attr.value(b"t")? {
+                "shared" if shift.band.is_some() => {
+                    // Groups that needed changes were expanded before this scan.
+                    depth += usize::from(!empty);
+                    continue;
+                },
+                "array" | "dataTable" if shift.band.is_some() => {
+                    if selected {
+                        let range = attr.span(b"ref")?;
+                        let raw = field(xml, range.clone());
+                        let area =
+                            Rect::from_a1(raw).map_err(|_| "invalid array or data-table range")?;
+                        let reason = "cell shift would split an array or data-table formula";
+                        if shift.intact(area, reason)? {
+                            let (new, _) = shift.ranges(raw, RangeKind::Cells)?;
+                            if !new.is_empty() {
+                                let moved = Rect::from_a1(&new).map_err(|_| INVALID)?;
+                                if moved.rows() != area.rows() || moved.columns() != area.columns()
+                                {
+                                    return Err(reason);
+                                }
+                                edits.replace(xml, range, new);
+                            }
+                        }
+                        if drop_at.is_none() || moving.is_some() {
+                            for key in [b"r1", b"r2"] {
+                                let span = attr.span(key)?;
+                                if !span.is_empty() {
+                                    let (new, _) =
+                                        shift.ranges(field(xml, span.clone()), RangeKind::Cells)?;
+                                    if new.is_empty() {
+                                        return Err("cell shift deletes a data-table input");
+                                    }
+                                    edits.replace(xml, span, new);
+                                }
+                            }
+                        }
+                    }
+                },
+                _ => return Err("cannot shift shared, array or data-table formulas"),
+            }
         }
         let mut remove = false;
-        if selected && band.is_none() && matches!(name, "conditionalFormatting" | "dataValidation")
-        {
+        if selected && matches!(name, "conditionalFormatting" | "dataValidation") {
             if rule.is_some() {
                 return Err(INVALID);
             }
@@ -306,7 +351,7 @@ fn scan(
             }
             continue;
         }
-        if name == "cfvo" && band.is_none() {
+        if name == "cfvo" {
             let val = attr.span(b"val")?;
             if !val.is_empty() && field(xml, val.clone()).parse::<f64>().is_err() {
                 if let Some(rule) = &mut rule {
@@ -322,8 +367,7 @@ fn scan(
         ) && (!foreign || name == "f")
             || (name == "sqref" && rule.is_some())
         {
-            if empty || band.is_some() {
-                depth += usize::from(!empty);
+            if empty {
                 continue;
             }
             let local = if workbook {
@@ -334,23 +378,31 @@ fn scan(
             } else {
                 Some(selected)
             };
-            if drop_at.is_none() {
+            if drop_at.is_none() || moving.is_some() {
                 formula = Some((end, local));
             }
             depth += 1;
             continue;
         }
-        if name == "hyperlink" && band.is_none() {
+        if name == "hyperlink" {
             if selected {
                 let span = attr.span(b"ref")?;
-                let (dest, _) = shift.ranges(field(xml, span.clone()), RangeKind::Reference)?;
+                let input = field(xml, span.clone());
+                if band.is_some() {
+                    shift.intact(
+                        Rect::from_a1(input).map_err(|_| INVALID)?,
+                        "cell shift would split a hyperlink",
+                    )?;
+                }
+                let (dest, _) = shift.ranges(input, RangeKind::Reference)?;
                 remove = dest.is_empty();
                 if !remove {
                     kept += 1;
                     edits.replace(xml, span, dest);
                 }
             }
-            if !remove {
+            // Excel moves the hyperlink itself but preserves the literal destination.
+            if !remove && shift.band.is_none() {
                 let loc = attr.span(b"location")?;
                 if !loc.is_empty() {
                     edits.formula(xml, loc, &steps, sheet, Some(selected))?;
@@ -445,7 +497,7 @@ fn scan(
                             .map_err(|_| INVALID)?;
                             if band.is_some() && shift.rows {
                                 if empty {
-                                    up.take(xml, start..end, r, cell, prefix)?;
+                                    up.take(xml, start..end, r, cell, prefix, &mut edits)?;
                                 } else {
                                     moving = Some((start, r, cell));
                                 }
@@ -516,7 +568,7 @@ fn scan(
                     dimension = Some(attr.span(b"ref")?);
                 },
                 "mergeCells" | "dataValidations" | "hyperlinks" | "conditionalFormattings"
-                    if !empty && band.is_none() =>
+                    if !empty =>
                 {
                     group = Some((start, attr.span(b"count")?, edits.0.len()));
                     kept = 0;
@@ -524,20 +576,9 @@ fn scan(
                 "mergeCell" => {
                     let r = attr.span(b"ref")?;
                     let rect = Rect::from_a1(field(xml, r.clone())).map_err(|_| INVALID)?;
-                    let origin = rect.start();
-                    if let Some(area) = band {
-                        let (r, c) = rect.end();
-                        if r > area.start().row().get()
-                            && c > area.start().column().get()
-                            && if shift.rows {
-                                origin.column().get() < area.end().1
-                            } else {
-                                origin.row().get() < area.end().0
-                            }
-                        {
-                            return Err("cell shift intersects a merged range");
-                        }
+                    if !shift.intact(rect, "cell shift would split a merged range")? {
                         include(&mut extent, rect);
+                        kept += 1;
                     } else if let Some(new) = shift.merge(rect, change, &mut merge_cuts)? {
                         include(&mut extent, new);
                         kept += 1;
@@ -578,12 +619,16 @@ fn scan(
                 "filterColumn" if !shift.rows && band.is_none() => {
                     return Err("cannot shift filter column indexes");
                 },
-                "tableParts" | "legacyDrawing" => {
+                "tableParts" | "legacyDrawing" if band.is_none() => {
                     return Err("unsupported drawing or table");
                 },
                 _ => {},
             }
-            if band.is_none()
+            if (band.is_none()
+                || matches!(
+                    name,
+                    "autoFilter" | "sortState" | "sortCondition" | "protectedRange"
+                ))
                 && !remove
                 && !matches!(
                     name,
@@ -617,6 +662,20 @@ fn scan(
                             if top == shift.at {
                                 continue;
                             }
+                        }
+                    }
+                    if band.is_some() {
+                        let area = Rect::from_a1(input).map_err(|_| INVALID)?;
+                        if !shift
+                            .intact(area, "cell shift would split a filter or worksheet range")?
+                        {
+                            continue;
+                        }
+                        if name == "autoFilter"
+                            && !shift.rows
+                            && shift.at >= area.start().column().get()
+                        {
+                            return Err("cannot shift filter column indexes");
                         }
                     }
                     if name == "autoFilter" && shift.rows && !shift.insert && key == b"ref" {

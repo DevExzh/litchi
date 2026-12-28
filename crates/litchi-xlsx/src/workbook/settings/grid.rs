@@ -5,10 +5,13 @@ use crate::part_edit::{Staged, exclusively_owned};
 use crate::{EditOptions, Package, Result, raw};
 use litchi_sheet::{COLUMNS, ROWS, Rect};
 
+mod band;
 mod body;
 mod deletions;
+mod groups;
 mod markup;
 mod references;
+mod related;
 mod rules;
 #[cfg(test)]
 mod tests;
@@ -43,6 +46,7 @@ pub enum Change<'a> {
 #[derive(Clone, Copy)]
 struct Shift<'a> {
     live: &'a [u32],
+    band: Option<Rect>,
     first_cut: u32,
     at: u32,
     count: u32,
@@ -124,7 +128,24 @@ impl Package {
                 }
             },
         };
+        let change = match change {
+            Change::Cells { area, .. }
+                if (rows && area.columns() == COLUMNS) || (!rows && area.rows() == ROWS) =>
+            {
+                Change::Delete {
+                    rows,
+                    start: at,
+                    count,
+                }
+            },
+            other => other,
+        };
+        let band = match change {
+            Change::Cells { area, .. } => Some(area),
+            _ => None,
+        };
         let shift = Shift {
+            band,
             live: &live,
             first_cut: match change {
                 Change::DeleteLines { positions, .. } => positions[0],
@@ -151,6 +172,7 @@ impl Package {
         for rel in self.opc().get_part(owner)?.rels().iter() {
             match rel.reltype().rsplit('/').next().unwrap_or_default() {
                 "hyperlink" | "printerSettings" => {},
+                "table" | "comments" | "vmlDrawing" | "drawing" if band.is_some() => {},
                 "table" => return Err(unsupported("cannot shift a worksheet table")),
                 "comments" | "vmlDrawing" => {
                     return Err(unsupported("cannot shift comments or VML anchors"));
@@ -169,11 +191,8 @@ impl Package {
                 },
             }
         }
-        let whole = !matches!(change, Change::Cells { .. });
-        if whole {
-            markup::check_parts(self.opc(), sheets, sheet, shift)?;
-        }
-        let mut changed = false;
+        markup::check_parts(self.opc(), sheets, sheet, shift)?;
+        let mut changed = band.is_some() && shift.related(self, &mut staged, owner, name)?;
         let mut strings = raw::strings::edit::References::default();
         let sst = book.inner.shared_strings_uri.as_ref().filter(|_| !insert);
         for ws in sheets {
@@ -185,17 +204,26 @@ impl Package {
             if !selected && uri.is_equivalent_to(owner) {
                 return Err(unsupported("shared worksheet ownership"));
             }
-            if (selected || whole)
-                && let Some(bytes) = xml::rewrite(
-                    staged.blob(uri)?,
+            let source = staged.blob(uri)?;
+            // A cross-sheet A1 reference has a sheet separator, possibly escaped.
+            if selected || band.is_none() || memchr::memchr2(b'!', b'&', source).is_some() {
+                let expanded = groups::expand(
+                    source,
+                    shift,
+                    name,
+                    selected,
+                    raw::output_ceiling(&self.opc().read_limits()),
+                )?;
+                if let Some(bytes) = xml::rewrite(
+                    expanded.as_deref().unwrap_or(source),
                     shift,
                     selected.then_some(change),
                     name,
                     sheet,
                     false,
-                )?
-            {
-                changed |= staged.replace_blob(uri, bytes)?;
+                )? {
+                    changed |= staged.replace_blob(uri, bytes)?;
+                }
             }
             if sst.is_some() {
                 strings.include(raw::strings::edit::scan_references(
@@ -204,11 +232,7 @@ impl Package {
                 )?)?;
             }
         }
-        let workbook = if whole {
-            xml::rewrite(main.blob(), shift, None, name, sheet, true)?
-        } else {
-            None
-        };
+        let workbook = xml::rewrite(main.blob(), shift, None, name, sheet, true)?;
         if changed || workbook.is_some() {
             if let Some(uri) = sst {
                 let items = book.inner.shared_strings()?.ok_or_else(invalid)?;

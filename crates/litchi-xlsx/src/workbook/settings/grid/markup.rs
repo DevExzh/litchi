@@ -46,6 +46,9 @@ pub(super) fn check_parts(
     let moves = |area| shift.moves(area);
     for part in opc.iter_parts() {
         let ty = part.content_type();
+        if shift.band.is_some() && ty == litchi_opc::constants::content_type::DML_CHART {
+            continue;
+        }
         static BLOCKED: [(&str, &str); 6] = [
             ("pivot", "pivot source"),
             ("chart", "chart reference"),
@@ -59,7 +62,7 @@ pub(super) fn check_parts(
                 return Err(unsupported(reason));
             }
         }
-        if ty == litchi_opc::constants::content_type::SML_TABLE {
+        if ty == litchi_opc::constants::content_type::SML_TABLE && shift.band.is_none() {
             check_table(opc.get_part(part.partname())?.blob(), sheets, sheet)?;
         }
         // Inspect linked drawings on unedited sheets too. A shape or form

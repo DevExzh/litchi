@@ -26,12 +26,27 @@ impl Origins {
         };
     }
 
+    // A moving strip can overtake the other strips. Find the bounding
+    // corner in the new grid first, then map it back to the original.
+    pub(super) fn rebase(&mut self, shift: Shift<'_>) {
+        let Some(first) = &mut self.first else { return };
+        for (r, c) in [first, &mut self.corner] {
+            if shift.inside(*r as u32, *c as u32, *r as u32, *c as u32) {
+                let axis = if shift.rows { r } else { c };
+                if *axis >= shift.at as i32 {
+                    *axis += shift.count as i32;
+                }
+            }
+        }
+    }
+
     pub(super) fn offsets(self, after: Self) -> Offsets {
         let difference = |a: Cell, b: Cell| (b.0 - a.0, b.1 - a.1);
         match (self.first, after.first) {
             (Some(a), Some(b)) => Offsets {
                 corner: difference(self.corner, after.corner),
                 first: difference(a, b),
+                ..Offsets::default()
             },
             _ => Offsets::default(),
         }
@@ -42,6 +57,7 @@ impl Origins {
 pub(super) struct Offsets {
     pub corner: Cell,
     pub first: Cell,
+    pub defined: bool,
 }
 
 pub(super) struct Rule {
@@ -65,6 +81,13 @@ impl Rule {
         if area.trim().is_empty() {
             return Err("missing rule range");
         }
+        let strips;
+        let area = if shift.band.is_some() {
+            strips = shift.split(area)?;
+            &strips
+        } else {
+            area
+        };
         let (new, delta) = shift.ranges(area, RangeKind::Reference)?;
         let mut steps = Vec::new();
         // A previous cut may remove a reference before the anchor moves.
@@ -93,7 +116,7 @@ impl Rule {
         } else if !new.is_empty() {
             steps.push((shift, delta));
         }
-        if !self.validation {
+        if !self.validation || shift.band.is_some() {
             for (_, offset) in &mut steps {
                 offset.first = offset.corner;
             }
@@ -101,7 +124,22 @@ impl Rule {
         let checkpoint = edits.0.len();
         if !steps.is_empty() {
             for range in self.formulas {
-                edits.formula(xml, range, &steps, sheet, Some(true))?;
+                let checkpoint = edits.0.len();
+                edits.formula(xml, range.clone(), &steps, sheet, Some(true))?;
+                if shift.band.is_some() {
+                    let original = &xml[range];
+                    let result = edits
+                        .0
+                        .get(checkpoint)
+                        .map_or(original, |(_, s)| s.as_str());
+                    if !shift.uniform(area, &new, sheet, original, result)? {
+                        return Err(if self.validation {
+                            "cell shift would split a relative data validation"
+                        } else {
+                            "cell shift would split a relative conditional format"
+                        });
+                    }
+                }
             }
         }
         if new.is_empty() {
