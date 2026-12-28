@@ -253,9 +253,9 @@ fn trailing(
 ) -> Projection {
     // Fixed payloads of an empty new sheet, its catalog entry and the
     // accompanying package changes. Names grow XML and catalog storage.
-    const SHEET_ENDPOINT: usize = 713 + Patch::sheet_entry_overhead();
+    const SHEET_ENDPOINT: usize = 721 + Patch::sheet_entry_overhead();
     const ADD_SHEET: usize = 2344 + SHEET_ENDPOINT;
-    const APP_CREATION: usize = 2266;
+    const APP_CREATION: usize = 2274;
     if !added.is_empty() {
         let encoded = encoded_len(added);
         let names = Patch::sheet_key_len(added) + 2 * encoded;

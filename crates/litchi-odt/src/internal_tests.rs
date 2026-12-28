@@ -11,6 +11,8 @@ mod support;
 
 #[path = "../tests/internal/bibliography_configuration_api.rs"]
 mod bibliography_configuration_api;
+#[path = "../tests/internal/diagnostic_order.rs"]
+mod diagnostic_order;
 #[path = "../tests/internal/document_verbs.rs"]
 mod document_verbs;
 #[path = "../tests/internal/drawing_style_resources_api.rs"]
