@@ -32,7 +32,7 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
         &mut out.items,
         &mut ranks,
         true,
-        &retained,
+        &|items, _| retained(items),
         &mut |_, _, item| removed = Some(item),
     );
     if let Some(mut item) = removed {

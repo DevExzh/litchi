@@ -265,6 +265,10 @@ fn dump_warns_once_per_sheet_with_drawings() {
 }
 
 fn styled(properties: &str, shape: &str) -> File {
+    with_sheet(properties, &format!("<table:shapes>{shape}</table:shapes>"))
+}
+
+fn with_sheet(properties: &str, contents: &str) -> File {
     let xml = format!(
         r#"<office:document office:version="1.3"
         office:mimetype="application/vnd.oasis.opendocument.spreadsheet"
@@ -277,7 +281,7 @@ fn styled(properties: &str, shape: &str) -> File {
         xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
         {properties}
         <office:body><office:spreadsheet><table:table table:name="Sheet1">
-        <table:shapes>{shape}</table:shapes>
+        {contents}
         <table:table-row><table:table-cell/></table:table-row>
         </table:table></office:spreadsheet></office:body></office:document>"#
     );
@@ -469,4 +473,408 @@ fn warn_applies_supported_assignments_with_unrepresentable_fonts_or_shadows() {
             .to_string()
             .contains("left, center, right or justify")
     );
+}
+
+#[test]
+fn pictures_follow_frame_order_through_groups_links_and_cells() {
+    let file = with_sheet(
+        "",
+        r#"<table:shapes><draw:g xmlns:xlink="http://www.w3.org/1999/xlink">
+        <draw:a xlink:href="https://example.org/"><draw:g>
+        <draw:frame draw:name="First" svg:x="1cm" svg:width="3cm">
+        <draw:image xlink:href="Pictures/first.png"/><svg:desc>Badge</svg:desc>
+        </draw:frame></draw:g></draw:a></draw:g>
+        </table:shapes>
+        <table:table-row><table:table-cell table:number-columns-repeated="3"/>
+        <table:table-cell><draw:g><draw:frame draw:name="Second">
+        <draw:image/></draw:frame></draw:g></table:table-cell></table:table-row>"#,
+    );
+    assert_eq!(file.query("picture").must().count(), 2);
+    for (key, expected) in [
+        ("name", "First"),
+        ("alt", "Badge"),
+        ("src", "Pictures/first.png"),
+        ("hyperlink", "https://example.org/"),
+        ("x", "360000emu"),
+        ("width", "1080000emu"),
+    ] {
+        assert_eq!(
+            prop(&file, PICTURE, key).as_deref(),
+            Some(expected),
+            "{key}"
+        );
+    }
+    let second = "/Sheet1/picture[2]";
+    assert_eq!(prop(&file, second, "name").as_deref(), Some("Second"));
+    assert_eq!(prop(&file, second, "x").as_deref(), Some("3"));
+    assert_eq!(
+        prop(&file, second, "anchorMode").as_deref(),
+        Some("oneCell")
+    );
+}
+
+#[test]
+fn pictures_report_package_paths_and_sizes() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture").prop(Key::wire("src"), PNG),
+        )
+        .must()
+        .file;
+    let src = prop(&file, PICTURE, "src").unwrap();
+    assert!(src.starts_with("Pictures/"));
+    assert_eq!(prop(&file, PICTURE, "fileSize").as_deref(), Some("70"));
+}
+
+#[test]
+fn pictures_use_the_requested_cell_and_reuse_one_member() {
+    let add = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
+    let file = workbook()
+        .add("/Sheet1", add().prop(Key::wire("anchor"), "C3:E6"))
+        .must()
+        .file;
+    for (key, value) in [
+        ("x", "2"),
+        ("y", "2"),
+        ("width", "3"),
+        ("height", "4"),
+        ("anchorMode", "twoCell"),
+    ] {
+        assert_eq!(prop(&file, PICTURE, key).as_deref(), Some(value), "{key}");
+    }
+    let xml = part(&file, "content.xml");
+    for attr in [
+        r#"table:end-cell-address="Sheet1.F7""#,
+        r#"table:end-x="0cm""#,
+        r#"table:end-y="0cm""#,
+    ] {
+        assert!(xml.contains(attr), "{xml}");
+    }
+    let result = file
+        .add(
+            "/Sheet1",
+            add()
+                .prop(Key::wire("anchorMode"), "oneCell")
+                .prop(Key::wire("x"), 1)
+                .prop(Key::wire("y"), 1)
+                .prop(Key::wire("width"), "3cm"),
+        )
+        .must();
+    assert_eq!(result.path.to_string(), "/sheet[1]/picture[1]");
+    let file = result.file;
+    assert_eq!(prop(&file, PICTURE, "width").as_deref(), Some("1080000emu"));
+    assert_eq!(
+        prop(&file, PICTURE, "anchorMode").as_deref(),
+        Some("oneCell")
+    );
+    let result = file
+        .add("/Sheet1", add().prop(Key::wire("name"), "Page"))
+        .must();
+    assert_eq!(result.path.to_string(), "/sheet[1]/picture[1]");
+    let file = reopen(&result.file, true);
+    assert_eq!(prop(&file, PICTURE, "name").as_deref(), Some("Page"));
+    assert_eq!(file.query("picture").must().count(), 3);
+    assert_eq!(
+        part(&file, "META-INF/manifest.xml")
+            .matches("image/png")
+            .count(),
+        1
+    );
+    assert_eq!(
+        prop(&file, PICTURE, "src"),
+        prop(&file, "/Sheet1/picture[3]", "src")
+    );
+}
+
+#[test]
+fn pictures_store_clip_in_source_units_and_rotate_about_the_centre() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("rotation"), 30)
+                .prop(Key::wire("crop"), "20,0,0,0")
+                .prop(Key::wire("brightness"), "20%")
+                .prop(Key::wire("contrast"), -10)
+                .prop(Key::wire("x"), "2cm")
+                .prop(Key::wire("y"), "3cm"),
+        )
+        .must()
+        .file;
+    let xml = part(&file, "content.xml");
+    assert!(
+        xml.contains("fo:clip=") && xml.contains("draw:transform="),
+        "{xml}"
+    );
+    for (key, value) in [
+        ("x", "720000emu"),
+        ("y", "1080000emu"),
+        ("rotation", "30"),
+        ("brightness", "20"),
+        ("contrast", "-10"),
+        ("cropLeft", "20"),
+    ] {
+        assert_eq!(
+            prop(&file, PICTURE, key).as_deref(),
+            Some(value),
+            "{key} {xml}"
+        );
+    }
+}
+
+#[test]
+fn pictures_replace_only_one_reference_and_release_unused_images() {
+    let picture = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
+    let file = workbook()
+        .add("/Sheet1", picture())
+        .must()
+        .file
+        .add("/Sheet1", picture())
+        .must()
+        .file;
+    let gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    let saved = file.to_bytes().must();
+    let edit = file
+        .edit(|tx| {
+            tx.set(
+                PICTURE,
+                props! {Key::wire("image")=>gif,Key::wire("title")=>"new",Key::wire("alt")=>"logo"},
+            )?;
+            Ok(())
+        })
+        .must();
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .must()
+            .to_bytes()
+            .must(),
+        saved
+    );
+    let result = edit.file();
+    assert_eq!(
+        prop(result, PICTURE, "contentType").as_deref(),
+        Some("image/gif")
+    );
+    assert_eq!(prop(result, PICTURE, "title").as_deref(), Some("new"));
+    assert_eq!(prop(result, PICTURE, "alt").as_deref(), Some("logo"));
+    assert_eq!(
+        prop(result, "/Sheet1/picture[2]", "contentType").as_deref(),
+        Some("image/png")
+    );
+    let xml = part(result, "META-INF/manifest.xml");
+    assert!(xml.contains("image/png") && xml.contains("image/gif"));
+    let removed = result.remove("/Sheet1/picture[2]").must();
+    assert!(!part(&removed, "META-INF/manifest.xml").contains("image/png"));
+    let replaced = removed.set(PICTURE, props! {Key::wire("path")=>PNG}).must();
+    assert!(!part(&replaced, "META-INF/manifest.xml").contains("image/gif"));
+    assert_eq!(file.to_bytes().must(), saved);
+}
+
+#[test]
+fn pictures_address_the_original_cell_and_batch_state() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("anchor"), "B3:D5")
+                .prop(Key::wire("rotation"), 30)
+                .prop(Key::wire("crop"), "20,0,0,0"),
+        )
+        .must()
+        .file;
+    let bytes = file.to_bytes().must();
+    for name in [
+        "x", "y", "width", "height", "src", "name", "rotation", "crop", "cropLeft",
+    ] {
+        let value = prop(&file, PICTURE, name).unwrap();
+        let same = file.set(PICTURE, props! {Key::wire(name)=>value}).must();
+        assert_eq!(same.to_bytes().must(), bytes, "{name}");
+    }
+    for changes in [
+        props! {Key::wire("width")=>4,Key::wire("x")=>3},
+        props! {Key::wire("x")=>3,Key::wire("width")=>4},
+    ] {
+        let moved = file.set(PICTURE, changes).must();
+        assert_eq!(prop(&moved, PICTURE, "x").as_deref(), Some("3"));
+        assert_eq!(prop(&moved, PICTURE, "width").as_deref(), Some("4"));
+        assert_eq!(prop(&moved, PICTURE, "rotation").as_deref(), Some("30"));
+    }
+    let commit = file
+        .edit(|tx| {
+            for (angle, brightness) in [(60, 30), (30, -10)] {
+                tx.set(
+                    PICTURE,
+                    props! {Key::wire("rotation")=>angle,Key::wire("brightness")=>brightness},
+                )?;
+            }
+            Ok(())
+        })
+        .must();
+    assert_eq!(
+        prop(commit.file(), PICTURE, "rotation").as_deref(),
+        Some("30")
+    );
+    assert_eq!(
+        prop(commit.file(), PICTURE, "brightness").as_deref(),
+        Some("-10")
+    );
+}
+
+#[test]
+fn picture_in_a_split_row_formats_only_the_inserted_frame() {
+    let rows = r#"<table:table-row table:number-rows-repeated="3">
+        <table:table-cell><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" draw:name="Old"><draw:image/></draw:frame></table:table-cell>
+        <table:table-cell table:number-columns-repeated="3"/></table:table-row>"#;
+    let result = structure::input("", "", &rows.replace(">\n        <", "><"), "", "")
+        .add(
+            "/S",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("anchor"), "C2:D3")
+                .prop(Key::wire("name"), "Added")
+                .prop(Key::wire("opacity"), "70%"),
+        )
+        .must();
+    let path = result.path.to_string();
+    assert_eq!(prop(&result.file, &path, "name").as_deref(), Some("Added"));
+    assert_eq!(prop(&result.file, &path, "opacity").as_deref(), Some("0.7"));
+    assert_eq!(prop(&result.file, "/S/picture[1]", "opacity"), None);
+}
+
+#[test]
+fn picture_warning_keeps_the_callers_spelling_and_applies_the_other_key() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let row = r#"<table:table-row><table:table-cell><draw:g xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><draw:frame draw:name="Old"><draw:image/></draw:frame></draw:g></table:table-cell></table:table-row>"#;
+    let file = structure::input("", "", row, "", "");
+    let path = "/S/picture[1]";
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (key, value) in [("X", "1"), ("Y", "2cm"), ("crop.l", "10"), ("Path", PNG)] {
+        for props in [
+            props! {Key::wire(key)=>value,Key::wire("name")=>"New"},
+            props! {Key::wire("name")=>"New",Key::wire(key)=>value},
+        ] {
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(litchi_ops::Props::from_props(props).must());
+            let err = file.apply(&item).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty, "{key} {err}");
+            let result = file.apply_with(&item, &options).must();
+            assert_eq!(result.value().warnings[0].property_wire(), Some(key));
+            assert_eq!(prop(result.file(), path, "name").as_deref(), Some("New"));
+        }
+    }
+}
+
+#[test]
+fn picture_cell_and_far_edge_follow_sheet_and_line_edits() {
+    use litchi_ops::Placement;
+    let at = |n| Placement::Position(litchi_core::Position::new(n));
+    let book = workbook()
+        .set("/Sheet1/F6", props! {Key::wire("value")=>6})
+        .must()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("anchor"), "B2:C4"),
+        )
+        .must()
+        .file;
+    let check = |book: &File, x: &str, y: &str| {
+        for (key, expected) in [("x", x), ("y", y), ("width", "2"), ("height", "3")] {
+            assert_eq!(prop(book, PICTURE, key).as_deref(), Some(expected), "{key}");
+        }
+    };
+    check(
+        &book
+            .add("/Sheet1", NewNode::wire("row").at(at(0)))
+            .must()
+            .file,
+        "1",
+        "2",
+    );
+    check(
+        &book
+            .add("/Sheet1", NewNode::wire("col").at(at(0)))
+            .must()
+            .file,
+        "2",
+        "1",
+    );
+    check(&book.remove("/Sheet1/row[1]").must(), "1", "0");
+    check(&book.remove("/Sheet1/col[A]").must(), "0", "1");
+    check(&book.move_to("/Sheet1/row[2]", at(3)).must(), "1", "3");
+    check(&book.move_to("/Sheet1/col[B]", at(2)).must(), "2", "1");
+    let taller = book
+        .add("/Sheet1", NewNode::wire("row").at(at(2)))
+        .must()
+        .file;
+    assert_eq!(prop(&taller, PICTURE, "height").as_deref(), Some("4"));
+    assert!(part(&taller, "content.xml").contains("svg:height=\"2.116667cm\""));
+    let wider = book
+        .add("/Sheet1", NewNode::wire("col").at(at(2)))
+        .must()
+        .file;
+    assert_eq!(prop(&wider, PICTURE, "width").as_deref(), Some("3"));
+    let gone = book.remove("/Sheet1/row[2]").must();
+    assert!(!part(&gone, "META-INF/manifest.xml").contains("image/png"));
+    let mut copy = litchi_ops::BatchItem::new("add");
+    copy.parent = Some("/".into());
+    copy.from = Some("/Sheet1".into());
+    copy.props = Some(litchi_ops::Props::from_props(props! {Key::wire("name")=>"Copy"}).must());
+    let copied = book.apply(copy).must();
+    let renamed = copied
+        .file()
+        .set("/Sheet1", props! {Key::wire("name")=>"New Name"})
+        .must();
+    let moved = renamed.move_to("/Copy", at(0)).must();
+    let xml = part(&moved, "content.xml");
+    assert!(
+        xml.contains("Copy.D5") && xml.contains("New Name") && !xml.contains("Sheet1.D5"),
+        "{xml}"
+    );
+    let kept = moved.remove("/Copy").must();
+    assert_eq!(kept.query("picture").must().count(), 1);
+    assert!(part(&kept, "META-INF/manifest.xml").contains("image/png"));
+}
+
+#[test]
+fn shapes_share_the_picture_anchor_and_rotation() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("anchor"), "C3:D4")
+                .prop(Key::wire("rotate"), 30)
+                .prop(Key::wire("text"), "Label"),
+        )
+        .must()
+        .file;
+    for (key, value) in [
+        ("rotation", "30"),
+        ("x", "2"),
+        ("y", "2"),
+        ("width", "2"),
+        ("height", "2"),
+    ] {
+        assert_eq!(prop(&file, SHAPE, key).as_deref(), Some(value));
+        assert_eq!(
+            file.set(SHAPE, props! {Key::wire(key)=>value})
+                .must()
+                .to_bytes()
+                .must(),
+            file.to_bytes().must()
+        );
+    }
+    let changed = file
+        .set(SHAPE, props! {Key::wire("x")=>3,Key::wire("rot")=>90})
+        .must();
+    assert_eq!(prop(&changed, SHAPE, "rotation").as_deref(), Some("90"));
+    assert_eq!(prop(&changed, SHAPE, "x").as_deref(), Some("3"));
+    assert_eq!(prop(&changed, SHAPE, "text").as_deref(), Some("Label"));
 }

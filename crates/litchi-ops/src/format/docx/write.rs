@@ -1777,7 +1777,7 @@ fn table_layout(
                     return Ok(());
                 };
                 key.apply(&mut update, value)?;
-                if text {
+                if text && key != super::setters::LayoutKey::VerticalAlign {
                     let message = "set cell layout separately from replacement text";
                     return Err(if command {
                         Error::new(Code::UnsupportedProperty, message)

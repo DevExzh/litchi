@@ -531,10 +531,14 @@ fn cache_bound_controls_keep_their_last_report() {
     assert!(file.to_bytes().unwrap() == bytes);
 }
 
+#[path = "xlsb_pivot_write/lines.rs"]
+mod lines;
 #[path = "xlsb_pivot_write/rebuild.rs"]
 mod rebuild;
 #[path = "xlsb_pivot_write/saved.rs"]
 mod saved;
+#[path = "xlsb_pivot_write/strings.rs"]
+mod strings;
 
 #[test]
 fn options_without_a_binary_form_are_named_and_skippable() {
