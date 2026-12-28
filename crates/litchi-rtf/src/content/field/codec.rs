@@ -2407,7 +2407,7 @@ pub(super) fn parse_field_code_inner(
     }
     let keyword = tokens.remove(0);
     if keyword.value.eq_ignore_ascii_case("HYPERLINK") {
-        return parse_hyperlink(&tokens).map(ParsedFieldCode::Hyperlink);
+        return parse_hyperlink(&tokens, &mut [None; 2]).map(ParsedFieldCode::Hyperlink);
     }
     for (name, constructor) in [("REF", 0u8), ("PAGEREF", 1u8), ("NOTEREF", 2u8)] {
         if keyword.value.eq_ignore_ascii_case(name) {
@@ -2427,6 +2427,7 @@ pub(super) fn parse_field_code_inner(
 
 pub(super) fn parse_hyperlink<'a>(
     tokens: &[FieldCodeToken<'a>],
+    [address, location]: &mut [Option<usize>; 2],
 ) -> Result<HyperlinkCode<'a>, FieldCodeError> {
     let mut code = HyperlinkCode {
         external_target: None,
@@ -2452,7 +2453,10 @@ pub(super) fn parse_hyperlink<'a>(
                 "l" | "o" | "t" | "m" => {
                     let value = switch_value(tokens, index, name)?;
                     let slot = match normalized.as_str() {
-                        "l" => &mut code.bookmark,
+                        "l" => {
+                            *location = Some(index + 1);
+                            &mut code.bookmark
+                        },
                         "o" => &mut code.screen_tip,
                         "t" => &mut code.target_frame,
                         _ => &mut code.coordinates,
@@ -2481,6 +2485,7 @@ pub(super) fn parse_hyperlink<'a>(
                 },
             }
         } else {
+            *address = Some(index);
             if code.external_target.replace(token.value.clone()).is_some() {
                 return Err(FieldCodeError::UnexpectedOperand(token.value.to_string()));
             }
@@ -2571,6 +2576,13 @@ pub(super) fn switch_value<'a>(
 }
 
 pub(super) fn tokenize(instruction: &str) -> Result<Vec<FieldCodeToken<'_>>, FieldCodeError> {
+    token_ranges(instruction, None)
+}
+
+pub(super) fn token_ranges<'a>(
+    instruction: &'a str,
+    mut spans: Option<&mut Vec<std::ops::Range<usize>>>,
+) -> Result<Vec<FieldCodeToken<'a>>, FieldCodeError> {
     if instruction.len() > MAX_INSTRUCTION_LEN {
         return Err(FieldCodeError::InstructionTooLong);
     }
@@ -2584,6 +2596,7 @@ pub(super) fn tokenize(instruction: &str) -> Result<Vec<FieldCodeToken<'_>>, Fie
         if index == bytes.len() {
             break;
         }
+        let token_start = index;
         if tokens.len() >= MAX_TOKENS {
             return Err(FieldCodeError::TooManyTokens);
         }
@@ -2646,6 +2659,9 @@ pub(super) fn tokenize(instruction: &str) -> Result<Vec<FieldCodeToken<'_>>, Fie
                 })?),
                 quoted: false,
             });
+        }
+        if let Some(spans) = spans.as_deref_mut() {
+            spans.push(token_start..index);
         }
     }
     Ok(tokens)

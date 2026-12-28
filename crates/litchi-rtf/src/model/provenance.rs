@@ -55,6 +55,7 @@ pub(crate) struct TableSource {
 /// lookups binary-search without an index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
+    pub(crate) links: Vec<LinkSpan>,
     /// Explicit horizontal margin controls, independently of parser defaults.
     pub(crate) document_margins: u8,
     pub(crate) section_geometry: Vec<u8>,
@@ -87,6 +88,45 @@ pub(crate) struct TextProvenance {
     pub(crate) zero_color_transitions: Vec<usize>,
     pub(crate) flattened_story_paragraphs: bool,
     pub(crate) discarded_field_result_controls: bool,
+}
+
+/// One contiguous piece of field text. Ranges refer to the parser transport.
+#[derive(Debug, Clone)]
+pub(crate) struct LinkSpan {
+    pub(crate) field: usize,
+    pub(crate) bytes: Range<usize>,
+    pub(crate) part: LinkPart,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum LinkPart {
+    Instruction(Range<usize>),
+    Text(LinkFormat),
+    Cache { stale: bool },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct LinkFormat {
+    pub(crate) font: Option<u16>,
+    pub(crate) color: Option<u16>,
+    pub(crate) size: Option<std::num::NonZeroU16>,
+    pub(crate) bold: Option<bool>,
+    pub(crate) italic: Option<bool>,
+    pub(crate) underline: Option<crate::UnderlineStyle>,
+}
+
+impl LinkFormat {
+    pub(crate) fn inherited(f: crate::Formatting) -> Self {
+        let plain = crate::Formatting::default();
+        Self {
+            font: (f.font_ref != plain.font_ref).then_some(f.font_ref),
+            color: (f.color_ref != plain.color_ref).then_some(f.color_ref),
+            size: (f.font_size != plain.font_size).then_some(f.font_size),
+            bold: f.bold.then_some(true),
+            italic: f.italic.then_some(true),
+            underline: (f.underline != plain.underline).then_some(f.underline),
+        }
+    }
 }
 
 impl TextProvenance {

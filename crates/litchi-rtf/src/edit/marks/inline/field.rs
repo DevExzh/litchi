@@ -2,6 +2,7 @@
 
 use super::super::{Group, check_text, escape};
 use super::{Error, Expected, InlineObject, Package, Source, Splices, refused};
+use crate::edit::{RunFormatPatch, RunTables, encoded_run_format_controls};
 use std::collections::HashSet;
 
 impl InlineObject {
@@ -10,10 +11,15 @@ impl InlineObject {
     /// # Errors
     /// Refuses empty instructions and invalid control characters.
     pub fn field(code: &str, text: String) -> Result<Self, Error> {
-        Self::encode_field(code, text, "")
+        Self::encode_field(code, text, b"", None)
     }
 
-    fn encode_field(code: &str, text: String, format: &str) -> Result<Self, Error> {
+    fn encode_field(
+        code: &str,
+        text: String,
+        format: &[u8],
+        patch: Option<Box<RunFormatPatch>>,
+    ) -> Result<Self, Error> {
         check_text(code, "instruction")?;
         if code.trim().is_empty() {
             return Err(refused());
@@ -21,10 +27,13 @@ impl InlineObject {
         let mut bytes = br"{\field{\*\fldinst \uc1 ".to_vec();
         bytes.extend_from_slice(escape(code).as_bytes());
         bytes.extend_from_slice(br"}{\fldrslt ");
-        bytes.extend_from_slice(format.as_bytes());
+        bytes.extend_from_slice(format);
         crate::edit::destination_splice::encode_text(&text, false, &mut bytes)?;
         bytes.extend_from_slice(b"}}");
-        Ok(Self::new(bytes, Expected::Field(code.to_owned(), text)))
+        Ok(Self::new(
+            bytes,
+            Expected::Field(code.to_owned(), text, patch),
+        ))
     }
 }
 
@@ -176,6 +185,20 @@ impl InlineObject {
         tooltip: Option<&str>,
         text: &str,
     ) -> Result<Self, Error> {
+        let code = Self::link_code(url, anchor, tooltip)?;
+        Self::encode_field(
+            &code,
+            text.to_owned(),
+            if text.is_empty() { b"" } else { br"\ul " },
+            None,
+        )
+    }
+
+    fn link_code(
+        url: Option<&str>,
+        anchor: Option<&str>,
+        tooltip: Option<&str>,
+    ) -> Result<String, Error> {
         use crate::field::quoted_field_operand as quote;
         let mut code = String::from("HYPERLINK");
         for (prefix, value) in [(" ", url), (r" \l ", anchor), (r" \o ", tooltip)] {
@@ -191,12 +214,33 @@ impl InlineObject {
         {
             return Err(refused());
         }
-        // Word underlines a link. The color it adds needs an entry in the
-        // color table of the document.
-        Self::encode_field(
-            &code,
-            text.to_owned(),
-            if text.is_empty() { "" } else { r"\ul " },
-        )
+        Ok(code)
+    }
+}
+
+impl RunTables {
+    /// Create a link whose display uses the selected fonts and colors.
+    ///
+    /// # Errors
+    /// Refuses invalid field operands or unrepresentable display text.
+    pub fn hyperlink(
+        &self,
+        url: Option<&str>,
+        anchor: Option<&str>,
+        tooltip: Option<&str>,
+        text: &str,
+        patch: RunFormatPatch,
+    ) -> Result<InlineObject, Error> {
+        if patch.is_empty() {
+            return InlineObject::hyperlink(url, anchor, tooltip, text);
+        }
+        let code = InlineObject::link_code(url, anchor, tooltip)?;
+        let patch = if patch.underline().is_some() {
+            patch
+        } else {
+            patch.with_underline(crate::UnderlineStyle::Single)
+        };
+        let controls = encoded_run_format_controls(patch, self.source.limits())?;
+        InlineObject::encode_field(&code, text.to_owned(), &controls, Some(Box::new(patch)))
     }
 }

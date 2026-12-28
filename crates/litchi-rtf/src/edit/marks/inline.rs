@@ -14,6 +14,7 @@ mod comments;
 pub use breaks::BreakKind;
 pub use comments::CommentPatch;
 mod field;
+mod links;
 mod story_text;
 pub use story_text::StoryText;
 mod picture;
@@ -63,7 +64,7 @@ pub struct InlineObject {
 #[derive(Debug)]
 enum Expected {
     Picture(Box<super::picture::PicturePatch>),
-    Field(String, String),
+    Field(String, String, Option<Box<crate::edit::RunFormatPatch>>),
     Bookmark(String),
     Note(bool, String),
     Break(BreakKind),
@@ -79,7 +80,7 @@ impl InlineObject {
     #[must_use]
     pub fn instruction(&self) -> Option<&str> {
         match &self.expected {
-            Expected::Field(code, _) => Some(code),
+            Expected::Field(code, ..) => Some(code),
             _ => None,
         }
     }
@@ -399,10 +400,16 @@ impl Expected {
                         == patch.alt.as_deref().unwrap_or_default()
                     && pic.display_twips() == patch.extent
             }),
-            Self::Field(code, text) => package
-                .fields()
-                .get(index)
-                .is_some_and(|f| f.instruction == *code && f.result == *text),
+            Self::Field(code, text, format) => package.fields().get(index).is_some_and(|f| {
+                f.instruction == *code
+                    && f.result == *text
+                    && format.as_ref().is_none_or(|p| {
+                        package
+                            .hyperlink_formats(index)
+                            .next()
+                            .is_some_and(|f| !p.changes(f))
+                    })
+            }),
             Self::Bookmark(name) => package
                 .model()
                 .bookmarks()

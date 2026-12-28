@@ -20,7 +20,7 @@ pub(super) fn extend(range: &mut Option<Range<usize>>, origin: usize, end: usize
 
 impl Parser<'_> {
     /// Translate a token range into the source byte range it covers.
-    fn token_bytes(&self, tokens: &Range<usize>) -> Option<Range<usize>> {
+    pub(super) fn token_bytes(&self, tokens: &Range<usize>) -> Option<Range<usize>> {
         if tokens.start >= tokens.end {
             return None;
         }
