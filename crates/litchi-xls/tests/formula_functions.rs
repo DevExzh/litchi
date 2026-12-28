@@ -34,3 +34,24 @@ fn aggregate_keeps_range_expressions_whole() {
 fn odd_last_yield_accepts_the_optional_basis_only() {
     assert_eq!(functions::biff12_by_name("ODDLYIELD"), Some((461, 7, 8)));
 }
+
+#[test]
+fn functions_preserve_arrays_and_scalar_arguments() {
+    for (formula, classes) in [
+        ("MODE.SNGL(A1:A3*1)", &[0x65][..]),
+        ("COVARIANCE.P(A1:A3*1,B1:B3*1)", &[0x65, 0x65]),
+        ("T.TEST(A1:A3,B1:B3,1,2)", &[0x65, 0x65]),
+        ("FORECAST.LINEAR(C1:C3,A1:A3,B1:B3)", &[0x45, 0x65, 0x65]),
+        ("XLOOKUP(2,A1:A3*1,B1:B3*1)", &[0x65, 0x65]),
+        ("_xlfn._xlws.FILTER(B1:B3,A1:A3>1)", &[0x25, 0x65]),
+        ("MAXIFS(A1:A3,B1:B3,C1:C3)", &[0x25, 0x25, 0x45]),
+    ] {
+        let bytes = tokens(formula);
+        let areas: Vec<_> = bytes
+            .iter()
+            .copied()
+            .filter(|byte| matches!(byte, 0x25 | 0x45 | 0x65))
+            .collect();
+        assert_eq!(areas, classes, "{formula}");
+    }
+}

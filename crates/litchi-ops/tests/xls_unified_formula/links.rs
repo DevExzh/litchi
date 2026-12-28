@@ -1,0 +1,64 @@
+//! Excel workbook links shared by authored and replayed formulas.
+
+use litchi_ops::{Code, File, Key, open_bytes, props};
+use litchi_xls::writer::book::{self, Book, Cell, DefinedName, Formula, NameScope, Sheet, Value};
+
+fn set(file: &File, formula: &str) -> litchi_ops::Result<File> {
+    file.set("/Sum/A1", props! {Key::wire("FoRmUlA")=>formula})
+}
+
+fn cell(row: u32, column: u32, number: f64, formula: Option<&str>) -> Cell {
+    Cell {
+        row,
+        column,
+        xf: 0,
+        value: Value::Number(number),
+        formula: formula.map(|s| Box::new(Formula::parse(s).unwrap())),
+    }
+}
+
+fn fixture(formula: Option<&str>, cache: f64) -> File {
+    let mut data = Sheet::new("Data");
+    for i in 0..3 {
+        let n = f64::from(i + 1);
+        data.cells.push(cell(i, 0, n, None));
+        data.cells.push(cell(i, 1, n * 10.0, None));
+    }
+    let mut sum = Sheet::new("Sum");
+    sum.cells.push(cell(0, 0, cache, formula));
+    let name = |name: &str, expr: &str, hidden| DefinedName {
+        name: name.into(),
+        scope: NameScope::Workbook,
+        builtin: None,
+        function: false,
+        hidden,
+        formula: Some(litchi_sheet::formula::text::parse(expr).unwrap()),
+    };
+    let book = Book {
+        sheets: vec![sum, data, Sheet::new("O'Brien")],
+        names: vec![
+            name("Rate", "5", false),
+            name("Chain", "Rate+1", false),
+            name("SecretTax", "8", true),
+        ],
+        ..Book::default()
+    };
+    let written = book::write(&book).unwrap();
+    assert!(written.findings.is_empty(), "{:?}", written.findings);
+    open_bytes(written.package.to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn renamed_functions_enforce_their_own_arity() {
+    let source = fixture(None, 0.0);
+    for formula in [
+        "CHISQ.TEST(A1)",
+        "T.TEST(1,2,3)",
+        "NORM.DIST(1,2,3,4,5)",
+        "ODDLYIELD(1,2,3,4,5,6,7,8,9)",
+    ] {
+        let error = set(&source, formula).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert!(error.message().contains(formula.split('(').next().unwrap()));
+    }
+}

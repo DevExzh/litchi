@@ -1463,21 +1463,18 @@ impl Encoder<'_> {
                 self.out.rgce.extend_from_slice(&[0, 0]);
             },
         }
-        let class = slot.function_class(Class::Value);
-        let name = match function {
-            Function::Named(name) => name.strip_prefix("_xlfn.").unwrap_or(name),
-            _ => "",
+        let signature = match function {
+            Function::Named(name) => {
+                extension::signature(name.strip_prefix("_xlfn.").unwrap_or(name))
+            },
+            Function::Custom(_) => None,
         };
-        let signature = functions::biff12_by_name(name)
-            .and_then(|(index, ..)| functions::biff12_signature(index));
+        let class = slot.function_class(signature.map_or(Class::Value, |f| f.returns));
         for (i, argument) in arguments.iter().enumerate() {
-            let place = match &signature {
-                Some(f) => slot.argument(f, class, i),
-                None if name == "AGGREGATE" && i >= 2 => slot.vector_argument(),
-                None if name == "AGGREGATE" => slot.operand(),
-                None if i == 0 && matches!(name, "XLOOKUP" | "XMATCH" | "IFNA") => slot.operand(),
-                None => slot.named_argument(class),
-            };
+            let place = signature.map_or_else(
+                || slot.named_argument(class),
+                |f| f.argument(slot, class, i),
+            );
             self.emit(argument, place)?;
         }
         self.push(0x02 | class_bits(class));

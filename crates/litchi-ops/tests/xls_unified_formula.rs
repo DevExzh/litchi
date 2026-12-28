@@ -664,3 +664,6 @@ fn array_members_keep_their_distinct_caches_in_the_dump() {
         }
     }
 }
+
+#[path = "xls_unified_formula/links.rs"]
+mod links;
