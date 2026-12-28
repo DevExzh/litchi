@@ -68,6 +68,8 @@ fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
         b"tc" => "tc",
         b"pPr" => "pPr",
         b"rPr" => "rPr",
+        b"moveFrom" => "moveFrom",
+        b"moveTo" => "moveTo",
         b"trPr" => "trPr",
         b"tcPr" => "tcPr",
         b"numPr" => "numPr",
@@ -430,12 +432,6 @@ pub(super) fn apply(
                 numbering(docx, &index, i, accept, selected, &mut edits)?;
                 drops.push(node.range());
             },
-            R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo | R::Unknown => {
-                return Err(unsupported_kind(
-                    revision,
-                    "a paired paragraph-boundary disposition cannot be proven",
-                ));
-            },
             _ => {},
         }
     }
@@ -476,6 +472,30 @@ pub(super) fn apply(
     }
     let edits = combine(remaining, drops)?;
     check_ranges(&index, &edits, selected)?;
+    // The content editor pairs both ranges by name. Either selected run
+    // or mark can therefore remove the paragraph mark on the opposite side.
+    if selected.values().any(|r| {
+        matches!(
+            r,
+            R::MoveFrom | R::MoveTo | R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo
+        )
+    }) {
+        let removed = if accept { "moveFrom" } else { "moveTo" };
+        for node in &index.elements {
+            if node.kind == removed
+                && deleted_at(&edits, node.start)
+                && let Some(run) = node.parent.filter(|&i| index.elements[i].kind == "rPr")
+                && let Some(props) = index.elements[run]
+                    .parent
+                    .filter(|&i| index.elements[i].kind == "pPr")
+                && let Some(p) = index.elements[props]
+                    .parent
+                    .filter(|&i| index.elements[i].kind == "p")
+            {
+                merges.push(index.elements[p].start);
+            }
+        }
+    }
     let merged = surviving_paragraphs(merges, &edits);
     let updated = splice(xml, edits, budget)?;
     if merged.is_empty() {

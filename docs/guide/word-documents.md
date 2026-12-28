@@ -199,8 +199,9 @@ first paragraph of the first cell.
 
 Review also handles row and cell insertions and deletions, vertical cell
 merges, list revisions and saved formatting. Selecting either side of a
-complete named inline move reviews the pair. A paragraph-mark move or an
-ambiguous historical list definition returns `unsupported_capability` and
+complete named inline move or a whole-paragraph move reviews both sides,
+including the moved paragraph marks. An ambiguous historical list
+definition returns `unsupported_capability` and
 preserves the document. Review works while
 Word's Track Changes setting is on. Ordinary untracked content writes are
 refused while tracking is on. Document and write protection still apply to

@@ -391,6 +391,64 @@ fn review_batches_use_positions_after_the_previous_edit_and_undo_exactly() {
 }
 
 #[test]
+fn word_paragraph_moves_settle_both_marks_and_both_runs() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/word/word-tracked-moves.docx");
+    let input = std::fs::read(path).unwrap();
+    let file = crate::open_bytes(input.clone()).unwrap();
+    assert_eq!(file.query("revision").unwrap().count(), 4);
+    for (action, after) in [("accept", true), ("reject", false)] {
+        for path in [
+            "/revision[1]",
+            "/revision[2]",
+            "/revision[3]",
+            "/revision[4]",
+            "/revision",
+        ] {
+            let commit = file
+                .edit(|tx| tx.set(path, Props::from_wire([("revision.action", action)])))
+                .unwrap();
+            let reviewed = reopened(commit.file());
+            assert_eq!(reviewed.query("revision").unwrap().count(), 0, "{path}");
+            let xml = doc_xml(&reviewed);
+            assert!(!xml.contains("w:move"), "{path}");
+            assert_eq!(xml.matches("SOURCE_018").count(), 1);
+            assert_eq!(xml.matches("<w:p ").count(), 6);
+            assert_eq!(
+                xml.find("SOURCE_018").unwrap() > xml.find("DESTINATION_018").unwrap(),
+                after
+            );
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                input
+            );
+        }
+    }
+}
+
+#[test]
+fn reviewing_one_move_does_not_claim_an_unrelated_paragraph_mark() {
+    let body = format!(
+        r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="7" w:author="Ben"/></w:rPr></w:pPr></w:p>
+        <w:p><w:moveFromRangeStart w:id="1" w:name="pair" w:author="Ada" w:date="{DATE}"/>{}<w:moveFromRangeEnd w:id="1"/>
+        <w:moveToRangeStart w:id="3" w:name="pair" w:author="Ada" w:date="{DATE}"/>{}<w:moveToRangeEnd w:id="3"/></w:p>"#,
+        marker("moveFrom", 2, "<w:r><w:t>A</w:t></w:r>"),
+        marker("moveTo", 4, "<w:r><w:t>B</w:t></w:r>")
+    );
+    let file = open(&body, false);
+    let reviewed = reopened(&put(&file, "/revision[@author=Ada]", "action", "accept"));
+    assert_eq!(reviewed.query("revision").unwrap().count(), 1);
+    assert_eq!(values(&reviewed, "/revision[1]")["author"], "Ben");
+    assert!(doc_xml(&reviewed).contains("<w:t>B</w:t>"));
+}
+
+#[test]
 fn a_nested_deletion_needs_an_inline_insertion_owner() {
     let deletion = marker("del", 2, "<w:r><w:delText>D</w:delText></w:r>");
     let body = format!("<w:p><w:r>{}</w:r></w:p>", marker("ins", 1, &deletion));

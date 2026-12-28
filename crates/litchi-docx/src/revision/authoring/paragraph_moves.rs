@@ -1,0 +1,70 @@
+//! Word saves a whole-paragraph move with a mark in the paragraph
+//! properties, a range start inside the paragraph and an end just after it.
+
+use super::{ChangeKind, Frame, Metadata, NamespaceKind, OpenRange, RawWrapper, Side, Span};
+
+pub(super) fn marker(frames: &[Frame], ns: NamespaceKind, local: &[u8]) -> Option<(usize, Side)> {
+    let side = match local {
+        b"moveFrom" => Side::From,
+        b"moveTo" => Side::To,
+        _ => return None,
+    };
+    let [.., p, props, run] = frames else {
+        return None;
+    };
+    (ns.is_word()
+        && p.namespace.is_word()
+        && p.local == b"p"
+        && props.namespace.is_word()
+        && props.local == b"pPr"
+        && run.namespace.is_word()
+        && run.local == b"rPr")
+        .then_some((p.id, side))
+}
+
+#[derive(Default)]
+pub(super) struct ParagraphMoves {
+    mark: Option<(usize, Side, Span, Metadata)>,
+    closed: Option<(usize, usize)>,
+}
+
+impl ParagraphMoves {
+    pub(super) fn record(&mut self, owner: usize, side: Side, span: Span, metadata: Metadata) {
+        self.mark = Some((owner, side, span, metadata));
+    }
+
+    pub(super) fn close(&mut self, frame: &Frame, end: usize) {
+        if frame.namespace.is_word() && frame.local == b"p" {
+            self.closed = Some((frame.id, end));
+        }
+    }
+
+    pub(super) fn take(
+        &mut self,
+        source: &[u8],
+        begin: usize,
+        open: &OpenRange,
+    ) -> Option<RawWrapper> {
+        let (paragraph, end) = self.closed?;
+        let (owner, side, span, metadata) = self.mark.take()?;
+        if Some(paragraph) != open.parent_frame
+            || owner != paragraph
+            || side != open.side
+            || !source[end..begin].iter().all(u8::is_ascii_whitespace)
+        {
+            return None;
+        }
+        Some(RawWrapper {
+            side: Some(side),
+            kind: ChangeKind::Move,
+            metadata,
+            start: span,
+            end: None,
+            whole: span,
+            deleted_names: Vec::new(),
+            namespace_declarations: Vec::new(),
+            scope_attributes: Vec::new(),
+            children: Vec::new(),
+        })
+    }
+}
