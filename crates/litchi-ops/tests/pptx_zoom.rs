@@ -402,3 +402,74 @@ fn retargeting_replaces_the_preview_but_preserves_an_author_cover() {
         );
     }
 }
+
+#[test]
+fn omitted_zoom_names_its_slide() {
+    let f = rewrite_slide(&zoomed(), 1, |s| {
+        s.replace("sldId=\"257\"", "sldId=\"999\"")
+    });
+    assert!(
+        f.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|e| e.property_wire() == Some("zoom") && e.message().contains(SOURCE))
+    );
+}
+
+#[test]
+fn a_zoom_yields_to_the_last_shape_when_history_is_tight() {
+    // Each separate append retains both versions of the first box. The
+    // ordinary items fit just below the 256 MiB snapshot limit. Rewriting
+    // the slide once more for the zoom would take them over it.
+    let mut shape = BatchItem::new("add");
+    shape.parent = Some(SOURCE.into());
+    shape.kind = Some("shape".into());
+    shape.props = Some(Props::from_wire([
+        ("width", "2cm"),
+        ("height", "1cm"),
+        ("text", "caption"),
+    ]));
+    let mut items = vec![shape; 65];
+    items[0].props = Some(
+        Props::from_wire([("width", "2cm"), ("height", "1cm")])
+            .with(Key::wire("text"), "x".repeat(2_050_000)),
+    );
+    let mut zoom = BatchItem::new("add");
+    zoom.parent = Some(SOURCE.into());
+    zoom.kind = Some("zoom".into());
+    zoom.props = Some(Props::from_wire([("target", 2)]));
+    items.push(zoom);
+    let deck = deck().batch(items, BatchMode::Atomic).unwrap();
+    let dump = deck.file().dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.property_wire() == Some("zoom") && e.message().contains(SOURCE)),
+        "{:?}",
+        dump.warnings()
+    );
+    let items = dump.into_items();
+    assert!(!items.iter().any(|it| it.kind.as_deref() == Some("zoom")));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(&items, mode)
+            .unwrap();
+        assert!(replay.file().get("/slide[1]/shape[66]").is_err());
+        assert_eq!(
+            replay
+                .file()
+                .get("/slide[1]/shape[65]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            "caption"
+        );
+        if mode == BatchMode::BestEffort {
+            assert!(replay.diagnostics().snapshot_bytes() > 250 * 1024 * 1024);
+        }
+    }
+}

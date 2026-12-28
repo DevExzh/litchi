@@ -169,75 +169,220 @@ fn joins(item: &BatchItem<'_>) -> bool {
 ///
 /// Only the next drawing reads the strings of a slide. A replay that
 /// `stopped` was at such a drawing.
-pub(super) fn weigh(
+pub(super) fn weigh(items: &mut dyn Iterator<Item = &BatchItem<'static>>, replay: Replay) -> usize {
+    estimate(items, replay, false).most
+}
+
+/// A replay keeps both versions of each changed part. Track the guaranteed
+/// cost of named boxes as well: a best-effort prefix already over budget
+/// cannot be made to fail by the zooms that follow it.
+#[derive(Default)]
+struct Retained {
+    size: Size,
+    relationships: usize,
+    plain: usize,
+    created: bool,
+    preview: bool,
+}
+
+impl Retained {
+    fn patch(&self) -> usize {
+        2 * (self.size.xml + self.relationships) + PATCH
+    }
+}
+
+fn property<'a>(item: &'a BatchItem<'_>, name: &'static str) -> Option<&'a crate::PropValue<'a>> {
+    item.props.as_ref()?.get(crate::Key::wire(name))
+}
+
+fn escaped(text: &str) -> usize {
+    text.len() + 5 * text.bytes().filter(|c| b"&<>\"'\t\r\n".contains(c)).count()
+}
+
+/// For ordinary rectangular boxes the writer emits 433 fixed bytes, at
+/// most 10 digits of ID, four signed coordinates of up to 15 bytes each,
+/// and an end mark for an empty paragraph. Count the variable strings
+/// directly instead of doubling the general format estimate.
+fn plain_box(item: &BatchItem<'_>) -> Option<usize> {
+    let name = property(item, "name")?.as_text()?;
+    for (key, value) in item.props.as_ref()?.iter() {
+        match key.as_str() {
+            "name" | "x" | "y" | "width" | "height" | "wrap" | "text" => {},
+            "geometry" if value.as_text() == Some("rect") => {},
+            "fill" if value.as_text() == Some("none") => {},
+            _ => return None,
+        }
+    }
+    let text = property(item, "text")
+        .and_then(|v| v.as_text())
+        .unwrap_or_default();
+    Some(505 + escaped(name) + escaped(text) + 15 * usize::from(text.is_empty()))
+}
+
+struct Estimate {
+    most: usize,
+    least: usize,
+}
+
+pub(super) fn zoom_trials(items: &[BatchItem<'static>]) -> crate::batch::dump::trial::Uncertain {
+    let needs = |mode| {
+        let estimate = estimate(
+            &mut items.iter(),
+            Replay {
+                mode,
+                stopped: false,
+            },
+            true,
+        );
+        over(estimate.most) && !over(estimate.least)
+    };
+    crate::batch::dump::trial::Uncertain {
+        atomic: needs(BatchMode::Atomic),
+        best_effort: needs(BatchMode::BestEffort),
+    }
+}
+
+/// Upper bound used only to decide which zoom trials to run. When a trial
+/// does fail, use the same item weights as the other PPTX dump writers.
+fn estimate(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
     Replay { mode, stopped }: Replay,
-) -> usize {
+    bound: bool,
+) -> Estimate {
+    const REL: usize = 224;
     let atomic = mode == BatchMode::Atomic;
-    let (mut history, mut fullest, mut copied) = (0usize, 0, 0);
-    let mut slides: Vec<Size> = Vec::new();
+    let mut slides = Vec::<Retained>::new();
+    let (mut history, mut least, mut fullest, mut copied) = (0usize, 0usize, 0usize, 0);
     let mut joined = false;
     let mut animated = 0;
+    let mut preview = false;
+    let mut zoomed = 0;
+    let mut parts = 0;
+    let reserve = if bound { 2 } else { 1 };
     for item in items {
         let join = atomic && joins(item);
         let before = if joined && join { 0 } else { 2 };
         joined = join;
-        let added = size(item, &mut copied);
-        match item.kind.as_deref() {
-            Some("slide") => {
-                slides.push(Size {
-                    xml: SLIDE,
-                    strings: 2 * SLIDE,
-                });
-                history = history.saturating_add(PRESENTATION + LISTED * slides.len());
-            },
-            // Zooms also modify the destination when it lacks a creation ID.
-            Some("zoom") => {
-                let number = item.parent.as_deref().and_then(slide_number).unwrap_or(0);
-                if let Some(slide) = slides.get_mut(number.wrapping_sub(1)) {
-                    slide.xml += 3000 + 2 * added.xml;
-                    slide.strings += 3000 + 2 * added.strings;
-                    fullest = fullest.max(slide.strings);
-                    history = history.saturating_add(2 * slide.xml + PATCH);
-                }
-                if let Some(n) = item
-                    .props
-                    .as_ref()
-                    .and_then(|p| p.get(crate::Key::wire("target")))
-                    .and_then(|v| v.to_string().parse::<usize>().ok())
-                    && let Some(dest) = slides.get(n.wrapping_sub(1))
-                {
-                    history = history.saturating_add(2 * dest.xml + PATCH);
-                }
-            },
-            // The animations follow all slides.
-            Some("animation") => {
-                let number = item.parent.as_deref().and_then(slide_number).unwrap_or(0);
-                if let Some(slide) = slides.get_mut(number.wrapping_sub(1)) {
-                    slide.xml += EFFECT;
-                    if !atomic || number != animated {
-                        history = history.saturating_add(2 * slide.xml + PATCH);
-                    }
-                    history = history.saturating_add(EFFECT);
-                    animated = number;
-                }
-            },
-            _ => {
-                if let Some(slide) = slides.last_mut() {
-                    history = history.saturating_add(before * slide.xml + added.xml + PATCH);
-                    slide.xml += added.xml;
-                    if item.kind.is_some() {
-                        fullest = fullest.max(slide.strings);
-                    }
-                    slide.strings += added.strings;
-                }
-            },
+        let mut added = size(item, &mut copied);
+        let kind = item.kind.as_deref();
+        if kind == Some("slide") {
+            slides.push(Retained {
+                size: Size {
+                    xml: reserve * SLIDE,
+                    strings: reserve * 2 * SLIDE,
+                },
+                relationships: if bound { 2 * REL } else { 0 },
+                ..Retained::default()
+            });
+            history = history.saturating_add(reserve * (PRESENTATION + LISTED * slides.len()));
+            continue;
         }
+        let count = slides.len();
+        let index = item
+            .parent
+            .as_deref()
+            .or(item.path.as_deref())
+            .and_then(slide_number)
+            .unwrap_or(count)
+            .wrapping_sub(1);
+        if kind == Some("zoom") {
+            let name = property(item, "name")
+                .and_then(|v| v.as_text())
+                .map_or(32, escaped);
+            let xml = 2400 + 2 * name;
+            if !preview {
+                // One shared PNG, its part and both content-type lists.
+                history = history.saturating_add(2 * (3500 + 160 * count) + PATCH + 128);
+                parts += 2;
+                preview = true;
+            }
+            if let Some(slide) = slides.get_mut(index) {
+                // Each new destination can add a relationship, and the first
+                // zoom on this slide also links its fallback to the preview.
+                let relationships = REL * (1 + usize::from(!slide.preview));
+                if !atomic || zoomed != index + 1 {
+                    history = history.saturating_add(slide.patch() + 2 * slide.relationships);
+                    if !slide.preview {
+                        parts += 2;
+                    }
+                }
+                zoomed = index + 1;
+                slide.preview = true;
+                slide.relationships += relationships;
+                slide.size.xml += xml;
+                slide.size.strings += 4800 + 2 * name;
+                history = history.saturating_add(xml + 3 * relationships);
+                fullest = fullest.max(slide.size.strings);
+            }
+            if let Some(dest) = property(item, "target")
+                .and_then(|v| v.to_string().parse::<usize>().ok())
+                .and_then(|n| slides.get_mut(n.wrapping_sub(1)))
+                && !dest.created
+            {
+                dest.created = true;
+                // A new slide has no creation extension. A self-link shares
+                // its owner's slide part.
+                if !dest.preview {
+                    parts += 1;
+                }
+                dest.size.xml += 384;
+                dest.size.strings += 512;
+                history = history.saturating_add(dest.patch());
+            }
+            continue;
+        }
+        let Some(slide) = slides.get_mut(index) else {
+            continue;
+        };
+        if kind == Some("animation") {
+            slide.size.xml += EFFECT * reserve;
+            if !atomic || index + 1 != animated {
+                history = history.saturating_add(slide.patch());
+            }
+            history = history.saturating_add(EFFECT * reserve);
+            animated = index + 1;
+            continue;
+        }
+        if bound {
+            if kind == Some("shape")
+                && let Some(bytes) = plain_box(item)
+            {
+                added.xml = bytes;
+                if !atomic {
+                    least = least.saturating_add(400 + 2 * slide.plain);
+                    slide.plain += 400;
+                }
+            } else {
+                added.xml = added.xml.saturating_mul(2);
+            }
+            added.strings = added.strings.saturating_mul(2);
+            if let Some(link) = property(item, "link") {
+                let bytes = REL + link.as_text().map_or(0, escaped);
+                history = history.saturating_add(2 * slide.relationships + 3 * bytes);
+                slide.relationships += bytes;
+            }
+        }
+        history = history
+            .saturating_add(before * (slide.size.xml + slide.relationships) + added.xml + PATCH);
+        slide.size.xml += added.xml;
+        if bound && property(item, "zorder").is_some() {
+            history = history.saturating_add(slide.patch());
+        }
+        if kind.is_some() {
+            fullest = fullest.max(slide.size.strings);
+        }
+        slide.size.strings += added.strings;
     }
     if stopped && let Some(slide) = slides.last() {
-        fullest = fullest.max(slide.strings);
+        fullest = fullest.max(slide.size.strings);
     }
-    history.max(fullest.saturating_mul(SHARE))
+    if atomic && parts > litchi_pptx::opened::Limits::DEFAULT.max_parts() {
+        history = usize::MAX;
+    }
+    Estimate {
+        most: history.max(fullest.saturating_mul(SHARE)),
+        least,
+    }
 }
 
 /// Whether `weight` can come near a limit. The rest leaves room for what the
@@ -256,7 +401,7 @@ pub(super) fn large(strings: usize) -> bool {
     over(strings.saturating_mul(2 * SHARE))
 }
 
-fn slide_number(path: &str) -> Option<usize> {
+pub(super) fn slide_number(path: &str) -> Option<usize> {
     let number = path.strip_prefix("/slide[")?.split_once(']')?.0;
     number.parse().ok()
 }
