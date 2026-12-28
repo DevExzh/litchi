@@ -188,7 +188,31 @@ fn insert(
         (Some(slot), position - block.ordinal())
     };
     let mut edit = doc.native_edit(limits)?;
-    edit.insert_table(at, rows, cols, cells, values)?;
+    edit.insert_table(at, rows, cols, cells, values)
+        .map_err(|error| {
+            use litchi_doc::body_text::{Error::Refused, Refusal};
+            use litchi_doc::package::edit::Error::Body;
+            match error {
+                Body(Refused(Refusal::ComplexTableCell)) => {
+                    unsupported("a new DOC table would join the preceding table")
+                        .with_suggestion("leave an ordinary paragraph between the tables")
+                },
+                Body(Refused(Refusal::TrackedText)) => {
+                    unsupported("the DOC table insertion point intersects tracked text")
+                        .with_suggestion(
+                            "choose a paragraph outside the revision or accept or reject it first",
+                        )
+                },
+                Body(Refused(reason @ Refusal::PositionDependency { .. })) => {
+                    Error::new(Code::UnsupportedCapability, reason.to_string())
+                        .with_format(FileFormat::Doc)
+                        .with_suggestion(
+                            "insert the table in a copy saved by Word without that dependency",
+                        )
+                },
+                _ => error.into(),
+            }
+        })?;
     let commit = doc.publish(edit, 1, limits)?;
     let reader = commit.after.reader()?;
     let after = reader.body_blocks()?;

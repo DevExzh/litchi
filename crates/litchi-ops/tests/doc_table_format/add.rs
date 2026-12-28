@@ -243,3 +243,29 @@ fn warning_names_layout_on_an_uneditable_row_and_keeps_the_next_item() {
         assert!(result.file().get("/body/tbl[2]").is_ok());
     }
 }
+
+#[test]
+fn insertion_refusals_explain_the_block_boundary() {
+    for (bytes, index, reason) in [
+        (
+            include_bytes!("../../../../test-data/microsoft-office/word/word-tables-layout.doc")
+                .as_slice(),
+            4,
+            "table",
+        ),
+        (
+            include_bytes!("../../../../test-data/unified-ops/acceptance-fixtures/edits.doc")
+                .as_slice(),
+            3,
+            "tracked",
+        ),
+    ] {
+        let mut item = table(Props::from_wire([("data", "a,b")]));
+        item.index = Some(index);
+        let file = open_bytes(bytes.to_vec()).unwrap();
+        let err = file.batch(&[item], BatchMode::Atomic).unwrap_err();
+        assert!(err.message().contains(reason), "{err}");
+        assert!(err.suggestion().is_some(), "{err}");
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
