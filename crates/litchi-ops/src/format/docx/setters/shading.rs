@@ -29,10 +29,11 @@ pub(super) fn set(slot: &mut Option<Shading>, raw: Option<&str>) -> Result<()> {
             let mut args = stops.split(';');
             channel(args.next().unwrap_or_default())?;
             channel(args.next().unwrap_or_default())?;
-            if args
-                .next()
-                .is_some_and(|s| s.trim().parse::<u16>().is_err())
-                || args.next().is_some()
+            if args.next().is_some_and(|s| {
+                let s = s.trim();
+                let digits = s.strip_prefix(['-', '+']).unwrap_or(s);
+                digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit())
+            }) || args.next().is_some()
             {
                 return Err(invalid(
                     "expected two gradient colors and an optional angle",
@@ -40,13 +41,22 @@ pub(super) fn set(slot: &mut Option<Shading>, raw: Option<&str>) -> Result<()> {
             }
             return Err(unsupported("Word shading cannot store a gradient"));
         },
-        Some((name, rest)) => (
-            Some(
-                ShadingPattern::from_xml(name.trim())
-                    .ok_or_else(|| invalid("unknown shading pattern"))?,
-            ),
-            rest,
-        ),
+        Some((name, rest)) => {
+            if let Some(pattern) = ShadingPattern::from_xml(name.trim()) {
+                (Some(pattern), rest)
+            } else {
+                // OfficeCLI treats a color followed by a pattern as a plain fill.
+                let (pattern, foreground) = rest.split_once(';').unzip();
+                if ShadingPattern::from_xml(pattern.unwrap_or(rest).trim()).is_none() {
+                    return Err(invalid("unknown shading pattern"));
+                }
+                if let Some(value) = foreground.filter(|s| !s.trim().is_empty()) {
+                    channel(value)?;
+                }
+                (Some(ShadingPattern::Clear), name)
+            }
+        },
+        None if tail.starts_with(";themeFill") => (Some(ShadingPattern::Clear), colors),
         None => (None, colors),
     };
     let mut next = match pattern {

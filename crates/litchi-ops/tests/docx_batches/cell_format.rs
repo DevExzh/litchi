@@ -328,7 +328,13 @@ fn unsupported_shading_preserves_extensions_and_applies_other_properties() {
         .set(CELL_PATH, props! {Key::wire("fill")=>"accent1"})
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
-    for value in ["transparent", "#11223380", "gradient;red;blue;90"] {
+    for value in [
+        "transparent",
+        "#11223380",
+        "gradient;red;blue;90",
+        "gradient;FF0000;0000FF;-45",
+        "gradient;red;blue;72000",
+    ] {
         let mut commands = items(
             r#"[{"command":"set","path":"/body/p[1]","props":{"bold":true}},{"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]"}]"#,
         );
@@ -383,5 +389,68 @@ fn clearing_cell_shading_is_independent_of_spelling() {
             .set(CELL_PATH, props! {Key::wire(key)=>"transparent"})
             .unwrap();
         assert!(!main_document_xml(&removed).contains("<w:shd"));
+    }
+}
+
+#[test]
+fn officecli_shading_values_work_beside_text_properties() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{Code, Key, Props};
+    let file = cell_with_content(
+        r#"<w:tcPr><w:shd w:val="pct10" w:fill="010203" w:color="040506"/></w:tcPr><w:p><w:r><w:t>x</w:t></w:r></w:p>"#,
+    );
+    let opts = Options::new().unsupported(Unsupported::Warn);
+    for path in [CELL_PATH, "/body/p[1]/r[1]", "/body/p[1]"] {
+        let mut cmd = litchi_ops::BatchItem::new("set");
+        cmd.path = Some(path.into());
+        for (value, expected) in [
+            ("FF0000;clear", "#FF0000"),
+            ("FF0000;pct25;0000FF", "#FF0000"),
+            (
+                "DDEEFF;themeFill=accent1;themeFillTint=33",
+                "#DDEEFF;themeColor=accent1;themeTint=33",
+            ),
+            (
+                "DDEEFF;themeFill=accent1;themeFillShade=BF",
+                "#DDEEFF;themeColor=accent1;themeShade=BF",
+            ),
+        ] {
+            cmd.props = Some(
+                Props::new()
+                    .with(Key::wire("bold"), true)
+                    .with(Key::wire("ShD"), value),
+            );
+            let result = file.apply_with(&cmd, &opts).unwrap();
+            assert!(result.value().warnings.is_empty());
+            assert_eq!(
+                layout_value(result.file(), path, "fill").as_deref(),
+                Some(expected)
+            );
+            let run = if path == "/body/p[1]" {
+                "/body/p[1]/r[1]"
+            } else {
+                path
+            };
+            assert_eq!(
+                layout_value(result.file(), run, "bold").as_deref(),
+                Some("true"),
+                "{path} {value}"
+            );
+            if path == CELL_PATH {
+                assert_eq!(layout_value(result.file(), path, "shading.val"), None);
+            }
+            let same = result
+                .file()
+                .set(path, props! {Key::wire("ShD")=>value})
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), result.file().to_bytes().unwrap());
+        }
+        for bad in ["bogus;FF0000", "gradient;red;blue;x", "FF0000;bogus"] {
+            let err = file
+                .set(path, props! {Key::wire("ShD")=>bad,Key::wire("bold")=>true})
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+            assert_eq!(err.property_wire(), Some("ShD"));
+        }
     }
 }
