@@ -98,6 +98,24 @@ fn zero_priority_alone_survives_template_replay() {
 }
 
 #[test]
+fn alias_upgrade_preserves_a_template_with_only_a_next_style() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let doc = blank
+        .batch(
+            &[
+                add(&[("name", "lower case"), ("id", "LowerCase")]),
+                set(NORMAL, &[("next", "LowerCase")]),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    let dump = doc.file().dump().unwrap();
+    let back = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    check(back.file(), NORMAL, "next", "LowerCase");
+    assert_eq!(back.file().dump().unwrap().items(), dump.items());
+}
+
+#[test]
 fn direct_settings_are_staged_and_reversible() {
     let blank = create(FileFormat::Doc).unwrap();
     let props = [
