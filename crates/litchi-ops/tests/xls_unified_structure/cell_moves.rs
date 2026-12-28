@@ -620,6 +620,7 @@ fn position_book() -> Vec<u8> {
         cell(4, 6, number(17.), "INDIRECT(\"B5\")"),
         cell(4, 7, string("$B$5"), "CELL(\"address\",B5)"),
     ]);
+    data.cells.sort_by_key(|c| (c.row, c.column));
     refs.cells = vec![
         cell(0, 0, number(5.), "ROW(Data!B5)"),
         cell(1, 0, number(6.), "A1+1"),
@@ -753,7 +754,10 @@ fn axis_edits_use_the_same_position_check_and_restore_caches_on_undo() {
             );
         }
         let inverse = commit.patch().inverse();
-        let restored = after.apply_semantic(inverse.semantic()).unwrap();
+        let wire = inverse.semantic().to_deterministic_json().unwrap();
+        let patch = litchi_xls::cell_values::SemanticPatch::from_deterministic_json(&wire).unwrap();
+        let restored = after.apply_semantic(&patch).unwrap();
+        assert!(restored.package().to_bytes().unwrap() == source.to_bytes().unwrap());
         let recovered = open_owner(&restored.package().to_bytes().unwrap(), true);
         caches(
             &recovered,

@@ -97,7 +97,9 @@ fn lookup_results_and_callers_of_position_names_follow_their_inputs() {
         ],
     );
     let file = open_owner(&bytes, true);
-    let down = file.apply(cell_moves::shift("/Data/B3:B4", "down")).unwrap();
+    let down = file
+        .apply(cell_moves::shift("/Data/B3:B4", "down"))
+        .unwrap();
     cell_moves::caches(
         &reopen(down.file()),
         &["/Refs/A1", "/Refs/A3", "/Refs/A8", "/Refs/A17"],
@@ -218,4 +220,26 @@ fn random_ranges_only_change_when_the_cut_is_inside() {
             }
         }
     }
+}
+
+#[test]
+fn undo_distinguishes_translated_and_shortened_ranges_at_the_last_row() {
+    let mut data = Sheet::new("Data");
+    data.cells.extend([
+        formula(0, 0, "COUNTBLANK(B65534:B65535)", 2.),
+        formula(1, 0, "COUNTBLANK(B65535:B65536)", 2.),
+    ]);
+    let bytes = source(data, Sheet::new("Refs"), &[]);
+    let file = open_owner(&bytes, true);
+    let edit = file.apply(insert("row", 10)).unwrap();
+    cell_moves::caches(&reopen(edit.file()), &["/Data/A2"], &[("/Data/A1", "2")]);
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
 }

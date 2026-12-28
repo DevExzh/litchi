@@ -199,11 +199,18 @@ impl Caches {
         if let Some(field) = restore.and_then(|op| op.preconditions.get("formula_results")) {
             plan.forward = record_group::decode_patch(field)?;
         }
-        if plan.forward.is_empty() && !records.iter().any(|r| r.kind == FORMULA) {
+        let Scan { results, band, .. } = scan;
+        let invalid = results.affected(band);
+        if plan.forward.is_empty() && invalid.is_empty() {
             return Ok(plan);
         }
+        // A translated range may now look pinned. Its edge history
+        // restores both endpoints, so it has no result to restore.
+        let restoring_edges = restore.is_some_and(|op| {
+            op.preconditions.contains_key("sheet_edges")
+                || op.preconditions.contains_key("workbook_edges")
+        });
         let bytes = &source.inner.workbook_stream;
-        let Scan { results, band, .. } = scan;
         let sheets: BTreeMap<_, _> = source
             .inner
             .sheets
@@ -219,7 +226,7 @@ impl Caches {
         // Rebuilding a row block can reorder a producer's Formula records.
         // Serialize in address order, which a whole-line shift preserves.
         let mut affected = Vec::new();
-        for i in results.affected(band) {
+        for i in invalid {
             let rec = &records[i];
             let p = &bytes[rec.start + 4..rec.end];
             let cell = parse_reference(p, FORMULA)?;
@@ -244,7 +251,7 @@ impl Caches {
             };
             let saved = input.starts_with(&key(point).to_le_bytes()[..7]);
             let empty = p[6..14] == results::empty() && p[14] & 1 != 0;
-            if empty && !saved {
+            if !saved && (empty || restoring_edges) {
                 continue;
             }
             let value = if plan.forward.is_empty() {

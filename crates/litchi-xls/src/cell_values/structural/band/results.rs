@@ -24,7 +24,8 @@ enum Source {
 enum Usage {
     Position,
     Aggregate,
-    Value,
+    Cell,
+    Area,
 }
 
 #[derive(Default)]
@@ -158,8 +159,10 @@ impl Results {
                 Usage::Position
             } else if formula.aggregate(at) {
                 Usage::Aggregate
+            } else if matches!(span, crate::formula::FormulaReferenceSpan::Area { .. }) {
+                Usage::Area
             } else {
-                Usage::Value
+                Usage::Cell
             }
         };
         for &span in &formula.same {
@@ -216,7 +219,10 @@ impl Results {
         if sheet == self.target && band.touches(area) {
             let [first, last, x, y] = band.axes(area);
             let [_, _, low, high] = band.axes(band.area);
-            let pinned = first != last && last == if band.vertical { u16::MAX } else { 255 };
+            // A pinned PtgArea may collapse to one line. It is still an
+            // area on the inverse shift, unlike a single PtgRef.
+            let pinned = (first != last || self.whole_lines && matches!(usage, Usage::Area))
+                && last == if band.vertical { u16::MAX } else { 255 };
             // A partial shift can reorder values, and deleting cells can
             // remove data. Whole-line deletions admit only empty lines.
             let resized = !band.whole(area) || pinned;
