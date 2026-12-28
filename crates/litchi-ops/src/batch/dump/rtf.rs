@@ -16,6 +16,7 @@ pub(super) struct Tables {
     warned_indent: bool,
     lists: std::collections::HashMap<i32, (&'static str, u8, i32)>,
     warned_numbering: bool,
+    room_for_info: bool,
 }
 
 pub(super) fn table(out: &mut Out, node: &Node<'_>, parent: &str) {
@@ -318,26 +319,31 @@ pub(super) fn compact(out: &mut Out, file: &crate::format::rtf::Rtf) -> bool {
     let body = file.package().body();
     let max = limits.max_operations();
     let mut events = litchi_rtf::read::SourceLimits::DEFAULT_MAX_EVENTS;
-    if out.items.len() <= max
-        && (!out.limit_rtf_scripts
-            || body
-                .runs()
-                .map(|r| {
-                    // Long printable ASCII runs use the ordinary span writer.
-                    let text = r.text();
-                    if text.len() >= events / 2 && text.is_ascii() {
-                        text.bytes()
-                            .filter(|b| matches!(*b, b'{' | b'}' | b'\\' | 0..=31))
-                            .count()
-                    } else {
-                        text.encode_utf16().count()
-                    }
-                })
-                .sum::<usize>()
-                .saturating_add(out.items.len().saturating_mul(32))
-                < events)
-    {
-        return false;
+    if out.items.len() <= max {
+        if !out.limit_rtf_scripts {
+            return false;
+        }
+        let used = body
+            .runs()
+            .map(|r| {
+                // Long printable ASCII runs use the ordinary span writer.
+                let text = r.text();
+                if text.len() >= events / 2 && text.is_ascii() {
+                    text.bytes()
+                        .filter(|b| matches!(*b, b'{' | b'}' | b'\\' | 0..=31))
+                        .count()
+                } else {
+                    text.encode_utf16().count()
+                }
+            })
+            .sum::<usize>()
+            .saturating_add(out.items.len().saturating_mul(32));
+        if used < events {
+            // Long ASCII spans can leave plenty of room. Reserve up to three
+            // events per UTF-16 unit for nine text properties plus controls.
+            out.rtf_tables.room_for_info = events - used >= 8192;
+            return false;
+        }
     }
     let mut budget = limits.max_staged_bytes();
     let mut paragraphs = body.paragraphs();
@@ -415,7 +421,7 @@ pub(super) fn properties(
         .saturating_add(2);
     if steps + props.len() > limits.max_operations()
         || endpoints.saturating_mul(separate) >= limits.max_snapshot_bytes()
-        || out.limit_rtf_scripts
+        || (out.limit_rtf_scripts && !out.rtf_tables.room_for_info)
     {
         omitted |= !props.is_empty();
     } else {
