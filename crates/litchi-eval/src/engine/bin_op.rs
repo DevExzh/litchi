@@ -90,7 +90,9 @@ pub(super) fn parse_number(
     text: &str,
     context: NumberContext,
 ) -> std::result::Result<Option<f64>, super::date_time::MonthDay> {
-    let text = text.trim_start();
+    // Excel trims only ordinary spaces. Other whitespace stays part of
+    // the cell text, including nonbreaking spaces from pasted values.
+    let text = text.trim_matches(' ');
     // Numeric criteria can scan the same text column thousands of times.
     // Only digits, numeric prefixes or month names can start a number.
     if let Some(first) = text.as_bytes().first()
@@ -106,7 +108,7 @@ pub(super) fn parse_number(
     if let Some(n) = known_number(text, context) {
         return Ok(Some(n));
     }
-    if let Some(date) = super::date_time::MonthDay::parse(text.trim()) {
+    if let Some(date) = super::date_time::MonthDay::parse(text) {
         return Err(date);
     }
     Ok(None)
@@ -124,11 +126,11 @@ fn known_number(text: &str, context: NumberContext) -> Option<f64> {
         },
         _ => return None,
     }
-    let text = text.trim_end();
     if let Ok(n) = text.parse::<f64>() {
         return n.is_finite().then_some(n);
     }
     if text.contains(['/', ':', '-', ' '])
+        && !text.chars().any(|c| c != ' ' && c.is_whitespace())
         && let Some(serial) = super::date_time::serial_from_text(text, context.date1904)
     {
         return Some(serial);
@@ -144,7 +146,7 @@ fn formatted_number(mut text: &str, context: NumberContext) -> Option<f64> {
     let mut currency = false;
     let mut percent = text.ends_with('%');
     if percent {
-        text = text[..text.len() - 1].trim_end();
+        text = text[..text.len() - 1].trim_end_matches(' ');
     }
     loop {
         match text.as_bytes().first()? {
@@ -156,11 +158,11 @@ fn formatted_number(mut text: &str, context: NumberContext) -> Option<f64> {
             b'(' if !signed => {
                 signed = true;
                 negative = true;
-                text = text[1..].strip_suffix(')')?.trim();
+                text = text[1..].strip_suffix(')')?.trim_matches(' ');
             },
             b'%' if !percent && !currency => {
                 percent = true;
-                text = text[1..].trim_start();
+                text = text[1..].trim_start_matches(' ');
             },
             _ if !currency && !percent => {
                 let Some(rest) = text
@@ -170,7 +172,7 @@ fn formatted_number(mut text: &str, context: NumberContext) -> Option<f64> {
                     break;
                 };
                 currency = true;
-                text = rest.trim_start();
+                text = rest.trim_start_matches(' ');
             },
             _ => break,
         }
@@ -179,7 +181,7 @@ fn formatted_number(mut text: &str, context: NumberContext) -> Option<f64> {
         && !percent
         && let Some(rest) = text.strip_suffix('%')
     {
-        text = rest.trim_end();
+        text = rest.trim_end_matches(' ');
         percent = true;
     }
     if !matches!(text.as_bytes().first()?, b'0'..=b'9' | b'.') {
