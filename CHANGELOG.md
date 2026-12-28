@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODP and FODP users can style connector lines, set custom dash patterns and marker widths, choose attachment sides, reorder drawings, and group or ungroup shapes. Batches and dumps preserve drawing order across insertions and plain nested groups. Group edits that would lose hyperlinks, animations or group metadata are refused.
+- ODP and FODP users can style connector lines, set custom dash patterns and marker widths, choose attachment sides, reorder drawings, and group or ungroup shapes. Dumps preserve drawing order in plain nested groups and warn when replay limits require a simpler order. Group edits that would lose hyperlinks, animations or group metadata are refused.
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
 - XLSX dumps replay row and column bands, merges, notes, frozen panes, margins, print titles, page breaks, sheet protection, and supported filters, named ranges and validations. For external formulas, dumps warn and keep cached values when available. Best-effort batches accept long runs of plain cells.
