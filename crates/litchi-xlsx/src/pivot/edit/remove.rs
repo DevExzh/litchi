@@ -56,6 +56,7 @@ impl Package {
         let book = self.workbook_ref();
         let mut found = Vec::new();
         let mut going = HashSet::new();
+        let mut released = HashSet::new();
         for &position in sheets {
             let Some(sheet) = book.sheet(position)? else {
                 continue;
@@ -82,7 +83,9 @@ impl Package {
                     }
                 }
             }
+            super::slicer::sheet::detach(&mut stage, owner, &mut released)?;
         }
+        super::slicer::sheet::release(&mut stage, released)?;
         for (position, sheet, owner, uri) in found {
             // A definition that cannot be read has no name to look for.
             if let Ok(table) =

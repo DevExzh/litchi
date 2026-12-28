@@ -2,6 +2,7 @@
 mod cache;
 mod frame;
 mod links;
+pub(super) mod sheet;
 
 use super::tree::Element;
 use crate::error::{Result, invalid, malformed};

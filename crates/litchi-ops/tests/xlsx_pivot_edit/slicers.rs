@@ -437,3 +437,49 @@ fn table_and_pivot_views_keep_separate_owners() {
     }
     assert_eq!(parts(&left, "/slicers/").len(), 1);
 }
+
+#[test]
+fn removing_the_last_host_frees_the_remote_pivot() {
+    let add = ADD.replace("\"parent\":\"/Report\"", "\"parent\":\"/Other\"");
+    let f = run(
+        &sales(),
+        &format!(
+            "[{{\"command\":\"add\",\"parent\":\"/\",\"type\":\"sheet\",\"props\":{{\"name\":\"Other\"}}}},{PIVOT},{add}]"
+        ),
+    );
+    let before = f.to_bytes().unwrap();
+    let edit = f.edit(|tx| tx.remove("/Other")).unwrap();
+    let left = edit.file();
+    assert!(parts(left, "slicer").is_empty());
+    assert!(parts(left, "drawing").is_empty());
+    assert!(!part(left, "/xl/workbook.xml").contains("Slicer_Region"));
+    left.remove(PATH).unwrap();
+    assert!(
+        edit.patch()
+            .inverse()
+            .apply(left)
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == before
+    );
+}
+
+#[test]
+fn host_removal_keeps_views_and_caches_on_other_sheets() {
+    let add = ADD
+        .replace("\"parent\":\"/Report\"", "\"parent\":\"/Other\"")
+        .replace("Regions", "OtherView");
+    let f = run(
+        &sample(),
+        &format!(
+            "[{{\"command\":\"add\",\"parent\":\"/\",\"type\":\"sheet\",\"props\":{{\"name\":\"Other\"}}}},{add}]"
+        ),
+    );
+    let cache = part(&f, "/xl/slicerCaches/slicerCache1.xml");
+    let f = f.remove("/Other").unwrap();
+    assert_eq!(parts(&f, "/slicers/").len(), 1);
+    assert_eq!(part(&f, "/xl/slicerCaches/slicerCache1.xml"), cache);
+    assert!(f.remove(PATH).is_err());
+    f.remove("/Report").unwrap();
+}
