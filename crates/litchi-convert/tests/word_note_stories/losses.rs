@@ -158,6 +158,42 @@ fn flattened_text_boxes_name_each_reference_and_keep_the_body_citation() {
 }
 
 #[test]
+fn drawing_extensions_are_not_note_references() {
+    use litchi_convert::Story;
+    const WP: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    for (kind, story, tag) in [
+        (NoteKind::Footnote, Story::Footnote, "footnoteReference"),
+        (NoteKind::Endnote, Story::Endnote, "endnoteReference"),
+    ] {
+        let mut model = notes(kind, &[&["Body note"]]);
+        model.body = vec![
+            paragraph(vec![text("Main"), citation(kind, 0)]),
+            paragraph(vec![text("BOX")]),
+        ];
+        let source = docx(&model);
+        let drawing = |inside: &str| {
+            format!(
+                r#"<w:drawing><wp:anchor xmlns:wp="{WP}"><wp:docPr id="1" name="Box"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext uri="urn:example:other"><o:{tag} xmlns:o="urn:example:other" id="1"/></a:ext></a:extLst></wp:docPr><w:txbxContent><w:p><w:r><w:t>A</w:t>{inside}</w:r></w:p></w:txbxContent></wp:anchor></w:drawing>"#
+            )
+        };
+        let input = |inside: &str| {
+            let part = "/word/document.xml";
+            replace_part(&source, part, "<w:t>BOX</w:t>", &drawing(inside))
+        };
+        let plain = convert(&input(""), FileFormat::Doc, &strict).unwrap();
+        assert_eq!(lost_notes(&plain.report), []);
+        assert_eq!(bodies(&readback(&plain.output)), [["Body note"]]);
+        // A box inside a box follows the same rule at both levels.
+        let real = format!(r#"<w:{tag} w:id="1"/>"#);
+        for (inside, lost) in [(drawing(""), 0), (drawing(&real), 1)] {
+            let nested = convert(&input(&inside), FileFormat::Doc, &Options::new()).unwrap();
+            assert_eq!(lost_notes(&nested.report), vec![(story, 0); lost]);
+        }
+    }
+}
+
+#[test]
 fn header_and_footer_losses_are_distinct_from_unused_definitions() {
     use litchi_convert::Story;
     for (kind, story) in [
