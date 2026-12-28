@@ -18,7 +18,8 @@ const NOTE: &str = r#"<office:annotation office:name="9"><text:p>Old</text:p></o
 const END: &str = r#"<office:annotation-end office:name="9"/>"#;
 
 fn source(body: &str) -> File {
-    let xml = String::from_utf8(document("", body).to_bytes().unwrap()).unwrap();
+    let xml = String::from_utf8(document("", "").to_bytes().unwrap()).unwrap();
+    let xml = xml.replace("<office:text>", &format!("<office:text>{body}"));
     open_bytes(xml.replace("<office:document ", &format!(r#"<office:document xmlns:loext="{EXT}" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:x="urn:one" "#)).into_bytes()).unwrap()
 }
 
@@ -219,4 +220,42 @@ fn rebound_start_is_not_paired_by_its_root_spelling() {
     for key in ["id", "parentId", "range", "runEnd", "endParagraph"] {
         assert!(prop(&file, C, key).is_none(), "{key}");
     }
+}
+
+#[test]
+fn original_header_read_and_text_replacement_are_preserved() {
+    let header = r#"<dc:creator xml:lang = "en"><![CDATA[Ann]]></dc:creator>"#;
+    let file = |extra: &str| {
+        source(&format!(
+            r#"<text:p xmlns:x="urn:other"><office:annotation>{header}{extra}<text:p>Old</text:p></office:annotation></text:p>"#
+        ))
+    };
+    let initials = file("<meta:creator-initials>AB</meta:creator-initials>");
+    check(&initials, C, &[("text", "ABOld"), ("author", "")]);
+    let err = initials
+        .batch(&[set(C, &[("text", "new")])], BatchMode::Atomic)
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert!(err.message().contains("a non-text element"));
+    // A legacy text replacement copies the original tag verbatim. The
+    // fragment validator rejects its whitespace around the equals sign.
+    let error = file("")
+        .batch(&[set(C, &[("text", "new")])], BatchMode::Atomic)
+        .unwrap_err();
+    assert_eq!(error.code(), Code::CorruptFile);
+    assert!(error.message().contains("AttributeSeparation"));
+    let header = r#"<dc:creator xml:lang="en"><![CDATA[Ann]]></dc:creator>"#;
+    let plain = source(&format!(
+        r#"<text:p xmlns:x="urn:other"><office:annotation>{header}<text:p>Old</text:p></office:annotation></text:p>"#
+    ));
+    let changed = plain
+        .batch(&[set(C, &[("text", "new")])], BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    assert!(
+        String::from_utf8(changed.to_bytes().unwrap())
+            .unwrap()
+            .contains(header)
+    );
+    check(&changed, C, &[("text", "new")]);
 }

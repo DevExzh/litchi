@@ -551,6 +551,11 @@ paragraph per comment. When a range cannot be represented exactly, replay
 keeps a point comment and the dump warns. Dumps omit headings, including
 their comments and breaks, with a warning.
 
+If an element changes a namespace prefix or uses a local alias for a
+comment namespace, you can still add a plain comment and edit its text.
+Extended comment fields and ranges are unavailable. An edit that would
+leave one endpoint of a range is refused.
+
 LibreOffice keeps reply threads and the resolved state. Word 2024 imports
 ODT replies as separate comments and discards the resolved state on save.
 

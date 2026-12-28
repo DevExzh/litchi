@@ -172,7 +172,8 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
                 },
                 // The renderer copies an annotation's author and date.
                 Some((ns, local))
-                    if root == Kind::Annotation && super::edit::comment::is_header(ns, local) =>
+                    if root == Kind::Annotation
+                        && super::edit::comment::is_header(node, ns, local) =>
                 {
                     Class::Skip
                 },
@@ -181,7 +182,7 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
             }
         } else {
             match resolved {
-                Some((ns, local)) if skipped(root, ns, local) => {
+                Some((ns, local)) if skipped(root, ns, local, Some(node)) => {
                     if object.is_some() {
                         Class::Skip
                     } else {

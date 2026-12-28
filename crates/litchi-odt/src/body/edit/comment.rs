@@ -87,8 +87,10 @@ fn is_initials(ns: Ns, local: &[u8]) -> bool {
 }
 
 /// Whether a child of an annotation describes it and is not its text.
-pub(in crate::body) fn is_header(ns: Ns, local: &[u8]) -> bool {
-    ns == Ns::Dc || (ns, local) == (Ns::Meta, b"date-string") || is_initials(ns, local)
+pub(in crate::body) fn is_header(node: Node<'_>, ns: Ns, local: &[u8]) -> bool {
+    ns == Ns::Dc
+        || (ns, local) == (Ns::Meta, b"date-string")
+        || is_initials(ns, local) && !node.body().has_rebound_prefixes()
 }
 
 /// Declare the namespaces a document that never used them leaves out.
@@ -380,7 +382,11 @@ fn header(
         let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
             continue;
         };
-        if !is_header(ns, local) {
+        if !is_header(target, ns, local) {
+            continue;
+        }
+        if whole && target.body().has_rebound_prefixes() {
+            out.push((range.clone(), source[range].to_owned()));
             continue;
         }
         let index = match (ns, local) {
