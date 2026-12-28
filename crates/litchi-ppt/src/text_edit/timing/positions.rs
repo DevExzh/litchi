@@ -39,43 +39,26 @@ fn project(
     let marked = old[b - 1] == MARK;
     let end = b - usize::from(marked);
     let whole = marked && (a == 0 || old[a - 1] == MARK) && !old[a..end].contains(&MARK);
-    let text = map.project(a, end);
-    let mark = marked.then(|| map.project(end, b)).flatten().map(|m| m.0);
-    if let Some((x, y, true)) = text {
+    let (mut left, right, approximate) = map.project(a, b)?;
+    if approximate {
         let low = |i| new.get(i).is_some_and(|u| (0xdc00..=0xdfff).contains(u));
         return Some((
-            x.saturating_sub(usize::from(low(x))),
-            y + usize::from(low(y) || mark == Some(y)),
+            left.saturating_sub(usize::from(low(left))),
+            right + usize::from(low(right)),
         ));
     }
-    if let Some((mut left, right, _)) = text {
-        // An isolated leading mark in the remains of a removed suffix
-        // belongs to the preceding unselected text.
+    if old[a..b] == new[left..right] {
+        return Some((left, right));
+    }
+    if !whole || new[right - 1] != MARK || new[left..right - 1].contains(&MARK) {
+        // An isolated leading mark left by an erased suffix belongs
+        // to preceding unselected text.
         while left < right && old[a] != MARK && new[left] == MARK {
             left += 1;
         }
-        if left < right {
-            if !marked {
-                return Some((left, right));
-            }
-            if new.get(right) == Some(&MARK) && old[a..end] == new[left..right] {
-                return Some((left, right + 1));
-            }
-            let Some(at) = mark.filter(|&at| at >= right) else {
-                return Some((left, right));
-            };
-            if !whole || new[left..at].contains(&MARK) {
-                return Some((left, at + 1));
-            }
-        }
+        return (left < right).then_some((left, right));
     }
-    let at = mark?;
-    if a == end {
-        return Some((at, at + 1));
-    }
-    if !whole {
-        return None;
-    }
+    let at = right - 1;
     // A whole paragraph includes its mark. If only the mark survives,
     // the replacement inherits the effect unless the line became empty.
     let first = new[..at]

@@ -440,3 +440,30 @@ fn the_paragraph_mark_distinguishes_a_full_effect_from_all_its_words() {
         assert_eq!(ranges(&set(file, FIRST, &["text=海星"])), spans);
     }
 }
+
+#[test]
+fn every_bullet_order_keeps_each_effect_with_its_paragraph() {
+    let source = open(TEXT);
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        for second in ["Second bullet: pears", "Edited second bullet: pears"] {
+            let bullets = ["First bullet: apples", second, "Third bullet: tea"];
+            let lines = order.map(|i| bullets[i]);
+            let mut at = 0;
+            let mut expected = [(0, 0); 3];
+            for i in order {
+                let end = at + bullets[i].encode_utf16().count() as u32 + 1;
+                expected[i] = (at, end);
+                at = end;
+            }
+            let edited = set(&source, BODY, &[&format!("text={}", lines.join("\r"))]);
+            assert_eq!(ranges(&edited), expected, "{lines:?}");
+        }
+    }
+}

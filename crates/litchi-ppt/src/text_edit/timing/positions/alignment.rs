@@ -2,12 +2,12 @@
 //! Each span records the positions of surviving characters. An edit
 //! can change the distance between them without creating new endpoints.
 use super::MARK;
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 #[derive(Default)]
 pub(super) struct Positions {
     spans: Vec<Span>,
-    reordered: bool,
+    by_destination: Vec<usize>,
 }
 
 struct Span {
@@ -21,7 +21,6 @@ impl Positions {
         if old.is_empty() {
             return;
         }
-        self.reordered |= self.spans.last().is_some_and(|last| last.new.end > start);
         // Adjacent aligned words, including the unchanged ends of a
         // paragraph, only need one translation.
         if let Some(last) = self.spans.last_mut()
@@ -75,18 +74,77 @@ impl Positions {
     pub(super) fn align(old: &[u16], new: &[u16]) -> Self {
         let mut map = Self::default();
         let mut budget = 1 << 20;
-        map.align_parts(
-            Part {
-                text: old,
-                start: 0,
-            },
-            Part {
-                text: new,
-                start: 0,
-            },
-            &mut budget,
-            true,
-        );
+        let (before, after) = (paragraphs(old), paragraphs(new));
+        let mut occurrences = HashMap::<&[u16], (Vec<usize>, Vec<usize>)>::new();
+        for (i, line) in before.iter().enumerate() {
+            occurrences.entry(&old[line.clone()]).or_default().0.push(i);
+        }
+        for (j, line) in after.iter().enumerate() {
+            if let Some((_, dest)) = occurrences.get_mut(&new[line.clone()]) {
+                dest.push(j);
+            }
+        }
+        let mut taken = vec![false; after.len()];
+        let mut matched = vec![None; before.len()];
+        for (from, to) in occurrences.values() {
+            let (mut x, mut y) = (from.as_slice(), to.as_slice());
+            while let (Some(&i), Some(&j)) = (x.first(), y.first()) {
+                // Repeated copies keep their order. On a local replacement,
+                // prefer the copy still in place if there is a surplus.
+                if x.len() > y.len() && i < j && x[..=x.len() - y.len()].binary_search(&j).is_ok() {
+                    x = &x[1..];
+                } else if y.len() > x.len()
+                    && j < i
+                    && y[..=y.len() - x.len()].binary_search(&i).is_ok()
+                {
+                    y = &y[1..];
+                } else {
+                    matched[i] = Some(j);
+                    taken[j] = true;
+                    x = &x[1..];
+                    y = &y[1..];
+                }
+            }
+        }
+        let mut left = gaps(&before, matched.iter().map(Option::is_some));
+        let mut right = gaps(&after, taken.into_iter());
+        if left.iter().filter(|g| !g.is_empty()).count()
+            == right.iter().filter(|g| !g.is_empty()).count()
+        {
+            left.retain(|g| !g.is_empty());
+            right.retain(|g| !g.is_empty());
+        }
+        for (line, found) in before.into_iter().zip(matched) {
+            if let Some(j) = found {
+                map.copy(line, after[j].start);
+            }
+        }
+        for (x, y) in left.into_iter().zip(right) {
+            if !x.is_empty() && !y.is_empty() {
+                map.align_parts(
+                    Part {
+                        text: &old[x.clone()],
+                        start: x.start,
+                    },
+                    Part {
+                        text: &new[y.clone()],
+                        start: y.start,
+                    },
+                    &mut budget,
+                    true,
+                );
+            }
+        }
+        map.spans.sort_unstable_by_key(|span| span.old.start);
+        if map
+            .spans
+            .windows(2)
+            .any(|pair| pair[0].new.start > pair[1].new.start)
+        {
+            map.by_destination = (0..map.spans.len()).collect();
+            map.by_destination
+                .sort_unstable_by_key(|&i| map.spans[i].new.start);
+        }
         map
     }
 
@@ -156,15 +214,25 @@ impl Positions {
         let end = self.spans.partition_point(|span| span.old.start < b);
         let spans = self.spans.get(first..end)?;
         let (mut left, mut right) = (spans.first()?, spans.last()?);
-        if self.reordered {
-            // Moved words may no longer be in source order.
-            for span in spans {
-                if span.new.start < left.new.start {
-                    left = span;
+        if !self.by_destination.is_empty() && spans.len() > 1 {
+            // Stay with the first surviving source span. Cross a gap in
+            // the destination only if it contains no unselected text.
+            let order = &self.by_destination;
+            let at = order.partition_point(|&i| self.spans[i].new.start < left.new.start);
+            right = left;
+            for &i in order[..at].iter().rev() {
+                let span = &self.spans[i];
+                if left.old.start < a || span.old.end > b || span.old.end <= a {
+                    break;
                 }
-                if span.new.end > right.new.end {
-                    right = span;
+                left = span;
+            }
+            for &i in &order[at + 1..] {
+                let span = &self.spans[i];
+                if right.old.end > b || span.old.start < a || span.old.start >= b {
+                    break;
                 }
+                right = span;
             }
         }
         // For an unaligned middle, preserve offsets from the start and
@@ -177,6 +245,33 @@ impl Positions {
         };
         (start < stop).then_some((start, stop, left.approximate || right.approximate))
     }
+}
+
+fn paragraphs(text: &[u16]) -> Vec<Range<usize>> {
+    let mut at = 0;
+    text.split_inclusive(|&c| c == MARK)
+        .map(|line| {
+            let start = at;
+            at += line.len();
+            start..at
+        })
+        .collect()
+}
+
+/// Only the text between intact paragraphs participates in word alignment.
+fn gaps(parts: &[Range<usize>], matched: impl Iterator<Item = bool>) -> Vec<Range<usize>> {
+    let mut gaps = Vec::new();
+    let mut start = 0;
+    for (line, taken) in parts.iter().zip(matched) {
+        if taken {
+            gaps.push(start..line.start);
+            start = line.end;
+        }
+    }
+    if let Some(last) = parts.last() {
+        gaps.push(start..last.end);
+    }
+    gaps
 }
 
 struct Part<'a> {

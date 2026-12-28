@@ -478,7 +478,12 @@ fn marked_characters_keep_their_span_through_splits_and_joins() {
     let words = ["今天", "茶", "𐐷", "🌵", "茶", "й", "ن"];
     for _ in 0..500 {
         let (mut old, mut new, mut marks) = (Vec::new(), Vec::new(), Vec::new());
-        for _ in 0..rng.below(3..18) {
+        // Label the words so a one-word line cannot be confused with
+        // another intact paragraph moving to the same destination.
+        for index in 0..rng.below(3..18) {
+            let label = 0x4e10 + index as u16;
+            old.push(label);
+            new.push(label);
             let word = words[rng.below(0..words.len())];
             for c in word.chars() {
                 let (a, b) = (old.len(), new.len());
@@ -488,7 +493,7 @@ fn marked_characters_keep_their_span_through_splits_and_joins() {
                 new.extend_from_slice(units);
                 marks.push((a, old.len(), b, new.len()));
             }
-            let gap = [" ", "\r", "\r\r", "\t"];
+            let gap = [" ", "\r", " \r", "\t"];
             old.extend(gap[rng.below(0..4)].encode_utf16());
             new.extend(gap[rng.below(0..4)].encode_utf16());
         }
@@ -504,4 +509,56 @@ fn marked_characters_keep_their_span_through_splits_and_joins() {
         }
         assert_eq!(follow(&old, &new, &ranges), expected, "{old:?} -> {new:?}");
     }
+}
+
+#[test]
+fn an_effect_never_crosses_a_paragraph_reordered_into_its_middle() {
+    let old = units(&[
+        "First bullet: apples",
+        "Second bullet: pears",
+        "Third bullet: tea",
+    ]);
+    let new = units(&[
+        "Third bullet: tea",
+        "Second bullet: pears",
+        "First bullet: apples",
+    ]);
+    assert_eq!(
+        follow(&old, &new, &[(0, 21), (21, 42), (42, 60), (6, 12)]),
+        [
+            Some((39, 60)),
+            Some((18, 39)),
+            Some((0, 18)),
+            Some((45, 51))
+        ]
+    );
+    let old = units(&["a", "b", "c"]);
+    let new = units(&["a", "c", "b"]);
+    assert_eq!(
+        follow(&old, &new, &[(0, 4), (1, 3)]),
+        [Some((0, 2)), Some((1, 2))]
+    );
+}
+
+#[test]
+fn moved_paragraphs_isolate_the_edited_bullet_and_its_words() {
+    let old = units(&[
+        "First bullet: apples",
+        "Second bullet: pears",
+        "Third bullet: tea",
+    ]);
+    let new = units(&[
+        "Third bullet: tea",
+        "Edited second bullet: pears",
+        "First bullet: apples",
+    ]);
+    assert_eq!(
+        follow(&old, &new, &[(0, 21), (21, 42), (42, 60), (36, 41)]),
+        [
+            Some((46, 67)),
+            Some((18, 46)),
+            Some((0, 18)),
+            Some((40, 45))
+        ]
+    );
 }
