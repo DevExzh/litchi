@@ -1,0 +1,78 @@
+//! Display formats for explicitly typed spreadsheet dates.
+use crate::import;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DateFormat {
+    Date,
+    Time,
+    DateTime,
+}
+
+impl DateFormat {
+    pub(crate) fn calendar(time: bool) -> Self {
+        if time { Self::DateTime } else { Self::Date }
+    }
+
+    #[cfg(any(feature = "xls", feature = "xlsb", feature = "xlsx"))]
+    pub(crate) fn number(serial: f64) -> Self {
+        if serial > 0.0 && serial < 1.0 {
+            Self::Time
+        } else {
+            Self::calendar(serial.fract() != 0.0)
+        }
+    }
+
+    #[cfg(any(feature = "xls", feature = "xlsb", feature = "xlsx"))]
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Date => "yyyy-mm-dd",
+            Self::Time => "hh:mm:ss",
+            Self::DateTime => "yyyy-mm-dd hh:mm:ss",
+        }
+    }
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    pub(crate) fn default_for(self, current: &str) -> Option<&'static str> {
+        current
+            .eq_ignore_ascii_case("General")
+            .then_some(self.code())
+    }
+}
+
+/// Short ISO clocks omit whole seconds.
+pub(crate) fn clock(text: &str) -> Option<f64> {
+    if text.len() == 5 {
+        let mut value = *b"00:00:00";
+        value[..5].copy_from_slice(text.as_bytes());
+        import::clock_seconds(&value)
+    } else {
+        import::clock_seconds(text.as_bytes())
+    }
+}
+
+/// A clock has no calendar day. Midnight and the first day of a 1904
+/// workbook can both have serial zero, but need different formats.
+#[cfg(any(feature = "xls", feature = "xlsb", feature = "ods"))]
+pub(crate) fn parse(text: &str) -> Option<(DateFormat, Option<i64>, f64)> {
+    if let Some((days, seconds, time)) = import::date(text) {
+        Some((DateFormat::calendar(time), Some(days), seconds))
+    } else {
+        Some((DateFormat::Time, None, clock(text)?))
+    }
+}
+
+#[cfg(any(feature = "xls", feature = "xlsb"))]
+pub(crate) fn serial(text: &str, date1904: bool) -> Option<(DateFormat, Option<f64>)> {
+    let (format, day, seconds) = parse(text)?;
+    let serial = match day {
+        Some(day) => import::serial(day, seconds, date1904),
+        None => Some(seconds / 86_400.0),
+    };
+    Some((format, serial))
+}
+
+/// The duration stored alongside an ODF clock's displayed digits.
+#[cfg(feature = "ods")]
+pub(crate) fn duration(iso: &str) -> String {
+    let seconds = iso.get(6..).unwrap_or("00");
+    format!("PT{}H{}M{seconds}S", &iso[..2], &iso[3..5])
+}

@@ -261,8 +261,8 @@ pub(super) fn set_cells_with_limits(
         let native = edit.commit().map_err(native_edit_error)?;
         return finish_commit(file, native, 1, limits);
     }
-    let mut date_format = None;
-    let mut styled = Vec::new();
+    let explicit = format.is_some() && props.get(crate::Key::wire("numberformat")).is_some();
+    let mut styled = typed::DateGroups::default();
     let inferred = props.cell_number().map(|(number, _)| number);
     for target in &targets {
         let selector = Selector::Position(Position::new(target.sheet));
@@ -276,6 +276,7 @@ pub(super) fn set_cells_with_limits(
             }
             continue;
         }
+        let mut date_format = None;
         let value = match &plan.assignment {
             CellAssignment::Value(value) => {
                 let mut value = value.clone();
@@ -316,8 +317,21 @@ pub(super) fn set_cells_with_limits(
             CellAssignment::Format(_) => unreachable!("format handled above"),
             CellAssignment::Noop => unreachable!("no-op handled above"),
         };
-        if format.is_some() || date_format.is_some() {
-            styled.push((target.sheet, target.reference));
+        if let Some(change) = format.as_ref().or(date_format.as_ref()) {
+            let apply = if explicit || !target.present {
+                true
+            } else {
+                let xf = edit
+                    .source_cell(target.sheet, target.reference)
+                    .map_err(native_edit_error)?
+                    .map_or(0, |cell| cell.style().get());
+                let styles = super::super::node::styles(file)?;
+                crate::view::sheet::display::xls(styles.formatting, xf)
+                    .eq_ignore_ascii_case("General")
+            };
+            if apply {
+                styled.push((target.sheet, target.reference), change);
+            }
         }
         if target.present {
             edit.set_value(selector, target.reference, value)
@@ -328,12 +342,7 @@ pub(super) fn set_cells_with_limits(
         }
     }
     let native = edit.commit().map_err(native_edit_error)?;
-    if let Some(change) = format.or(date_format)
-        && !styled.is_empty()
-    {
-        return typed::publish(file, native, &styled, &change, limits);
-    }
-    finish_commit(file, native, 1, limits)
+    styled.publish(file, native, limits)
 }
 
 // A color accepted by admission can still be missing from this workbook's

@@ -2817,6 +2817,12 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
                 xlsx::cached_type(&mut content, kind.as_deref(), &text);
             }
         }
+        #[cfg(feature = "ods")]
+        if matches!(kind.as_deref(), Some("Date" | "Time"))
+            && cell.as_ods().is_some_and(|node| node.dump_date(&text))
+        {
+            content.push(crate::Key::wire("type"), "date");
+        }
         #[cfg(feature = "xlsb")]
         if matches!(cell, Node::Xlsb(_)) && kind.as_deref() == Some("Error") {
             content.push(crate::Key::wire("type"), "error");

@@ -53,11 +53,10 @@
 //!    finite values only;
 //! 2. an ISO 8601 date (`2026-10-13`) or date-time (`2026-10-13T08:30:00`,
 //!    with an optional fraction and `Z`, or a space for `T`), stored as a
-//!    serial number in the workbook's date system with a `yyyy-mm-dd` or
-//!    `yyyy-mm-dd hh:mm:ss` number format. Dates before the date system's
-//!    epoch stay text. XLS has no unified number-format write yet, so XLS
-//!    keeps dates as text ([`Summary::dates_as_text`]); ODS stores them as
-//!    native `date` cells;
+//!    serial number in XLSX and XLSB. Cells with General formatting get
+//!    `yyyy-mm-dd` or `yyyy-mm-dd hh:mm:ss`. Dates before the workbook's
+//!    epoch stay text. XLS imports dates as text ([`Summary::dates_as_text`]).
+//!    ODS stores them as native `date` cells;
 //! 3. `TRUE` or `FALSE`, in any case;
 //! 4. text.
 //!
@@ -947,6 +946,10 @@ pub(crate) fn date(field: &str) -> Option<(i64, f64, bool)> {
     if rest.last() == Some(&b'Z') {
         rest = &rest[..rest.len() - 1];
     }
+    Some((days, clock_seconds(rest)?, true))
+}
+
+pub(crate) fn clock_seconds(rest: &[u8]) -> Option<f64> {
     if rest.len() < 8 || rest[2] != b':' || rest[5] != b':' {
         return None;
     }
@@ -968,7 +971,7 @@ pub(crate) fn date(field: &str) -> Option<(i64, f64, bool)> {
         let scale = 10f64.powi(digits.len() as i32);
         seconds += value / scale;
     }
-    Some((days, seconds, true))
+    Some(seconds)
 }
 
 fn number_at(bytes: &[u8], start: usize, len: usize) -> Option<u32> {

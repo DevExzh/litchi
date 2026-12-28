@@ -6,6 +6,7 @@ use super::{
     SemanticLimits, WriteCommit, Xls, admit_cell_property, snapshot_limit,
 };
 use crate::format::workbook::cell_type::{self as types, CellType};
+use crate::format::workbook::date::{self, DateFormat};
 use crate::{Key, PropValue, Props};
 use litchi_xls::cell_values::CellError;
 
@@ -89,32 +90,18 @@ pub(super) fn convert(
             V::Error(err)
         },
         (CellType::Date, v) => {
-            let (serial, time) = match v {
-                V::Number(n) if n >= 0.0 => (n, n.fract() != 0.0),
+            let (format_kind, serial) = match v {
+                V::Number(n) if n >= 0.0 => (DateFormat::number(n), n),
                 V::Text(text) => {
-                    let (days, seconds, time) =
-                        crate::import::date(text.trim()).ok_or_else(bad_date)?;
                     let epoch = super::super::node::styles(file)?.formatting.date_system()
                         == litchi_xls::DateSystem::Excel1904;
-                    (
-                        crate::import::serial(days, seconds, epoch).ok_or_else(bad_date)?,
-                        time,
-                    )
+                    let (kind, serial) = date::serial(text.trim(), epoch).ok_or_else(bad_date)?;
+                    (kind, serial.ok_or_else(bad_date)?)
                 },
                 _ => return Err(bad_date()),
             };
-            if !format
-                .iter()
-                .any(|(k, _)| k.eq_ignore_ascii_case("numberformat"))
-            {
-                format.push(
-                    Key::wire("numberformat"),
-                    if time {
-                        "yyyy-mm-dd hh:mm:ss"
-                    } else {
-                        "yyyy-mm-dd"
-                    },
-                );
+            if format.get(Key::wire("numberformat")).is_none() {
+                format.push(Key::wire("numberformat"), format_kind.code());
             }
             V::Number(serial)
         },
@@ -200,11 +187,9 @@ pub(super) fn retype(
     };
     let mut style = Props::new();
     convert(file, "type", kind, &mut plan, &mut style)?;
-    // Include the time if any value in a retyped range has one.
     if let Some(code) = style
         .get(Key::wire("numberformat"))
         .and_then(|v| v.as_text())
-        && (format.is_none() || code.contains("hh"))
     {
         format.get_or_insert_default().number_format = Some(code.to_owned());
     }
@@ -229,4 +214,48 @@ pub(super) fn publish(
         .with_cell_appearance(cells, change)
         .map_err(super::super::feature_write::native)?;
     file.publish_features(styled, limits)
+}
+
+/// A retyped range can include clocks, dates and timestamps. Apply at most
+/// one XF remap per distinct format, after publishing all the values.
+#[derive(Default)]
+pub(super) struct DateGroups(Vec<(CellAppearance, Vec<(usize, Reference)>)>);
+
+impl DateGroups {
+    pub(super) fn push(&mut self, cell: (usize, Reference), change: &CellAppearance) {
+        if let Some((_, cells)) = self
+            .0
+            .iter_mut()
+            .find(|(c, _)| c.number_format == change.number_format)
+        {
+            cells.push(cell);
+        } else {
+            self.0.push((change.clone(), vec![cell]));
+        }
+    }
+
+    pub(super) fn publish(
+        self,
+        file: &Xls,
+        native: litchi_xls::Commit,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        let mut groups = self.0.into_iter();
+        let Some((change, cells)) = groups.next() else {
+            return super::finish_commit(file, native, 1, limits);
+        };
+        let mut commit = publish(file, native, &cells, &change, limits)?;
+        for (change, cells) in groups {
+            let budget = limits.with_snapshot_budget(
+                limits
+                    .max_snapshot_bytes()
+                    .saturating_sub(commit.snapshot_bytes),
+            );
+            let next = commit.after.set_appearance(&cells, &change, &budget)?;
+            commit.patch = super::StepPatch::Sequence(Box::new((commit.patch, next.patch)));
+            commit.after = next.after;
+            commit.snapshot_bytes += next.snapshot_bytes;
+        }
+        Ok(commit)
+    }
 }
