@@ -324,3 +324,40 @@ fn paragraph_appends_stay_compact_after_history_overflows() {
             == file.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn missing_shapes_use_the_current_group_scene() {
+    let add = items(
+        r#"[{"command":"add","parent":"/slide[1]","type":"shape","props":{"width":"2cm","height":"1cm","text":"six"}}]"#,
+    );
+    let file = deck()
+        .batch(&add, BatchMode::BestEffort)
+        .unwrap()
+        .into_file();
+    let edits = items(
+        r#"[
+        {"command":"set","path":"/slide[1]/shape[1]","props":{"text":"first"}},
+        {"command":"set","path":"/slide[1]/shape[7]","props":{"text":"missing"}},
+        {"command":"set","path":"/slide[1]/placeholder[8]","props":{"size":"12pt"}},
+        {"command":"set","path":"/slide[1]/shape[9]","props":{"width":"bad"}},
+        {"command":"set","path":"/slide[1]/shape[6]","props":{"text":"last"}}
+    ]"#,
+    );
+    for policy in [Unsupported::Warn, Unsupported::Refuse] {
+        compare(&file, &edits, policy);
+    }
+    let result = file.batch(&edits, BatchMode::BestEffort).unwrap();
+    assert_eq!(result.diagnostics().commits(), 1);
+    assert_eq!(result.diagnostics().operations(), 2);
+    let changes = items(
+        r#"[
+        {"command":"remove","path":"/slide[1]/shape[7]"},
+        {"command":"remove","path":"/slide[1]/shape[8]"},
+        {"command":"remove","path":"/slide[1]/shape[1]"},
+        {"command":"remove","path":"/slide[1]/shape[6]"},
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"width":"1cm","height":"1cm","text":"new"}},
+        {"command":"set","path":"/slide[1]/shape[6]","props":{"text":"now present"}}
+    ]"#,
+    );
+    compare(result.file(), &changes, Unsupported::Refuse);
+}

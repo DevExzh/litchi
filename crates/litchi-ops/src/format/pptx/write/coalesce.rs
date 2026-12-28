@@ -729,6 +729,14 @@ fn shape_plan(
     {
         format.values.include_paragraph_mark = request.include_paragraph_mark;
     }
+    if matches!(ordinary, Ok(None))
+        && let Some((slide, kind, ordinal, None)) = direct
+        && let Some((cached, scene)) = scene_cache.as_ref()
+        && *cached == slide
+        && let Some(error) = scene.missing_shape(file, path, slide, kind, ordinal)
+    {
+        return Err(error);
+    }
     if !super::reapply::candidate(target, props) {
         return ordinary;
     }
@@ -756,7 +764,9 @@ fn shape_plan(
                 return Ok(None);
             };
             let Some(handle) = direct_handle(scene, kind, ordinal)? else {
-                return Ok(None);
+                // There is no existing value to reapply. Keep an admission
+                // failure (such as an invalid width) ahead of the path error.
+                return ordinary;
             };
             let element = match kind {
                 DirectKind::Shape => Kind::Shape,

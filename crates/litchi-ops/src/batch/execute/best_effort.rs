@@ -236,7 +236,17 @@ pub(super) fn shapes(
         options,
         results,
         refused,
-        &mut super::pptx::publish,
+        &mut |edit, items, results| {
+            let first = results.len();
+            if super::pptx::publish(edit, items, results)? == 0
+                && Verb::of(&items[0]) == Verb::Remove
+            {
+                edit.missing_pptx_removals(items, &mut |error| {
+                    results.push(ItemResult::Failed(error.with_item(results.len())));
+                });
+            }
+            Ok(results.len() - first)
+        },
     )
 }
 

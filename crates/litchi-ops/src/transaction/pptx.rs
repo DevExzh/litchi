@@ -16,6 +16,16 @@ impl Edit {
         base.independent_shape_refusal(op, &self.limits)
     }
 
+    pub(crate) fn missing_pptx_removals(
+        &self,
+        items: &[BatchItem<'_>],
+        report: &mut dyn FnMut(crate::Error),
+    ) {
+        if let File::Pptx(base) = &self.current {
+            base.missing_removals(items, report);
+        }
+    }
+
     pub(crate) fn starts_pptx_shapes(&self, item: &BatchItem<'_>) -> bool {
         matches!(&self.current, File::Pptx(base) if base.starts_shape_group(item, &self.limits))
     }
