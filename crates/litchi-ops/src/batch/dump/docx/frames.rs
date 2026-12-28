@@ -56,6 +56,15 @@ impl Frames {
         }
         out.items[ordinary..].rotate_right(count);
         if complete && history::frames_fit(&out.items, ordinary + count, bytes) {
+            if out.docx_frames.read.default_wrap {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "replay adds framePr.wrap=around to DOCX drop caps with no stored wrapping",
+                    )
+                    .with_property_wire("framePr.wrap"),
+                );
+            }
             return;
         }
         out.items.drain(ordinary..ordinary + count);

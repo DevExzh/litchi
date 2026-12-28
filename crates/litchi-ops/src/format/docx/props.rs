@@ -356,6 +356,11 @@ fn entries<'n>(
                 frames.present = props.frame.is_some();
                 if let Some(frame) = &props.frame {
                     frames.omitted |= frame.is_empty() || frame.has_unmodeled_attributes();
+                    frames.default_wrap |= frame.wrap.is_none()
+                        && matches!(
+                            frame.drop_cap,
+                            Some(direct::DropCap::Drop | direct::DropCap::Margin)
+                        );
                 }
             }
             props.invalid_properties().next().is_some()
