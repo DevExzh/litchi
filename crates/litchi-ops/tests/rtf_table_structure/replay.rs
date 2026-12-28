@@ -481,3 +481,54 @@ fn padding_cannot_override_an_explicit_indent_on_a_fixed_grid() {
         }
     }
 }
+
+// Word counts a bare paragraph after a table even when our table reader
+// treats its first mark as a structural separator.
+fn body_marks(input: &[u8]) -> Vec<&str> {
+    let mut row = false;
+    std::str::from_utf8(input)
+        .unwrap()
+        .split('\\')
+        .filter_map(|s| {
+            let word = s.split(|c: char| !c.is_ascii_alphabetic()).next()?;
+            match word {
+                "trowd" => row = true,
+                "row" => row = false,
+                "pard" | "par" if !row => return Some(word),
+                _ => {},
+            }
+            None
+        })
+        .collect()
+}
+
+#[test]
+fn replay_does_not_insert_visible_paragraphs_after_tables() {
+    let row = r"\trowd\trgaph108\trleft0\cellx1440{\pard\plain\intbl a\cell }\row ";
+    let paragraph = r"{\pard Text\par}";
+    let separator = r"{\pard\par }";
+    for content in [
+        format!("{row}{paragraph}"),
+        format!("{paragraph}{row}{paragraph}{paragraph}{row}{paragraph}"),
+        format!("{paragraph}{row}"),
+        format!("{row}{separator}{row}{paragraph}"),
+        format!("{row}{separator}{row}"),
+        format!("{row}{separator}{separator}{paragraph}"),
+    ] {
+        let source = format!(r"{{\rtf1\ansi {content}}}");
+        let original = open_bytes(source.as_bytes()).unwrap();
+        let dump = original.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let blank = create(FileFormat::Rtf).unwrap();
+            let result = blank.batch(dump.items(), mode).unwrap();
+            let bytes = result.file().to_bytes().unwrap();
+            assert_eq!(
+                body_marks(&bytes),
+                body_marks(source.as_bytes()),
+                "{mode:?} {source}"
+            );
+            assert_eq!(result.file().text().unwrap(), original.text().unwrap());
+            assert_eq!(cells(result.file()), cells(&original));
+        }
+    }
+}

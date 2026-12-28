@@ -6051,12 +6051,12 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
                 ..
             },
         ] if paragraph_run_counts.get(*paragraph) == Some(run) => {
-            paragraph_format::replay_end(&edit.source, *paragraph)
+            paragraph_format::replay_end(&edit.source, *paragraph, *run == 0)
         },
         _ => None,
     };
-    let source_offsets = match replay_end {
-        Some(offset) => vec![offset],
+    let source_offsets = match &replay_end {
+        Some((offset, _)) => vec![*offset],
         None => ordinary_run_insertion_source_offsets(&edit.source, &edit.operations)?,
     };
     let mut replacements = Vec::new();
@@ -6098,6 +6098,9 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
             edit.source.limits(),
         )?;
         replacements.push((*source_offset..*source_offset, encoded));
+    }
+    if let Some((_, Some(separator))) = replay_end {
+        replacements.push((separator, Vec::new()));
     }
     replacements.sort_by_key(|replacement| replacement.0.start);
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;

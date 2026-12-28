@@ -36,7 +36,11 @@ pub(super) fn paragraph_start(
 // A replayed run belongs beside the preceding run group, not inside it.
 // Use the same paragraph axis as the table writer, which excludes cells
 // and the empty marks that delimit tables.
-pub(super) fn replay_end(source: &Package, index: usize) -> Option<usize> {
+pub(super) fn replay_end(
+    source: &Package,
+    index: usize,
+    empty: bool,
+) -> Option<(usize, Option<std::ops::Range<usize>>)> {
     let input = std::str::from_utf8(source.source_bytes()?).ok()?;
     let ranges = super::producer_paragraphs::paragraph_ranges(source, input).ok()?;
     if ranges.len() != source.paragraph_count() {
@@ -48,7 +52,22 @@ pub(super) fn replay_end(source: &Package, index: usize) -> Option<usize> {
         return None;
     }
     let prefix = paragraph.trim_end().strip_suffix(r"\par}")?;
-    Some(range.start + prefix.len())
+    // A standalone empty paragraph immediately after a table needed an
+    // extra mark. Retire just that generated marker with its first run.
+    let separator = if empty
+        && input[..range.start].ends_with(r"\row {\pard\par }")
+        && source
+            .model()
+            .text_provenance()
+            .table_starts
+            .iter()
+            .any(|t| t.body == Some(index) && t.separator.is_some())
+    {
+        Some(range.start - br"{\pard\par }".len()..range.start)
+    } else {
+        None
+    };
+    Some((range.start + prefix.len(), separator))
 }
 
 impl super::RunTables {
