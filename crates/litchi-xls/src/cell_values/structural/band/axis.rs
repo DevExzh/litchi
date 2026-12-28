@@ -92,6 +92,88 @@ fn restore_value(input: &mut &[u8]) -> Result<Vec<u8>> {
     Ok(value)
 }
 
+// Observe the original tokens during coordinate certification, before
+// 3-D references are rewritten. Only group templates need a separate scan.
+pub(in crate::cell_values::structural) struct Scan {
+    results: results::Results,
+    band: Band,
+    depth: usize,
+}
+
+impl Scan {
+    pub(in crate::cell_values::structural) fn new(
+        bounds: &[BoundSheet],
+        tab: usize,
+        shift: AxisShift,
+    ) -> Self {
+        let (start, count, insert, _) = rules::axis(shift);
+        let end = start.saturating_add(count - 1);
+        let vertical = matches!(shift, AxisShift::Rows { .. });
+        let area = if vertical {
+            Area::new(start, 0, end, 255)
+        } else {
+            Area::new(0, start, u16::MAX, end)
+        };
+        let band = Band {
+            area,
+            vertical,
+            insert,
+        };
+        Self {
+            results: results::Results::for_axis(bounds, tab),
+            band,
+            depth: 0,
+        }
+    }
+
+    pub(in crate::cell_values::structural) fn begin(
+        &mut self,
+        i: usize,
+        rec: &RawRecord,
+        p: &[u8],
+        xti: &ExternSheets,
+    ) -> Result<()> {
+        match rec.kind {
+            0x0809 => self.depth += 1,
+            0x000a => self.depth = self.depth.saturating_sub(1),
+            _ => {},
+        }
+        if self.depth == 1 {
+            self.results.begin(i, rec, p)?;
+            if matches!(rec.kind, ARRAY | SHARED_FORMULA) {
+                let at = if rec.kind == ARRAY { 14 } else { 10 };
+                let len = usize::from(binary::read_u16_le_at(p, at - 2)?);
+                if let Some(tokens) = p.get(at..at + len) {
+                    self.results.scan(tokens, xti, self.band);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::cell_values::structural) fn anchor(&mut self, row: u16, col: u16) {
+        if self.depth == 1 {
+            self.results.anchor(row, col);
+        }
+    }
+
+    pub(in crate::cell_values::structural) fn references(
+        &mut self,
+        tokens: &[u8],
+        xti: &ExternSheets,
+    ) -> Option<crate::formula::FormulaReferences> {
+        if self.depth != 1 {
+            return crate::formula::formula_reference_spans(tokens);
+        }
+        let formula = self.results.scan(tokens, xti, self.band)?;
+        Some(crate::formula::FormulaReferences {
+            same_sheet: formula.same,
+            three_d: formula.three,
+            indirect: formula.indirect,
+        })
+    }
+}
+
 impl Caches {
     pub(in crate::cell_values::structural) fn write(
         &self,
@@ -107,8 +189,8 @@ impl Caches {
 
     pub(in crate::cell_values::structural) fn prepare(
         source: &Snapshot,
+        scan: Scan,
         tab: usize,
-        shift: AxisShift,
         restore: Option<&PatchOperation>,
         records: &[RawRecord],
         bounds: &[BoundSheet],
@@ -120,63 +202,8 @@ impl Caches {
         if plan.forward.is_empty() && !records.iter().any(|r| r.kind == FORMULA) {
             return Ok(plan);
         }
-        let (start, count, insert, _) = rules::axis(shift);
-        let end = start.saturating_add(count - 1);
-        let vertical = matches!(shift, AxisShift::Rows { .. });
-        let area = if vertical {
-            Area::new(start, 0, end, 255)
-        } else {
-            Area::new(0, start, u16::MAX, end)
-        };
-        let band = Band {
-            area,
-            vertical,
-            insert,
-        };
         let bytes = &source.inner.workbook_stream;
-        let xti = extern_sheets(bytes, records)?;
-        let mut results = results::Results::for_axis(bounds, tab);
-        let mut depth = 0usize;
-        for (i, rec) in records.iter().enumerate() {
-            match rec.kind {
-                0x0809 => depth += 1,
-                0x000a => depth = depth.saturating_sub(1),
-                _ => {},
-            }
-            if depth != 1 {
-                continue;
-            }
-            let p = &bytes[rec.start + 4..rec.end];
-            results.begin(i, rec, p)?;
-            let tokens = match rec.kind {
-                FORMULA => {
-                    let tokens = formula_tokens(p)?;
-                    if let Some((row, col)) = formula_anchor(tokens) {
-                        results.anchor(row, col);
-                        continue;
-                    }
-                    tokens
-                },
-                LBL | ARRAY | SHARED_FORMULA => {
-                    let (at, len) = match rec.kind {
-                        LBL if p.len() >= 15 => {
-                            (15 + usize::from(p[3]) * usize::from(1 + (p[14] & 1)), 4)
-                        },
-                        LBL => continue,
-                        ARRAY => (14, 12),
-                        _ => (10, 8),
-                    };
-                    let Some(tokens) = p.get(at..at + usize::from(binary::read_u16_le_at(p, len)?))
-                    else {
-                        continue;
-                    };
-                    tokens
-                },
-                _ => continue,
-            };
-            // Coordinate certification owns refusals for unsupported formulas.
-            results.scan(tokens, &xti, band);
-        }
+        let Scan { results, band, .. } = scan;
         let sheets: BTreeMap<_, _> = source
             .inner
             .sheets

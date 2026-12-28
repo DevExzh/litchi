@@ -101,7 +101,10 @@ impl Results {
         xti: &ExternSheets,
         band: Band,
     ) -> Option<ShiftFormula> {
-        let formula = ShiftFormula::scan(tokens, band.vertical)?;
+        // Workbook certification admits relative offsets only in templates.
+        let ordinary =
+            self.whole_lines && matches!(self.owner, Some(Source::Cell(..) | Source::Name(_)));
+        let formula = ShiftFormula::scan(tokens, band.vertical, (!ordinary).then_some((0, 0)))?;
         let Some(owner) = self.owner else {
             return Some(formula);
         };
@@ -265,6 +268,27 @@ impl Results {
     }
 
     pub(super) fn affected(mut self, band: Band) -> Vec<usize> {
+        // A translated name only matters to readers of its address. Avoid
+        // indexing the whole workbook when there is no such reader.
+        if self
+            .pending
+            .iter()
+            .all(|key| matches!(key, Source::Address(_)))
+        {
+            let addresses: HashSet<_> = self.pending.iter().copied().collect();
+            if !self
+                .templates
+                .keys()
+                .any(|k| matches!(k, Source::Group(sheet, ..) if *sheet == self.target))
+                && (addresses.is_empty()
+                    || !self
+                        .links
+                        .iter()
+                        .any(|(k, _)| matches!(k, Source::Address(_)) && addresses.contains(k)))
+            {
+                return Vec::new();
+            }
+        }
         self.follow_groups(band);
         if self.pending.is_empty() {
             return Vec::new();

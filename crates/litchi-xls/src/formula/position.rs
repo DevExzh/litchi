@@ -18,14 +18,15 @@ pub(crate) struct ShiftFormula {
     addresses: Vec<Range<usize>>,
     aggregates: Vec<Range<usize>>,
     pub alias: bool,
+    pub indirect: bool,
 }
 
 impl ShiftFormula {
-    pub(crate) fn scan(tokens: &[u8], vertical: bool) -> Option<Self> {
+    pub(crate) fn scan(tokens: &[u8], vertical: bool, origin: Option<(u16, u16)>) -> Option<Self> {
         if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
             return None;
         }
-        let mut decoder = FormulaDecoder::new(tokens, None, Some((0, 0)));
+        let mut decoder = FormulaDecoder::new(tokens, None, origin);
         decoder.scan = ReferenceScan::Workbook;
         let mut previous = NumberSpelling::default();
         let mut starts = Vec::new();
@@ -101,6 +102,7 @@ impl ShiftFormula {
             prior.end = prior.end.max(next.end);
             true
         });
+        result.indirect = decoder.indirect;
         result.same = decoder.references;
         result.offsets = decoder.references_relative;
         result.three = decoder.references_3d;
