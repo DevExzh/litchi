@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODS users can anchor pictures and shapes to cells, rotate them, replace or crop images and adjust brightness and contrast. Row and column edits keep drawings with their cells. Newly accessible pictures inside groups and shapes follow the direct pictures, whose numbers stay the same. Dumps store each shared image once and report pictures omitted at replay limits.
+- ODS users can anchor pictures and shapes to cells, rotate them, replace or crop images and adjust brightness and contrast. Row and column edits keep drawings with their cells. Pictures inside groups and shapes follow direct pictures and object previews in the numbered list. Dumps preserve picture positions, name omitted grouped pictures and store each shared image once.
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
 - XLSX dumps replay row and column bands, merges, notes, frozen panes, margins, print titles, page breaks, sheet protection, and supported filters, named ranges and validations. For external formulas, dumps warn and keep cached values when available. Best-effort batches accept long runs of plain cells.

@@ -97,15 +97,19 @@ Calc uses the cell markers of an anchored ODS picture or shape, while Excel
 uses its saved physical size, so changes to the grid can produce different
 positions or sizes, especially after rotation.
 
-Direct pictures keep their existing positions. With the usual ODS namespace
-prefixes, the picture list continues with pictures inside groups and shapes.
+Direct pictures keep their existing positions, including preview images of
+charts and other objects. Preview frames retain their original properties.
+They do not accept image replacement, crop, rotation or cell moves. The
+picture list in files with the usual ODS namespace prefixes continues
+with pictures inside groups and shapes.
 Files with unusual prefixes retain the original direct picture properties
 and page edits. A move requires the same XML namespace bindings at the new
 cell for every name used by the drawing.
 
-A dump keeps cell formatting and limits how much of the workbook it rewrites
-when testing picture replay. A warning gives the number of pictures omitted
-at the limit and the path of the first one.
+A dump keeps the grid and writes pictures in their original positions.
+It names skipped grouped pictures and stops adding pictures on a sheet
+when a missing frame would change later picture numbers. Replay limits
+also account for the cost of applying each cell in best-effort mode.
 
 Set `printTitleRows` to `1:2` and `printTitleCols` to `A:C` on a sheet to
 repeat those rows and columns on each printed page. Set `autoFilter` to
