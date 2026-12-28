@@ -500,3 +500,42 @@ fn unavailable_fields_precede_the_legacy_control_check() {
         check(result.file(), C, &[("text", "a\nb")]);
     }
 }
+
+#[test]
+fn writer_prefixes_occupied_on_the_root_block_extensions() {
+    for prefix in [
+        "loext",
+        "officeooo",
+        "dc",
+        "meta",
+        "style",
+        "fo",
+        "office",
+        "text",
+    ] {
+        // Only the basic body namespaces are present in this fixture.
+        // Use an alias when the conventional spelling belongs to the producer.
+        let raw = document(
+            "",
+            &format!("<text:p>one{NOTE}</text:p><text:p>two</text:p>"),
+        )
+        .to_bytes()
+        .unwrap();
+        let xml = String::from_utf8(raw)
+            .unwrap()
+            .replace(&format!("xmlns:{prefix}="), "xmlns:alias=")
+            .replace(&format!("<{prefix}:"), "<alias:")
+            .replace(&format!("</{prefix}:"), "</alias:")
+            .replace(&format!(" {prefix}:"), " alias:")
+            .replacen(' ', &format!(r#" xmlns:{prefix}="urn:custom" "#), 1)
+            .replace(">two", &format!(r#" {prefix}:flag="Keep">two"#));
+        let file = open_bytes(xml.into_bytes()).unwrap();
+        refused(
+            &file,
+            add(P, "comment", &[("text", "new"), ("DoNe", "true")]),
+            "DoNe",
+        );
+        refused(&file, set(C, &[("ReSolved", "true")]), "ReSolved");
+        refused(&file, add(P, "comment", &[("parentId", "9")]), "parentId");
+    }
+}

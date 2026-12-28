@@ -3,8 +3,7 @@ use super::{Body, Ns, Result, invalid, xml};
 use quick_xml::events::Event;
 
 impl Body<'_> {
-    /// Whether a local declaration changes the meaning of a root prefix
-    /// or introduces a different spelling for a comment or break namespace.
+    /// Whether extended comment or break edits could change namespace bindings.
     #[must_use]
     pub fn has_rebound_prefixes(self) -> bool {
         *self.tree().rebound_prefixes.get_or_init(|| {
@@ -58,10 +57,9 @@ fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
         let Some(end) = xml::tag_end(xml.as_bytes(), start) else {
             return true;
         };
-        if level == 0 && memchr::memmem::find(&xml.as_bytes()[end..], b"xmlns").is_none() {
-            return false;
-        }
         let raw = &xml[start..end];
+        let only_root =
+            level == 0 && memchr::memmem::find(&xml.as_bytes()[end..], b"xmlns").is_none();
         let name = xml::tag_name(raw);
         let local = xml::tag_name_local(name.as_bytes());
         let endpoint = matches!(local, b"annotation" | b"annotation-end");
@@ -85,6 +83,12 @@ fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
                     continue;
                 };
                 let uri = xml::unescape(value);
+                if occupied(prefixes, prefix, &uri) {
+                    return true;
+                }
+                if only_root {
+                    continue;
+                }
                 if let Some((original, site)) = bindings.get(prefix) {
                     if *original != uri {
                         return true;
@@ -110,6 +114,9 @@ fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
                 bindings.insert(prefix, (uri, site));
             }
         }
+        if only_root {
+            return false;
+        }
         if endpoint || marker.is_some() {
             let inherited = |prefix: &str| matches!(bindings.get(prefix), Some((_, Site::Local)));
             let uses_local = |key: &str| key.split_once(':').is_some_and(|(p, _)| inherited(p));
@@ -123,16 +130,29 @@ fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
     }
 }
 
+// A prefix absent from the writer's table may already belong to a
+// producer. A declaration on office:text would shadow the whole body.
+fn occupied(prefixes: &xml::Prefixes, prefix: &str, uri: &str) -> bool {
+    if prefix == "officeooo" && uri != litchi_odf_common::namespace::OFFICEOOONS {
+        return true;
+    }
+    WRITTEN.iter().any(|&ns| {
+        (prefix == ns.conventional() || prefix == prefixes.prefix(ns)) && uri != ns.uri()
+    })
+}
+
+static WRITTEN: &[Ns] = &[
+    Ns::Office,
+    Ns::Text,
+    Ns::Dc,
+    Ns::Meta,
+    Ns::Loext,
+    Ns::Style,
+    Ns::Fo,
+];
+
 fn changed(prefixes: &xml::Prefixes, prefix: &str, uri: &str) -> bool {
-    [
-        Ns::Office,
-        Ns::Text,
-        Ns::Dc,
-        Ns::Meta,
-        Ns::Loext,
-        Ns::Style,
-        Ns::Fo,
-    ]
-    .into_iter()
-    .any(|ns| (prefixes.prefix(ns) == prefix) != (ns.uri() == uri))
+    WRITTEN
+        .iter()
+        .any(|&ns| ns.uri() == uri && prefixes.prefix(ns) != prefix)
 }
