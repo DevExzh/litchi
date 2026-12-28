@@ -1701,24 +1701,7 @@ fn drop_unused_styles(source: &[u8], names: &[String], max_output: usize) -> Res
             candidates.insert(name, i);
         }
     }
-    if candidates.is_empty() {
-        return Ok(archive.into_bytes());
-    }
-    // Only the exact defining attribute is exempt. An alias, duplicate,
-    // unknown reference or parent in either part keeps the definition.
-    for (xml, part) in [(archive.content_xml(), false), (styles, true)] {
-        maps::references(xml, &mut |at, _, key, value| {
-            if let Some(&i) = candidates.get(value)
-                && !(part && key == "style:name" && spans[i].start == at)
-            {
-                candidates.remove(value);
-            }
-        })?;
-    }
-    let mut edits = Vec::new();
-    for i in candidates.into_values() {
-        edits.push((spans[i].start..spans[i].end, Vec::new()));
-    }
+    let edits = maps::unused(styles, archive.content_xml(), &spans, candidates)?;
     if edits.is_empty() {
         return Ok(archive.into_bytes());
     }
@@ -2811,24 +2794,23 @@ pub(crate) fn set_breaks(
 /// Remove this editor's break styles no row or column references any more.
 fn drop_unreferenced_break_styles(source: &[u8], max_output: usize) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
-    let (container, names) = automatic_styles(&xml, &spans);
-    let Some(container) = container else {
+    let Some(container) = spans
+        .iter()
+        .position(|s| is_element(s, OFFICE, "automatic-styles") && s.parent == Some(0))
+    else {
         return Ok(source.to_vec());
     };
-    let mut edits = Vec::new();
-    for name in names
-        .iter()
-        .filter(|name| name.starts_with(LITCHI_BREAK_STYLE))
-    {
-        if xml.contains(&format!("table:style-name=\"{}\"", escape_xml(name))) {
-            continue;
-        }
-        for child in children(&spans, container, STYLE, "style") {
-            if attribute(&xml, &spans[child], b"style:name")?.as_deref() == Some(name.as_str()) {
-                edits.push((spans[child].start..spans[child].end, Vec::new()));
-            }
+    let mut candidates = BTreeMap::new();
+    for i in children(&spans, container, STYLE, "style") {
+        if let Some(name) = attribute(&xml, &spans[i], b"style:name")?
+            && name.starts_with(LITCHI_BREAK_STYLE)
+            && attribute(&xml, &spans[i], b"style:display-name")?.is_none()
+        {
+            candidates.insert(name, i);
         }
     }
+    let styles = part_xml(source, "styles.xml")?.unwrap_or_default();
+    let mut edits = maps::unused(&xml, &styles, &spans, candidates)?;
     let all = spans
         .iter()
         .filter(|span| span.parent == Some(container))

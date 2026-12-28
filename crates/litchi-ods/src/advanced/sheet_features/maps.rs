@@ -40,7 +40,10 @@ pub(super) fn cell_style(xml: &str, spans: &[Span], i: usize) -> Result<Option<S
 
 // Decode each value once. Keep even unfamiliar attributes conservative
 // when deciding whether a style definition can be released.
-pub(super) fn references(xml: &str, visit: &mut dyn FnMut(usize, &[u8], &str, &str)) -> Result<()> {
+pub(in crate::advanced) fn references(
+    xml: &str,
+    visit: &mut dyn FnMut(usize, &[u8], &str, &str),
+) -> Result<()> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
     loop {
@@ -69,6 +72,32 @@ pub(super) fn references(xml: &str, visit: &mut dyn FnMut(usize, &[u8], &str, &s
             _ => {},
         }
     }
+}
+
+// Only the exact defining attribute is exempt. Aliases, duplicate
+// definitions and unfamiliar users in either part keep the style.
+pub(super) fn unused(
+    owner: &str,
+    other: &str,
+    spans: &[Span],
+    mut candidates: BTreeMap<String, usize>,
+) -> Result<Vec<Splice>> {
+    for (xml, own) in [(other, false), (owner, true)] {
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        references(xml, &mut |at, _, key, value| {
+            if let Some(&i) = candidates.get(value)
+                && !(own && key == "style:name" && spans[i].start == at)
+            {
+                candidates.remove(value);
+            }
+        })?;
+    }
+    Ok(candidates
+        .into_values()
+        .map(|i| (spans[i].start..spans[i].end, Vec::new()))
+        .collect())
 }
 
 pub(crate) fn condition(value: &str) -> Option<String> {

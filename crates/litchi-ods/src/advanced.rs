@@ -5108,23 +5108,19 @@ pub(crate) fn remove_automatic_styles(
         }
         removals.insert(matches[0]);
     }
-    for (index, span) in spans.iter().enumerate() {
-        if removals.contains(&index)
-            || removals
+    let mut used = None;
+    sheet_features::maps::references(&xml, &mut |at, _, _, value| {
+        if used.is_none()
+            && requested.contains(value)
+            && !removals
                 .iter()
-                .any(|owner| is_descendant(&spans, index, *owner))
+                .any(|&i| (spans[i].start..spans[i].end).contains(&at))
         {
-            continue;
+            used = Some(value.to_owned());
         }
-        let opening = &xml[span.start..span.tag_end];
-        for name in &requested {
-            let escaped = escape_xml(name);
-            if opening.contains(&format!("style-name=\"{escaped}\""))
-                || opening.contains(&format!("style-name='{escaped}'"))
-            {
-                return invalid(format!("ODS automatic style '{name}' is still referenced"));
-            }
-        }
+    })?;
+    if let Some(name) = used {
+        return invalid(format!("ODS automatic style '{name}' is still referenced"));
     }
     let edits = removals
         .into_iter()
@@ -5151,15 +5147,16 @@ fn refuse_package_style_references(
                 "ODS automatic style removal cannot inspect non-UTF-8 part '{path}'"
             ))
         })?;
-        for name in requested {
-            let escaped = escape_xml(name);
-            if xml.contains(&format!("style-name=\"{escaped}\""))
-                || xml.contains(&format!("style-name='{escaped}'"))
-            {
-                return invalid(format!(
-                    "ODS automatic style '{name}' is referenced by retained part '{path}'"
-                ));
+        let mut used = None;
+        sheet_features::maps::references(xml, &mut |_, _, _, value| {
+            if used.is_none() && requested.contains(value) {
+                used = Some(value.to_owned());
             }
+        })?;
+        if let Some(name) = used {
+            return invalid(format!(
+                "ODS automatic style '{name}' is referenced by retained part '{path}'"
+            ));
         }
     }
     Ok(())

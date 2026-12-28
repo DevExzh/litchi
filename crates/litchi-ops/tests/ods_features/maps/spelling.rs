@@ -309,6 +309,7 @@ fn generated_references_protect_shared_styles_in_both_parts() {
                     ("<table:table-row/>",format!("<table:table-row/>{second}")),
                     ("</office:styles>",format!("{parent}</office:styles>")),
                     ("</office:styles>",format!("{map}</office:styles>")),
+                    ("<table:table-row/>",format!(r#"<table:table-row/><calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="Other.A1:Other.A3"><calcext:date-is calcext:style{value} calcext:date="today"/></calcext:conditional-format></calcext:conditional-formats>"#)),
                 ].into_iter().enumerate(){
                     let f=raw_parts(&content.replacen(before,&after,1),&common.replacen(before,&after,1));
                     for item in [&remove,&change] {
@@ -549,5 +550,66 @@ fn generated_spaced_merge_counts_charge_the_same_projection_budget() {
         assert_eq!(out.value().warnings.len(), 1);
         assert_eq!(out.file().query("cf").must().count(), 1);
         assert!(!xml(out.file()).contains("<style:map"));
+    }
+}
+
+#[test]
+fn generated_automatic_style_users_survive_explicit_removal_requests() {
+    let seed = source(
+        &mapped("ce1", ""),
+        r#"<table:table-row><table:table-cell/></table:table-row>"#,
+    );
+    for sep in ["=", " = ", "\t=\n"] {
+        for name in ["ce1", "ce&#49;"] {
+            let attribute = format!("style:parent-style-name{sep}'{name}'");
+            let user =
+                mapped("Child", "").replace("style:family=", &format!("{attribute} style:family="));
+            for target in [true, false] {
+                let mut content = xml(&seed);
+                let mut styles = part(&seed, "styles.xml");
+                if target {
+                    content = content.replace(
+                        "</office:automatic-styles>",
+                        &format!("{user}</office:automatic-styles>"),
+                    );
+                } else {
+                    styles = styles.replace("</office:styles>", &format!("{user}</office:styles>"));
+                }
+                let f = raw_parts(&content, &styles);
+                let package = litchi_ods::Package::from_bytes(&f.to_bytes().must()).unwrap();
+                let mut edit = package.edit().unwrap();
+                assert!(
+                    edit.remove_automatic_styles(&["ce1".into()]).is_err(),
+                    "{attribute} {target}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn generated_default_style_users_on_other_sheets_survive_break_cleanup() {
+    let seed = source(
+        "",
+        r#"<table:table-row><table:table-cell/></table:table-row><table:table-row><table:table-cell/></table:table-row>"#,
+    );
+    let added = seed
+        .add(
+            "/S",
+            super::NewNode::wire("rowbreak").prop(Key::wire("row"), 2),
+        )
+        .must()
+        .file;
+    for sep in ["=", " = ", "\t=\n"] {
+        for name in ["Litchi_Break_1", "Litchi_Break_&#49;"] {
+            let row = format!("<table:table-row table:style-name{sep}'{name}'/>");
+            let f = raw_parts(
+                &xml(&added).replace("<table:table-row/>", &row),
+                &part(&added, "styles.xml"),
+            );
+            let removed = f.remove("/S/rowbreak[1]").must();
+            assert!(xml(&removed).contains(r#"style:name="Litchi_Break_1""#));
+            assert!(xml(&removed).contains(&row));
+        }
     }
 }
