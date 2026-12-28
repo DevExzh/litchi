@@ -388,10 +388,8 @@ fn structural_text_and_dependent_sources_are_explicit_atomic_refusals() {
             .unwrap();
         assert_eq!(text(&changed, "/body/p[1]"), format!("Plain{value}Bold"));
     }
-    for input in [
-        br"{\rtf1\ansi First\line second}".as_slice(),
-        br"{\rtf1\ansi{\stylesheet{\s1 Styled;}}\s1 Text}".as_slice(),
-    ] {
+    {
+        let input = br"{\rtf1\ansi First\line second}".as_slice();
         let source = open_bytes(input).unwrap();
         assert_eq!(
             source
@@ -411,10 +409,7 @@ fn structural_text_and_dependent_sources_are_explicit_atomic_refusals() {
 #[test]
 fn exact_noops_bypass_changed_source_closure_after_target_validation() {
     let plain = br"{\rtf1\ansi Text}";
-    let mut inputs = vec![
-        br"{\rtf1\ansi Text\line tail}".to_vec(),
-        br"{\rtf1\ansi{\stylesheet{\s1 Style;}}\s1 Text}".to_vec(),
-    ];
+    let mut inputs = vec![br"{\rtf1\ansi Text\line tail}".to_vec()];
     for lzfu in [false, true] {
         inputs.push(
             litchi_rtf::transport::compress(
@@ -532,4 +527,26 @@ fn opaque_prefix_anchors_stay_fixed_when_later_run_changes() {
     assert_eq!(text(&changed, "/body/p[1]"), "Prefixé雪");
     assert_eq!(text(&changed, "/body/p[2]"), "Tail");
     assert_eq!(source.to_bytes().unwrap(), input);
+}
+
+#[test]
+fn a_named_style_stays_on_the_edited_paragraph() {
+    let input = br"{\rtf1\ansi{\stylesheet{\s1 Styled;}}\s1 Text}".as_slice();
+    let file = open_bytes(input).unwrap();
+    let same = file
+        .set(
+            "/body/p[1]/r[1]",
+            props! {litchi_ops::Key::wire("text")=>"Text"},
+        )
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), input);
+    let changed = file
+        .set(
+            "/body/p[1]/r[1]",
+            props! {litchi_ops::Key::wire("text")=>"changed"},
+        )
+        .unwrap();
+    assert_eq!(text(&changed, "/body/p[1]"), "changed");
+    assert_eq!(property(&changed, "/body/p[1]", "style"), "Styled");
+    assert_eq!(file.to_bytes().unwrap(), input);
 }

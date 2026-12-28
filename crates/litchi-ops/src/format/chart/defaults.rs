@@ -5,7 +5,7 @@ use super::{Appearance, FormatKey, Kind, MarkerStyle, RadarStyle, Spec, Variant}
 use std::cell::Cell;
 
 /// Admit the requested type before interpreting its defaults. Preserve
-/// the input order of other keys so a conflict names the later key.
+/// the input order of explicit keys and fill in preset defaults last.
 pub(crate) fn type_first<'p, 'a>(
     props: &'p crate::Props<'a>,
 ) -> impl Iterator<Item = (&'p crate::Key<'a>, &'p crate::PropValue<'a>)> {
@@ -15,7 +15,16 @@ pub(crate) fn type_first<'p, 'a>(
     props
         .iter()
         .filter(move |(k, _)| is_type(k))
-        .chain(props.iter().filter(move |(k, _)| !is_type(k)))
+        .chain(
+            props
+                .iter()
+                .filter(move |(k, _)| !is_type(k) && !super::preset::is_key(k.as_str())),
+        )
+        .chain(
+            props
+                .iter()
+                .filter(|(k, _)| super::preset::is_key(k.as_str())),
+        )
 }
 
 const DEFAULTS: [FormatKey; 6] = [

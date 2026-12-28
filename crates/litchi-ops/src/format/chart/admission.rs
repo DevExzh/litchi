@@ -68,7 +68,8 @@ impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
         let mut seen = super::Assigned::default();
         let mut skipped = Vec::new();
         for (pos, (key, _)) in props.as_slice().iter().enumerate().rev() {
-            if let Some((index, _)) = self.lookup(key.as_str())
+            if let Some((index, entry)) = self.lookup(key.as_str())
+                && entry.spec.name != "preset"
                 && !seen.insert(index)
             {
                 skipped.push(pos);

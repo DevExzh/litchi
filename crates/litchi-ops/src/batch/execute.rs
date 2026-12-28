@@ -58,6 +58,7 @@ pub struct Applied {
     /// suggestion. A changed PPT Graph object also reports that its cached
     /// slide preview needs refreshing, under either policy. Chart defaults
     /// accepted for compatibility also report unused options under either policy.
+    /// PPT text edits report removed animation targets under either policy.
     pub warnings: Box<[Error]>,
     /// A `find=` set's match count plus one; zero for any other command.
     /// Packed beside `changed` so a result stays four words.
@@ -270,6 +271,8 @@ impl File {
     /// A second failure or a group limit resumes ordinary execution.
     /// PPTX batches group distinct direct shape text and geometry sets.
     /// Repeated shapes and selectors close the group.
+    /// RTF dump replay groups consecutive additions. Best effort keeps
+    /// confirmed refusals at their original positions when retrying the group.
     /// XLSX row and drawing commands can share
     /// a worksheet edit. A failed group is divided in order until the
     /// individual failing command is isolated, including in best-effort mode.
@@ -558,6 +561,22 @@ impl File {
                     continue;
                 }
                 #[cfg(feature = "rtf")]
+                if verb == Verb::Add
+                    && (edit.rtf_replay
+                        || coalesce && matches!(self, File::Rtf(_)) && rtf::paragraph_add(&item))
+                {
+                    let mut group = vec![item];
+                    while let Some((_, next)) = items.next_if(|(n, next)| {
+                        *n < limits.max_operations()
+                            && Verb::of(next) == Verb::Add
+                            && (edit.rtf_replay || rtf::paragraph_add(next))
+                    }) {
+                        group.push(next);
+                    }
+                    rtf::publish(edit, &group, options, results)?;
+                    continue;
+                }
+                #[cfg(feature = "rtf")]
                 if coalesce
                     && unsupported == Unsupported::Warn
                     && matches!(self, File::Rtf(_))
@@ -755,6 +774,9 @@ impl File {
                     results.push(ItemResult::Applied(Applied {
                         path: None,
                         changed,
+                        #[cfg(feature = "ppt")]
+                        warnings: warnings::animations(edit, index, true).collect(),
+                        #[cfg(not(feature = "ppt"))]
                         warnings: Box::default(),
                         found: 0,
                     }));

@@ -257,6 +257,64 @@ timelines, so remove those in Excel first.
 Removing a pivot also removes its cells, their formats and a cache that no
 other pivot uses. Removing an XLSX sheet removes its pivots.
 
+## Chart presets
+
+On DOCX, PPTX, XLSX and XLSB charts, use `preset` with `add` or `set`.
+The names are `minimal`, `dark`, `corporate`, `magazine`, `dashboard`,
+`colorful` and `monochrome` (also `mono`). The keys `theme` and
+`style.preset` are aliases for `preset`.
+
+```sh
+litchi add sales.xlsx /Sheet1 --type chart --prop preset=corporate \
+  --prop title=Sales --prop categories=Jan,Feb --prop 'data=East:8,9;West:5,7'
+litchi set sales.xlsx '/Sheet1/chart[1]' --prop legend=right --prop preset=minimal
+```
+
+The second command keeps a right-hand legend even though `minimal` normally
+puts it at the bottom. Explicit properties take precedence in either order.
+Use `get` or `query` to read the resulting properties. The file stores those
+properties without the preset name.
+
+Pass `colors`, colored `gridlines` or `minorGridlines`, `varyColors`, `data`
+and `chartType` **in the same command as the preset**. Applying these later
+can require a rebuild that would lose existing formatting, so Litchi may
+refuse the later command.
+
+Each preset turns off minor gridlines. The tables show the remaining
+assignments. Font sizes and line widths are in points. A dash leaves a
+setting unchanged. No preset selects a typeface.
+
+| Preset | Gridlines | Axis line | Major and minor ticks | Axis font | Legend and font | Existing title |
+|---|---|---|---|---|---|---|
+| `minimal` | `E0E0E0:0.3` | none | none, none | `9:808080` | bottom, `9:808080` | — |
+| `dark` | `404040:0.3` | `555555:0.5` | none, — | `9:AAAAAA` | bottom, `9:CCCCCC` | 16, `FFFFFF` |
+| `corporate` | `D6DCE4:0.4` | `8B949E:0.5` | out, none | `10:44546A` | right, `10:44546A` | bold, 14, `44546A` |
+| `magazine` | none | none | none, — | — | none | bold, 20, `333333` |
+| `dashboard` | `EEEEEE:0.2` | `CCCCCC:0.3` | none, — | `8:999999` | bottom, `8:999999` | bold, 11, `555555` |
+| `colorful` | `E8E8E8:0.3` | none | none, — | `10:666666` | bottom, `10:444444` | — |
+| `monochrome` | `E0E0E0:0.3` | `999999:0.4` | out, — | `9:666666` | bottom, `9:666666` | — |
+
+| Preset | Chart and plot fills | Chart and plot borders | Rounded corners | Colors in order |
+|---|---|---|---|---|
+| `minimal` | none, none | none, none | no | `4472C4,ED7D31,A5A5A5,FFC000,5B9BD5,70AD47` |
+| `dark` | `1E1E1E`, `2D2D2D` | `444444:0.5`, none | yes | `5B9BD5,FF6B6B,51CF66,FCC419,CC5DE8,22B8CF` |
+| `corporate` | none, none | none, `D6DCE4:0.3` | no | `2E75B6,44546A,4472C4,A5A5A5,5B9BD5,264478` |
+| `magazine` | none, none | none, none | no | `E15759,4E79A7,F28E2B,76B7B2,59A14F,EDC948` |
+| `dashboard` | none, none | `E0E0E0:0.3`, none | yes | `4CAF50,2196F3,FF9800,9C27B0,F44336,00BCD4` |
+| `colorful` | none, none | none, none | yes | `FF6384,36A2EB,FFCE56,4BC0C0,9966FF,FF9F40,C9CBCF,7BC8A4` |
+| `monochrome` | none, none | none, none | no | `1A3A5C,2E6B8A,4A9BBF,7BC0E0,B0D9EF,D6EBF5` |
+
+- `minimal` also sets `tickLabelPos=nextTo`.
+- `magazine` hides axes and shows value labels with `labelFont=11:555555`.
+  It uses `labelPos=outsideEnd` for flat unstacked bars and columns and flat pies.
+- `dashboard` also sets `gapWidth=80` for bars and columns.
+
+A chart uses only the settings its type supports. Pie charts and doughnuts
+apply the palette by slice number on every ring and skip axis settings.
+Stock charts keep their series colors. Visible markers follow the line color
+unless the command sets a marker color. Scatter charts with hidden lines
+color the markers, and 3D line charts color the bands.
+
 ## Chart plot options
 
 On classic DOCX, PPTX and XLSX charts, use these properties with `add` or

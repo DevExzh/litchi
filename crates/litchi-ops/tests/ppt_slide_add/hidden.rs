@@ -89,3 +89,117 @@ fn a_group_of_slides_hides_only_the_named_ones() {
     let expected: Vec<_> = (0..40).map(|index| index % 3 == 0).collect();
     assert_eq!(hidden, expected);
 }
+
+#[test]
+fn slide_timing_and_fill_are_written_together_without_affecting_neighbors() {
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    let mut fields = [
+        ("hidden", "true"),
+        ("transition", "wipe"),
+        ("advanceTime", "2500"),
+        ("advanceClick", "false"),
+        ("background", "#123456"),
+    ];
+    for _ in 0..2 {
+        fields.reverse();
+        let mut plain = BatchItem::new("add");
+        plain.parent = Some("/".into());
+        plain.kind = Some("slide".into());
+        let mut custom = plain.clone();
+        custom.props = Some(Props::from_wire(fields));
+        let commit = source
+            .batch([&plain, &custom, &plain], BatchMode::Atomic)
+            .unwrap();
+        let file = eager(&commit.file().to_bytes().unwrap());
+        let path = "/slide[2]";
+        let view = file.get(path).unwrap();
+        for (key, value) in fields {
+            let read = view
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap();
+            assert_eq!(read.value().to_string(), value, "{key}");
+        }
+        assert_eq!(states(&file), [None, Some("true".into()), None]);
+        assert!(
+            file.set(path, Props::from_wire(fields))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+        assert!(
+            commit
+                .patch()
+                .inverse()
+                .apply(&file)
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == source.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn through_black_fade_has_a_native_effect_and_keeps_its_speed() {
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    for value in ["fade-through-black-fast", "fade-thru-black-fast"] {
+        let added = source
+            .add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("transition"), value),
+            )
+            .unwrap();
+        let slide = added.file.get("/slide[1]").unwrap();
+        for (key, expected) in [("transition", "fade"), ("transitionSpeed", "fast")] {
+            let property = slide
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap();
+            assert_eq!(property.value().to_string(), expected);
+        }
+    }
+}
+
+#[test]
+fn transition_modifiers_match_in_either_order() {
+    use litchi_ppt::TransitionDirection as D;
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    for (input, expected) in [
+        ("cover-upleft", D::LeftUp),
+        ("strips-leftup", D::LeftUp),
+        ("wipe-fast-left", D::FromLeft),
+        ("wipe-left-fast", D::FromLeft),
+        ("push-up-slow", D::FromTop),
+        ("cover-right", D::FromRight),
+        ("pull-down", D::FromBottom),
+        ("uncover-u", D::FromTop),
+        ("wheel", D::Spokes4),
+        ("clock", D::Spokes1),
+        ("strips", D::RightDown),
+        ("blinds", D::Horizontal),
+        ("pull", D::FromRight),
+        ("blinds-horiz", D::Horizontal),
+        ("wheel-8", D::Spokes8),
+    ] {
+        let result = source
+            .add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("transition"), input),
+            )
+            .unwrap_or_else(|e| panic!("{input} {e}"));
+        let pkg = litchi_ppt::Package::from_bytes(&result.file.to_bytes().unwrap()).unwrap();
+        let reader = pkg.presentation().unwrap();
+        let slide = reader.slide_at(0).unwrap().unwrap();
+        let effect = slide.transition().unwrap().unwrap();
+        assert_eq!(effect.direction, expected, "{input}");
+        if input.contains("fast") {
+            assert_eq!(effect.speed, litchi_ppt::TransitionSpeed::Fast);
+        }
+    }
+}

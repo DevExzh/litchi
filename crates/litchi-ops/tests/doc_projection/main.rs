@@ -47,6 +47,7 @@ fn projection(bytes: Vec<u8>, formatting: &mut Sha256) -> String {
                 if !matches!(
                     property.key(),
                     "rtl"
+                        | "vertAlign"
                         | "direction"
                         | "bold.cs"
                         | "italic.cs"
@@ -125,7 +126,7 @@ fn run_addresses_text_and_markdown() {
     let observed = golden(&mut formatting);
     assert_eq!(
         hex_digest(formatting),
-        "940f9fe8f4c4383f4485c8deabbeca1b12bad6e18c9a7305cf0640a14844e42c"
+        "146611d0e6858a6e0ac3163dce3ee25cf29f867c7e7dfd1bca32caa7ac374cbc"
     );
     let expected = include_str!("projection.tsv");
     let differences: Vec<_> = observed
