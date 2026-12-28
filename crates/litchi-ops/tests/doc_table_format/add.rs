@@ -436,3 +436,29 @@ fn table_budget_keeps_a_replayable_prefix() {
         }
     }
 }
+
+#[test]
+fn thick_table_lines_default_to_the_same_width_as_paragraphs() {
+    let file = create(FileFormat::Doc)
+        .unwrap()
+        .batch(
+            &[table(Props::from_wire([
+                ("data", "a,b"),
+                ("border.all", "thick"),
+            ]))],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file()
+        .set(
+            TABLE,
+            Props::from_wire([("border.top", "medium"), ("border.right", "thick;4")]),
+        )
+        .unwrap();
+    let doc = litchi_doc::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let tables = doc.document().tables().unwrap();
+    let t = tables[0].properties().unwrap();
+    assert_eq!(t.border_bottom.unwrap().width, 12);
+    assert_eq!(t.border_top.unwrap().width, 12);
+    assert_eq!(t.border_right.unwrap().width, 4);
+}

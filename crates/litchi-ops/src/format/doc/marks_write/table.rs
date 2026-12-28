@@ -5,8 +5,7 @@ pub(super) use add::add;
 
 use litchi_doc::body_text::TableValue as V;
 use litchi_doc::parts::tap::{
-    BorderStyle, BorderType, TableJustification as Align, TextDirection as Flow,
-    VerticalAlignment as Vertical,
+    BorderStyle, TableJustification as Align, TextDirection as Flow, VerticalAlignment as Vertical,
 };
 
 use super::super::{edit, spec};
@@ -48,47 +47,8 @@ fn distance(value: &PropValue<'_>, key: &str) -> Result<i16> {
         })
 }
 
-static STYLES: &[(&str, BorderType)] = &[
-    ("none", BorderType::None),
-    ("nil", BorderType::None),
-    ("single", BorderType::Single),
-    ("solid", BorderType::Single),
-    ("double", BorderType::Double),
-    ("thick", BorderType::Thick),
-    ("dashed", BorderType::Dashed),
-    ("dash", BorderType::Dashed),
-    ("dotted", BorderType::Dotted),
-    ("dot", BorderType::Dotted),
-    ("dotDash", BorderType::DotDash),
-    ("dotDotDash", BorderType::DotDotDash),
-    ("triple", BorderType::Triple),
-    ("thinThickSmallGap", BorderType::ThinThickSmall),
-    ("thickThinSmallGap", BorderType::ThickThinSmall),
-    ("thinThickThinSmallGap", BorderType::ThinThickThinSmall),
-    ("thinThickMediumGap", BorderType::ThinThickMedium),
-    ("thickThinMediumGap", BorderType::ThickThinMedium),
-    ("thinThickThinMediumGap", BorderType::ThinThickThinMedium),
-    ("thinThickLargeGap", BorderType::ThinThickLarge),
-    ("thickThinLargeGap", BorderType::ThickThinLarge),
-    ("thinThickThinLargeGap", BorderType::ThinThickThinLarge),
-    ("wave", BorderType::Wave),
-    ("doubleWave", BorderType::DoubleWave),
-    ("dashSmallGap", BorderType::DashSmall),
-    ("dashDotStroked", BorderType::DashDotStroked),
-    ("threeDEmboss", BorderType::Emboss),
-    ("threeDEngrave", BorderType::Engrave),
-    ("outset", BorderType::Outset),
-    ("inset", BorderType::Inset),
-    ("thin", BorderType::Single),
-    ("medium", BorderType::Thick),
-    ("wavy", BorderType::Wave),
-    ("wavyDouble", BorderType::DoubleWave),
-    ("wavyHeavy", BorderType::DoubleWave),
-    ("3demboss", BorderType::Emboss),
-    ("3dengrave", BorderType::Engrave),
-];
 pub(crate) fn replay_border(b: BorderStyle) -> Option<String> {
-    let name = STYLES.iter().find(|(_, style)| *style == b.border_type)?.0;
+    let name = edit::decoration::table_style_name(b.border_type)?;
     if !(2..=96).contains(&b.width) || b.spacing > 31 {
         return None;
     }
@@ -97,57 +57,6 @@ pub(crate) fn replay_border(b: BorderStyle) -> Option<String> {
         .map(|(r, g, b)| format!("{r:02X}{g:02X}{b:02X}"))
         .unwrap_or_default();
     Some(format!("{name};{};{color};{}", b.width, b.spacing))
-}
-
-fn border(s: &str, key: &str) -> Result<BorderStyle> {
-    let bad = || invalid("use a DOC border such as single;8;#336699", key);
-    let [style, width, color, spacing] = edit::decoration::border_fields(s).ok_or_else(bad)?;
-    let border_type = STYLES
-        .iter()
-        .find(|(name, _)| style.eq_ignore_ascii_case(name));
-    if border_type.is_none()
-        && litchi_core::style::border::BORDER_STYLES
-            .binary_search(&style)
-            .is_err()
-    {
-        return Err(bad());
-    }
-    let width = if width.is_empty() {
-        4
-    } else {
-        edit::decoration::width(width).ok_or_else(bad)?
-    };
-    let color = if color.is_empty() {
-        None
-    } else {
-        edit::color(&PropValue::from(color))
-            .map_err(|e| match e.code() {
-                Code::UnsupportedCapability | Code::UnsupportedProperty => {
-                    edit::unsupported_property(key, e.message())
-                },
-                _ => e.with_property_wire(key),
-            })?
-            .map(|[r, g, b]| (r, g, b))
-    };
-    let spacing = if spacing.is_empty() {
-        0
-    } else {
-        spacing.parse().map_err(|_| bad())?
-    };
-    if !(2..=96).contains(&width) || spacing > 31 {
-        return Err(bad());
-    }
-    let &(_, border_type) = border_type.ok_or_else(|| {
-        edit::unsupported_property(key, "DOC table borders cannot use page border art")
-    })?;
-    Ok(BorderStyle {
-        border_type,
-        width,
-        color,
-        spacing,
-        shadow: false,
-        frame: false,
-    })
 }
 
 fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
@@ -262,7 +171,9 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
                     0 => 15,
                     n => 1 << (n - 1),
                 };
-                V::Border(mask, border(literal()?, name.as_str())?)
+                let line = edit::decoration::table_border(literal()?, key)
+                    .map_err(|e| e.with_property_wire(name.as_str()))?;
+                V::Border(mask, line)
             },
             _ => return Err(bad()),
         };
