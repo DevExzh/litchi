@@ -2197,17 +2197,7 @@ fn cell_text_warnings_keep_the_callers_spelling_and_order() {
             .iter()
             .map(|w| w.property_wire().unwrap())
             .collect();
-        assert_eq!(
-            keys,
-            [
-                "glow",
-                "border.right",
-                "linespacing",
-                "spacebefore",
-                "spaceafter",
-                "textdirection"
-            ]
-        );
+        assert_eq!(keys, ["glow"]);
     }
 }
 

@@ -540,7 +540,7 @@ impl Sheets {
                 &mut out.items,
                 &mut ranks,
                 near,
-                &order::history,
+                &|items, _| order::history(items),
                 &mut |items, rank, item| {
                     let label = &labels[by_rank[rank as usize - 1]];
                     unnamed.extend(label.name);

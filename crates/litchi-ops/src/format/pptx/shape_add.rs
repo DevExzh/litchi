@@ -189,7 +189,7 @@ impl Pptx {
         let text = text.as_deref().unwrap_or("");
         let multiline = text.contains(['\n', '\u{b}']);
         let initial = if multiline { "" } else { text };
-        let (target, proof, after, ordinal, id) = match &source {
+        let direct = match &source {
             // Multiline text uses the same paragraph writer as a shape text set.
             Editable::Source(package)
                 if link.is_none() && name.is_none() && !multiline && !format.edits_images(b"") =>
@@ -213,60 +213,75 @@ impl Pptx {
                             )
                         })?;
                 }
-                let (target, patch) = edit.commit()?.into_parts();
-                let after = self.adopt_source(target.clone())?;
-                (
-                    Editable::Source(target),
-                    Proof::Source(patch),
-                    after,
-                    ordinal,
-                    id,
-                )
+                // A prior slide insertion can require a topology patch.
+                // If the source editor cannot prove the new box's formatting
+                // on an existing slide, use the same eager path as a named box.
+                match edit.commit() {
+                    Ok(commit) => Some((commit, ordinal, id)),
+                    Err(e)
+                        if self.0.revision.is_some()
+                            && e.refusal().is_some_and(|r| {
+                                r.kind() == litchi_core::edit::RefusalKind::UnsupportedOperation
+                                    && r.operation() == "set_text_properties"
+                            }) =>
+                    {
+                        None
+                    },
+                    Err(e) => return Err(e.into()),
+                }
             },
-            Editable::Eager(_) | Editable::Source(_) => {
-                let package = super::smartart::eager(&source, self.0.ooxml_limits)?;
-                let mut edit = package
-                    .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-                    .map_err(super::write::native_error)?;
-                let id = if let Some(preset) = preset {
-                    edit.add_auto_shape(Position::new(slide), preset, initial, bounds)?
-                } else {
-                    edit.add_text_box(Position::new(slide), initial, bounds)?
-                };
-                let (scene_index, ordinal) = edit.inserted_shape_location(
-                    Position::new(slide),
-                    id,
-                    litchi_pptx::opened::InsertedKind::Shape,
-                )?;
-                if multiline {
-                    edit.set_shape_text(slide, scene_index.get(), text)?;
-                }
-                if !format.is_empty() {
-                    edit.set_text_properties(Position::new(slide), &assignment(scene_index))
-                        .map_err(|e| {
-                            super::write::request::spelled(
-                                node.props(),
-                                super::write::shape_error(e),
-                            )
-                        })?;
-                }
-                if let Some(name) = &name {
-                    edit.set_shape_name(slide, scene_index.get(), name)?;
-                }
-                if let Some(link) = &link {
-                    let _ = edit.set_shape_hyperlink(slide, scene_index.get(), Some(link))?;
-                }
-                let (target, patch) = edit.commit()?.into_parts();
-                let target = Arc::new(target);
-                let after = self.adopt_eager(Arc::clone(&target));
-                (
-                    Editable::Eager(target),
-                    Proof::Eager(patch),
-                    after,
-                    ordinal,
-                    id,
-                )
-            },
+            _ => None,
+        };
+        let (target, proof, after, ordinal, id) = if let Some((commit, ordinal, id)) = direct {
+            let (target, patch) = commit.into_parts();
+            let after = self.adopt_source(target.clone())?;
+            (
+                Editable::Source(target),
+                Proof::Source(patch),
+                after,
+                ordinal,
+                id,
+            )
+        } else {
+            let package = super::smartart::eager(&source, self.0.ooxml_limits)?;
+            let mut edit = package
+                .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
+                .map_err(super::write::native_error)?;
+            let id = if let Some(preset) = preset {
+                edit.add_auto_shape(Position::new(slide), preset, initial, bounds)?
+            } else {
+                edit.add_text_box(Position::new(slide), initial, bounds)?
+            };
+            let (scene_index, ordinal) = edit.inserted_shape_location(
+                Position::new(slide),
+                id,
+                litchi_pptx::opened::InsertedKind::Shape,
+            )?;
+            if multiline {
+                edit.set_shape_text(slide, scene_index.get(), text)?;
+            }
+            if !format.is_empty() {
+                edit.set_text_properties(Position::new(slide), &assignment(scene_index))
+                    .map_err(|e| {
+                        super::write::request::spelled(node.props(), super::write::shape_error(e))
+                    })?;
+            }
+            if let Some(name) = &name {
+                edit.set_shape_name(slide, scene_index.get(), name)?;
+            }
+            if let Some(link) = &link {
+                let _ = edit.set_shape_hyperlink(slide, scene_index.get(), Some(link))?;
+            }
+            let (target, patch) = edit.commit()?.into_parts();
+            let target = Arc::new(target);
+            let after = self.adopt_eager(Arc::clone(&target));
+            (
+                Editable::Eager(target),
+                Proof::Eager(patch),
+                after,
+                ordinal,
+                id,
+            )
         };
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
