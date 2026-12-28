@@ -351,3 +351,35 @@ fn comments_are_added_and_set() {
     assert_eq!(error.code(), Code::InvalidValue, "{error:?}");
     assert_eq!(error.property_wire(), Some("date"));
 }
+
+#[test]
+fn charts_are_counted_without_guessing_cached_values() {
+    use litchi_ops::Key;
+    let mut file = open(&fixture(), false);
+    for _ in 0..3 {
+        file = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("chart")
+                    .prop(Key::wire("chartType"), "line")
+                    .prop(Key::wire("categories"), "A,B,C")
+                    .prop(Key::wire("data"), "Series:11,22,33"),
+            )
+            .unwrap()
+            .file;
+    }
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .all(|item| item.kind.as_deref() != Some("chart"))
+    );
+    let messages: Vec<_> = dump
+        .warnings()
+        .iter()
+        .filter(|w| w.message().contains("chart"))
+        .collect();
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].message().contains("/slide[1]/chart[1]"));
+    assert!(messages[0].message().contains("and 2 more"));
+}
