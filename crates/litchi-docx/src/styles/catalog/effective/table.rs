@@ -16,10 +16,10 @@ pub struct Cell<'a> {
 
 static ORDER: [&str; 13] = [
     "wholeTable",
-    "band1Vert",
-    "band2Vert",
     "band1Horz",
     "band2Horz",
+    "band1Vert",
+    "band2Vert",
     "firstCol",
     "lastCol",
     "firstRow",
@@ -118,10 +118,10 @@ impl Resolver {
         let (left, right, v1, v2) = axis(cell.column, flags, 0x80, 0x400, col);
         let active = [
             true,
-            v1,
-            v2,
             h1,
             h2,
+            v1,
+            v2,
             left,
             right,
             top,
