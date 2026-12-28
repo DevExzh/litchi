@@ -8,7 +8,7 @@ type BodyStage<'a> =
     dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
 
 impl Edit {
-    /// Insert an outline index and return its zero-based position. A nonzero
+    /// Insert an outline index and return its zero-based position. An explicit
     /// cache count wraps that many consecutive paragraphs at the insertion point.
     ///
     /// # Errors
@@ -17,7 +17,7 @@ impl Edit {
         &mut self,
         placement: crate::body::Placement,
         update: &crate::body::ContentsUpdate,
-        cache: usize,
+        cache: Option<usize>,
     ) -> FamilyResult<usize> {
         let mut index = 0;
         self.stage_body(|edits, body| {

@@ -9,6 +9,7 @@ use std::ops::Range;
 pub(in crate::batch::dump) struct Plan {
     indexes: Vec<(Range<usize>, Props<'static>)>,
     pending: Vec<BatchItem<'static>>,
+    bookmarks: Vec<BatchItem<'static>>,
     headings: usize,
     anchor: usize,
     skipped: bool,
@@ -56,6 +57,9 @@ impl Plan {
             {
                 props.push(Key::wire("leader"), value);
             }
+            if toc.empty_cache() {
+                props.push(Key::wire("count"), 0i64);
+            }
             plan.indexes.push((toc.range(), props));
         }
         plan.indexes.reverse();
@@ -77,6 +81,10 @@ impl Plan {
             let Some((range, mut props)) = self.indexes.pop() else {
                 break;
             };
+            if props.get(Key::wire("count")).is_some() {
+                self.pending.push(item("toc", props));
+                continue;
+            }
             if start >= range.end || leaf.kind() != Kind::Paragraph {
                 self.skipped = true;
                 continue;
@@ -130,7 +138,7 @@ impl Plan {
                         Props::new().with(Key::wire("name"), name.into_owned()),
                     );
                     mark.parent = Some(format!("/body/h[{}]", self.headings).into());
-                    self.pending.push(mark);
+                    self.bookmarks.push(mark);
                 }
             }
             return Ok(true);
@@ -153,14 +161,22 @@ impl Plan {
 }
 
 pub(in crate::batch::dump) fn finish(out: &mut Out) {
-    let Some(plan) = out.marks.contents.take() else {
+    let Some(mut plan) = out.marks.contents.take() else {
         return;
     };
+    while let Some((_, props)) = plan.indexes.pop() {
+        if props.get(Key::wire("count")).is_some() {
+            plan.pending.push(item("toc", props));
+        } else {
+            plan.skipped = true;
+        }
+    }
     let before = out.items.len();
+    plan.pending.append(&mut plan.bookmarks);
     let count = plan.pending.len();
     out.items.extend(plan.pending);
     metadata::limits::settle_tail(out, before);
-    if plan.skipped || !plan.indexes.is_empty() || out.items.len() - before < count {
+    if plan.skipped || out.items.len() - before < count {
         metadata::warn(
             out,
             "dump skipped ODT tables of contents or headings outside replay limits or supported layouts",

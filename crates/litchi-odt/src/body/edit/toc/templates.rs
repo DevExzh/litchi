@@ -188,3 +188,36 @@ pub(super) fn edit(body: Body<'_>, source: &str, update: &ContentsUpdate) -> Res
         wrap(&tag, &out)
     })
 }
+
+// Only regenerate results when every source setting and token agrees with
+// our outline writer. Custom templates are evaluated by the layout engine.
+pub(super) fn generated(body: Body<'_>, source: &str) -> Result<Option<ContentsUpdate>> {
+    let p = body.prefixes();
+    let (tag, inner) = split(source);
+    let mut config = ContentsUpdate {
+        levels: xml::attribute(tag, p, Ns::Text, "outline-level").and_then(|s| s.parse().ok()),
+        ..Default::default()
+    };
+    let mut items = children(body, inner)?;
+    let (
+        Some(("index-title-template", title)),
+        Some(("table-of-content-entry-template", template)),
+    ) = (items.next(), items.next())
+    else {
+        return Ok(None);
+    };
+    config.title = Some(xml::unescape(split(title).1).into_owned());
+    let tokens = split(template).1;
+    config.hyperlinks = Some(tokens.contains(":index-entry-link-start"));
+    config.page_numbers = Some(tokens.contains(":index-entry-page-number"));
+    for (name, token) in children(body, tokens)? {
+        if name == "index-entry-tab-stop" {
+            config.leader = Some(
+                xml::attribute(token, p, Ns::Style, "leader-char").and_then(|v| v.parse().ok()),
+            );
+        }
+    }
+    let mut expected = String::new();
+    new_source(body, &config, &mut expected);
+    Ok((expected == source).then_some(config))
+}

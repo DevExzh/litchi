@@ -67,10 +67,11 @@ fn wrap(tag: &str, value: &str) -> String {
     open_form(tag) + value + &end_tag(tag)
 }
 
-fn replace(element: &mut String, old: &str, new: &str) {
-    if let Some(pos) = element.find(old) {
-        element.replace_range(pos..pos + old.len(), new);
-    }
+// Both slices are from the same source. Keep an identical fragment in a
+// comment or extension untouched.
+fn replace(element: &mut String, source: &str, old: &str, new: &str) {
+    let pos = old.as_ptr() as usize - source.as_ptr() as usize;
+    element.replace_range(pos..pos + old.len(), new);
 }
 
 impl Body<'_> {
@@ -113,7 +114,7 @@ impl BodyEdits {
         body: Body<'_>,
         place: Placement,
         update: &ContentsUpdate,
-        cache: usize,
+        cache: Option<usize>,
     ) -> Result<usize> {
         body.check_contents()?;
         update.check()?;
@@ -154,14 +155,7 @@ impl BodyEdits {
         templates::new_source(body, update, &mut out);
         out.push_str(&format!("<{t}:index-body>"));
         let mut end = at;
-        if cache == 0 {
-            out.push_str(&entries::title(
-                body,
-                &name,
-                update.title.as_deref().unwrap_or_default(),
-            ));
-            self.entries(body, update, &mut out)?;
-        } else {
+        if let Some(cache) = cache {
             let mut blocks = root.children().skip_while(|n| n.block_range().start < at);
             for i in 0..cache {
                 let next = blocks
@@ -172,20 +166,37 @@ impl BodyEdits {
                 if !body.content()[end..range.start].trim().is_empty() {
                     return Err(invalid("the cached index crosses a body boundary"));
                 }
-                if i == 0 && update.title.as_ref().is_some_and(|s| !s.is_empty()) {
+                if i == 0
+                    && let Some(value) = update.title.as_deref().filter(|s| !s.is_empty())
+                    && next.text()? == value
+                {
                     out.push_str(&format!(
                         "<{t}:index-title {t}:name=\"{name}_Head\">{}</{t}:index-title>",
-                        next.xml()
+                        &body.content()[end..range.end]
                     ));
                 } else {
                     out.push_str(&body.content()[end..range.end]);
                 }
                 end = range.end;
             }
+        } else {
+            out.push_str(&entries::title(
+                body,
+                &name,
+                update.title.as_deref().unwrap_or_default(),
+            ));
+            self.entries(body, update, &mut out)?;
         }
         out.push_str(&format!("</{t}:index-body></{t}:table-of-content>"));
-        if root.is_empty_element() {
-            self.place(body, root, place, Fragment::Markup(out))?;
+        if end == at {
+            if root.is_empty_element() {
+                self.place(body, root, place, Fragment::Markup(out))?;
+            } else {
+                self.inserts
+                    .entry(at)
+                    .or_default()
+                    .push(Fragment::Markup(out));
+            }
         } else {
             self.publish_contents(body, at..end, out)?;
         }
@@ -220,25 +231,37 @@ impl BodyEdits {
                 _ => {},
             }
         }
-        let source = source.ok_or_else(|| invalid("missing ODT index source"))?;
+        let Some(source) = source else {
+            return Err(entries::unsupported());
+        };
         let new_source = templates::edit(body, source, update)?;
         let mut out = old.to_owned();
+        let changed = source != new_source;
         if let Some(cache) = cache {
-            let name = xml::attribute(tag, body.prefixes(), Ns::Text, "name").unwrap_or_default();
-            let value = self.cache(
-                body,
-                cache,
-                &name,
-                update,
-                &new_source,
-                refresh || source != new_source,
-            )?;
-            if value != cache {
-                replace(&mut out, cache, &value);
+            if cache.as_ptr() < source.as_ptr() {
+                return Err(entries::unsupported());
             }
+            let name = xml::attribute(tag, body.prefixes(), Ns::Text, "name").unwrap_or_default();
+            let recalculate = changed
+                && (update.levels.is_some()
+                    || update.page_numbers.is_some()
+                    || update.hyperlinks.is_some());
+            if recalculate || refresh || update.title.is_some() {
+                let value = self.cache(
+                    body,
+                    cache,
+                    changed.then_some(&*name),
+                    update,
+                    &new_source,
+                    refresh || recalculate,
+                )?;
+                replace(&mut out, old, cache, &value);
+            }
+        } else if refresh {
+            return Err(entries::unsupported());
         }
-        if source != new_source {
-            replace(&mut out, source, &new_source);
+        if changed {
+            replace(&mut out, old, source, &new_source);
         }
         if out == old {
             return Ok(false);

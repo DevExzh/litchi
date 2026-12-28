@@ -16,9 +16,9 @@ fn unsupported(name: &str) -> crate::Error {
     .with_property_wire(name)
 }
 
-fn settings(file: &Odt, props: &Props<'_>, add: bool) -> Result<(ContentsUpdate, usize)> {
+fn settings(file: &Odt, props: &Props<'_>, add: bool) -> Result<(ContentsUpdate, Option<usize>)> {
     let mut update = ContentsUpdate::default();
-    let mut cache = 0;
+    let mut cache = None;
     let mut seen = 0u8;
     let rebound = file.body()?.has_rebound_prefixes();
     for (key, value) in props.iter() {
@@ -76,7 +76,7 @@ fn settings(file: &Odt, props: &Props<'_>, add: bool) -> Result<(ContentsUpdate,
                     _ => None,
                 })
             },
-            (6, Some(Coerced::Int(n @ 0..=1_000_000))) => cache = n as usize,
+            (6, Some(Coerced::Int(n @ 0..=1_000_000))) => cache = Some(n as usize),
             _ => return Err(wrong(spec.name).with_property_wire(name)),
         }
         if rebound {
@@ -110,7 +110,9 @@ pub(super) fn add(
     let place = match node.placement() {
         Some(Placement::Position(pos) | Placement::Into(_, Some(pos))) => {
             let mut blocks = file.body()?.root().children();
-            if let Some(n) = blocks.nth(pos.get()) {
+            if pos.get() == 0 {
+                LeafPlacement::Start
+            } else if let Some(n) = blocks.nth(pos.get()) {
                 LeafPlacement::Before(n.id())
             } else if pos.get() == file.body()?.root().children().count() {
                 LeafPlacement::End
@@ -169,7 +171,8 @@ pub(super) fn modify(
                             p.iter()
                                 .find(|(k, _)| k.as_str().eq_ignore_ascii_case("title"))
                         })
-                        .map_or("title", |(k, _)| k.as_str());
+                        .or_else(|| props.and_then(|p| p.iter().next()))
+                        .map_or("toc", |(k, _)| k.as_str());
                     unsupported(name)
                 } else {
                     staging_error(e)
