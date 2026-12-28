@@ -222,10 +222,15 @@ fn grouped_zoom_additions_and_warning_mode() {
     let f = batch.file();
     let mut item = BatchItem::new("set");
     item.path = Some(FIRST.into());
-    item.props = Some(Props::from_wire([("TyPe", "summary"), ("name", "Renamed")]));
+    item.props = Some(Props::from_wire([
+        ("TyPe", "summary"),
+        ("OddKey", "ignored"),
+        ("name", "Renamed"),
+    ]));
     let options = Options::new().unsupported(Unsupported::Warn);
     let updated = f.apply_with(&item, &options).unwrap();
     assert_eq!(updated.value().warnings[0].property_wire(), Some("TyPe"));
+    assert_eq!(updated.value().warnings[1].property_wire(), Some("OddKey"));
     assert_eq!(get(updated.file(), FIRST, "name"), "Renamed");
     item.props = Some(Props::from_wire([("sLiDe", "999"), ("name", "Renamed")]));
     let err = f.apply_with(&item, &options).unwrap_err();

@@ -262,8 +262,8 @@ pub enum Error {
 /// A cheap shared snapshot of one parsed shape tree.
 ///
 /// Cloning retains the same immutable index. The original allocation is retained
-/// when markup compatibility leaves it unchanged; otherwise only the processed
-/// XML is retained. This value has no live source owner or cache.
+/// when markup compatibility leaves it unchanged or hides zoom frames.
+/// This value has no live source owner or cache.
 #[derive(Clone)]
 pub struct Scene {
     data: Arc<Data>,
@@ -273,7 +273,7 @@ struct Data {
     _scene_reservation: Option<Arc<litchi_core::Reservation>>,
     xml: Xml,
     source_math: Option<bool>,
-    zooms: Box<[super::zoom::Frame]>,
+    zooms: Option<Box<Zooms>>,
     records: Vec<Record>,
     strings: String,
     limits: Limits,
@@ -282,6 +282,13 @@ struct Data {
     /// How the slide plays its media pictures, read at the first request.
     playback: OnceLock<BTreeMap<u32, crate::opened::MediaPlayback>>,
 }
+// Keep the shared source only on slides with zoom markup. A query for
+// other drawings does not need to parse any unselected choice.
+struct Zooms {
+    source: Xml,
+    frames: OnceLock<Box<[super::zoom::Frame]>>,
+}
+
 enum Xml {
     Source(litchi_opc::PartData),
     Input(Arc<Vec<u8>>),
@@ -398,21 +405,25 @@ impl Scene {
         // Compatibility processing replaces Office Math with its fallback.
         // Remember just the presence flag before discarding the source XML.
         let source_math = processed.as_ref().map(|_| equation_markup(input.bytes()));
-        let mut zooms = Vec::new();
-        if processed.is_some()
-            && let Ok(sites) = super::zoom::frame::sites(input.bytes())
-        {
-            zooms.extend(sites.into_iter().map(|s| s.frame));
-            zooms.sort_unstable_by_key(|f| f.id);
-        }
-        let xml = processed.map_or(input, Xml::Processed);
+        let mut zooms = None;
+        let xml = if let Some(processed) = processed {
+            if memchr::memmem::find(input.bytes(), b"Zm").is_some() {
+                zooms = Some(Box::new(Zooms {
+                    source: input,
+                    frames: OnceLock::new(),
+                }));
+            }
+            Xml::Processed(processed)
+        } else {
+            input
+        };
         Ok(Self {
             data: Arc::new(Data {
                 _reservation: reservation,
                 _scene_reservation: None,
                 xml,
                 source_math,
-                zooms: zooms.into_boxed_slice(),
+                zooms,
                 records,
                 strings,
                 limits,
@@ -448,14 +459,9 @@ impl Scene {
                     .capacity()
                     .saturating_mul(size_of::<Record>()),
             )
-            .saturating_add(size_of_val(&*self.data.zooms))
-            .saturating_add(
-                self.data
-                    .zooms
-                    .iter()
-                    .map(|f| f.name.capacity())
-                    .sum::<usize>(),
-            )
+            .saturating_add(self.data.zooms.as_ref().map_or(0, |z| {
+                z.source.bytes().len().saturating_add(size_of::<Zooms>())
+            }))
             .saturating_add(self.data.strings.capacity())
             .saturating_add(self.data.tolerance.heap_bytes())
     }
@@ -601,11 +607,14 @@ impl Handle {
     /// The PowerPoint zoom represented by this fallback picture or group.
     #[must_use]
     pub fn zoom(&self) -> Option<&super::zoom::Frame> {
-        let frames = &self.scene.data.zooms;
-        if frames.is_empty() || self.parent().is_some() {
+        let source = self.scene.data.zooms.as_ref()?;
+        if self.parent().is_some() {
             return None;
         }
         let id = self.view().id()?;
+        let frames = source
+            .frames
+            .get_or_init(|| super::zoom::frame::list(source.source.bytes()));
         frames.get(frames.binary_search_by_key(&id, |f| f.id).ok()?)
     }
 

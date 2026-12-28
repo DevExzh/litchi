@@ -276,11 +276,8 @@ impl Edit {
         }
         let next = if let Some(id) = id {
             let before = candidate.get_part(owner)?.blob();
-            let mut sites = frame::sites(before)?
-                .into_iter()
-                .filter(|s| s.frame.id == id);
-            let site = sites.next().ok_or_else(|| refused("zoom"))?;
-            if site.frame.kind != "slide" || site.ambiguous || sites.next().is_some() {
+            let site = frame::select(before, id)?.ok_or_else(|| refused("zoom"))?;
+            if site.frame.kind != "slide" || site.ambiguous {
                 return Err(refused("zoom"));
             }
             if let Some(c) = changes.first() {

@@ -117,7 +117,9 @@ fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Re
     let mut c = Change::default();
     let mut seen = 0u16;
     for (name, value) in props.iter() {
-        let (i, entry) = TABLE.resolve(name.as_str())?;
+        let (i, entry) = TABLE
+            .resolve(name.as_str())
+            .map_err(|e| e.with_property_wire(name.as_str()))?;
         if seen & (1 << i) != 0 {
             return Err(error(Code::InvalidArgument, "repeated zoom property")
                 .with_property_wire(name.as_str().to_owned()));

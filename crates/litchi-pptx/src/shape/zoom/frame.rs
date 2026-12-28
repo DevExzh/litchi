@@ -90,15 +90,32 @@ pub(crate) struct Site {
     pub creation: Option<u32>,
 }
 
-pub(crate) fn sites(xml: &[u8]) -> Result<Vec<Site>> {
-    if memchr::memmem::find(xml, b"Zm").is_none() {
-        return Ok(vec![]);
-    }
+pub(crate) fn list(xml: &[u8]) -> Box<[Frame]> {
+    let mut frames = Vec::new();
+    let _ = scan(xml, &mut |s| frames.push(s.frame));
+    frames.sort_unstable_by_key(|f| f.id);
+    frames.into_boxed_slice()
+}
+
+pub(crate) fn select(xml: &[u8], id: u32) -> Result<Option<Site>> {
+    let mut site: Option<Site> = None;
+    scan(xml, &mut |s| {
+        if s.frame.id == id {
+            if let Some(previous) = site.as_mut() {
+                previous.ambiguous = true;
+            } else {
+                site = Some(s)
+            }
+        }
+    })?;
+    Ok(site)
+}
+
+fn scan(xml: &[u8], visit: &mut dyn FnMut(Site)) -> Result<()> {
     use Tag::*;
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut stack = vec![Root];
-    let mut out = Vec::new();
     let mut site = Site::default();
     let mut choice_id = None;
     let invalid = || Error::Invalid("malformed zoom frame".into());
@@ -123,11 +140,11 @@ pub(crate) fn sites(xml: &[u8]) -> Result<Vec<Site>> {
                             && (site.frame.target.is_none()
                                 || site.frame.return_to_parent.is_none()
                                 || site.frame.transition_ms.is_none()));
-                    out.push(std::mem::take(&mut site));
+                    visit(std::mem::take(&mut site));
                 }
                 continue;
             },
-            Event::Eof => return Ok(out),
+            Event::Eof => return Ok(()),
             _ => continue,
         };
         let (ns, local) = reader.resolver().resolve_element(e.name());
