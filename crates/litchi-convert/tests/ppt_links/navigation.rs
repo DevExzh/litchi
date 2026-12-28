@@ -509,3 +509,29 @@ fn inert_clicks_and_hovers_are_lossless_but_a_tip_is_content() {
         );
     }
 }
+
+#[test]
+fn implicit_merge_continuations_have_no_published_action() {
+    for name in ["merged", "vertical-merged", "merged-both-flags"] {
+        let ppt = binary(name);
+        let parsed = litchi_ppt::Package::from_bytes(&ppt.output).unwrap();
+        let live = parsed.presentation().unwrap().hyperlinks().unwrap();
+        assert_eq!(live.hyperlinks.len(), 1, "{name}");
+        assert_eq!(
+            live.hyperlinks[0].target.as_deref(),
+            Some("mailto:demo@example.org")
+        );
+        assert_eq!(ppt.report.converted(Category::Hyperlinks), 1);
+        let losses: Vec<_> = ppt.report.findings_in(Category::Hyperlinks).collect();
+        assert_eq!(losses.len(), 1);
+        assert!(losses[0].to_string().contains("https://example.org"));
+        assert!(
+            convert(
+                &deck(name),
+                FileFormat::Ppt,
+                &Options::new().on_loss(litchi_convert::OnLoss::Fail)
+            )
+            .is_err()
+        );
+    }
+}

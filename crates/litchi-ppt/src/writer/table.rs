@@ -155,6 +155,12 @@ impl Table {
         self.columns
     }
 
+    /// Whether this position emits its own cell, including the origin of a merge.
+    #[must_use]
+    pub fn has_cell(&self, row: usize, column: usize) -> bool {
+        row < self.rows && column < self.columns && self.spans[row * self.columns + column].0 != 0
+    }
+
     /// Text of the cell at (`row`, `column`), or `None` if out of range.
     pub fn cell(&self, row: usize, column: usize) -> Option<&str> {
         if row >= self.rows || column >= self.columns {

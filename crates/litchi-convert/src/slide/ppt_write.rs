@@ -1075,7 +1075,10 @@ impl Writer<'_, '_, '_> {
                 for (row, (height, cells)) in table.rows.iter().enumerate() {
                     let _ = converted.set_row_height(row, emu_to_points(*height).max(1));
                     for (column, cell) in cells.iter().enumerate() {
-                        if column >= columns || cell.grid_span == 0 || cell.row_span == 0 {
+                        if !converted.has_cell(row, column)
+                            || cell.grid_span == 0
+                            || cell.row_span == 0
+                        {
                             self.missing_text(
                                 &cell.text,
                                 location,
