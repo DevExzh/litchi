@@ -25,7 +25,7 @@ pub(crate) fn table_names(rels: &Relationships) -> Result<Vec<PackURI>> {
     related_names(rels, &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE])
 }
 
-fn cache_name(rels: &Relationships) -> Option<PackURI> {
+pub(crate) fn cache_name(rels: &Relationships) -> Option<PackURI> {
     let mut links = rels.iter().filter(|r| {
         matches!(
             r.reltype(),
@@ -400,7 +400,7 @@ fn cache_metadata(xml: &[u8]) -> Result<Cache> {
 // The report projection tolerates absent or unrecognized optional values.
 // Keep one decoding path for all the attributes visited by the projection.
 #[inline(never)]
-fn attribute(e: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> {
+pub(crate) fn attribute(e: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> {
     unqualified_attribute_value(e, key, e.decoder())
         .ok()
         .flatten()

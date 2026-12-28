@@ -8,6 +8,37 @@ use crate::workbook::WorksheetKind;
 use crate::workbook::worksheet::{TablePart, collect_tables, find_table, find_workbook_table};
 
 impl SourceWorksheet {
+    /// Whether the worksheet relates to slicer views, without loading a cache.
+    pub fn has_slicers(&self) -> Result<bool> {
+        Ok(self
+            .owner
+            .package
+            .part(&self.data.part_uri)?
+            .rels()
+            .iter()
+            .any(|r| r.reltype() == crate::slicer_cache::views::SLICERS_RELATIONSHIP_TYPE))
+    }
+
+    /// Slicer views with the fields and button counts of their caches.
+    pub fn slicer_controls(&self) -> Result<Vec<crate::slicer::Control>> {
+        let views = self.slicer_views()?;
+        if views.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pkg = &self.owner.package;
+        crate::slicer::controls(
+            views,
+            pkg.main_document_part()?.rels(),
+            self.owner.package.part(&self.data.part_uri)?.rels(),
+            &|uri, visit| {
+                let part = pkg.part(uri)?.data()?;
+                let bytes = part.as_bytes();
+                crate::source_limits::validate_xml_limits(bytes, pkg.read_limits())?;
+                visit(bytes)
+            },
+        )
+    }
+
     /// Whether this worksheet has a pivot relationship, without reading any report.
     pub fn has_pivot_tables(&self) -> Result<bool> {
         self.owner.execution_check()?;

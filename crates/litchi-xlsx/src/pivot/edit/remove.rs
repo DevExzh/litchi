@@ -123,7 +123,7 @@ impl Existing {
 }
 
 /// The identifier by which slicers name a sheet.
-fn tab(stage: &Staged, position: usize) -> Result<u32> {
+pub(super) fn tab(stage: &Staged, position: usize) -> Result<u32> {
     let package = stage.opc();
     let book = package.main_document_part()?;
     let catalog = crate::raw::parse_catalog(book.blob(), &package.read_limits())?;

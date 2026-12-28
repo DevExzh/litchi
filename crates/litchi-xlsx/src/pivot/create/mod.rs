@@ -16,13 +16,13 @@ use source::Source;
 
 #[cold]
 #[inline(never)]
-fn bad(key: &'static str, reason: &'static str) -> Error {
+pub(super) fn bad(key: &'static str, reason: &'static str) -> Error {
     Error::refused(RefusalKind::InvalidValue, key, reason)
 }
 
 #[cold]
 #[inline(never)]
-fn unsupported(key: &'static str, reason: &'static str) -> Error {
+pub(super) fn unsupported(key: &'static str, reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedProperty, key, reason)
 }
 

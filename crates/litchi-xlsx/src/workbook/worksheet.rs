@@ -273,6 +273,32 @@ impl Worksheet {
         Ok(has_pivot_tables(relationships(self)?))
     }
 
+    /// Whether the worksheet relates to slicer views, without loading a cache.
+    pub fn has_slicers(&self) -> Result<bool> {
+        Ok(relationships(self)?
+            .iter()
+            .any(|r| r.reltype() == crate::slicer_cache::views::SLICERS_RELATIONSHIP_TYPE))
+    }
+
+    /// Slicer views with the fields and button counts of their caches.
+    pub fn slicer_controls(&self) -> Result<Vec<crate::slicer::Control>> {
+        let views = self.slicer_views()?;
+        if views.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pkg = &self.owner.package;
+        crate::slicer::controls(
+            views,
+            pkg.main_document_part()?.rels(),
+            relationships(self)?,
+            &|uri, visit| {
+                let bytes = pkg.get_part(uri)?.blob();
+                crate::source_limits::validate_xml_limits(bytes, pkg.read_limits())?;
+                visit(bytes)
+            },
+        )
+    }
+
     /// Whether this worksheet has a table relationship, without parsing any table.
     pub fn has_tables(&self) -> Result<bool> {
         Ok(has_tables(relationships(self)?))

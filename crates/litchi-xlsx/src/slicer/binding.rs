@@ -1,0 +1,126 @@
+//! Worksheet controls and their workbook-level bindings.
+use crate::error::{Result, malformed};
+use crate::pivot::reader::reports::attribute;
+use crate::sheet::key;
+use crate::slicer_cache::SLICER_CACHE_RELATIONSHIP_TYPE;
+use litchi_opc::{PackURI, Relationships};
+use quick_xml::{NsReader, events::Event, name::ResolveResult};
+use std::{collections::HashMap, sync::Arc};
+
+/// The cache information shared by slicers on a sheet.
+#[derive(Debug, Default)]
+pub struct Binding {
+    pub field: String,
+    /// Present for a cache connected to a single report.
+    pub pivot_table: Option<String>,
+    pub(crate) tab_id: Option<u32>,
+    pub pivot_cache_id: Option<u32>,
+    pub item_count: Option<u32>,
+    /// All the buttons in a tabular cache are selected.
+    pub all_selected: bool,
+}
+
+/// A slicer view with its optional cache and frame.
+#[derive(Debug)]
+pub struct Control {
+    pub view: super::Slicer,
+    pub binding: Option<Arc<Binding>>,
+    pub position: Option<crate::Address>,
+}
+
+/// A change to the presentation of a slicer. Omitted properties are preserved.
+#[derive(Debug, Default)]
+pub struct Change {
+    pub name: Option<String>,
+    pub caption: Option<String>,
+    pub column_count: Option<u32>,
+    pub row_height: Option<u32>,
+    pub style: Option<String>,
+    pub position: Option<crate::Address>,
+}
+
+// Cache data may contain millions of item labels. Read only the attributes
+// needed by the sheet and share the result between views of the same cache.
+pub(crate) fn binding(xml: &[u8]) -> Result<(String, Binding)> {
+    let mut reader = NsReader::from_reader(xml);
+    let mut name = String::new();
+    let mut value = Binding::default();
+    let mut pivots = 0;
+    loop {
+        let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
+        if !matches!(event, Event::Eof)
+            && !matches!(ns,ResolveResult::Bound(n) if n.as_ref()==crate::slicer_cache::X14.as_bytes())
+        {
+            continue;
+        }
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => match tag.local_name().as_ref() {
+                b"slicerCacheDefinition" => {
+                    name = attribute(&tag, b"name").unwrap_or_default();
+                    value.field = attribute(&tag, b"sourceName").unwrap_or_default();
+                },
+                b"pivotTable" => {
+                    pivots += 1;
+                    value.tab_id = attribute(&tag, b"tabId").and_then(|v| v.parse().ok());
+                    value.pivot_table = attribute(&tag, b"name");
+                },
+                b"tabular" => {
+                    value.pivot_cache_id =
+                        attribute(&tag, b"pivotCacheId").and_then(|id| id.parse().ok());
+                    value.item_count = Some(0);
+                    value.all_selected = true;
+                },
+                b"i" => {
+                    let Some(n) = &mut value.item_count else {
+                        continue;
+                    };
+                    *n += 1;
+                    value.all_selected &=
+                        matches!(attribute(&tag, b"s").as_deref(), Some("1" | "true"));
+                },
+                _ => {},
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    if pivots != 1 {
+        value.pivot_table = None;
+    }
+    Ok((name, value))
+}
+
+type PartReader<'a> = dyn Fn(&PackURI, &mut dyn FnMut(&[u8]) -> Result<()>) -> Result<()> + 'a;
+
+pub(crate) fn controls(
+    views: Vec<super::Slicer>,
+    workbook: &Relationships,
+    sheet: &Relationships,
+    read: &PartReader<'_>,
+) -> Result<Vec<Control>> {
+    let mut bindings = HashMap::new();
+    let mut positions = HashMap::new();
+    for uri in
+        crate::workbook::worksheet::related_names(workbook, &[SLICER_CACHE_RELATIONSHIP_TYPE])?
+    {
+        read(&uri, &mut |xml| {
+            let (name, b) = binding(xml)?;
+            bindings.insert(key(&name), Arc::new(b));
+            Ok(())
+        })?;
+    }
+    if let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(sheet)? {
+        read(&uri, &mut |xml| {
+            positions = crate::pivot::positions(xml)?;
+            Ok(())
+        })?;
+    }
+    Ok(views
+        .into_iter()
+        .map(|view| Control {
+            binding: bindings.get(&key(&view.cache)).cloned(),
+            position: positions.remove(&view.name),
+            view,
+        })
+        .collect())
+}

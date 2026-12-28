@@ -1,0 +1,136 @@
+//! Connect a view to a worksheet pivot field, sharing an existing cache when possible.
+use super::{Element, PackURI, Result, Staged, bad, invalid, links, parts, unsupported};
+use crate::sheet::equivalent;
+use crate::slicer::{CACHE_CONTENT_TYPE, CACHE_RELATIONSHIP_TYPE};
+use crate::workbook::worksheet::related_names;
+use quick_xml::escape::escape;
+use std::fmt::Write as _;
+
+fn caches(stage: &Staged) -> Result<Vec<PackURI>> {
+    related_names(
+        stage.opc().main_document_part()?.rels(),
+        &[CACHE_RELATIONSHIP_TYPE],
+    )
+}
+
+pub(super) fn connect(
+    stage: &mut Staged,
+    book: &crate::Workbook,
+    sheet: usize,
+    pivot: usize,
+    field: &str,
+) -> Result<(String, String)> {
+    let table = super::super::Existing::read(stage, book, sheet, pivot)?;
+    let tab = super::super::remove::tab(stage, sheet)?;
+    let part = stage.opc().get_part(&table.uri)?;
+    let uri = crate::pivot::reader::reports::cache_name(part.rels())
+        .ok_or_else(|| unsupported("pivotTable", "the pivot needs a worksheet cache"))?;
+    let xml = stage.blob(&uri)?;
+    crate::source_limits::validate_xml_limits(xml, stage.opc().read_limits())?;
+    let root = Element::parse(xml)?;
+    if root.child("cacheSource").and_then(|e| e.attr("type")) != Some("worksheet") {
+        return Err(unsupported(
+            "pivotTable",
+            "only worksheet pivot caches support these slicers",
+        ));
+    }
+    let (index, column) = root
+        .list("cacheFields")
+        .iter()
+        .enumerate()
+        .find(|(_, e)| e.attr("name").is_some_and(|s| equivalent(s, field)))
+        .ok_or_else(|| bad("field", "no such pivot cache field"))?;
+    let field = column.attr("name").unwrap_or(field);
+    let items = column.list("sharedItems");
+    if items.is_empty() || column.child("fieldGroup").is_some() || items.len() > 250_000 {
+        return Err(unsupported(
+            "field",
+            "a slicer needs an ungrouped field with shared items",
+        ));
+    }
+    let mut taken = std::collections::HashSet::new();
+    let mut uid = false;
+    for cache in caches(stage)? {
+        let xml = stage.blob(&cache)?;
+        let (name, binding) = crate::slicer::binding(xml)?;
+        if binding.tab_id == Some(tab)
+            && binding.pivot_table.as_deref() == Some(table.name.as_str())
+            && equivalent(&binding.field, field)
+        {
+            return Ok((name, field.to_owned()));
+        }
+        uid |= memchr::memmem::find(xml, b":uid=").is_some();
+        taken.insert(crate::sheet::key(&name));
+    }
+    for name in book.defined_names() {
+        taken.insert(crate::sheet::key(&name.name));
+    }
+    let stem = format!(
+        "Slicer_{}",
+        field
+            .chars()
+            .take(220)
+            .map(|c| if c.is_alphanumeric() { c } else { '_' })
+            .collect::<String>()
+    );
+    let mut name = stem.clone();
+    let mut n = 1;
+    while taken.contains(&crate::sheet::key(&name)) {
+        n += 1;
+        name = format!("{stem}_{n}");
+    }
+    let id = links::cache_id(stage, &uri, &root)?;
+    let uid = if uid {
+        format!(
+            r#" xmlns:xr10="http://schemas.microsoft.com/office/spreadsheetml/2016/revision10" xr10:uid="{{00000000-{n:04X}-4000-8000-{id:08X}{index:04X}}}""#
+        )
+    } else {
+        String::new()
+    };
+    let mut data = format!(
+        r#"<slicerCacheDefinition xmlns="{}" name="{name}" sourceName="{}"{uid}><pivotTables><pivotTable tabId="{tab}" name="{}"/></pivotTables><data><tabular pivotCacheId="{id}"><items count="{}">"#,
+        links::X14,
+        escape(field),
+        escape(&table.name),
+        items.len()
+    );
+    let mut selected = vec![true; items.len()];
+    if let Some(pivot_field) = table.definition.list("pivotFields").get(index) {
+        for item in pivot_field.list("items") {
+            if let Some(x) = item.number("x").and_then(|x| selected.get_mut(x as usize)) {
+                *x = !item.flag("h", false);
+            }
+        }
+    }
+    for (x, on) in selected.into_iter().enumerate() {
+        let _ = write!(data, r#"<i x="{x}" s="{}"/>"#, u8::from(on));
+    }
+    data.push_str("</items></tabular></data></slicerCacheDefinition>");
+    let part = parts::part(
+        stage,
+        "/xl/slicerCaches/slicerCache",
+        CACHE_CONTENT_TYPE,
+        data,
+    )?;
+    let owner = stage.opc().main_document_part()?.partname().clone();
+    links::link(stage, &owner, &part, true, true)?;
+    links::defined_name(stage, &owner, &name, true)?;
+    links::activate(stage, &table.uri, &uri, &owner)?;
+    Ok((name, field.to_owned()))
+}
+
+pub(super) fn release(stage: &mut Staged, name: &str) -> Result<()> {
+    if super::in_use(stage, None, Some(name))? {
+        return Ok(());
+    }
+    for uri in caches(stage)? {
+        let (old, binding) = crate::slicer::binding(stage.blob(&uri)?)?;
+        if equivalent(&old, name) && binding.pivot_cache_id.is_some() {
+            let owner = stage.opc().main_document_part()?.partname().clone();
+            links::link(stage, &owner, &uri, true, false)?;
+            links::defined_name(stage, &owner, name, false)?;
+            break;
+        }
+    }
+    Ok(())
+}
