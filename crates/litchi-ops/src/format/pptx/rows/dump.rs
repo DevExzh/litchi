@@ -18,32 +18,32 @@ use crate::{Key, Result};
 use litchi_drawingml::text::body::{Paragraph, Run};
 use litchi_pptx::table::shape::TableIndex;
 
-static CELL_PARAGRAPH: &[(ParagraphKey, &str)] = &[
-    (ParagraphKey::Direction, "direction"),
-    (ParagraphKey::SpaceBefore, "spaceBefore"),
-    (ParagraphKey::SpaceAfter, "spaceAfter"),
+static CELL_PARAGRAPH: &[ParagraphKey] = &[
+    ParagraphKey::Direction,
+    ParagraphKey::SpaceBefore,
+    ParagraphKey::SpaceAfter,
 ];
 
-static CHARACTER: &[(RunKey, &str)] = &[
-    (RunKey::Bold, "bold"),
-    (RunKey::Italic, "italic"),
-    (RunKey::Size, "size"),
-    (RunKey::FontLatin, "font"),
-    (RunKey::Color, "color"),
-    (RunKey::Underline, "underline"),
-    (RunKey::Strike, "strike"),
-    (RunKey::Baseline, "baseline"),
+static CHARACTER: &[RunKey] = &[
+    RunKey::Bold,
+    RunKey::Italic,
+    RunKey::Size,
+    RunKey::FontLatin,
+    RunKey::Color,
+    RunKey::Underline,
+    RunKey::Strike,
+    RunKey::Baseline,
 ];
 
-static PARAGRAPH: &[(ParagraphKey, &str)] = &[
-    (ParagraphKey::Align, "align"),
-    (ParagraphKey::Indent, "indent"),
-    (ParagraphKey::MarginLeft, "marginLeft"),
-    (ParagraphKey::MarginRight, "marginRight"),
-    (ParagraphKey::Level, "level"),
-    (ParagraphKey::List, "list"),
-    (ParagraphKey::Lang, "lang"),
-    (ParagraphKey::LineSpacing, "lineSpacing"),
+static PARAGRAPH: &[ParagraphKey] = &[
+    ParagraphKey::Align,
+    ParagraphKey::Indent,
+    ParagraphKey::MarginLeft,
+    ParagraphKey::MarginRight,
+    ParagraphKey::Level,
+    ParagraphKey::List,
+    ParagraphKey::Lang,
+    ParagraphKey::LineSpacing,
 ];
 
 /// What the text of a dumped shape or table loses.
@@ -191,9 +191,7 @@ impl Node<'_> {
             if matches!(key, CellKey::BorderAll | CellKey::Image) {
                 continue;
             }
-            if let Some(value) = text::cell_value(&properties, key) {
-                props.push(Key::wire(spec.name), spell(value, spec));
-            }
+            put(props, spec, text::cell_value(&properties, key));
         }
         if properties.fill == Some(litchi_pptx::opened::CellFill::None) {
             props.push(Key::wire("fill"), "none");
@@ -211,12 +209,10 @@ impl Node<'_> {
                 props.push(Key::wire("wrap"), false);
             }
             let mut body = body.body;
-            for &(key, name) in CELL_PARAGRAPH {
-                if let Some(v) = text::uniform_paragraph_value(&body, key) {
-                    props.push(
-                        Key::wire(name),
-                        spell(v, &PARAGRAPH_READ_PROPS[key as usize]),
-                    );
+            for &key in CELL_PARAGRAPH {
+                let shared = text::uniform_paragraph_value(&body, key);
+                if shared.is_some() {
+                    put(props, &PARAGRAPH_READ_PROPS[key as usize], shared);
                 } else if body
                     .paragraphs
                     .iter()
@@ -235,20 +231,23 @@ impl Node<'_> {
                     .all(|r| r.is_text() && !r.text.contains(['\n', '\r']))
                 && !PARAGRAPH[1..]
                     .iter()
-                    .any(|&(key, _)| text::paragraph_value(para, key).is_some())
+                    .any(|&key| text::paragraph_value(para, key).is_some())
             {
-                if let Some(v) = text::paragraph_value(para, ParagraphKey::Align) {
-                    props.push(Key::wire("align"), v.to_string());
-                }
+                let align = text::paragraph_value(para, ParagraphKey::Align);
+                put(
+                    props,
+                    &PARAGRAPH_READ_PROPS[ParagraphKey::Align as usize],
+                    align,
+                );
                 if let Some(run) = para.runs.first_mut() {
-                    character(run, props);
+                    character(run, props, true);
                     value = std::mem::take(&mut run.text);
                 }
             } else {
                 result.paragraphs = body.paragraphs;
             }
         }
-        admit(&CELL_WRITE_TABLE, props, Operation::Set, loss);
+        admit(&accepts(&CELL_WRITE_TABLE, Operation::Set), props, loss);
         // The table writer trims and splits the data property.
         if value.trim() != value || value.contains([',', ';', '\n', '\r']) {
             result.text = Some(value);
@@ -259,22 +258,28 @@ impl Node<'_> {
     }
 }
 
-/// The value as the property prints it. The writer of a font size takes
+/// Push the value as the property prints it. The writer of a font size takes
 /// points only, which a length on its own does not always print.
-fn spell(value: Value<'_>, spec: &PropSpec) -> String {
-    value.as_scalar().display(Some(spec.ty)).to_string()
+fn put(props: &mut Props<'static>, spec: &PropSpec, value: Option<Value<'_>>) {
+    if let Some(value) = value {
+        let value = value.as_scalar().display(Some(spec.ty)).to_string();
+        props.push(Key::wire(spec.name), value);
+    }
+}
+
+/// Whether the writer that `table` describes takes the values.
+fn accepts<const N: usize, const A: usize>(
+    table: &Table<TextSetter, N, A>,
+    operation: Operation,
+) -> impl Fn(&Props<'_>) -> bool {
+    move |props| {
+        let limits = SemanticLimits::default();
+        write::text::admit_for(table, props, operation, &limits).is_ok()
+    }
 }
 
 /// Leave out the values that the writer refuses, each on its own.
-fn admit<const N: usize, const A: usize>(
-    table: &Table<TextSetter, N, A>,
-    props: &mut Props<'_>,
-    operation: Operation,
-    loss: &mut TextLoss,
-) {
-    let limits = SemanticLimits::default();
-    let accepts =
-        |props: &Props<'_>| write::text::admit_for(table, props, operation, &limits).is_ok();
+fn admit(accepts: &dyn Fn(&Props<'_>) -> bool, props: &mut Props<'static>, loss: &mut TextLoss) {
     let taken = accepts(props);
     props.retain(&mut |key, value| {
         let keep = super::super::fits_property(key, value)
@@ -293,45 +298,49 @@ fn admit<const N: usize, const A: usize>(
     });
 }
 
-fn character(run: &Run, props: &mut Props<'static>) {
-    for &(key, name) in CHARACTER {
-        if let Some(v) = text::run_value(&run.properties, key) {
-            props.push(
-                Key::wire(name),
-                spell(v, &super::super::RUN_FIELDS[key as usize]),
-            );
+fn character(run: &Run, props: &mut Props<'static>, cell: bool) {
+    for (index, spec) in super::super::RUN_FIELDS.iter().enumerate() {
+        let Some(key) = RunKey::at(index) else {
+            continue;
+        };
+        let mut spec = *spec;
+        if cell {
+            if !CHARACTER.contains(&key) {
+                continue;
+            }
+            if key == RunKey::FontLatin {
+                // A cell has this name for it.
+                spec.name = "font";
+            }
+        } else if matches!(
+            key,
+            RunKey::TextOutlineColor | RunKey::TextOutlineWidth | RunKey::Tooltip | RunKey::Link
+        ) {
+            continue;
         }
+        put(props, &spec, text::run_value(&run.properties, key));
     }
 }
 
 /// The properties that a paragraph can have on its own.
 pub(crate) fn paragraph_props(para: &Paragraph, loss: &mut TextLoss) -> Props<'static> {
     let mut props = Props::new();
-    for &(key, name) in PARAGRAPH {
-        if let Some(v) = text::paragraph_value(para, key) {
-            props.push(
-                Key::wire(name),
-                spell(v, &PARAGRAPH_READ_PROPS[key as usize]),
-            );
-        }
+    for &key in PARAGRAPH {
+        let value = text::paragraph_value(para, key);
+        put(&mut props, &PARAGRAPH_READ_PROPS[key as usize], value);
     }
-    admit(&PARAGRAPH_WRITE_TABLE, &mut props, Operation::Add, loss);
+    admit(
+        &accepts(&PARAGRAPH_WRITE_TABLE, Operation::Add),
+        &mut props,
+        loss,
+    );
     props
 }
 
 pub(crate) fn run_props(run: &Run, loss: &mut TextLoss) -> Props<'static> {
     let mut props = Props::new();
-    for (i, spec) in super::super::RUN_FIELDS.iter().enumerate() {
-        let Some(key) = RunKey::at(i) else { continue };
-        if !matches!(
-            key,
-            RunKey::TextOutlineColor | RunKey::TextOutlineWidth | RunKey::Tooltip | RunKey::Link
-        ) && let Some(value) = text::run_value(&run.properties, key)
-        {
-            props.push(Key::wire(spec.name), spell(value, spec));
-        }
-    }
+    character(run, &mut props, false);
     loss.formatting |= !run.is_text() || run.properties.symbol.is_some();
-    admit(&RUN_WRITE_TABLE, &mut props, Operation::Add, loss);
+    admit(&accepts(&RUN_WRITE_TABLE, Operation::Add), &mut props, loss);
     props
 }

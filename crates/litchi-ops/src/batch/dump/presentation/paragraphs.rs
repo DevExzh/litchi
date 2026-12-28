@@ -54,26 +54,58 @@ pub(super) fn lost(paragraphs: &[Paragraph], shape: &Props<'_>, own: &Own) -> bo
         return false;
     };
     let first = &first.properties;
+    let language = |p: &ParagraphProperties| {
+        let run = p.default_run.as_ref();
+        run.is_some_and(|run| run.language.is_some())
+    };
     let mut own = own.iter().peekable();
     paragraphs.iter().enumerate().any(|(index, paragraph)| {
         let own = own.next_if(|(number, _)| *number == index + 1);
         let p = &paragraph.properties;
-        let carried = |name, same: bool, present: bool| {
-            let key = Key::wire(name);
-            own.is_some_and(|(_, props)| props.get(key.clone()).is_some())
-                || if shape.get(key).is_some() {
-                    same
-                } else {
-                    !present
-                }
-        };
-        let alone = |name, present: bool| {
-            !present || own.is_some_and(|(_, props)| props.get(Key::wire(name)).is_some())
-        };
-        let language = |p: &ParagraphProperties| {
-            let run = p.default_run.as_ref();
-            run.is_some_and(|run| run.language.is_some())
-        };
+        let has = |props: &Props<'_>, name| props.get(Key::wire(name)).is_some();
+        let owns = |name| own.is_some_and(|(_, props)| has(props, name));
+        // The value of the paragraph, and whether the box can carry it.
+        let values = [
+            ("level", p.level.is_some(), false),
+            ("lang", language(p), false),
+            ("list", p.bullet.is_some(), p.bullet == first.bullet),
+            (
+                "align",
+                p.alignment.is_some(),
+                p.alignment == first.alignment,
+            ),
+            ("indent", p.indent.is_some(), p.indent == first.indent),
+            (
+                "marginLeft",
+                p.margin_left.is_some(),
+                p.margin_left == first.margin_left,
+            ),
+            (
+                "marginRight",
+                p.margin_right.is_some(),
+                p.margin_right == first.margin_right,
+            ),
+            (
+                "lineSpacing",
+                p.line_spacing.is_some(),
+                p.line_spacing == first.line_spacing,
+            ),
+            (
+                "spaceBefore",
+                p.space_before.is_some(),
+                p.space_before == first.space_before,
+            ),
+            (
+                "spaceAfter",
+                p.space_after.is_some(),
+                p.space_after == first.space_after,
+            ),
+            (
+                "direction",
+                p.right_to_left.is_some(),
+                p.right_to_left == first.right_to_left,
+            ),
+        ];
         // The numbering scheme has no custom start.
         p.tab_stops.is_some()
             || matches!(
@@ -83,45 +115,17 @@ pub(super) fn lost(paragraphs: &[Paragraph], shape: &Props<'_>, own: &Own) -> bo
                     ..
                 })
             )
-            || !alone("level", p.level.is_some())
-            || !alone("lang", language(p))
-            || !carried("list", p.bullet == first.bullet, p.bullet.is_some())
-            || !carried(
-                "align",
-                p.alignment == first.alignment,
-                p.alignment.is_some(),
-            )
-            || !carried("indent", p.indent == first.indent, p.indent.is_some())
-            || !carried(
-                "marginLeft",
-                p.margin_left == first.margin_left,
-                p.margin_left.is_some(),
-            )
-            || !carried(
-                "marginRight",
-                p.margin_right == first.margin_right,
-                p.margin_right.is_some(),
-            )
-            || !carried(
-                "lineSpacing",
-                p.line_spacing == first.line_spacing,
-                p.line_spacing.is_some(),
-            )
-            || !carried(
-                "spaceBefore",
-                p.space_before == first.space_before,
-                p.space_before.is_some(),
-            )
-            || !carried(
-                "spaceAfter",
-                p.space_after == first.space_after,
-                p.space_after.is_some(),
-            )
-            || !carried(
-                "direction",
-                p.right_to_left == first.right_to_left,
-                p.right_to_left.is_some(),
-            )
+            || values
+                .into_iter()
+                .enumerate()
+                .any(|(at, (name, present, same))| {
+                    let kept = if at > 1 && has(shape, name) {
+                        same
+                    } else {
+                        !present
+                    };
+                    !kept && !owns(name)
+                })
     })
 }
 

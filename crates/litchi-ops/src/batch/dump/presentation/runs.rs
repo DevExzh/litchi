@@ -98,7 +98,7 @@ fn characters(
 ) {
     let Some(owner) = node.as_pptx() else { return };
     let paragraphs = owner.cached_shape_paragraphs().unwrap_or_default();
-    let mut first = None;
+    let mut first: Option<&Run> = None;
     let mut mixed = false;
     let mut clicks = false;
     for run in paragraphs
@@ -107,7 +107,7 @@ fn characters(
         .filter(|r| r.is_text())
     {
         let mark = &run.properties;
-        mixed |= *first.get_or_insert(mark) != mark;
+        mixed |= first.get_or_insert(run).properties != *mark;
         clicks |= mark.hyperlink.is_some();
     }
     if !(mixed || clicks) || text.is_empty() {
@@ -116,9 +116,7 @@ fn characters(
     }
     if !loss.extras {
         // The box takes the look and the click of its first run.
-        let mut runs = paragraphs.iter().flat_map(|p| &p.runs);
-        let run = runs.find(|r| r.is_text());
-        if let Some(click) = run.and_then(|run| owner.run_click(run)) {
+        if let Some(click) = first.and_then(|run| owner.run_click(run)) {
             let link = Key::wire("link");
             if props.get(link.clone()).is_none() {
                 for (key, value) in click {
@@ -152,12 +150,7 @@ fn characters(
     loss.frame(node, props, text, address);
     if !mixed && !wide.is_empty() {
         // A shape action already writes all identical run clicks.
-        if let Some(run) = paragraphs
-            .iter()
-            .flat_map(|p| &p.runs)
-            .find(|r| r.is_text())
-            && owner.run_click(run).is_some_and(|v| v == wide)
-        {
+        if first.and_then(|run| owner.run_click(run)) == Some(wide.clone()) {
             return;
         }
     }

@@ -10,7 +10,7 @@
 //! not, the first part is settled alone, and the slides that cost the least
 //! are written in full as far as the bounds allow.
 use super::history::{self, Bound};
-use super::{Choice, Code, Error, FileFormat, Node, Out, Result, Written, slides};
+use super::{Choice, FileFormat, Node, Out, Result, Written, slides};
 use crate::transaction::SemanticLimits;
 
 pub(super) fn settle(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
@@ -149,13 +149,11 @@ fn within(slides: &[Bound], limit: usize) -> bool {
 
 fn animations(out: &mut Out, limit: Option<&str>) {
     if let Some(limit) = limit {
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                format!("dump omitted animations to fit the batch {limit} limit"),
-            )
-            .with_format(FileFormat::Pptx)
-            .with_property_wire("animation"),
+        super::warn(
+            out,
+            FileFormat::Pptx,
+            Some("animation"),
+            format!("dump omitted animations to fit the batch {limit} limit"),
         );
     }
 }

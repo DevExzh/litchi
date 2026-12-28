@@ -1,8 +1,6 @@
 //! Add the rectangular grid, then replay cell formats and merge anchors.
 //! Omissions are tracked by source path, independent of replay ordinals.
-use super::{
-    Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result, children, history,
-};
+use super::{Command, ElementKind, FileFormat, Node, Out, Props, Result, children, history};
 use crate::batch::dump::{BatchItem, trial};
 use crate::format::pptx::{TextLoss, fits_attribute, has_least_height, paragraph_props};
 use crate::{BatchMode, Key};
@@ -191,48 +189,33 @@ impl Tables {
     }
 
     pub(super) fn warn(&self, out: &mut Out) {
-        let mut counts = [(0usize, None); 7];
-        for entry in &self.0 {
-            let omitted = !entry.kept;
-            let loss = &entry.loss;
-            for (slot, lost) in counts.iter_mut().zip([
-                omitted,
-                loss.text.formatting,
-                loss.text.colors,
-                loss.plain,
-                loss.style,
-                loss.alt,
-                loss.frame,
-            ]) {
-                if lost {
-                    slot.0 += 1;
-                    slot.1.get_or_insert(&entry.path);
-                }
-                if omitted {
-                    break;
-                }
-            }
-        }
-        for ((count, first), what) in counts.into_iter().zip([
-            "",
-            "cell formatting in ",
-            "theme or system text colors in ",
-            "cell formatting, merges or row heights in ",
-            "a custom style in ",
-            "alternative text in ",
-            "frame properties in ",
-        ]) {
-            if let Some(first) = first {
-                let plural = if count == 1 { "" } else { "s" };
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!("dump omitted {what}{count} table{plural}, first at {first}"),
-                    )
-                    .with_format(FileFormat::Pptx)
-                    .with_property_wire("table"),
-                );
-            }
+        let mut warn = |what: &str, lost: &dyn Fn(&Entry) -> bool| {
+            let mut affected = self.0.iter().filter(|entry| lost(entry));
+            let Some(Entry { path: first, .. }) = affected.next() else {
+                return;
+            };
+            let count = 1 + affected.count();
+            let plural = if count == 1 { "" } else { "s" };
+            super::warn(
+                out,
+                FileFormat::Pptx,
+                Some("table"),
+                format!("dump omitted {what}{count} table{plural}, first at {first}"),
+            );
+        };
+        warn("", &|entry| !entry.kept);
+        let reasons: [(_, fn(&Loss) -> bool); 6] = [
+            ("cell formatting in ", |loss| loss.text.formatting),
+            ("theme or system text colors in ", |loss| loss.text.colors),
+            ("cell formatting, merges or row heights in ", |loss| {
+                loss.plain
+            }),
+            ("a custom style in ", |loss| loss.style),
+            ("alternative text in ", |loss| loss.alt),
+            ("frame properties in ", |loss| loss.frame),
+        ];
+        for (what, lost) in reasons {
+            warn(what, &|entry| entry.kept && lost(&entry.loss));
         }
     }
 }
@@ -318,6 +301,10 @@ fn number(items: &mut [BatchItem<'static>], entries: &[Entry]) {
     }
 }
 
+fn one(key: &'static str, value: String) -> Props<'static> {
+    Props::new().with(Key::wire(key), value)
+}
+
 fn write(
     out: &mut Out,
     node: &Node<'_>,
@@ -376,7 +363,7 @@ fn write(
         && !alt.is_empty()
     {
         if fits_attribute(&alt) {
-            out.set(&path, Props::new().with(Key::wire("alt"), alt.into_owned()));
+            out.set(&path, one("alt", alt.into_owned()));
         } else {
             flags.alt = true;
         }
@@ -419,7 +406,7 @@ fn write(
             // The text alone gives such a row its height. The writer needs
             // one, and the text exceeds the least.
             let props = if has_least_height(grid, r) {
-                Props::new().with(Key::wire("height"), "1emu")
+                one("height", "1emu".to_owned())
             } else {
                 out.props(&row, ElementKind::Tr, Command::Set, &[])?
             };
@@ -455,7 +442,7 @@ fn write(
                 if i == 0 {
                     // Replacing the seeded paragraph's text is a separate
                     // operation from setting its indent or bullet list.
-                    out.set(&path, Props::new().with(Key::wire("text"), text));
+                    out.set(&path, one("text", text));
                     out.set(&path, props)
                 } else {
                     out.add(
@@ -483,7 +470,7 @@ fn write(
             }
             // Text replacement cannot share an item with borders or wrap.
             if let Some(text) = cell.text {
-                out.set(&tc, Props::new().with(Key::wire("text"), text));
+                out.set(&tc, one("text", text));
             }
             if !cell.props.is_empty() {
                 formats.push((tc, cell.props));
@@ -629,12 +616,13 @@ impl Loss {
                 lost |= !listed(allowed.unwrap_or_default(), key);
             }
             if grid.is_some() {
-                let within = |up: usize, name: &[u8]| {
-                    let at = stack.len().checked_sub(up);
-                    at.is_some_and(|at| stack[at].local_name().as_ref() == name)
-                };
                 // The color of a run, or a change of that color.
-                if lost && (1..=2).any(|up| within(up, b"solidFill") && within(up + 1, b"rPr")) {
+                if lost
+                    && stack.windows(2).rev().take(2).any(|tags| {
+                        tags[0].local_name().as_ref() == b"rPr"
+                            && tags[1].local_name().as_ref() == b"solidFill"
+                    })
+                {
                     self.text.colors = true;
                 } else {
                     self.text.formatting |= lost;

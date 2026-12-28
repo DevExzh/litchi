@@ -176,16 +176,14 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
         }
         #[cfg(feature = "pptx")]
         if child.as_pptx().is_some_and(|slide| slide.has_notes_page()) {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump omitted the speaker notes page on {}",
-                        child.positional_path()
-                    ),
-                )
-                .with_format(FileFormat::Pptx)
-                .with_property_wire("notes"),
+            warn(
+                out,
+                FileFormat::Pptx,
+                Some("notes"),
+                format!(
+                    "dump omitted the speaker notes page on {}",
+                    child.positional_path()
+                ),
             );
         }
         omitted.paint = false;
@@ -208,16 +206,14 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                 .chain(text.map(|text| (name.clone(), text.into())))
                 .collect();
             if !exact {
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!(
-                            "dump cannot preserve the transition on {}",
-                            child.positional_path()
-                        ),
-                    )
-                    .with_format(FileFormat::Pptx)
-                    .with_property_wire("transition"),
+                warn(
+                    out,
+                    FileFormat::Pptx,
+                    Some("transition"),
+                    format!(
+                        "dump cannot preserve the transition on {}",
+                        child.positional_path()
+                    ),
                 );
             }
         }
@@ -358,11 +354,7 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                         .iter()
                         .any(|(key, _)| GEOMETRY.contains(&key.as_str()))
                     {
-                        props = props
-                            .iter()
-                            .filter(|(key, _)| !GEOMETRY.contains(&key.as_str()))
-                            .map(|(key, value)| (key.clone(), value.clone()))
-                            .collect();
+                        props.retain(&mut |key, _| !GEOMETRY.contains(&key));
                         out.warnings.push(Error::new(
                             Code::UnsupportedProperty,
                             format!(
@@ -386,7 +378,7 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                         format_args!("{path}"),
                     );
                     #[cfg(feature = "pptx")]
-                    if let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id()) {
+                    if let Some(id) = shape_id(&shape) {
                         targets.push((id, slot, text.split_terminator('\n').count()));
                     }
                     if !text.is_empty() {
@@ -579,7 +571,7 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                         }
                     }
                 }
-                if timed && let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id()) {
+                if timed && let Some(id) = shape_id(&shape) {
                     targets.push((id, ordinal, _paragraphs));
                 }
             }
@@ -614,48 +606,42 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
             }
             animations.extend(out.items.drain(first..));
             if !complete {
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!("dump omitted unsupported animation timing on {path}"),
-                    )
-                    .with_format(FileFormat::Pptx)
-                    .with_property_wire("animation"),
+                warn(
+                    out,
+                    FileFormat::Pptx,
+                    Some("animation"),
+                    format!("dump omitted unsupported animation timing on {path}"),
                 );
             }
         }
         if omitted.paint {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump omitted background, shape paint or effects on {} that cannot be replayed",
-                        child.positional_path()
-                    ),
-                )
-                .with_format(FileFormat::Pptx),
+            warn(
+                out,
+                FileFormat::Pptx,
+                None,
+                format!(
+                    "dump omitted background, shape paint or effects on {} that cannot be replayed",
+                    child.positional_path()
+                ),
             );
         }
         if std::mem::take(&mut omitted.oversized_text) {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    format!("dump omitted text on {path} exceeding the slide string limit"),
-                )
-                .with_format(format)
-                .with_property_wire("text"),
+            warn(
+                out,
+                format,
+                Some("text"),
+                format!("dump omitted text on {path} exceeding the slide string limit"),
             );
         }
         if let Some((first, count)) = omitted.paragraphs.take() {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "dump cannot preserve individual paragraph formatting on {} ({count} affected), first at {first}",
-                        child.positional_path()
-                    ),
-                )
-                .with_format(FileFormat::Pptx),
+            warn(
+                out,
+                FileFormat::Pptx,
+                None,
+                format!(
+                    "dump cannot preserve individual paragraph formatting on {} ({count} affected), first at {first}",
+                    child.positional_path()
+                ),
             );
         }
     }
@@ -711,6 +697,27 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
     }
     #[cfg(not(feature = "pptx"))]
     Ok(())
+}
+
+/// Name a loss that has the property `key`, or none of its own.
+#[inline(never)] // Its callers would each hold a copy.
+fn warn(out: &mut Out, format: FileFormat, key: Option<&'static str>, message: String) {
+    let mut warning = Error::new(Code::UnsupportedProperty, message).with_format(format);
+    if let Some(key) = key {
+        warning = warning.with_property_wire(key);
+    }
+    out.warnings.push(warning);
+}
+
+#[cfg(feature = "pptx")]
+#[inline(never)] // Its callers would each hold a copy.
+fn frame<'a>(node: &'a Node<'_>) -> Option<litchi_pptx::shape::Shape<'a>> {
+    Some(node.as_pptx()?.shape()?.view())
+}
+
+#[cfg(feature = "pptx")]
+fn shape_id(node: &Node<'_>) -> Option<u32> {
+    frame(node)?.id()
 }
 
 fn add_shape(

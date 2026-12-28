@@ -10,9 +10,8 @@ use std::collections::HashMap;
 // with a zero extent would be refused by its add command.
 pub(super) fn has_frame(node: &Node<'_>) -> bool {
     node.kind() == ElementKind::Connector
-        || node
-            .as_pptx()
-            .and_then(|p| p.shape()?.view().bounds())
+        || super::frame(node)
+            .and_then(|frame| frame.bounds())
             .is_some_and(|b| b.width() > 0 && b.height() > 0)
 }
 
@@ -56,7 +55,7 @@ impl Siblings {
 
     pub(super) fn record(&mut self, node: &Node<'_>, index: usize) {
         if self.connected
-            && let Some(id) = node.as_pptx().and_then(|p| p.shape()?.view().id())
+            && let Some(id) = super::shape_id(node)
         {
             self.ids.insert(id, format!("{}[{index}]", node.kind()));
         }
@@ -92,21 +91,16 @@ impl Siblings {
             }
             true
         });
-        if let Some(frame) = node.as_pptx().and_then(|n| n.shape()) {
+        if let Some(frame) = super::frame(node) {
             let preset = props.get(Key::wire("shape")).and_then(|v| v.as_text());
-            if reroutes(preset, frame.view()) {
+            if reroutes(preset, frame) {
                 loss.note(node, "path of the line");
             }
-        }
-        // A connector has no writable click property. Inspect its own
-        // non-visual tag, including a relationship-free slide action.
-        if let Some(frame) = node.as_pptx().and_then(|n| n.shape())
-            && !matches!(
-                litchi_pptx::hyperlinks::Click::of_shape(frame.view()),
-                Ok(None)
-            )
-        {
-            loss.note(node, "click action");
+            // A connector has no writable click property. Inspect its own
+            // non-visual tag, including a relationship-free slide action.
+            if !matches!(litchi_pptx::hyperlinks::Click::of_shape(frame), Ok(None)) {
+                loss.note(node, "click action");
+            }
         }
         loss.frame(
             node,
@@ -227,7 +221,7 @@ impl Siblings {
             return Ok(false);
         }
         inner.attach(out, path, loss);
-        let Some(frame) = node.as_pptx().and_then(|n| n.shape()).map(|s| s.view()) else {
+        let Some(frame) = super::frame(node) else {
             return Ok(false);
         };
         let mut props = super::shape_props(
@@ -239,11 +233,9 @@ impl Siblings {
             &["zorder"],
         )?;
         let mut space = GroupSpace::IDENTITY;
-        if let Some((bounds, local)) = frame.regrouped_bounds(
-            &mut retained
-                .iter()
-                .filter_map(|child| Some(child.as_pptx()?.shape()?.view())),
-        ) && bounds.width() > 0
+        if let Some((bounds, local)) =
+            frame.regrouped_bounds(&mut retained.iter().filter_map(super::frame))
+            && bounds.width() > 0
             && bounds.height() > 0
             && let Some(mut outer) = frame.bounds()
         {
@@ -370,10 +362,8 @@ impl Omissions {
             let mut removed = Vec::new();
             for member in children(&node) {
                 let member = member?;
-                if member
-                    .as_pptx()
-                    .and_then(|n| n.shape())
-                    .is_some_and(|h| matches!(h.view().hidden(), Ok(Some(true))))
+                if super::frame(&member)
+                    .is_some_and(|frame| matches!(frame.hidden(), Ok(Some(true))))
                 {
                     removed.push(member);
                 } else if kept.replace(member).is_some() {
@@ -448,7 +438,7 @@ pub(super) fn picture(
     loss: &mut Omissions,
 ) -> Option<()> {
     use quick_xml::events::Event;
-    let shape = node.as_pptx()?.shape()?.view();
+    let shape = super::frame(node)?;
     let mut reader = quick_xml::Reader::from_reader(shape.xml().ok()?);
     let (mut media, mut svg, mut effects) = (false, false, false);
     let mut blip = false;
