@@ -498,3 +498,29 @@ fn matching_empty_move_names_do_not_establish_a_pair() {
         assert!(error.message().contains("w:name"), "{error}");
     }
 }
+
+#[test]
+fn move_pairing_keeps_multiple_runs_with_the_right_named_range() {
+    let half = |side: &str, name: &str, id: u32| {
+        let runs = marker(side, id + 1, &format!("<w:r><w:t>{name}</w:t></w:r>"));
+        format!(
+            r#"<w:{side}RangeStart w:id="{id}" w:author="Ada" w:date="{DATE}" w:name="{name}"/>{runs}{runs}<w:{side}RangeEnd w:id="{id}"/>"#
+        )
+    };
+    let body = format!(
+        "<w:p>{}{}{}{}</w:p>",
+        half("moveTo", "A", 1),
+        half("moveFrom", "B", 4),
+        half("moveFrom", "A", 7),
+        half("moveTo", "B", 10)
+    );
+    let file = open(&body, false);
+    for action in ["accept", "reject"] {
+        let reviewed = put(&file, "/revision[6]", "action", action);
+        assert_eq!(reviewed.query("revision").unwrap().count(), 4);
+        let xml = doc_xml(&reviewed);
+        assert!(!xml.contains(r#"w:name="A""#));
+        assert_eq!(xml.matches(r#"w:name="B""#).count(), 2);
+        assert_eq!(xml.matches("<w:t>A</w:t>").count(), 2);
+    }
+}

@@ -300,10 +300,8 @@ struct Wrapper {
 
 #[derive(Debug, Clone)]
 struct MoveRange {
-    paragraph_mark: Option<usize>,
     start_marker: Span,
     end_marker: Span,
-    content: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -971,13 +969,13 @@ struct RawWrapper {
 
 #[derive(Debug, Clone)]
 struct RawRange {
+    wrappers_end: usize,
     paragraph_mark: Option<usize>,
     side: Side,
     metadata: Metadata,
     name: String,
     start_marker: Span,
     end_marker: Span,
-    content: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -1693,7 +1691,7 @@ fn parse_selected(
                                 name: open.name,
                                 start_marker: open.marker,
                                 end_marker: Span::new(begin, end)?,
-                                content: Span::new(open.marker.end, begin)?,
+                                wrappers_end: wrappers.len(),
                             },
                             "tracked revision move ranges",
                         )?;
@@ -1899,7 +1897,7 @@ fn build_groups(
     // Ranges are owned by their shared w:name. Their marker IDs are only the
     // local start/end closure token and must never pair source and destination
     // containers.
-    for range in ranges {
+    for range in &ranges {
         let key = GroupKey::MoveRange(range.name.clone());
         ensure_group_slot(&mut groups, &key, limits.max_changes)?;
         let group = groups.entry(key).or_default();
@@ -1911,22 +1909,34 @@ fn build_groups(
             Side::To => &mut group.to_range,
         };
         let move_range = MoveRange {
-            paragraph_mark: range.paragraph_mark,
             start_marker: range.start_marker,
             end_marker: range.end_marker,
-            content: range.content,
         };
         if target.replace(move_range).is_some() {
             return Err(invalid("duplicate tracked move range owner"));
         }
     }
 
-    for wrapper in wrappers {
+    // Ranges cannot nest or cross. Follow their closing order, since a
+    // paragraph mark is recorded at the range end even though it precedes the runs.
+    let mut ranges = ranges.into_iter().peekable();
+    for (i, wrapper) in wrappers.into_iter().enumerate() {
         let key = if wrapper.kind == ChangeKind::Move {
-            let name = containing_move_range(&groups, &wrapper)?.ok_or_else(|| {
-                invalid("tracked move wrapper must be contained by its complete named move range")
-            })?;
-            GroupKey::MoveRange(name)
+            while ranges.next_if(|r| r.wrappers_end <= i).is_some() {}
+            let range = ranges
+                .peek()
+                .filter(|r| {
+                    Some(r.side) == wrapper.side
+                        && (r.paragraph_mark == Some(wrapper.start.start)
+                            || (wrapper.whole.start >= r.start_marker.end
+                                && wrapper.whole.end <= r.end_marker.start))
+                })
+                .ok_or_else(|| {
+                    invalid(
+                        "tracked move wrapper must be contained by its complete named move range",
+                    )
+                })?;
+            GroupKey::MoveRange(range.name.clone())
         } else {
             // A reused w:id does not tie ordinary wrappers together. The
             // opening position identifies the selected insertion or deletion.
@@ -2005,34 +2015,6 @@ fn ensure_group_slot(
             resource: "tracked revision groups",
         })?;
     Ok(())
-}
-
-fn containing_move_range(
-    groups: &HashMap<GroupKey, Group>,
-    wrapper: &RawWrapper,
-) -> Result<Option<String>> {
-    let mut found = None;
-    for (key, group) in groups {
-        let GroupKey::MoveRange(name) = key else {
-            continue;
-        };
-        let range = match wrapper.side {
-            Some(Side::From) => group.from_range.as_ref(),
-            Some(Side::To) => group.to_range.as_ref(),
-            None => None,
-        };
-        if range.is_some_and(|range| {
-            range.paragraph_mark == Some(wrapper.start.start)
-                || (wrapper.whole.start >= range.content.start
-                    && wrapper.whole.end <= range.content.end)
-        }) {
-            if found.is_some() {
-                return Err(invalid("tracked move wrapper belongs to multiple ranges"));
-            }
-            found = Some(name.clone());
-        }
-    }
-    Ok(found)
 }
 
 fn append_wrapper(group: &mut Group, wrapper: RawWrapper) -> Result<()> {
