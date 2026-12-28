@@ -991,12 +991,16 @@ pub(crate) fn parse_revisions_tolerant(
             }
         }
         let is_word_element = is_fragment_word_namespace(&namespace, &fragment_prefix);
-        if let Event::Start(tag) | Event::Empty(tag) = &event {
+        if let Some(locations) = &mut locations
+            && let Event::Start(tag) | Event::Empty(tag) = &event
+        {
             locations.enter(element_depth, offset, tag, is_word_element);
-            // An empty previous property set restores inherited formatting.
-            if history_depth == Some(element_depth) {
-                revisions[history_owner].previous_formatting = true;
-            }
+        }
+        // An empty previous property set restores inherited formatting.
+        if history_depth == Some(element_depth)
+            && matches!(event, Event::Start(_) | Event::Empty(_))
+        {
+            revisions[history_owner].previous_formatting = true;
         }
         let legacy_attribute_prefix = if is_wordprocessing_namespace(&namespace) {
             &None
@@ -1062,7 +1066,9 @@ pub(crate) fn parse_revisions_tolerant(
                         offset,
                     )?;
                     revision.historical = history_depth.is_some();
-                    if !revision.historical {
+                    if !revision.historical
+                        && let Some(locations) = &mut locations
+                    {
                         revision.native_path = locations.path(element_depth);
                     }
                     revisions
@@ -1169,7 +1175,9 @@ pub(crate) fn parse_revisions_tolerant(
                         offset,
                     )?;
                     revision.historical = history_depth.is_some();
-                    if !revision.historical {
+                    if !revision.historical
+                        && let Some(locations) = &mut locations
+                    {
                         revision.native_path = locations.path(element_depth + 1);
                     }
                     revisions

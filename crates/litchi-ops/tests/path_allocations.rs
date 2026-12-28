@@ -236,3 +236,21 @@ fn capability_construction_and_iteration_allocate_nothing() {
         0
     );
 }
+
+#[cfg(feature = "docx")]
+#[test]
+fn docx_revision_paths_do_not_allocate_per_unmarked_paragraph() {
+    let count = |paragraphs, marker: &str| {
+        let xml = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{}{marker}</w:body></w:document>"#,
+            "<w:p><w:r><w:t>text</w:t></w:r></w:p>".repeat(paragraphs)
+        );
+        let reader = litchi_docx::revision::Reader::new(Default::default());
+        allocations(|| reader.main_xml(xml.as_bytes()).unwrap())
+    };
+    for marker in ["", r#"<w:p><w:ins w:id="0" w:author="Ada"/></w:p>"#] {
+        let small = count(16, marker);
+        let large = count(2048, marker);
+        assert!(large <= small + 8, "{small} allocations grew to {large}");
+    }
+}

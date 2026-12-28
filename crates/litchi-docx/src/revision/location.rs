@@ -5,10 +5,13 @@ use litchi_core::{selector::limits, xml::ReaderOrigin};
 use quick_xml::events::BytesStart;
 use std::{collections::HashMap, fmt::Write as _};
 
+#[derive(Default)]
 struct Frame<'a> {
     name: &'a [u8],
     ordinal: usize,
-    children: HashMap<&'a [u8], usize>,
+    parent: u64,
+    offset: u64,
+    other_siblings: HashMap<&'a [u8], usize>,
 }
 
 pub(super) struct Locations<'a> {
@@ -18,19 +21,28 @@ pub(super) struct Locations<'a> {
 }
 
 impl<'a> Locations<'a> {
-    pub(super) fn new(xml: &'a [u8], remaining: usize) -> Self {
-        Self {
+    pub(super) fn new(xml: &'a [u8], remaining: usize) -> Option<Self> {
+        // Only skip address bookkeeping. The revision reader still validates
+        // the complete XML, including markers that lack a required ID.
+        if let Ok(text) = std::str::from_utf8(xml)
+            && (!text.contains("id")
+                || !["ins", "del", "Change", "move", "cell"]
+                    .iter()
+                    .any(|name| text.contains(name)))
+        {
+            return None;
+        }
+        Some(Self {
             source: &xml[ReaderOrigin::of(xml).skipped()..],
             stack: Vec::new(),
             remaining,
-        }
+        })
     }
 
-    // Count empty siblings too. The parser supplies the enclosing depth,
-    // so a closed element's counters never carry over to its next sibling.
+    // Reuse one slot per depth. Runs of equal names (paragraphs, rows,
+    // cells, runs) need no map. Only mixed siblings use the spill table.
     pub(super) fn enter(&mut self, depth: usize, offset: u64, tag: &BytesStart<'_>, word: bool) {
-        self.stack.truncate(depth);
-        if self.stack.len() != depth || depth > limits::MAX_STEPS {
+        if depth > self.stack.len() || depth > limits::MAX_STEPS {
             return;
         }
         let Ok(at) = usize::try_from(offset) else {
@@ -43,25 +55,34 @@ impl<'a> Locations<'a> {
         if depth == 0 && (!word || name != b"document") {
             return;
         }
-        let ordinal = if let Some(parent) = self.stack.last_mut() {
-            let count = parent.children.entry(name).or_default();
-            *count += 1;
-            *count
+        if depth == self.stack.len() {
+            self.stack.push(Frame::default());
+        }
+        let parent = if depth == 0 {
+            0
         } else {
-            1
+            self.stack[depth - 1].offset
         };
-        self.stack.push(Frame {
-            name,
-            ordinal,
-            children: HashMap::new(),
-        });
+        let frame = &mut self.stack[depth];
+        if frame.parent != parent || frame.ordinal == 0 {
+            frame.parent = parent;
+            frame.ordinal = 1;
+            frame.other_siblings.clear();
+        } else if frame.name == name {
+            frame.ordinal += 1;
+        } else {
+            frame.other_siblings.insert(frame.name, frame.ordinal);
+            frame.ordinal = frame.other_siblings.get(name).copied().unwrap_or_default() + 1;
+        }
+        frame.name = name;
+        frame.offset = offset;
     }
 
     pub(super) fn path(&mut self, depth: usize) -> Option<Box<str>> {
-        let [_, body, rest @ ..] = self.stack.as_slice() else {
+        let [_, body, rest @ ..] = self.stack.get(..depth)? else {
             return None;
         };
-        if self.stack.len() != depth || body.name != b"body" || body.ordinal != 1 {
+        if body.name != b"body" || body.ordinal != 1 {
             return None;
         }
         // An unusually long extension name can enclose many markers. Bound
