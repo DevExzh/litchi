@@ -43,6 +43,7 @@ pub(super) struct Results {
     cells: Vec<(usize, Source)>,
     pending: Vec<Source>,
     dynamic: Vec<Source>,
+    name_changed: bool,
     pub(super) cells_moved: bool,
     links: Vec<(Source, Source)>,
     ranges: Vec<(usize, Area, Source)>,
@@ -271,6 +272,11 @@ impl Results {
             }
         }
         if sheet == self.target && band.touches(area) {
+            // A name can move or grow entirely beyond the stored cells.
+            // INDIRECT may read it by spelling rather than a name token.
+            if matches!(owner, Source::Name(_)) && band.moved(area).ok().flatten() != Some(area) {
+                self.name_changed = true;
+            }
             let [_, _, low, high] = band.axes(band.area);
             // A pinned PtgArea may collapse to one line. It is still an
             // area on the inverse shift, unlike a single PtgRef.
@@ -328,7 +334,7 @@ impl Results {
     }
 
     pub(super) fn affected(mut self, band: Band) -> Vec<usize> {
-        if self.cells_moved {
+        if self.cells_moved || self.name_changed {
             self.pending.append(&mut self.dynamic);
         }
         // A name may have no readers of the affected kind. Avoid

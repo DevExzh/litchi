@@ -565,3 +565,41 @@ fn a_single_line_can_exceed_the_result_history_limit() {
             == bytes
     );
 }
+
+#[test]
+fn indirect_observes_name_changes_beyond_the_stored_cells() {
+    let mut refs = Sheet::new("Refs");
+    refs.cells = vec![
+        formula(0, 0, r#"ROWS(INDIRECT("NLong"))"#, 40.),
+        formula(1, 0, r#"COUNTBLANK(INDIRECT("NLong"))"#, 28.),
+        formula(2, 0, "A2+1", 29.),
+    ];
+    let bytes = source(series(), refs, &[("NLong", "Data!$B$1:$B$40")]);
+    let file = open_owner(&bytes, true);
+    for (item, delta) in [
+        (insert("row", 20), 1.),
+        (cell_moves::shift("/Data/B20:B21", "down"), 2.),
+    ] {
+        let edit = file.apply(item).unwrap();
+        check_results(
+            edit.file(),
+            1,
+            &[
+                (0, 0, 40. + delta),
+                (1, 0, 28. + delta),
+                (2, 0, 29. + delta),
+            ],
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+    let after = file.apply(insert("row", 42)).unwrap();
+    cell_moves::caches(after.file(), &[], &[("/Refs/A1", "40"), ("/Refs/A2", "28")]);
+}
