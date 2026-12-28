@@ -169,10 +169,14 @@ becomes `=A3*10`. A direct reference to A2 becomes `#REF!`, and
 `SUM(A1:A4)` becomes `SUM(A1:A3)`. Excel recalculates the workbook on open.
 
 References on other sheets follow the moved cells too. A hyperlink moves
-with its cell and keeps its destination. A shift that would split an array,
-a table or a rule that needs different formulas for different cells fails
-without changing the file. With `--unsupported warn`, the command reports
-the skipped shift and leaves those cells intact.
+with its cell and keeps its destination. For a filter covering A1:C6,
+shifting B3 up leaves the filter in place. Moving only part of the
+filter header fails without changing the file.
+
+Litchi also refuses to split an array or table, delete a table header,
+totals row or last data row, or split a rule that would need different
+formulas for different cells. With `--unsupported warn`, the command
+reports the skipped shift and leaves those cells intact.
 
 In XLS, `add book.xls /Sheet1/B2:C4 --type cell --prop shift=down`
 opens a gap in columns B and C. Use `shift=right` to move cells in rows
