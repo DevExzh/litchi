@@ -7,6 +7,7 @@
 //! byte and carries the change through exact, inverse and durable patches.
 
 mod language;
+mod paragraph;
 mod ruler;
 
 use std::io::Cursor;
@@ -552,6 +553,7 @@ impl Transaction {
         self.require_position(target.slide())?;
         let shape_id = self.table_cell_shape_id(target, row, column)?;
         let mut repairs = crate::ToleranceReport::default();
+        let mut warnings = Vec::new();
         let persist_id = self.document.slides()?[target.slide().get()].persist_id();
         self.stage_records(Some(target.slide()), false, |view| {
             let slide = view.slide.ok_or_else(missing_record)?;
@@ -561,6 +563,7 @@ impl Transaction {
                     shape_id,
                     text,
                     &mut repairs,
+                    (target.slide(), &mut warnings),
                 )?,
                 document: None,
             })
@@ -573,6 +576,7 @@ impl Transaction {
             },
         );
         self.edit_report.append(&repairs);
+        self.animation_warnings.extend(warnings);
         Ok(())
     }
 }
@@ -732,19 +736,7 @@ impl Transaction {
             }));
         }
         let (persist_id, id, _, _) = self.shape_runs(target)?;
-        let limits = crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
-        self.stage_records(Some(target.slide()), true, |view| {
-            let (slide, document) = crate::text_edit::runs::rewrite(
-                view.slide.ok_or_else(missing_record)?.bytes,
-                view.document.ok_or_else(missing_record)?,
-                persist_id,
-                id,
-                &|records| {
-                    crate::text_edit::runs::replace_run(records, range.clone(), text, limits)
-                },
-            )?;
-            Ok(Replacement { slide, document })
-        })?;
+        self.splice_text(target, persist_id, id, range.clone(), text)?;
         if range.is_empty() || *style != Default::default() {
             let end = range
                 .start
@@ -752,6 +744,32 @@ impl Transaction {
                 .ok_or_else(missing_record)?;
             self.style_range(target, None, range.start..end, style, range.is_empty())?;
         }
+        Ok(())
+    }
+
+    fn splice_text(
+        &mut self,
+        target: crate::text_edit::Target,
+        persist_id: u32,
+        id: u32,
+        range: std::ops::Range<usize>,
+        text: &str,
+    ) -> Result<()> {
+        let limits = crate::text_edit::runs::interaction_limits_for_source(self.source.limits());
+        let mut warnings = Vec::new();
+        self.stage_records(Some(target.slide()), true, |view| {
+            let (slide, document) = crate::text_edit::runs::splice(
+                view.slide.ok_or_else(missing_record)?.bytes,
+                view.document.ok_or_else(missing_record)?,
+                (persist_id, id),
+                range,
+                text,
+                limits,
+                (target.slide(), &mut warnings),
+            )?;
+            Ok(Replacement { slide, document })
+        })?;
+        self.animation_warnings.extend(warnings);
         Ok(())
     }
 

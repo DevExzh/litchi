@@ -131,3 +131,33 @@ fn existing_notes_can_keep_a_byte_atom_or_upgrade_to_unicode() {
         assert!(original.to_bytes().unwrap() == SOURCE);
     }
 }
+
+#[test]
+fn title_splices_count_the_full_atom_and_its_encoding() {
+    let bytes = include_bytes!("../../../test-data/ole/ppt/text_shapes.ppt");
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let shape = "/slide[1]/shape[1]";
+    let para = "/slide[1]/shape[1]/paragraph[1]";
+    let title = file
+        .get(shape)
+        .unwrap()
+        .view()
+        .text()
+        .unwrap()
+        .unwrap()
+        .encode_utf16()
+        .count();
+    for (path, kind, separator) in [(shape, "paragraph", 1), (para, "run", 0)] {
+        let add = |n| {
+            file.add(
+                path,
+                NewNode::wire(kind).prop(Key::wire("text"), text("字", n)),
+            )
+        };
+        assert_eq!(add(33_000).unwrap_err().code(), Code::LimitExceeded);
+        let limit = 32_767 - title - separator;
+        assert_eq!(add(limit + 1).unwrap_err().code(), Code::LimitExceeded);
+        add(limit).unwrap();
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}

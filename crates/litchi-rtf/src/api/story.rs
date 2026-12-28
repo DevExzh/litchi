@@ -1,5 +1,8 @@
 //! Borrowed semantic text-story views.
 
+mod index;
+pub(super) use index::Index;
+
 use crate::types::{
     Alignment, Formatting as RawFormat, Paragraph as RawParagraph, ParagraphFrame, StyleBlock,
     TextDirection, UnderlineStyle,
@@ -551,6 +554,12 @@ impl<'a> Run<'a> {
     #[must_use]
     pub const fn text(self) -> &'a str {
         self.text
+    }
+
+    /// Whether the character formatting of both runs is the same.
+    #[must_use]
+    pub fn same_format(self, other: Self) -> bool {
+        self.format().raw() == other.format().raw()
     }
 
     /// Read this run's local character formatting.
