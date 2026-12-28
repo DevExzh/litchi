@@ -23,6 +23,9 @@ const EMPTY: &str = "<w:p/>";
 /// from the section for every header and footer, and their declarations.
 const REFERENCES: usize = 64 * 1024;
 
+/// Space reserved per cell created by a table addition.
+pub(super) const CELL_BYTES: usize = 160;
+
 /// What an item adds to the main part, never too little. For the additions of
 /// ordinary text it is about twice what the writer needs.
 fn added(item: &BatchItem<'_>) -> AppendSize {
@@ -62,7 +65,7 @@ fn added(item: &BatchItem<'_>) -> AppendSize {
             },
         }
     }
-    let cells = rows.saturating_mul(cols).saturating_mul(160);
+    let cells = rows.saturating_mul(cols).saturating_mul(CELL_BYTES);
     AppendSize::at_most(
         characters,
         equals.saturating_add(names.saturating_mul(lines)),
@@ -115,8 +118,12 @@ fn import(main: usize, items: usize, stories: usize) -> usize {
 /// At least the history of a replay in either mode, without a look at the
 /// writer: no step keeps more than the main part before and after it.
 fn ceiling(items: &[BatchItem<'_>], ordinary: usize, stories: usize) -> usize {
-    let (mut main, mut spent) = (BLANK, 0_usize);
-    for item in &items[..ordinary] {
+    let (main, spent) = charge((BLANK, 0), &items[..ordinary]);
+    spent.saturating_add(import(main, items.len() - ordinary, stories))
+}
+
+fn charge((mut main, mut spent): (usize, usize), items: &[BatchItem<'_>]) -> (usize, usize) {
+    for item in items {
         let added = added(item).bytes();
         main = main.saturating_add(added);
         // See `Kind::Inserts`.
@@ -127,7 +134,32 @@ fn ceiling(items: &[BatchItem<'_>], ordinary: usize, stories: usize) -> usize {
             main.saturating_mul(2)
         });
     }
-    spent.saturating_add(import(main, items.len() - ordinary, stories))
+    (main, spent)
+}
+
+/// Charge the ordinary commands once. Commit each optional table only if
+/// the final story import still fits after it in both replay modes.
+pub(super) fn room_for_tables(out: &super::Out) -> impl FnMut(&[BatchItem<'_>]) -> bool + use<> {
+    let limits = SemanticLimits::default();
+    let (imports, bytes) = out
+        .docx_stories
+        .as_ref()
+        .map_or((0, 0), |s| (1 + usize::from(s.even), s.bytes()));
+    let mut room = limits
+        .max_operations()
+        .saturating_sub(out.items.len() + imports);
+    let mut current = charge((BLANK, 0), &out.items);
+    move |items| {
+        let (main, spent) = charge(current, items);
+        if items.len() > room
+            || spent.saturating_add(import(main, imports, bytes)) > limits.max_snapshot_bytes()
+        {
+            return false;
+        }
+        current = (main, spent);
+        room -= items.len();
+        true
+    }
 }
 
 /// How the replay commits an item.

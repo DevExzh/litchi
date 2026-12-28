@@ -1,14 +1,11 @@
 //! XLSX-only layout assignments. The ordinary sheet read table stays unchanged.
 
-use super::Xlsx;
 use super::spec::write_only;
-use super::write::Commit;
 use crate::format::workbook::settings::DIRECTION;
 use crate::registry::{Access, Constraint, Entry, Operation, Table};
-use crate::transaction::SemanticLimits;
 use crate::value::{Scalar, ValueType};
 use crate::{Code, Error, Props, Result};
-use litchi_core::FileFormat;
+use litchi_xlsx::page_setup::{Fit, Paper};
 use litchi_xlsx::{page_margins::PageMargin, workbook::settings::SheetLayout};
 
 #[derive(Clone, Copy)]
@@ -70,11 +67,82 @@ pub(super) const TABLE: Table<Setter, 15, 0> = Table::new(
     [],
 );
 
-fn admit(props: &Props<'_>) -> Result<SheetLayout> {
+pub(super) static PAGE: Table<usize, 2, 0> = Table::new(
+    [
+        Entry {
+            access: Access::SetAndAdd(0),
+            ..Entry::read(super::spec::print::DETAILS[0])
+        },
+        Entry {
+            access: Access::SetAndAdd(1),
+            ..Entry::read(super::spec::print::DETAILS[1])
+        },
+    ],
+    [],
+);
+
+#[derive(Default)]
+pub(super) struct Assignments {
+    pub layout: SheetLayout,
+    pub paper: Option<Paper>,
+    pub fit: Option<Option<(Fit, Fit)>>,
+}
+
+pub(super) fn take<'a>(props: Props<'a>) -> Result<(Assignments, Props<'a>)> {
+    let mut assignments = Assignments::default();
+    let mut rest = Props::new();
     let mut update = SheetLayout::default();
     let mut seen = [false; TABLE.readable().len()];
-    for (key, value) in props.iter() {
-        let (index, entry) = TABLE.resolve(key.as_str())?;
+    for (key, value) in props {
+        if let Some((_, entry)) = PAGE.lookup(key.as_str()) {
+            entry
+                .prepare(Operation::Set, &value, |index, v| {
+                    let bad = || {
+                        Error::new(
+                            Code::InvalidValue,
+                            "expected a paper code or fit dimensions such as 1x0",
+                        )
+                    };
+                    let duplicate = match (index, v) {
+                        (0, Some(Scalar::Int(n))) => assignments
+                            .paper
+                            .replace(
+                                Paper::new(n.try_into().map_err(|_| bad())?).map_err(|_| bad())?,
+                            )
+                            .is_some(),
+                        (1, Some(Scalar::Text(t))) => {
+                            let t = t.trim();
+                            let counts = if let Some((w, h)) = super::spec::print::fit(t) {
+                                Some((
+                                    Fit::try_from(w).map_err(|_| bad())?,
+                                    Fit::try_from(h).map_err(|_| bad())?,
+                                ))
+                            } else if t.eq_ignore_ascii_case("none") {
+                                None
+                            } else {
+                                crate::value::parse_bool(t)
+                                    .map_err(|_| bad())?
+                                    .then_some((Fit::ONE, Fit::ONE))
+                            };
+                            assignments.fit.replace(counts).is_some()
+                        },
+                        _ => return Err(bad()),
+                    };
+                    if duplicate {
+                        return Err(Error::new(
+                            Code::InvalidArgument,
+                            "duplicate worksheet print property",
+                        ));
+                    }
+                    Ok(())
+                })
+                .map_err(|e| e.with_property(key.into_owned()))?;
+            continue;
+        }
+        let Some((index, entry)) = TABLE.lookup(key.as_str()) else {
+            rest.push(key, value);
+            continue;
+        };
         if std::mem::replace(&mut seen[index], true) {
             return Err(Error::new(
                 Code::InvalidArgument,
@@ -82,6 +150,15 @@ fn admit(props: &Props<'_>) -> Result<SheetLayout> {
             )
             .with_property_wire(entry.spec.name));
         }
+        let inches;
+        let value = if matches!(entry.access, Access::Set(Setter::Margin(_)))
+            && let Some(n) = value.as_text().and_then(|s| s.strip_suffix("in"))
+        {
+            inches = crate::PropValue::Text(n.into());
+            &inches
+        } else {
+            &value
+        };
         entry.prepare(Operation::Set, value, |setter, v| {
             let invalid = || Error::new(Code::InvalidValue, "invalid worksheet layout value");
             match (setter, v) {
@@ -104,40 +181,6 @@ fn admit(props: &Props<'_>) -> Result<SheetLayout> {
             Ok(())
         })?;
     }
-    Ok(update)
-}
-
-impl Xlsx {
-    pub(super) fn set_layout(
-        &self,
-        positions: &[usize],
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<Commit> {
-        let update = admit(props).map_err(|e| e.with_format(FileFormat::Xlsx))?;
-        let maximum = limits.max_snapshot_bytes();
-        let source = self.editor_for_write_with_snapshot_limit(maximum)?;
-        let options = litchi_xlsx::EditOptions::default().with_max_retained_bytes(maximum);
-        let native = source.set_sheet_layout(positions, update, options)?;
-        let changed = native.diagnostics().changed();
-        let bytes = native.patch().retained_bytes();
-        let target = native.into_package();
-        let after = if changed {
-            self.adopt_workbook(target.clone())
-        } else {
-            self.clone()
-        };
-        let mut commit = Commit::from_metadata(
-            self,
-            after,
-            source,
-            target,
-            changed,
-            props.len(),
-            bytes,
-            maximum,
-        )?;
-        commit.check_settings_ownership = true;
-        Ok(commit)
-    }
+    assignments.layout = update;
+    Ok((assignments, rest))
 }

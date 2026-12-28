@@ -50,6 +50,7 @@ impl Props<'_> {
             && edit.size.is_none()
             && edit.bold.is_none()
             && edit.italic.is_none()
+            && edit.underline.is_none()
             && !edit
                 .attributes
                 .iter()
@@ -58,7 +59,19 @@ impl Props<'_> {
             return true;
         }
         let (file, paragraphs, inherited) = match &self.values {
-            PropValues::Run(_, resolved) => return resolved.scripts_agree(edit),
+            PropValues::Run(_, resolved) => {
+                // Admission already checked the displayed size. Compare the
+                // script sizes to the exact Western length, in its own unit.
+                if edit.size.is_some()
+                    && let Some(litchi_odf_common::value::LengthOrPercent::Length(size)) =
+                        resolved.size()
+                {
+                    let mut exact = edit.clone();
+                    exact.size = Some(size);
+                    return resolved.scripts_agree(&exact);
+                }
+                return resolved.scripts_agree(edit);
+            },
             PropValues::Object(object, Some(story), file, _) => {
                 (file, story.paragraphs(), shape_style(file, object))
             },

@@ -40,3 +40,53 @@ impl Ods {
         Ok((commit, paths))
     }
 }
+
+impl Ods {
+    pub(crate) fn insert_conditions(
+        &self,
+        parent: &PathArg<'_>,
+        items: &[crate::BatchItem<'_>],
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Vec<Path<'static>>)> {
+        use super::super::feature_write::{cf_element, feature_path, native, new_cf};
+        self.admit_edit()?;
+        let sheet = sheet_target(self, parent)? as u32;
+        let name = sheet_name(self, sheet)?;
+        let mut formats = Vec::with_capacity(items.len());
+        let mut shared = None;
+        let separate = || {
+            super::refusal(
+                super::Code::UnsupportedCapability,
+                "apply conditional formats individually",
+            )
+        };
+        for item in items {
+            let implied = item.kind.as_deref().and_then(cf_element);
+            let (format, style) = new_cf(
+                &name,
+                None,
+                implied,
+                item.props.as_ref().ok_or_else(separate)?,
+            )?;
+            if format.conditions().next().is_none() || shared.as_ref().is_some_and(|s| s != &style)
+            {
+                return Err(separate());
+            }
+            shared = Some(style);
+            formats.push(format);
+        }
+        let mut edit = self.leaf_edit()?;
+        let first = edit
+            .add_sheet_formats(&name, &formats, &shared.ok_or_else(separate)?)
+            .map_err(native)?;
+        let commit = finish(self, edit, items.len(), limits)?;
+        if commit.after.cache().calc_only.get().is_some() {
+            return Err(separate());
+        }
+        self.check_source()?;
+        let paths = (first..first + items.len())
+            .map(|i| feature_path(sheet, "cf", Some(i)))
+            .collect();
+        Ok((commit, paths))
+    }
+}

@@ -6,6 +6,7 @@
 //! registry has already admitted.
 
 pub(crate) mod character;
+mod shading;
 pub(super) mod table;
 pub(crate) mod text_effects;
 use character::Character;
@@ -568,34 +569,9 @@ impl Setter {
                 Ok(())
             },
             Self::ParagraphShading => {
-                paragraph.shading = text(value)?
-                    .map(|wire| {
-                        let mut fields = wire.split(';');
-                        let first = fields.next().unwrap_or_default();
-                        let (pattern, fill) = if let Some(fill) = fields.next() {
-                            (
-                                direct::ShadingPattern::from_xml(first)
-                                    .ok_or_else(|| invalid("unknown shading pattern"))?,
-                                fill,
-                            )
-                        } else {
-                            (direct::ShadingPattern::Clear, first)
-                        };
-                        let mut shading = direct::Shading::new(pattern);
-                        shading.fill = (!fill.is_empty()).then(|| hex(fill)).transpose()?;
-                        shading.color = fields
-                            .next()
-                            .filter(|value| !value.is_empty())
-                            .map(hex)
-                            .transpose()?;
-                        if fields.next().is_some() {
-                            return Err(invalid(
-                                "shading takes a pattern, fill and optional foreground",
-                            ));
-                        }
-                        Ok(shading)
-                    })
-                    .transpose()?;
+                let mut next = None;
+                shading::set(&mut next, text(value)?)?;
+                paragraph.shading = next;
                 Ok(())
             },
             Self::ParagraphShadingPattern | Self::ParagraphShadingCode => {
@@ -993,22 +969,8 @@ impl Setter {
                     .map_err(|_| invalid("invalid cell column span"))?;
                 Ok(())
             },
-            Self::ParagraphShadingFill => {
-                // An explicit shading pattern can override a table style
-                // even when the cell has no fill of its own.
-                if value.is_none()
-                    && cell
-                        .shading
-                        .is_none_or(|s| s.fill.is_none() && s.theme_fill.is_none())
-                {
-                    return Ok(());
-                }
-                let mut p = direct::Paragraph::default();
-                p.shading = cell.shading;
-                self.apply_paragraph(&mut p, value)?;
-                cell.shading = p.shading;
-                Ok(())
-            },
+            Self::ParagraphShading => character::set_shading(&mut cell.shading, value),
+            Self::ParagraphShadingFill => character::set_fill(&mut cell.shading, value),
             _ => {
                 let edge = text(value)?.map(parse_border).transpose()?;
                 if edge.is_none() && cell.borders.is_none() {

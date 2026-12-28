@@ -890,3 +890,24 @@ fn run_edits_beside_a_namespace_declared_through_a_reference_are_refused() {
         }
     }
 }
+
+#[test]
+fn table_extent_is_equal_only_when_the_grid_agrees() {
+    let table = "/slide[1]/table[1]";
+    for (key, old, new) in [
+        ("width", r#"cx="4724400""#, r#"cx="5400000""#),
+        ("height", r#"<a:tr h="609600">"#, "<a:tr>"),
+    ] {
+        for file in owners(&variant(old, new)) {
+            let value = reported(&file, table, key);
+            let resize = |file: &File| {
+                file.set(table, props! {Key::wire(key)=>value.as_str()})
+                    .unwrap()
+            };
+            let fixed = resize(&file);
+            assert!(fixed.to_bytes().unwrap() != file.to_bytes().unwrap());
+            assert_eq!(reported(&fixed, table, key), value);
+            assert!(resize(&fixed).to_bytes().unwrap() == fixed.to_bytes().unwrap());
+        }
+    }
+}

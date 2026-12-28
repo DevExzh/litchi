@@ -12,7 +12,7 @@ use std::ops::Range;
 
 mod dimensions;
 mod table;
-pub use dimensions::{Layout, Resize};
+pub use dimensions::{FormulaResult, Layout, Line, OutdatedResult, Resize, ResultCell};
 mod page;
 mod pivot;
 pub(crate) mod print;
@@ -62,19 +62,30 @@ pub struct Change {
 pub struct Edit {
     staged: Staged,
     options: EditOptions,
+    /// Formulas that need a new result, in tab, row and column order.
+    outdated: Vec<OutdatedResult>,
+    /// Worksheets and tables whose records were copied without reading them fully.
+    copied: Vec<litchi_opc::PackURI>,
 }
 
 impl crate::Package {
     /// Start an edit of worksheet settings with a retained-payload ceiling.
     pub fn edit_worksheet_settings_with_options(&self, options: EditOptions) -> Result<Edit> {
-        Ok(Edit {
-            staged: Staged::of_package(self)?,
-            options,
-        })
+        Ok(Edit::over(Staged::of_package(self)?, options))
     }
 }
 
 impl Edit {
+    /// Continue an edit whose parts are staged already.
+    fn over(staged: Staged, options: EditOptions) -> Self {
+        Self {
+            staged,
+            options,
+            outdated: Vec::new(),
+            copied: Vec::new(),
+        }
+    }
+
     /// Change one worksheet's settings, maintaining the binary index and preserving unrelated records.
     pub fn set(&mut self, sheet: usize, change: &Change) -> Result<()> {
         if change.print_area.is_some() {
@@ -464,9 +475,23 @@ impl Edit {
 
     /// Publish the settings and the reversible change.
     pub fn commit(self) -> Result<Commit> {
-        Ok(Commit::new(self.staged.commit_with_snapshot_limit(
-            self.options.max_snapshot_bytes_value(),
-        )?))
+        if !self.outdated.is_empty() {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedOperation,
+                "commit worksheet edit",
+                "store the outdated formula results first",
+            ));
+        }
+        let (package, patch) = self
+            .staged
+            .commit_with_snapshot_limit(self.options.max_snapshot_bytes_value())?;
+        if !self.copied.is_empty() {
+            crate::cell_values::workbook::validate_rewritten(
+                package.projection()?.as_ref(),
+                &self.copied,
+            )?;
+        }
+        Ok(Commit::new((package, patch)))
     }
 }
 
