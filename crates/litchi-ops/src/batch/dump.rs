@@ -1212,6 +1212,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
                     rtf::objects::append(out, file, "/body");
                     rtf::stories::append(out, file, &doc)?;
                 }
+                rtf::properties(out, root, file)?;
             }
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
