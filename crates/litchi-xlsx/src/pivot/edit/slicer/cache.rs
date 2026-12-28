@@ -94,9 +94,29 @@ pub(super) fn connect(
         escape(&table.name),
         items.len()
     );
-    let mut selected = vec![true; items.len()];
-    if let Some(pivot_field) = table.definition.list("pivotFields").get(index) {
-        for item in pivot_field.list("items") {
+    // A single page selection indexes the displayed item list. Its x
+    // attribute indexes sharedItems, whose order is independent.
+    let definition = &table.definition;
+    let field_items = definition
+        .list("pivotFields")
+        .get(index)
+        .ok_or_else(|| unsupported("field", "missing pivot field"))?
+        .list("items");
+    let page = definition
+        .list("pageFields")
+        .iter()
+        .find(|p| p.number("fld") == Some(index as u32))
+        .and_then(|p| p.number("item"));
+    let mut selected = vec![page.is_none(); items.len()];
+    if let Some(i) = page {
+        let x = field_items
+            .get(i as usize)
+            .and_then(|e| e.number("x"))
+            .and_then(|x| selected.get_mut(x as usize))
+            .ok_or_else(|| unsupported("field", "invalid pivot page selection"))?;
+        *x = true;
+    } else {
+        for item in field_items {
             if let Some(x) = item.number("x").and_then(|x| selected.get_mut(x as usize)) {
                 *x = !item.flag("h", false);
             }

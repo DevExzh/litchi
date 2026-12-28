@@ -16,7 +16,7 @@ fn add(props: &str) -> String {
 }
 
 /// The file with the text of some parts replaced.
-fn edited(file: &File, edits: &[(&str, &dyn Fn(String) -> String)]) -> File {
+pub(super) fn edited(file: &File, edits: &[(&str, &dyn Fn(String) -> String)]) -> File {
     let bytes = file.to_bytes().unwrap();
     let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
     for (name, edit) in edits {

@@ -234,3 +234,35 @@ fn existing_names_and_missing_fields_blame_the_input_key() {
     warns(&file, "tableName", "Other");
     warns(&file, "style", "CustomStyle");
 }
+
+fn page_slicer(item: &str, hidden: bool) -> String {
+    let file = run(&sales(), &format!("[{PIVOT}]"));
+    let file = markup::edited(
+        &file,
+        &[("/xl/pivotTables/pivotTable1.xml", &|xml| {
+            let mut xml = xml.replace("<pageField ", &format!("<pageField {item} "));
+            if hidden {
+                let i = xml.find("axis=\"axisPage\"").unwrap();
+                xml.replace_range(i.., &xml[i..].replacen("<item x=", "<item h=\"1\" x=", 1));
+            }
+            xml
+        })],
+    );
+    let file = run(&file, &format!("[{}]", ADD.replace("region", "Channel")));
+    part(&file, "/xl/slicerCaches/slicerCache1.xml")
+}
+
+#[test]
+fn page_item_is_an_index_into_the_pivot_items() {
+    // The pivot lists Online (cache index one) before Retail.
+    let xml = page_slicer("item=\"0\"", false);
+    assert!(
+        xml.contains(r#"<i x="1" s="1"/>"#) && xml.contains(r#"<i x="0" s="0"/>"#),
+        "{xml}"
+    );
+    let hidden = page_slicer("hier=\"-1\"", true);
+    assert!(
+        hidden.contains(r#"<i x="1" s="0"/>"#) && hidden.contains(r#"<i x="0" s="1"/>"#),
+        "{hidden}"
+    );
+}
