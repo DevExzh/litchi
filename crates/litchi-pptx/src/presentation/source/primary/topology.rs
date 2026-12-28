@@ -108,8 +108,13 @@ impl Patch {
         )?))
     }
 
-    pub(super) fn apply(&self, package: &Package, shape_removals: bool) -> Result<Package> {
-        apply(package, &self.data, shape_removals)
+    pub(super) fn apply(
+        &self,
+        package: &Package,
+        shape_removals: bool,
+        local_only: bool,
+    ) -> Result<Package> {
+        apply(package, &self.data, shape_removals, local_only)
     }
 }
 
@@ -2208,7 +2213,12 @@ fn data_matches_plan(data: &Data, plan: &PatchPlan) -> bool {
 /// Apply a v3 structural patch to a source package.  The current effective
 /// state is checked first, then the target is rebuilt as one typed topology;
 /// no output ZIP or eager fallback owner is created.
-pub(super) fn apply(package: &Package, data: &Data, shape_removals: bool) -> Result<Package> {
+fn apply(
+    package: &Package,
+    data: &Data,
+    shape_removals: bool,
+    local_only: bool,
+) -> Result<Package> {
     package.check()?;
     let (current, _current_retention) = effective_state_with_retention(package)?;
     if !state_equal(&current, &data.before) {
@@ -2233,12 +2243,11 @@ pub(super) fn apply(package: &Package, data: &Data, shape_removals: bool) -> Res
     // during replay. Direct edit removal still passes `false, false` above.
     validate_changes_against_effective(
         package,
-        &data.changes,
-        &data.dependents,
+        data,
         &mut retained,
         allows_empty_result,
-        true,
         shape_removals,
+        local_only,
     )?;
     validate_dependents_against_effective(package, data, &mut retained)?;
     if data.before.topology_digest == data.after.topology_digest
@@ -3249,15 +3258,14 @@ fn package_as_physical(package: &Package) -> Result<Package> {
 
 fn validate_changes_against_effective(
     package: &Package,
-    changes: &[Change],
-    dependents: &[Dependent],
+    data: &Data,
     retained: &mut Retention,
     allows_empty_result: bool,
-    allows_unrelated_opaque_targets: bool,
     shape_removals: bool,
+    local_only: bool,
 ) -> Result<()> {
     let mut seen = HashSet::new();
-    for change in changes {
+    for change in data.changes.iter() {
         if !seen.insert(change.key.clone()) {
             return Err(Error::PatchConflict);
         }
@@ -3277,14 +3285,21 @@ fn validate_changes_against_effective(
             _ => return Err(Error::PatchConflict),
         }
         match (&change.before, &change.after) {
-            (Some(before), Some(after)) => {
+            // An earlier batch item may have inserted this slide. For an
+            // in-memory edit its checked image is as authoritative as a
+            // restored slide. Decoded patches always require the pair proof.
+            (Some(before), Some(after))
+                if !local_only
+                    || package.physical.contains_key(&change.key)
+                    || before.relationships != after.relationships =>
+            {
                 if before.relationships != after.relationships {
                     validate_relationship_delta(
                         package,
                         &change.key.part_uri,
                         before,
                         after,
-                        dependents,
+                        &data.dependents,
                     )?;
                 }
                 let semantic =
@@ -3299,7 +3314,7 @@ fn validate_changes_against_effective(
                     semantic.transition(),
                 )?;
             },
-            (None, Some(after)) => {
+            (_, Some(after)) => {
                 crate::source_limits::validate_xml_limits(
                     after.xml.as_slice(),
                     package.owner.limits,
@@ -3315,12 +3330,9 @@ fn validate_changes_against_effective(
                     semantic.transition(),
                 )?;
             },
-            (Some(_), None) => validate_removal_admission(
-                package,
-                &change.key,
-                allows_empty_result,
-                allows_unrelated_opaque_targets,
-            )?,
+            (Some(_), None) => {
+                validate_removal_admission(package, &change.key, allows_empty_result, true)?
+            },
             _ => {},
         }
     }

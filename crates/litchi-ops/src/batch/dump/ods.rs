@@ -196,7 +196,7 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
             &mut out.items,
             &mut ranks,
             true,
-            &history,
+            &|items, _| history(items),
             &mut |_, rank, item| {
                 let (sheet, index) = owners[rank as usize - 1];
                 let name = item

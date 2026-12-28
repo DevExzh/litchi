@@ -253,7 +253,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 );
             let range_write_only = element.name() == "range" && name != "merge";
             let dimension = matches!(element.name(), "row" | "column");
-            let payload = payload || dimension && matches!(name, "outline" | "autofit");
+            let payload =
+                payload || dimension && matches!(name, "outline" | "autofit" | "cols" | "name");
             assert_eq!(
                 property.get(),
                 !(payload
@@ -283,7 +284,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                             || name.starts_with("calc.")
                             || name.starts_with("theme.color.")
                             || name.starts_with("theme.font.")))
-                    || (dimension && !matches!(name, "customWidth" | "customHeight"))
+                    || (dimension
+                        && !matches!(name, "customWidth" | "customHeight" | "cols" | "name"))
                     || (element.name() == "cell" && matches!(name, "link" | "tooltip" | "display"))
                     || (element.name() == "namedrange" && matches!(name, "ref" | "comment"))
                     || (element.name() == "cell"
@@ -304,6 +306,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             assert_eq!(
                 property.add(),
                 sheet_add
+                    || (dimension
+                        && matches!(name, "height" | "width" | "hidden" | "cols" | "name"))
                     || (element.name() == "cell"
                         && (CELL_WRITES.contains(&name)
                             || matches!(name, "link" | "tooltip" | "display" | "ref" | "merge"))),
