@@ -106,8 +106,18 @@ pub(in crate::format::pptx) fn grid_matches(
         }
     } else {
         let index = table.table_index()?;
-        for i in 0..index.row_count()? {
-            total += i128::from(index.row_height(i)?.unwrap_or(super::TABLE_ROW_HEIGHT));
+        let rows = index.row_count()?;
+        let mut explicit = rows != 0;
+        for i in 0..rows {
+            let height = index.row_height(i)?;
+            explicit &= height.is_some_and(|h| h > 0);
+            total += i128::from(height.unwrap_or(super::TABLE_ROW_HEIGHT));
+        }
+        // A content placeholder can be taller than the stored row minima.
+        // Reapplying its displayed height must not distribute that extra
+        // space over rows that already have their own heights.
+        if explicit && total < i128::from(extent) && table.handle.view().placeholder().is_some() {
+            return Ok(true);
         }
     }
     Ok(total == i128::from(extent))
