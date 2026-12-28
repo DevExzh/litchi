@@ -185,6 +185,7 @@ mod tests {
             item.props = Some(
                 Props::new()
                     .with(Key::wire("text"), format!("Text {i}"))
+                    .with(Key::wire("name"), format!("{} {i}", "Caption".repeat(20)))
                     .with(Key::wire("x"), format!("{}cm", i % 20))
                     .with(Key::wire("y"), format!("{}cm", i / 50))
                     .with(Key::wire("width"), "2cm")

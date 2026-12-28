@@ -311,6 +311,7 @@ fn consecutive_shapes_end_before_a_different_drawing() {
         let a = f.batch(&items, BatchMode::Atomic).unwrap();
         assert_eq!(a.diagnostics().commits(), 2);
         let b = f.batch(&items, BatchMode::BestEffort).unwrap();
+        assert_eq!(b.diagnostics().commits(), 2);
         assert_eq!(a.value().len(), 17);
         for (x, y) in a.value().iter().zip(b.value()) {
             let (litchi_ops::ItemResult::Applied(x), litchi_ops::ItemResult::Applied(y)) = (x, y)
@@ -419,7 +420,7 @@ fn omitted_zoom_names_its_slide() {
 
 #[test]
 fn a_zoom_yields_to_the_last_shape_when_history_is_tight() {
-    // Each separate append retains both versions of the first box. The
+    // Each linked box retains both versions of the first box. The
     // ordinary items fit just below the 256 MiB snapshot limit. Rewriting
     // the slide once more for the zoom would take them over it.
     let mut shape = BatchItem::new("add");
@@ -429,19 +430,24 @@ fn a_zoom_yields_to_the_last_shape_when_history_is_tight() {
         ("width", "2cm"),
         ("height", "1cm"),
         ("text", "caption"),
+        ("link", "https://example.org/"),
     ]));
     let mut items = vec![shape; 65];
-    items[0].props = Some(
-        Props::from_wire([("width", "2cm"), ("height", "1cm")])
-            .with(Key::wire("text"), "x".repeat(2_050_000)),
-    );
+    items[0].props = Some(Props::from_wire([
+        ("width", "2cm"),
+        ("height", "1cm"),
+        ("text", "lead"),
+    ]));
     let mut zoom = BatchItem::new("add");
     zoom.parent = Some(SOURCE.into());
     zoom.kind = Some("zoom".into());
     zoom.props = Some(Props::from_wire([("target", 2)]));
     items.push(zoom);
     let deck = deck().batch(items, BatchMode::Atomic).unwrap();
-    let dump = deck.file().dump().unwrap();
+    let file = rewrite_slide(deck.file(), 1, |xml| {
+        xml.replace(">lead<", &format!(">{}<", "x".repeat(2_050_000)))
+    });
+    let dump = file.dump().unwrap();
     assert!(
         dump.warnings()
             .iter()
@@ -468,9 +474,7 @@ fn a_zoom_yields_to_the_last_shape_when_history_is_tight() {
                 .unwrap(),
             "caption"
         );
-        if mode == BatchMode::BestEffort {
-            assert!(replay.diagnostics().snapshot_bytes() > 250 * 1024 * 1024);
-        }
+        assert!(replay.diagnostics().snapshot_bytes() > 250 * 1024 * 1024);
     }
 }
 #[test]

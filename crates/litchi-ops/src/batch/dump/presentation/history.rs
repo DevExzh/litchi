@@ -163,24 +163,20 @@ fn joins(item: &BatchItem<'_>) -> bool {
 }
 
 /// How full a replay of `items` makes the history or the fullest slide, in
-/// bytes of the history limit. In best effort each item is an edit of its
-/// own. An atomic replay joins consecutive shapes, and the animations of a
-/// slide.
+/// bytes of the history limit. Consecutive shapes share an edit in both
+/// modes. The table estimate still allows for individual best-effort edits.
 ///
 /// Only the next drawing reads the strings of a slide. A replay that
 /// `stopped` was at such a drawing.
 pub(super) fn weigh(items: &mut dyn Iterator<Item = &BatchItem<'static>>, replay: Replay) -> usize {
-    estimate(items, replay, false).most
+    estimate(items, replay, false)
 }
 
-/// A replay keeps both versions of each changed part. Track the guaranteed
-/// cost of named boxes as well: a best-effort prefix already over budget
-/// cannot be made to fail by the zooms that follow it.
+/// The slide and relationship parts retained by successive edits.
 #[derive(Default)]
 struct Retained {
     size: Size,
     relationships: usize,
-    plain: usize,
     created: bool,
     preview: bool,
 }
@@ -199,42 +195,16 @@ fn escaped(text: &str) -> usize {
     text.len() + 5 * text.bytes().filter(|c| b"&<>\"'\t\r\n".contains(c)).count()
 }
 
-/// For ordinary rectangular boxes the writer emits 433 fixed bytes, at
-/// most 10 digits of ID, four signed coordinates of up to 15 bytes each,
-/// and an end mark for an empty paragraph. Count the variable strings
-/// directly instead of doubling the general format estimate.
-fn plain_box(item: &BatchItem<'_>) -> Option<usize> {
-    let name = property(item, "name")?.as_text()?;
-    for (key, value) in item.props.as_ref()?.iter() {
-        match key.as_str() {
-            "name" | "x" | "y" | "width" | "height" | "wrap" | "text" => {},
-            "geometry" if value.as_text() == Some("rect") => {},
-            "fill" if value.as_text() == Some("none") => {},
-            _ => return None,
-        }
-    }
-    let text = property(item, "text")
-        .and_then(|v| v.as_text())
-        .unwrap_or_default();
-    Some(505 + escaped(name) + escaped(text) + 15 * usize::from(text.is_empty()))
-}
-
-struct Estimate {
-    most: usize,
-    least: usize,
-}
-
 pub(super) fn zoom_trials(items: &[BatchItem<'static>]) -> crate::batch::dump::trial::Uncertain {
     let needs = |mode| {
-        let estimate = estimate(
+        over(estimate(
             &mut items.iter(),
             Replay {
                 mode,
                 stopped: false,
             },
             true,
-        );
-        over(estimate.most) && !over(estimate.least)
+        ))
     };
     crate::batch::dump::trial::Uncertain {
         atomic: needs(BatchMode::Atomic),
@@ -248,11 +218,11 @@ fn estimate(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
     Replay { mode, stopped }: Replay,
     bound: bool,
-) -> Estimate {
+) -> usize {
     const REL: usize = 224;
     let atomic = mode == BatchMode::Atomic;
     let mut slides = Vec::<Retained>::new();
-    let (mut history, mut least, mut fullest, mut copied) = (0usize, 0usize, 0usize, 0);
+    let (mut history, mut fullest, mut copied) = (0usize, 0usize, 0);
     let mut joined = false;
     let mut animated = 0;
     let mut preview = false;
@@ -260,7 +230,7 @@ fn estimate(
     let mut parts = 0;
     let reserve = if bound { 2 } else { 1 };
     for item in items {
-        let join = atomic && joins(item);
+        let join = (atomic || bound) && joins(item) && property(item, "zorder").is_none();
         let before = if joined && join { 0 } else { 2 };
         joined = join;
         let mut added = size(item, &mut copied);
@@ -344,17 +314,7 @@ fn estimate(
             continue;
         }
         if bound {
-            if kind == Some("shape")
-                && let Some(bytes) = plain_box(item)
-            {
-                added.xml = bytes;
-                if !atomic {
-                    least = least.saturating_add(400 + 2 * slide.plain);
-                    slide.plain += 400;
-                }
-            } else {
-                added.xml = added.xml.saturating_mul(2);
-            }
+            added.xml = added.xml.saturating_mul(2);
             added.strings = added.strings.saturating_mul(2);
             if let Some(link) = property(item, "link") {
                 let bytes = REL + link.as_text().map_or(0, escaped);
@@ -379,10 +339,7 @@ fn estimate(
     if atomic && parts > litchi_pptx::opened::Limits::DEFAULT.max_parts() {
         history = usize::MAX;
     }
-    Estimate {
-        most: history.max(fullest.saturating_mul(SHARE)),
-        least,
-    }
+    history.max(fullest.saturating_mul(SHARE))
 }
 
 /// Whether `weight` can come near a limit. The rest leaves room for what the
