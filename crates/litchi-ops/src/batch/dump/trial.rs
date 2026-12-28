@@ -47,12 +47,12 @@ pub(super) type Weigh<'a> =
     &'a dyn Fn(&mut dyn Iterator<Item = &BatchItem<'static>>, Replay) -> usize;
 
 /// Which replay modes still need a decision after the format's bounds.
-pub(super) struct Modes {
+pub(super) struct Uncertain {
     pub(super) atomic: bool,
     pub(super) best_effort: bool,
 }
 
-impl From<bool> for Modes {
+impl From<bool> for Uncertain {
     fn from(near: bool) -> Self {
         Self {
             atomic: near,
@@ -85,14 +85,28 @@ impl From<bool> for Modes {
 /// Without its optional items a dump is what it is without this function, and
 /// is not tried again. That is also the result if the trials take too much
 /// work, so optional items are only kept after a replay took them.
+/// Returns true only if the final commands passed in every mode tried.
 pub(super) fn settle(
     format: FileFormat,
     items: &mut Items,
     ranks: &mut Vec<u32>,
-    near: impl Into<Modes>,
+    near: impl Into<Uncertain>,
     weigh: Weigh<'_>,
     omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
-) {
+) -> bool {
+    settle_with(format, items, ranks, near, false, weigh, omit)
+}
+
+/// A strict trial also checks the required sequence before returning it.
+pub(super) fn settle_with(
+    format: FileFormat,
+    items: &mut Items,
+    ranks: &mut Vec<u32>,
+    near: impl Into<Uncertain>,
+    strict: bool,
+    weigh: Weigh<'_>,
+    omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
+) -> bool {
     let limits = SemanticLimits::default();
     let mut kept = ranks.iter().filter(|rank| **rank != 0).count();
     let room = limits.max_operations().saturating_sub(items.len() - kept);
@@ -101,23 +115,30 @@ pub(super) fn settle(
         cut(items, ranks, kept, omit);
     }
     let near = near.into();
-    if !(near.atomic || near.best_effort) || kept == 0 {
-        return;
+    if !(near.atomic || near.best_effort) || (kept == 0 && !strict) {
+        return false;
     }
-    try_replays(format, items, ranks, near, weigh, omit, kept);
+    try_replays(format, items, ranks, near, strict, weigh, omit, kept)
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the part of `settle_with` that does not depend on the type of `near`"
+)]
 fn try_replays(
     format: FileFormat,
     items: &mut Items,
     ranks: &mut Vec<u32>,
-    near: Modes,
+    near: Uncertain,
+    strict: bool,
     weigh: Weigh<'_>,
     omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
     mut kept: usize,
-) {
+) -> bool {
     let limits = SemanticLimits::default();
-    let Ok(blank) = create(format) else { return };
+    let Ok(blank) = create(format) else {
+        return false;
+    };
     let all = |mode| {
         let stopped = false;
         weigh(&mut items.iter(), Replay { mode, stopped })
@@ -137,12 +158,17 @@ fn try_replays(
         weigh,
         work: 0,
         required: [None, None],
+        strict,
+        clean: false,
     };
     let mut first = true;
     for margin in MARGINS.into_iter().map(Some).chain([None]) {
         let Some(refusal) = trials.refused(items, ranks) else {
-            return;
+            return trials.clean;
         };
+        if kept == 0 {
+            return false;
+        }
         let spent = trials.work > WORK * limits.max_snapshot_bytes();
         kept = match (margin, refusal) {
             (None, _) | (_, Refusal::Always) => 0,
@@ -182,10 +208,11 @@ fn try_replays(
         };
         cut(items, ranks, kept, omit);
         if kept == 0 {
-            return;
+            return strict && trials.refused(items, ranks).is_none();
         }
         first = false;
     }
+    false
 }
 
 /// Keep the optional items of the first `kept` ranks.
@@ -232,6 +259,8 @@ struct Trials<'a> {
     /// Whether the required items alone stay within the limits, atomically and
     /// in best effort.
     required: [Option<bool>; 2],
+    strict: bool,
+    clean: bool,
 }
 
 impl Trials<'_> {
@@ -244,7 +273,16 @@ impl Trials<'_> {
             let items = items.iter().zip(ranks);
             items.filter(|(_, rank)| **rank == 0).map(|(item, _)| item)
         };
+        self.clean = true;
         for mode in self.modes.into_iter().flatten() {
+            if self.strict {
+                let at = match replay(&self.blank, &mut items.iter(), mode) {
+                    Ok(failed) if failed.is_empty() => continue,
+                    Ok(failed) => failed.first().copied(),
+                    Err(at) => at,
+                };
+                return Some(Refusal::At(mode, at));
+            }
             let slot = usize::from(mode == BatchMode::BestEffort);
             let stopped = false;
             // Where even these stop, a replay of all items would be in vain.
@@ -258,9 +296,12 @@ impl Trials<'_> {
             }
             if self.required[slot] != Some(false) {
                 let at = match replay(&self.blank, &mut items.iter(), mode) {
-                    Ok(failed) => match failed.into_iter().find(|&at| ranks[at] != 0) {
-                        None => continue,
-                        at => at,
+                    Ok(failed) => {
+                        self.clean &= failed.is_empty();
+                        match failed.into_iter().find(|&at| ranks[at] != 0) {
+                            None => continue,
+                            at => at,
+                        }
                     },
                     Err(at) => {
                         // The DOCX import follows a completed prefix. When
@@ -291,12 +332,56 @@ impl Trials<'_> {
                     return Some(Refusal::At(mode, at));
                 }
             }
+            self.clean = false;
             if mode == BatchMode::Atomic {
                 return Some(Refusal::Always);
             }
         }
         None
     }
+}
+
+/// The modes in which the original commands can be replayed. A more
+/// compact encoding may gain a mode, but no addition may lose one.
+#[cfg(feature = "xlsx")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Modes {
+    Atomic,
+    BestEffort,
+    Both,
+}
+
+#[cfg(feature = "xlsx")]
+impl Modes {
+    pub(super) fn of(format: FileFormat, items: &[BatchItem<'static>]) -> Option<Self> {
+        let blank = create(format).ok()?;
+        match (
+            passes(&blank, items, BatchMode::Atomic),
+            passes(&blank, items, BatchMode::BestEffort),
+        ) {
+            (true, true) => Some(Self::Both),
+            (true, false) => Some(Self::Atomic),
+            (false, true) => Some(Self::BestEffort),
+            (false, false) => None,
+        }
+    }
+
+    pub(super) fn accepts(self, format: FileFormat, items: &[BatchItem<'static>]) -> bool {
+        create(format).is_ok_and(|blank| {
+            (self == Self::BestEffort || passes(&blank, items, BatchMode::Atomic))
+                && (self == Self::Atomic || passes(&blank, items, BatchMode::BestEffort))
+        })
+    }
+}
+
+#[cfg(feature = "xlsx")]
+fn passes(blank: &File, items: &[BatchItem<'static>], mode: BatchMode) -> bool {
+    replay(blank, &mut items.iter(), mode).is_ok_and(|failed| failed.is_empty())
+}
+
+#[cfg(feature = "xlsx")]
+pub(super) fn accepts(format: FileFormat, items: &[BatchItem<'static>]) -> bool {
+    Modes::Both.accepts(format, items)
 }
 
 /// Whether a new file takes the items in one step without reaching a limit.
@@ -445,6 +530,26 @@ mod tests {
     }
 }
 
+#[cfg(all(test, feature = "xlsx"))]
+#[test]
+fn a_failed_required_sequence_needs_another_plan() {
+    let mut item = BatchItem::new("set");
+    item.path = Some("/sheet[9]/A1".into());
+    item.props = Some(crate::Props::from_wire([("value", "1")]));
+    let mut items = vec![item.clone(), item];
+    assert!(Modes::of(FileFormat::Xlsx, &items).is_none());
+    assert!(!settle_with(
+        FileFormat::Xlsx,
+        &mut items,
+        &mut vec![0, 1],
+        true,
+        true,
+        &|i, _| i.count(),
+        &mut |_, _, _| {}
+    ));
+    assert_eq!(items.len(), 1);
+}
+
 #[cfg(all(test, feature = "docx"))]
 #[test]
 fn a_refused_docx_prefix_needs_no_second_replay() {
@@ -460,6 +565,8 @@ fn a_refused_docx_prefix_needs_no_second_replay() {
         weigh: &|_, _| 1,
         work: 0,
         required: [None, None],
+        strict: false,
+        clean: false,
     };
     REPLAYS.set(0);
     assert!(trials.refused(&items, &ranks).is_none());
@@ -480,7 +587,7 @@ fn only_the_uncertain_docx_mode_runs() {
             FileFormat::Docx,
             &mut items,
             &mut vec![0, 1],
-            Modes {
+            Uncertain {
                 atomic: mode == BatchMode::Atomic,
                 best_effort: mode == BatchMode::BestEffort,
             },
