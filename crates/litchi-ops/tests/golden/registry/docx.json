@@ -10861,6 +10861,12 @@
           "set": true,
           "get": true
         },
+        "preset": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
         "catAxisVisible": {
           "type": "bool",
           "add": true,
@@ -12164,6 +12170,126 @@
           "get": true
         },
         "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "nativePath": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "revision.beforeLost": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "paraMarkDel.author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "paraMarkDel.date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "paraMarkDel.id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "paraMarkIns.author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "paraMarkIns.date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "paraMarkIns.id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sectPrChange.author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sectPrChange.date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "sectPrChange.id": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tblPrChange.author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tblPrChange.date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tblPrChange.id": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tcPrChange.author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tcPrChange.date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "tcPrChange.id": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trPrChange.author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trPrChange.date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trPrChange.id": {
           "type": "string",
           "add": false,
           "set": false,

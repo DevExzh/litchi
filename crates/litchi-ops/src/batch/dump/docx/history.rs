@@ -6,7 +6,8 @@
 //! looks at the length of the properties, then one with the conditions and the
 //! markup of the append code. Only where they pass the limit do the items run
 //! once in the mode concerned.
-use super::super::BatchItem;
+use super::super::{BatchItem, trial};
+use super::Selection;
 use crate::batch::execute::{BatchOp, Verb, admit};
 use crate::batch::{BatchMode, ItemResult};
 use crate::format::docx::append::{Item, cell::Cell};
@@ -141,21 +142,24 @@ fn charge((mut main, mut spent): (usize, usize), items: &[BatchItem<'_>]) -> (us
 
 /// Charge the ordinary commands once. Commit each optional table only if
 /// the final story import still fits after it in both replay modes.
-pub(super) fn room_for_tables(out: &super::Out) -> impl FnMut(&[BatchItem<'_>]) -> bool + use<> {
+/// Only a table that would fit without the import can justify a retry.
+pub(super) fn room_for_tables(
+    out: &super::Out,
+) -> impl FnMut(&[BatchItem<'_>], &mut bool) -> bool + use<> {
     let limits = SemanticLimits::default();
     let (imports, bytes) = out
         .docx_stories
         .as_ref()
         .map_or((0, 0), |s| (1 + usize::from(s.even), s.bytes()));
-    let mut room = limits
-        .max_operations()
-        .saturating_sub(out.items.len() + imports);
+    let mut room = limits.max_operations().saturating_sub(out.items.len());
     let mut current = charge((BLANK, 0), &out.items);
-    move |items| {
+    move |items, displaced| {
         let (main, spent) = charge(current, items);
-        if items.len() > room
+        if items.len() + imports > room
             || spent.saturating_add(import(main, imports, bytes)) > limits.max_snapshot_bytes()
         {
+            *displaced |= items.len() <= room
+                && spent.saturating_add(import(main, 0, 0)) <= limits.max_snapshot_bytes();
             return false;
         }
         current = (main, spent);
@@ -189,6 +193,66 @@ struct Step {
     least: usize,
 }
 
+/// The table writer creates a grid and an empty paragraph in every cell.
+/// In a new document the default widths have at most four decimal digits.
+/// Recurring single-property edits then add just their own markup.
+fn table_markup(item: &BatchItem<'_>) -> Option<usize> {
+    use crate::{Key, PropValue};
+    let props = item.props.as_ref()?;
+    if is(item, &["table"]) && props.len() == 2 {
+        let count = |key| match props.get(Key::wire(key))? {
+            PropValue::Int(n) => usize::try_from(*n).ok(),
+            _ => None,
+        };
+        let (rows, cols) = (count("rows")?, count("cols")?);
+        let cell = r#"<w:tc><w:tcPr><w:tcW w:w="9360" w:type="dxa"/></w:tcPr><w:p/></w:tc>"#;
+        let grid = r#"<w:gridCol w:w="9360"/>"#;
+        let row = cell
+            .len()
+            .checked_mul(cols)?
+            .checked_add("<w:tr></w:tr>".len())?;
+        return 1024usize
+            .checked_add(grid.len().checked_mul(cols)?)?
+            .checked_add(row.checked_mul(rows)?);
+    }
+    if item.command == "set" && props.len() == 1 && item.path.as_deref()?.contains("/tc[") {
+        if let Some(value) = props.get(Key::wire("valign"))
+            && matches!(value.as_text(), Some("center" | "top" | "bottom"))
+        {
+            return Some(r#"<w:vAlign w:val="center"/>"#.len());
+        }
+        if matches!(props.get(Key::wire("snapToGrid")), Some(PropValue::Bool(_))) {
+            return Some(
+                r#"<w:p><w:pPr><w:snapToGrid w:val="0"/></w:pPr></w:p>"#.len() - EMPTY.len(),
+            );
+        }
+    }
+    None
+}
+
+fn steps(items: &[BatchItem<'_>]) -> Vec<Step> {
+    let mut formatted = None;
+    items
+        .iter()
+        .map(|item| {
+            let mut step = Step::read(item);
+            // The first run can turn <w:p/> into a pair of tags unless a
+            // preceding paragraph edit has already paid for the end tag.
+            if is(item, &["run"])
+                && item.parent.as_deref() != formatted
+                && item
+                    .parent
+                    .as_deref()
+                    .is_some_and(|path| path.contains("/tc["))
+            {
+                step.most = step.most.plus(AppendSize::at_most(0, 0, EMPTY.len()));
+            }
+            formatted = item.path.as_deref();
+            step
+        })
+        .collect()
+}
+
 impl Step {
     /// The conditions and the markup of the append code itself: [`Item`] and
     /// [`Cell`] decide what joins a run, and the size is that of the native
@@ -201,7 +265,8 @@ impl Step {
             least: 0,
         };
         if !is(item, &["paragraph", "run"]) {
-            step.most = added(item);
+            step.most =
+                table_markup(item).map_or_else(|| added(item), |n| AppendSize::at_most(0, 0, n));
             return step;
         }
         step.kind = Kind::Inserts;
@@ -326,21 +391,76 @@ fn least_separate(steps: &[Step]) -> usize {
     spent
 }
 
-/// Whether the items from `ordinary` on, the import with `stories` bytes and
-/// the setting before it, replay in both modes. An import counts as fitting
-/// where the items before it already fail: leaving it out helps nobody then.
-pub(super) fn fits(items: &[BatchItem<'_>], ordinary: usize, stories: usize) -> bool {
+/// Decide each mode separately. Only an uncertain mode needs a trial. In
+/// particular, if the required prefix already exceeds the best-effort
+/// limit, the import cannot affect that result.
+pub(super) fn fits(
+    items: &mut Vec<BatchItem<'static>>,
+    ordinary: usize,
+    stories: usize,
+    selection: Selection,
+) -> bool {
     let limit = SemanticLimits::default().max_snapshot_bytes();
     if ceiling(items, ordinary, stories) <= limit {
         return true;
     }
-    let steps: Vec<_> = items[..ordinary].iter().map(Step::read).collect();
+    let steps = steps(&items[..ordinary]);
     let (main, alone) = separate(&steps);
-    let import = import(main, items.len() - ordinary, stories);
-    (atomic(&steps).saturating_add(import) <= limit || replays(items, ordinary, BatchMode::Atomic))
-        && (alone.saturating_add(import) <= limit
-            || least_separate(&steps) > limit
-            || replays(items, ordinary, BatchMode::BestEffort))
+    let together = atomic(&steps);
+    let count = items.len();
+    let extra = import(main, count - ordinary, stories);
+    let near = trial::Modes {
+        atomic: together.saturating_add(extra) > limit,
+        best_effort: alone.saturating_add(extra) > limit && least_separate(&steps) <= limit,
+    };
+    if !near.atomic && !near.best_effort {
+        return true;
+    }
+    if selection == Selection::Anchors {
+        return (!near.atomic || replays(items, ordinary, BatchMode::Atomic))
+            && (!near.best_effort || replays(items, ordinary, BatchMode::BestEffort));
+    }
+    // After an atomic refusal a mixed import would need another trial
+    // for the original anchors at different positions. Spend that trial
+    // on the anchors alone. An independent import also yields if even
+    // its prefix would need a separate atomic trial. A best-effort
+    // refusal in the prefix doesn't disqualify the import.
+    if near.atomic && (selection == Selection::All || trial::far(together, limit)) {
+        return false;
+    }
+    let mut ranks = vec![0; count];
+    ranks[count - 1] = 1;
+    trial::settle(
+        FileFormat::Docx,
+        items,
+        &mut ranks,
+        near,
+        &|items, replay| {
+            // Only the final import is optional. Every subset weighed by
+            // the trial is a prefix, possibly ending with the setting.
+            let len = items.count();
+            let spent = if len < ordinary {
+                match replay.mode {
+                    BatchMode::Atomic => atomic(&steps[..len]),
+                    BatchMode::BestEffort => separate(&steps[..len]).1,
+                }
+            } else {
+                match replay.mode {
+                    BatchMode::Atomic => together,
+                    BatchMode::BestEffort => alone,
+                }
+            };
+            if !replay.stopped && len == count {
+                spent.saturating_add(extra)
+            } else if len > ordinary {
+                spent.saturating_add(import(main, len - ordinary, 0))
+            } else {
+                spent
+            }
+        },
+        &mut |_, _, _| {},
+    );
+    items.len() == count
 }
 
 /// Run the items as the replay does and see whether the import succeeds.

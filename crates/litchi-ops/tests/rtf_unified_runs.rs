@@ -34,11 +34,9 @@ fn borrowed_run_paths_children_and_positions_match_native_paragraph_axes() {
     for (p, paragraph) in native.body().paragraphs().enumerate() {
         let parent = file.get(format!("/body/p[{}]", p + 1).as_str()).unwrap();
         let expected: Vec<_> = paragraph.runs().collect();
-        assert_eq!(
-            parent.view().child_count().unwrap(),
-            Some(expected.len() as u32)
-        );
-        assert_eq!(parent.children().count(), expected.len());
+        let children = paragraph.inlines().count();
+        assert_eq!(parent.view().child_count().unwrap(), Some(children as u32));
+        assert_eq!(parent.children().count(), children);
         for (r, run) in expected.iter().enumerate() {
             let path = format!("/body/p[{}]/r[{}]", p + 1, r + 1);
             let node = file.get(path.as_str()).unwrap();

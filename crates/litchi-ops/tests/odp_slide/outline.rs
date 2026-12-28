@@ -232,3 +232,172 @@ fn mixed_boxes_replay_in_order_with_only_active_presets() {
     }
     assert_eq!(replay.file().dump().unwrap().items(), dump.items());
 }
+
+#[test]
+fn custom_dashes_and_marker_sizes_replay_for_shapes_and_connectors() {
+    let source = FLAT.replace(
+        "<office:automatic-styles>",
+        "<office:styles/><office:automatic-styles>",
+    );
+    for file in presentations(&source) {
+        for (kind, color) in [("shape", "line"), ("connector", "color")] {
+            let path = format!("/slide[2]/{kind}[1]");
+            let assignments = [
+                (color, "#336699"),
+                ("lineWidth", "2pt"),
+                ("lineJoin", "round"),
+                ("lineCap", "square"),
+                ("lineOpacity", "0.5"),
+                ("lineDashPattern", "650%,150%,125%,150%"),
+                ("headEnd", "arrow"),
+                ("headEndWidth", "6pt"),
+                ("tailEnd", "diamond"),
+                ("tailEndWidth", "11pt"),
+                ("zorder", "2"),
+            ];
+            let new = NewNode::wire(kind)
+                .with_props(Props::from_wire(assignments))
+                .unwrap()
+                .prop(Key::wire("width"), "6cm")
+                .prop(Key::wire("height"), "2cm");
+            let added = file.add(super::SECOND, new).unwrap().file;
+            let dump = added.dump().unwrap();
+            let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+                .unwrap()
+                .batch(dump.items(), BatchMode::Atomic)
+                .unwrap();
+            for doc in [&added, replay.file()] {
+                for (key, value) in assignments {
+                    check(doc, &path, key, value);
+                }
+                let same = doc
+                    .set(path.as_str(), Props::from_wire(assignments))
+                    .unwrap();
+                assert_eq!(doc.to_bytes().unwrap(), same.to_bytes().unwrap());
+                assert_eq!(
+                    doc.query(format!("{kind}[headEnd=arrow]").as_str())
+                        .unwrap()
+                        .map(Result::unwrap)
+                        .count(),
+                    1
+                );
+                for pair in [
+                    [("headEndWidth", "6pt"), ("lineWidth", "3pt")],
+                    [("lineWidth", "3pt"), ("headEndWidth", "6pt")],
+                ] {
+                    let resized = doc.set(path.as_str(), Props::from_wire(pair)).unwrap();
+                    check(&resized, &path, "headEndWidth", "6pt");
+                    check(&resized, &path, "tailEndWidth", "11pt");
+                }
+                let mut item = BatchItem::new("set");
+                item.path = Some(path.as_str().into());
+                item.props = Some(Props::from_wire([
+                    (color, "#003399:3pt:dot"),
+                    ("headEnd", "none"),
+                    ("tailEnd", "oval"),
+                    ("lineOpacity", "30%"),
+                    ("lineCap", "flat"),
+                    ("lineJoin", "miter"),
+                ]));
+                let edited = doc.apply(&item).unwrap();
+                check(edited.file(), &path, "lineDash", "dot");
+                check(edited.file(), &path, "lineWidth", "3pt");
+                check(edited.file(), &path, "lineOpacity", "0.3");
+                let mut undo = item.clone();
+                undo.props = Some(Props::from_wire(assignments));
+                let changed = doc.batch([item, undo], BatchMode::Atomic).unwrap();
+                for (key, value) in assignments {
+                    check(changed.file(), &path, key, value);
+                }
+                assert_eq!(
+                    changed
+                        .patch()
+                        .inverse()
+                        .apply(changed.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    doc.to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn power_point_fixed_dashes_keep_their_units_when_the_line_changes() {
+    let input = FLAT.replace("<office:automatic-styles>",r#"<office:styles><d:stroke-dash d:name="a5" d:style="rect" d:dots1="1" d:dots1-length="0.27083in" d:dots2="1" d:dots2-length="0.05208in" d:distance="0.0625in"/></office:styles><office:automatic-styles><style:style style:name="G" style:family="graphic"><style:graphic-properties d:stroke="dash" d:stroke-dash="a5" svg:stroke-width="0.04167in"/></style:style>"#)
+    .replace(r#"<d:frame p:class="title">"#,r#"<d:frame d:style-name="G" svg:width="4cm" svg:height="2cm">"#);
+    let pattern = "0.27083in,0.0625in,0.05208in,0.0625in";
+    for file in presentations(&input) {
+        check(&file, A, "lineDashPattern", pattern);
+        let wider = file
+            .set(A, Props::from_wire([("lineWidth", "6pt")]))
+            .unwrap();
+        let dump = wider.dump().unwrap();
+        let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        check(replay.file(), A, "lineDashPattern", pattern);
+    }
+}
+
+#[test]
+fn separate_dash_refusal_keeps_compound_width_and_color() {
+    let input = FLAT.replace(
+        "<p:notes>",
+        r#"<d:line svg:x1="1cm" svg:y1="1cm" svg:x2="4cm" svg:y2="2cm"/><p:notes>"#,
+    );
+    for file in presentations(&input) {
+        for (path, key, read) in [
+            (A, "LiNe", "line"),
+            ("/slide[1]/connector[1]", "cOlor", "color"),
+        ] {
+            for dash in ["lineDash", "LiNeDaSh"] {
+                for order in [
+                    [(key, "#331177:3pt"), (dash, "dash")],
+                    [(dash, "dash"), (key, "#331177:3pt")],
+                ] {
+                    let mut item = BatchItem::new("set");
+                    item.path = Some(path.into());
+                    item.props = Some(Props::from_wire(order));
+                    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                        let result = file.batch_with([item.clone()], &options).unwrap();
+                        check(result.file(), path, read, "#331177");
+                        check(result.file(), path, "lineWidth", "3pt");
+                        let litchi_ops::ItemResult::Applied(ok) = &result.value()[0] else {
+                            panic!("expected successful independent edit")
+                        };
+                        assert_eq!(ok.warnings.len(), 1);
+                        assert_eq!(ok.warnings[0].property_wire(), Some(dash));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn clearing_an_inactive_pattern_does_not_enable_the_stroke() {
+    let input = FLAT.replace("</office:automatic-styles>", r##"<style:style style:name="G" style:family="graphic"><style:graphic-properties d:stroke="none" svg:stroke-color="#BB1111" d:stroke-dash="Dormant"/></style:style></office:automatic-styles>"##)
+        .replace(r#"<d:frame p:class="title">"#,r#"<d:line d:style-name="G" svg:x1="1cm" svg:y1="1cm" svg:x2="4cm" svg:y2="2cm"/><d:frame d:style-name="G">"#);
+    for file in presentations(&input) {
+        for (path, key) in [(A, "line"), ("/slide[1]/connector[1]", "color")] {
+            for dash in ["lineDashPattern", "lineDash"] {
+                let same = file.set(path, Props::from_wire([(dash, "none")])).unwrap();
+                check(&same, path, key, "none");
+                assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+                for fields in [
+                    [(key, "#123456"), (dash, "none")],
+                    [(dash, "none"), (key, "#123456")],
+                ] {
+                    let next = file.set(path, Props::from_wire(fields)).unwrap();
+                    check(&next, path, key, "#123456");
+                    check(&next, path, "lineDash", "solid");
+                }
+            }
+        }
+    }
+}

@@ -1,3 +1,4 @@
+use super::trial::REPLAYS;
 use super::*;
 use serde_json::{Value, json};
 
@@ -130,7 +131,7 @@ fn check(items: &[BatchItem<'_>], what: &str) -> [usize; 6] {
         spent(items, BatchMode::Atomic),
         spent(items, BatchMode::BestEffort),
     );
-    let steps: Vec<_> = items.iter().map(Step::read).collect();
+    let steps = steps(items);
     let (_, each) = separate(&steps);
     let (upper, least) = (atomic(&steps), least_separate(&steps));
     let ceiling = ceiling(items, items.len(), 0) - import(0, 0, 0);
@@ -199,4 +200,83 @@ fn runs_behind_their_paragraph_share_one_step() {
     }
     let [together, upper, ..] = check(&parse(&items), "runs");
     assert!(upper < together * 3 / 2, "{together} {upper}");
+}
+
+#[test]
+fn a_smart_tag_after_plain_paragraphs_needs_no_trial() {
+    let mut commands = vec![json!({"command":"meta", "dumpVersion":2})];
+    for n in 1..=2000 {
+        commands.push(json!({"command":"add","parent":"/body","type":"paragraph"}));
+        commands.push(
+            json!({"command":"add","parent":format!("/body/p[{n}]"),"type":"run",
+            "props":{"text":format!("{}{n}", "word ".repeat(8))}}),
+        );
+    }
+    let ordinary = commands.len();
+    let xml = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:smartTag w:uri="u" w:element="e"><w:r><w:t>tag</w:t></w:r></w:smartTag></w:p>"#;
+    commands.push(
+        json!({"command":"import","path":"/","type":"wordStories","props":{"block/2001":xml}}),
+    );
+    let mut items = parse(&commands);
+    let bytes = "block/2001".len() + xml.len();
+    assert!(ceiling(&items, ordinary, bytes) > SemanticLimits::default().max_snapshot_bytes());
+    REPLAYS.set(0);
+    assert!(fits(&mut items, ordinary, bytes, Selection::Independent));
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(crate::batch::execute::permits_stories(&items[..ordinary]));
+}
+
+#[test]
+fn formatted_cells_and_list_paragraphs_keep_their_story_without_a_trial() {
+    use crate::tests::{content_type, minimal_ooxml};
+    let runs = r#"<w:r><w:rPr><w:b/></w:rPr><w:t>w0</w:t></w:r><w:r><w:t>x</w:t></w:r>"#.repeat(3);
+    let paragraph = format!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{runs}</w:p>"#
+    );
+    let cell = r#"<w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:snapToGrid w:val="0"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>word word word word 123.1</w:t></w:r></w:p></w:tc>"#;
+    let row = format!("<w:tr>{}</w:tr>", cell.repeat(3));
+    for (paragraphs, rows) in [(0, 2), (0, 225), (1100, 60)] {
+        let xml = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{}<w:tbl><w:tblPr/><w:tblGrid>{}</w:tblGrid>{}</w:tbl><w:p/><w:p><w:smartTag w:uri="u" w:element="e"><w:r><w:t>tag</w:t></w:r></w:smartTag></w:p></w:body></w:document>"#,
+            paragraph.repeat(paragraphs),
+            r#"<w:gridCol w:w="3120"/>"#.repeat(3),
+            row.repeat(rows)
+        );
+        let file = crate::open_bytes(minimal_ooxml(
+            "word/document.xml",
+            content_type::DOCX,
+            xml.as_bytes(),
+            None,
+        ))
+        .unwrap();
+        REPLAYS.set(0);
+        let dump = file.dump().unwrap();
+        assert_eq!(REPLAYS.get(), 0, "{rows} rows");
+        assert_eq!(dump.items().last().unwrap().command, "import");
+        if rows == 2 {
+            check(&dump.items()[..dump.items().len() - 1], "formatted cells");
+        }
+    }
+}
+
+#[test]
+fn mixed_stories_need_only_the_uncertain_best_effort_replay() {
+    // Repeated tab stops keep the actual edits small while the upper
+    // bound reserves a full stop list for each. The final paragraphs
+    // share one atomic step but push the separate bound over the limit.
+    let paragraph = json!({"command":"add","parent":"/body","type":"paragraph"});
+    let mut commands = vec![json!({"command":"meta","dumpVersion":2}), paragraph.clone()];
+    let tabs = json!({"command":"set","path":"/body/p[1]","props":{"tabs":"720:left"}});
+    commands.extend(std::iter::repeat_n(tabs, 243));
+    commands.extend(std::iter::repeat_n(paragraph, 8));
+    let ordinary = commands.len();
+    let link = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:hyperlink w:anchor="here"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>"#;
+    let tag = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:smartTag w:uri="u" w:element="e"><w:r><w:t>tag</w:t></w:r></w:smartTag></w:p>"#;
+    commands.push(json!({"command":"import","path":"/","type":"wordStories","props":{"block/10":link,"block/11":tag}}));
+    let mut items = parse(&commands);
+    let bytes = link.len() + tag.len() + "block/10block/11".len();
+    REPLAYS.set(0);
+    assert!(fits(&mut items, ordinary, bytes, Selection::All));
+    assert_eq!(REPLAYS.get(), 1);
+    assert_eq!(items.last().unwrap().command, "import");
 }

@@ -1,6 +1,7 @@
 //! Impress stroke presets. Match the definition, since the resource name
 //! can be localized or refer to a different pattern in another document.
 
+use super::area;
 use crate::core::{
     AuthoredXmlFragment, OwnedPackage, ResolvedReader, XmlSourcePart, XmlSplicePublication,
     XmlStreamLimits, private::XmlOffsets,
@@ -14,6 +15,9 @@ use quick_xml::{
     name::{QName, ResolveResult},
 };
 use std::{collections::HashMap, ops::Range};
+
+mod pattern;
+pub use pattern::Pattern;
 
 // Positive indices follow DrawingML preset order. Zero denotes a solid
 // stroke or no marker and needs no resource. Dash lengths are percentages
@@ -54,11 +58,14 @@ fn identify(
     reader: &ResolvedReader<'_>,
     tag: &BytesStart<'_>,
     marker: bool,
-) -> Option<(String, Option<usize>)> {
+) -> Option<(String, Option<usize>, Option<Pattern>)> {
     let mut name = None;
     let mut rect = true;
-    // Two counts, then three lengths in percent of the line width.
+    // Presets compare the two counts and percentage lengths exactly.
+    // Custom patterns also support inches and a small rounding tolerance.
     let mut numbers = [None; 5];
+    let mut pattern = [None; 5];
+    let mut inches = None;
     let mut view = None;
     let mut path = None;
     for attr in tag.attributes() {
@@ -92,7 +99,14 @@ fn identify(
             } else {
                 value.strip_suffix('%')
             };
-            numbers[i] = raw.and_then(|v| v.parse::<f64>().ok());
+            numbers[i] = raw.and_then(|s| s.parse::<f64>().ok());
+            pattern[i] = if i < 2 {
+                numbers[i].and_then(|n| (n == f64::from(n as u32)).then_some(n as u32))
+            } else if *inches.get_or_insert_with(|| value.ends_with("in")) {
+                Pattern::measure(&value, true)
+            } else {
+                numbers[i].and_then(|n| Pattern::scaled(n, false))
+            };
         } else if ns.as_ref() == SVGNS.as_bytes() {
             match local.as_ref() {
                 b"viewBox" => view = Some(value.into_owned()),
@@ -101,6 +115,7 @@ fn identify(
             }
         }
     }
+    let mut custom = None;
     let index = if marker {
         let boxed = |w, h| {
             let view = view.as_deref().unwrap_or_default();
@@ -119,31 +134,56 @@ fn identify(
                 .position(|&(_, size, d)| boxed(size, size) && path.as_deref() == Some(d))
         }
     } else {
-        DASHES.iter().position(|&(_, len, gap, n)| {
+        let preset = DASHES.iter().position(|&(_, len, gap, n)| {
             let [dots1, dots2, len1, len2, distance] = numbers;
             rect && dots1 == Some(1.)
                 && dots2.unwrap_or(0.) == f64::from(n)
                 && len1 == Some(f64::from(len))
                 && distance == Some(f64::from(gap))
                 && (n == 0 || len2 == Some(100.))
-        })
+        });
+        if rect
+            && (preset.is_none()
+                || name
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with("LitchiPattern_")))
+        {
+            custom = Pattern::from_odf(pattern, inches.unwrap_or_default());
+        }
+        preset
     };
-    Some((name?, index))
+    Some((name?, index, custom))
 }
 
 /// Named line resources and the insertion point in an ODF styles part.
 #[derive(Debug, Default)]
 pub struct Outline {
+    pub fills: area::Index,
     names: [HashMap<String, Option<usize>>; 2],
+    patterns: HashMap<String, Pattern>,
     insertion: Range<usize>,
     writable: bool,
     standalone: bool,
+}
+
+enum FillSource<'a> {
+    Generator(&'a str),
+    Known(area::Angles),
 }
 
 impl Outline {
     /// Index only the direct children of the common styles container.
     /// Malformed definitions do not hide other readable presets.
     pub fn read(xml: &str) -> Option<Self> {
+        Self::scan(xml, None)
+    }
+
+    /// Include the names and placements of area fills.
+    pub fn with_fills(xml: &str, generator: &str) -> Option<Self> {
+        Self::scan(xml, Some(FillSource::Generator(generator)))
+    }
+
+    fn scan(xml: &str, source: Option<FillSource<'_>>) -> Option<Self> {
         let mut reader =
             ResolvedReader::from_xml(xml, XmlStreamLimits::owner_default_value()).ok()?;
         let offsets = XmlOffsets::new(xml);
@@ -151,6 +191,7 @@ impl Outline {
             writable: true,
             ..Self::default()
         };
+        let fills = source.is_some();
         let mut aggregate = 0usize;
         let mut depth = 0usize;
         let mut inside = false;
@@ -160,7 +201,20 @@ impl Outline {
             let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(tag) | Event::Empty(tag) => {
-                    if depth == 1
+                    if depth == 0
+                        && let Some(source) = &source
+                    {
+                        out.fills.angles = match source {
+                            FillSource::Generator(g) => {
+                                area::Angles::for_document(&reader, &tag, g)
+                            },
+                            FillSource::Known(angles) => *angles,
+                        };
+                    } else if fills && inside && depth == 3 {
+                        let stop = tag.local_name().as_ref() == b"gradient-stop"
+                            && matches!(ns,ResolveResult::Bound(n) if n.as_ref()==crate::namespace::LOEXTNS.as_bytes());
+                        out.fills.child(&reader, &tag, stop);
+                    } else if depth == 1
                         && tag.local_name().as_ref() == b"styles"
                         && ns
                             == ResolveResult::Bound(quick_xml::name::Namespace(OFFICENS.as_bytes()))
@@ -178,12 +232,23 @@ impl Outline {
                         inside = true;
                     } else if inside
                         && depth == 2
-                        && matches!(ns, ResolveResult::Bound(n) if n.as_ref() == DRAWNS.as_bytes())
+                        && matches!(ns, ResolveResult::Bound(n) if n.as_ref() == DRAWNS.as_bytes()
+                            || fills && n.as_ref() == SVGNS.as_bytes()
+                                && matches!(tag.local_name().as_ref(), b"linearGradient" | b"radialGradient"))
                     {
                         let kind = match tag.local_name().as_ref() {
                             b"stroke-dash" => 0,
                             b"marker" => 1,
                             _ => {
+                                if fills {
+                                    let end = if empty {
+                                        offsets.position(reader.buffer_position()).ok()?
+                                    } else {
+                                        start
+                                    };
+                                    out.fills
+                                        .record(&reader, &tag, start..end, &mut aggregate)?;
+                                }
                                 depth += usize::from(!empty);
                                 continue;
                             },
@@ -191,10 +256,15 @@ impl Outline {
                         if out.names[kind].len() >= 65536 {
                             return None;
                         }
-                        if let Some((name, index)) = identify(&reader, &tag, kind == 1) {
+                        if let Some((name, index, pattern)) = identify(&reader, &tag, kind == 1) {
                             aggregate += name.len();
                             if aggregate > 16 * 1024 * 1024 {
                                 return None;
+                            }
+                            if let Some(pattern) = pattern {
+                                out.patterns.insert(name.clone(), pattern);
+                            } else if kind == 0 {
+                                out.patterns.remove(&name);
                             }
                             if out.names[kind].insert(name, index).is_some() {
                                 out.writable = false;
@@ -207,6 +277,10 @@ impl Outline {
                 },
                 Event::End(_) => {
                     depth = depth.checked_sub(1)?;
+                    if fills && inside && depth == 2 {
+                        out.fills
+                            .end(offsets.position(reader.buffer_position()).ok()?);
+                    }
                     if inside && depth == 1 {
                         out.insertion = start..start;
                         return Some(out);
@@ -220,12 +294,32 @@ impl Outline {
 
     /// One-based preset index or absent for an unknown or custom definition.
     pub fn preset(&self, key: Attr, name: &str) -> Option<usize> {
+        let preset = self.matching_preset(key, name)?;
+        (key != Attr::StrokeDash || !self.patterns.contains_key(name)).then_some(preset)
+    }
+
+    /// The preset matching the definition, even for an explicitly custom dash.
+    #[doc(hidden)]
+    pub fn matching_preset(&self, key: Attr, name: &str) -> Option<usize> {
         Some(
             self.names[usize::from(key != Attr::StrokeDash)]
                 .get(name)
                 .copied()??
                 + 1,
         )
+    }
+
+    /// A non-preset dash with the original unit of measure.
+    pub fn pattern(&self, name: &str) -> Option<Pattern> {
+        self.patterns.get(name).copied()
+    }
+
+    /// Reserve a stable name without replacing a producer's resource.
+    pub fn pattern_name(&self, pattern: Pattern) -> Option<String> {
+        let name = pattern.name();
+        (self.writable
+            && (!self.names[0].contains_key(&name) || self.pattern(&name) == Some(pattern)))
+        .then_some(name)
     }
 
     /// The resource name for an edit, unless a conflicting definition exists.
@@ -243,14 +337,44 @@ impl Outline {
 
 /// Presets referenced by one batch of graphic style edits.
 #[derive(Default)]
-pub struct Required(u16);
+pub struct Required {
+    presets: u16,
+    patterns: Vec<Pattern>,
+    additions: Vec<area::Fill>,
+    flat: bool,
+    angles: area::Angles,
+    retired: [std::collections::HashSet<String>; 3],
+}
 
 impl Required {
+    /// Publish a new fill and retire only names the edit replaced.
+    pub fn area(
+        &mut self,
+        fill: Option<&area::Fill>,
+        old: &[(Attr, String)],
+        flat: bool,
+        angles: area::Angles,
+    ) {
+        self.angles = angles;
+        self.flat = flat;
+        self.additions.extend(fill.cloned());
+        for (attr, name) in old {
+            if let Some(i) = area::REFERENCES.iter().position(|key| key == attr) {
+                self.retired[i].insert(name.clone());
+            }
+        }
+    }
+
     /// Remember the built-in presets referenced by these attributes.
     pub fn include(&mut self, properties: &[(Attr, String)]) {
         for (attr, name) in properties {
             let index = match attr {
-                Attr::StrokeDash => DASHES.iter().position(|d| d.0 == name),
+                Attr::StrokeDash => {
+                    if let Some(pattern) = Pattern::from_name(name) {
+                        self.patterns.push(pattern);
+                    }
+                    DASHES.iter().position(|d| d.0 == name)
+                },
                 Attr::MarkerStart | Attr::MarkerEnd => MARKERS
                     .iter()
                     .position(|m| m.0 == name)
@@ -258,7 +382,7 @@ impl Required {
                 _ => None,
             };
             if let Some(i) = index {
-                self.0 |= 1 << i;
+                self.presets |= 1 << i;
             }
         }
     }
@@ -267,17 +391,20 @@ impl Required {
     ///
     /// # Errors
     /// Returns an error for a missing styles container or invalid XML splice.
-    pub fn publish(self, bytes: Vec<u8>) -> Result<Vec<u8>> {
-        if self.0 == 0 {
+    pub fn publish(mut self, bytes: Vec<u8>) -> Result<Vec<u8>> {
+        let retire = self.retired.iter().any(|s| !s.is_empty());
+        let fills = retire || !self.additions.is_empty();
+        if self.presets == 0 && self.patterns.is_empty() && !fills {
             return Ok(bytes);
         }
         let source = OwnedPackage::from_bytes(bytes)?;
         let part = XmlSourcePart::load(&source, "styles.xml")?;
         let refused = || Error::Unsupported("cannot insert an ODF line resource".into());
         let xml = std::str::from_utf8(part.bytes()).map_err(|_| refused())?;
-        let index = Outline::read(xml).ok_or_else(refused)?;
+        let index = Outline::scan(xml, fills.then_some(FillSource::Known(self.angles)))
+            .ok_or_else(refused)?;
         let mut added = String::new();
-        let mut remaining = self.0;
+        let mut remaining = self.presets;
         while remaining != 0 {
             let i = remaining.trailing_zeros() as usize;
             remaining &= remaining - 1;
@@ -316,7 +443,46 @@ impl Required {
                 added.push_str(&format!(r#" draw:distance="{gap}%"/>"#));
             }
         }
+        let mut written = std::collections::HashSet::new();
+        for pattern in self.patterns {
+            let name = index.pattern_name(pattern).ok_or_else(refused)?;
+            if index.pattern(&name).is_none() && written.insert(name.clone()) {
+                pattern.write(&name, &mut added);
+            }
+        }
+        for fill in self.additions {
+            let name = index.fills.name(&fill);
+            if index.fills.get(fill.reference(), &name).is_none() && written.insert(name.clone()) {
+                fill.write(&name, &mut added, self.angles);
+            }
+        }
+        let mut publication = XmlSplicePublication::new(part.clone());
+        let mut removed = false;
+        if retire {
+            let content = XmlSourcePart::load(&source, "content.xml")?;
+            let text = std::str::from_utf8(content.bytes()).map_err(|_| refused())?;
+            if area::retain_referenced(text, &mut self.retired, false).is_some()
+                && area::retain_referenced(xml, &mut self.retired, self.flat).is_some()
+            {
+                for (key, names) in area::REFERENCES.into_iter().zip(self.retired) {
+                    for name in names {
+                        if let Some(range) = index.fills.entry(key, &name).map(|d| &d.range)
+                            && !range.is_empty()
+                        {
+                            let proof =
+                                part.checked_range(range.clone(), xml[range.clone()].as_bytes())?;
+                            publication.replace(proof, AuthoredXmlFragment::deletion())?;
+                            removed = true;
+                        }
+                    }
+                }
+            }
+        }
         if added.is_empty() {
+            if removed {
+                return crate::package::edit::replace_styles_xml_spliced(&source, publication);
+            }
+            drop(publication);
             let bytes = source.shared_bytes();
             drop(part);
             drop(source);
@@ -330,7 +496,6 @@ impl Required {
         }
         let proof = part.checked_range(range, raw.as_bytes())?;
         let expand = !raw.is_empty();
-        let mut publication = XmlSplicePublication::new(part);
         if expand {
             publication.expand_empty(proof, added.into_bytes())?;
         } else {
