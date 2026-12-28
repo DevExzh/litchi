@@ -517,3 +517,9 @@ fn dump_keeps_captions_above_and_backgrounds_below_zooms() {
         assert_eq!(get(replay.file(), "/slide[1]/shape[2]", "zorder"), "3");
     }
 }
+
+#[test]
+fn shared_target_refusal_mentions_zooms() {
+    let e = zoomed().remove("/slide[2]").unwrap_err();
+    assert!(e.message().contains("zoom"), "{e}");
+}

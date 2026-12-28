@@ -1001,7 +1001,9 @@ impl Error {
             SlideRemovalRefusal::UnknownSemanticSurface => {
                 "slide removal cannot preserve an unsupported semantic surface"
             },
-            SlideRemovalRefusal::SharedOwner => "the selected slide has a shared owner",
+            SlideRemovalRefusal::SharedOwner => {
+                "the selected slide has a shared owner. Check links and zooms that point to it"
+            },
             SlideRemovalRefusal::UnsupportedRelationship => {
                 "the selected slide has an unsupported relationship"
             },
