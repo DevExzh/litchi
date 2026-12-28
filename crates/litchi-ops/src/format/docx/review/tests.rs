@@ -244,3 +244,16 @@ fn contradictory_move_metadata_names_both_sides() {
         );
     }
 }
+
+#[test]
+fn author_filter_and_review_select_the_same_names() {
+    let file = open(
+        &format!("<w:p>{REV}{}</w:p>", REV.replace("Ada", "ada")),
+        false,
+    );
+    let selector = "revision[@author=ADA][@type=ins]";
+    assert_eq!(file.query(selector).unwrap().count(), 2);
+    let after = put(&file, &format!("/{selector}"), "action", "reject");
+    assert_eq!(after.query("revision").unwrap().count(), 2);
+    assert!(after.text().unwrap().is_empty());
+}

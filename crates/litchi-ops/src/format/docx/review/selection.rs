@@ -4,8 +4,9 @@ use super::{Docx, Node};
 use crate::{
     Code, Error, Result,
     format::docx::{Nav, few::Few, marks, objects},
-    path::{PathArg, Predicate, arg, limits, resolve, vocabulary::DOCX_REVISION},
+    path::{CompareOp, PathArg, Predicate, arg, limits, resolve, vocabulary::DOCX_REVISION},
     target::TargetArg,
+    value::{Scalar, Test, ValueType},
 };
 
 pub(in crate::format::docx) fn is_review(path: &PathArg<'_>) -> bool {
@@ -69,22 +70,28 @@ pub(in crate::format::docx) fn select<'f>(
         return Ok(None);
     };
     let predicates = step.predicates();
-    if !step.name().eq_ignore_ascii_case("revision")
-        || (!predicates.is_empty()
-            && (path.raw
-                || !predicates.iter().all(|p| {
-                    p.identity()
-                        .is_some_and(|(key, _)| DOCX_REVISION.identity(key).is_some())
-                })))
-    {
+    if !step.name().eq_ignore_ascii_case("revision") || path.raw && !predicates.is_empty() {
         return Ok(None);
+    }
+    // Author filters have the same text comparison as query. Keep ordinary
+    // get-by-identity lookups exact and compile each filter only once.
+    let mut filters = Vec::with_capacity(predicates.len());
+    for predicate in predicates {
+        let Some((key, value)) = predicate.identity() else {
+            return Ok(None);
+        };
+        let Some(identity) = DOCX_REVISION.identity(key) else {
+            return Ok(None);
+        };
+        let author = (identity.key == "author")
+            .then(|| Test::with_text(CompareOp::Eq, value, Some(ValueType::Text)));
+        filters.push((identity.key, value, author));
     }
     let mut nodes = Few::new();
     for (index, rev) in objects::revisions(docx)?.iter().enumerate() {
-        if predicates.iter().all(|predicate| {
-            predicate
-                .identity()
-                .is_some_and(|(key, value)| objects::matches_identity(rev, key, value))
+        if filters.iter().all(|(key, value, author)| match author {
+            Some(test) => test.eval(rev.author().map(Scalar::Text)),
+            None => objects::matches_identity(rev, key, value),
         }) {
             nodes.push(marks::revision_node(docx, index, rev));
         }

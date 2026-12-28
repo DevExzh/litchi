@@ -170,8 +170,7 @@ exposes its integer `id`, `type`, `author` and `date` when present.
 `query revision` returns one node per live XML marker in the main story,
 including text boxes. It omits changes in headers, footers, notes and
 comments. Word can group several markers into one item in its Revisions
-collection. For paragraph
-marks, the metadata also appears as `paraMarkIns.author`, `paraMarkIns.date`
+collection. For paragraph marks, the metadata also appears as `paraMarkIns.author`, `paraMarkIns.date`
 and `paraMarkIns.id`, or with the `paraMarkDel` prefix. Section, table, row
 and cell formatting changes use `sectPrChange`, `tblPrChange`, `trPrChange`
 and `tcPrChange` respectively with the same three suffixes. Their prefixed
@@ -186,7 +185,8 @@ transactions. Keep the XML names and their casing exactly
 as returned. Read the path again after edits that shift positions.
 For example, `query revision[@author=Ada][@type=del]` finds Ada's deletions.
 Setting `revision.action=reject` on `/revision[@author=Ada][@type=del]`
-rejects them together. A single `get` still requires a unique match.
+rejects them together. Both author filters ignore case. A single `get` by
+author still requires a unique, exact match.
 Removing a paragraph mark joins adjacent paragraphs in the same story. The
 join keeps the first paragraph's formatting if it retains any content. If the
 first paragraph is fully removed, the following paragraph keeps its own formatting.
