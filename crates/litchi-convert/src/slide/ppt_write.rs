@@ -1405,7 +1405,14 @@ impl Writer<'_, '_, '_> {
             options = options.text_layout(text_layout(body));
         }
         if let Some(link) = &shape.click {
-            properties.hyperlink_id = Some(self.hyperlink(link, site));
+            properties.hyperlink_id = self.hyperlink(link, site);
+            if properties.hyperlink_id.is_none() {
+                self.recorder.unmapped(
+                    Category::Hyperlinks,
+                    location,
+                    &format!("missing shape click target {link:?}"),
+                )?;
+            }
         }
         if properties.freeform_geometry.is_some() && properties.validate().is_err() {
             properties.freeform_geometry = None;
@@ -1810,18 +1817,23 @@ impl Writer<'_, '_, '_> {
     }
 
     fn interaction(&mut self, link: &Link, site: ClickSite) -> Option<litchi_ppt::Interaction> {
-        let id = self.hyperlink(link, site);
+        let id = self.hyperlink(link, site)?;
         self.builder.hyperlink_interaction(id)
     }
 
-    fn hyperlink(&mut self, link: &Link, site: ClickSite) -> u32 {
+    fn hyperlink(&mut self, link: &Link, site: ClickSite) -> Option<u32> {
         let target = match link {
             Link::Url(url) => HyperlinkTarget::Url(url.clone()),
-            Link::Slide(index) => HyperlinkTarget::Slide(
-                u32::try_from(index + 1).expect("slide ordinal fits the PPT slide limit"),
-            ),
+            Link::Slide(index) => {
+                self.deck.slides.get(*index)?;
+                HyperlinkTarget::Slide(u32::try_from(index.checked_add(1)?).ok()?)
+            },
             Link::CustomShow(index) => {
-                HyperlinkTarget::CustomShow(self.deck.custom_shows[*index].name.clone())
+                let show = self.deck.custom_shows.get(*index)?;
+                if show.slides.is_empty() {
+                    return None;
+                }
+                HyperlinkTarget::CustomShow(show.name.clone())
             },
             Link::NextSlide => HyperlinkTarget::NextSlide,
             Link::PreviousSlide => HyperlinkTarget::PrevSlide,
@@ -1830,13 +1842,13 @@ impl Writer<'_, '_, '_> {
             Link::LastSlideViewed => HyperlinkTarget::LastSlideViewed,
             Link::EndShow => HyperlinkTarget::EndShow,
         };
-        self.builder.add_hyperlink_with_tip(
+        Some(self.builder.add_hyperlink_with_tip(
             Hyperlink {
                 target,
                 ..Hyperlink::next_slide()
             },
             self.tips.remove(&site),
-        )
+        ))
     }
 
     fn run(&mut self, run: &Run, lossy: &mut bool, owner: TextOwner) -> PptTextRun {

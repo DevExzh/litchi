@@ -36,6 +36,9 @@ pub(super) fn read(
     for (site, description) in actions.losses.drain(..) {
         recorder.unmapped(Category::Hyperlinks, location(site), &description)?;
     }
+    for item in actions.omitted_members.drain(..) {
+        recorder.unmapped(Category::SlideShows, Location::Document, &item)?;
+    }
     record_deck(&deck, recorder)?;
     Ok(authoring::SourceDeck {
         media,

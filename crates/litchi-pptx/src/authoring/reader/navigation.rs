@@ -16,6 +16,8 @@ pub struct DrawingActions {
     pub losses: Vec<(Location, String)>,
     /// Original slide ordinals in the order that survived parsing.
     pub source_slides: Vec<usize>,
+    /// Omitted custom show members, independent of the actions that start a show.
+    pub omitted_members: Vec<String>,
 }
 
 impl Reader<'_> {
@@ -94,13 +96,12 @@ impl Reader<'_> {
                         *index = new;
                         true
                     } else {
-                        self.lost_action(
-                            Location::Document,
-                            format!(
+                        if let Some(actions) = self.actions.as_deref_mut() {
+                            actions.omitted_members.push(format!(
                                 "custom show {} omitted {}",
                                 show.name, self.slide_parts[*index]
-                            ),
-                        );
+                            ));
+                        }
                         false
                     }
                 });

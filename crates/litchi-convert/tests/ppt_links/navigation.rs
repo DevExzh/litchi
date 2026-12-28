@@ -316,3 +316,49 @@ fn binary_script_targets_are_not_published_as_urls() {
     let deck = authoring::read(&package).unwrap();
     assert!(deck.slides[0].shapes[0].click.is_none());
 }
+
+#[test]
+fn an_empty_show_after_skipping_a_slide_is_not_a_live_destination() {
+    let mut package =
+        litchi_opc::OpcPackage::from_bytes(&deck("skip"), Default::default()).unwrap();
+    let presentation = litchi_opc::PackURI::new("/ppt/presentation.xml").unwrap();
+    let slide = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    let read = |part: &litchi_opc::PackURI| {
+        String::from_utf8(package.get_part(part).unwrap().blob().to_vec()).unwrap()
+    };
+    let shows = read(&presentation).replace(
+        "<p:defaultTextStyle>",
+        concat!(
+            r#"<p:custShowLst><p:custShow name="Demo" id="7">"#,
+            r#"<p:sldLst><p:sld r:id="s3"/></p:sldLst>"#,
+            "</p:custShow></p:custShowLst><p:defaultTextStyle>"
+        ),
+    );
+    let shape = read(&slide).replacen(
+        r#"r:id="to2" action="ppaction://hlinksldjump""#,
+        r#"r:id="" action="ppaction://customshow?id=7""#,
+        1,
+    );
+    package
+        .replace_part_payloads(vec![
+            (presentation, shows.into_bytes()),
+            (slide, shape.into_bytes()),
+        ])
+        .unwrap();
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    let ppt = convert(&bytes, FileFormat::Ppt, &Options::new()).unwrap();
+    let (deck, _) = reopen(&ppt.output);
+    assert!(deck.custom_shows[0].slides.is_empty());
+    assert!(deck.slides[0].shapes[0].click.is_none());
+    assert!(
+        ppt.report
+            .findings_in(Category::SlideShows)
+            .any(|f| f.to_string().contains("Demo"))
+    );
+    assert!(
+        ppt.report
+            .findings_in(Category::Hyperlinks)
+            .any(|f| f.to_string().contains("CustomShow"))
+    );
+}
