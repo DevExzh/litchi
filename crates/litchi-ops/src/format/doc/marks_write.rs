@@ -420,6 +420,12 @@ impl Doc {
                     ValueType::Token(&super::spec::REVISION_ACTION),
                     key.as_str(),
                 )?;
+                if revision.end_cp > self.parsed().fib().get_main_doc_range().1 {
+                    return Err(super::edit::unsupported_property(
+                        key.as_str(),
+                        "DOC revisions outside the main story are read-only",
+                    ));
+                }
                 let disposition = if action == "accept" {
                     litchi_doc::body_text::RevisionDisposition::Accept
                 } else {

@@ -260,15 +260,31 @@ impl Document {
             self.0.pap_bin_table.as_ref(),
             self.revision_authors(),
             self,
+            &[crate::body_text::Story::Main],
         )
     }
 
-    /// The stored text of a main-story revision in this document.
-    pub fn revision_text(&self, revision: &crate::Revision) -> &str {
-        self.0.text_extractor.text_at_range(
-            revision.start_cp,
-            revision.end_cp.min(self.fib().get_main_doc_range().1),
+    /// Tracked changes in all stories, ordered by absolute character position.
+    /// Main-story revisions retain the ordinals of [`Self::tracked_revisions`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid revision metadata or an excessive count.
+    pub fn all_story_revisions(&self) -> Result<Vec<crate::Revision>> {
+        crate::tracked_revision::read::inventory(
+            self.0.chp_bin_table.as_ref(),
+            self.0.pap_bin_table.as_ref(),
+            self.revision_authors(),
+            self,
+            &crate::body_text::Story::ALL,
         )
+    }
+
+    /// The stored text of a revision in this document.
+    pub fn revision_text(&self, revision: &crate::Revision) -> &str {
+        self.0
+            .text_extractor
+            .text_at_range(revision.start_cp, revision.end_cp)
     }
 
     /// Get section property revision marks in document order.

@@ -282,3 +282,25 @@ fn dropped_text_box_deletion_is_named() {
         converted.report.findings()
     );
 }
+
+#[test]
+fn each_story_revision_has_a_readable_path() {
+    let file = open_bytes(source("start", "end")).unwrap();
+    let paths = file
+        .query("revision[@type=del][@author=Ada]")
+        .unwrap()
+        .map(|item| item.unwrap().positional_path().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(paths.len(), 7);
+    for (index, path) in paths.iter().enumerate() {
+        assert_eq!(path, &format!("/revision[{}]", index + 1));
+        if index > 0 {
+            assert_eq!(text(&file, path), HIDDEN);
+            let err = file
+                .set(path.as_str(), Props::from_wire([("AcTion", "accept")]))
+                .unwrap_err();
+            assert_eq!(err.property_wire(), Some("AcTion"));
+            assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+        }
+    }
+}
