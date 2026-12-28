@@ -6476,7 +6476,8 @@ fn validate_run_text_candidate(
                 "candidate run-text publication changed paragraph properties",
             ));
         }
-        let mut expected = Vec::new();
+        let mut actual = target_paragraph.runs();
+        let mut remainder = None;
         for (run_index, source_run) in source_paragraph.runs().enumerate() {
             while operations.get(operation_index).is_some_and(|operation| {
                 matches!(
@@ -6488,7 +6489,7 @@ fn validate_run_text_candidate(
                 operation_index = operation_index.saturating_add(1);
             }
             let mut formatting = *source_run.format().raw();
-            let mut text = source_run.text().to_owned();
+            let mut text = source_run.text();
             if let Some(Operation::RunFormat {
                 paragraph,
                 run,
@@ -6501,23 +6502,32 @@ fn validate_run_text_candidate(
             {
                 after.apply_to(&mut formatting);
                 if let Some(text_after) = text_after {
-                    text = text_after.clone();
+                    text = text_after;
                 }
                 operation_index = operation_index.saturating_add(1);
             }
-            if !text.is_empty() {
-                expected.push((text, formatting));
+            if text.is_empty() {
+                continue;
+            }
+            // Removing a Unicode escape can join its two literal neighbors.
+            // Consume each surviving span whole, in order, under its format.
+            let (value, style) = remainder
+                .take()
+                .or_else(|| actual.next().map(|run| (run.text(), run.format().raw())))
+                .ok_or(Error::unsupported_source("missing RTF run after text edit"))?;
+            let tail = value
+                .strip_prefix(text)
+                .filter(|_| style == &formatting)
+                .ok_or(Error::unsupported_source(
+                    "candidate run-text publication changed text or formatting",
+                ))?;
+            if !tail.is_empty() {
+                remainder = Some((tail, style));
             }
         }
-        if !target_paragraph
-            .runs()
-            .map(|r| (r.text(), r.format().raw()))
-            .eq(expected
-                .iter()
-                .map(|(text, format)| (text.as_str(), format)))
-        {
+        if remainder.is_some() || actual.next().is_some() {
             return Err(Error::unsupported_source(
-                "candidate run-text publication changed a run or its boundary",
+                "candidate run-text publication has excess text",
             ));
         }
     }
