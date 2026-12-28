@@ -278,8 +278,9 @@ impl Results {
         links: &mut HashMap<usize, Vec<usize>>,
         pending: &mut Vec<usize>,
         dynamic: &mut Vec<usize>,
-    ) {
+    ) -> Readers {
         use Sensitivity::*;
+        let mut expressions = Readers::default();
         let rows = change.rows() == Some(true);
         let d = usize::from(!rows);
         let mut stack = Vec::new();
@@ -299,6 +300,7 @@ impl Results {
             let text = body(&f.text);
             let mut rest = text;
             let mut call = General;
+            let mut formula_text = false;
             let mut direct = false;
             stack.clear();
             for p in pieces(text) {
@@ -309,7 +311,8 @@ impl Results {
                 }
                 match token {
                     "(" => {
-                        stack.push(call);
+                        stack.push((call, formula_text));
+                        formula_text = false;
                         call = General;
                         direct = true;
                         continue;
@@ -330,7 +333,9 @@ impl Results {
                     _ => {},
                 }
                 if rest.trim_start().starts_with('(') && token.starts_with(char::is_alphabetic) {
-                    call = sensitivity(&token.to_ascii_uppercase(), rows);
+                    let function = token.to_ascii_uppercase();
+                    formula_text = matches!(function.as_str(), "FORMULA" | "FORMULATEXT");
+                    call = sensitivity(&function, rows);
                     if call == Dynamic {
                         dynamic.push(index);
                     }
@@ -392,8 +397,11 @@ impl Results {
                     }
                     continue;
                 };
-                let kind = stack.last().copied().unwrap_or(General);
-                let position = stack.iter().any(|k| matches!(k, Position | Cell));
+                let kind = stack.last().map_or(General, |&(kind, _)| kind);
+                if stack.iter().any(|&(_, reads_formula)| reads_formula) {
+                    expressions.add(area, index);
+                }
+                let position = stack.iter().any(|(k, _)| matches!(k, Position | Cell));
                 if arg && kind == OtherAxis {
                     continue;
                 }
@@ -444,6 +452,7 @@ impl Results {
                 }
             }
         }
+        expressions
     }
 
     pub(super) fn finish(
@@ -459,7 +468,7 @@ impl Results {
         let mut links = HashMap::new();
         let mut pending = Vec::new();
         let mut dynamic = Vec::new();
-        self.scan(
+        let mut expressions = self.scan(
             grid,
             change,
             &mut inputs,
@@ -467,6 +476,19 @@ impl Results {
             &mut pending,
             &mut dynamic,
         );
+        // FORMULA reads the expression even when its value stays the same.
+        if !expressions.scales.is_empty() {
+            for f in &self.formulas {
+                let span = &grid.spans[f.span];
+                if span.local == "table-cell"
+                    && edits
+                        .get(f.edit)
+                        .is_some_and(|(r, _)| r.start == span.start)
+                {
+                    expressions.visit(f.at, &mut pending);
+                }
+            }
+        }
         if self.moved {
             pending.append(&mut dynamic);
         }

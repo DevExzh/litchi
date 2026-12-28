@@ -247,3 +247,24 @@ fn a_recalculated_value_corrects_stale_display_and_preserves_other_columns() {
         .file;
     assert_eq!(cache(&moved, "/Refs/B2").as_deref(), Some("2"));
 }
+
+#[test]
+fn reading_an_updated_formula_is_different_from_reading_its_value() {
+    let shown = r#"<table:table-cell table:formula="of:=FORMULA([.A1])" office:value-type="string" office:string-value="=Data.A4"><text:p>=Data.A4</text:p></table:table-cell>"#;
+    let refs = format!(
+        "<table:table-row>{}{shown}{}{}</table:table-row>",
+        cell("[Data.A4]", 4),
+        cell("LEN([.B1])", 8),
+        cell("[.A1]+1", 5)
+    );
+    let file = sheet(&refs, "");
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(2)))
+        .must()
+        .file;
+    assert_eq!(cache(&changed, "/Refs/A1").as_deref(), Some("4"));
+    assert_eq!(cache(&changed, "/Refs/B1"), None);
+    assert_eq!(cache(&changed, "/Refs/C1"), None);
+    assert_eq!(cache(&changed, "/Refs/D1").as_deref(), Some("5"));
+    assert!(!part(&changed, "content.xml").contains("=Data.A4"));
+}
