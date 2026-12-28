@@ -273,7 +273,7 @@ fn remove_source(xml: &[u8], source: &Source) -> Result<Vec<u8>> {
     replace(xml, range, &[])
 }
 
-fn read(xml: &[u8], owner: Owner) -> Result<Source> {
+pub(super) fn read(xml: &[u8], owner: Owner) -> Result<Source> {
     read_at(xml, owner, None)
 }
 

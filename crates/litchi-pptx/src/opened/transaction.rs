@@ -24,6 +24,7 @@ mod smartart;
 mod table;
 mod text;
 mod theme;
+mod zoom;
 
 pub use animation::{MediaPlayback, MediaPlaybackChange};
 pub use background::BackgroundEdit;

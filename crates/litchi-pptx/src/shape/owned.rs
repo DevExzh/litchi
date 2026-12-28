@@ -273,6 +273,7 @@ struct Data {
     _scene_reservation: Option<Arc<litchi_core::Reservation>>,
     xml: Xml,
     source_math: Option<bool>,
+    zooms: Box<[super::zoom::Frame]>,
     records: Vec<Record>,
     strings: String,
     limits: Limits,
@@ -397,6 +398,13 @@ impl Scene {
         // Compatibility processing replaces Office Math with its fallback.
         // Remember just the presence flag before discarding the source XML.
         let source_math = processed.as_ref().map(|_| equation_markup(input.bytes()));
+        let mut zooms = Vec::new();
+        if processed.is_some()
+            && let Ok(sites) = super::zoom::frame::sites(input.bytes())
+        {
+            zooms.extend(sites.into_iter().map(|s| s.frame));
+            zooms.sort_unstable_by_key(|f| f.id);
+        }
         let xml = processed.map_or(input, Xml::Processed);
         Ok(Self {
             data: Arc::new(Data {
@@ -404,6 +412,7 @@ impl Scene {
                 _scene_reservation: None,
                 xml,
                 source_math,
+                zooms: zooms.into_boxed_slice(),
                 records,
                 strings,
                 limits,
@@ -438,6 +447,14 @@ impl Scene {
                     .records
                     .capacity()
                     .saturating_mul(size_of::<Record>()),
+            )
+            .saturating_add(size_of_val(&*self.data.zooms))
+            .saturating_add(
+                self.data
+                    .zooms
+                    .iter()
+                    .map(|f| f.name.capacity())
+                    .sum::<usize>(),
             )
             .saturating_add(self.data.strings.capacity())
             .saturating_add(self.data.tolerance.heap_bytes())
@@ -581,6 +598,17 @@ pub struct Handle {
     index: usize,
 }
 impl Handle {
+    /// The PowerPoint zoom represented by this fallback picture or group.
+    #[must_use]
+    pub fn zoom(&self) -> Option<&super::zoom::Frame> {
+        let frames = &self.scene.data.zooms;
+        if frames.is_empty() || self.parent().is_some() {
+            return None;
+        }
+        let id = self.view().id()?;
+        frames.get(frames.binary_search_by_key(&id, |f| f.id).ok()?)
+    }
+
     /// Zero-based depth-first pre-order position in the owning scene.
     #[must_use]
     pub fn position(&self) -> Position {

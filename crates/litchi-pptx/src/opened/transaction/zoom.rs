@@ -166,8 +166,15 @@ fn patch(xml: &[u8], site: &Site, change: &Change, jump: Option<&Jump>) -> Resul
 }
 
 impl Edit {
-    /// Append a slide zoom, modify one by shape ID, or remove it when
-    /// `change` is absent. New frames require a target and all four bounds.
+    /// Append new zooms in order, sharing one read and splice of the slide.
+    ///
+    /// # Errors
+    /// Each frame needs four coordinates and an existing destination.
+    pub fn append_slide_zooms(&mut self, slide: usize, changes: &[Change]) -> Result<()> {
+        self.write_zooms(slide, None, changes)
+    }
+
+    /// Modify a slide zoom by shape ID, or remove it when `change` is absent.
     ///
     /// # Errors
     /// Returns an error for invalid coordinates or targets, incomplete
@@ -175,9 +182,13 @@ impl Edit {
     pub fn edit_slide_zoom(
         &mut self,
         slide: usize,
-        id: Option<u32>,
+        id: u32,
         change: Option<&Change>,
-    ) -> Result<u32> {
+    ) -> Result<()> {
+        self.write_zooms(slide, Some(id), change.map_or(&[], std::slice::from_ref))
+    }
+
+    fn write_zooms(&mut self, slide: usize, id: Option<u32>, changes: &[Change]) -> Result<()> {
         self.ensure_ready()?;
         let owner = &self
             .slides
@@ -193,15 +204,35 @@ impl Edit {
             candidate.read_limits(),
         )?;
         let ns = super::conformance_namespaces(conformance);
-        let mut jump = None;
-        if let Some(c) = change {
+        let mut jumps = std::collections::HashMap::new();
+        let mut fragments = String::new();
+        let mut image = String::new();
+        let first = if let Some(id) = id {
+            id
+        } else {
+            if changes.is_empty() {
+                return Ok(());
+            }
+            image = preview(
+                &mut candidate,
+                owner,
+                super::conformance_image_relationship(conformance),
+            )?;
+            super::max_shape_reference_id(source)?
+                .unwrap_or(1)
+                .checked_add(1)
+                .ok_or_else(|| invalid("zoom shape ID overflow"))?
+        };
+        for (ordinal, c) in changes.iter().enumerate() {
             if let Some(name) = c.name.as_deref() {
                 super::validate_shape_text(name, self.source_ref()?.limits, "zoom")?;
             }
             if c.bounds[2..].iter().flatten().any(|x| *x <= 0) {
                 return Err(invalid("zoom extents must be positive"));
             }
-            if let Some(index) = c.target {
+            if let Some(index) = c.target
+                && let std::collections::hash_map::Entry::Vacant(entry) = jumps.entry(index)
+            {
                 let dest = self
                     .slides
                     .get(index)
@@ -219,14 +250,31 @@ impl Edit {
                 let rel = candidate
                     .get_part_mut(owner)?
                     .relate_to(&dest.part_name.relative_ref(owner.base_uri()), reltype);
-                jump = Some(Jump {
+                entry.insert(Jump {
                     id: dest.id,
                     creation,
                     rel,
                 });
             }
+            if id.is_none() {
+                if c.bounds.iter().any(Option::is_none) {
+                    return Err(invalid("missing zoom bounds"));
+                }
+                let jump = c
+                    .target
+                    .and_then(|i| jumps.get(&i))
+                    .ok_or_else(|| invalid("missing zoom target"))?;
+                let shape = u32::try_from(ordinal)
+                    .ok()
+                    .and_then(|n| first.checked_add(n))
+                    .ok_or_else(|| invalid("zoom shape ID overflow"))?;
+                fragments.push_str(&render(c, shape, jump, &image, ns));
+                if fragments.len() > limits.output_bytes() {
+                    return Err(invalid("zoom frames exceed the slide output limit"));
+                }
+            }
         }
-        let (id, next) = if let Some(id) = id {
+        let next = if let Some(id) = id {
             let before = candidate.get_part(owner)?.blob();
             let mut sites = frame::sites(before)?
                 .into_iter()
@@ -235,8 +283,8 @@ impl Edit {
             if site.frame.kind != "slide" || site.ambiguous || sites.next().is_some() {
                 return Err(refused("zoom"));
             }
-            let next = if let Some(c) = change {
-                patch(before, &site, c, jump.as_ref())?
+            if let Some(c) = changes.first() {
+                patch(before, &site, c, c.target.and_then(|i| jumps.get(&i)))?
             } else {
                 let next = xml::splice(before, &(0..before.len()), site.block, b"")?.0;
                 xml::validate_shape_removal_dependencies(
@@ -244,29 +292,13 @@ impl Edit {
                     &std::collections::BTreeSet::from([id]),
                 )?;
                 next
-            };
-            (id, next)
+            }
         } else {
-            let c = change
-                .filter(|c| c.bounds.iter().all(Option::is_some))
-                .ok_or_else(|| invalid("missing zoom bounds"))?;
-            let jump = jump.ok_or_else(|| invalid("missing zoom target"))?;
-            let id = super::max_shape_reference_id(source)?
-                .unwrap_or(1)
-                .checked_add(1)
-                .ok_or_else(|| invalid("zoom shape ID overflow"))?;
-            let image = preview(
-                &mut candidate,
-                owner,
-                super::conformance_image_relationship(conformance),
-            )?;
-            let fragment = render(c, id, &jump, &image, ns);
-            let next = xml::append_shape_with_limit(
+            xml::append_shape_with_limit(
                 candidate.get_part(owner)?.blob(),
-                fragment.as_bytes(),
+                fragments.as_bytes(),
                 limits.output_bytes(),
-            )?;
-            (id, next)
+            )?
         };
         if next.len() > limits.output_bytes() {
             return Err(Error::Limit {
@@ -276,14 +308,20 @@ impl Edit {
             });
         }
         let staged = crate::shape::Scene::read(&next, limits)?;
-        if staged.iter().filter(|shape| shape.id() == Some(id)).count()
-            != usize::from(change.is_some())
+        let mut selected = staged
+            .iter()
+            .filter_map(crate::shape::Shape::id)
+            .filter(|&n| if id.is_some() { n == first } else { n >= first });
+        if !selected
+            .by_ref()
+            .map(|n| n - first)
+            .eq(0..changes.len() as u32)
         {
             return Err(refused("zoom"));
         }
         let part = candidate.get_part_mut(owner)?;
         let mut roots = Vec::new();
-        if source != next && (change.is_none() || change.is_some_and(|c| c.target.is_some())) {
+        if id.is_some() && source != next && (changes.is_empty() || !jumps.is_empty()) {
             let before = super::shape_relationship_ids(source, part.rels())?;
             let after = super::shape_relationship_ids(&next, part.rels())?;
             for old in before.difference(&after) {
@@ -305,6 +343,6 @@ impl Edit {
         if let Some(read) = self.scene_read.get_mut(&owner) {
             read.preserve_xml = true;
         }
-        Ok(id)
+        Ok(())
     }
 }

@@ -166,8 +166,12 @@ pub(crate) fn sites(xml: &[u8]) -> Result<Vec<Site>> {
                 Block
             },
             (Block, MC, b"Choice") => {
-                site.ambiguous|=attr(b"Requires").is_none_or(|requires|{
-                    !matches!(reader.resolver().resolve_prefix(Some(quick_xml::name::Prefix(requires.trim().as_bytes())),false),ResolveResult::Bound(Namespace(b)) if b == SLIDE_NS.as_bytes())
+                site.ambiguous |= attr(b"Requires").is_none_or(|requires| {
+                    !crate::opened::expanded::binds_as_spelled(
+                        reader.resolver(),
+                        requires.trim().as_bytes(),
+                        SLIDE_NS.as_bytes(),
+                    )
                 });
                 Choice
             },

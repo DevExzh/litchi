@@ -29,7 +29,8 @@ use crate::opened::expanded;
 
 const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const STRICT_DML: &str = "http://purl.oclc.org/ooxml/drawingml/main";
-const STRICT_SLIDE_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships/slide";
+pub(super) const STRICT_SLIDE_REL: &str =
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/slide";
 
 /// Which clicks of a shape a verb writes.
 #[derive(Clone, Copy)]
