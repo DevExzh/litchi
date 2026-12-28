@@ -32,6 +32,8 @@ impl Shift<'_> {
             Ok(())
         };
         let mut sparkline = None;
+        let mut root = false;
+        let mut depth = 0usize;
         let stationary = local == Some(true) && alternate(bytes);
         loop {
             let start = bytes.len() - reader.get_ref().len();
@@ -39,19 +41,26 @@ impl Shift<'_> {
             let empty = matches!(event, Event::Empty(_));
             let tag = match event {
                 Event::Start(t) | Event::Empty(t) => t,
-                Event::End(t) if t.local_name().as_ref() == b"sparkline" => {
-                    if sparkline.take() != Some((true, true)) {
+                Event::End(t) => {
+                    depth = depth.checked_sub(1).ok_or(INVALID)?;
+                    if t.local_name().as_ref() == b"sparkline"
+                        && sparkline.take() != Some((true, true))
+                    {
                         return Err(INVALID);
                     }
                     continue;
                 },
-                Event::Eof if reader.buffer_position() == 0 || sparkline.is_some() => {
-                    return Err(INVALID);
+                Event::Eof => {
+                    return (root && depth == 0 && sparkline.is_none())
+                        .then_some(())
+                        .ok_or(INVALID);
                 },
-                Event::Eof => return Ok(()),
                 Event::DocType(_) => return Err(INVALID),
                 _ => continue,
             };
+            if depth == 0 && std::mem::replace(&mut root, true) {
+                return Err(INVALID);
+            }
             let key = tag.local_name();
             if stationary && matches!(key.as_ref(), b"from" | b"to") {
                 if empty {
@@ -93,6 +102,7 @@ impl Shift<'_> {
                 }
                 check(value)?;
             } else {
+                depth += usize::from(!empty);
                 for attr in tag.checked_attributes() {
                     let attr = attr.map_err(|_| INVALID)?;
                     if attr.value.is_empty() {

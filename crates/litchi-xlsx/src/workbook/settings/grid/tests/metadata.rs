@@ -211,3 +211,18 @@ fn alternate_control_anchors_must_stay_in_place() {
     assert!(edit(body, "B5", true).is_err());
     assert!(edit(&body.replace("<col>1</col>", ""), "ZZ900", true).is_err());
 }
+
+#[test]
+fn unreadable_link_containers_do_not_count_as_independent() {
+    for broken in [
+        "not XML",
+        r#"<drawing><shape textlink="Other!B2"/>"#,
+        "<chart/><chart/>",
+    ] {
+        assert!(
+            cut("B3", true)
+                .links(broken.as_bytes(), "Data", Some(false))
+                .is_err()
+        );
+    }
+}
