@@ -78,3 +78,35 @@ fn check_undo(package: &Package) {
         assert!(undo.package().to_bytes().unwrap() == before);
     }
 }
+
+#[test]
+fn durable_inverse_preserves_unused_overrides_on_reopen() {
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/smartart-autoTxRot.pptx");
+    let source = Package::from_reader(bytes.as_slice()).unwrap();
+    let snapshot = source.opened_presentation().unwrap();
+    let mut edit = snapshot.edit();
+    edit.remove_slide(0).unwrap();
+    let committed = edit.commit().unwrap();
+    let saved = committed.package().to_bytes().unwrap();
+    let patch =
+        Patch::from_bytes(&committed.patch().to_bytes().unwrap(), Limits::default()).unwrap();
+    let manifest = source.opc().unwrap().content_types_source_bytes().unwrap();
+    for package in [
+        Package::from_reader(saved.as_slice()).unwrap(),
+        Package::from_bytes(&saved).unwrap(),
+    ] {
+        let undo = package.apply(&patch.inverse()).unwrap();
+        let restored = undo.package().to_bytes().unwrap();
+        let reopened = Package::from_reader(restored.as_slice()).unwrap();
+        assert!(
+            reopened
+                .opc()
+                .unwrap()
+                .content_types_source_bytes()
+                .unwrap()
+                == manifest
+        );
+        reopened.apply(&patch).unwrap();
+    }
+    Package::from_bytes(bytes).unwrap().apply(&patch).unwrap();
+}

@@ -169,20 +169,6 @@ impl PreservationProvenance {
 }
 
 impl OpcPackage {
-    // An original manifest can name absent parts (for example, SmartArt
-    // drawings). Such declarations are inert only for the original part set.
-    pub(super) fn has_original_manifest_and_parts(&self) -> bool {
-        let Some(source) = self.preservation.as_ref() else {
-            return false;
-        };
-        source.parts.len() == self.parts.len()
-            && self.source_content_types_xml.as_ref() == Some(&source.content_types_xml)
-            && source.members.iter().all(|member| match &member.kind {
-                SourceMemberKind::Part(name) => self.parts.contains_key(name),
-                _ => true,
-            })
-    }
-
     pub(crate) fn preserve_source_members(
         &mut self,
         source: crate::SourceArtifact,
@@ -192,6 +178,7 @@ impl OpcPackage {
     ) -> crate::Result<()> {
         self.source_content_types_xml = Some(xml);
         self.source_content_types = Some(declarations);
+        self.allow_unused_overrides = true;
         self.content_types_source_state.reset();
         self.read_limits = limits;
         // The owning parts already hold the decoded payloads. Keep only a

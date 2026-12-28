@@ -892,6 +892,9 @@ pub struct OpcPackage {
     source_content_types_xml: Option<Arc<Vec<u8>>>,
     source_content_types: Option<Arc<ContentTypeMap>>,
     content_types_source_state: ContentTypesSourceState,
+    // An admitted manifest can have inert declarations for absent parts.
+    // Removing a real part invalidates this proof until a new image is bound.
+    allow_unused_overrides: bool,
 
     /// Clone-local authorization for exact whole-source publication.
     exact_source_authorized: bool,
@@ -960,6 +963,7 @@ impl Clone for OpcPackage {
             source_content_types_xml: self.source_content_types_xml.clone(),
             source_content_types: self.source_content_types.clone(),
             content_types_source_state: self.content_types_source_state.clone(),
+            allow_unused_overrides: self.allow_unused_overrides,
             exact_source_authorized: self.exact_source_authorized,
             signature: self.signature,
             preservation: self.preservation.clone(),
@@ -1031,6 +1035,7 @@ impl OpcPackage {
             source_content_types_xml: None,
             source_content_types: None,
             content_types_source_state: ContentTypesSourceState::unknown(),
+            allow_unused_overrides: false,
             source_archive: None,
             source_limits: SourceLimits::default(),
             transfer_index: None,
@@ -1573,7 +1578,6 @@ impl OpcPackage {
             cmp_ascii_case_insensitive(left.as_str(), right.as_str())
         });
 
-        let mut original = None;
         for (partname, content_type) in source.overrides() {
             if current_names
                 .binary_search_by(|current| {
@@ -1587,7 +1591,7 @@ impl OpcPackage {
                 .as_str()
                 .eq_ignore_ascii_case(crate::constants::content_type::OPC_RELATIONSHIPS)
             {
-                if *original.get_or_insert_with(|| self.has_original_manifest_and_parts()) {
+                if self.allow_unused_overrides {
                     continue;
                 }
                 return Ok(false);
@@ -1792,7 +1796,14 @@ impl OpcPackage {
             replacement,
             limits,
         )?;
-        self.try_replace_content_types(expected, &OwnedContentTypes { xml, binding }, limits)
+        let changed =
+            self.try_replace_content_types(expected, &OwnedContentTypes { xml, binding }, limits)?;
+        if changed {
+            // An exact patch installs the validated XML after restoring its parts.
+            // Its archive may be a reopened version of the edited document.
+            self.allow_unused_overrides = true;
+        }
+        Ok(changed)
     }
 
     /// Replace an exact source-manifest snapshot.
@@ -1884,6 +1895,7 @@ impl OpcPackage {
         self.content_types_source_state.reset();
         self.source_content_types_xml = Some(Arc::clone(&replacement.xml.bytes));
         self.source_content_types = Some(Arc::clone(&replacement.binding));
+        self.allow_unused_overrides = false;
         Ok(true)
     }
 
@@ -2480,6 +2492,7 @@ impl OpcPackage {
         package.tolerance_report = pkg_reader.take_tolerance_report();
         package.source_content_types_xml = Some(source_content_types_xml);
         package.source_content_types = Some(Arc::new(source_content_types));
+        package.allow_unused_overrides = true;
 
         // Pre-allocate with known capacity to avoid reallocations
         let mut parts_map: HashMap<PackURI, Box<dyn Part + Send + Sync>> = HashMap::new();
@@ -3429,6 +3442,7 @@ impl OpcPackage {
         }
         self.source_content_types_xml = Some(Arc::clone(&replacement_content_types.xml.bytes));
         self.source_content_types = Some(replacement_content_types_binding);
+        self.allow_unused_overrides = false;
         Ok(())
     }
 
@@ -3724,6 +3738,7 @@ impl OpcPackage {
         let Some((stored, _)) = removed else {
             return false;
         };
+        self.allow_unused_overrides = false;
         self.source_xml_parts.remove(&stored);
         self.source_relationships_xml.remove(&stored);
         true
@@ -4202,6 +4217,7 @@ impl OpcPackage {
                     && !targets_any(relationship, &infrastructure)
             });
         }
+        self.allow_unused_overrides &= infrastructure.is_empty();
         self.parts
             .retain(|_, part| !is_signature_infrastructure(&**part));
     }
@@ -4414,6 +4430,7 @@ impl OpcPackage {
         if let (Some(xml), Some(binding)) = (source_content_types_xml, source_content_types) {
             self.source_content_types_xml = Some(xml);
             self.source_content_types = Some(binding);
+            self.allow_unused_overrides = removed.is_empty();
             self.content_types_source_state.reset();
         }
         let preservation = PreservationProvenance::from_package(source.as_slice(), self, removed);
