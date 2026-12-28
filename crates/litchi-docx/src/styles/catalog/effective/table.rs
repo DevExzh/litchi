@@ -1,0 +1,147 @@
+//! Conditional table style layers, in increasing precedence.
+use super::{Catalog, Defaults, Resolved, Resolver, Source, Type};
+use crate::part_scan::wrap;
+use crate::properties::{self, Table};
+
+/// Position within the innermost table. Both indices count from zero.
+#[derive(Debug, Clone, Copy)]
+pub struct Cell<'a> {
+    /// The table's direct properties.
+    pub table: &'a Table,
+    /// Row index and row count.
+    pub row: (usize, usize),
+    /// Grid column index and column count.
+    pub column: (usize, usize),
+}
+
+static ORDER: [&str; 13] = [
+    "wholeTable",
+    "band1Vert",
+    "band2Vert",
+    "band1Horz",
+    "band2Horz",
+    "firstCol",
+    "lastCol",
+    "firstRow",
+    "lastRow",
+    "nwCell",
+    "neCell",
+    "swCell",
+    "seCell",
+];
+
+#[derive(Default)]
+pub(super) struct Regions {
+    conditions: [Option<Box<Defaults>>; ORDER.len()],
+    row: Option<u32>,
+    col: Option<u32>,
+}
+
+impl Regions {
+    fn read(c: &Catalog, i: usize) -> Self {
+        let e = &c.entries[i];
+        let mut regions = Self::default();
+        if let Ok(Some((xml, bindings))) = c.wrapped(e, b"tblPr", "tbl")
+            && let Ok(t) = properties::parse_table(&xml, &bindings)
+        {
+            regions.row = t.row_band_size;
+            regions.col = t.column_band_size;
+        }
+        for index in c.tree.children(e.element) {
+            let el = &c.tree.elements[index];
+            if !el.is(b"tblStylePr") {
+                continue;
+            }
+            let Some(at) = ORDER.iter().position(|s| Some(*s) == el.attribute(b"type")) else {
+                continue;
+            };
+            if regions.conditions[at].is_some() {
+                continue;
+            }
+            let props = &c.xml[el.tag_end..el.close];
+            let bindings = c.tree.bindings(index);
+            regions.conditions[at] = Some(Box::new(Defaults {
+                paragraph: properties::parse_paragraph(&wrap(&el.prefix, "p", props), &bindings)
+                    .unwrap_or_default(),
+                run: properties::parse_run(&wrap(&el.prefix, "r", props), &bindings)
+                    .unwrap_or_default(),
+            }));
+        }
+        regions
+    }
+}
+
+fn axis(
+    (n, count): (usize, usize),
+    flags: u16,
+    mask: u16,
+    off: u16,
+    size: Option<u32>,
+) -> (bool, bool, bool, bool) {
+    let first = flags & mask != 0 && n == 0;
+    let last = flags & (mask << 1) != 0 && count.checked_sub(1) == Some(n);
+    let band =
+        n.saturating_sub(usize::from(flags & mask != 0)) / (size.unwrap_or(1).max(1) as usize);
+    // Word needs a band size in the table or its style. The look
+    // alone only permits bands, even with explicit row region flags.
+    let enabled = size.is_some_and(|n| n > 0) && flags & off == 0 && !first && !last;
+    (
+        first,
+        last,
+        enabled && band.is_multiple_of(2),
+        enabled && !band.is_multiple_of(2),
+    )
+}
+
+impl Resolver {
+    pub(super) fn table<'a>(&'a self, out: &mut Resolved<'a>, cell: Cell<'_>) {
+        let Some(c) = self.catalog.as_ref() else {
+            return;
+        };
+        let t = cell.table;
+        let chain = self.chain(t.style.as_deref(), Type::Table);
+        let base = out.toggles();
+        self.apply(out, chain);
+        let regions = |i: usize| {
+            self.styles[i]
+                .table
+                .get_or_init(|| Box::new(Regions::read(c, i)))
+        };
+        let flags = t.look.as_ref().map_or(0x4a0, properties::TableLook::mask);
+        let row = t
+            .row_band_size
+            .or_else(|| chain.iter().rev().find_map(|&i| regions(i).row));
+        let col = t
+            .column_band_size
+            .or_else(|| chain.iter().rev().find_map(|&i| regions(i).col));
+        let (top, bottom, h1, h2) = axis(cell.row, flags, 0x20, 0x200, row);
+        let (left, right, v1, v2) = axis(cell.column, flags, 0x80, 0x400, col);
+        let active = [
+            true,
+            v1,
+            v2,
+            h1,
+            h2,
+            left,
+            right,
+            top,
+            bottom,
+            top && left,
+            top && right,
+            bottom && left,
+            bottom && right,
+        ];
+        for (at, on) in active.into_iter().enumerate() {
+            if !on {
+                continue;
+            }
+            for &i in chain {
+                if let Some(layer) = &regions(i).conditions[at] {
+                    let src = Source::Style(c.entries[i].id());
+                    out.paragraph(&layer.paragraph, src);
+                    out.run(&layer.run, src, &self.theme, base);
+                }
+            }
+        }
+    }
+}
