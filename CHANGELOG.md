@@ -944,7 +944,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Deleting XLSX cells with `--shift up` or `--shift left` now updates formulas and ranges across the workbook and requests recalculation.
+- XLSX formulas, defined names and ranges now follow cells moved by `--shift up` or `--shift left`. The workbook requests recalculation on open.
 - ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
