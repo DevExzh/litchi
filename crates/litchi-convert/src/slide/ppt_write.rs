@@ -64,6 +64,13 @@ pub(crate) fn write(
         .builder
         .build()
         .map_err(|error| Error::write(FileFormat::Ppt, error))?;
+    if writer.builder.hyperlink_cache_omitted() {
+        writer.recorder.unmapped(
+            Category::Metadata,
+            Location::Document,
+            "Office hyperlink cache",
+        )?;
+    }
     drop(writer.builder);
     finish(package, deck, recorder)
 }

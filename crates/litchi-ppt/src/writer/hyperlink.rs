@@ -404,6 +404,7 @@ pub struct HyperlinkCollection {
     hyperlinks: Vec<Hyperlink>,
     next_id: u32,
     pub(super) slide_ids: bool,
+    pub(super) cache_omitted: bool,
     pub(super) tips: Vec<(u32, Option<String>, bool)>,
 }
 
@@ -525,6 +526,36 @@ impl HyperlinkCollection {
         Ok(container)
     }
 
+    // Both the ExObjList and the Office cache use this spelling. CString
+    // instance 1 is an external address and instance 3 an internal location.
+    pub(super) fn details(&self, link: &Hyperlink) -> (String, String, u16) {
+        let jump = |name: &str| (name.to_owned(), format!("-1,-1,{name}"), 0x30);
+        match &link.target {
+            HyperlinkTarget::Url(target) | HyperlinkTarget::File(target) => (
+                link.display_text.as_ref().unwrap_or(target).clone(),
+                target.clone(),
+                0x10,
+            ),
+            HyperlinkTarget::Slide(num) => {
+                let id = if self.slide_ids {
+                    num.saturating_add(255)
+                } else {
+                    1
+                };
+                let alias = format!("Slide {num}");
+                let location = format!("{id},{num},{alias}");
+                (alias, location, 0x30)
+            },
+            HyperlinkTarget::NextSlide => jump("NEXT"),
+            HyperlinkTarget::PrevSlide => jump("PREV"),
+            HyperlinkTarget::FirstSlide => jump("FIRST"),
+            HyperlinkTarget::LastSlide => jump("LAST"),
+            HyperlinkTarget::LastSlideViewed => jump("LASTVIEWED"),
+            HyperlinkTarget::EndShow => jump("ENDSHOW"),
+            HyperlinkTarget::CustomShow(name) => (name.clone(), name.clone(), 0x30),
+        }
+    }
+
     /// Build `ExHyperlink` container for a single hyperlink
     /// Per POI `ExHyperlink`: contains `ExHyperlinkAtom` + 2 `CStrings` (title, URL)
     fn build_ex_hyperlink(&self, hyperlink: &Hyperlink) -> Result<Vec<u8>, std::io::Error> {
@@ -537,44 +568,7 @@ impl HyperlinkCollection {
         atom.extend_from_slice(&hyperlink.id.to_le_bytes());
         children.push(atom);
 
-        // Get title and URL based on hyperlink type (per POI HSLFHyperlink)
-        let (title, url, link_options) = match &hyperlink.target {
-            HyperlinkTarget::Url(u) => {
-                let t = hyperlink.display_text.as_deref().unwrap_or(u);
-                (t.to_string(), u.clone(), 0x10u16) // URL links: options=0x10
-            },
-            HyperlinkTarget::File(f) => {
-                let t = hyperlink.display_text.as_deref().unwrap_or(f);
-                (t.to_string(), f.clone(), 0x10u16)
-            },
-            HyperlinkTarget::Slide(num) => {
-                // SlidePersistAtom IDs start at 256. Preserve the legacy
-                // ordinal marker for callers that request ordinal links.
-                let id = if self.slide_ids {
-                    num.saturating_add(255)
-                } else {
-                    1
-                };
-                let alias = format!("Slide {num}");
-                let url = format!("{id},{num},{alias}");
-                (alias.clone(), url, 0x30u16) // Slide links: options=0x30
-            },
-            HyperlinkTarget::NextSlide => {
-                // Per POI: linkToDocument(1, -1, "NEXT", 0x10)
-                ("NEXT".to_string(), "1,-1,NEXT".to_string(), 0x10u16)
-            },
-            HyperlinkTarget::PrevSlide => ("PREV".to_string(), "1,-1,PREV".to_string(), 0x10u16),
-            HyperlinkTarget::FirstSlide => ("FIRST".to_string(), "1,-1,FIRST".to_string(), 0x10u16),
-            HyperlinkTarget::LastSlide => ("LAST".to_string(), "1,-1,LAST".to_string(), 0x10u16),
-            HyperlinkTarget::LastSlideViewed => {
-                ("LASTVIEWED".into(), "-1,-1,LASTVIEWED".into(), 0x30)
-            },
-            HyperlinkTarget::EndShow => {
-                ("End Show".to_string(), "1,-1,End Show".to_string(), 0x10u16)
-            },
-            HyperlinkTarget::CustomShow(name) => (name.clone(), name.clone(), 0x30u16),
-        };
-
+        let (title, url, link_options) = self.details(hyperlink);
         // CString records per POI ExHyperlink structure:
         // 1. linkDetailsA (title) with options=0x00 (instance=0)
         // 2. linkDetailsB (URL) with options=link_options

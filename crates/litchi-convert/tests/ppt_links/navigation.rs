@@ -149,3 +149,38 @@ fn relationship_prefix_is_not_part_of_the_target() {
         );
     }
 }
+
+#[test]
+fn document_summary_lists_live_destinations() {
+    let ppt = binary("matrix");
+    let package = litchi_ppt::Package::from_bytes(&ppt.output).unwrap();
+    use litchi_ole_common::property_set::{
+        Binding, SharedPropertySetReader, USER_DEFINED_PROPERTIES_FMTID, user_defined,
+    };
+    let stream = package
+        .shared_ole_file()
+        .property_set(Binding::DocumentSummaryInformation)
+        .unwrap();
+    let section = stream.section(USER_DEFINED_PROPERTIES_FMTID).unwrap();
+    let cache = user_defined::Properties::new(section, Default::default())
+        .unwrap()
+        .hyperlinks()
+        .unwrap()
+        .unwrap();
+    let live = package.presentation().unwrap().hyperlinks().unwrap();
+    assert_eq!(cache.len(), 36);
+    assert_eq!(live.hyperlinks.len(), cache.len());
+    for (entry, definition) in cache.iter().zip(&live.hyperlinks) {
+        assert_eq!((entry.app(), entry.office_art(), entry.info()), (6, 0, 7));
+        assert_eq!(
+            definition.target.as_deref().unwrap_or_default(),
+            entry.target()
+        );
+        assert_eq!(
+            definition.location.as_deref().unwrap_or_default(),
+            entry.location()
+        );
+    }
+    assert!(cache.iter().any(|link| link.location() == "258,3,Slide 3"));
+    assert!(cache.iter().any(|link| link.location() == "-1,-1,FIRST"));
+}
