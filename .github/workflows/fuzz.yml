@@ -60,7 +60,9 @@ jobs:
       CARGO_BUILD_JOBS: '3'
       CARGO_PROFILE_RELEASE_LTO: 'off'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
-      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      # cargo-fuzz always asks for debug information, which makes up two thirds
+      # of each program. Stripping it keeps the function names in crash reports.
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
 
     steps:
       - name: Checkout repository
@@ -72,8 +74,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler pkg-config libfreetype6-dev libfontconfig1-dev
 
-      # The instrumented programs take more than 1 GB each, and a package has
-      # up to 18 of them. The preinstalled SDKs are not needed here.
+      # All instrumented programs of a package exist at the same time and can
+      # take more than 10 GB. The preinstalled SDKs are not needed here.
       - name: Free disk space
         working-directory: .
         run: |
