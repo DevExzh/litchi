@@ -1000,37 +1000,24 @@ fn theme_target_for_new_master(
     package: &OpcPackage,
     master_dir: &str,
 ) -> Result<(String, Option<(PackURI, String)>)> {
-    // Prefer a master theme. Break ties by the target part name, including
-    // on Strict decks whose relationship type falls through to the fallback.
-    let mut theme: Option<PackURI> = None;
-    for part in package.iter_parts() {
-        if part.content_type() != ct::PML_SLIDE_MASTER {
-            continue;
-        }
-        for relationship in part.rels().iter() {
-            if relationship.reltype() != rt::THEME || relationship.is_external() {
-                continue;
-            }
-            let Ok(target) = relationship.target_partname() else {
-                continue;
-            };
-            if package.part_metadata(&target).is_some()
-                && theme
-                    .as_ref()
-                    .is_none_or(|best| target.as_str() < best.as_str())
-            {
-                theme = Some(target);
-            }
-        }
-    }
-    let theme = theme.or_else(|| {
-        package
-            .iter_parts()
-            .filter(|part| part.content_type() == ct::OFC_THEME)
-            .map(|part| part.partname())
-            .min_by_key(|name| name.as_str())
-            .cloned()
-    });
+    // Reuse the theme the presentation exposes. A package without a
+    // resolvable presentation theme can still have an unlinked theme.
+    let theme = crate::shape::theme::presentation_theme(package)
+        .ok()
+        .flatten()
+        .filter(|name| {
+            package
+                .part_metadata(name)
+                .is_some_and(|part| part.content_type() == ct::OFC_THEME)
+        })
+        .or_else(|| {
+            package
+                .iter_parts()
+                .filter(|part| part.content_type() == ct::OFC_THEME)
+                .map(|part| part.partname())
+                .min_by_key(|name| name.as_str())
+                .cloned()
+        });
     if let Some(name) = theme {
         // Force only the selected theme before linking it to the new master.
         package.get_part(&name)?;

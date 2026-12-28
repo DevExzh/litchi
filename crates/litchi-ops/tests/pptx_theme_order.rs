@@ -83,3 +83,17 @@ fn master_match_before_file_order_on_reads_and_edits() {
         }
     }
 }
+
+#[test]
+fn added_master_reuses_the_selected_presentation_theme() {
+    let source = litchi_pptx::Package::from_reader(deck(false).as_slice()).unwrap();
+    let mut edit = source.edit().unwrap();
+    let master = edit.add_slide_master().unwrap();
+    let commit = edit.commit().unwrap();
+    let opc = commit.package().opc().unwrap();
+    let part = opc.get_part(&master.part_name).unwrap();
+    assert_eq!(
+        part.rels().get("rId1").unwrap().target_ref(),
+        "../theme/theme2.xml"
+    );
+}
