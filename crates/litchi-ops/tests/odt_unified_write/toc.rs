@@ -158,3 +158,103 @@ fn warning_names_the_original_key_and_keeps_its_siblings() {
             .is_err()
     );
 }
+
+#[test]
+fn note_defaults_use_writer_offsets_and_leave_section_overrides_alone() {
+    let inside = r#"<text:section text:name="S"><text:p>First</text:p></text:section>"#;
+    let settings = r#"<text:notes-configuration text:note-class="footnote" text:citation-style-name="Symbol" text:start-numbering-at="document" style:num-format="1" text:start-value="0"><text:note-continuation-notice-forward>continued</text:note-continuation-notice-forward></text:notes-configuration>"#;
+    let flat = document(settings, inside);
+    let values = [
+        ("footnotePr.numFmt", "upperLetter"),
+        ("footnotePr.numStart", "5"),
+        ("endnotePr.numFmt", "lowerRoman"),
+        ("endnotePr.numStart", "7"),
+    ];
+    let blank = create(FileFormat::Odt).unwrap();
+    for source in [&flat, &blank] {
+        let updated = apply(source, &[set("/", &values)]);
+        check(&reopen(&updated), "/", &values);
+        let again = updated.apply(&set("/", &values)).unwrap();
+        assert!(again.patch().is_noop());
+        let dump = updated.dump().unwrap();
+        check(&apply(&blank, dump.items()), "/", &values);
+        let other = [
+            ("footnotePr.numFmt", "decimal"),
+            ("footnotePr.numStart", "1"),
+            ("endnotePr.numFmt", "upperRoman"),
+            ("endnotePr.numStart", "2"),
+        ];
+        check(
+            &apply(&updated, &[set("/", &other), set("/", &values)]),
+            "/",
+            &values,
+        );
+    }
+    let xml = String::from_utf8(apply(&flat, &[set("/", &values)]).to_bytes().unwrap()).unwrap();
+    assert!(
+        xml.contains(inside)
+            && xml.contains("text:start-value=\"4\"")
+            && xml.contains("text:start-value=\"6\"")
+            && xml.contains("continued")
+            && xml.contains("Symbol"),
+        "{xml}"
+    );
+}
+
+#[test]
+fn empty_indexes_and_ordered_heading_insertions_replay() {
+    let blank = create(FileFormat::Odt).unwrap();
+    let seed = apply(
+        &blank,
+        &[
+            add("/body", "toc", &[]),
+            add("/body", "p", &[("text", "End")]),
+        ],
+    );
+    let copy = apply(&blank, seed.dump().unwrap().items());
+    assert_eq!(text(&copy, PATH), "");
+    assert_eq!(text(&copy, "/body/p[1]"), "End");
+    let mut heading = add("/body", "heading", &[("text", "First"), ("level", "2")]);
+    heading.before = Some("/body/p[1]".into());
+    let items = vec![heading; 32];
+    let grouped = seed.batch(&items, BatchMode::Atomic).unwrap();
+    assert_eq!(grouped.diagnostics().commits(), 1);
+    let single = seed.batch(&items, BatchMode::BestEffort).unwrap();
+    assert_eq!(
+        grouped.file().to_bytes().unwrap(),
+        single.file().to_bytes().unwrap()
+    );
+    let refreshed = grouped
+        .file()
+        .refresh(&litchi_ops::refresh::Options::new())
+        .unwrap();
+    let dump = refreshed.file().dump().unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert!(replay.diagnostics().commits() < 10);
+    assert_eq!(text(replay.file(), PATH), text(refreshed.file(), PATH));
+    assert_eq!(replay.file().query("heading").unwrap().count(), 32);
+}
+
+#[test]
+fn multiple_indexes_and_unusual_bindings() {
+    let initial = document(
+        "",
+        r#"<text:p>one</text:p><text:h text:outline-level="1">two</text:h>"#,
+    );
+    let mut first = add("/body", "toc", A);
+    first.before = Some("/body/p[1]".into());
+    let both = apply(&initial, &[add("/body", "toc", B), first]);
+    check(&both, PATH, A);
+    check(&both, "/toc[2]", B);
+    let updated = apply(&both, &[set(PATH, B)]);
+    check(&updated, "/toc[2]", B);
+    let removed = updated.remove(PATH).unwrap();
+    check(&removed, PATH, B);
+    assert_eq!(text(&removed, "/body/p[1]"), "one");
+    let rebound = document("", r#"<text:p xmlns:style="urn:other">old</text:p>"#);
+    let bad = rebound
+        .apply(&add("/body", "toc", &[("TITle", "X")]))
+        .unwrap_err();
+    assert_eq!(bad.code(), Code::UnsupportedProperty);
+    assert_eq!(bad.property_wire(), Some("TITle"));
+}
