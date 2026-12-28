@@ -16,6 +16,28 @@ pub(super) fn spelling(name: &str) -> &str {
     }
 }
 
+fn hard_break(index: usize, value: &PropValue<'_>) -> Result<bool> {
+    if index == 10 {
+        value.with_coerced(super::ValueType::Bool, |v| {
+            Ok(matches!(v, Some(super::Scalar::Bool(true))))
+        })
+    } else {
+        Ok(matches!(index, 47 | 48))
+    }
+}
+
+// Preflight the whole request before the original property checks. A
+// warning retry must never discard an existing pageBreakBefore assignment.
+pub(super) fn check_extensions(body: litchi_odt::body::Body<'_>, props: &Props<'_>) -> Result<()> {
+    if let Some((key, _)) = props.iter().find(|(k, _)| {
+        k.eq_ignore_ascii_case("breakBefore") || k.eq_ignore_ascii_case("breakAfter")
+    }) && body.has_rebound_prefixes()
+    {
+        return Err(super::comment::rebound(key.as_str()));
+    }
+    Ok(())
+}
+
 pub(super) fn check(
     seen: &mut u128,
     index: usize,
@@ -74,7 +96,29 @@ pub(super) fn unavailable(name: &str) -> crate::Error {
     .with_property_wire(name)
 }
 
-pub(super) fn check_add(kind: Kind, props: &Props<'_>) -> Result<()> {
+fn check_body(
+    body: litchi_odt::body::Body<'_>,
+    seen: &mut u128,
+    index: usize,
+    value: &PropValue<'_>,
+    supplied: &str,
+) -> Result<()> {
+    // Writer stores just one hard break per paragraph. Reserve one extra
+    // slot for both edges, leaving the legacy checks untouched.
+    if (index != 10 || !body.has_rebound_prefixes())
+        && hard_break(index, value).map_err(|e| e.with_property_wire(supplied))?
+    {
+        check(seen, 127, value, supplied)?;
+    }
+    check(seen, if index == 47 { 10 } else { index }, value, supplied)
+}
+
+pub(super) fn check_add(
+    body: litchi_odt::body::Body<'_>,
+    kind: Kind,
+    props: &Props<'_>,
+) -> Result<()> {
+    check_extensions(body, props)?;
     let mut seen = 0;
     for (key, v) in props {
         let name = spelling(key.as_str());
@@ -83,7 +127,7 @@ pub(super) fn check_add(kind: Kind, props: &Props<'_>) -> Result<()> {
             .iter()
             .position(|s| s.access.add && s.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| unsupported(name))?;
-        check(&mut seen, index, v, key.as_str())?;
+        check_body(body, &mut seen, index, v, key.as_str())?;
     }
     Ok(())
 }
@@ -150,7 +194,7 @@ impl<'a> Assignments<'a> {
     ) -> Result<bool> {
         let (supplied, value) = assignment;
         let before = self.seen;
-        check(&mut self.seen, index, value, supplied)?;
+        check_body(body, &mut self.seen, index, value, supplied)?;
         if matches!(index, 42..=44 | 46) {
             staged.reads_paragraph = true;
             if before & (23 << 42) == 0 {
@@ -164,7 +208,9 @@ impl<'a> Assignments<'a> {
             }
             return Ok(true);
         }
-        if !matches!(index, 1 | 11 | 26..=41) {
+        if !matches!(index, 1 | 10 | 11 | 26..=41 | 47 | 48)
+            || index == 10 && body.has_rebound_prefixes()
+        {
             return Ok(false);
         }
         staged.reads_paragraph = true;
@@ -178,6 +224,16 @@ impl<'a> Assignments<'a> {
             && !self.current.conflicting(index)
         {
             return Ok(true);
+        }
+        if hard_break(index, value)?
+            && !self.replacing
+            && let Some(leaf) = node.and_then(|n| n.leaf())
+            && let Some(style) = leaf
+                .style_name()
+                .and_then(|name| leaf.formatting_style(&name))
+            && style.resolved_properties().0.has_hard_break(index != 48)
+        {
+            return Err(unavailable(supplied));
         }
         if index == 27 {
             if !self.replacing

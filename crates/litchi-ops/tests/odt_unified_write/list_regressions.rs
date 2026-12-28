@@ -8,14 +8,14 @@ fn blank() -> File {
     litchi_ops::create(FileFormat::Odt).unwrap()
 }
 
-fn part(file: &File, name: &str) -> String {
+pub(super) fn part(file: &File, name: &str) -> String {
     let mut z = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
     let mut s = String::new();
     z.by_name(name).unwrap().read_to_string(&mut s).unwrap();
     s
 }
 
-fn modify(file: &File, mut f: impl FnMut(&str, String) -> Option<String>) -> File {
+pub(super) fn modify(file: &File, mut f: impl FnMut(&str, String) -> Option<String>) -> File {
     let mut z = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
     let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..z.len() {

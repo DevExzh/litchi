@@ -17,9 +17,12 @@ use crate::value::text::StackStr;
 use crate::value::{Color, Length, LengthContext};
 use litchi_odf_common::value::{ColorOrTransparent, TextAlign};
 
+type CommentEnd = Option<(usize, Option<usize>)>;
+
 /// Where a node's `format` values come from.
 #[derive(Debug)]
 pub(crate) enum Props<'a> {
+    Comment(LeafNode<'a>, &'a Node<'a>, Option<CommentEnd>),
     Body(Kind, LeafNodeRef<'a>),
     Table(&'a super::Odt, LeafNode<'a>),
     Drawing(LeafNode<'a>, Box<litchi_odt::body::FrameStyle<'a>>),
@@ -159,7 +162,7 @@ impl std::fmt::Debug for StyleRef<'_> {
 }
 
 impl<'a> Props<'a> {
-    pub(super) fn of(node: &Node<'a>) -> Result<Self> {
+    pub(super) fn of(node: &'a Node<'a>) -> Result<Self> {
         Ok(match node.target {
             Target::Body(..) => match node.leaf() {
                 Some(leaf)
@@ -172,6 +175,7 @@ impl<'a> Props<'a> {
                         Box::new(leaf.parent().map(LeafNode::frame_style).unwrap_or_default()),
                     )
                 },
+                Some(leaf) if node.kind == Kind::Comment => Self::Comment(leaf, node, None),
                 Some(leaf) if node.kind == Kind::Table => Self::Table(node.odt, leaf),
                 Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf)),
                 None => Self::Empty,
@@ -265,6 +269,18 @@ impl<'a> Props<'a> {
         }
         if index <= 42 && leaf.node.is_numbered() {
             42
+        } else if index <= 47
+            && let Some(first) = leaf.effective().and_then(|style| {
+                let paragraph = style.resolved_properties().0;
+                // pageBreakBefore already reports a leading page break.
+                if paragraph.column_break(false) == Some(true) {
+                    Some(47)
+                } else {
+                    paragraph.column_break(true).map(|_| 48)
+                }
+            })
+        {
+            first
         } else if leaf.effective().is_some_and(Style::has_extended_text) {
             super::spec::PARAGRAPH_CHARACTER
         } else {
@@ -290,6 +306,24 @@ impl<'a> Props<'a> {
                     _ => super::write::drawing::value(*child, style, i),
                 }
             },
+            Self::Comment(leaf, _, _) if index >= 3 && leaf.body().has_rebound_prefixes() => None,
+            Self::Comment(_, node, _) if index == 11 => {
+                let mut path = node.path().to_string();
+                path.truncate(path.rfind('/').unwrap_or(0));
+                Some(Value::Text(Cow::Owned(path)))
+            },
+            Self::Comment(leaf, _, end) if (8..=10).contains(&index) => {
+                let end = *end.get_or_insert_with(|| leaf.comment_range_end());
+                match index {
+                    8 => Some(Value::Bool(end.is_some())),
+                    9 => {
+                        let (n, p) = end?;
+                        (p != Some(0)).then(|| count(n))
+                    },
+                    _ => end?.1.filter(|&i| i != 0).map(count),
+                }
+            },
+            Self::Comment(leaf, _, _) => super::write::comment::value(*leaf, index),
             Self::Table(odt, leaf) if index == 7 => super::parts::column_widths(odt, *leaf),
             Self::Table(_, leaf) => body_value(Kind::Table, *leaf, index),
             Self::Body(Kind::Cell, leaf) if (20..=28).contains(&index) => {
@@ -475,12 +509,22 @@ fn styled_value<'a>(
         (Kind::Paragraph | Kind::Heading, 27) => {
             return super::write::tabs::value(leaf.effective()?.inherited_tab_stops()?);
         },
-        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=41) => {
+        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=41 | 47 | 48) => {
             let style = leaf.effective()?;
             let paragraph = groups
                 .paragraph
                 .get_or_insert_with(|| read_paragraph(style));
-            return paragraph_value(paragraph, index);
+            if index == 10
+                && paragraph.page_break_before() != paragraph.explicit_page_break_before()
+                && leaf.node.body().has_rebound_prefixes()
+            {
+                return paragraph.explicit_page_break_before().map(Value::Bool);
+            }
+            let value = paragraph_value(paragraph, index)?;
+            if matches!(index, 47 | 48) && leaf.node.body().has_rebound_prefixes() {
+                return None;
+            }
+            return Some(value);
         },
         _ => return None,
     };
@@ -673,12 +717,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             })),
             _ => None,
         },
-        Kind::Comment => match index {
-            0 => leaf.text().ok().map(Value::Text),
-            1 => text(leaf.author()),
-            2 => text(leaf.date()),
-            _ => None,
-        },
+
         Kind::Bookmark => match index {
             0 => text(leaf.attribute(Attribute::Name)),
             _ => None,
@@ -703,6 +742,9 @@ pub(super) fn paragraph_value<'a>(
             .map(|value| Value::Text(Cow::Owned(value.to_string()))),
         9 => paragraph.keep_next().map(Value::Bool),
         10 => paragraph.page_break_before().map(Value::Bool),
+        47 | 48 => paragraph
+            .column_break(index == 48)
+            .map(|column| Value::Token(if column { "column" } else { "page" })),
         11 | 40 | 41 => rgb(paragraph.shading()),
         24 => paragraph.keep_lines().map(Value::Bool),
         25 => paragraph.widow_control().map(Value::Bool),
