@@ -399,42 +399,148 @@ fn office_files_keep_their_native_types_and_bytes_on_add_and_set() {
     }
 }
 
-#[test]
-fn a_data_uri_can_restore_a_package_with_a_legacy_extension() {
-    use base64::Engine as _;
-    let bytes = std::fs::read(XLS).unwrap();
-    let uri = format!(
-        "data:application/octet-stream;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(&bytes)
-    );
-    let file = slide()
-        .add(
-            "/slide[1]",
-            NewNode::wire("ole")
-                .prop(Key::wire("oleKind"), "package")
-                .prop(Key::wire("contentType"), "application/vnd.ms-excel")
-                .prop(Key::wire("embedExt"), "xls")
-                .prop(Key::wire("src"), uri.as_str()),
-        )
-        .unwrap()
-        .file;
-    assert_eq!(value(&file, "progId"), "Excel.Sheet.8");
+fn assert_embedding(
+    file: &File,
+    bytes: &[u8],
+    extension: &str,
+    id: &str,
+    mime: &str,
+    relation: &str,
+) {
+    let rid = value(file, "relId");
     let package = litchi_pptx::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
-    let rid = value(&file, "relId");
-    let s = package.presentation().unwrap().slide(0).unwrap().unwrap();
-    assert!(
-        s.part()
-            .part()
-            .rels()
-            .get(&rid)
-            .unwrap()
-            .reltype()
-            .ends_with("/package")
-    );
+    let slide = package.presentation().unwrap().slide(0).unwrap().unwrap();
+    let rel = slide.part().part().rels().get(&rid).unwrap();
+    assert_eq!(rel.reltype(), relation, "{extension} {id}");
     let part = embedding(&package, 0, &rid);
-    assert!(part.partname().as_str().ends_with(".xls"));
-    assert_eq!(part.content_type(), "application/vnd.ms-excel");
+    assert_eq!(
+        part.partname().as_str().rsplit_once('.').unwrap().1,
+        extension
+    );
+    assert_eq!(part.content_type(), mime);
     assert!(part.blob() == bytes);
+    assert_eq!(value(file, "progId"), id);
+    assert_eq!(value(file, "contentType"), mime);
+    assert_eq!(value(file, "fileSize"), bytes.len().to_string());
+}
+
+#[test]
+fn a_protected_office_file_uses_an_object_relationship_on_add_and_set() {
+    use litchi_opc::constants::relationship_type::OLE_OBJECT;
+    for (path, id, mime) in [
+        ("excel/excel-encrypted.xlsx", "Excel.Sheet.12", XLSX),
+        (
+            "word/word-encrypted.docx",
+            "Word.Document.12",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+        (
+            "powerpoint/powerpoint-encrypted.pptx",
+            "PowerPoint.Show.12",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ),
+        (
+            "excel/excel-encrypted.xlsb",
+            "Excel.SheetBinaryMacroEnabled.12",
+            "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+        ),
+    ] {
+        let src = format!(
+            "{}/../../test-data/microsoft-office/{path}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bytes = std::fs::read(&src).unwrap();
+        let ext = path.rsplit_once('.').unwrap().1;
+        let replace = |file: &File| {
+            file.set(OBJECT, Props::from_wire([("src", src.as_str())]))
+                .unwrap()
+        };
+        for file in [add(&slide(), &src), replace(&add(&slide(), &workbook().0))] {
+            assert_embedding(&file, &bytes, ext, id, mime, OLE_OBJECT);
+            assert!(replace(&file).to_bytes().unwrap() == file.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_data_uri_keeps_its_part_metadata_but_the_container_decides_the_relationship() {
+    use base64::Engine as _;
+    use litchi_opc::constants::relationship_type::{OLE_OBJECT, PACKAGE};
+    let xls = std::fs::read(XLS).unwrap();
+    let doc = include_bytes!("../../../test-data/ole/doc/documentProperties.doc");
+    let (_, xlsx) = workbook();
+    for (bytes, ext, mime, id, kind, rel) in [
+        (
+            xls.as_slice(),
+            "xls",
+            "application/vnd.ms-excel",
+            "Excel.Sheet.8",
+            "package",
+            OLE_OBJECT,
+        ),
+        (
+            doc.as_slice(),
+            "doc",
+            "application/msword",
+            "Word.Document.8",
+            "package",
+            OLE_OBJECT,
+        ),
+        (
+            xlsx.as_slice(),
+            "xlsx",
+            XLSX,
+            "Excel.Sheet.12",
+            "object",
+            PACKAGE,
+        ),
+        (
+            xlsx.as_slice(),
+            "xls",
+            "application/vnd.ms-excel",
+            "Excel.Sheet.8",
+            "object",
+            PACKAGE,
+        ),
+    ] {
+        let uri = format!(
+            "data:application/octet-stream;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        );
+        let file = slide()
+            .add(
+                "/slide[1]",
+                NewNode::wire("ole")
+                    .prop(Key::wire("oleKind"), kind)
+                    .prop(Key::wire("contentType"), mime)
+                    .prop(Key::wire("embedExt"), ext)
+                    .prop(Key::wire("src"), uri.as_str()),
+            )
+            .unwrap()
+            .file;
+        assert_embedding(&file, bytes, ext, id, mime, rel);
+    }
+}
+
+#[test]
+fn a_zip_workbook_keeps_its_bytes_even_with_a_binary_extension() {
+    use litchi_opc::constants::relationship_type::PACKAGE;
+    let folder = tempfile::tempdir().unwrap();
+    let (_, bytes) = workbook();
+    for (ext, id, mime) in [
+        ("xlsx", "Excel.Sheet.12", XLSX),
+        ("xls", "Excel.Sheet.8", "application/vnd.ms-excel"),
+    ] {
+        let path = folder.path().join(format!("data.{ext}"));
+        std::fs::write(&path, &bytes).unwrap();
+        let src = path.to_str().unwrap();
+        let changed = add(&slide(), XLS)
+            .set(OBJECT, Props::from_wire([("src", src)]))
+            .unwrap();
+        for file in [add(&slide(), src), changed] {
+            assert_embedding(&file, &bytes, ext, id, mime, PACKAGE);
+        }
+    }
 }
 
 #[test]
@@ -609,4 +715,43 @@ fn a_damaged_preview_refuses_only_the_missing_coordinate() {
     assert_eq!(result.value().warnings[0].property_wire(), Some("Width"));
     assert_eq!(value(result.file(), "x"), "2cm");
     assert_eq!(value(result.file(), "name"), "Renamed");
+}
+
+#[test]
+fn replacing_the_same_file_repairs_a_forced_package_relationship() {
+    use litchi_opc::constants::relationship_type::{OLE_OBJECT, PACKAGE};
+    let doc = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/ole/doc/documentProperties.doc"
+    );
+    for (src, ext, id, mime) in [
+        (XLS, "xls", "Excel.Sheet.8", "application/vnd.ms-excel"),
+        (doc, "doc", "Word.Document.8", "application/msword"),
+    ] {
+        let file = add(&slide(), src);
+        let rid = value(&file, "relId");
+        let mut package =
+            litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default())
+                .unwrap();
+        let part = package
+            .get_part_mut(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+            .unwrap();
+        let previous = part.rels_mut().remove(&rid).unwrap();
+        part.rels_mut()
+            .add_relationship(PACKAGE.into(), previous.target_ref().into(), rid, false);
+        let mut bytes = Vec::new();
+        package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
+        let broken = litchi_ops::open_bytes(bytes).unwrap();
+        let repaired = broken
+            .set(OBJECT, Props::from_wire([("src", src)]))
+            .unwrap();
+        assert_embedding(
+            &repaired,
+            &std::fs::read(src).unwrap(),
+            ext,
+            id,
+            mime,
+            OLE_OBJECT,
+        );
+    }
 }

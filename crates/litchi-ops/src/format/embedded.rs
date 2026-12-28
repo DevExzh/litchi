@@ -6,6 +6,7 @@
 //! bytes, and opens it with the program that Windows has for the name.
 
 use litchi_core::FileFormat;
+use litchi_core::detection::utils::{OLE2_SIGNATURE, ZIP_SIGNATURE};
 use litchi_ooxml_common::embedded::ObjectContent;
 
 use crate::error::{Code, Error, Result};
@@ -16,8 +17,6 @@ const PACKAGE: &str = "Package";
 const PACKAGE_CLASS: [u8; 16] = [
     0x0C, 0x00, 0x03, 0x00, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
 ];
-const COMPOUND_FILE: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
-const ZIP: &[u8] = b"PK\x03\x04";
 
 /// An Office file type: extension, ProgID, part name and content type.
 struct Office(&'static str, &'static str, &'static str, &'static str);
@@ -63,8 +62,10 @@ pub(super) fn admits(ext: &str, content_type: &str, bytes: &[u8]) -> bool {
             .filter(|o| o.0.len() == 3 || o.0.ends_with('x'));
         plain.any(|o| o.0 == ext && o.3 == content_type)
     };
-    let compound = bytes.starts_with(COMPOUND_FILE);
-    known && (compound || ext.len() == 4 && bytes.starts_with(ZIP)) && readable(bytes, compound)
+    let compound = bytes.starts_with(OLE2_SIGNATURE);
+    known
+        && (compound || ext.len() == 4 && bytes.starts_with(ZIP_SIGNATURE))
+        && readable(bytes, compound)
 }
 
 /// What the caller says about the file; each is taken before what the file
@@ -115,10 +116,10 @@ pub(super) fn read(hints: &Hints, limit: usize, format: FileFormat) -> Result<Op
     if bytes.is_empty() {
         return Err(invalid("the file to embed is empty").with_property_wire("src"));
     }
-    store(source, bytes, hints).map(Some)
+    store(source, bytes, hints, format).map(Some)
 }
 
-fn store(source: &str, bytes: Vec<u8>, hints: &Hints) -> Result<Content> {
+fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Result<Content> {
     // A data URI states its type; a path has a name with an extension.
     let (name, stated) = match source.strip_prefix("data:") {
         Some(rest) => {
@@ -140,12 +141,15 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints) -> Result<Content> {
         (None, Some(stated)) => office.3.eq_ignore_ascii_case(stated),
         (None, None) => false,
     });
-    let compound = bytes.starts_with(COMPOUND_FILE);
-    let package = hints.package.unwrap_or_else(|| {
-        // An older Office file is a compound file; so is a protected new one.
-        office.is_some_and(|office| office.0.len() == 4)
-    });
-    if package && !compound && !bytes.starts_with(ZIP) {
+    let compound = bytes.starts_with(OLE2_SIGNATURE);
+    let zip = bytes.starts_with(ZIP_SIGNATURE);
+    // A slide can carry a ZIP package under a legacy extension. Keep its
+    // bytes intact even when a replay hint describes a compound object.
+    let package = (format == FileFormat::Pptx && zip)
+        || hints
+            .package
+            .unwrap_or_else(|| office.is_some_and(|office| office.0.len() == 4));
+    if package && !compound && !zip {
         return Err(
             invalid("the file to embed is not the Office file that its type says")
                 .with_property_wire("src"),

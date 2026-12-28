@@ -144,7 +144,11 @@ litchi set deck.pptx "/slide[1]/ole[1]" --prop src=summary.docx
 Changing the file updates the program and replaces the old preview. Use
 `progId` to specify a program explicitly. For a data URI without a useful
 media type, `embedExt`, `contentType` and `oleKind` (`package` or `object`)
-describe the part on insertion. Reads show `objectType`, `progId`,
+describe the part on insertion. PowerPoint needs the relationship to match
+the file's bytes. A ZIP package uses `package` and a compound file uses
+`oleObject`, even for a password-protected workbook with an `.xlsx`
+extension. These rules take precedence over `oleKind`.
+Reads show `objectType`, `progId`,
 `relId`, `contentType` and `fileSize` in bytes. Pass `relId` to the PPTX
 slide's `embedded_part` method to read or export the embedded part.
 Litchi never activates the program or follows external object links.
