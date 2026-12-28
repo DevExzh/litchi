@@ -316,10 +316,11 @@ fn joins_keep_the_last_paragraph_and_its_complete_properties() {
 
 #[test]
 fn removing_the_mark_before_a_table_prepends_only_to_the_first_cell() {
-    let body = r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Ada"/></w:rPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p><w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:tcPr/><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>B</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p/>"#;
+    let body = r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Ada"/></w:rPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p><w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:tcPr><w:tcW w:w="3040" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>B</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p/>"#;
     let reviewed = reopened(&put(&open(body, false), "/revision", "action", "accept"));
     let xml = doc_xml(&reviewed);
     assert!(xml.contains("<w:body><w:tbl>"), "{xml}");
+    assert!(xml.contains(r#"<w:tcW w:w="3040" w:type="dxa"/>"#));
     assert!(xml.contains(r#"<w:jc w:val="right"/></w:pPr><w:r><w:t>A</w:t></w:r><w:r><w:t>B</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc>"#), "{xml}");
 }
 
