@@ -63,6 +63,7 @@ mod background_attributes;
 mod character_format;
 pub(super) mod grouping;
 pub(super) mod inheritance;
+mod merge;
 #[path = "paragraph_format.rs"]
 mod paragraph_format;
 mod table_edges;
@@ -973,18 +974,7 @@ fn stage_admitted_text_edits(
                     unreachable!("the table's cells were just located")
                 };
                 let merged = if let TextTarget::CellMerge { columns, rows, .. } = edit.target {
-                    merge_cells =
-                        merge_cells.saturating_add(usize::from(columns) * usize::from(rows));
-                    if merge_cells > 100_000 {
-                        return Err(Error::Limit {
-                            kind: crate::opened::LimitKind::Codec(
-                                crate::opened::CodecLimitKind::ShapeProperties,
-                            ),
-                            observed: merge_cells,
-                            maximum: 100_000,
-                        });
-                    }
-                    cells.merge(element, row, column, columns, rows)?
+                    cells.merge(element, row, column, columns, rows, &mut merge_cells)?
                 } else {
                     false
                 };
@@ -1227,23 +1217,25 @@ const fn shape_position(target: TextTarget) -> Position {
     }
 }
 
-/// Replacement text in existing markup discards the target's runs and moves
-/// a run or paragraph template. Character, paragraph, text frame, drawing
-/// and cell border formatting beyond the original properties would then be
-/// applied to content whose original markup cannot be checked, so they are
-/// assigned separately. New runs and paragraphs have no original markup and
-/// take both at once.
+/// Cells format the generated paragraphs and keep the frame and border
+/// owners outside the replaced range. Other text targets require separate
+/// edits for those properties.
 fn validate_replacement(edit: &TextAssignment<'_>) -> Result<()> {
     let properties = &edit.properties;
+    let cell = matches!(
+        edit.target,
+        TextTarget::Cell { .. } | TextTarget::CellMerge { .. }
+    );
     if properties.text.is_some()
         && (properties.character != CharacterFormat::default()
-            || properties.paragraph != ParagraphFormat::default()
             || properties.tabs.is_some()
             || properties.paragraph_language.is_some()
-            || properties.frame != TextFrameFormat::default()
             || properties.style.is_some()
             || properties.drawing != DrawingFormat::default()
-            || !properties.borders.is_empty())
+            || (!cell
+                && (properties.paragraph != ParagraphFormat::default()
+                    || properties.frame != TextFrameFormat::default()
+                    || !properties.borders.is_empty())))
     {
         return Err(unsupported_property(
             "replacement text cannot be combined with character, paragraph, text frame, \
@@ -3767,6 +3759,7 @@ impl ShapeParagraphs {
 struct TableCells {
     /// The cell spans in the frame, by row and position in the row.
     index: crate::table::columns::CellIndex,
+    checked_merges: bool,
     /// Physical spans stay stable until the whole frame is spliced.
     rewritten: std::collections::HashMap<Range<usize>, Vec<u8>>,
 }
@@ -3788,6 +3781,7 @@ impl TableCells {
         let index = crate::table::columns::cell_index(xml, frame)?;
         Ok(Self {
             index,
+            checked_merges: false,
             rewritten: std::collections::HashMap::new(),
         })
     }
@@ -3810,81 +3804,6 @@ impl TableCells {
                 .map_or(&frame[span.clone()], Vec::as_slice),
             scope: self.index.row_scope(frame, selected)?,
         })
-    }
-
-    fn merge(
-        &mut self,
-        frame: &[u8],
-        row: usize,
-        column: usize,
-        columns: u16,
-        rows: u16,
-    ) -> Result<bool> {
-        if columns == 0 || rows == 0 {
-            return Err(invalid_property_value("invalid table merge dimensions"));
-        }
-        let mut changed = false;
-        let width = columns.to_string();
-        let height = rows.to_string();
-        let refused = |vertical, reason| {
-            Error::refused(
-                litchi_core::edit::RefusalKind::InvalidValue,
-                if vertical {
-                    "merge_table_rows"
-                } else {
-                    "merge_table_columns"
-                },
-                reason,
-            )
-        };
-        for y in 0..usize::from(rows) {
-            let Some(target) = self.index.rows.get(row.saturating_add(y)) else {
-                return Err(refused(true, "the merge extends past the last table row"));
-            };
-            for x in 0..usize::from(columns) {
-                let Some(span) = target.cells.get(column.saturating_add(x)) else {
-                    return Err(refused(
-                        false,
-                        "the merge extends past the last table column",
-                    ));
-                };
-                let cell = self
-                    .rewritten
-                    .get(span)
-                    .map_or(&frame[span.clone()], Vec::as_slice);
-                let old = cell_merge(cell, true)?;
-                if old.h_merge == (x > 0)
-                    && old.v_merge == (y > 0)
-                    && old.grid_span == if x == 0 { u32::from(columns) } else { 1 }
-                    && old.row_span == if y == 0 { u32::from(rows) } else { 1 }
-                {
-                    continue;
-                }
-                if old.h_merge || old.v_merge || old.grid_span != 1 || old.row_span != 1 {
-                    return Err(refused(
-                        y > 0 || (x == 0 && old.grid_span == u32::from(columns)),
-                        "the requested merge overlaps an existing merge, which cannot be resized or removed",
-                    ));
-                }
-                changed = true;
-                // A rectangle repeats gridSpan down its left edge and rowSpan
-                // across its top edge. Interior cells continue in both axes.
-                let mut attrs: Vec<AttributeEdit<'_>> = Vec::new();
-                if x > 0 {
-                    attrs.push((b"hMerge", Some(b"1")));
-                } else if columns > 1 {
-                    attrs.push((b"gridSpan", Some(width.as_bytes())));
-                }
-                if y > 0 {
-                    attrs.push((b"vMerge", Some(b"1")));
-                } else if rows > 1 {
-                    attrs.push((b"rowSpan", Some(height.as_bytes())));
-                }
-                let rewritten = rewrite_properties(cell, &attrs, &[], tcpr_rank)?;
-                self.rewritten.insert(span.clone(), rewritten);
-            }
-        }
-        Ok(changed)
     }
 
     /// The frame with every rewritten cell spliced in.
@@ -3988,12 +3907,18 @@ fn cell_merge(cell: &[u8], spans: bool) -> Result<crate::table::Merge> {
 
 fn check_cell_target(cell: &[u8], borders: bool) -> Result<()> {
     let merge = cell_merge(cell, borders)?;
-    if merge.h_merge || merge.v_merge || (borders && (merge.grid_span != 1 || merge.row_span != 1))
-    {
+    if merge.h_merge || merge.v_merge {
         return Err(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedTarget,
             "set_text_properties",
-            "covered cell content and borders of merged cells cannot be edited individually",
+            "covered cell content cannot be edited individually",
+        ));
+    }
+    if borders && (merge.grid_span != 1 || merge.row_span != 1) {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedProperty,
+            "merged_cell_border",
+            "set borders on the table or split the merged cell first",
         ));
     }
     Ok(())

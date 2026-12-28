@@ -66,7 +66,7 @@ pub(crate) struct Feature {
 pub(crate) enum Data {
     Chart(Arc<super::charts::Chart>, Option<u32>),
     Hyperlink(Box<Link>),
-    Drawing(Box<sf::Drawing>, sf::drawing::Format),
+    Drawing(Arc<super::drawing::Frame>),
     Cf(Box<CfFeature>),
     Validation(Box<Validation>),
     Autofilter(AutoFilter),
@@ -152,9 +152,9 @@ impl Feature {
             } else {
                 link.text.as_str()
             }),
-            Data::Drawing(drawing, _) => match drawing.kind {
-                DrawingKind::Shape => Cow::Borrowed(drawing.text.as_deref()?),
-                DrawingKind::Picture => Cow::Borrowed(drawing.description.as_deref()?),
+            Data::Drawing(frame) => match frame.drawing.kind {
+                DrawingKind::Shape => Cow::Borrowed(frame.drawing.text.as_deref()?),
+                DrawingKind::Picture => Cow::Borrowed(frame.drawing.description.as_deref()?),
             },
             Data::Cf(format) => Cow::Owned(address_labels(&format.format.target_range_addresses)),
             Data::Validation(validation) => Cow::Owned(ranges(&validation.ranges)),
@@ -170,7 +170,7 @@ impl Feature {
     pub(super) fn preview(&self) -> Option<Preview<'_>> {
         Some(Preview::Text(match &self.data {
             Data::Hyperlink(link) => Cow::Owned(link.reference()),
-            Data::Drawing(drawing, _) => Cow::Borrowed(drawing.name.as_deref()?),
+            Data::Drawing(frame) => Cow::Borrowed(frame.drawing.name.as_deref()?),
             Data::Cf(format) => Cow::Owned(format!(
                 "{} {}",
                 format.rule.as_ref().map_or("", |rule| rule.kind.name()),
@@ -189,12 +189,17 @@ impl Feature {
     }
 
     /// The value at `index` of the feature's property table.
-    pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
+    pub(super) fn value(&self, file: &Ods, index: usize) -> Option<Value<'_>> {
         match &self.data {
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
-            Data::Drawing(drawing, format) => match self.kind {
-                Kind::Picture => picture_value(drawing, format, *PICTURE_KEYS.get(index)?),
-                _ => shape_value(drawing, format, *SHAPE_KEYS.get(index)?),
+            Data::Drawing(frame) => match self.kind {
+                Kind::Picture => picture_value(frame, file, index),
+                _ => shape_value(
+                    &frame.drawing,
+                    &frame.format,
+                    frame.image.rotation,
+                    *SHAPE_KEYS.get(index)?,
+                ),
             },
             Data::Cf(format) => cf_value(format, *CF_KEYS.get(index)?),
             Data::Validation(validation) => {
@@ -205,7 +210,7 @@ impl Feature {
                 AutofilterKey::Criteria => None,
             },
             Data::Chart(chart, _) => chart.values.get(index)?.clone(),
-            Data::Break(item) => match *BREAK_KEYS.get(index)? {
+            Data::Break(item) => match *ROW_BREAK_KEYS.get(index)? {
                 BreakKey::Index => Some(int(*item)),
                 BreakKey::Manual => Some(Value::Bool(true)),
                 BreakKey::Min | BreakKey::Max => None,
@@ -298,7 +303,10 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
                 Vec::new()
             } else {
                 let styles = file.cache().format_styles(|| {
-                    sf::format_styles(file.materialized()?.as_bytes()).map_err(super::core_error)
+                    let package = file.materialized()?;
+                    let book = package.workbook().map_err(super::odf_error)?;
+                    sf::read_format_styles(book.styles_xml(), file.maps_allowed())
+                        .map_err(super::core_error)
                 })?;
                 features
                     .formats
@@ -393,12 +401,29 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
         .ok_or_else(super::node::missing_sheet)?
         .name;
     file.cache().features(sheets.len(), sheet as usize, || {
-        let (mut data, formats) =
-            sf::drawing::read(file.format_xml()?, name).map_err(super::core_error)?;
+        let xml = file.format_xml()?;
+        let (mut data, formats) = sf::drawing::read_with_roles_and_maps(
+            xml,
+            name,
+            xml.contains(":map") && file.maps_allowed(),
+        )
+        .map_err(super::core_error)?;
         let mut drawings: [Vec<Data>; 2] = Default::default();
-        for (drawing, format) in data.drawings.drain(..).zip(formats) {
-            drawings[usize::from(drawing.kind == DrawingKind::Picture)]
-                .push(Data::Drawing(Box::new(drawing), format));
+        let mut source = Default::default();
+        for (mut drawing, (role, format)) in data.drawings.drain(..).zip(formats) {
+            let image = if role != sf::drawing::Role::Preview && file.standard_drawings() {
+                super::drawing::Image::read(file, &mut drawing, &format, &mut source)
+            } else {
+                Default::default()
+            };
+            drawings[usize::from(drawing.kind == DrawingKind::Picture)].push(Data::Drawing(
+                Arc::new(super::drawing::Frame {
+                    role,
+                    drawing,
+                    format,
+                    image,
+                }),
+            ));
         }
         Ok(SheetFeatures { data, drawings })
     })
@@ -644,6 +669,7 @@ impl Rule {
     }
 
     /// The projection of a format's first rule.
+    #[cold]
     pub(super) fn of(format: &cf::Format) -> Option<Self> {
         Some(match format.rules.first()? {
             cf::Rule::ColorScale(_) => Self::new(CfKind::ColorScale),
@@ -683,6 +709,7 @@ impl Rule {
     }
 
     /// The projection of a `calcext:condition` value.
+    #[cold]
     fn condition(value: &str) -> Option<Self> {
         let value = value.trim();
         let a1 = |text: &str| shown(text.trim());
@@ -900,33 +927,11 @@ const fn drawing_gap(element: &'static str, key: &'static str) -> GapSpec {
     ods_gap(
         element,
         key,
-        "follow-up: ODS drawing transforms, crops and effects",
-        "The ODS drawing editor does not author transforms, crops, gradients or advanced effects.",
+        "follow-up: ODS mirrors, gradients and effects",
+        "The ODS drawing editor does not author mirrors, gradients or advanced effects.",
     )
 }
 
-static ANCHOR_GAP: GapSpec = ods_gap(
-    "picture",
-    "anchor",
-    "follow-up: ODS cell-anchored drawings",
-    "an ODS drawing added through the unified layer is placed on the sheet in lengths; anchoring it to cells needs the sheet's row and column geometry",
-);
-static SHAPE_ANCHOR_GAP: GapSpec = ods_gap(
-    "shape",
-    "anchor",
-    "follow-up: ODS cell-anchored drawings",
-    "an ODS drawing added through the unified layer is placed on the sheet in lengths; anchoring it to cells needs the sheet's row and column geometry",
-);
-static PICTURE_ROTATION_GAP: GapSpec = drawing_gap("picture", "rotation");
-static PICTURE_FLIP_GAP: GapSpec = drawing_gap("picture", "flip");
-static PICTURE_FLIP_H_GAP: GapSpec = drawing_gap("picture", "flipH");
-static PICTURE_FLIP_V_GAP: GapSpec = drawing_gap("picture", "flipV");
-static PICTURE_FLIP_BOTH_GAP: GapSpec = drawing_gap("picture", "flipBoth");
-static PICTURE_CROP_GAP: GapSpec = drawing_gap("picture", "crop");
-static PICTURE_GLOW_GAP: GapSpec = drawing_gap("picture", "glow");
-static PICTURE_REFLECTION_GAP: GapSpec = drawing_gap("picture", "reflection");
-static PICTURE_SOFT_EDGE_GAP: GapSpec = drawing_gap("picture", "softEdge");
-static SHAPE_ROTATION_GAP: GapSpec = drawing_gap("shape", "rotation");
 static SHAPE_FLIP_GAP: GapSpec = drawing_gap("shape", "flip");
 static SHAPE_FLIP_H_GAP: GapSpec = drawing_gap("shape", "flipH");
 static SHAPE_FLIP_V_GAP: GapSpec = drawing_gap("shape", "flipV");
@@ -936,15 +941,34 @@ static SHAPE_GLOW_GAP: GapSpec = drawing_gap("shape", "glow");
 static SHAPE_REFLECTION_GAP: GapSpec = drawing_gap("shape", "reflection");
 static SHAPE_SOFT_EDGE_GAP: GapSpec = drawing_gap("shape", "softEdge");
 
+// The reader and writer address the same ordered set of properties.
+// Keep only the index and typed key alongside the published descriptors.
+pub(super) struct Fields<K: 'static> {
+    pub(super) specs: &'static [PropSpec],
+    pub(super) keys: &'static [K],
+    pub(super) resolve: fn(&str) -> Result<usize>,
+}
+
 macro_rules! keyed {
     ($key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
-        pub(crate) const $table: Table<
+        static $keys: &[$key] = &[$($key::$variant),+];
+        pub(crate) static $props: &[PropSpec] = &Table::new([$($entry),+], [$($alias),*]).readable();
+        pub(super) static $table: Fields<$setter> = {
+            static INDEX: crate::registry::PropertyIndex<
+                { <[&str]>::len(&[$(stringify!($variant)),+]) },
+                { <[&str]>::len(&[$(stringify!($alias)),*]) },
+            > = Table::new([$($entry),+], [$($alias),*]).index;
+            Fields {specs:$props,keys:$keys,resolve:|key|INDEX.resolve(key,&|i|$props[i].name)}
+        };
+    };
+    ($storage:ident $key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
+        pub(crate) $storage $table: Table<
             $setter,
             { <[&str]>::len(&[$(stringify!($variant)),+]) },
             { <[&str]>::len(&[$(stringify!($alias)),*]) },
         > =
             Table::new([$($entry),+], [$($alias),*]);
-        pub(crate) const $props: &[PropSpec] = &$table.readable();
+        pub(crate) $storage $props: &[PropSpec] = &$table.readable();
         const $keys: &[$key] = &[$($key::$variant),+];
     };
 }
@@ -977,73 +1001,9 @@ fn hyperlink_value(link: &Link, key: HyperlinkKey) -> Option<Value<'_>> {
     }
 }
 
-/// Picture keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PictureKey {
-    Opacity,
-    Shadow,
-    Name,
-    Alt,
-    Title,
-    Decorative,
-    Hyperlink,
-    X,
-    Y,
-    Width,
-    Height,
-    AnchorMode,
-    ContentType,
-    FileSize,
-    Src,
-    Pending,
-}
-
-keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_INPUT, PICTURE_KEYS, [
-    entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
-    clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
-    clearable(read("title", TEXT), Access::Add(PictureKey::Title)) => Title,
-    entry(read("decorative", BOOL), Access::ReadOnly) => Decorative,
-    entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
-    entry(read("x", SCALAR), Access::SetAndAdd(PictureKey::X)) => X,
-    entry(read("y", SCALAR), Access::SetAndAdd(PictureKey::Y)) => Y,
-    entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
-    entry(read("height", SCALAR), Access::SetAndAdd(PictureKey::Height)) => Height,
-    entry(read("anchorMode", TEXT), Access::ReadOnly) => AnchorMode,
-    entry(write_only("rotation", NUMBER), Access::Gap(&PICTURE_ROTATION_GAP)) => Pending,
-    entry(write_only("flip", TEXT), Access::Gap(&PICTURE_FLIP_GAP)) => Pending,
-    entry(read("contentType", TEXT), Access::ReadOnly) => ContentType,
-    entry(read("fileSize", INT), Access::ReadOnly) => FileSize,
-    entry(write_only("src", TEXT), Access::Add(PictureKey::Src)) => Src,
-    entry(write_only("anchor", TEXT), Access::Gap(&ANCHOR_GAP)) => Pending,
-    entry(write_only("flipH", BOOL), Access::Gap(&PICTURE_FLIP_H_GAP)) => Pending,
-    entry(write_only("flipV", BOOL), Access::Gap(&PICTURE_FLIP_V_GAP)) => Pending,
-    entry(write_only("flipBoth", BOOL), Access::Gap(&PICTURE_FLIP_BOTH_GAP)) => Pending,
-    entry(write_only("crop", TEXT), Access::Gap(&PICTURE_CROP_GAP)) => Pending,
-    entry(read("opacity", TEXT), Access::SetAndAdd(PictureKey::Opacity)) => Opacity,
-    entry(read("shadow", TEXT), Access::SetAndAdd(PictureKey::Shadow)) => Shadow,
-    entry(write_only("glow", TEXT), Access::Gap(&PICTURE_GLOW_GAP)) => Pending,
-    entry(write_only("reflection", TEXT), Access::Gap(&PICTURE_REFLECTION_GAP)) => Pending,
-    entry(write_only("softEdge", TEXT), Access::Gap(&PICTURE_SOFT_EDGE_GAP)) => Pending,
-], [
-    alias("alttext", 1),
-    alias("description", 1),
-    alias("image", 14),
-    alias("path", 14),
-]);
-
-// As in XLSX, accept percentage strings and expose opacity as a fraction.
-pub(crate) static PICTURE_PROPS: &[PropSpec] = &{
-    let mut props = [PICTURE_INPUT[0]; PICTURE_INPUT.len()];
-    let mut i = 0;
-    while i < props.len() {
-        props[i] = PICTURE_INPUT[i];
-        if matches!(PICTURE_KEYS[i], PictureKey::Opacity) {
-            props[i].ty = NUMBER;
-        }
-        i += 1;
-    }
-    props
-};
+mod picture;
+use picture::picture_value;
+pub(crate) use picture::{PICTURE_PROPS, PICTURE_TABLE, PictureKey};
 
 /// Shape keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1061,6 +1021,8 @@ pub(crate) enum ShapeKey {
     Name,
     Text,
     Geometry,
+    Rotation,
+    Anchor,
     X,
     Y,
     Width,
@@ -1072,7 +1034,7 @@ pub(crate) enum ShapeKey {
     Pending,
 }
 
-keyed!(ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
+keyed!(static ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
     entry(read("name", TEXT), Access::SetAndAdd(ShapeKey::Name)) => Name,
     entry(read("text", TEXT), Access::Add(ShapeKey::Text)) => Text,
     entry(read("geometry", TEXT), Access::Add(ShapeKey::Geometry)) => Geometry,
@@ -1090,11 +1052,11 @@ keyed!(ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
     entry(read("color", DRAWING_COLOR), Access::SetAndAdd(ShapeKey::Color)) => Color,
     entry(read("align", TEXT), Access::SetAndAdd(ShapeKey::Align)) => Align,
     entry(read("valign", TEXT), Access::SetAndAdd(ShapeKey::Valign)) => Valign,
-    entry(write_only("rotation", NUMBER), Access::Gap(&SHAPE_ROTATION_GAP)) => Pending,
+    entry(read("rotation", NUMBER), Access::SetAndAdd(ShapeKey::Rotation)) => Rotation,
     entry(write_only("flip", TEXT), Access::Gap(&SHAPE_FLIP_GAP)) => Pending,
     entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
     clearable(read("alt", TEXT), Access::SetAndAdd(ShapeKey::Alt)) => Alt,
-    entry(write_only("anchor", TEXT), Access::Gap(&SHAPE_ANCHOR_GAP)) => Pending,
+    entry(write_only("anchor", TEXT), Access::Add(ShapeKey::Anchor)) => Anchor,
     entry(write_only("flipH", BOOL), Access::Gap(&SHAPE_FLIP_H_GAP)) => Pending,
     entry(write_only("flipV", BOOL), Access::Gap(&SHAPE_FLIP_V_GAP)) => Pending,
     entry(write_only("flipBoth", BOOL), Access::Gap(&SHAPE_FLIP_BOTH_GAP)) => Pending,
@@ -1136,14 +1098,6 @@ fn geometry(drawing: &sf::Drawing, axis: usize) -> Option<Value<'static>> {
     }
 }
 
-fn anchor_mode(drawing: &sf::Drawing) -> Value<'static> {
-    Value::Token(match (drawing.cell, drawing.end_cell) {
-        (None, _) => "absolute",
-        (Some(_), Some(_)) => "twoCell",
-        (Some(_), None) => "oneCell",
-    })
-}
-
 /// The OfficeCLI presets with their `draw:type`.
 pub(super) const GEOMETRIES: [(&str, &str); 12] = [
     ("rect", "rectangle"),
@@ -1160,50 +1114,6 @@ pub(super) const GEOMETRIES: [(&str, &str); 12] = [
     ("rightArrow", "right-arrow"),
 ];
 
-/// The media type of a picture by its file name.
-pub(super) fn media_type(path: &str) -> Option<&'static str> {
-    let extension = path.rsplit('.').next()?.to_ascii_lowercase();
-    Some(match extension.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "svg" => "image/svg+xml",
-        "bmp" => "image/bmp",
-        "tif" | "tiff" => "image/tiff",
-        "emf" => "image/x-emf",
-        "wmf" => "image/x-wmf",
-        _ => return None,
-    })
-}
-
-fn picture_value<'a>(
-    drawing: &'a sf::Drawing,
-    format: &'a sf::drawing::Format,
-    key: PictureKey,
-) -> Option<Value<'a>> {
-    match key {
-        PictureKey::Name => drawing.name.as_deref().map(text),
-        PictureKey::Alt => drawing.description.as_deref().map(text),
-        PictureKey::Title => drawing.title.as_deref().map(text),
-        PictureKey::X => geometry(drawing, 0),
-        PictureKey::Y => geometry(drawing, 1),
-        PictureKey::Width => geometry(drawing, 2),
-        PictureKey::Height => geometry(drawing, 3),
-        PictureKey::AnchorMode => Some(anchor_mode(drawing)),
-        PictureKey::ContentType => drawing
-            .image
-            .as_deref()
-            .and_then(media_type)
-            .map(Value::Token),
-        PictureKey::Decorative
-        | PictureKey::Hyperlink
-        | PictureKey::FileSize
-        | PictureKey::Src
-        | PictureKey::Pending => None,
-        _ => super::drawing::value(format, key.attr()?),
-    }
-}
-
 /// A stroke width as points.
 fn stroke_points(width: &str) -> Option<f64> {
     let length = Length::parse(width.trim()).ok()?;
@@ -1213,6 +1123,7 @@ fn stroke_points(width: &str) -> Option<f64> {
 fn shape_value<'a>(
     drawing: &'a sf::Drawing,
     format: &'a sf::drawing::Format,
+    rotation: Option<f64>,
     key: ShapeKey,
 ) -> Option<Value<'a>> {
     match key {
@@ -1247,7 +1158,8 @@ fn shape_value<'a>(
             })),
         },
         ShapeKey::Alt => drawing.description.as_deref().map(text),
-        ShapeKey::Hyperlink | ShapeKey::Pending => None,
+        ShapeKey::Rotation => Value::number(rotation?),
+        ShapeKey::Anchor | ShapeKey::Hyperlink | ShapeKey::Pending => None,
         _ => super::drawing::value(format, key.attr()?),
     }
 }
@@ -1361,6 +1273,7 @@ fn threshold(kind: EntryType, value: &str) -> Option<Value<'static>> {
     }
 }
 
+#[cold]
 fn cf_value(feature: &CfFeature, key: CfKey) -> Option<Value<'_>> {
     let format = &feature.format;
     let style = &feature.style;
@@ -1679,23 +1592,19 @@ pub(crate) enum BreakKey {
     Max,
 }
 
-keyed!(BreakKey, BreakKey, ROW_BREAK_TABLE, ROW_BREAK_PROPS, BREAK_KEYS, [
+keyed!(BreakKey, BreakKey, ROW_BREAK_TABLE, ROW_BREAK_PROPS, ROW_BREAK_KEYS, [
     entry(read("row", INT), Access::SetAndAdd(BreakKey::Index)) => Index,
     entry(read("manual", BOOL), Access::SetAndAdd(BreakKey::Manual)) => Manual,
     entry(write_only("min", INT), Access::Gap(&BREAK_SPAN_GAP)) => Min,
     entry(write_only("max", INT), Access::Gap(&BREAK_SPAN_MAX_GAP)) => Max,
 ], [alias("index", 0)]);
 
-pub(crate) const COL_BREAK_TABLE: Table<BreakKey, 4, 2> = Table::new(
-    [
-        entry(read("col", SCALAR), Access::SetAndAdd(BreakKey::Index)),
-        entry(read("manual", BOOL), Access::SetAndAdd(BreakKey::Manual)),
-        entry(write_only("min", INT), Access::Gap(&COL_BREAK_SPAN_GAP)),
-        entry(write_only("max", INT), Access::Gap(&COL_BREAK_SPAN_MAX_GAP)),
-    ],
-    [alias("column", 0), alias("index", 0)],
-);
-pub(crate) const COL_BREAK_PROPS: &[PropSpec] = &COL_BREAK_TABLE.readable();
+keyed!(BreakKey, BreakKey, COL_BREAK_TABLE, COL_BREAK_PROPS, COL_BREAK_KEYS, [
+    entry(read("col", SCALAR), Access::SetAndAdd(BreakKey::Index)) => Index,
+    entry(read("manual", BOOL), Access::SetAndAdd(BreakKey::Manual)) => Manual,
+    entry(write_only("min", INT), Access::Gap(&COL_BREAK_SPAN_GAP)) => Min,
+    entry(write_only("max", INT), Access::Gap(&COL_BREAK_SPAN_MAX_GAP)) => Max,
+], [alias("column", 0),alias("index",0)]);
 
 /// The `Code` of a missing feature, for the write module.
 pub(super) fn missing(message: &'static str) -> Error {

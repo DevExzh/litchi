@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPTX tables support resizing and splitting merged cells, inserting and deleting rows and columns through merges, proportional table resizing, and setting cell text together with borders and paragraph formatting.
+- Excel now displays ODS comparison and formula rules, including overlapping and disjoint ranges. Rule edits preserve shared formatting and the original formula text, even in repeated conditions. Moving or removing a rule restores the original cell style. Litchi warns when an edit removes another rule’s Excel formatting.
+- DOCX cells accept `shd` and `shading` as aliases for `fill`. Runs and styles also accept `shd`. Cell text and vertical alignment can change together. Dumps preserve cell shading when it fits alongside the table layout.
+- XLSB users can insert, remove and move worksheet rows and columns. Formulas keep or get their correct stored results. Edits that cannot shift a dependent reference or update a result are refused and name the obstacle.
+- ODS users can anchor pictures and shapes to cells, rotate them, replace or crop images and adjust brightness and contrast. Row and column edits keep drawings with their cells. Pictures inside groups and shapes follow direct pictures and object previews in the numbered list. Dumps preserve picture positions, name omitted grouped pictures and store each shared image once.
 - Pages, Numbers and Keynote report damaged package members through `validate` and `view issues`. Matching assignments preserve package bytes, including Numbers values after type conversion. Cell comments clear independently and JSON views warn once when omitting unreadable chart font sizes.
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
@@ -27,6 +32,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX users can replay the lists of paragraphs and styles from dumps, add, resize, replace and remove embedded files, set and read script fonts, theme fonts, underline color and character styles on whole paragraphs, change the title of a contents table, and switch equations between `display` and `inline`.
 - PPT users can insert formatted text runs before or after a run or line break without extending a neighboring hyperlink.
 - RTF users can add, format, edit, remove and replay default, first-page and even-page headers and footers in every section, change the text of existing footnotes and endnotes, and remove them. The character formatting of text in a named paragraph style, as in most headers from Word, cannot be changed in place yet.
+- PPTX dumps rebuild simple tables with column widths, uniform row heights, standard styles and alternative text. Dumps skip tables that would prevent later drawings from replaying. Warnings count omitted tables and lost properties, including formatting, merges, uneven heights and frame actions, and identify the first affected table. Batches can add formatted text boxes after inserting slides, and equation queries run faster on dense slides.
 - PPTX users can group shapes, pictures, charts and connectors with `add --type group`, take a group apart with `ungroup`, and read and set the `x`, `y`, `width` and `height` of equations. New notes pages show the slide, and formatting a paragraph also formats its end, so that PowerPoint no longer reports mixed formats.
 - XLSB users can read and query pivot table sources, fields, values, layout, styles and totals. Dumps and conversion to XLS or XLSX report omitted pivot tables.
 - XLS users can read and query pivot table sources, fields, filters, aggregates, layouts, totals and styles, and remove a standalone range-backed pivot with its result cells and cache. If a pivot exceeds a reader limit, its name and range remain available and other pivots still load. If removal is blocked, the error identifies the obstacle. Dumps and conversions warn when they omit pivot tables.
@@ -920,6 +926,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Adding shapes to older PPT files preserves document record order. PPT conversions keep WAV files with trailing data or streaming headers, retain intact sounds beside damaged ones and report inconsistent G.711 headers.
+- Saved ODS patches for conditional formatting, validation, sheet and drawing edits can be loaded, applied and undone.
+- `VLOOKUP` and `HLOOKUP` evaluate to `#N/A`, as in Excel, when the value is missing and the column or row number is too large. An error as the value to look for is then returned itself.
+- `LCM` counts a blank cell of an area of several cells as 0, and `LOOKUP` returns an error given in place of its lookup vector, as in Excel.
+- `SUMIF` and `AVERAGEIF` accept an area to add up that has another size than the area with the criteria. As in Excel, only its first cell counts.
+- XLSX row and column edits are refused when a shape or picture links to a cell that moves, instead of leaving that link at the old cell.
+- Resizing or hiding a repeated ODS row with standard prefixes keeps its drawings and comments together. Picture edits preserve crops with long image headers. ODS dumps keep cell formatting when pictures exceed the replay limit.
 - Spreadsheet recalculation keeps space-separated numbers and numbers pasted with nonbreaking spaces as text. It also matches Excel on mixed values in conditional aggregates, blank lookup keys, error cells in statistical tests, array `TYPE` and decimal halves in `MROUND`.
 - PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports name each affected frame or control when a sound is omitted and list playback settings such as trim and volume that cannot be preserved.
 - Row and column edits in XLS and XLSX now keep merged cells and references at the last row or column aligned with Excel, and undo restores the original XLS ranges.
