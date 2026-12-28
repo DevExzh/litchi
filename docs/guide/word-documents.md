@@ -591,6 +591,24 @@ A dump keeps one paragraph per note with the formatting that all its text
 shares, and warns when a note or link has more. A note or link with more
 than 1 MiB of text is left out with a warning.
 
+### Page and column breaks
+
+Add a `pagebreak` under a paragraph or heading. A break goes after the
+paragraph by default. Index zero places it before the paragraph. Choose
+`page` or `column` with `type` or `breakType`. Query `break` or set
+`breakType` on a path such as `/body/p[1]/break[1]`. Writer stores a single
+hard break on a paragraph, so a second break is refused.
+
+For a paragraph edit, use `breakBefore` and `breakAfter` with the same two
+values. The existing boolean `pageBreakBefore` also works. Paragraph edits keep
+the master page of the selected style. Dumps warn when the page style or
+page number restart cannot be preserved. ODT cannot put a hard break in
+the middle of a run.
+
+When an element rebinds a namespace prefix or introduces a local alias
+for a break or comment namespace, use the existing `pageBreakBefore` flag.
+The extended break commands are unavailable in these documents.
+
 ### Comments
 
 Add a `comment` under a paragraph and edit it at a path such as

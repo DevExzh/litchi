@@ -2827,11 +2827,11 @@ pub mod break_ {
     use super::*;
 
     /// `breakType` (enum), scoped to the `break` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const BREAK_TYPE: PropKey<tokens::break_::BreakType> = PropKey::new("breakType");
 
     /// `type` (enum), scoped to the `break` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const TYPE: PropKey<tokens::break_::Type> = PropKey::new("type");
 }
 
@@ -6155,6 +6155,14 @@ pub mod heading {
     /// Declared by odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
+    /// `breakAfter` (enum), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const BREAK_AFTER: PropKey<tokens::heading::BreakAfter> = PropKey::new("breakAfter");
+
+    /// `breakBefore` (enum), scoped to the `heading` element.
+    /// Declared by odm, odt, oth.
+    pub const BREAK_BEFORE: PropKey<tokens::heading::BreakAfter> = PropKey::new("breakBefore");
+
     /// `caps` (bool), scoped to the `heading` element.
     /// Declared by odm, odt, oth.
     pub const CAPS: PropKey<bool> = PropKey::new("caps");
@@ -7734,6 +7742,14 @@ pub mod paragraph {
     /// `bold` (bool), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
+
+    /// `breakAfter` (enum), scoped to the `paragraph` element.
+    /// Declared by odm, odt, oth.
+    pub const BREAK_AFTER: PropKey<tokens::paragraph::BreakAfter> = PropKey::new("breakAfter");
+
+    /// `breakBefore` (enum), scoped to the `paragraph` element.
+    /// Declared by odm, odt, oth.
+    pub const BREAK_BEFORE: PropKey<tokens::paragraph::BreakAfter> = PropKey::new("breakBefore");
 
     /// `caps` (bool), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.

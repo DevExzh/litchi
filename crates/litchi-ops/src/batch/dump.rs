@@ -1850,6 +1850,10 @@ fn paragraph(
     if existing {
         let mut props =
             out.props_from(node, ElementKind::Paragraph, Command::Set, excluded, framed)?;
+        #[cfg(feature = "odt")]
+        if out.format == FileFormat::Odt {
+            odt::marks::defer_break(out, node, path, &mut props);
+        }
         props = settings(out, props);
         if let Some(text) = text {
             props.push(crate::Key::wire("text"), break_lines(&text));
@@ -1876,6 +1880,10 @@ fn paragraph(
             out.split(node, ElementKind::Paragraph, excluded)?
         };
         let mut add = out.known_styles(node, add, &doc.styles);
+        #[cfg(feature = "odt")]
+        if out.format == FileFormat::Odt {
+            odt::marks::defer_break(out, node, path, &mut add);
+        }
         let rest = settings(out, rest);
         #[cfg(feature = "rtf")]
         if let Node::Rtf(native) = node {
