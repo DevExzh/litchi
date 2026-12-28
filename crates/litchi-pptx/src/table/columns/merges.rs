@@ -58,55 +58,36 @@ impl Grid {
                 "the table's merge spans and covered cells disagree",
             )
         };
-        // Each column remembers the first row free of an earlier rectangle.
-        // Check the bounds and overlap before walking a span from the file.
-        let mut until = vec![0; self.columns.len()];
-        for (r, row) in self.rows.iter().enumerate() {
-            for (c, cell) in row.cells.iter().enumerate() {
-                let anchor = cell.merge;
-                if until[c] > r || anchor == Merge::PLAIN {
-                    continue;
-                }
-                if anchor.h_merge || anchor.v_merge || anchor.grid_span == 0 || anchor.row_span == 0
-                {
-                    return Err(damaged());
-                }
+        Merge::visit_rectangles(
+            self.rows.len(),
+            self.columns.len(),
+            &|r, c| Some(self.rows[r].cells[c].merge),
+            &mut |r, c, anchor| {
                 let width = anchor.grid_span as usize;
                 let height = anchor.row_span as usize;
-                if width > until.len() - c
-                    || height > self.rows.len() - r
-                    || until[c..c + width].iter().any(|&end| end > r)
-                {
-                    return Err(damaged());
-                }
-                until[c..c + width].fill(r + height);
-
                 // Insertion at the leading edge shifts the whole rectangle.
                 // Deleting the edge promotes its neighbour, including its text.
                 let (start, len) = if rows { (r, height) } else { (c, width) };
-                let hit = (start + usize::from(insert)..start + len).contains(&position);
-                let mut resized = anchor;
-                if hit {
-                    let span = if rows {
-                        &mut resized.row_span
-                    } else {
-                        &mut resized.grid_span
-                    };
-                    *span = if insert {
-                        span.checked_add(1).ok_or_else(damaged)?
-                    } else {
-                        *span - 1
-                    };
+                if !(start + usize::from(insert)..start + len).contains(&position) {
+                    return Some(());
                 }
+                let mut resized = anchor;
+                let span = if rows {
+                    &mut resized.row_span
+                } else {
+                    &mut resized.grid_span
+                };
+                *span = if insert {
+                    span.checked_add(1)?
+                } else {
+                    *span - 1
+                };
                 for y in 0..anchor.row_span {
                     for x in 0..anchor.grid_span {
                         let (i, j) = (r + y as usize, c + x as usize);
                         let cell = &self.rows[i].cells[j];
-                        if !anchor.accepts(x, y, cell.merge) {
-                            return Err(damaged());
-                        }
                         let at = if rows { i } else { j };
-                        if !hit || (!insert && at == position) {
+                        if !insert && at == position {
                             continue;
                         }
                         let shift = !insert && at > position;
@@ -132,8 +113,10 @@ impl Grid {
                         }
                     }
                 }
-            }
-        }
+                Some(())
+            },
+        )
+        .ok_or_else(damaged)?;
         Ok(added)
     }
 }

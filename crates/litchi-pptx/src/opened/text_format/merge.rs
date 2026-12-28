@@ -37,6 +37,32 @@ impl TableCells {
                 "the requested merge overlaps another merge or inconsistent cell markers",
             )
         };
+        // Only merge requests need a coverage check. Subsequent edits in
+        // this batch validate their own changes against the staged cells.
+        if !self.checked_merges {
+            if memchr::memmem::find(frame, b"Span").is_some() {
+                let grid = &self.index.rows;
+                let count = grid.first().map_or(0, |row| row.cells.len());
+                if grid.iter().any(|row| row.cells.len() != count) {
+                    return Err(conflict(false));
+                }
+                Merge::visit_rectangles(
+                    grid.len(),
+                    count,
+                    &|r, c| {
+                        let cell = &frame[grid[r].cells[c].clone()];
+                        if cell.starts_with(b"<a:tc>") {
+                            Some(Merge::PLAIN)
+                        } else {
+                            cell_merge(cell, true).ok()
+                        }
+                    },
+                    &mut |_, _, _| Some(()),
+                )
+                .ok_or_else(|| conflict(false))?;
+            }
+            self.checked_merges = true;
+        }
         let anchor =
             cell_merge(self.cell(frame, row, column)?.xml, true).map_err(|_| conflict(false))?;
         if anchor.h_merge || anchor.v_merge || anchor.grid_span == 0 || anchor.row_span == 0 {

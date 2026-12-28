@@ -196,3 +196,26 @@ fn unassigned_span_keeps_the_anchors_xml_value() {
     let narrow = file.set(FIRST, props! {Key::wire("gridSpan")=>1}).unwrap();
     check_rectangle(&narrow, 1, 2);
 }
+
+#[test]
+fn an_unmarked_continuation_cannot_start_an_overlapping_merge() {
+    for (span, path, key) in [
+        (
+            r#"gridSpan="2""#,
+            "/slide[1]/table[1]/tr[1]/tc[2]",
+            "rowSpan",
+        ),
+        (
+            r#"rowSpan="2""#,
+            "/slide[1]/table[1]/tr[2]/tc[1]",
+            "gridSpan",
+        ),
+    ] {
+        let file = marked([span, "", "", ""]);
+        let before = file.to_bytes().unwrap();
+        let err = file.set(path, props! {Key::wire(key)=>2}).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(key));
+        assert!(file.to_bytes().unwrap() == before);
+    }
+}

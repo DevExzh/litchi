@@ -3759,6 +3759,7 @@ impl ShapeParagraphs {
 struct TableCells {
     /// The cell spans in the frame, by row and position in the row.
     index: crate::table::columns::CellIndex,
+    checked_merges: bool,
     /// Physical spans stay stable until the whole frame is spliced.
     rewritten: std::collections::HashMap<Range<usize>, Vec<u8>>,
 }
@@ -3780,6 +3781,7 @@ impl TableCells {
         let index = crate::table::columns::cell_index(xml, frame)?;
         Ok(Self {
             index,
+            checked_merges: false,
             rewritten: std::collections::HashMap::new(),
         })
     }
