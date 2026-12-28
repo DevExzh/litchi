@@ -1,5 +1,7 @@
 //! Excel workbook links shared by authored and replayed formulas.
 
+use super::property;
+
 use litchi_ops::{Code, File, Key, open_bytes, props};
 use litchi_xls::writer::book::{self, Book, Cell, DefinedName, Formula, NameScope, Sheet, Value};
 
@@ -89,4 +91,29 @@ fn spills_are_not_reduced_to_one_cell() {
         }));
     }
     assert!(set(&source, "XLOOKUP(1,A1:A3,B1:B3)").is_ok());
+}
+
+#[test]
+fn sheet_operands_are_reusable_and_refusals_identify_the_reference() {
+    let source = fixture(None, 0.0);
+    let updated = set(&source, "SUMIFS(Data!B1:B3,Data!A1:A3,2)").unwrap();
+    let bytes = updated.to_bytes().unwrap();
+    let display = property(&updated, "/Sum/A1", "formula").unwrap();
+    assert!(display.contains("Data") && display.contains("B1:B3"));
+    assert_eq!(set(&updated, &display).unwrap().to_bytes().unwrap(), bytes);
+    let updated = set(&updated, "IFERROR(EOMONTH('O''Brien'!A1,0),Data!B2)").unwrap();
+    assert!(
+        property(&updated, "/Sum/A1", "formula")
+            .unwrap()
+            .contains("O''Brien")
+    );
+    for (formula, reason) in [
+        ("IFERROR(Third!A1,1)", "Third"),
+        ("[1]Data!A1", "[1]"),
+        ("Table1[a]", "Table1[a]"),
+    ] {
+        let error = set(&source, formula).unwrap_err();
+        assert_eq!(error.property_wire(), Some("FoRmUlA"));
+        assert!(error.message().contains(reason), "{error}");
+    }
 }

@@ -257,6 +257,11 @@ pub(super) fn validate(expr: &mut Expr) -> Result<()> {
     let mut result = Ok(());
     let mut check_arrays = false;
     expr.walk_mut(&mut |node| {
+        if let Expr::Structured(reference) = node {
+            result = Err(Error::UnsupportedFeature(format!(
+                "XLS formula cannot write table reference '{reference}'"
+            )));
+        }
         let Expr::Call(Function::Named(name), args) = node else {
             return;
         };

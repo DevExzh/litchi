@@ -91,6 +91,7 @@ pub(crate) struct CellLinks {
     books: Vec<u16>,
     xti: Vec<[u16; 3]>,
     error: Option<String>,
+    missing_sheet: Option<String>,
     undo: bool,
 }
 
@@ -111,11 +112,17 @@ impl CellLinks {
                 books: vec![],
                 xti: vec![],
                 error: None,
+                missing_sheet: None,
                 undo: false,
             },
         };
         links.sheet = sheet;
         let result = same_sheet::compile_linked(formula, &mut links);
+        if let Some(tab) = links.missing_sheet.take() {
+            return Err(Error::InvalidFormula(format!(
+                "unknown XLS worksheet '{tab}'"
+            )));
+        }
         if let Some(reason) = links.error.take() {
             return Err(Error::UnsupportedFeature(reason));
         }
@@ -139,10 +146,15 @@ impl CellLinks {
     // A name in a different tab and an Analysis ToolPak function both
     // select a supporting book with the special sheet pair (-2, -2).
     fn name_x(&mut self, kind: u16, ordinal: u16) -> Option<NameToken> {
+        self.link(kind, 0xfffe)
+            .map(|i| NameToken::NameX(i, ordinal))
+    }
+
+    fn link(&mut self, kind: u16, sheet: u16) -> Option<u16> {
         if self.source.books.is_empty() {
             self.book(INTERNAL);
         }
-        let target = [u16::try_from(self.book(kind)).ok()?, 0xfffe, 0xfffe];
+        let target = [u16::try_from(self.book(kind)).ok()?, sheet, sheet];
         let at = if let Some(i) = self
             .source
             .xti
@@ -166,7 +178,7 @@ impl CellLinks {
             self.xti.push(target);
             count
         };
-        Some(NameToken::NameX(u16::try_from(at).ok()?, ordinal))
+        u16::try_from(at).ok()
     }
 
     // A semantic patch retains only the new symbols and their book markers.
@@ -229,11 +241,13 @@ impl CellLinks {
             || books.iter().any(|&kind| !matches!(kind, INTERNAL | ADD_IN))
             || books.len() > 2
             || xti.iter().any(|&[book, first, last]| {
-                first != 0xfffe
-                    || last != 0xfffe
-                    || usize::from(book) >= source.books.len() + books.len()
+                let kind = source.books.iter().chain(&books).nth(usize::from(book));
+                first != last
+                    || !matches!(kind, Some(&INTERNAL | &ADD_IN))
+                    || (first != 0xfffe
+                        && (kind != Some(&INTERNAL) || usize::from(first) >= source.tabs.len()))
             })
-            || xti.len() > 2
+            || (!xti.is_empty() && (source.continued || source.xti.len() + xti.len() > 1370))
         {
             return Err(stale());
         }
@@ -245,6 +259,7 @@ impl CellLinks {
             books,
             xti,
             error: None,
+            missing_sheet: None,
             undo,
         }))
     }
@@ -361,11 +376,42 @@ fn intern(names: &mut Vec<String>, name: &str, base: usize) -> Option<u16> {
 }
 
 impl EncodeContext for CellLinks {
-    fn ixti(&mut self, _: &SheetScope) -> Option<u16> {
-        None
+    fn ixti(&mut self, scope: &SheetScope) -> Option<u16> {
+        match scope {
+            SheetScope::Sheet(tab) => {
+                let Some(index) = self
+                    .source
+                    .tabs
+                    .iter()
+                    .position(|s| crate::sheet_name::equivalent(s, tab))
+                else {
+                    self.missing_sheet = Some(tab.clone());
+                    return None;
+                };
+                self.link(INTERNAL, u16::try_from(index).ok()?)
+            },
+            SheetScope::External { book, first, .. } => {
+                self.error = Some(format!(
+                    "XLS formula cannot link to external workbook [{book}]{}",
+                    first.as_deref().unwrap_or_default()
+                ));
+                None
+            },
+            SheetScope::Span(first, last) => {
+                self.error = Some(format!(
+                    "XLS formula cannot reference the sheet span '{first}:{last}'"
+                ));
+                None
+            },
+            SheetScope::Deleted | SheetScope::Local => None,
+        }
     }
 
     fn name(&mut self, name: &NameRef) -> Option<NameToken> {
+        if matches!(name.scope, SheetScope::External { .. }) {
+            self.ixti(&name.scope)?;
+            return None;
+        }
         let Some(binding) = self
             .source
             .names
