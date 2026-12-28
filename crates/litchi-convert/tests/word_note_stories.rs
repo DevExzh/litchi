@@ -401,3 +401,32 @@ fn every_word_route_preserves_note_boundaries_and_symbols() {
         }
     }
 }
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_cell_references_name_the_placement_approximation() {
+    use litchi_convert::{Category, Location, Reason, Story};
+    let mut doc = notes(NoteKind::Footnote, &[&["one", "two"]]);
+    doc.body = vec![table(vec![doc.body])];
+    let rtf = convert(&docx(&doc), FileFormat::Rtf, &Options::new())
+        .unwrap()
+        .output;
+    let back = convert(&rtf, FileFormat::Docx, &Options::new()).unwrap();
+    assert!(
+        back.report
+            .findings_in(Category::FootnotesEndnotes)
+            .any(|f| f.location
+                == Location::Note {
+                    story: Story::Footnote,
+                    index: 0
+                }
+                && f.reason == Reason::Approximated)
+    );
+    assert!(
+        convert(
+            &rtf,
+            FileFormat::Docx,
+            &Options::new().on_loss(OnLoss::Fail)
+        )
+        .is_err()
+    );
+}

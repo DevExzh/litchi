@@ -646,7 +646,7 @@ pub(super) fn lower(
             Reason::Approximated,
         )?;
     }
-    for (note_index, note) in source.notes().iter().enumerate() {
+    for (note_index, (note, in_body)) in raw.notes_with_placement().into_iter().enumerate() {
         let (kind, notes) = if note.is_footnote {
             (NoteKind::Footnote, &mut doc.footnotes)
         } else {
@@ -663,20 +663,20 @@ pub(super) fn lower(
         };
         budget.reserve(notes, 1)?;
         let index = notes.len();
-        audit_run(
-            &note.formatting,
-            raw,
-            Location::Note {
-                story: if note.is_footnote {
-                    Story::Footnote
-                } else {
-                    Story::Endnote
-                },
-                index,
+        let at = Location::Note {
+            story: if note.is_footnote {
+                Story::Footnote
+            } else {
+                Story::Endnote
             },
-            None,
-            rec,
-        )?;
+            index,
+        };
+        if !in_body {
+            // The RTF reader gives only the preceding body offset for a
+            // reference inside a cell or a field result.
+            rec.degraded(Category::FootnotesEndnotes, at, Reason::Approximated)?;
+        }
+        audit_run(&note.formatting, raw, at, None, rec)?;
         let mut blocks = plain(&note.content, &styles.run(&note.formatting, raw), budget)?;
         if let Some(Block::Paragraph(para)) = blocks.first_mut() {
             budget.reserve(&mut para.inlines, 1)?;
