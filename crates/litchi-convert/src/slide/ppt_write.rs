@@ -1405,8 +1405,9 @@ impl Writer<'_, '_, '_> {
             options = options.text_layout(text_layout(body));
         }
         if let Some(link) = &shape.click {
-            properties.hyperlink_id = self.hyperlink(link, site);
-            if properties.hyperlink_id.is_none() {
+            if let Some(click) = self.interaction(link, site) {
+                properties.interactions.push(click);
+            } else {
                 self.recorder.unmapped(
                     Category::Hyperlinks,
                     location,
@@ -1817,11 +1818,26 @@ impl Writer<'_, '_, '_> {
     }
 
     fn interaction(&mut self, link: &Link, site: ClickSite) -> Option<litchi_ppt::Interaction> {
-        let id = self.hyperlink(link, site)?;
-        self.builder.hyperlink_interaction(id)
-    }
-
-    fn hyperlink(&mut self, link: &Link, site: ClickSite) -> Option<u32> {
+        use litchi_ppt::{
+            Interaction, InteractionAction, InteractionJump, InteractionLinkTarget,
+            InteractionTrigger,
+        };
+        let tip = self.tips.remove(&site);
+        // PowerPoint uses just the jump atom for history and end-show
+        // actions. A tip needs a definition to hold its extension.
+        if tip.is_none() && matches!(link, Link::LastSlideViewed | Link::EndShow) {
+            let mut click = Interaction::new(
+                InteractionTrigger::Click,
+                InteractionAction::Jump,
+                InteractionLinkTarget::Nil,
+            );
+            click.jump = if *link == Link::LastSlideViewed {
+                InteractionJump::LastSlideViewed
+            } else {
+                InteractionJump::EndShow
+            };
+            return Some(click);
+        }
         let target = match link {
             Link::Url(url) => HyperlinkTarget::Url(url.clone()),
             Link::Slide(index) => {
@@ -1842,13 +1858,14 @@ impl Writer<'_, '_, '_> {
             Link::LastSlideViewed => HyperlinkTarget::LastSlideViewed,
             Link::EndShow => HyperlinkTarget::EndShow,
         };
-        Some(self.builder.add_hyperlink_with_tip(
+        let id = self.builder.add_hyperlink_with_tip(
             Hyperlink {
                 target,
                 ..Hyperlink::next_slide()
             },
-            self.tips.remove(&site),
-        ))
+            tip,
+        );
+        self.builder.hyperlink_interaction(id)
     }
 
     fn run(&mut self, run: &Run, lossy: &mut bool, owner: TextOwner) -> PptTextRun {
@@ -1912,7 +1929,7 @@ impl Writer<'_, '_, '_> {
 }
 
 fn retained_clicks(properties: &ShapeProperties) -> u64 {
-    properties.text_interactions.len() as u64 + u64::from(properties.hyperlink_id.is_some())
+    (properties.text_interactions.len() + properties.interactions.len()) as u64
 }
 
 fn clamp32(value: i64) -> i32 {

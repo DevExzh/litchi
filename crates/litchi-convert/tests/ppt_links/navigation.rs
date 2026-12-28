@@ -180,7 +180,8 @@ fn document_summary_lists_live_destinations() {
         .unwrap()
         .unwrap();
     let live = package.presentation().unwrap().hyperlinks().unwrap();
-    assert_eq!(cache.len(), 36);
+    // Two bare end-show actions have no hyperlink definition in PowerPoint.
+    assert_eq!(cache.len(), 34);
     assert_eq!(live.hyperlinks.len(), cache.len());
     for (entry, definition) in cache.iter().zip(&live.hyperlinks) {
         assert_eq!((entry.app(), entry.office_art(), entry.info()), (6, 0, 7));
@@ -393,4 +394,18 @@ fn office_show_locations_resolve_by_name_even_after_resave() {
             litchi_ppt::hyperlink::Target::CustomShow("Demo".into())
         );
     }
+}
+#[test]
+fn history_jumps_without_tips_have_no_external_definition() {
+    let ppt = binary("no-meta-lastviewed");
+    let package = litchi_ppt::Package::from_bytes(&ppt.output).unwrap();
+    assert!(
+        package
+            .presentation()
+            .unwrap()
+            .hyperlinks()
+            .unwrap()
+            .hyperlinks
+            .is_empty()
+    );
 }
