@@ -1,5 +1,6 @@
 //! Chart presets supply ordinary assignments after the explicit keys have
 //! been admitted. Only the resulting formatting is stored in the file.
+use super::SeriesFormat;
 use super::formatting::Field;
 use super::{
     AddProps, Argb, ChartEdit, FormatKey as Key, Kind, LegendPosition, Result, Scalar, Summary,
@@ -172,6 +173,13 @@ impl AddProps {
             return;
         }
         let kind = spec.variant().kind;
+        if matches!(kind, Kind::Line | Kind::Radar | Kind::Scatter | Kind::Combo)
+            && !spec.variant().three_d
+            && self.appearance.marker_color.is_none()
+            && !self.requested.contains(&Key::Series(0))
+        {
+            self.formats.push(SeriesFormat::MatchMarkerColor);
+        }
         if kind.is_extended() && !self.requested.contains(&Key::Colors) {
             self.appearance.colors.truncate(count);
         } else if matches!(kind, Kind::Pie | Kind::Doughnut) && !self.appearance.colors.is_empty() {
@@ -227,6 +235,15 @@ impl ChartEdit {
         let mut colors = self.preset_palette(summary, preset)?;
         if colors.is_empty() {
             return Ok(());
+        }
+        if matches!(kind, Kind::Line | Kind::Radar | Kind::Scatter | Kind::Combo)
+            && !self
+                .formats
+                .iter()
+                .any(|(_, _, f)| matches!(f, SeriesFormat::MarkerColor(_)))
+        {
+            self.formats
+                .push((None, "preset", SeriesFormat::MatchMarkerColor));
         }
         let slices = matches!(kind, Kind::Pie | Kind::Doughnut);
         if let Some(spec) = &mut self.rebuild {

@@ -46,6 +46,8 @@ pub enum SeriesFormat {
     MarkerSize(u8),
     /// Symbol fill.
     MarkerColor(crate::color::Rgb),
+    /// Give visible markers the solid fill of their series line.
+    MatchMarkerColor,
     /// Solid fill of a pie or doughnut slice at its zero-based point index.
     SliceColor(u32, crate::color::Argb),
     /// Line width in English metric units.

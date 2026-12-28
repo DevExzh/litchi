@@ -64,6 +64,7 @@ pub(super) const REPLACEMENT_RULES: &[Rules] = &[
             Rule::Retain("preset", "title.font"),
             Rule::Retain("preset", "title.color"),
             Rule::Retain("preset", "colors"),
+            Rule::Retain("preset", "markerColor"),
             Rule::Retain("preset", "varyColors"),
             Rule::Retain("preset", "gradient"),
             Rule::Retain("preset", "chartFill"),

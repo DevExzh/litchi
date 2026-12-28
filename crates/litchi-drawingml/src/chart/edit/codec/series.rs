@@ -45,6 +45,45 @@ impl Update<'_> {
         })
     }
 
+    fn marker_fill(&self, group: usize, series: usize) -> Result<Option<String>> {
+        let attr = |id| self.doc.attribute_from(self.xml, id, b"val");
+        let symbol = self
+            .find(series, "marker", Chart)
+            .and_then(|m| self.find(m, "symbol", Chart))
+            .map(attr)
+            .transpose()?
+            .flatten();
+        let visible = if let Some(v) = symbol {
+            v != b"none"
+        } else {
+            let (key, hidden): (&str, &[&[u8]]) = match self.doc.node(group).local.as_slice() {
+                b"lineChart" => ("marker", &[b"0", b"false"]),
+                b"scatterChart" => ("scatterStyle", &[b"line", b"smooth", b"none"]),
+                b"radarChart" => ("radarStyle", &[b"standard", b"filled"]),
+                _ => return Ok(None),
+            };
+            let style = self
+                .find(group, key, Chart)
+                .map(attr)
+                .transpose()?
+                .flatten();
+            !style.is_some_and(|v| hidden.contains(&v.as_slice()))
+        };
+        if visible
+            && let Some(sp) = self.find(series, "spPr", Chart)
+            && let Some(line) = self.find(sp, "ln", Drawing)
+            && let Some(fill) = self.find(line, "solidFill", Drawing)
+        {
+            let node = self.doc.node(fill);
+            return Ok(Some(
+                std::str::from_utf8(&self.xml[node.start..node.end])
+                    .map_err(|_| invalid())?
+                    .to_owned(),
+            ));
+        }
+        Ok(None)
+    }
+
     // Only the type and its parameters belong to the assignment. Preserve
     // the producer's spelling of every other child, including extensions.
     fn parameters(
@@ -135,6 +174,16 @@ impl Update<'_> {
             F::MarkerSize(v @ 2..=72) => {
                 value = v.to_string();
                 "marker size"
+            },
+            F::MatchMarkerColor if !line && family != b"radarChart" => {
+                return Ok(Some((0..0, String::new())));
+            },
+            F::MatchMarkerColor => {
+                let Some(fill) = self.marker_fill(group, ser)? else {
+                    return Ok(Some((0..0, String::new())));
+                };
+                body = fill;
+                "marker spPr solidFill"
             },
             F::MarkerColor(v) => {
                 body = color(v);

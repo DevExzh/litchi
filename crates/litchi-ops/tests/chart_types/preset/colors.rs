@@ -125,3 +125,36 @@ fn preset_colors_each_doughnut_ring_by_slice() {
         assert!(ok(f.set(FIRST, &fields)).to_bytes().unwrap() == f.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn preset_markers_follow_series_unless_explicit() {
+    for kind in ["line", "scatter", "radar"] {
+        for add in [true, false] {
+            let mut node = chart(kind).prop(Key::wire("marker"), "circle");
+            if add {
+                node = node.prop(Key::wire("preset"), "dark");
+            }
+            let mut f = ok(workbook().add("/Sheet1", node)).file;
+            if !add {
+                f = ok(f.set(FIRST, Props::from_wire([("preset", "dark")])));
+            }
+            for i in 1..=2 {
+                let path = format!("{FIRST}/series[{i}]");
+                let color = prop(&f, &path, "color").unwrap();
+                assert_eq!(
+                    prop(&f, &path, "markerColor"),
+                    Some(format!("#{color}")),
+                    "{kind} {add}"
+                );
+            }
+            let f = ok(f.set(
+                FIRST,
+                Props::from_wire([("markerColor", "C0FFEE"), ("preset", "corporate")]),
+            ));
+            assert_eq!(
+                prop(&f, &format!("{FIRST}/series[1]"), "markerColor").as_deref(),
+                Some("#C0FFEE")
+            );
+        }
+    }
+}
