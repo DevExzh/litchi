@@ -11,10 +11,18 @@ const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
 #[derive(Default)]
 pub(in crate::batch::dump) struct Marks {
     pub(super) emitted: bool,
-    warned: u8,
+    warned: u16,
+    // Place comments after the text so both endpoints and reply IDs resolve.
+    comments: Vec<(String, Props<'static>, std::ops::Range<usize>)>,
+    // Source ends of additional replay runs, in document order.
+    pub(super) extra_runs: Vec<usize>,
+    names: std::collections::HashMap<u32, i64>,
+    threaded: Option<bool>,
+    /// Original body paragraph count and cumulative list paragraphs.
+    pub(super) lists: Vec<(usize, usize)>,
 }
 
-fn warn(out: &mut Out, bit: u8, message: &'static str) {
+fn warn(out: &mut Out, bit: u16, message: &'static str) {
     if out.marks.warned & bit == 0 {
         out.marks.warned |= bit;
         super::metadata::warn(out, message, None);
@@ -43,7 +51,7 @@ pub(super) fn remove(out: &mut Out) {
 pub(in crate::batch::dump) fn is_mark(kind: ElementKind) -> bool {
     matches!(
         kind,
-        ElementKind::Footnote | ElementKind::Endnote | ElementKind::Bookmark
+        ElementKind::Footnote | ElementKind::Endnote | ElementKind::Bookmark | ElementKind::Comment
     )
 }
 
@@ -61,6 +69,9 @@ pub(in crate::batch::dump) fn mark(
         out.skip(node);
         return Ok(());
     };
+    if kind == ElementKind::Comment {
+        return comment(out, node, leaf, path, run);
+    }
     let mut props = out.props(node, kind, Command::Add, &["text", "font.latin"])?;
     if kind == ElementKind::Bookmark {
         if leaf
@@ -156,4 +167,202 @@ pub(in crate::batch::dump) fn link(
             "dump keeps the look of ODT hyperlinks without the character style they name",
         );
     }
+}
+
+// Flattening a link shifts later boundaries in the same paragraph.
+// The end may follow a link emitted after the start.
+fn extra(runs: &[usize], prefix: std::ops::Range<usize>) -> usize {
+    runs.partition_point(|&offset| offset <= prefix.end)
+        - runs.partition_point(|&offset| offset <= prefix.start)
+}
+
+/// Append comments after all commands that reconstruct the document.
+/// Every reply depends only on an earlier comment, so any prefix is valid.
+pub(in crate::batch::dump) fn finish(out: &mut Out) {
+    if out.marks.comments.is_empty() {
+        return;
+    }
+    // A flattened native list inserts paragraphs in the replay. Shift
+    // absolute range endpoints past all list paragraphs preceding them.
+    let lists = std::mem::take(&mut out.marks.lists);
+    let before = out.items.len();
+    let pending = std::mem::take(&mut out.marks.comments);
+    let count = pending.len();
+    out.items.reserve_exact(pending.len());
+    for (path, mut props, prefix) in pending {
+        let shift = extra(&out.marks.extra_runs, prefix);
+        if !lists.is_empty() || shift != 0 {
+            props.retain(&mut |key, value| {
+                if let crate::PropValue::Int(end) = value {
+                    if key == "runEnd" {
+                        *end += shift as i64;
+                    } else if key == "endParagraph" {
+                        let n = lists.partition_point(|(before, _)| *before < *end as usize);
+                        if n != 0 {
+                            *end += lists[n - 1].1 as i64;
+                        }
+                    }
+                }
+                true
+            });
+        }
+        out.add(&path, ElementKind::Comment, props);
+    }
+    super::metadata::limits::settle_tail(out, before);
+    if out.items.len() - before < count {
+        warn(
+            out,
+            64,
+            "dump skipped ODT comments to stay within the replay limits",
+        );
+    }
+}
+
+#[inline(never)]
+fn comment(
+    out: &mut Out,
+    node: &Node<'_>,
+    leaf: litchi_odt::body::Node<'_>,
+    path: &str,
+    run: usize,
+) -> Result<()> {
+    if leaf.body().has_rebound_prefixes() {
+        out.skip(node);
+        return Ok(());
+    }
+    let mut props = Props::new();
+    let text = super::super::text(node)?;
+    if text.len() > MAX_TEXT {
+        warn(out, 128, "dump skipped oversized ODT comments");
+        return Ok(());
+    }
+    let fields = [
+        ("text", Some(std::borrow::Cow::Owned(text))),
+        ("author", leaf.author()),
+        ("date", leaf.date()),
+        ("initials", leaf.initials()),
+    ];
+    for (key, value) in fields {
+        if let Some(value) = value {
+            if key == "text" {
+                props.push(crate::Key::wire("text"), super::super::break_lines(&value));
+                continue;
+            }
+            if value.len() > MAX_TEXT
+                || key == "date" && litchi_odf_common::value::parse_date_time(&value).is_err()
+                || key == "initials" && value.is_empty()
+            {
+                warn(out, 256, "dump skipped unsupported ODT comment fields");
+            } else {
+                props.push(crate::Key::wire(key), value.into_owned());
+            }
+        }
+    }
+    if leaf.resolved() {
+        props.push(crate::Key::wire("done"), true);
+    }
+    if leaf.answered_comment().is_some() {
+        if let Some(&id) = leaf
+            .parent_comment_id()
+            .and_then(|id| out.marks.names.get(&id))
+        {
+            props.push(crate::Key::wire("parentId"), id);
+        } else {
+            warn(
+                out,
+                512,
+                "dump skipped ODT reply links to missing or later comments",
+            );
+        }
+    }
+    if leaf.children().count() > 1
+        || leaf.children().any(|n| n.style_name().is_some())
+        || leaf.text_nodes().any(|n| n.style_name().is_some())
+    {
+        warn(
+            out,
+            1024,
+            "dump keeps ODT comment text as a single unformatted paragraph",
+        );
+    }
+    let start = leaf.comment_start_run().unwrap_or_default();
+    let end = leaf.comment_range_end();
+    let (aligned, closes) = leaf.replay_boundaries(start, end.map(|v| v.0));
+    // A range starting before a leading link or note uses the paragraph
+    // start. runStart=0 would insert it just before the first text run.
+    let whole_start = !aligned
+        && leaf
+            .parent()
+            .is_some_and(|p| p.content_range().start == leaf.range().start);
+    let exact = leaf.range().end >= run
+        && (aligned || whole_start && end.is_some())
+        && (end.is_none() || closes.is_some())
+        && start <= 1 << 20
+        && end.is_none_or(|(n, p)| {
+            n <= 1 << 20 && p.is_none_or(|i| i > 0 && i <= 1 << 20 && path.starts_with("/body/p["))
+        });
+    if !exact {
+        warn(
+            out,
+            2048,
+            "dump kept ODT comments as points where their range or position could not be replayed",
+        );
+    }
+    let start = start
+        + leaf.parent().map_or(0, |p| {
+            extra(&out.marks.extra_runs, p.range().start..leaf.range().start)
+        });
+    let end = end.filter(|_| exact);
+    if whole_start && end.is_some() {
+        props.push(crate::Key::wire("range"), true);
+    } else if start <= 1 << 20 {
+        props.push(crate::Key::wire("runStart"), start as i64);
+        if end.is_none() {
+            props.push(crate::Key::wire("range"), false);
+        }
+    }
+    if let Some((n, p)) = end {
+        props.push(crate::Key::wire("runEnd"), n as i64);
+        if let Some(i) = p {
+            props.push(crate::Key::wire("endParagraph"), i as i64);
+        }
+    }
+    if *out
+        .marks
+        .threaded
+        .get_or_insert_with(|| leaf.body().root().xml().contains(":parent-name"))
+        && let Some(id) = leaf.comment_id()
+    {
+        out.marks
+            .names
+            .insert(id, out.marks.comments.len() as i64 + 1);
+    }
+    out.marks
+        .comments
+        .push((path.to_owned(), props, closes.unwrap_or_default()));
+    Ok(())
+}
+
+/// Name the inline content lost with a heading, once per dump.
+pub(in crate::batch::dump) fn heading(out: &mut Out, node: &Node<'_>) -> bool {
+    let Some(leaf) = node.as_odt().and_then(|n| n.leaf()) else {
+        return false;
+    };
+    if !leaf.xml().contains(":annotation")
+        && !leaf
+            .style_name()
+            .and_then(|name| leaf.formatting_style(&name))
+            .is_some_and(|s| {
+                let p = s.resolved_properties().0;
+                p.page_break_before() == Some(true)
+            })
+    {
+        return false;
+    }
+    warn(
+        out,
+        4096,
+        "dump skipped ODT headings and their comments and breaks",
+    );
+    true
 }

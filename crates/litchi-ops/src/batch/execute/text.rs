@@ -9,7 +9,22 @@ pub(super) fn add_text_props<'a>(
     format: Option<FileFormat>,
     kind: &str,
     props: &'a Props<'a>,
+    _edit: Option<&super::Edit>,
 ) -> Result<std::borrow::Cow<'a, Props<'a>>> {
+    #[cfg(feature = "odt")]
+    if matches!(
+        format,
+        Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
+    ) && crate::format::odt::write::add_kind(kind) == Some(crate::format::odt::Kind::Comment)
+    {
+        if let Some(edit) = _edit
+            && edit.legacy_odt_comments()?
+        {
+            crate::format::odt::write::comment::original(props, true)?;
+        } else {
+            return Ok(inline_text_props(props));
+        }
+    }
     if matches!(
         format,
         Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)

@@ -603,6 +603,13 @@ impl Out {
     // Many callers share one copy.
     #[inline(never)]
     fn skip(&mut self, node: &Node<'_>) {
+        #[cfg(feature = "odt")]
+        if self.format == FileFormat::Odt
+            && node.kind() == ElementKind::Heading
+            && odt::marks::heading(self, node)
+        {
+            return;
+        }
         self.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!(
@@ -1246,6 +1253,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     if format == FileFormat::Odt {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
+        odt::marks::finish(out);
     }
     Ok(())
 }
@@ -1568,6 +1576,7 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         out.items.truncate(first_item);
         out.warnings.truncate(warnings);
         out.omitted_odt = 0;
+        out.marks = Default::default();
         out.list_counts.0.clear();
         out.list_counts.1 = None;
         return self::body(out, body, path, doc, false);
