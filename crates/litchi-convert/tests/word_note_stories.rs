@@ -459,3 +459,55 @@ fn flattening_a_note_table_keeps_each_cell_separate() {
         assert!(convert(&source, target, &Options::new().on_loss(OnLoss::Fail)).is_err());
     }
 }
+
+#[test]
+fn structural_doc_marks_do_not_count_as_lost_text() {
+    for (path, target) in [
+        (
+            "microsoft-office/word/word-visual-objects.docx",
+            FileFormat::Doc,
+        ),
+        (
+            "microsoft-office/word/word-tables-layout.docx",
+            FileFormat::Doc,
+        ),
+        ("ole/doc/tdf71749_with_footnote.doc", FileFormat::Docx),
+        (
+            "libreoffice-core/sw/qa/writerfilter/dmapper/data/alt-chunk-header.docx",
+            FileFormat::Doc,
+        ),
+    ] {
+        let input = std::fs::read(format!("../../test-data/{path}")).unwrap();
+        let result = convert(&input, target, &Options::new()).unwrap();
+        assert_eq!(
+            result
+                .report
+                .findings_in(litchi_convert::Category::Text)
+                .count(),
+            0,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn joined_section_text_is_a_real_boundary_loss() {
+    let input = std::fs::read("../../test-data/word/defaults/inherited.doc").unwrap();
+    let result = convert(&input, FileFormat::Docx, &Options::new()).unwrap();
+    // This source has a section break between "First" and "Second".
+    let model = compose::read(&litchi_docx::Package::from_bytes(&result.output).unwrap())
+        .unwrap()
+        .0;
+    let joined = model.body.iter().any(|block| matches!(block,
+        Block::Paragraph(p) if p.inlines.iter().any(|i| matches!(i,Inline::Text { text, .. } if text.contains("FirstSecond")))
+    ));
+    if joined {
+        assert!(
+            result
+                .report
+                .findings_in(litchi_convert::Category::Text)
+                .next()
+                .is_some()
+        );
+    }
+}

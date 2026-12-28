@@ -244,7 +244,13 @@ fn audit_source_doc_shape(
         (Story::Endnote, DocStory::Endnote, None),
         (Story::Comment, DocStory::Comment, None),
     ] {
-        let target_content = compose_story_content(target, story);
+        let target_content = if matches!(story, Story::Footnote | Story::Endnote) {
+            // Native cell and row marks are present even in a note. A table
+            // inside a note does not have a writer-added host paragraph.
+            compose_story_content_as(target, story, Form::DocCell)
+        } else {
+            compose_story_content(target, story)
+        };
         let source_content =
             cached_text.unwrap_or_else(|| doc_story_content(&source, source_story));
         if matches!(story, Story::Footnote | Story::Endnote) {
@@ -448,7 +454,7 @@ impl DocContent {
                 (Slot::EvenPageFooter, &section.footers.even),
             ] {
                 if let Some(blocks) = blocks {
-                    let mut text = compose_blocks_content(blocks, false, Form::DocCell);
+                    let mut text = compose_blocks_content(blocks, false, Form::DocBody);
                     // A written slot ends with an additional guard paragraph.
                     if blocks.is_empty() {
                         text.push('\r');
@@ -465,7 +471,9 @@ impl DocContent {
                 _ => compose_story_content(source, story),
             }),
             headers_footers,
-            text_boxes: compose_main_textbox_content(source),
+            text_boxes: compose_main_textbox_content(source)
+                .replace("\r\n", "\r")
+                .replace('\n', "\r"),
             sections: source.sections.len(),
             notes: source.footnotes.len() + source.endnotes.len(),
             comments: source.comments.len(),
@@ -676,7 +684,7 @@ enum Form {
     Story,
     /// The DOC main story, including table terminators.
     DocBody,
-    /// A DOC table cell or header has no extra paragraph after its tables.
+    /// A DOC table cell has no extra paragraph after its tables.
     DocCell,
     /// The text as the DOCX writer lays it out: a text box joins the story
     /// at its anchor.
@@ -759,6 +767,15 @@ fn append_model_blocks(
     for block in blocks {
         match block {
             model::Block::Paragraph(paragraph) => {
+                if main_story && form == Form::DocBody {
+                    // Floating text boxes are anchored in separate paragraphs
+                    // emitted immediately before the host's own text.
+                    for item in &paragraph.inlines {
+                        if matches!(item, model::Inline::TextBox { .. }) {
+                            content.push('\r');
+                        }
+                    }
+                }
                 for inline in &paragraph.inlines {
                     match inline {
                         model::Inline::FieldBegin(_) => in_field_code.push(true),
@@ -810,37 +827,20 @@ fn append_model_blocks(
                 content.push('\r');
             },
             model::Block::Table(table) => {
-                let doc = matches!(form, Form::DocBody | Form::DocCell);
-                let inner = if doc { Form::DocCell } else { form };
-                let width = if doc {
-                    to_doc::table_columns(table)
+                if matches!(form, Form::DocBody | Form::DocCell) {
+                    to_doc::append_table_text(table, main_story, form, in_field_code, content);
                 } else {
-                    None
-                };
-                for row in &table.rows {
-                    for cell in &row.cells {
-                        append_model_blocks(
-                            &cell.blocks,
-                            main_story,
-                            inner,
-                            in_field_code,
-                            content,
-                        );
-                        if doc && cell.blocks.is_empty() {
-                            content.push('\r');
+                    for row in &table.rows {
+                        for cell in &row.cells {
+                            append_model_blocks(
+                                &cell.blocks,
+                                main_story,
+                                form,
+                                in_field_code,
+                                content,
+                            );
                         }
                     }
-                    if let Some(width) = width {
-                        // DOC writes one empty paragraph per merged or missing
-                        // cell, then a separate row-end mark.
-                        content.extend(std::iter::repeat_n(
-                            '\r',
-                            1 + width.saturating_sub(row.cells.len()),
-                        ));
-                    }
-                }
-                if form == Form::DocBody && width.is_some() && !table.rows.is_empty() {
-                    content.push('\r');
                 }
             },
         }
@@ -1014,7 +1014,15 @@ fn doc_main_textbox_content(document: &litchi_doc::Document) -> String {
     document
         .text_boxes()
         .into_iter()
-        .map(|textbox| textbox.text.trim_end_matches('\r').to_owned())
+        // The reader already excludes the box guard. The writer terminates
+        // the last paragraph even when the supplied string has no line ending.
+        .map(|textbox| {
+            textbox
+                .text
+                .strip_suffix('\r')
+                .unwrap_or(&textbox.text)
+                .to_owned()
+        })
         .collect()
 }
 
