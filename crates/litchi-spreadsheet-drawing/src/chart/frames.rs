@@ -356,7 +356,7 @@ pub fn free_name(package: &OpcPackage, prefix: &str, suffix: &str) -> Result<Pac
     Err(invalid("no free part name is left"))
 }
 
-fn anchor_xml(
+pub(super) fn anchor_xml(
     anchor: &Anchor,
     id: u32,
     name: &str,

@@ -522,6 +522,9 @@ pub const CUSTOM_STYLE: PropKey<bool> = PropKey::new("customStyle");
 /// `customWidth` (bool, read only): column in xls, xlsb, xlsx.
 pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 
+/// `d` (string): animation in pptx.
+pub const D: PropKey<Text> = PropKey::new("d");
+
 /// `data` (string): chart, table in doc, docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
@@ -1292,6 +1295,9 @@ pub const MITER_LIMIT: PropKey<f64> = PropKey::new("miterLimit");
 
 /// `modified` (string): document, metadata, presentation, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
+
+/// `morphMode` (string, read only): slide in pptx.
+pub const MORPH_MODE: PropKey<Text> = PropKey::new("morphMode");
 
 /// `motionPath` (string): animation in pptx.
 pub const MOTION_PATH: PropKey<Text> = PropKey::new("motionPath");
@@ -2118,6 +2124,9 @@ pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
 /// `transition` (string): slide in odp, ppt, pptx.
 pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
 
+/// `transitionDuration` (int, read only): slide in pptx.
+pub const TRANSITION_DURATION: PropKey<i64> = PropKey::new("transitionDuration");
+
 /// `transparency` (number): chart in docx, pptx, xlsb, xlsx.
 pub const TRANSPARENCY: PropKey<f64> = PropKey::new("transparency");
 
@@ -2362,6 +2371,10 @@ pub mod animation {
     /// `class` (string), scoped to the `animation` element.
     /// Declared by ppt, pptx.
     pub const CLASS: PropKey<Text> = PropKey::new("class");
+
+    /// `d` (string), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const D: PropKey<Text> = PropKey::new("d");
 
     /// `delay` (int), scoped to the `animation` element.
     /// Declared by ppt, pptx.
@@ -5880,6 +5893,32 @@ pub mod frame {
     pub const Z_INDEX: PropKey<i64> = PropKey::new("zIndex");
 }
 
+/// The `framePr.*` properties.
+pub mod frame_pr {
+    use super::*;
+
+    /// `framePr.h` (int): paragraph in docx.
+    pub const H: PropKey<i64> = PropKey::new("framePr.h");
+
+    /// `framePr.hSpace` (int): paragraph in docx.
+    pub const H_SPACE: PropKey<i64> = PropKey::new("framePr.hSpace");
+
+    /// `framePr.lines` (int): paragraph in docx.
+    pub const LINES: PropKey<i64> = PropKey::new("framePr.lines");
+
+    /// `framePr.vSpace` (int): paragraph in docx.
+    pub const V_SPACE: PropKey<i64> = PropKey::new("framePr.vSpace");
+
+    /// `framePr.w` (int): paragraph in docx.
+    pub const W: PropKey<i64> = PropKey::new("framePr.w");
+
+    /// `framePr.x` (int): paragraph in docx.
+    pub const X: PropKey<i64> = PropKey::new("framePr.x");
+
+    /// `framePr.y` (int): paragraph in docx.
+    pub const Y: PropKey<i64> = PropKey::new("framePr.y");
+}
+
 /// The `group.*` properties.
 pub mod group {
     use super::*;
@@ -8027,6 +8066,50 @@ pub mod paragraph {
     /// `font.name` (string), scoped to the `paragraph` element.
     /// Declared by pages.
     pub const NAME: PropKey<Text> = PropKey::new("font.name");
+
+    /// `framePr.dropCap` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const DROP_CAP: PropKey<tokens::paragraph::DropCap> = PropKey::new("framePr.dropCap");
+
+    /// `framePr.h` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H: PropKey<i64> = PropKey::new("framePr.h");
+
+    /// `framePr.hAnchor` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H_ANCHOR: PropKey<tokens::paragraph::FrameAnchor> = PropKey::new("framePr.hAnchor");
+
+    /// `framePr.hSpace` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H_SPACE: PropKey<i64> = PropKey::new("framePr.hSpace");
+
+    /// `framePr.lines` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const LINES: PropKey<i64> = PropKey::new("framePr.lines");
+
+    /// `framePr.vAnchor` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const V_ANCHOR: PropKey<tokens::paragraph::FrameAnchor> = PropKey::new("framePr.vAnchor");
+
+    /// `framePr.vSpace` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const V_SPACE: PropKey<i64> = PropKey::new("framePr.vSpace");
+
+    /// `framePr.w` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const W: PropKey<i64> = PropKey::new("framePr.w");
+
+    /// `framePr.wrap` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const WRAP: PropKey<tokens::paragraph::FrameWrap> = PropKey::new("framePr.wrap");
+
+    /// `framePr.x` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const X: PropKey<i64> = PropKey::new("framePr.x");
+
+    /// `framePr.y` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const Y: PropKey<i64> = PropKey::new("framePr.y");
 
     /// `markRPr.kern` (int), scoped to the `paragraph` element.
     /// Declared by doc, docx.
@@ -12019,6 +12102,10 @@ pub mod slide {
     /// Declared by ppt.
     pub const MASTER_ID: PropKey<i64> = PropKey::new("masterId");
 
+    /// `morphMode` (string, read only), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const MORPH_MODE: PropKey<Text> = PropKey::new("morphMode");
+
     /// `name` (string), scoped to the `slide` element.
     /// Declared by keynote, odp, ppt, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
@@ -12043,8 +12130,12 @@ pub mod slide {
     /// Declared by odp, ppt, pptx.
     pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
 
+    /// `transitionDuration` (int, read only), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const TRANSITION_DURATION: PropKey<i64> = PropKey::new("transitionDuration");
+
     /// `transitionSpeed` (enum), scoped to the `slide` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const TRANSITION_SPEED: PropKey<tokens::slide::TransitionSpeed> = PropKey::new("transitionSpeed");
 
     /// `background.alpha` (int), scoped to the `slide` element.

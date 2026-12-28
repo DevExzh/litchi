@@ -1795,6 +1795,95 @@
           "set": true,
           "get": true
         },
+        "framePr.w": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.h": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.x": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.y": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.hSpace": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.vSpace": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.hAnchor": {
+          "type": "enum",
+          "values": [
+            "page",
+            "margin",
+            "text"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.vAnchor": {
+          "type": "enum",
+          "values": [
+            "page",
+            "margin",
+            "text"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.wrap": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "none",
+            "notBeside",
+            "around",
+            "through",
+            "tight"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.dropCap": {
+          "type": "enum",
+          "values": [
+            "none",
+            "drop",
+            "margin"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.lines": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": true,
@@ -8476,6 +8565,7 @@
     {
       "format": "docx",
       "element": "chart",
+      "note": "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Other chart settings depend on the family and available axes.",
       "parent": [
         "paragraph",
         "document"
@@ -9097,13 +9187,13 @@
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "plotborder": {
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "roundedCorners": {
           "type": "bool",

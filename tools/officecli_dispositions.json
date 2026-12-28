@@ -147,6 +147,7 @@
     {"id": "pptx-shape-animation-shorthand", "keys": ["delta:pptx:shape.animation"], "disposition": "deferred", "reason": "The animation shorthand is write-only. The effects of a shape are read as its animation elements."},
     {"id": "pptx-background-gradients", "keys": ["delta:pptx:slide.background"], "partialWrite": true, "disposition": "deferred", "reason": "Slides support solid colors, linear gradients, embedded images and inheritance. Radial and path gradients are deferred."},
     {"id": "pptx-background-placement", "keys": ["delta:pptx:slide.background.mode", "delta:pptx:slidelayout.background.mode", "delta:pptx:slidemaster.background.mode"], "partialWrite": true, "disposition": "deferred", "reason": "Image backgrounds support stretch and tile. Centered placement is deferred."},
+    {"id": "pptx-morph-matching", "keys": ["delta:pptx:slide.matchedShapes", "delta:pptx:slide.morphShapes"], "disposition": "deferred", "reason": "The slide records the Morph mode. Candidate and match counts require matching shapes across slides."},
     {"id": "pptx-breadth", "keys": ["delta:pptx:*"], "disposition": "deferred", "reason": "Remaining PPTX elements and formatting outside paragraph editing"},
     {"id": "raw-layer", "keys": ["delta:*:raw"], "disposition": "out-of-scope", "reason": "the raw XML layer is the `raw`, `raw-set`, `add-part` and `validate` commands (OOXML parts, packaged ODF reads), not an element of the node tree"},
     {"id": "markdown", "keys": ["delta:*:markdown"], "disposition": "out-of-scope", "reason": "an add-time import format, not an element of the document"},
@@ -168,10 +169,10 @@
     {"id": "harness-environment", "keys": ["corpus:H1"], "disposition": "out-of-scope", "reason": "the harness replays the scripts with the Python standard library only"},
     {"id": "element-copy", "keys": ["corpus:G2"], "disposition": "deferred", "reason": "PPTX slides and top-level drawings support `add --from`. DOCX and XLSX copies remain deferred."},
     {"id": "tracked-removal", "keys": ["corpus:G4"], "disposition": "deferred", "reason": "revision-tracked removal belongs to tracked-change workflows (priority P2)"},
-    {"id": "corpus-docx-breadth", "keys": ["corpus:docx|*|*|*|*"], "disposition": "deferred", "reason": "Remaining DOCX example properties include tracked edits on host elements, paragraph frames and cell merges that would remove other cells."},
+    {"id": "corpus-docx-breadth", "keys": ["corpus:docx|*|*|*|*"], "disposition": "deferred", "reason": "Remaining DOCX example properties include tracked edits on host elements, run layout and cell merges that would remove other cells."},
     {"id": "xlsx-combined-sheet-settings", "keys": ["corpus:xlsx|set|sheet|unsupported_property|"], "disposition": "planned", "reason": "The worksheet example combines print area, titles, inch margins, paper and page fit in one set and mixes display options with an auto-filter."},
     {"id": "xlsx-new-workbook-theme", "keys": ["corpus:xlsx|set|workbook|unsupported_capability|"], "disposition": "planned", "reason": "The workbook example sets theme colors and fonts on a new workbook and needs the first edit to supply a default theme."},
-    {"id": "corpus-xlsx-breadth", "keys": ["corpus:xlsx|*|*|*|*"], "disposition": "deferred", "reason": "XLSX P1/P2 elements and formatting breadth the help schemas do not list"},
+    {"id": "corpus-xlsx-breadth", "keys": ["corpus:xlsx|*|*|*|*"], "disposition": "deferred", "reason": "XLSX elements and formatting outside the help schemas. Extended charts support chart and plot fills and borders. Manual plot layout and title effects remain deferred."},
     {"id": "corpus-pptx-breadth", "keys": ["corpus:pptx|*|*|*|*"], "disposition": "deferred", "reason": "PPTX P1/P2 elements and formatting breadth the help schemas do not list"}
   ],
   "corpusScripts": [

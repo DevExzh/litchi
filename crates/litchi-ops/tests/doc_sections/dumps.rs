@@ -96,7 +96,7 @@ fn text_behind_a_break_stays_when_its_section_leaves_the_dump() {
 }
 
 #[test]
-fn extra_settings_give_way_when_a_replay_has_no_room_for_them() {
+fn grouped_paragraphs_leave_room_for_all_the_mark_sizes() {
     let file = create(FileFormat::Doc).unwrap();
     let mut commands = Vec::new();
     commands.resize_with(200, || paragraph("Text"));
@@ -107,11 +107,19 @@ fn extra_settings_give_way_when_a_replay_has_no_room_for_them() {
     let file = run(&file, &format!("[{}]", commands.join(","))).unwrap();
     let dump = file.dump().unwrap();
     let extra = |w: &litchi_ops::Error| w.message().contains("extra DOC paragraph formatting");
-    assert!(dump.warnings().iter().any(extra), "{:?}", dump.warnings());
-    let copy = replay(&file, "extras");
-    let size = |at: usize| prop(&copy, &format!("/body/p[{at}]"), "markRPr.size");
-    assert_eq!(size(1).as_deref(), Some("1pt"));
-    assert_eq!(size(160), None);
+    assert!(!dump.warnings().iter().any(extra), "{:?}", dump.warnings());
+    let blank = create(FileFormat::Doc).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = blank.batch(dump.items(), mode).unwrap();
+        assert!(shown(copy.file()) == shown(&file), "{mode:?}");
+        for i in 1..=160 {
+            assert_eq!(
+                prop(copy.file(), &format!("/body/p[{i}]"), "markRPr.size"),
+                Some(format!("{i}pt")),
+                "{mode:?} paragraph {i}"
+            );
+        }
+    }
 }
 
 #[test]

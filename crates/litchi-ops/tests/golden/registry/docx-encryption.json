@@ -2016,6 +2016,134 @@
           "set": true,
           "get": true
         },
+        "framePr.w": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.h": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.x": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.y": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.hSpace": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.vSpace": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.hAnchor": {
+          "type": "enum",
+          "values": [
+            "page",
+            "margin",
+            "text"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.vAnchor": {
+          "type": "enum",
+          "values": [
+            "page",
+            "margin",
+            "text"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.wrap": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "none",
+            "notBeside",
+            "around",
+            "through",
+            "tight"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.dropCap": {
+          "type": "enum",
+          "values": [
+            "none",
+            "drop",
+            "margin"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.lines": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 10
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
@@ -10352,6 +10480,7 @@
     {
       "format": "docx",
       "element": "chart",
+      "note": "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Other chart settings depend on the family and available axes.",
       "parent": [
         "paragraph",
         "document"
@@ -10998,13 +11127,13 @@
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "plotborder": {
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "roundedCorners": {
           "type": "bool",

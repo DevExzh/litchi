@@ -18,6 +18,8 @@ macro_rules! put {
     ($w:expr,$($arg:tt)*)=>{$w.print(format_args!($($arg)*))?}
 }
 mod formatting;
+mod note_symbols;
+mod styles;
 mod tables;
 
 fn io_error(e: std::io::Error) -> Error {
@@ -44,6 +46,20 @@ pub(in crate::word) fn write(
     if rec.options().verify_output {
         let options = rec.options().clone().on_loss(crate::OnLoss::Degrade);
         let other = super::read::lower(&reopened, &mut Recorder::new(&options), FileFormat::Rtf)?;
+        for (story, expected, read) in [
+            (Story::Footnote, &doc.footnotes, &other.0.footnotes),
+            (Story::Endnote, &doc.endnotes, &other.0.endnotes),
+        ] {
+            for (index, (source, target)) in expected.iter().zip(read).enumerate() {
+                if !note_symbols::retained(source, target) {
+                    rec.degraded(
+                        Category::CharacterFormatting,
+                        Location::Note { story, index },
+                        Reason::OutputNotEquivalent,
+                    )?;
+                }
+            }
+        }
         for s in [
             Story::Main,
             Story::Footnote,
@@ -55,6 +71,15 @@ pub(in crate::word) fn write(
             let story = |d: &Document| {
                 if matches!(s, Story::Header | Story::Footer) {
                     crate::word::compose_header_footer_content_as(d, s, crate::word::Form::Written)
+                } else if matches!(s, Story::Footnote | Story::Endnote) {
+                    // RTF emits both literal CR and LF as a line break. The
+                    // reopened story uses one CR per break, even in a pair.
+                    let text = crate::word::compose_story_content(d, s);
+                    if text.contains('\n') {
+                        text.replace('\n', "\r")
+                    } else {
+                        text
+                    }
                 } else {
                     crate::word::compose_story_content_as(d, s, crate::word::Form::Written)
                 }
@@ -157,7 +182,7 @@ impl Resources {
         self.borders(edges(&props.borders));
         self.shading(props.shading);
     }
-    fn blocks(&mut self, blocks: &[Block]) {
+    fn blocks(&mut self, blocks: &[Block], note: bool) {
         for b in blocks {
             match b {
                 Block::Paragraph(p) => {
@@ -168,6 +193,10 @@ impl Resources {
                             self.run(p);
                         }
                         match i {
+                            Inline::Symbol { font, .. } if note => {
+                                let index = self.fonts.len();
+                                self.fonts.entry(font.clone()).or_insert(index);
+                            },
                             Inline::BookmarkStart { id, name } => {
                                 self.bookmarks.insert(*id, name.clone());
                             },
@@ -184,7 +213,7 @@ impl Resources {
                         for c in &row.cells {
                             self.borders(edges(&c.props.borders));
                             self.shading(c.props.shading);
-                            self.blocks(&c.blocks);
+                            self.blocks(&c.blocks, note);
                         }
                     }
                 },
@@ -217,17 +246,17 @@ impl Resources {
                 r.paragraph(&level.paragraph);
             }
         }
-        r.blocks(&d.body);
+        r.blocks(&d.body, false);
         for n in d.footnotes.iter().chain(&d.endnotes) {
-            r.blocks(&n.blocks);
+            r.blocks(&n.blocks, true);
         }
         for c in &d.comments {
-            r.blocks(&c.blocks);
+            r.blocks(&c.blocks, false);
         }
         for s in &d.sections {
             for set in [&s.headers, &s.footers] {
                 for b in [&set.default, &set.even, &set.first].into_iter().flatten() {
-                    r.blocks(b);
+                    r.blocks(b, false);
                 }
             }
         }
@@ -514,6 +543,19 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             self.raw("}")?;
         }
         self.raw("}")?;
+        // Without an explicit placement Word treats footnotes as endnotes
+        // and reverses the meaning of the alternate note flag.
+        if !doc.footnotes.is_empty() || !doc.endnotes.is_empty() {
+            // Word resets direct footnote mark formatting to its built-in
+            // style unless the document declares which note kinds it uses.
+            self.raw(if doc.footnotes.is_empty() {
+                r"\ftnbj\fet1"
+            } else if doc.endnotes.is_empty() {
+                r"\ftnbj\fet0"
+            } else {
+                r"\ftnbj\fet2"
+            })?;
+        }
         if doc.settings.even_and_odd_headers {
             self.raw("\\facingp")?;
         }
@@ -567,62 +609,6 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         } else {
             self.text(s)
         }
-    }
-
-    fn styles(&mut self) -> Result<()> {
-        if self.doc.styles.is_empty() {
-            return Ok(());
-        }
-        self.raw("{\\stylesheet")?;
-        for (i, s) in self.doc.styles.iter().enumerate() {
-            let control = match s.kind {
-                StyleKind::Paragraph => "s",
-                StyleKind::Character => "*\\cs",
-                StyleKind::Table => "*\\ts",
-                StyleKind::Numbering => {
-                    self.loss(Category::Styles)?;
-                    continue;
-                },
-            };
-            put!(self, "{{\\{control}{}", i + 1);
-            if let Some(base) = s.based_on {
-                put!(self, "\\sbasedon{}", base + 1);
-            }
-            if let Some(next) = s.next {
-                put!(self, "\\snext{}", next + 1);
-            }
-            if let Some(link) = s.linked {
-                put!(self, "\\slink{}", link + 1);
-            }
-            if s.hidden {
-                self.raw("\\shidden")?;
-            }
-            if s.locked {
-                self.raw("\\slocked")?;
-            }
-            if s.semi_hidden {
-                self.raw("\\ssemihidden")?;
-            }
-            if s.unhide_when_used {
-                self.raw("\\sunhideused")?;
-            }
-            if s.quick_format {
-                self.raw("\\sqformat")?;
-            }
-            if let Some(priority) = s.priority {
-                put!(self, "\\spriority{priority}");
-            }
-            // The cells state the text formatting of a table style, and Word
-            // would switch its bold and the like off again.
-            if s.kind != StyleKind::Table {
-                self.para_props(&s.paragraph)?;
-                self.run_props(&s.run)?;
-            }
-            self.raw(" ")?;
-            self.name(&s.name)?;
-            self.raw(";}")?;
-        }
-        self.raw("}")
     }
 
     fn lists(&mut self) -> Result<()> {
@@ -861,10 +847,13 @@ impl Writer<'_, '_, '_> {
                             Location::Document,
                             Reason::FlattenedToText,
                         )?;
-                        for row in &t.rows {
-                            for c in &row.cells {
-                                self.blocks(&c.blocks, cell)?;
+                        let mut cells = t.rows.iter().flat_map(|row| &row.cells).peekable();
+                        while let Some(c) = cells.next() {
+                            self.blocks(&c.blocks, cell)?;
+                            if !matches!(self.story, Story::Footnote | Story::Endnote) {
                                 self.raw("\\tab ")?;
+                            } else if cells.peek().is_some() || i + 1 < blocks.len() {
+                                self.raw("\\par ")?;
                             }
                         }
                     } else {
@@ -978,6 +967,15 @@ impl Writer<'_, '_, '_> {
             })?,
             Inline::NoBreakHyphen(_) => self.raw("\\_")?,
             Inline::SoftHyphen(_) => self.raw("\\-")?,
+            Inline::Symbol {
+                character, font, ..
+            } if matches!(self.story, Story::Footnote | Story::Endnote) => {
+                // RTF note text has no field result stream. Store the glyph
+                // itself in its symbol font so it survives a plain-text read.
+                let index = self.res.fonts[font];
+                put!(self, "\\f{index} ");
+                self.text(&crate::word::symbol_character(*character).to_string())?;
+            },
             Inline::Symbol {
                 character, font, ..
             } => {

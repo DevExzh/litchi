@@ -221,6 +221,9 @@ pub(crate) fn check(props: &Props<'_>, kind: crate::ElementKind) -> Result<()> {
     if props.len() < 2 {
         return Ok(());
     }
+    if kind == crate::ElementKind::Paragraph {
+        super::frame::check(props)?;
+    }
     if matches!(kind, Run | Style) && props.get(crate::Key::wire("shd")).is_some() {
         let mut seen = false;
         for (key, _) in props.iter() {

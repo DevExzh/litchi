@@ -284,6 +284,20 @@ impl Paragraph {
         crate::properties::parse_paragraph(self.xml_bytes(), &self.xml_data.inherited_namespaces()?)
     }
 
+    /// Read direct properties for a selector that does not inspect the frame.
+    ///
+    /// # Errors
+    ///
+    /// The same XML and resource errors as [`Self::direct_properties`].
+    pub fn direct_properties_without_frame(&self) -> Result<crate::properties::Paragraph> {
+        let _parser_admission = self.parser_admission()?;
+        crate::properties::parse_paragraph_selected(
+            self.xml_bytes(),
+            &self.xml_data.inherited_namespaces()?,
+            false,
+        )
+    }
+
     /// Visit the properties of the runs that paragraph-wide formatting
     /// changes, also those in hyperlinks. An empty paragraph has only those of
     /// its mark. Equations and unsupported wrappers suppress all visits, so

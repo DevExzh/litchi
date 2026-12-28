@@ -36,7 +36,7 @@ arguments, each batch followed by a prune, so its test executables never all
 exist at once.
 ``--shard`` restricts ``lib-tests`` and ``doc-tests`` to one named set of
 roots; the shards of each lane partition its roots exactly.  A split shard
-takes the integration tests with one name prefix from a root that is too slow
+takes integration tests by name prefix from a root that is too slow
 for one runner, and the shard that owns the root runs the rest.
 
 All Cargo invocations are argv lists.  In particular, feature names and
@@ -481,17 +481,21 @@ TEST_SHARDS: Mapping[str, Mapping[str, frozenset[str]]] = {
 
 @dataclass(frozen=True)
 class SplitShard:
-    """A shard with the integration tests of one package that share a prefix."""
+    """Integration tests of one package matching any of the given prefixes."""
 
     package: str
-    test_prefix: str
+    test_prefixes: tuple[str, ...]
 
 
-# The PowerPoint tests take more than half of the time of the litchi-ops tests.
-# The name prefix assigns every test, also a new one, to exactly one shard.
+# The package owner keeps the library, doctests and all unmatched tests.
+# "doc", "xls" and "ppt" also cover their longer format names.
 SPLIT_SHARDS: Mapping[str, Mapping[str, SplitShard]] = {
     NON_IWORK_LANE: {},
-    IWORK_LANE: {"ops-slides": SplitShard("litchi-ops", "ppt")},
+    IWORK_LANE: {
+        "ops-word": SplitShard("litchi-ops", ("doc", "odt", "rtf")),
+        "ops-sheets": SplitShard("litchi-ops", ("xls", "ods")),
+        "ops-slides": SplitShard("litchi-ops", ("ppt",)),
+    },
 }
 
 
@@ -1872,11 +1876,18 @@ def _shard_roots(plan: WorkspacePlan, lane: str, shard: str | None) -> frozenset
         seen, lane_packages, f"{lane} test shard assignment"
     )
     splits = SPLIT_SHARDS[lane]
-    if len({split.package for split in splits.values()}) != len(splits):
-        raise GateError(f"lane {lane!r} splits one package more than once")
+    prefixes: dict[str, list[str]] = {}
     for name, split in splits.items():
-        if name in shards or split.package not in lane_packages or not split.test_prefix:
+        if (
+            name in shards or name == "tests" or split.package not in lane_packages
+            or not split.test_prefixes
+        ):
             raise GateError(f"lane {lane!r} has an invalid split shard {name!r}")
+        used = prefixes.setdefault(split.package, [])
+        for prefix in split.test_prefixes:
+            if not prefix or any(prefix.startswith(p) or p.startswith(prefix) for p in used):
+                raise GateError(f"empty or overlapping prefix {prefix!r} in shard {name!r}")
+            used.append(prefix)
     if shard is None:
         return lane_packages
     if shard in splits:
@@ -2015,7 +2026,7 @@ def _lib_test_specs(
 ) -> list[CommandSpec]:
     """Test one root with --lib --tests, or in chunks, each followed by a prune.
 
-    A split root always puts the tests of its split shard in chunks of their
+    A split root always puts the tests of each split shard in chunks of their
     own, so the shards together run the same commands as an unsharded run.
     """
 
@@ -2026,15 +2037,12 @@ def _lib_test_specs(
         for target in package.targets
         if "test" in target.kinds and target.test
     ]
-    split_name, split = next(
-        (
-            (name, split)
-            for name, split in SPLIT_SHARDS[lane].items()
-            if split.package == root.package
-        ),
-        (None, None),
-    )
-    if split is None and len(integration_tests) <= TEST_CHUNK_SIZE:
+    splits = {
+        name: split.test_prefixes
+        for name, split in SPLIT_SHARDS[lane].items()
+        if split.package == root.package
+    }
+    if not splits and len(integration_tests) <= TEST_CHUNK_SIZE:
         return [
             CommandSpec(
                 root.test_scope,
@@ -2072,21 +2080,23 @@ def _lib_test_specs(
         # it here as well so every chunk keeps Cargo's `--tests` selection.
         if target.required_features <= enabled:
             names.append(target.name)
-    names.sort()
-    groups = [("tests", names)]
-    if split is not None:
-        moved = [name for name in names if name.startswith(split.test_prefix)]
-        if not moved:
+    groups: dict[str, list[str]] = {key: [] for key in ("tests", *splits)}
+    for name in sorted(names):
+        group = next(
+            (key for key, prefixes in splits.items() if name.startswith(prefixes)), "tests"
+        )
+        groups[group].append(name)
+    for split_name, prefixes in splits.items():
+        if not groups[split_name]:
             raise GateError(
-                f"shard {split_name!r} selects no test of {split.package!r}: none "
-                f"starts with {split.test_prefix!r}"
+                f"shard {split_name!r} selects no test of {root.package!r}: none "
+                f"starts with {prefixes!r}"
             )
-        rest = [name for name in names if not name.startswith(split.test_prefix)]
-        groups = [("tests", rest), (split_name, moved)]
-        if shard is not None:
-            groups = groups[1:] if shard == split_name else groups[:1]
+    if shard is not None:
+        group = shard if shard in splits else "tests"
+        groups = {group: groups[group]}
     specs: list[CommandSpec] = []
-    if split is None or shard != split_name:
+    if shard not in splits:
         specs += [
             CommandSpec(
                 f"{root.test_scope}/lib",
@@ -2094,7 +2104,7 @@ def _lib_test_specs(
             ),
             CommandSpec(f"{root.prune_scope}/lib", (), kind="prune"),
         ]
-    for group, members in groups:
+    for group, members in groups.items():
         for number, start in enumerate(
             range(0, len(members), TEST_CHUNK_SIZE), start=1
         ):
@@ -3348,7 +3358,8 @@ def print_plan(plan: WorkspacePlan, lane: str = NON_IWORK_LANE) -> None:
     for shard in sorted(TEST_SHARDS[lane]):
         print(f"shard-{shard}=" + ",".join(sorted(_shard_roots(plan, lane, shard))))
     for name, split in sorted(SPLIT_SHARDS[lane].items()):
-        print(f"split-shard-{name}={split.package}:{split.test_prefix}*")
+        patterns = ",".join(f"{prefix}*" for prefix in split.test_prefixes)
+        print(f"split-shard-{name}={split.package}:{patterns}")
 
 
 def _bounded_parallelism(value: str) -> int:
