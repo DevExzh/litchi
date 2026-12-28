@@ -80,6 +80,7 @@ fn values(format: FileFormat, prop: &Property) -> (&'static str, &'static str) {
         "l" => "r",
         "inclusive" => "exclusive",
         "banner" => "none",
+        "dark" => "minimal",
         "span" => "gap",
         "cone" => "box",
         "width" => "area",
@@ -90,7 +91,7 @@ fn values(format: FileFormat, prop: &Property) -> (&'static str, &'static str) {
 }
 
 #[test]
-fn last_chart_value_wins_for_every_settable_property() {
+fn repeated_chart_values_follow_the_property_contract() {
     for (format, parent) in [
         (FileFormat::Docx, "/body/p[1]"),
         (FileFormat::Xlsx, "/Sheet1"),
@@ -151,7 +152,14 @@ fn last_chart_value_wins_for_every_settable_property() {
                         Options::new(),
                         Options::new().unsupported(Unsupported::Warn),
                     ] {
-                        let got = added.file.apply_with(&set, &options).unwrap_or_else(|e| {
+                        let result = added.file.apply_with(&set, &options);
+                        if key == "preset" {
+                            let error = result.unwrap_err();
+                            assert_eq!(error.code(), crate::Code::InvalidArgument);
+                            assert_eq!(error.property_wire(), Some(spelling));
+                            continue;
+                        }
+                        let got = result.unwrap_or_else(|e| {
                             panic!("{format:?} {key}={earlier} {spelling}={last}: {e}")
                         });
                         assert!(got.value().warnings.is_empty(), "{format:?} {key}");
