@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX cells and ranges accept classic array formulas, store supported results and require the whole array for replacement or removal.
+- XLSX cells and ranges accept classic array formulas and require the whole array for replacement or removal. Litchi stores verified results when they fit and otherwise asks Excel to calculate them on open.
 - DOCX and PPTX pictures report the embedded image’s content type and byte size. DOCX also reports the drawing ID. PPTX identifies pictures, audio and video, and reports clip details separately from the poster image.
 - XLS cell formulas can reference other sheets, use workbook and sheet names, and call newer Excel functions such as `SUMIFS`, `IFERROR`, `TEXTJOIN`, `XLOOKUP` and `EOMONTH`. Dumps keep stored values when a formula cannot be replayed.
 - XLSX dumps replay supported conditional formats, hidden names, pictures and preset shapes. They keep cached array results, including empty strings, and skip trial replays when formatted grids and links fit. Near replay limits, they preserve cell formats and validation dependencies in each working batch mode and report omitted cells, notes, page breaks, hyperlinks and themes.
