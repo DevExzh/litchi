@@ -260,3 +260,25 @@ fn run_insertions_and_removals_beside_deletions_preserve_the_mark() {
         }
     }
 }
+
+#[test]
+#[cfg(feature = "conversion")]
+fn dropped_text_box_deletion_is_named() {
+    use litchi_convert::{Category, Location, Story};
+    let file = open_bytes(source("start", "end")).unwrap();
+    let converted = file.convert_to(litchi_core::FileFormat::Docx).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::TrackedChanges)
+            .any(|finding| matches!(
+                finding.location,
+                Location::Paragraph {
+                    story: Story::TextBox,
+                    ..
+                }
+            )),
+        "{:?}",
+        converted.report.findings()
+    );
+}
