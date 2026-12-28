@@ -149,16 +149,13 @@ pub(in crate::opened) fn stage(
         names.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
         let mut mapping = HashMap::new();
         for name in &names {
-            let file = name.as_str();
-            let (stem, ext) = file.rfind('.').map_or((file, ""), |i| file.split_at(i));
-            let target = loop {
-                number += 1;
-                let target =
-                    PackURI::new(format!("{stem}-copy{number}{ext}")).map_err(Error::Uri)?;
-                if !reserved.contains(&super::PartNameKey::from(&target)) {
-                    break target;
-                }
-            };
+            let target = super::next_part_name(
+                name,
+                "copy",
+                &mut number,
+                reserved.len().saturating_add(1),
+                &|candidate| !reserved.contains(&super::PartNameKey::from(candidate)),
+            )?;
             mapping.insert(name.clone(), target);
         }
         for name in &names {

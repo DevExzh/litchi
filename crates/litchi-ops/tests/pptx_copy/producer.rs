@@ -226,3 +226,24 @@ fn copying_with_embedded_fonts_never_reports_removal() {
         assert!(err.message().contains("cop"), "{err}");
     }
 }
+
+#[test]
+fn successive_copies_reserve_short_private_part_names() {
+    let mut deck = super::deck()
+        .add(
+            "/slide[1]",
+            NewNode::wire("chart").prop(Key::wire("data"), "S:1,2"),
+        )
+        .unwrap()
+        .file;
+    for i in [1, 3, 4] {
+        deck = deck
+            .add("/", NewNode::copy_from(&format!("/slide[{i}]")))
+            .unwrap()
+            .file;
+    }
+    let zip = zip::ZipArchive::new(Cursor::new(deck.to_bytes().unwrap())).unwrap();
+    for name in zip.file_names().map(Result::unwrap) {
+        assert!(name.matches("-copy").count() <= 1, "{name}");
+    }
+}

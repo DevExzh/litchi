@@ -4488,20 +4488,13 @@ fn available_transfer_name(source: &PackURI, reserved: &HashSet<PartNameKey>) ->
     if !reserved.contains(&PartNameKey::from(source)) {
         return Ok(source.clone());
     }
-    let value = source.as_str();
-    let (stem, extension) = value
-        .rfind('.')
-        .map_or((value, ""), |position| value.split_at(position));
-    for index in 1..=u32::MAX {
-        let candidate = PackURI::new(format!("{stem}-transfer{index}{extension}"))
-            .map_err(|_error| invalid("opened-presentation transferred part name is invalid"))?;
-        if !reserved.contains(&PartNameKey::from(&candidate)) {
-            return Ok(candidate);
-        }
-    }
-    Err(invalid(
-        "opened-presentation transfer part-name space is exhausted",
-    ))
+    super::copy_plan::next_part_name(
+        source,
+        "transfer",
+        &mut 0,
+        reserved.len().saturating_add(1),
+        &|candidate| !reserved.contains(&PartNameKey::from(candidate)),
+    )
 }
 
 fn publish_transfer(

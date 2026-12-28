@@ -11,7 +11,6 @@ pub(super) mod duplicate;
 pub(super) mod identities;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fmt::Write as _;
 
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part as OpcPart, TargetMode};
@@ -1236,51 +1235,55 @@ pub(super) fn available_copy_name_avoiding(
     max_candidates: usize,
     reserved: &HashSet<PartNameKey>,
 ) -> Result<PackURI> {
+    next_part_name(
+        source,
+        "copy",
+        &mut 0,
+        package.part_count().min(max_candidates).saturating_add(1),
+        &|candidate| {
+            package.validate_new_part_name(candidate).is_ok()
+                && !reserved.contains(&PartNameKey::from(candidate))
+        },
+    )
+}
+
+/// Replace our own numeric suffix when copying a copy. A batch can carry the
+/// last number forward without probing every name issued so far.
+pub(super) fn next_part_name(
+    source: &PackURI,
+    label: &str,
+    counter: &mut usize,
+    attempts: usize,
+    available: &dyn Fn(&PackURI) -> bool,
+) -> Result<PackURI> {
     let value = source.as_str();
-    let (stem, extension) = value
+    let (mut stem, extension) = value
         .rfind('.')
-        .map_or((value, ""), |position| value.split_at(position));
-    let candidate_count = package
-        .part_count()
-        .checked_add(1)
-        .ok_or_else(|| invalid("slide-copy candidate count overflow"))?
-        .min(
-            max_candidates
-                .checked_add(1)
-                .ok_or_else(|| invalid("slide-copy candidate limit overflow"))?,
-        );
-    let decimal_digits = (usize::BITS as usize)
-        .checked_mul(30_103)
-        .and_then(|bits| bits.checked_div(100_000))
-        .and_then(|digits| digits.checked_add(1))
-        .ok_or_else(|| invalid("slide-copy index digit bound overflow"))?;
-    for index in 1..=candidate_count {
-        let capacity = stem
-            .len()
-            .checked_add("-copy".len())
-            .and_then(|length| length.checked_add(decimal_digits))
-            .and_then(|length| length.checked_add(extension.len()))
-            .ok_or_else(|| invalid("slide-copy candidate part-name length overflow"))?;
-        let mut value = String::new();
-        value
-            .try_reserve_exact(capacity)
-            .map_err(|source| Error::Allocation {
-                resource: "slide-copy candidate part name",
-                source,
-            })?;
-        write!(&mut value, "{stem}-copy{index}{extension}")
-            .map_err(|error| invalid(format!("cannot format slide-copy part name: {error}")))?;
-        let candidate = PackURI::new(value).map_err(Error::Uri)?;
-        if package.validate_new_part_name(&candidate).is_ok()
-            && (reserved.is_empty() || !reserved.contains(&PartNameKey::from(&candidate)))
-        {
+        .filter(|&i| !value[i..].contains('/'))
+        .map_or((value, ""), |i| value.split_at(i));
+    while let Some((prefix, suffix)) = stem.rsplit_once('-')
+        && !prefix.ends_with('/')
+        && let Some(n) = suffix
+            .strip_prefix("copy")
+            .or_else(|| suffix.strip_prefix("transfer"))
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+    {
+        stem = prefix;
+    }
+    for _ in 0..attempts {
+        *counter = counter
+            .checked_add(1)
+            .ok_or_else(|| invalid("part name space exhausted"))?;
+        let candidate =
+            PackURI::new(format!("{stem}-{label}{counter}{extension}")).map_err(Error::Uri)?;
+        if available(&candidate) {
             return Ok(candidate);
         }
     }
-    refusal(
+    Err(Error::slide_copy_refused(
         SlideCopyRefusal::AmbiguousTopology,
-        "the deterministic copy part-name space is exhausted",
-    )
+    ))
 }
 
 pub(super) fn validate_registered_layout(
