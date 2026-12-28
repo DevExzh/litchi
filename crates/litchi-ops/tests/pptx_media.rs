@@ -405,6 +405,17 @@ fn master_pictures_use_the_masters_relationships() {
 }
 
 #[test]
+fn a_powerpoint_svg_can_be_the_only_embedded_image() {
+    let file = data("microsoft-office/powerpoint/powerpoint-modern-media.pptx");
+    let picture = "/slide[5]/picture[1]";
+    assert_eq!(
+        value(&file, picture, "contentType").as_deref(),
+        Some("image/svg+xml")
+    );
+    assert_eq!(value(&file, picture, "fileSize").as_deref(), Some("418"));
+}
+
+#[test]
 fn external_media_does_not_borrow_the_posters_type_or_size() {
     let file = data("poi/test-data/slideshow/EmbeddedVideo.pptx");
     let bytes = file.to_bytes().unwrap();

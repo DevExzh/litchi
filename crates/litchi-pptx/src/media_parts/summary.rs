@@ -43,14 +43,12 @@ impl<'a> Reference<'a> {
     #[must_use]
     pub fn picture(shape: crate::shape::Shape<'a>) -> Option<Self> {
         use crate::shape::raw;
-        let payload = raw::payload(shape).ok()??;
-        if payload.attribute() != raw::PayloadAttribute::Embed {
-            return None;
-        }
-        Some(Self {
-            id: payload.relationship_id().ok()?,
-            clip: None,
-        })
+        let id = match raw::payload(shape).ok()? {
+            Some(p) if p.attribute() == raw::PayloadAttribute::Embed => p.relationship_id().ok()?,
+            Some(_) => return None,
+            None => svg_image(shape)?.into(),
+        };
+        Some(Self { id, clip: None })
     }
 
     /// Detach this reference from the picture fragment.
@@ -80,6 +78,54 @@ impl<'a> Reference<'a> {
         (matches && !rel.is_external())
             .then(|| rel.target_partname().ok())
             .flatten()
+    }
+}
+
+// PowerPoint can omit the raster fallback and store the only image
+// relationship on the SVG extension inside the picture's own blip.
+fn svg_image(shape: crate::shape::Shape<'_>) -> Option<String> {
+    memchr::memmem::find(shape.xml().ok()?, b"svgBlip")?;
+    let fragment = shape.self_contained_xml().ok()?;
+    let mut reader = NsReader::from_reader(fragment.as_ref());
+    let mut depth = 0;
+    loop {
+        let (ns, event) = reader.read_resolved_event().ok()?;
+        match event {
+            Event::Start(ref tag) | Event::Empty(ref tag) => {
+                let local = tag.local_name();
+                let uri = match ns {
+                    ResolveResult::Bound(Namespace(uri)) => uri,
+                    _ => b"".as_slice(),
+                };
+                let follows = match (depth, local.as_ref()) {
+                    (0, b"pic") | (1, b"blipFill") => {
+                        uri == super::PML.as_bytes() || uri == super::STRICT_PML.as_bytes()
+                    },
+                    (2, b"blip") | (3, b"extLst") | (4, b"ext") => uri == DML || uri == STRICT_DML,
+                    (5, b"svgBlip") if uri == litchi_drawingml::svg_blip::NAMESPACE.as_bytes() => {
+                        return crate::namespace::relationship_attribute_value(
+                            tag,
+                            b"embed",
+                            reader.decoder(),
+                            reader.resolver(),
+                        )
+                        .ok()
+                        .flatten();
+                    },
+                    _ => false,
+                };
+                if matches!(event, Event::Start(_)) {
+                    if follows {
+                        depth += 1;
+                    } else {
+                        reader.read_to_end(tag.name()).ok()?;
+                    }
+                }
+            },
+            Event::End(_) if depth > 0 => depth -= 1,
+            Event::End(_) | Event::Eof => return None,
+            _ => {},
+        }
     }
 }
 
