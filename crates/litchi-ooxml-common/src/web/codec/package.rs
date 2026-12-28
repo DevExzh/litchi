@@ -8,7 +8,7 @@ use super::semantic::{invalid, limit};
 use crate::web::LimitKind;
 use crate::{Error, Result};
 use litchi_opc::{OpcPackage, PackURI, Part};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(in crate::web) fn load_snapshot_resources(
     package: &OpcPackage,
@@ -19,27 +19,39 @@ pub(in crate::web) fn load_snapshot_resources(
     limits: &Limits,
     index: &PackageGraphIndex,
 ) -> Result<Vec<SnapshotResource>> {
-    let mut referenced = HashMap::new();
-    if let Some(snapshot) = &extension.snapshot {
-        if let Some(id) = &snapshot.embedded_relationship_id
-            && referenced.insert(id.as_str(), false).is_some()
-        {
-            return invalid("snapshot embed and link IDs must differ".into());
-        }
-        if let Some(id) = &snapshot.linked_relationship_id
-            && referenced.insert(id.as_str(), true).is_some()
-        {
-            return invalid("snapshot embed and link IDs must differ".into());
-        }
+    let snapshot = extension.snapshot.as_ref();
+    let embed = snapshot.and_then(|s| s.embedded_relationship_id.as_deref());
+    let link = snapshot.and_then(|s| s.linked_relationship_id.as_deref());
+    if embed.is_some() && embed == link {
+        return invalid("snapshot embed and link IDs must differ".into());
     }
-    let mut resources = Vec::with_capacity(referenced.len());
-    for relationship in part.rels().iter() {
-        let Some(linked) = referenced.remove(relationship.r_id()) else {
-            return invalid(format!(
-                "web extension part has unreferenced relationship '{}'",
-                relationship.r_id()
-            ));
-        };
+    let rels = part.rels();
+    if let Some(id) = rels
+        .iter()
+        .map(|rel| rel.r_id())
+        .filter(|id| Some(*id) != embed && Some(*id) != link)
+        .min()
+    {
+        return invalid(format!(
+            "web extension part has unreferenced relationship '{id}'"
+        ));
+    }
+    if let Some(id) = [embed, link]
+        .into_iter()
+        .flatten()
+        .filter(|id| rels.get(id).is_none())
+        .min()
+    {
+        return invalid(format!("snapshot references missing relationship '{id}'"));
+    }
+    // The public snapshot order is embedded image first, then linked image.
+    let mut resources = Vec::with_capacity(rels.len());
+    for relationship in [embed, link]
+        .into_iter()
+        .flatten()
+        .filter_map(|id| rels.get(id))
+    {
+        let linked = Some(relationship.r_id()) == link;
         if !matches!(
             relationship.reltype(),
             IMAGE_RELATIONSHIP_TYPE | STRICT_IMAGE_RELATIONSHIP_TYPE
@@ -107,20 +119,6 @@ pub(in crate::web) fn load_snapshot_resources(
             },
         });
     }
-    if let Some((id, _)) = referenced.into_iter().next() {
-        return invalid(format!("snapshot references missing relationship '{id}'"));
-    }
-    let embedded_id = extension
-        .snapshot
-        .as_ref()
-        .and_then(|snapshot| snapshot.embedded_relationship_id.as_deref());
-    resources.sort_by(|left, right| {
-        let left_order = usize::from(Some(left.relationship_id.as_str()) != embedded_id);
-        let right_order = usize::from(Some(right.relationship_id.as_str()) != embedded_id);
-        left_order
-            .cmp(&right_order)
-            .then_with(|| left.relationship_id.cmp(&right.relationship_id))
-    });
     Ok(resources)
 }
 

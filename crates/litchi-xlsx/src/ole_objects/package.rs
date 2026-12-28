@@ -259,8 +259,15 @@ pub(crate) fn store_ole_objects(
             )?;
         }
     }
-    for id in relationships.keys() {
-        if package.get_part(worksheet_name)?.rels().get(id).is_some() {
+    for id in value.objects.iter().flat_map(|object| {
+        std::iter::once(&object.relationship_id).chain(
+            object
+                .properties
+                .as_ref()
+                .map(|p| &p.preview_relationship_id),
+        )
+    }) {
+        if worksheet.rels().get(id).is_some() {
             return Err(invalid(format!(
                 "worksheet relationship ID '{id}' already exists"
             )));

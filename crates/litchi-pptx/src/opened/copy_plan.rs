@@ -236,7 +236,7 @@ impl Snapshot {
         // This validates that the reused layout is registered through exactly
         // the package's modeled master/layout/theme owners.  No shared owner is
         // copied or rewritten by this plan.
-        crate::master_layout::validate_master_layout_graph(self.package.as_ref())?;
+        let keep_order = crate::master_layout::package::validate_copy_destination(&self.package)?;
 
         let slide = self.package.get_part(&source.part_name)?;
         crate::parts::validate_content_type(slide, ct::PML_SLIDE)?;
@@ -296,7 +296,7 @@ impl Snapshot {
             position,
             &[index],
             false,
-            Some(&parts),
+            Some((&parts, keep_order)),
         )?;
         let captured = super::model::capture_with_parent_snapshot(&candidate, self)?;
         let target = parts
@@ -413,6 +413,15 @@ pub(super) fn collect_owned_closure(
     slide: &PackURI,
     limits: super::Limits,
 ) -> Result<Closure> {
+    graph::retry_ordered(|ordered| walk_closure(package, slide, limits, ordered))
+}
+
+fn walk_closure(
+    package: &OpcPackage,
+    slide: &PackURI,
+    limits: super::Limits,
+    ordered: bool,
+) -> Result<Closure> {
     let mut edges = HashMap::new();
     edges
         .try_reserve(limits.max_parts().min(package.part_count()))
@@ -449,7 +458,7 @@ pub(super) fn collect_owned_closure(
                     resource: "slide-copy outgoing dependency edges",
                     source,
                 })?;
-            for relationship in part.rels().iter() {
+            for relationship in graph::relationships(part.rels(), ordered)? {
                 traversed_relationships = traversed_relationships
                     .checked_add(1)
                     .ok_or_else(|| invalid("slide-copy relationship count overflow"))?;
