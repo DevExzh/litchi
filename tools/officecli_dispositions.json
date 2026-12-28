@@ -26,7 +26,7 @@
     {"tier": "P0", "keys": ["*:comment.*", "*:modernComment.*", "*:hyperlink.*"], "basis": "priority P0: comments/notes and hyperlinks"},
     {"tier": "P0", "keys": ["*:picture.src", "*:picture.width", "*:picture.height", "*:picture.alt", "*:picture.x", "*:picture.y"], "basis": "priority P0: pictures (insertion, size, position, alternative text)"},
     {"tier": "P0", "keys": ["docx:cell.text", "pptx:placeholder.text", "pptx:slide.layout"], "basis": "priority P0: basic CRUD of text content"},
-    {"tier": "P1", "keys": ["corpus:G2"], "basis": "copying an element is not in the priority tiers (cross-document copy/assembly is P2)"},
+    {"tier": "P1", "keys": ["corpus:G2"], "basis": "same-file copies in presentation templates"},
     {"tier": "P2", "keys": ["corpus:G4", "corpus:*|*|*|*|revision.*"], "basis": "priority P2: tracked-changes workflows"},
     {"tier": "P2", "keys": ["corpus:docx|get|group|*|"], "basis": "the group a Mermaid diagram renders into (rendering is out of scope)"},
     {"tier": "P1", "keys": ["corpus:pptx|batch||*|*"], "basis": "batch items whose element the outcome does not record: slide and shape formatting breadth"}
@@ -167,7 +167,7 @@
     {"id": "delta-formula-contract", "keys": ["corpus:D8"], "disposition": "wontfix", "reason": "OfficeCLI's documented `formula` contract: no leading `=`"},
     {"id": "upstream-script-errors", "keys": ["corpus:U1", "corpus:U2"], "disposition": "out-of-scope", "reason": "errors in the upstream example scripts that OfficeCLI refuses too"},
     {"id": "harness-environment", "keys": ["corpus:H1"], "disposition": "out-of-scope", "reason": "the harness replays the scripts with the Python standard library only"},
-    {"id": "element-copy", "keys": ["corpus:G2"], "disposition": "deferred", "reason": "copying an element (`add --from`) is not in the priority tiers; cross-document copy is P2"},
+    {"id": "element-copy", "keys": ["corpus:G2"], "disposition": "deferred", "reason": "PPTX slides and top-level drawings support `add --from`. DOCX and XLSX copies remain deferred."},
     {"id": "tracked-removal", "keys": ["corpus:G4"], "disposition": "deferred", "reason": "revision-tracked removal belongs to tracked-change workflows (priority P2)"},
     {"id": "corpus-docx-breadth", "keys": ["corpus:docx|*|*|*|*"], "disposition": "deferred", "reason": "Remaining DOCX example properties include tracked edits on host elements, paragraph frames and cell merges that would remove other cells."},
     {"id": "xlsx-combined-sheet-settings", "keys": ["corpus:xlsx|set|sheet|unsupported_property|"], "disposition": "planned", "reason": "The worksheet example combines print area, titles, inch margins, paper and page fit in one set and mixes display options with an auto-filter."},

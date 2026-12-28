@@ -586,6 +586,7 @@ impl File {
     ///     type: The element type: "paragraph", "run", "sheet", "slide",
     ///         "shape", ...
     ///     props: The new element's properties, as for ``set``
+    ///     from_: Copy a PPTX slide or drawing at this path. Omit type.
     ///     index: Insert at this zero-based position among the children
     ///     after: Insert right after the element at this path
     ///     before: Insert right before the element at this path
@@ -595,13 +596,14 @@ impl File {
     ///
     /// Raises:
     ///     As ``set``
-    #[pyo3(signature = (parent, r#type, props = None, *, index = None, after = None, before = None))]
+    #[pyo3(signature = (parent, r#type = None, props = None, *, from_ = None, index = None, after = None, before = None))]
     fn add(
         &self,
         py: Python<'_>,
         parent: PathArg,
-        r#type: Kind,
+        r#type: Option<Kind>,
         props: Option<PropsArg>,
+        from_: Option<PathArg>,
         #[pyo3(from_py_with = ints::index)] index: Option<i64>,
         after: Option<PathArg>,
         before: Option<PathArg>,
@@ -615,7 +617,12 @@ impl File {
             before: before.map(PathArg::into_string),
         };
         let added = py.detach(|| {
-            let node = write::new_node(r#type.as_str(), &props, &place)?;
+            let node = write::new_node(
+                r#type.as_ref().map(Kind::as_str),
+                from_.as_ref().map(PathArg::as_str),
+                &props,
+                &place,
+            )?;
             file.add(parent.as_str(), node)
                 .map_err(|error| Failure::read(&error))
         })?;
@@ -644,7 +651,7 @@ impl File {
         after: Option<PathArg>,
         before: Option<PathArg>,
     ) -> PyResult<(File, Path)> {
-        self.add(py, parent, r#type, props, index, after, before)
+        self.add(py, parent, Some(r#type), props, None, index, after, before)
     }
 
     /// Remove the element(s) ``target`` names; return the new File.

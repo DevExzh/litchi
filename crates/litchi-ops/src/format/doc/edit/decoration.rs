@@ -589,6 +589,25 @@ pub(in crate::format::doc) fn border_issue(setting: V) -> Option<(Code, &'static
     }
 }
 
+/// Whether a setting that keeps a paragraph from being changed applies to the
+/// property `name`. An empty `control` applies to all of them.
+fn governs(control: &str, name: &str) -> bool {
+    const INDENTS: [&str; 4] = ["indent", "firstLineIndent", "hangingIndent", "rightIndent"];
+    let names: &[&str] = match control {
+        "leftChars" => &INDENTS[..1],
+        "firstLineChars" => &INDENTS[1..3],
+        "rightChars" => &INDENTS[3..],
+        "mirrorIndents" if name.eq_ignore_ascii_case("align") => return true,
+        "list numbering" | "mirrorIndents" => &INDENTS,
+        "contextualSpacing" => &["spaceBefore", "spaceAfter"],
+        "spaceBeforeAuto" | "spaceBeforeLines" => &["spaceBefore"],
+        "spaceAfterAuto" | "spaceAfterLines" => &["spaceAfter"],
+        "the outline level of the heading style" => &["outlineLvl"],
+        _ => return true,
+    };
+    names.iter().any(|known| known.eq_ignore_ascii_case(name))
+}
+
 #[cold]
 pub(in crate::format::doc) fn layout_error(
     err: litchi_doc::package::edit::Error,
@@ -620,6 +639,28 @@ pub(in crate::format::doc) fn layout_error(
                 return Error::new(Code::UnsupportedProperty, reason.to_string())
                     .with_format(litchi_core::FileFormat::Doc)
                     .with_property_wire(key.as_str());
+            }
+        }
+    }
+    if let litchi_doc::package::edit::Error::Body(Refused(
+        reason @ (Refusal::TrackedText
+        | Refusal::ParagraphLayoutDependency
+        | Refusal::ParagraphLayoutConflict { .. }),
+    )) = &err
+    {
+        let control = match reason {
+            Refusal::ParagraphLayoutConflict { control } => *control,
+            _ => "",
+        };
+        for (key, value) in props.iter() {
+            let name = key.as_str();
+            if governs(control, name)
+                && (name.eq_ignore_ascii_case("tabs")
+                    || matches!(super::paragraph_value(name, value), Ok(Some(_))))
+            {
+                return Error::new(Code::UnsupportedCapability, reason.to_string())
+                    .with_format(litchi_core::FileFormat::Doc)
+                    .with_property_wire(name);
             }
         }
     }

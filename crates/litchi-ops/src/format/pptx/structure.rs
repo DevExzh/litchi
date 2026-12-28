@@ -211,6 +211,42 @@ impl Pptx {
         Ok(())
     }
 
+    pub(super) fn slide_placement(&self, placement: Option<&Placement<'_>>) -> Result<usize> {
+        let nav = Nav::new(self);
+        let count = self.slides_in_catalog()?;
+        let relative = |path: &PathArg<'_>| -> Result<usize> {
+            let node = crate::path::resolve::get(&nav, path)?;
+            match node.item() {
+                Item::Slide(slide) => Ok(slide.position as usize),
+                _ => Err(error(
+                    Code::UnsupportedType,
+                    "slide placement requires a slide sibling",
+                )),
+            }
+        };
+        Ok(match placement {
+            None | Some(Placement::End) => count,
+            Some(Placement::Start) => 0,
+            Some(Placement::Position(position)) => position.get(),
+            Some(Placement::Before(path)) => relative(path)?,
+            Some(Placement::After(path)) => relative(path)?
+                .checked_add(1)
+                .ok_or_else(|| error(Code::OutOfRange, "slide position overflow"))?,
+            Some(Placement::Into(path, position)) => {
+                if !matches!(
+                    crate::path::resolve::get(&nav, path)?.item(),
+                    Item::Presentation
+                ) {
+                    return Err(error(
+                        Code::UnsupportedType,
+                        "slide placement requires the presentation root",
+                    ));
+                }
+                position.map_or(count, Position::get)
+            },
+        })
+    }
+
     pub(super) fn add_inner(
         &self,
         parent: PathArg<'_>,
@@ -450,38 +486,7 @@ impl Pptx {
         // Explicit empty values fail the registry's NotEmpty check.
         let layout = layout.unwrap_or_default();
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let count = self.slides_in_catalog()?;
-        let relative = |path: &PathArg<'_>| -> Result<usize> {
-            let node = crate::path::resolve::get(&nav, path)?;
-            match node.item() {
-                Item::Slide(slide) => Ok(slide.position as usize),
-                _ => Err(error(
-                    Code::UnsupportedType,
-                    "slide placement requires a slide sibling",
-                )),
-            }
-        };
-        let index = match node.placement() {
-            None | Some(Placement::End) => count,
-            Some(Placement::Start) => 0,
-            Some(Placement::Position(position)) => position.get(),
-            Some(Placement::Before(path)) => relative(path)?,
-            Some(Placement::After(path)) => relative(path)?
-                .checked_add(1)
-                .ok_or_else(|| error(Code::OutOfRange, "slide position overflow"))?,
-            Some(Placement::Into(path, position)) => {
-                if !matches!(
-                    crate::path::resolve::get(&nav, path)?.item(),
-                    Item::Presentation
-                ) {
-                    return Err(error(
-                        Code::UnsupportedType,
-                        "slide placement requires the presentation root",
-                    ));
-                }
-                position.map_or(count, Position::get)
-            },
-        };
+        let index = self.slide_placement(node.placement())?;
         let source = self.editable_owner()?;
         // Placeholder text is staged by the eager editor: a source owner is
         // promoted for a slide added with `title` or `text`, as comment and
