@@ -616,10 +616,9 @@ impl SourceBackedPresentation {
 
     fn theme_uri(&self) -> Result<Option<PackURI>> {
         let root = &self.inner._presentation;
-        match crate::shape::theme::package::theme_target(root.rels())? {
-            Some(uri) => Ok(Some(uri)),
-            None => self.first_master_theme(&master_targets(&self.inner, root)?),
-        }
+        crate::shape::theme::package::presentation_target(root.rels(), &|| {
+            self.first_master_theme(&master_targets(&self.inner, root)?)
+        })
     }
 
     // The relationship table identifies the theme without inflating the

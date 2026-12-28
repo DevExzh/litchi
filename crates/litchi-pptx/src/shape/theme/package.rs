@@ -2,7 +2,7 @@
 
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::part::BlobPart;
-use litchi_opc::{OpcPackage, PackURI};
+use litchi_opc::{OpcPackage, PackURI, Relationship, Relationships};
 
 use crate::package::signature::{refuse_signed_change, settle_unsigned_change};
 use crate::{Error, Result};
@@ -225,10 +225,7 @@ pub(crate) fn put_override(
         return Err(invalid("theme overrides attach only to slides and layouts"));
     }
     let xml = codec::encode_override(value, codec::Limits::DEFAULT)?;
-    let existing = parent
-        .rels()
-        .iter()
-        .find(|r| is_override_rel(r.reltype()) && !r.is_external());
+    let existing = first_internal(parent.rels(), is_override_rel);
     if let Some(relationship) = existing {
         let target = relationship.target_partname()?;
         require_type(package, &target, ct::OFC_THEME_OVERRIDE)?;
@@ -276,11 +273,7 @@ pub(crate) fn put_override(
 pub fn load_override(package: &OpcPackage, parent_name: &str) -> Result<Option<Override>> {
     let parent_uri = uri(parent_name, "theme override parent")?;
     let parent = package.get_part(&parent_uri)?;
-    let Some(relationship) = parent
-        .rels()
-        .iter()
-        .find(|r| is_override_rel(r.reltype()) && !r.is_external())
-    else {
+    let Some(relationship) = first_internal(parent.rels(), is_override_rel) else {
         return Ok(None);
     };
     let target = relationship.target_partname()?;
@@ -306,11 +299,7 @@ pub fn load_override(package: &OpcPackage, parent_name: &str) -> Result<Option<O
 pub(crate) fn remove_override(package: &mut OpcPackage, parent_name: &str) -> Result<bool> {
     let parent_uri = uri(parent_name, "theme override parent")?;
     let parent = package.get_part(&parent_uri)?;
-    let Some(relationship) = parent
-        .rels()
-        .iter()
-        .find(|r| is_override_rel(r.reltype()) && !r.is_external())
-    else {
+    let Some(relationship) = first_internal(parent.rels(), is_override_rel) else {
         return Ok(false);
     };
     let target = relationship.target_partname()?;
@@ -381,9 +370,8 @@ fn validate_graph(package: &OpcPackage, editing: bool) -> Result<()> {
 }
 
 /// The theme part a presentation's colors and fonts come from: the
-/// presentation part's own theme relationship, else the first slide
-/// master's (OfficeCLI's `GetThemePart` order). `None` for a presentation with
-/// neither.
+/// presentation's own theme, else the first slide master's. Among multiple
+/// presentation links prefer the first master's theme, then file order.
 ///
 /// # Errors
 ///
@@ -391,10 +379,7 @@ fn validate_graph(package: &OpcPackage, editing: bool) -> Result<()> {
 /// relationship target.
 pub fn presentation_theme(package: &OpcPackage) -> Result<Option<PackURI>> {
     let main = package.main_document_part()?;
-    if let Some(target) = theme_target(main.rels())? {
-        return Ok(Some(target));
-    }
-    first_master_theme(package)
+    presentation_target(main.rels(), &|| first_master_theme(package))
 }
 
 pub(crate) fn first_master_theme(package: &OpcPackage) -> Result<Option<PackURI>> {
@@ -442,7 +427,7 @@ pub(crate) fn master_font(
     // Without a direct relationship, theme() already selected the first
     // master. A distinct master remains readable even if that lookup failed.
     if !matches!(cached, ThemeRead::Unread)
-        && let Ok(target) = theme_target(root.rels())
+        && let Ok(target) = presentation_target(root.rels(), &|| Ok(Some(master_theme.clone())))
         && target.is_none_or(|uri| uri.is_equivalent_to(master_theme))
     {
         return Ok(match cached {
@@ -453,15 +438,46 @@ pub(crate) fn master_font(
     Ok(Some(load()?.fonts.minor().latin.clone()))
 }
 
-/// The internal theme relationship target of one part, if it has one.
-pub(crate) fn theme_target(rels: &litchi_opc::Relationships) -> Result<Option<PackURI>> {
-    match rels
+fn first_internal(rels: &Relationships, matches: fn(&str) -> bool) -> Option<&Relationship> {
+    rels.iter()
+        .filter(|r| !r.is_external() && matches(r.reltype()))
+        .min_by_key(|r| r.source_order_key())
+}
+
+pub(crate) fn theme_target(rels: &Relationships) -> Result<Option<PackURI>> {
+    first_internal(rels, is_theme_rel)
+        .map(Relationship::target_partname)
+        .transpose()
+        .map_err(Into::into)
+}
+
+/// Resolve the first master only if the presentation has no direct theme
+/// or competing links. An unreadable master cannot choose between links.
+pub(crate) fn presentation_target(
+    rels: &Relationships,
+    first_master: &dyn Fn() -> Result<Option<PackURI>>,
+) -> Result<Option<PackURI>> {
+    let mut themes = rels
         .iter()
-        .find(|relationship| is_theme_rel(relationship.reltype()) && !relationship.is_external())
-    {
-        Some(relationship) => Ok(Some(relationship.target_partname()?)),
-        None => Ok(None),
+        .filter(|r| !r.is_external() && is_theme_rel(r.reltype()));
+    let Some(first) = themes.next() else {
+        return first_master();
+    };
+    if themes.next().is_none() {
+        return Ok(Some(first.target_partname()?));
     }
+    if let Ok(Some(master)) = first_master()
+        && rels.iter().any(|rel| {
+            !rel.is_external()
+                && is_theme_rel(rel.reltype())
+                && rel
+                    .target_partname()
+                    .is_ok_and(|target| target.is_equivalent_to(&master))
+        })
+    {
+        return Ok(Some(master));
+    }
+    theme_target(rels)
 }
 
 /// Allocate the first free numbered part name, ignoring ASCII case
@@ -519,6 +535,51 @@ mod tests {
             .fold(Palette::new("Office"), |palette, slot| {
                 palette.with(slot, Color::rgb("4F81BD").unwrap())
             })
+    }
+
+    #[test]
+    fn theme_overrides_follow_the_same_order_on_read_edit_and_removal() {
+        for ty in [ct::PML_SLIDE, ct::PML_SLIDE_LAYOUT, ct::PML_SLIDE_MASTER] {
+            for _ in 0..24 {
+                let mut package = OpcPackage::new();
+                let parent = PackURI::new("/ppt/parent.xml").unwrap();
+                package.add_part(Box::new(BlobPart::new(
+                    parent.clone(),
+                    ty.to_owned(),
+                    Vec::new(),
+                )));
+                let first = Override::new().colors(palette());
+                let other = Override::new()
+                    .colors(palette().with(Slot::Accent1, Color::rgb("112233").unwrap()));
+                for (id, value) in [("z", &other), ("a", &first)] {
+                    let target = format!("theme/{id}.xml");
+                    let part = PackURI::new(format!("/ppt/{target}")).unwrap();
+                    let bytes = codec::encode_override(value, codec::Limits::DEFAULT).unwrap();
+                    package.add_part(Box::new(BlobPart::new(
+                        part,
+                        ct::OFC_THEME_OVERRIDE.into(),
+                        bytes,
+                    )));
+                    package
+                        .get_part_mut(&parent)
+                        .unwrap()
+                        .rels_mut()
+                        .add_relationship(rt::THEME_OVERRIDE.into(), target, id.into(), false);
+                }
+                assert_eq!(
+                    load_override(&package, parent.as_str()).unwrap(),
+                    Some(first)
+                );
+                if ty != ct::PML_SLIDE_MASTER {
+                    assert_eq!(
+                        put_override(&mut package, parent.as_str(), &other).unwrap(),
+                        "/ppt/theme/a.xml"
+                    );
+                }
+                remove_override(&mut package, parent.as_str()).unwrap();
+                assert!(package.get_part(&parent).unwrap().rels().get("z").is_some());
+            }
+        }
     }
 
     #[test]

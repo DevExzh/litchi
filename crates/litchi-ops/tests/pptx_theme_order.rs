@@ -1,0 +1,85 @@
+//! PowerPoint resolves competing presentation themes against the first master.
+#![cfg(feature = "pptx")]
+use litchi_ops::{Key, OpenOptions, Props, SourceMode, open_bytes_with};
+use std::io::{Cursor, Read, Write};
+
+fn deck(link_master: bool) -> Vec<u8> {
+    let source = include_bytes!("../../../test-data/ooxml/pptx/shape-soft-edges.pptx");
+    let mut input = zip::ZipArchive::new(Cursor::new(source)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..input.len() {
+        let mut part = input.by_index(i).unwrap();
+        let mut data = Vec::new();
+        part.read_to_end(&mut data).unwrap();
+        let replacement = match part.name().unwrap().as_ref() {
+            "ppt/_rels/presentation.xml.rels" => {
+                let original = String::from_utf8(data).unwrap();
+                let other = r#"<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme2.xml"/>"#;
+                original
+                    .replacen("<Relationship Id", &format!("{other}<Relationship Id"), 1)
+                    .into_bytes()
+            },
+            "ppt/theme/theme2.xml" => String::from_utf8(data)
+                .unwrap()
+                .replace("4472c4", "112233")
+                .into_bytes(),
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels" if !link_master => {
+                String::from_utf8(data)
+                    .unwrap()
+                    .replace("theme1.xml", "theme3.xml")
+                    .into_bytes()
+            },
+            _ => data,
+        };
+        out.start_file(
+            part.name().unwrap(),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        out.write_all(&replacement).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+#[test]
+fn master_match_before_file_order_on_reads_and_edits() {
+    let key = "theme.color.accent1";
+    for (link_master, color, selected) in [(true, "#4472C4", 1), (false, "#112233", 2)] {
+        let bytes = deck(link_master);
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            for _ in 0..8 {
+                let file =
+                    open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode)).unwrap();
+                let value = file
+                    .get("/")
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .find(|p| p.key() == key)
+                    .unwrap()
+                    .value()
+                    .to_string();
+                assert_eq!(value, color);
+                let set = |v: &str| {
+                    file.set("/", Props::new().with(Key::wire(key), v))
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                };
+                assert!(set(color) == bytes);
+                let edited = set("#AABBCC");
+                let mut archive = zip::ZipArchive::new(Cursor::new(edited)).unwrap();
+                for n in [1, 2] {
+                    let mut xml = String::new();
+                    archive
+                        .by_name(&format!("ppt/theme/theme{n}.xml"))
+                        .unwrap()
+                        .read_to_string(&mut xml)
+                        .unwrap();
+                    assert_eq!(xml.to_ascii_uppercase().contains("AABBCC"), n == selected);
+                }
+            }
+        }
+    }
+}

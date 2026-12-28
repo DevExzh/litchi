@@ -15623,11 +15623,13 @@ fn copy_relationships(from: &Relationships, to: &mut Relationships) -> Result<()
         let reltype = relationship.reltype().to_string();
         let target_ref = relationship.target_ref().to_string();
         let r_id = relationship.r_id().to_string();
-        if relationship.has_source_admitted_id() {
-            to.try_add_source_relationship(reltype, target_ref, r_id, relationship.target_mode())?;
-        } else {
-            to.try_add_relationship(reltype, target_ref, r_id, relationship.target_mode())?;
-        }
+        to.try_insert_relationship(
+            reltype,
+            target_ref,
+            r_id,
+            relationship.target_mode(),
+            relationship.source_order_key().0,
+        )?;
     }
     Ok(())
 }
