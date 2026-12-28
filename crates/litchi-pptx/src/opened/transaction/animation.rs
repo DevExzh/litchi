@@ -175,7 +175,7 @@ impl Edit {
         Ok(true)
     }
 
-    fn refuse_protected(&self) -> Result<()> {
+    pub(super) fn refuse_protected(&self) -> Result<()> {
         let main = self
             .working
             .get_part(&self.source_ref()?.presentation_name)?;
@@ -241,7 +241,25 @@ pub(super) fn copy(
     if !has_timing(source) {
         return Ok(false);
     }
+    // An unrelated OLE preview can use shape ID zero. It has no bearing
+    // on a copy when no timing target refers to the selected drawing.
+    let mut selected = false;
+    super::visit_shape_ids(source, |_| {}, |id| selected |= map.contains_key(&id))?;
+    if !selected {
+        return Ok(false);
+    }
     let sequence = Sequence::parse_slide_xml(source, limits)?;
+    if media::copy_playback(
+        sequence
+            .preserved_timing_xml()
+            .unwrap_or_default()
+            .trim_start(),
+        dest,
+        map,
+        limits,
+    )? {
+        return Ok(true);
+    }
     if !sequence
         .animations
         .iter()
