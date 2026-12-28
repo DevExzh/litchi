@@ -367,6 +367,31 @@ other shapes, pictures or tables to it can be refused.
 To include all formats and OLE equation objects, install with
 `cargo install --git https://github.com/DevExzh/litchi --features equation litchi-cli`.
 
+## Copy slides and drawings in a PPTX presentation
+
+Use `--from` in place of `--type`. Give the destination parent first.
+The source path refers to the current presentation, including earlier
+commands in the same batch.
+
+```sh
+litchi add deck.pptx / --from '/slide[1]' --after '/slide[2]' --prop name=Summary
+litchi add deck.pptx '/slide[3]' --from '/slide[1]/shape[1]' --prop x=2cm --prop y=1cm
+```
+
+A slide copy includes the notes, drawings and animations. Charts and
+their embedded workbooks are independent. Links to other slides keep their
+destinations. A self-link on a copied slide points to the copy.
+Like PowerPoint, a slide copy keeps its comments and replies.
+Copies go at the end unless you specify a slide position.
+
+Copy a top-level shape, picture, connector, group, table or chart to any
+slide. A paste on the same slide moves right and down by 12 points.
+Across slides it keeps the coordinates. Explicit `x` and `y` take precedence.
+Connectors inside a group follow its members. A copied connector that
+would point outside the copy is refused. Use `zorder` to place the drawing.
+
+In JSON, use `{"command":"add","parent":"/","from":"/slide[1]"}`.
+
 ## Limits
 
 Three global options raise resource bounds for one run. Raise them only for

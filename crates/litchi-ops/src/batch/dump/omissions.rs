@@ -21,7 +21,6 @@ fn push(out: &mut Out, what: &str, path: &str) {
 pub(super) fn xlsx(out: &mut Out, path: &str, content: &Content) {
     let mut omitted = Content::default();
     omitted.threads = content.threads;
-    omitted.conditional_formatting = content.conditional_formatting;
     warn(out, path, &omitted);
 }
 
