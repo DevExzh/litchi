@@ -121,3 +121,23 @@ fn restating_an_active_fit_on_damaged_setup_keeps_the_bytes() {
         }
     }
 }
+
+#[test]
+fn merge_conflict_names_merge_and_keeps_the_view_in_warning_mode() {
+    let file = create(FileFormat::Xlsx).unwrap();
+    for other in ["freeze", "autoFilter"] {
+        let mut item = BatchItem::new("set");
+        item.path = Some(TAB.into());
+        item.props = Some(Props::from_wire([
+            ("MeRgE", "D1:E2"),
+            (other, if other == "freeze" { "A3" } else { "A1:B4" }),
+        ]));
+        let e = file.apply(&item).unwrap_err();
+        assert_eq!(e.property_wire(), Some("MeRgE"));
+        assert!(e.message().contains("separate"));
+        let out = file
+            .apply_with(item, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        assert!(property(out.file(), other).is_some());
+    }
+}
