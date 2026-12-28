@@ -203,6 +203,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
             "tbl" => return crate::format::docx::TABLE_ALIASES,
             "tc" => return crate::format::docx::CELL_ALIASES,
             "r" => return crate::format::docx::RUN_ALIASES,
+            "style" => return crate::format::docx::STYLE_ALIASES,
             _ => {},
         }
     }

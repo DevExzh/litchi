@@ -6816,6 +6816,9 @@
         },
         "shading": {
           "type": "string",
+          "aliases": [
+            "shd"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -7255,7 +7258,10 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "shd": "shading"
+        }
       }
     },
     {

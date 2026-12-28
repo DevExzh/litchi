@@ -361,7 +361,8 @@ a theme reference, as in `DDEEFF;themeFill=accent1;themeFillTint=33`.
 Read or query the background with `fill`, the pattern with
 `shading.val` and its foreground with `shading.color`. With any of these
 three spellings of `fill`, use `null` to remove only the background or
-`transparent` to remove the entire cell shading. On DOCX runs, `shd` is another spelling of `shading`.
+`transparent` to remove the entire cell shading. On DOCX runs and styles,
+`shd` is another spelling of `shading`.
 
 ### DOCX text effects
 

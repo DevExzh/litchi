@@ -158,6 +158,8 @@ pub(crate) fn key_aliases(
         (FileFormat::Docx, "tc") => crate::format::docx::CELL_ALIASES,
         #[cfg(feature = "docx")]
         (FileFormat::Docx, "r") => crate::format::docx::RUN_ALIASES,
+        #[cfg(feature = "docx")]
+        (FileFormat::Docx, "style") => crate::format::docx::STYLE_ALIASES,
         _ => &[],
     };
     KEY_ALIASES

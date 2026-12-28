@@ -221,15 +221,15 @@ pub(crate) fn check(props: &Props<'_>, kind: crate::ElementKind) -> Result<()> {
     if props.len() < 2 {
         return Ok(());
     }
-    if kind == Run && props.get(crate::Key::wire("shd")).is_some() {
+    if matches!(kind, Run | Style) && props.get(crate::Key::wire("shd")).is_some() {
         let mut seen = false;
         for (key, _) in props.iter() {
-            if ["shd", "shading", "fill"]
-                .iter()
-                .any(|name| key.eq_ignore_ascii_case(name))
+            if key.eq_ignore_ascii_case("shd")
+                || key.eq_ignore_ascii_case("shading")
+                || kind == Run && key.eq_ignore_ascii_case("fill")
             {
                 if seen {
-                    return Err(super::unsupported("conflicting run shading properties")
+                    return Err(super::unsupported("conflicting shading properties")
                         .with_property_wire(key.as_str()));
                 }
                 seen = true;
