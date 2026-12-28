@@ -323,3 +323,45 @@ fn insertion_and_duplication_share_id_reservation() {
         member(&inserted, "ppt/presentation.xml")
     );
 }
+
+#[test]
+fn direct_copy_and_set_pairs_share_one_edit() {
+    let deck = super::deck();
+    let items = super::commands(
+        r#"[
+        {"command":"add","parent":"/","from":"/slide[1]"},
+        {"command":"set","path":"/slide[3]/shape[1]","props":{"text":"Third"}},
+        {"command":"add","parent":"/","from":"/slide[1]"},
+        {"command":"set","path":"/slide[4]/shape[1]","props":{"text":"Fourth"}}
+    ]"#,
+    );
+    for mode in [
+        litchi_ops::BatchMode::Atomic,
+        litchi_ops::BatchMode::BestEffort,
+    ] {
+        let copy = deck.batch(items.clone(), mode).unwrap();
+        assert_eq!(copy.diagnostics().commits(), 1);
+        for (slide, text) in [(1, "Hello"), (3, "Third"), (4, "Fourth")] {
+            let path = format!("/slide[{slide}]/shape[1]");
+            assert_eq!(
+                copy.file()
+                    .get(&path)
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .unwrap(),
+                text
+            );
+        }
+        assert_eq!(
+            copy.patch()
+                .inverse()
+                .apply(copy.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            deck.to_bytes().unwrap()
+        );
+    }
+}

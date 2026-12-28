@@ -245,9 +245,20 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Option<(Commit, Vec<Option<Box<Path<'static>>>>)> {
         let count = self.slides_in_catalog().ok()?;
-        let mut copies = Vec::with_capacity(items.len());
+        let paired = items.get(1)?.from.is_none();
+        let position = items[0].index.map_or(count, |i| i as usize);
+        if position > count || paired && items[0].index.is_some() {
+            return None;
+        }
+        let mut copies = Vec::new();
+        let mut names = Vec::new();
+        let mut edits = Vec::new();
         let mut paths = Vec::with_capacity(items.len());
-        for item in items {
+        for group in items.chunks(if paired { 2 } else { 1 }) {
+            let item = &group[0];
+            if item.index != items[0].index {
+                return None;
+            }
             let path = PathArg::parse(item.from.as_deref()?).ok()?;
             let [slide] = path.path().steps() else {
                 return None;
@@ -258,18 +269,105 @@ impl Pptx {
             if !path.path().is_absolute() || slide.name() != "slide" {
                 return None;
             }
-            let index = n.get();
-            copies.push(if index < count {
-                index
+            let k = copies.len();
+            let at = if item.index.is_some() {
+                position
             } else {
-                *copies.get(index - count)?
-            });
-            paths.push(Some(Box::new(slide_path(count + paths.len()))));
+                count + k
+            };
+            let start = position;
+            let index = if n.get() < start {
+                n.get()
+            } else if n.get() >= start + k {
+                n.get() - k
+            } else {
+                // Earlier copies may already have been edited. Let ordinary
+                // dispatch observe those revisions instead of guessing.
+                if paired || names.iter().any(Option::is_some) {
+                    return None;
+                }
+                let copied = n.get() - start;
+                *copies.get(if item.index.is_some() {
+                    k - 1 - copied
+                } else {
+                    copied
+                })?
+            };
+            if index >= count {
+                return None;
+            }
+            let name = match item.props.as_ref().and_then(|p| p.iter().next()) {
+                Some((_, value)) => {
+                    let text = value.as_text()?;
+                    super::write::validate_text(text).ok()?;
+                    Some(text)
+                },
+                None => None,
+            };
+            names.push(name);
+            copies.push(index);
+            paths.push(Some(Box::new(slide_path(at))));
+            if paired {
+                let crate::batch::BatchOp::Set { target, props } =
+                    crate::batch::BatchOp::try_from(group.get(1)?).ok()?
+                else {
+                    return None;
+                };
+                let target = target.path()?.path();
+                let [slide, shape] = target.steps() else {
+                    return None;
+                };
+                if !target.is_absolute()
+                    || slide.name() != "slide"
+                    || shape.name() != "shape"
+                    || !matches!(slide.predicates(),[Predicate::Index(n)] if n.get()==at)
+                {
+                    return None;
+                }
+                let [Predicate::Index(n)] = shape.predicates() else {
+                    return None;
+                };
+                let scene = self.slide_scene(index).ok()??;
+                let handle = scene
+                    .roots()
+                    .filter(|h| steps::tree_kind(h) == Some(Kind::Shape))
+                    .nth(n.get())?;
+                let (_, value) = props.iter().next()?;
+                let text = value.as_text()?;
+                if text.contains(['\n', '\r', '\t', '\u{b}'])
+                    || handle
+                        .view()
+                        .text()
+                        .is_none_or(|old| old.is_empty() || old == text)
+                {
+                    return None;
+                }
+                super::write::validate_text(text).ok()?;
+                edits.push((
+                    handle.position().get(),
+                    group[1].props.as_ref()?.iter().next()?.1.as_text()?,
+                ));
+                paths.push(None);
+            }
         }
-        self.check_source_for_write().ok()?;
-        let commit = self
-            .copy_slides(count, &copies, &mut Props::new(), limits)
-            .ok()?;
+        if items[0].index.is_some() {
+            copies.reverse();
+            names.reverse();
+        }
+        self.check_source().ok()?;
+        let source = self.editable_owner().ok()?;
+        let mut edit = self.native_edit(&source, limits).ok()?;
+        edit.duplicate_slides(position, &copies).ok()?;
+        for (i, name) in names.into_iter().enumerate() {
+            if let Some(name) = name {
+                edit.set_slide_name(position + i, name).ok()?;
+            }
+        }
+        if !edits.is_empty() && !edit.replace_copy_texts(position, &edits).ok()? {
+            return None;
+        }
+        let mut commit = self.commit_native(source, edit).ok()?;
+        commit.operations = paths.len();
         self.check_source().ok()?;
         Some((commit, paths))
     }

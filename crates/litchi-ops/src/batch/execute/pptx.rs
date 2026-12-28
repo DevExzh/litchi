@@ -22,7 +22,10 @@ fn copy(item: &BatchItem<'_>) -> bool {
         && item.parent.as_deref() == Some("/")
         && Verb::of(item) == Verb::Add
         && item.validate().is_ok()
-        && super::fields(item, &["parent", "from"]).is_ok()
+        && super::fields(item, &["parent", "from", "index", "props"]).is_ok()
+        && item.props.as_ref().is_none_or(|props| {
+            props.len() <= 1 && props.iter().all(|(k, _)| k.eq_ignore_ascii_case("name"))
+        })
 }
 
 fn run(item: &BatchItem<'_>) -> bool {
@@ -122,11 +125,12 @@ impl<'i> Appends<'i> {
                 }
                 continue;
             }
-            if !shape(&item)
+            let pair_start = if copies { copy } else { shape };
+            if !pair_start(&item)
                 || !source
                     .peek()
                     .is_some_and(|(i, next)| *i < limit && text(next))
-                || !edit.starts_pptx_shapes(&item)
+                || (!copies && !edit.starts_pptx_shapes(&item))
                 || !fits(&item, &mut remaining)
             {
                 return Ok(Some((first, item)));
@@ -136,9 +140,9 @@ impl<'i> Appends<'i> {
                 source.next_if(|(i, next)| *i < limit && text(next) && fits(next, &mut remaining))
             {
                 group.push(set);
-                let Some((_, add)) = source
-                    .next_if(|(i, next)| *i < limit && shape(next) && fits(next, &mut remaining))
-                else {
+                let Some((_, add)) = source.next_if(|(i, next)| {
+                    *i < limit && pair_start(next) && fits(next, &mut remaining)
+                }) else {
                     break;
                 };
                 group.push(add);

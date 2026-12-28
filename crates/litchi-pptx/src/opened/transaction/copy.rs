@@ -63,4 +63,39 @@ impl Edit {
             Some(axes),
         )
     }
+
+    /// Replace a single plain text slot in each freshly duplicated slide.
+    /// Reuse the audited slot while the same template allocation is shared.
+    #[doc(hidden)]
+    pub fn replace_copy_texts(
+        &mut self,
+        start: usize,
+        replacements: &[(usize, &str)],
+    ) -> Result<bool> {
+        self.ensure_ready()?;
+        let cache = crate::opened::SingleTextCache::default();
+        let limits = self.source_ref()?.limits;
+        let shape = self.semantic_limits().shape();
+        let mut candidate = self.working.clone();
+        for (i, &(position, value)) in replacements.iter().enumerate() {
+            let slide = self
+                .slides
+                .get(start.checked_add(i).ok_or(crate::Error::PatchConflict)?)
+                .ok_or(crate::Error::PatchConflict)?;
+            let part = candidate.get_part_mut(&slide.part_name)?;
+            let (Some(xml), 1) = cache.replace(
+                &part.blob_arc(),
+                crate::opened::ShapeTextReplacement::at(position, value),
+                limits.max_text_bytes(),
+                limits.max_patch_bytes(),
+                shape,
+            )?
+            else {
+                return Ok(false);
+            };
+            part.set_blob_shared(xml);
+        }
+        self.working = candidate;
+        Ok(true)
+    }
 }
