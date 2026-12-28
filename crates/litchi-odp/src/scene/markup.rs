@@ -3,6 +3,20 @@
 use litchi_core::xml::is_xml_char;
 use litchi_core::{Error, Result};
 pub(super) use litchi_odf_common::drawing::style::{StartTag, escape_attribute};
+use std::ops::Range;
+
+/// Source locations retained for fields and link tooltips.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WrappedInline {
+    Field {
+        range: Range<usize>,
+        content: Range<usize>,
+    },
+    Link {
+        title: Option<Range<usize>>,
+        outer: bool,
+    },
+}
 
 /// Inline ODF content for one paragraph's text.
 pub(super) struct Encoded {
@@ -72,13 +86,6 @@ pub(super) fn encode(prefix: &str, text: &str) -> Result<Encoded> {
                 markup.push_str(&format!("<{prefix}:line-break/>"));
                 after_space = true;
             },
-            character if character.is_whitespace() => {
-                // Other white space (no-break space and the like) is kept
-                // as written; the projection treats it as a collapsible
-                // space, as the slide parser does.
-                markup.push(character);
-                after_space = true;
-            },
             '&' => {
                 markup.push_str("&amp;");
                 after_space = false;
@@ -104,8 +111,8 @@ pub(super) fn encode(prefix: &str, text: &str) -> Result<Encoded> {
 /// The open-tag form of a start tag, rewritten only when it was
 /// self-closing.
 pub(super) fn open_tag(raw: &str) -> Result<String> {
-    if raw.ends_with("/>") {
-        Ok(StartTag::parse(raw)?.write(&[], false, false))
+    if let Some(open) = raw.strip_suffix("/>") {
+        Ok(format!("{open}>"))
     } else {
         Ok(raw.to_owned())
     }

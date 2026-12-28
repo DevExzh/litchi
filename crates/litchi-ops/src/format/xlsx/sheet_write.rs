@@ -11,7 +11,7 @@ use std::collections::{HashSet, TryReserveError};
 use litchi_core::FileFormat;
 use litchi_xlsx::{self as xlsx, Name};
 
-use super::node::{Node, SheetHandle};
+use super::node::Node;
 use super::spec::{Kind, SHEET_WRITE_TABLE, SheetSetter};
 use super::write::{Commit, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
@@ -30,7 +30,7 @@ use crate::value::Scalar;
 pub(crate) struct SheetAssignments {
     pub(crate) name: Option<Name>,
     pub(crate) hidden: Option<bool>,
-    very_hidden: bool,
+    pub(super) very_hidden: bool,
     visibility_bytes: usize,
 }
 
@@ -110,58 +110,6 @@ pub(crate) fn try_set_sheet(
 /// Inherent forwarding method for the format root.  Keeping the method here
 /// means the dispatch layer only needs the stable sheet route name.
 impl Xlsx {
-    // The XLSX fit dimensions are read-only. Only omit a restatement when
-    // fitting is active with those counts on every original target. Other
-    // sheet assignments cannot change the flag or either dimension.
-    fn without_unchanged_fit<'a>(
-        &self,
-        target: &TargetArg<'_>,
-        props: &Props<'a>,
-        limits: &SemanticLimits,
-    ) -> Result<Option<Props<'a>>> {
-        let mut fit = props
-            .iter()
-            .filter(|(key, _)| key.eq_ignore_ascii_case("fitToPage"));
-        let Some((key, value)) = fit.next() else {
-            return Ok(None);
-        };
-        let Some(positions) = resolve_sheet_targets(self, target, limits)? else {
-            return Ok(None);
-        };
-        let refused = || {
-            Error::new(Code::UnsupportedProperty, "the property is read-only")
-                .with_property(key.clone().into_owned())
-                .with_format(FileFormat::Xlsx)
-        };
-        if fit.next().is_some() {
-            return Err(refused());
-        }
-        let counts = value
-            .as_text()
-            .and_then(|v| {
-                let (w, h) = v.split_once('x')?;
-                Some((w.parse().ok()?, h.parse().ok()?))
-            })
-            .ok_or_else(refused)?;
-        for pos in positions {
-            let handle =
-                SheetHandle::at(self, pos)?.ok_or_else(|| super::sheet_index_out_of_bounds(pos))?;
-            if !handle
-                .settings(self, pos, Some("fitToPage"))
-                .is_ok_and(|current| current.active_fit() == Some(counts))
-            {
-                return Err(refused());
-            }
-        }
-        let mut remaining = Props::new();
-        for (key, value) in props.iter() {
-            if !key.eq_ignore_ascii_case("fitToPage") {
-                remaining.push(key.clone(), value.clone());
-            }
-        }
-        Ok(Some(remaining))
-    }
-
     pub(crate) fn try_set_sheet(
         &self,
         target: &TargetArg<'_>,
@@ -171,8 +119,7 @@ impl Xlsx {
         if direct_cell_or_range_path(target) {
             return try_set_sheet(self, target, props, limits);
         }
-        let remaining = self.without_unchanged_fit(target, props, limits)?;
-        self.set_sheet_properties(target, remaining.as_ref().unwrap_or(props), limits)
+        self.set_sheet_properties(target, props, limits)
             .map_err(|e| super::write::classify_property_error(e, super::SHEET_CAPABILITY_PROPS))
     }
 
@@ -182,29 +129,27 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
-        if props
-            .iter()
-            .any(|(k, _)| super::layout::TABLE.lookup(k.as_str()).is_some())
-        {
-            let Some(positions) = resolve_sheet_targets(self, target, limits)? else {
-                return Ok(None);
-            };
-            check_target_count(
-                positions.len(),
-                size_of::<xlsx::workbook::settings::SheetLayout>(),
-                limits,
-            )?;
-            return self.set_layout(&positions, props, limits).map(Some);
-        }
         let (change, print, rest) = super::spec::print::take(props, FileFormat::Xlsx)?;
-        let Some(change) = change else {
+        let (page, rest) =
+            super::layout::take(rest).map_err(|e| e.with_format(FileFormat::Xlsx))?;
+        let layout = page.layout != xlsx::workbook::settings::SheetLayout::default();
+        let setup = page.fit.is_some() || page.paper.is_some();
+        if change.is_none() && !setup && !layout {
             return try_set_sheet(self, target, props, limits);
-        };
+        }
+        let change = change.unwrap_or_default();
         // The tab properties first, then the auto-filter on their result,
         // published as one commit of the original snapshot.
         let Some(positions) = resolve_sheet_targets(self, target, limits)? else {
             return Ok(None);
         };
+        if setup || layout {
+            check_target_count(
+                positions.len(),
+                size_of::<super::layout::Assignments>(),
+                limits,
+            )?;
+        }
         super::spec::print::check_limits(&print, positions.len(), limits, FileFormat::Xlsx)?;
         let (middle, source, tab_proof_bytes) = if rest.is_empty() {
             (
@@ -258,9 +203,36 @@ impl Xlsx {
             print_area: None,
         };
         for &position in &positions {
-            if print.is_empty() {
-                edit.set(position, &settings).map_err(native_error)?;
-            } else {
+            edit.set(position, &settings).map_err(native_error)?;
+            if setup {
+                edit.set_page_setup(position, page.paper, page.fit)
+                    .map_err(|error| {
+                        let error = native_error(error);
+                        if !matches!(
+                            error.code(),
+                            Code::UnsupportedCapability | Code::CorruptFile | Code::InvalidValue
+                        ) {
+                            return error;
+                        }
+                        // If only the sheetPr is ambiguous, keep a valid paper
+                        // change when warning mode retries this command.
+                        let fit = page.paper.is_none()
+                            || page.fit.is_some()
+                                && edit.set_page_setup(position, page.paper, None).is_ok();
+                        let name = super::spec::print::DETAILS[usize::from(fit)].name;
+                        let key = props
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                            .map_or(name, |(k, _)| k.as_str());
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            "cannot edit the worksheet page setup",
+                        )
+                        .with_property_wire(key)
+                        .with_format(FileFormat::Xlsx)
+                    })?;
+            }
+            if !print.is_empty() {
                 edit.set_print_settings(position, &print)
                     .map_err(native_error)?;
             }
@@ -282,11 +254,16 @@ impl Xlsx {
                         .map(|r| xlsx::auto_filter::Definition::new(Some(r)))
                 })
                 .transpose()?;
-            for position in positions {
+            for &position in &positions {
                 edit.set_auto_filter(position, value.clone())
                     .map_err(native_error)?;
             }
             let commit = edit.commit()?;
+            filter_patch_bytes = filter_patch_bytes.saturating_add(commit.patch().retained_bytes());
+            target = commit.into_package();
+        }
+        if layout {
+            let commit = target.set_sheet_layout(&positions, page.layout, options)?;
             filter_patch_bytes = filter_patch_bytes.saturating_add(commit.patch().retained_bytes());
             target = commit.into_package();
         }
@@ -314,16 +291,18 @@ impl Xlsx {
         } else {
             self.clone()
         };
-        Ok(Some(Commit::from_metadata(
+        let mut commit = Commit::from_metadata(
             self,
             after,
             source,
             target,
             changed,
-            1,
+            if layout || setup { props.len() } else { 1 },
             native_patch_bytes,
             limits.max_snapshot_bytes(),
-        )?))
+        )?;
+        commit.check_settings_ownership = layout || setup;
+        Ok(Some(commit))
     }
 }
 
@@ -493,6 +472,7 @@ pub(crate) fn admit_sheet_properties(
     props: &Props<'_>,
 ) -> Result<SheetAssignments> {
     let mut assignments = SheetAssignments::default();
+    let mut hidden = None;
     for (key, value) in props.iter() {
         let (_, entry) = SHEET_WRITE_TABLE
             .resolve(key.as_str())
@@ -531,7 +511,7 @@ pub(crate) fn admit_sheet_properties(
                         assignments.visibility_bytes = state.len();
                     },
                     SheetSetter::Hidden => {
-                        if assignments.hidden.is_some() {
+                        if hidden.is_some() {
                             return Err(duplicate_property(entry.spec.name));
                         }
                         let Some(Scalar::Bool(value)) = value else {
@@ -540,12 +520,22 @@ pub(crate) fn admit_sheet_properties(
                                 "sheet hidden must be boolean",
                             ));
                         };
-                        assignments.hidden = Some(value);
+                        hidden = Some(value);
                     },
                 }
                 Ok(())
             })
             .map_err(|error| property_error(error, key))?;
+    }
+    if let Some(hidden) = hidden {
+        if assignments.hidden.is_some_and(|state| state != hidden) {
+            return Err(
+                Error::new(Code::InvalidArgument, "hidden conflicts with visibility")
+                    .with_property_wire("hidden")
+                    .with_format(FileFormat::Xlsx),
+            );
+        }
+        assignments.hidden = Some(hidden);
     }
     Ok(assignments)
 }

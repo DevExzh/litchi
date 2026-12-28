@@ -70,12 +70,17 @@ pub(super) fn set(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     let mut rest = Props::new();
+    let mut protection = Props::new();
     let mut keys = None;
     let mut header = None;
     let mut names = [None, None];
     for (key, value) in props {
         let Some((i, entry)) = TABLE.lookup(key.as_str()) else {
-            rest.push(key, value);
+            if key.eq_ignore_ascii_case("protect") {
+                protection.push(key, value);
+            } else {
+                rest.push(key, value);
+            }
             continue;
         };
         let named = |e: Error| {
@@ -124,6 +129,19 @@ pub(super) fn set(
         _ => return Err(unsupported("sort requires a sheet or range")),
     };
     drop(node);
+    // A caller can sort a sheet and then protect it. A request to
+    // disable protection instead belongs before the sort.
+    if area.is_some() && !protection.is_empty() {
+        return Err(unsupported(
+            "set protection on a sheet separately from a range sort",
+        ));
+    }
+    let protect = crate::format::workbook::settings::take(&protection, FileFormat::Xlsx)?
+        .0
+        .and_then(|change| change.protect);
+    if protect == Some(false) {
+        rest.extend(protection);
+    }
     let max = limits.max_snapshot_bytes();
     let source = file.editor_for_write_with_snapshot_limit(max)?;
     // Resolve the original target before other sheet properties can rename
@@ -131,9 +149,6 @@ pub(super) fn set(
     let (input, mut proof) = if rest.is_empty() {
         (source.clone(), 0)
     } else {
-        if rest.get(crate::Key::wire("protect")).is_some() {
-            return Err(unsupported("change protection separately from sorting"));
-        }
         let commit = file.set_with_limits(target, rest, limits)?;
         let bytes = commit.snapshot_bytes();
         (commit.into_parts().2, bytes)
@@ -147,7 +162,20 @@ pub(super) fn set(
                 .with_property_wire(names[0].as_deref().unwrap_or("sort"))
         })?;
     proof = proof.saturating_add(native.patch().retained_bytes());
-    let after = native.into_package();
+    let mut after = native.into_package();
+    if protect == Some(true) {
+        let mut edit = after.edit_worksheet_settings(options)?;
+        edit.set(
+            position,
+            &litchi_xlsx::sheet::settings::Change {
+                protect,
+                ..Default::default()
+            },
+        )?;
+        let locked = edit.commit()?;
+        proof = proof.saturating_add(locked.patch().retained_bytes());
+        after = locked.into_package();
+    }
     let changed = !source.same_content(&after)?;
     let mut commit = file.publish_with_limit(source, after, changed, proof, max)?;
     commit.skipped_anchors = skipped;

@@ -38,6 +38,9 @@ pub(crate) enum Setter {
     /// A graphic style property and any associated mode attributes.
     Graphic(litchi_odf_common::drawing::GraphicAttribute),
     Table(litchi_odp::scene::TableAttribute),
+    Span(u8),
+    Comment(usize),
+    Slide(usize),
     Strike,
     Align,
     /// Bold, through a derived automatic style.
@@ -183,6 +186,11 @@ const fn table_props<const N: usize, const A: usize>(
             let (setter, spec) = extra[i - base.len()];
             *entry = Entry::read(spec);
             entry.access = Access::Set(setter);
+            if matches!(setter, Setter::Span(_)) {
+                entry.spec.access.get = false;
+            }
+        } else if same_name(entry.spec.name, "colSpan") || same_name(entry.spec.name, "rowSpan") {
+            entry.access = Access::Set(Setter::Span(i as u8));
         } else if same_name(entry.spec.name, "zorder") {
             entry.access = Access::Set(Setter::ZIndex);
             entry.constraint = Constraint::Int {
@@ -244,7 +252,7 @@ static CELL: Properties<{ CELL_BASE.len() + super::table::CELL.len() + 1 }, 5> =
 );
 
 pub(super) static TABLE_PROPS: &[PropSpec] = &TABLE.specs;
-pub(super) static CELL_PROPS: &[PropSpec] = CELL.specs.split_at(CELL.specs.len() - 1).0;
+pub(super) static CELL_PROPS: &[PropSpec] = CELL.specs.split_at(CELL.specs.len() - 3).0;
 
 pub(super) fn table_setters(cell: bool) -> &'static [Option<Setter>] {
     if cell { &CELL.setters } else { &TABLE.setters }
@@ -262,6 +270,8 @@ pub(super) fn property_entry(
         Kind::Cell => (&CELL.specs, &CELL.setters),
         Kind::Table => (&TABLE.specs, &TABLE.setters),
         Kind::Paragraph => (&PARAGRAPH.specs, &PARAGRAPH.setters),
+        Kind::Comment => (&COMMENT.specs, &COMMENT.setters),
+        Kind::Notes => (&NOTES.specs, &NOTES.setters),
         Kind::Run => (&RUN.specs, &RUN.setters),
         _ => (&SHAPE.specs, &SHAPE.setters),
     };
@@ -280,6 +290,8 @@ pub(super) fn property_entry(
         Kind::Cell => CELL.index.resolve(key, &name),
         Kind::Table => TABLE.index.resolve(key, &name),
         Kind::Paragraph => PARAGRAPH.index.resolve(key, &name),
+        Kind::Comment => COMMENT.index.resolve(key, &name),
+        Kind::Notes => NOTES.index.resolve(key, &name),
         Kind::Run => RUN.index.resolve(key, &name),
         _ => SHAPE.index.resolve(key, &name),
     }?;
@@ -347,6 +359,10 @@ static SLIDE: Properties<SLIDE_WRITE_COUNT, 0> = {
         i += 1;
     }
     entries[0].access = Access::SetAndAdd(Setter::Name);
+    entries[2].access = Access::Add(Setter::Slide(2));
+    entries[3].access = Access::Add(Setter::Slide(3));
+    entries[5].access = Access::Add(Setter::Slide(5));
+    entries[6].access = Access::Add(Setter::Slide(6));
     compact(entries, [])
 };
 static SHAPE: Properties<SHAPE_WRITE_COUNT, 1> = {
@@ -487,13 +503,7 @@ pub(crate) const FRAME_WRITE_TABLE: crate::registry::Table<Setter, FRAME_WRITE_C
     crate::registry::Table::new(write_entries(FRAME_PROPS, GEOMETRY), []);
 pub(crate) const GROUP_WRITE_TABLE: crate::registry::Table<Setter, GROUP_WRITE_COUNT, 0> =
     crate::registry::Table::new(write_entries(GROUP_PROPS, &["name"]), []);
-static PARAGRAPH: Properties<PARAGRAPH_WRITE_COUNT, 0> = {
-    let mut entries = text_entries(
-        PARAGRAPH_PROPS,
-        CHARACTER_KEYS,
-        super::spec::PARAGRAPH_PLAIN.len(),
-        super::text::PARAGRAPH,
-    );
+const fn insertable<const N: usize>(mut entries: [Entry<Setter>; N]) -> Properties<N, 0> {
     let mut i = 0;
     while i < entries.len() {
         if let Access::Set(setter) = entries[i].access {
@@ -502,18 +512,35 @@ static PARAGRAPH: Properties<PARAGRAPH_WRITE_COUNT, 0> = {
         i += 1;
     }
     compact(entries, [])
+}
+
+static PARAGRAPH: Properties<PARAGRAPH_WRITE_COUNT, 0> = insertable(text_entries(
+    PARAGRAPH_PROPS,
+    CHARACTER_KEYS,
+    super::spec::PARAGRAPH_PLAIN.len(),
+    super::text::PARAGRAPH,
+));
+static RUN: Properties<RUN_WRITE_COUNT, 0> = insertable(text_entries(
+    RUN_PROPS,
+    CHARACTER_KEYS,
+    super::spec::RUN_PLAIN.len(),
+    super::text::RUN,
+));
+static COMMENT: Properties<6, 0> = {
+    let mut entries = write_entries::<6>(super::spec::COMMENT_PROPS, &["text", "x", "y"]);
+    let mut i = 1;
+    while i <= 3 {
+        entries[i].access = Access::Set(Setter::Comment(i - 1));
+        i += 1;
+    }
+    insertable(entries)
 };
-static RUN: Properties<RUN_WRITE_COUNT, 0> = compact(
-    text_entries(
-        RUN_PROPS,
-        CHARACTER_KEYS,
-        super::spec::RUN_PLAIN.len(),
-        super::text::RUN,
-    ),
-    [],
-);
-pub(crate) const NOTES_WRITE_TABLE: crate::registry::Table<Setter, NOTES_WRITE_COUNT, 0> =
-    crate::registry::Table::new(write_entries(NOTES_PROPS, NOTES_WRITABLE), []);
+static NOTES: Properties<NOTES_WRITE_COUNT, 0> = insertable(text_entries(
+    NOTES_PROPS,
+    NOTES_WRITABLE,
+    super::spec::NOTES_PLAIN.len(),
+    super::text::NOTES,
+));
 
 pub(crate) static SLIDE_CAPABILITY_PROPS: &[PropSpec] = &SLIDE.specs;
 // Shapes and placeholders share their read and set keys. Only the
@@ -531,7 +558,7 @@ pub(crate) const FRAME_CAPABILITY_PROPS: &[PropSpec] = &FRAME_WRITE_TABLE.readab
 pub(crate) const GROUP_CAPABILITY_PROPS: &[PropSpec] = &GROUP_WRITE_TABLE.readable();
 pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH.specs;
 pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN.specs;
-pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
+pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES.specs;
 
 static CONNECTOR: Properties<20, 1> = {
     use crate::value::LengthSpec;
@@ -616,6 +643,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "run" => RUN_CAPABILITY_PROPS,
         "tc" => &CELL.specs,
         "notes" => NOTES_CAPABILITY_PROPS,
+        "comment" => &COMMENT.specs,
         _ => return None,
     })
 }
@@ -637,6 +665,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "run",
     "tc",
     "notes",
+    "comment",
     "hyperlink",
 ];
 
@@ -647,6 +676,9 @@ pub(crate) const ADDABLE: &[&str] = &[
     "connector",
     "picture",
     "paragraph",
+    "run",
+    "notes",
+    "comment",
     "hyperlink",
     "linebreak",
 ];

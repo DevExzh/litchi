@@ -8,6 +8,7 @@
 //! every other byte and member keeps its source.
 
 mod admission;
+mod comments;
 mod connector;
 mod picture;
 use admission::admit;
@@ -86,6 +87,7 @@ pub(crate) struct Plan {
 #[derive(Debug, Default)]
 struct Values {
     connector: Option<Box<connector::Request>>,
+    comment: [Option<String>; 3],
     text: Option<String>,
     name: Option<String>,
     alt: Option<String>,
@@ -93,6 +95,7 @@ struct Values {
     crop_key: Option<String>,
     link: Option<String>,
     page: litchi_odp::scene::PageSettings,
+    slide: Option<Box<litchi_odp::scene::SlideContent>>,
     geometry: [Option<String>; 4],
     /// Character formatting (paragraphs and runs).
     format: TextPropertyUpdate,
@@ -101,6 +104,7 @@ struct Values {
     z_index: Option<u32>,
     placement: Option<Box<super::placement::Request>>,
     table: Vec<(litchi_odp::scene::TableAttribute, String)>,
+    span: [Option<(u16, String)>; 2],
 }
 
 /// An opaque colour as `#rrggbb`.
@@ -130,6 +134,11 @@ pub(crate) fn set_with_limits<'p, 'v>(
     let nodes = resolve_nodes(file, &target, limits)?;
     if matches!(nodes.as_slice(), [node] if node.element() == Kind::Presentation) {
         return set_presentation(file, &props, limits);
+    }
+    if let [node] = nodes.as_slice()
+        && node.element() == Kind::Comment
+    {
+        return comments::write(node, &props, limits);
     }
     if nodes.iter().any(|node| node.element() == Kind::Hyperlink) {
         let changes = plan_links(file, &nodes, &props)?;
@@ -308,6 +317,31 @@ fn shape_click_change(
     })
 }
 
+fn protected_link(key: &str) -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        "this hyperlink contains unsupported inline content",
+    )
+    .with_format(FileFormat::Odp)
+    .with_property_wire(key)
+}
+
+fn check_link_run(node: &Node<'_>, props: &Props<'_>) -> Result<()> {
+    if let Item::RunLink(at, p, r) | Item::Run(at, p, r) = node.item()
+        && let Some(run) = node
+            .scene()
+            .story(at)
+            .and_then(|s| s.paragraphs().get(*p))
+            .and_then(|p| p.runs().get(*r))
+        && !run.accepts_link_edit()
+    {
+        return Err(protected_link(
+            props.iter().next().map_or("link", |(key, _)| key.as_str()),
+        ));
+    }
+    Ok(())
+}
+
 /// Plan hyperlink sets: a shape's click action, a link run's target and
 /// title.
 fn plan_links(file: &Odp, nodes: &[Node<'_>], props: &Props<'_>) -> Result<Vec<Change>> {
@@ -329,6 +363,7 @@ fn plan_links(file: &Odp, nodes: &[Node<'_>], props: &Props<'_>) -> Result<Vec<C
                 }
             },
             Item::RunLink(story, paragraph, run) => {
+                check_link_run(node, props)?;
                 let href = match values.link.as_deref() {
                     Some(link) if link.eq_ignore_ascii_case("none") => None,
                     Some(link) => {
@@ -375,6 +410,10 @@ pub(crate) fn plan_set(
     let mut plan = Plan::default();
     for node in nodes {
         let mut values = admit(node.file(), Some(node), node.element(), props, limits)?;
+        if values.span.iter().any(Option::is_some) {
+            plan.separate = true;
+            super::table::merge(node, &values.span, nodes.len(), &mut plan)?;
+        }
         if let Item::Object(object, Kind::Connector) = node.item() {
             connector::set(node, object, &mut values, props, &mut plan)?;
         }
@@ -396,7 +435,7 @@ pub(crate) fn plan_set(
                 _ => node.own_story().map(|story| (story, None)),
             };
         }
-        plan_node(node, values, &mut plan, limits).map_err(|error| {
+        plan_node(node, values, &mut plan, limits, props).map_err(|error| {
             if error.property_wire() == Some("link")
                 && let Some((key, _)) = props
                     .iter()
@@ -473,6 +512,7 @@ fn plan_node(
     mut values: Values,
     plan: &mut Plan,
     limits: &SemanticLimits,
+    props: &Props<'_>,
 ) -> Result<()> {
     let text_len = values.text.as_ref().map_or(0, String::len);
     plan.staged = plan.staged.saturating_add(text_len);
@@ -563,7 +603,7 @@ fn plan_node(
                     .ok_or_else(|| {
                         unsupported_target("this ODP shape has no text story to format")
                     })?;
-                format_story(node, &story, None, &values.format, plan)?;
+                format_story(node, &story, None, &values.format, plan, props, limits)?;
             }
             if !values.graphic.is_empty() {
                 plan.changes.push(Change::SetGraphicProperties {
@@ -612,22 +652,19 @@ fn plan_node(
                 });
             }
             if !values.format.is_empty() {
-                format_story(node, story, Some(*paragraph), &values.format, plan)?;
+                format_story(
+                    node,
+                    story,
+                    Some(*paragraph),
+                    &values.format,
+                    plan,
+                    props,
+                    limits,
+                )?;
             }
         },
         Item::Run(story, paragraph, run) => {
             if let Some(text) = values.text {
-                let kind = node
-                    .scene()
-                    .story(story)
-                    .and_then(|story| story.paragraphs().get(*paragraph))
-                    .and_then(|paragraph| paragraph.runs().get(*run))
-                    .map(litchi_odp::scene::Run::kind);
-                if kind == Some(litchi_odp::scene::RunKind::Field) {
-                    return Err(unsupported_target(
-                        "ODP field runs (page numbers, dates) are computed and cannot be set",
-                    ));
-                }
                 plan.changes.push(Change::SetRunText {
                     story: story.clone(),
                     paragraph: *paragraph,
@@ -641,6 +678,7 @@ fn plan_node(
                     .story(story)
                     .and_then(|s| s.paragraphs().get(*paragraph))
                     .and_then(|p| p.runs().get(*run))
+                    && item.kind() != litchi_odp::scene::RunKind::Link
                     && item.has_nested_styles()
                     && node.file().automatic_styles()?.nested_override(
                         node.file().common_styles()?,
@@ -648,9 +686,7 @@ fn plan_node(
                         &values.format,
                     )
                 {
-                    return Err(unsupported_target(
-                        "the ODP run contains nested text styles",
-                    ));
+                    return Err(text::nested_error(node, item, props, limits)?);
                 }
                 plan.changes.push(Change::SetTextProperties {
                     story: story.clone(),
@@ -693,7 +729,7 @@ fn plan_node(
                 });
             }
             if !values.format.is_empty() {
-                format_story(node, &story()?, None, &values.format, plan)?;
+                format_story(node, &story()?, None, &values.format, plan, props, limits)?;
             }
         },
         _ => {
@@ -782,6 +818,8 @@ fn commit_scene(
                 matches!(
                     c,
                     Change::InsertConnector { .. }
+                        | Change::InsertSlide { .. }
+                        | Change::InsertNotes { .. }
                         | Change::InsertStyledTextBox { .. }
                         | Change::SetPageSettings { .. }
                         | Change::SetGraphicProperties { .. }
@@ -876,7 +914,10 @@ pub(crate) fn add_with_limits(
             }
             let count = scene.pages().len();
             let index = insertion_index(file, count, node.placement(), Kind::Slide)?;
-            let insert = [Change::InsertPage { index, page: new_page }];
+            let insert = [match values.slide {
+                Some(content)=>Change::InsertSlide{index,page:new_page,content},
+                None=>Change::InsertPage { index, page: new_page },
+            }];
             let commit = if values.page == Default::default() {
                 commit_changes(file, &insert, limits)?
             } else {
@@ -887,6 +928,15 @@ pub(crate) fn add_with_limits(
                 .with(crate::path::Predicate::Index(Position::new(index)))]);
             Ok((commit, path))
         },
+        (Item::Slide(page), "comment") => {
+            if !matches!(node.placement(),None|Some(Placement::End)){
+                return Err(unsupported_target("comment insertion supports end placement"));
+            }
+            let ordinal=super::node::page_comments(file,*page)?.count();
+            let commit=comments::write(&parent,node.props(),limits)?;
+            Ok((commit,drawing_path(&parent,Kind::Comment,ordinal)))
+        },
+        (Item::Slide(page), "notes") => text::add_notes(&parent, *page, &node, limits),
         (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits, replay),
         (Item::Slide(page), "shape" | "textbox") => {
@@ -991,6 +1041,7 @@ pub(crate) fn add_with_limits(
                 return Err(missing_link());
             };
             super::parts::check_url(&link).map_err(link_refusal)?;
+            check_link_run(&parent,node.props())?;
             let commit = commit_changes(
                 file,
                 &[Change::LinkRun {
@@ -1006,6 +1057,7 @@ pub(crate) fn add_with_limits(
             steps.push(crate::node::PathStep::new("hyperlink"));
             Ok((commit, owned_path(&steps)))
         },
+        (_, "run" | "r") => text::add_run(&parent, &node, limits),
         (Item::Paragraph(story, paragraph), "linebreak" | "br") => {
             if let Some((key, _)) = node.props().iter().next() {
                 return Err(add_property(key.as_str(), "a new ODP line break takes no properties"));
@@ -1025,7 +1077,7 @@ pub(crate) fn add_with_limits(
         },
         _ => Err(Error::new(
             Code::UnsupportedElement,
-            "ODP add supports slides under /, text boxes, pictures and connectors under slides, paragraphs in text stories, hyperlinks on shapes or runs and line breaks in paragraphs",
+            "ODP add supports slides under /, text boxes, pictures and connectors under slides, paragraphs in text stories, hyperlinks on shapes or runs and runs or line breaks in paragraphs",
         )
         .with_format(FileFormat::Odp)),
     }
@@ -1230,21 +1282,24 @@ fn removal(scene: &Scene, node: &Node<'_>) -> Result<(Change, std::ops::Range<us
                 shape.range(),
             )
         },
-        Item::RunLink(story, paragraph, run) => (
-            Change::SetRunLink {
-                story: story.clone(),
-                paragraph: *paragraph,
-                run: *run,
-                href: None,
-                title: None,
-            },
-            scene
-                .story(story)
-                .and_then(|story| story.paragraphs().get(*paragraph))
-                .and_then(|paragraph| paragraph.runs().get(*run))
-                .ok_or_else(missing)?
-                .range(),
-        ),
+        Item::RunLink(story, paragraph, run) => {
+            check_link_run(node, &Props::new())?;
+            (
+                Change::SetRunLink {
+                    story: story.clone(),
+                    paragraph: *paragraph,
+                    run: *run,
+                    href: None,
+                    title: None,
+                },
+                scene
+                    .story(story)
+                    .and_then(|story| story.paragraphs().get(*paragraph))
+                    .and_then(|paragraph| paragraph.runs().get(*run))
+                    .ok_or_else(missing)?
+                    .range(),
+            )
+        },
         Item::LineBreak(story, paragraph, index) => {
             let paragraph_node = scene
                 .story(story)
