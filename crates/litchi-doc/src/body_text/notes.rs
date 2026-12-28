@@ -172,7 +172,7 @@ impl Edit {
             .story_range(slot as usize)
             .map_err(Error::Invalid)?;
         self.refuse_tracked(at, at + 1)?;
-        self.refuse_tracked(origin + from, origin + to)?;
+        self.refuse_erasure(origin + from, origin + to)?;
         self.ensure_operation_capacity()?;
         let mut candidate = self.editor.clone();
         let mut work = Splices::default();

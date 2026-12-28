@@ -164,3 +164,29 @@ fn story_assignments_preserve_deletions() {
         }
     }
 }
+
+#[test]
+fn destructive_story_removal_names_the_deletion() {
+    let file = open_bytes(source("a", "b")).unwrap();
+    for path in STORIES {
+        let err = file
+            .remove(path)
+            .err()
+            .expect("a tracked story was removed");
+        assert!(err.message().contains("tracked"), "{path}: {err}");
+    }
+}
+
+#[test]
+fn native_story_ranges_cannot_erase_a_deletion() {
+    let original = source("a", "b");
+    let package = Package::from_bytes(&original).unwrap();
+    let doc = package.document();
+    for &range in &doc.deleted_ranges()[1..] {
+        let mut edit = package.edit().unwrap();
+        assert!(
+            edit.replace_story_text(range, "erase").is_err(),
+            "{range:?}"
+        );
+    }
+}
