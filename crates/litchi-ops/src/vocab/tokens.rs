@@ -1865,6 +1865,7 @@ pub mod comment {
 
 pub mod connector {
     pub use super::HeadEnd;
+    pub use super::LineCap;
     pub use super::LineDash;
     pub use super::LineJoin;
     pub use super::Shape;

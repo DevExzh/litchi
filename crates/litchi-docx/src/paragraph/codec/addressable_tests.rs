@@ -32,6 +32,19 @@ fn run(text: &str) -> String {
 }
 
 #[test]
+fn only_deletions_and_move_sources_mark_a_run_as_removed() {
+    let xml = ["del", "ins", "moveFrom", "moveTo"]
+        .map(|tag| format!("<w:{tag}>{}</w:{tag}>", run("text")))
+        .concat();
+    let runs = paragraph(&xml).addressable_runs().unwrap();
+    assert!(
+        runs.iter()
+            .map(crate::Run::is_removed)
+            .eq([true, false, true, false])
+    );
+}
+
+#[test]
 fn excluded_runs_follow_officecli() {
     let paragraph = paragraph(&[
         run("plain"),

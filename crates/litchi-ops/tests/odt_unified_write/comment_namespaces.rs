@@ -17,7 +17,7 @@ const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const NOTE: &str = r#"<office:annotation office:name="9"><text:p>Old</text:p></office:annotation>"#;
 const END: &str = r#"<office:annotation-end office:name="9"/>"#;
 
-fn source(body: &str) -> File {
+pub(super) fn source(body: &str) -> File {
     let xml = String::from_utf8(document("", "").to_bytes().unwrap()).unwrap();
     let xml = xml.replace("<office:text>", &format!("<office:text>{body}"));
     open_bytes(xml.replace("<office:document ", &format!(r#"<office:document xmlns:loext="{EXT}" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:x="urn:one" "#)).into_bytes()).unwrap()
@@ -258,4 +258,245 @@ fn original_header_read_and_text_replacement_are_preserved() {
             .contains(header)
     );
     check(&changed, C, &[("text", "new")]);
+}
+
+#[test]
+fn inherited_producer_bindings_cannot_escape_their_scope() {
+    for (start, end, first, last) in [
+        (
+            "<text:p xmlns:y=\"urn:outer\"><text:span xmlns:y=\"urn:inner\">",
+            "</text:span></text:p>",
+            " y:info=\"keep\"",
+            "",
+        ),
+        (
+            "<text:p xmlns:y=\"urn:one\">",
+            "</text:p>",
+            " y:info=\"keep\"",
+            "",
+        ),
+        ("<text:p>", "</text:p>", "", " y:info=\"keep\""),
+    ] {
+        let note = NOTE.replace("office:name=", &format!("{first} office:name="));
+        let close = END.replace("office:name=", &format!("{last} office:name="));
+        for dest in ["", r#" xmlns:y="urn:other""#] {
+            if !last.is_empty() && dest.is_empty() {
+                continue;
+            }
+            let file = source(&format!(
+                "{start}a{note}b{end}<text:p{dest}>c{close}d</text:p>"
+            ));
+            refused(&file, remove(P), "range");
+            refused(&file, remove(Q), "range");
+            refused(
+                &file,
+                set(C, &[("text", "Updated"), ("Done", "true")]),
+                "Done",
+            );
+        }
+    }
+}
+
+#[test]
+fn local_marker_declarations_and_nested_rebindings_are_unusual() {
+    for body in [
+        format!(r#"<text:p>{}</text:p>"#,NOTE.replace("office:name=",r#"xmlns:y="urn:one" office:name="#)),
+        format!(r#"<text:p>{NOTE}{}</text:p>"#, END.replace("office:name=",r#"xmlns:y="urn:one" office:name="#)),
+        format!(r#"<text:p xmlns:y="urn:one"><text:span xmlns:y="urn:two">word</text:span>{NOTE}</text:p>"#),
+        r#"<text:p xmlns:y="urn:one"><office:annotation><text:p><y:extra/></text:p></office:annotation></text:p>"#.into(),
+    ] {
+        let file=source(&body);
+        refused(&file,add(P,"comment",&[("text","Reply"),("done","true")]),"done");
+    }
+}
+
+#[test]
+fn new_replies_do_not_make_the_next_edit_unusual() {
+    let file = document("", "<text:p>word</text:p>");
+    let mut current = file.clone();
+    for item in [
+        add(P, "comment", &[("text", "hello"), ("done", "true")]),
+        add(P, "comment", &[("text", "reply"), ("parentId", "1")]),
+        set(C, &[("done", "false")]),
+    ] {
+        let done = current.batch(&[item], BatchMode::Atomic).unwrap();
+        assert_eq!(
+            done.patch()
+                .inverse()
+                .apply(done.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            current.to_bytes().unwrap()
+        );
+        current = open_bytes(done.file().to_bytes().unwrap()).unwrap();
+    }
+    let raw = String::from_utf8(current.to_bytes().unwrap()).unwrap();
+    assert!(raw.contains("<office:text xmlns:loext="));
+    check(&current, "/body/p[1]/comment[2]", &[("parentId", "1")]);
+}
+
+#[test]
+fn ordered_range_moves_use_the_original_paragraph_bytes() {
+    let a = "<text:p>Intro</text:p>";
+    let b = &format!("<text:p>A{NOTE}B</text:p>");
+    let c = "<text:p>middle</text:p>";
+    let d = &format!("<text:p>C{END}D</text:p>");
+    let last = r#"<text:p xmlns:loext="urn:foreign">elsewhere</text:p>"#;
+    let original = source(&format!("{a}{b}{c}{d}{last}"));
+    for (path, index, order) in [
+        (Q, 0, [b.as_str(), a, c, d.as_str()]),
+        (Q, 2, [a, c, b, d]),
+        ("/body/p[4]", 2, [a, b, d, c]),
+    ] {
+        let mut item = BatchItem::new("move");
+        item.path = Some(path.into());
+        item.index = Some(index);
+        let expected = source(&format!("{}{last}", order.join("")));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = original.batch([&item], mode).unwrap();
+            assert_eq!(
+                commit.file().to_bytes().unwrap(),
+                expected.to_bytes().unwrap()
+            );
+        }
+    }
+    let mut reversed = BatchItem::new("move");
+    reversed.path = Some(Q.into());
+    reversed.index = Some(4);
+    refused(&original, reversed, "range");
+}
+
+#[test]
+fn moving_a_fragment_cannot_drop_a_marker_binding() {
+    let file = source(&format!(
+        r#"<text:p xmlns:y="urn:producer">a{}b</text:p><text:p>c</text:p>"#,
+        NOTE.replace("office:name=", r#"y:flag="keep" office:name="#)
+    ));
+    let mut item = BatchItem::new("move");
+    item.path = Some(C.into());
+    item.to = Some(Q.into());
+    item.index = Some(0);
+    refused(&file, item, "range");
+}
+
+// These small substitutions are the complete changes made by the original
+// CLI on the flat document. Compare the entire output, including the part
+// around the edit and the locally declared prefixes.
+#[test]
+fn unusual_documents_keep_original_commands_and_errors() {
+    let point = "<office:annotation><text:p>Old</text:p></office:annotation>";
+    let first = format!("<text:p>A{point}</text:p>");
+    let second = "<text:p>B</text:p>";
+    let mut move_note = BatchItem::new("move");
+    move_note.path = Some(C.into());
+    move_note.to = Some(Q.into());
+    let mut move_p = BatchItem::new("move");
+    move_p.path = Some(Q.into());
+    move_p.index = Some(0);
+    let mut swap = BatchItem::new("swap");
+    swap.path = Some(P.into());
+    swap.path2 = Some(Q.into());
+    let added =
+        "<office:annotation><dc:creator>Ed</dc:creator><text:p>C</text:p></office:annotation>";
+    let original = format!("{first}{second}");
+    let replace = "<office:annotation><text:p>C</text:p></office:annotation>";
+    let cases = [
+        (
+            add(P, "comment", &[("text", "C"), ("author", "Ed")]),
+            original.replace(point, &format!("{point}{added}")),
+        ),
+        (set(C, &[("text", "C")]), original.replace(point, replace)),
+        (remove(C), original.replace(point, "")),
+        (
+            move_note,
+            format!("<text:p>A</text:p><text:p>B{point}</text:p>"),
+        ),
+        (remove(Q), first.clone()),
+        (move_p, format!("{second}{first}")),
+        (swap, format!("{second}{first}")),
+        (set(P, &[("text", "C")]), original.replace(">A<", ">C<")),
+        (
+            set(C, &[("text", "first\nsecond")]),
+            original.replace("Old", "first<text:line-break/>second"),
+        ),
+    ];
+    let controls = "OfficeCLI text controls are not integrated for this command target";
+    let errors = [
+        (add(P, "comment", &[("text", "first\nsecond")]), controls),
+        (add(P, "comment", &[("text", "first\rsecond")]), controls),
+        (add(P, "comment", &[("text", "first\u{b}second")]), controls),
+        (
+            add("/body", "toc", &[("title", "X")]),
+            "this ODT element cannot be added",
+        ),
+        (remove("/toc[1]"), "requested toc was not found at byte 1"),
+        (
+            set("/toc[1]", &[("title", "X")]),
+            "requested toc was not found at byte 1",
+        ),
+    ];
+    for mask in 0..64 {
+        let mut suffix = format!(r#"<text:p xmlns:x="urn:local-{mask}""#);
+        for (i, key) in ["office", "loext", "dc", "meta", "style", "fo"]
+            .iter()
+            .enumerate()
+        {
+            if mask & (1 << i) != 0 {
+                suffix.push_str(&format!(r#" xmlns:{key}="urn:other-{key}""#));
+            }
+        }
+        suffix.push_str(">E</text:p>");
+        let file = source(&format!("{original}{suffix}"));
+        let bytes = file.to_bytes().unwrap();
+        let xml = std::str::from_utf8(&bytes).unwrap();
+        for (item, changed) in &cases {
+            let commit = file.apply(item).unwrap();
+            assert!(commit.value().warnings.is_empty());
+            assert_eq!(
+                commit.file().to_bytes().unwrap(),
+                xml.replace(&original, changed).as_bytes(),
+                "{mask} {item:?}"
+            );
+        }
+        let append = add("/body", "paragraph", &[("text", "C")]);
+        let copy = file.apply(&append).unwrap();
+        assert_eq!(
+            copy.file().to_bytes().unwrap(),
+            xml.replace("</office:text>", "<text:p>C</text:p></office:text>")
+                .as_bytes()
+        );
+        let page = set(Q, &[("pageBreakBefore", "true")]);
+        let style = r#"<office:automatic-styles><style:style style:name="litchi_P1" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style></office:automatic-styles>"#;
+        let expected = xml
+            .replace("<office:automatic-styles/>", style)
+            .replace(second, r#"<text:p text:style-name="litchi_P1">B</text:p>"#);
+        assert_eq!(
+            file.apply(&page).unwrap().file().to_bytes().unwrap(),
+            expected.as_bytes()
+        );
+        for (item, expected) in &errors {
+            let error = file.apply(item).unwrap_err();
+            assert_eq!(error.message(), *expected);
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn unavailable_fields_precede_the_legacy_control_check() {
+    let file = source(r#"<text:p xmlns:x="urn:other">a</text:p>"#);
+    for values in [
+        [("text", "a\rb"), ("DoNE", "true")],
+        [("DoNE", "true"), ("text", "a\rb")],
+    ] {
+        refused(&file, add(P, "comment", &values), "DoNE");
+    }
+    let ordinary = source("<text:p>test</text:p>");
+    for text in ["a\nb", "a\rb", "a\u{b}b"] {
+        let result = ordinary
+            .apply(add(P, "comment", &[("text", text)]))
+            .unwrap();
+        check(result.file(), C, &[("text", "a\nb")]);
+    }
 }

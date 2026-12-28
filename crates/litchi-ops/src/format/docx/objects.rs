@@ -17,13 +17,37 @@ use std::sync::Arc;
 
 static REVIEW_ACTION: crate::value::Tokens =
     crate::value::Tokens::new("revision action", &["accept", "reject"], &[]);
+const fn read(name: &'static str, ty: ValueType) -> crate::registry::Entry<()> {
+    crate::registry::Entry::read(PropSpec::new(name, ty))
+}
+
 crate::registry::registry! {
     pub(super) REVISION_PROPS, REVISION_REGISTRY: () {
-        crate::registry::Entry::read(PropSpec::new("type", ValueType::Text)),
-        crate::registry::Entry::read(PropSpec::new("author", ValueType::Text)),
-        crate::registry::Entry::read(PropSpec::new("date", ValueType::Text)),
-        crate::registry::Entry::read(PropSpec::new("id", ValueType::Int)),
-        crate::registry::Entry::read(PropSpec::new("text", ValueType::Text)),
+        read("type", ValueType::Text),
+        read("author", ValueType::Text),
+        read("date", ValueType::Text),
+        read("id", ValueType::Int),
+        read("text", ValueType::Text),
+        read("nativePath", ValueType::Text),
+        read("revision.beforeLost", ValueType::Bool),
+        read("paraMarkDel.author", ValueType::Text),
+        read("paraMarkDel.date", ValueType::Text),
+        read("paraMarkDel.id", ValueType::Int),
+        read("paraMarkIns.author", ValueType::Text),
+        read("paraMarkIns.date", ValueType::Text),
+        read("paraMarkIns.id", ValueType::Int),
+        read("sectPrChange.author", ValueType::Text),
+        read("sectPrChange.date", ValueType::Text),
+        read("sectPrChange.id", ValueType::Text),
+        read("tblPrChange.author", ValueType::Text),
+        read("tblPrChange.date", ValueType::Text),
+        read("tblPrChange.id", ValueType::Text),
+        read("tcPrChange.author", ValueType::Text),
+        read("tcPrChange.date", ValueType::Text),
+        read("tcPrChange.id", ValueType::Text),
+        read("trPrChange.author", ValueType::Text),
+        read("trPrChange.date", ValueType::Text),
+        read("trPrChange.id", ValueType::Text),
         {
             let mut spec = PropSpec::new("action", ValueType::Token(&REVIEW_ACTION));
             spec.access.get = false;
@@ -44,6 +68,16 @@ pub(super) fn revision_type(rev: &Revision) -> &'static str {
         R::MoveTo | R::ParagraphMarkMoveTo => "moveTo",
         R::Unknown => "unknown",
         _ => "format",
+    }
+}
+
+pub(super) fn matches_identity(rev: &Revision, key: &str, value: &str) -> bool {
+    if key.eq_ignore_ascii_case("id") {
+        rev.id() == value
+    } else if key.eq_ignore_ascii_case("type") {
+        revision_type(rev).eq_ignore_ascii_case(value)
+    } else {
+        key.eq_ignore_ascii_case("author") && rev.author() == Some(value)
     }
 }
 
@@ -114,7 +148,45 @@ pub(super) fn value(mark: &MarkValue, index: usize) -> Option<NodeValue<'static>
             "date" => rev.date().map(text),
             "text" => Some(text(rev.text())),
             "id" => rev.id().parse().ok().map(NodeValue::Int),
-            _ => None,
+            "nativePath" => rev.native_path().map(text),
+            "revision.beforeLost" => rev
+                .has_previous_formatting()
+                .then_some(NodeValue::Bool(true)),
+            _ => {
+                use super::spec::index_of;
+                use RevisionType as R;
+                // Each marker contributes an adjacent author, date and ID triple.
+                let owner = match rev.revision_type() {
+                    R::ParagraphMarkInsert => {
+                        const { index_of(REVISION_PROPS, "paraMarkIns.author") }
+                    },
+                    R::ParagraphMarkDelete => {
+                        const { index_of(REVISION_PROPS, "paraMarkDel.author") }
+                    },
+                    R::SectionPropertiesChange => {
+                        const { index_of(REVISION_PROPS, "sectPrChange.author") }
+                    },
+                    R::TablePropertiesChange => {
+                        const { index_of(REVISION_PROPS, "tblPrChange.author") }
+                    },
+                    R::RowPropertiesChange => {
+                        const { index_of(REVISION_PROPS, "trPrChange.author") }
+                    },
+                    R::CellPropertiesChange => {
+                        const { index_of(REVISION_PROPS, "tcPrChange.author") }
+                    },
+                    _ => return None,
+                };
+                match index.checked_sub(owner)? {
+                    0 => rev.author().map(text),
+                    1 => rev.date().map(text),
+                    2 if matches!(REVISION_PROPS[index].ty, ValueType::Int) => {
+                        rev.id().parse().ok().map(NodeValue::Int)
+                    },
+                    2 => Some(text(rev.id())),
+                    _ => None,
+                }
+            },
         },
         MarkValue::Shape(shape) => match SHAPE_PROPS.get(index)?.name {
             "name" => Some(text(shape.name())),

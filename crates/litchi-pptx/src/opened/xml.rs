@@ -1,5 +1,6 @@
 //! Namespace-aware, range-preserving XML edits for the transaction root.
 
+mod alternate;
 mod empty_slides;
 mod single_text;
 use super::text_format::paragraphs;
@@ -1105,6 +1106,41 @@ pub(crate) fn insert_slide_binding<'a, I>(
 where
     I: ExactSizeIterator<Item = (u32, &'a str)>,
 {
+    insert_bindings(xml, current, position, id, relationship_id, &[])
+}
+
+pub(super) fn insert_copies(
+    xml: &[u8],
+    current: &[Slide],
+    position: usize,
+    additions: &[(u32, String)],
+) -> Result<Vec<u8>> {
+    let ((id, rid), rest) = additions
+        .split_first()
+        .ok_or_else(|| invalid("empty slide insertion"))?;
+    insert_bindings(
+        xml,
+        current
+            .iter()
+            .map(|slide| (slide.id, slide.relationship_id.as_str())),
+        position,
+        *id,
+        rid,
+        rest,
+    )
+}
+
+fn insert_bindings<'a, I>(
+    xml: &[u8],
+    current: I,
+    position: usize,
+    id: u32,
+    relationship_id: &str,
+    extra: &[(u32, String)],
+) -> Result<Vec<u8>>
+where
+    I: ExactSizeIterator<Item = (u32, &'a str)>,
+{
     // Insertion callers allocate new relationship IDs using the native authoring
     // grammar. Bound and validate them before copying bytes into an attribute.
     if relationship_id.len() > crate::media_parts::MAX_STRING_BYTES {
@@ -1194,21 +1230,25 @@ where
             resource: "opened-presentation inserted slide entry",
             source,
         })?;
-    fragment.push(b'<');
-    fragment.extend_from_slice(element_name);
-    append_namespace_binding(&mut fragment, element_name, element_namespace)?;
-    append_namespace_binding(
-        &mut fragment,
-        relationship_attribute_name,
-        relationship_namespace,
-    )?;
-    fragment.extend_from_slice(b" id=\"");
-    fragment.extend_from_slice(id.to_string().as_bytes());
-    fragment.extend_from_slice(b"\" ");
-    fragment.extend_from_slice(relationship_attribute_name);
-    fragment.extend_from_slice(b"=\"");
-    fragment.extend_from_slice(relationship_id.as_bytes());
-    fragment.extend_from_slice(b"\"/>");
+    for (id, relationship_id) in std::iter::once((id, relationship_id))
+        .chain(extra.iter().map(|(id, rid)| (*id, rid.as_str())))
+    {
+        fragment.push(b'<');
+        fragment.extend_from_slice(element_name);
+        append_namespace_binding(&mut fragment, element_name, element_namespace)?;
+        append_namespace_binding(
+            &mut fragment,
+            relationship_attribute_name,
+            relationship_namespace,
+        )?;
+        fragment.extend_from_slice(b" id=\"");
+        fragment.extend_from_slice(id.to_string().as_bytes());
+        fragment.extend_from_slice(b"\" ");
+        fragment.extend_from_slice(relationship_attribute_name);
+        fragment.extend_from_slice(b"=\"");
+        fragment.extend_from_slice(relationship_id.as_bytes());
+        fragment.extend_from_slice(b"\"/>");
+    }
     let output_len = xml
         .len()
         .checked_add(fragment.len())
@@ -2260,7 +2300,7 @@ pub(crate) fn strip_appended_text_boxes_with_limits(
 /// raw-fragment operation.
 pub(super) fn plain_transfer(
     source: &[u8],
-    selected: impl Iterator<Item = Range<usize>>,
+    selected: &mut dyn Iterator<Item = Range<usize>>,
     destination: &[u8],
 ) -> bool {
     matches!(
@@ -2364,6 +2404,7 @@ pub(crate) fn remap_shape_fragment(
     let mut output = Vec::with_capacity(source.len());
     let mut depth = 0usize;
     let mut roots = 0usize;
+    let mut branches = alternate::Branches::default();
     let mut remap = ShapeRemap {
         self_contained,
         root_source_id,
@@ -2384,6 +2425,12 @@ pub(crate) fn remap_shape_fragment(
                 depth = depth
                     .checked_add(1)
                     .ok_or_else(|| invalid("opened-presentation shape depth overflow"))?;
+                branches.start(
+                    depth,
+                    reader.resolver(),
+                    &element,
+                    &mut remap.written_shape_ids,
+                );
                 write_remapped_shape_start(
                     &mut output,
                     &element,
@@ -2407,6 +2454,7 @@ pub(crate) fn remap_shape_fragment(
                 )?;
             },
             Event::End(element) => {
+                branches.end(depth, &mut remap.written_shape_ids)?;
                 depth = depth
                     .checked_sub(1)
                     .ok_or_else(|| invalid("opened-presentation shape depth underflow"))?;
@@ -2894,7 +2942,8 @@ fn write_remapped_shape_start(
                     if prefix.as_slice() == b"r"
                         || remap.relationships.contains_key(decoded.as_str())
             );
-            if is_relationship_namespace || is_inherited_relationship_alias {
+            if (is_relationship_namespace || is_inherited_relationship_alias) && !decoded.is_empty()
+            {
                 remap
                     .relationships
                     .get(decoded.as_str())
@@ -3466,33 +3515,19 @@ fn is_drawing(namespace: &ResolveResult<'_>) -> bool {
 
 /// Whether the selected raw shape starts inside an alternate-content element.
 pub(super) fn inside_alternate_content(xml: &[u8], shape_start: usize) -> Result<bool> {
-    let mut reader = NsReader::from_reader(xml);
-    let origin = ReaderOrigin::of(xml);
-    while position(&reader, origin)? < shape_start {
-        let (namespace, event) = reader
-            .read_resolved_event()
-            .map_err(|e| Error::Xml(e.to_string()))?;
-        match event {
-            Event::Start(tag)
-                if matches!(
-                    namespace,
-                    ResolveResult::Bound(Namespace(
-                        b"http://schemas.openxmlformats.org/markup-compatibility/2006"
-                    ))
-                ) && tag.local_name().as_ref() == b"AlternateContent" =>
-            {
-                reader
-                    .read_to_end(tag.name())
-                    .map_err(|e| Error::Xml(e.to_string()))?;
-                if position(&reader, origin)? > shape_start {
-                    return Ok(true);
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    Ok(false)
+    Ok(alternate::enclosing(xml, shape_start)?.is_some())
+}
+
+pub(super) fn alternate_error() -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "copy_drawing",
+        "mc:AlternateContent branches cannot be copied with a consistent drawing identity",
+    )
+}
+
+pub(super) fn drawing_span(xml: &[u8], span: Range<usize>) -> Result<Range<usize>> {
+    Ok(alternate::enclosing(xml, span.start)?.unwrap_or(span))
 }
 
 pub(super) fn is_presentation_namespace(namespace: &ResolveResult<'_>) -> bool {

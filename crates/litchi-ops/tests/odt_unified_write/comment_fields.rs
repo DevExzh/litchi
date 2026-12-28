@@ -10,12 +10,9 @@ const C: &str = "/body/p[1]/comment[1]";
 const EXT: &str = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
 
 fn comment(attributes: &str, header: &str) -> File {
-    document(
-        "",
-        &format!(
-            r#"<text:p xmlns:loext="{EXT}" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><office:annotation office:name="1" {attributes}>{header}<text:p>note</text:p></office:annotation>kept</text:p>"#
-        ),
-    )
+    super::comment_namespaces::source(&format!(
+        r#"<text:p><office:annotation office:name="1" {attributes}>{header}<text:p>note</text:p></office:annotation>kept</text:p>"#
+    ))
 }
 
 #[test]
@@ -28,15 +25,7 @@ fn state_updates_the_bound_attribute() {
         let file = comment(&attr, "");
         let file = if attr.contains("xmlns:l=") {
             let xml = String::from_utf8(file.to_bytes().unwrap()).unwrap();
-            super::open_bytes(
-                xml.replace("xmlns:loext=", "xmlns:l=")
-                    .replace(
-                        "<office:document ",
-                        &format!(r#"<office:document xmlns:l="{EXT}" "#),
-                    )
-                    .into_bytes(),
-            )
-            .unwrap()
+            super::open_bytes(xml.replace("xmlns:loext=", "xmlns:l=").into_bytes()).unwrap()
         } else {
             file
         };

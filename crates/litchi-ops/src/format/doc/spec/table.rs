@@ -1,31 +1,35 @@
 //! Property vocabulary for DOC tables, rows and cells.
 
 use super::{
-    ColorContext, MERGE, PropSpec, READ_SET, SET_ONLY, SPACING, Tokens, ValueType, prop, read,
+    ADD_ONLY, ColorContext, MERGE, PropSpec, READ_ADD, READ_SET, READ_SET_ADD, SET_ADD_ONLY,
+    SET_ONLY, SPACING, Tokens, ValueType, prop, read,
 };
 
+static LAYOUT: Tokens = Tokens::new("table layout", &["fixed", "autofit"], &[]);
 static TABLE_ALIGNMENT: Tokens = Tokens::new("alignment", &["left", "center", "right"], &[]);
 static TABLE_VERTICAL: Tokens = Tokens::new("vertical", &["top", "center", "bottom"], &[]);
 static TABLE_FLOW: Tokens = Tokens::new("flow", &["lrTb", "tbRl", "btLr"], &[]);
 
 /// Table properties in node and setter index order.
 pub(crate) static TABLE_PROPS: &[PropSpec] = &[
-    read("rows", ValueType::Int),
-    read("cols", ValueType::Int),
-    prop("width", ValueType::Text, READ_SET),
-    prop("align", ValueType::Token(&TABLE_ALIGNMENT), READ_SET),
-    prop("indent", ValueType::Text, READ_SET),
-    prop("colWidths", ValueType::Text, SET_ONLY),
-    prop("cellSpacing", ValueType::Int, READ_SET),
-    prop("padding", ValueType::Length(SPACING), SET_ONLY),
+    prop("rows", ValueType::Int, READ_ADD),
+    prop("cols", ValueType::Int, READ_ADD),
+    prop("width", ValueType::Text, READ_SET_ADD),
+    prop("align", ValueType::Token(&TABLE_ALIGNMENT), READ_SET_ADD),
+    prop("indent", ValueType::Text, READ_SET_ADD),
+    prop("colWidths", ValueType::Text, READ_SET_ADD),
+    prop("cellSpacing", ValueType::Int, READ_SET_ADD),
+    prop("padding", ValueType::Length(SPACING), SET_ADD_ONLY),
     prop("style", ValueType::Text, SET_ONLY),
-    prop("border.all", ValueType::Text, SET_ONLY),
-    prop("border.top", ValueType::Text, SET_ONLY),
-    prop("border.left", ValueType::Text, SET_ONLY),
-    prop("border.bottom", ValueType::Text, SET_ONLY),
-    prop("border.right", ValueType::Text, SET_ONLY),
-    prop("border.horizontal", ValueType::Text, SET_ONLY),
-    prop("border.vertical", ValueType::Text, SET_ONLY),
+    prop("border.all", ValueType::Text, SET_ADD_ONLY),
+    prop("border.top", ValueType::Text, SET_ADD_ONLY),
+    prop("border.left", ValueType::Text, SET_ADD_ONLY),
+    prop("border.bottom", ValueType::Text, SET_ADD_ONLY),
+    prop("border.right", ValueType::Text, SET_ADD_ONLY),
+    prop("border.horizontal", ValueType::Text, SET_ADD_ONLY),
+    prop("border.vertical", ValueType::Text, SET_ADD_ONLY),
+    prop("data", ValueType::Text, ADD_ONLY),
+    prop("layout", ValueType::Token(&LAYOUT), READ_SET_ADD),
 ];
 
 static HEIGHT_RULE: Tokens = Tokens::new("height rule", &["auto", "exact", "atLeast"], &[]);

@@ -1,0 +1,273 @@
+//! Selection, snapshot metadata and review on both document owners.
+
+use super::{REV, doc_xml, open, put, reopened, values};
+use crate::{Code, Props};
+
+const DATE: &str = "2026-03-02T05:06:00Z";
+
+fn marker(name: &str, id: u32, before: &str) -> String {
+    format!(r#"<w:{name} w:id="{id}" w:author="Ada" w:date="{DATE}">{before}</w:{name}>"#)
+}
+
+#[test]
+fn marker_paths_count_siblings_and_target_only_the_selected_change() {
+    let body = format!("<w:p/><w:p>{REV}{REV}</w:p><w:sectPr/>");
+    for eager in [false, true] {
+        let file = open(&body, eager);
+        let path = "/body/p[2]/ins[2]";
+        assert_eq!(values(&file, "/revision[3]")["nativePath"], path);
+        assert_eq!(
+            file.query("revision[@type=del][@author=Bob]")
+                .unwrap()
+                .count(),
+            2
+        );
+        let one = reopened(&put(&file, path, "revision.action", "reject"));
+        assert_eq!(one.query("revision").unwrap().count(), 3);
+        assert_eq!(one.text().unwrap().trim(), "new");
+        assert_eq!(
+            values(&one, "/revision[1]")["nativePath"],
+            "/body/p[2]/ins[1]"
+        );
+        assert_eq!(
+            values(&one, "/revision[3]")["nativePath"],
+            "/body/p[2]/del[2]"
+        );
+        for path in [
+            "/revision[@author=Bob]",
+            "/revision[@id=9]",
+            "/revision[@type=del]",
+        ] {
+            let commit = file
+                .edit(|tx| tx.set(path, Props::from_wire([("revision.action", "reject")])))
+                .unwrap();
+            let result = reopened(commit.file());
+            assert_eq!(result.text().unwrap().trim(), "newoldnewold");
+            assert_eq!(result.query("revision").unwrap().count(), 2);
+            assert_eq!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(commit.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+        }
+        let err = file
+            .set(
+                "/revision[@author=Nobody]",
+                Props::from_wire([("action", "reject")]),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::PathNotFound);
+    }
+}
+
+#[test]
+fn structural_metadata_preserves_owner_identity_and_previous_formatting() {
+    let body = format!(
+        "<w:p><w:pPr><w:rPr>{}</w:rPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p>
+         <w:p><w:pPr><w:rPr>{}</w:rPr></w:pPr><w:r><w:t>B</w:t></w:r></w:p><w:p/>
+         <w:tbl><w:tblPr>{}</w:tblPr><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid>
+         <w:tr><w:trPr>{}</w:trPr><w:tc><w:tcPr>{}</w:tcPr><w:p/></w:tc></w:tr></w:tbl>
+         <w:sectPr>{}</w:sectPr>",
+        marker("ins", 1, ""),
+        marker("del", 2, ""),
+        marker(
+            "tblPrChange",
+            3,
+            r#"<w:tblPr><w:jc w:val="right"/></w:tblPr>"#
+        ),
+        marker(
+            "trPrChange",
+            4,
+            r#"<w:trPr><w:trHeight w:val="400"/></w:trPr>"#
+        ),
+        marker(
+            "tcPrChange",
+            5,
+            r#"<w:tcPr><w:vAlign w:val="bottom"/></w:tcPr>"#
+        ),
+        marker(
+            "sectPrChange",
+            6,
+            r#"<w:sectPr><w:pgSz w:w="10800" w:h="15840"/></w:sectPr>"#
+        ),
+    );
+    for eager in [false, true] {
+        let file = open(&body, eager);
+        for (index, (name, path)) in [
+            ("paraMarkIns", "/body/p[1]/pPr[1]/rPr[1]/ins[1]"),
+            ("paraMarkDel", "/body/p[2]/pPr[1]/rPr[1]/del[1]"),
+            ("tblPrChange", "/body/tbl[1]/tblPr[1]/tblPrChange[1]"),
+            ("trPrChange", "/body/tbl[1]/tr[1]/trPr[1]/trPrChange[1]"),
+            (
+                "tcPrChange",
+                "/body/tbl[1]/tr[1]/tc[1]/tcPr[1]/tcPrChange[1]",
+            ),
+            ("sectPrChange", "/body/sectPr[1]/sectPrChange[1]"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = index + 1;
+            let props = values(&file, &format!("/revision[{id}]"));
+            assert_eq!(props["nativePath"], path);
+            assert_eq!(props[&format!("{name}.author")], "Ada");
+            assert_eq!(props[&format!("{name}.date")], DATE);
+            assert_eq!(props[&format!("{name}.id")], id.to_string());
+            assert_eq!(props.contains_key("revision.beforeLost"), id > 2);
+            for action in ["accept", "reject"] {
+                let output = reopened(&put(&file, path, "revision.action", action));
+                assert_eq!(output.query("revision").unwrap().count(), 5);
+                assert!(
+                    output
+                        .find(&format!("/revision[@id={id}]"))
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+        assert_eq!(
+            file.query("revision[revision.beforeLost=true]")
+                .unwrap()
+                .count(),
+            4
+        );
+        let group = reopened(&put(
+            &file,
+            "/revision[@author=Ada][@type=format]",
+            "action",
+            "reject",
+        ));
+        assert_eq!(group.query("revision").unwrap().count(), 2);
+        let restored = doc_xml(&group);
+        for expected in ["right", "trHeight", "bottom", "10800"] {
+            assert!(restored.contains(expected), "{restored}");
+        }
+    }
+}
+
+#[test]
+fn review_actions_are_unique_and_read_only_keys_keep_the_callers_spelling() {
+    let file = open(&format!("<w:p>{REV}</w:p>"), false);
+    let mut actions = [("action", "accept"), ("revision.action", "reject")];
+    for _ in 0..2 {
+        let err = file
+            .set("/revision", Props::from_wire(actions))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        actions.reverse();
+    }
+    for key in ["NATIVEpath", "revision.beforeLost", "revision.author"] {
+        let err = file
+            .set(
+                "/revision",
+                Props::from_wire([(key, "x"), ("action", "accept")]),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn native_paths_in_reads_and_transactions_use_the_current_document() {
+    for eager in [true, false] {
+        let file = open(&format!("<w:p>{REV}</w:p>"), eager);
+        let path = "/body/p[1]/ins[1]";
+        assert_eq!(values(&file, path), values(&file, "/revision[1]"));
+        let reviewed = file
+            .edit(|tx| tx.set(path, Props::from_wire([("revision.action", "accept")])))
+            .unwrap();
+        assert!(reviewed.file().find(path).unwrap().is_none());
+        assert_eq!(reviewed.file().query("revision").unwrap().count(), 1);
+        assert_eq!(
+            reviewed
+                .patch()
+                .inverse()
+                .apply(reviewed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn repeated_ids_never_group_independent_insertions_or_deletions() {
+    let body = format!(
+        r#"<w:p><w:ins w:id="0" w:author="Ada" w:date="{DATE}"><w:r><w:t>A</w:t></w:r></w:ins>
+        <w:ins w:id="0" w:author="Ada" w:date="2026-03-03T00:00:00Z"><w:r><w:t>B</w:t></w:r></w:ins>
+        <w:del w:id="0" w:author="Ada" w:date="2026-03-04T00:00:00Z"><w:r><w:delText>C</w:delText></w:r></w:del>
+        <w:del w:id="0" w:author="Bob"><w:r><w:delText>D</w:delText></w:r></w:del></w:p>"#
+    );
+    for eager in [false, true] {
+        let file = open(&body, eager);
+        for (path, count, accepted, rejected) in [
+            ("/revision[@author=Ada]", 1, "AB", "C"),
+            ("/revision[@type=ins]", 2, "AB", ""),
+            ("/revision[@type=del]", 2, "AB", "ABCD"),
+            ("/revision[@id=0]", 0, "AB", "CD"),
+            ("/revision", 0, "AB", "CD"),
+        ] {
+            for (action, text) in [("accept", accepted), ("reject", rejected)] {
+                let after = reopened(&put(&file, path, "action", action));
+                assert_eq!(after.query("revision").unwrap().count(), count, "{path}");
+                assert_eq!(after.text().unwrap(), text, "{path}");
+            }
+        }
+    }
+}
+
+#[test]
+fn contradictory_move_metadata_names_both_sides() {
+    let body = format!(
+        r#"<w:p><w:moveFromRangeStart w:id="1" w:author="A" w:date="{DATE}" w:name="pair"/>
+        <w:moveFrom w:id="0" w:author="A"><w:r><w:delText>from</w:delText></w:r></w:moveFrom>
+        <w:moveFromRangeEnd w:id="1"/><w:moveToRangeStart w:id="2" w:author="B" w:date="{DATE}" w:name="pair"/>
+        <w:moveTo w:id="0" w:author="B"><w:r><w:t>to</w:t></w:r></w:moveTo>
+        <w:moveToRangeEnd w:id="2"/></w:p>"#
+    );
+    let file = open(&body, false);
+    for path in ["/revision", "/revision[@author=A]", "/revision[@id=0]"] {
+        let err = file
+            .set(path, Props::from_wire([("action", "accept")]))
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert!(
+            err.message().contains("moveFrom") && err.message().contains("moveTo"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn author_filter_and_review_select_the_same_names() {
+    let file = open(
+        &format!("<w:p>{REV}{}</w:p>", REV.replace("Ada", "ada")),
+        false,
+    );
+    let selector = "revision[@author=ADA][@type=ins]";
+    assert_eq!(file.query(selector).unwrap().count(), 2);
+    let after = put(&file, &format!("/{selector}"), "action", "reject");
+    assert_eq!(after.query("revision").unwrap().count(), 2);
+    assert!(after.text().unwrap().is_empty());
+}
+
+#[test]
+fn matching_review_actions_can_be_repeated() {
+    let file = open(&format!("<w:p>{REV}</w:p>"), false);
+    for first in ["action", "revision.action"] {
+        for second in ["action", "revision.action"] {
+            for (action, expected) in [("accept", "new"), ("reject", "old")] {
+                let props = Props::from_wire([(first, action), (second, action)]);
+                let result = file.set("/revision", props).unwrap();
+                assert_eq!(result.text().unwrap(), expected);
+            }
+        }
+    }
+}

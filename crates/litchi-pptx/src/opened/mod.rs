@@ -29,6 +29,7 @@ mod text_format;
 mod transaction;
 #[doc(hidden)]
 pub use transaction::shape_batch::{ShapeAddition, ShapeBatch};
+pub(crate) use transaction::transfer::{Mode as TransferMode, Transfer};
 mod xml;
 
 #[cfg(test)]
