@@ -2640,6 +2640,22 @@ impl<'a> Props<'a> {
                     facts.transition.as_ref()?.after()?.get(),
                 ))),
                 SlideKey::AdvanceClick => Some(Value::Bool(facts.transition.as_ref()?.click())),
+                SlideKey::TransitionDuration => facts
+                    .transition
+                    .as_ref()?
+                    .declared_duration()?
+                    .as_str()
+                    .parse()
+                    .ok()
+                    .map(Value::Int),
+                SlideKey::TransitionSpeed => {
+                    facts.transition.as_ref()?.speed_token().map(Value::Token)
+                },
+                SlideKey::MorphMode => facts
+                    .transition
+                    .as_ref()?
+                    .morph_mode()
+                    .map(|s| Value::Text(Cow::Borrowed(s))),
                 SlideKey::Layout => facts
                     .layout
                     .as_deref()

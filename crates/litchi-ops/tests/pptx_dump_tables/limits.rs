@@ -159,16 +159,16 @@ fn a_failing_slide_jump_only_leaves_out_the_tables_beyond_the_limit() {
     assert!(commit.file().get("/slide[1]/table[2]").is_ok());
 }
 
-/// An atomic replay adds adjacent boxes without a link at once. Best effort
-/// reads the slide, and retains it, for each box. An equal table behind the
-/// boxes costs less and is the one to keep.
+/// Both modes add consecutive unlinked boxes together. When individual
+/// linked boxes fill the history, the table behind them still fits.
 #[test]
 fn tables_ahead_of_many_boxes_replay_in_both_modes() {
-    for (linked, plain, length, kept) in [
-        (20, 20, 50, true),
-        (25, 25, 50, false),
-        (24, 26, 50, false),
-        (0, 6, 220_000, false),
+    for (linked, plain, length, behind, kept) in [
+        (20, 20, 50, false, true),
+        (25, 25, 50, false, true),
+        (24, 26, 50, true, true),
+        (0, 6, 220_000, false, true),
+        (45, 5, 50, true, false),
     ] {
         let text = "w".repeat(length);
         let boxes = (0..linked + plain).map(|i| {
@@ -186,7 +186,6 @@ fn tables_ahead_of_many_boxes_replay_in_both_modes() {
             item
         });
         let mut file = deck().batch(boxes, BatchMode::Atomic).unwrap().into_file();
-        let behind = linked == 24;
         if behind {
             let table = NewNode::wire("table")
                 .prop(Key::wire("data"), "a,b;c,d")
@@ -203,9 +202,12 @@ fn tables_ahead_of_many_boxes_replay_in_both_modes() {
             "{linked} {plain}"
         );
         assert_eq!(warnings.len(), usize::from(!kept));
+        let xml = slide(&result);
+        let tables = usize::from(kept) + usize::from(behind);
+        assert_eq!(xml.matches("<p:graphicFrame").count(), tables);
+        assert_eq!(xml.matches(&"x".repeat(3 << 20)).count(), tables);
+        assert_eq!(xml.matches(&text).count(), linked + plain);
         if behind {
-            let xml = slide(&result);
-            assert_eq!(xml.matches("<p:graphicFrame").count(), 1);
             assert!(xml.contains(r#"name="Behind""#));
         }
     }

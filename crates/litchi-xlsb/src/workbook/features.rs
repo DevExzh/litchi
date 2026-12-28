@@ -212,6 +212,25 @@ impl Workbook {
         crate::drawing::edit::eager_charts(&self.package, &worksheet)
     }
 
+    /// Visit the charts within the remaining workbook dump budget and return
+    /// the total number of chart frames, including those skipped.
+    ///
+    /// # Errors
+    /// Returns an error when the worksheet drawing cannot be read.
+    pub fn visit_charts_for_dump(
+        &self,
+        sheet: usize,
+        spent: &mut usize,
+        visit: &mut litchi_spreadsheet_drawing::chart::replay::Visitor<'_>,
+    ) -> Result<usize> {
+        let worksheet = crate::part_edit::worksheet_uri(self, sheet)?;
+        let rels = self.package.get_part(&worksheet)?.rels();
+        Ok(
+            litchi_spreadsheet_drawing::chart::replay::Package::Eager(&self.package)
+                .visit(rels, false, spent, visit)?,
+        )
+    }
+
     /// Whether the drawing of the worksheet at complete-catalog position
     /// `sheet` hosts a chart. The chart parts are not read.
     ///

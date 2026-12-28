@@ -3,7 +3,8 @@
 //! A chart is dumped only when its command gives the very same frame and
 //! markup, so a chart that another program wrote usually stays out.
 
-use litchi_xlsb::drawing::edit::{ChartPart, Placement};
+use crate::format::xlsb::{XlsbOwner, node::SheetHandle, projection};
+use litchi_xlsb::builder::chart::Anchor;
 
 use super::{Book, CHART_TABLE, workbook};
 use crate::format::chart::defaults::Notices;
@@ -13,42 +14,33 @@ use crate::format::xlsb::spec::Kind;
 use crate::transaction::SemanticLimits;
 use crate::{Key, Props};
 
-/// The most chart markup one dump emits. The charts replay as one edit,
-/// which keeps their markup in its history.
-const MAX_MARKUP: usize = 4 * 1024 * 1024;
-
-/// What a frame, its relationship and its content type add to the markup.
-const FRAME: usize = 4 * 1024;
-
 impl Node<'_> {
-    /// The `add` properties of this worksheet's charts, and whether a chart
-    /// is left out. `spent` counts the markup of all worksheets.
-    pub(crate) fn dump_charts(&self, spent: &mut usize) -> (Vec<Props<'static>>, bool) {
+    /// The count includes charts the visitor could not reproduce.
+    pub(crate) fn dump_charts(
+        &self,
+        spent: &mut usize,
+        emit: &mut dyn FnMut(usize, Props<'static>),
+    ) -> crate::Result<usize> {
         let Item::Sheet(sheet) = self.item() else {
-            return (Vec::new(), false);
+            return Ok(0);
         };
-        let Ok(charts) = sheet.handle.charts() else {
-            return (Vec::new(), true);
-        };
-        let host = Book::staged(self.file(), sheet.handle.position().get(), (true, 0));
-        let mut dumped = Vec::new();
-        let mut skipped = false;
-        for chart in charts {
-            let cost = chart.xml.len().saturating_add(FRAME);
-            let props = if spent.saturating_add(cost) <= MAX_MARKUP {
-                rebuilt(&host, chart)
-            } else {
-                None
-            };
-            match props {
-                Some(props) => {
-                    *spent += cost;
-                    dumped.push(props);
-                },
-                None => skipped = true,
+        let index = sheet.handle.position().get();
+        let host = Book::staged(self.file(), index, (true, 0));
+        let mut visit = |position, name, anchor, xml: &[u8]| {
+            if let Some(props) = rebuilt(&host, name, anchor, xml) {
+                emit(position, props);
             }
-        }
-        (dumped, skipped)
+            host.read_formula.set(false);
+        };
+        Ok(match &sheet.handle {
+            SheetHandle::Eager { file, .. } => match &file.0.owner {
+                XlsbOwner::Eager(p) => {
+                    projection(p)?.visit_charts_for_dump(index, spent, &mut visit)?
+                },
+                XlsbOwner::Source(_) => return Ok(0),
+            },
+            SheetHandle::Source { sheet, .. } => sheet.visit_charts_for_dump(spent, &mut visit)?,
+        })
     }
 }
 
@@ -60,15 +52,12 @@ fn written_here(xml: &[u8]) -> bool {
 }
 
 /// The properties that build `chart` again.
-fn rebuilt(host: &Book<'_>, chart: ChartPart) -> Option<Props<'static>> {
-    if !written_here(&chart.xml) {
+fn rebuilt(host: &Book<'_>, name: String, anchor: Anchor, xml: &[u8]) -> Option<Props<'static>> {
+    if !written_here(xml) {
         return None;
     }
-    let (name, xml) = (chart.name?, chart.xml);
-    let Placement::TwoCell { from, to } = chart.placement? else {
-        return None;
-    };
-    let chart = item(0, chart.placement, xml.clone());
+    let mut chart = item(0, None, xml.to_vec());
+    chart.cells = Some(workbook::anchor_cells(&anchor));
     let mut props = first(&chart, name)?;
     let limits = SemanticLimits::default();
     let build = |props: &Props<'_>| {
@@ -78,18 +67,19 @@ fn rebuilt(host: &Book<'_>, chart: ChartPart) -> Option<Props<'static>> {
         notices.collect(Some(props), 0).is_empty().then_some(built)
     };
     let mut built = build(&props)?;
-    if built.xml != xml {
+    let variant = chart.summary().ok()?.variant;
+    let matches = |rebuilt: &[u8]| match variant {
+        Some(v) => v.kind.matches_rebuild(xml, rebuilt),
+        None => xml == rebuilt,
+    };
+    if !matches(&built.xml) {
         differences(&chart, &item(0, None, built.xml), &mut props);
         built = build(&props)?;
+        if !matches(&built.xml) {
+            return None;
+        }
     }
-    let at = &built.anchor;
-    let same = built.xml == xml
-        && !host.read_formula.get()
-        && (at.from_col, at.from_row, at.to_col, at.to_row) == (from.col, from.row, to.col, to.row)
-        && (at.from_col_offset, at.from_row_offset) == (from.col_offset, from.row_offset)
-        && (at.to_col_offset, at.to_row_offset) == (to.col_offset, to.row_offset);
-    host.read_formula.set(false);
-    same.then_some(props)
+    (!host.read_formula.get() && built.anchor == anchor).then_some(props)
 }
 
 /// The type, title, legend, place and data of a chart.

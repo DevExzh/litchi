@@ -197,7 +197,7 @@ fn in_cells(item: &BatchItem<'_>) -> bool {
     part.is_some_and(|path| path.contains("]/tr[") || path.contains("] > tr"))
 }
 
-/// Which consecutive items an atomic replay joins to one edit: shapes, texts
+/// Which consecutive items a replay joins to one edit: shapes, texts
 /// of cells, or formats of cells.
 fn group(item: &BatchItem<'_>) -> Option<u8> {
     if item.kind.is_some() {
@@ -214,9 +214,10 @@ fn joins(item: &BatchItem<'_>) -> bool {
 }
 
 /// How full a replay of `items` makes the history or the fullest slide, in
-/// bytes of the history limit. In best effort each item is an edit of its
-/// own. An atomic replay joins consecutive shapes, and the animations of a
-/// slide.
+/// bytes of the history limit. In best effort each item counts as an edit of
+/// its own, though a replay joins some of them: the trials correct this
+/// measure. An atomic replay joins consecutive shapes, and the animations of
+/// a slide.
 ///
 /// Only the next drawing reads the strings of a slide. A replay that
 /// `stopped` was at such a drawing.
@@ -224,7 +225,7 @@ pub(super) fn weigh(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
     Replay { mode, stopped }: Replay,
 ) -> usize {
-    let slides = shares(items, mode);
+    let slides = shares(items, mode, mode == BatchMode::Atomic);
     let (mut history, mut fullest) = (0usize, 0);
     for slide in &slides {
         history = history.saturating_add(slide.history);
@@ -255,7 +256,8 @@ struct Share {
     items: usize,
 }
 
-/// What a slide takes at most in either mode.
+/// What a slide takes at most in either mode. That is best effort: both join
+/// the same shapes and cells, but there each animation is an edit of its own.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Bound {
     pub(super) history: usize,
@@ -272,31 +274,35 @@ pub(super) struct Bound {
 pub(super) fn bounds(items: &[BatchItem<'static>]) -> Vec<Bound> {
     // Large decks retain at most what the measure says. The rest is a reserve.
     let above = |bytes: usize| bytes.saturating_add(bytes / 10);
-    let mut both = [BatchMode::BestEffort, BatchMode::Atomic]
-        .map(|mode| shares(&mut items.iter(), mode).into_iter());
-    let [best, atomic] = &mut both;
-    best.zip(atomic)
-        .map(|(best, atomic)| Bound {
+    let slides = shares(&mut items.iter(), BatchMode::BestEffort, true).into_iter();
+    slides
+        .map(|slide| Bound {
             history: above(
-                (best.history.saturating_add(best.beside))
-                    .max(atomic.history.saturating_add(atomic.beside))
-                    .saturating_add(best.placed),
+                slide
+                    .history
+                    .saturating_add(slide.beside)
+                    .saturating_add(slide.placed),
             ),
-            crowded: over(above(best.read.saturating_mul(SHARE))),
-            items: best.items,
-            parts: best.parts,
+            crowded: over(above(slide.read.saturating_mul(SHARE))),
+            items: slide.items,
+            parts: slide.parts,
         })
         .collect()
 }
 
-fn shares(items: &mut dyn Iterator<Item = &BatchItem<'static>>, mode: BatchMode) -> Vec<Share> {
+/// `joins` tells whether consecutive items of a `group` share an edit.
+fn shares(
+    items: &mut dyn Iterator<Item = &BatchItem<'static>>,
+    mode: BatchMode,
+    joins: bool,
+) -> Vec<Share> {
     let atomic = mode == BatchMode::Atomic;
     let mut repeated = Before::default();
     let mut slides: Vec<Share> = Vec::new();
     let mut joined = None;
     let mut animated = 0;
     for item in items {
-        let join = group(item).filter(|_| atomic);
+        let join = group(item).filter(|_| joins);
         let before = if join.is_some() && joined == join {
             0
         } else {
