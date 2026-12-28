@@ -90,7 +90,7 @@ pub(crate) fn apply_changes(
     if plan.is_empty() {
         return Ok(None);
     }
-    let updated = plan.assemble(content);
+    let updated = plan.assemble(content, &mut Default::default())?;
     let limit = litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES;
     if updated.len() > limit
         && changes.iter().any(|c| {
@@ -142,10 +142,11 @@ pub(crate) fn apply_changes(
     let bytes = if layout.is_empty() {
         litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?
     } else {
-        let compact = plan.assemble(content);
+        let mut joins = Default::default();
+        let compact = plan.assemble(content, &mut joins)?;
         let stage =
             litchi_odf_common::package::replace_content_xml_spliced(source, &compact, publication)?;
-        layout.finish(stage, &updated)?
+        layout.finish(stage, &updated, &joins)?
     };
     change::frame::embed(bytes, changes).map(Some)
 }

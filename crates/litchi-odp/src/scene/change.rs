@@ -556,21 +556,21 @@ impl Plan {
     }
 
     /// Assemble the changed text.
-    pub(crate) fn assemble(&self, xml: &str) -> String {
-        let added: usize = self
-            .edits
-            .iter()
-            .map(|(_, fragment)| fragment.bytes(xml).len())
-            .sum();
+    pub(crate) fn assemble(
+        &self,
+        xml: &str,
+        joins: &mut crate::core::xml_splice::TextJoins,
+    ) -> Result<String> {
+        let added: usize = self.edits.iter().map(|(_, f)| f.bytes(xml).len()).sum();
         let mut out = String::with_capacity(xml.len() + added);
         let mut cursor = 0;
         for (range, fragment) in &self.edits {
-            out.push_str(&xml[cursor..range.start]);
-            out.push_str(fragment.bytes(xml));
+            joins.push_str(&mut out, &xml[cursor..range.start]);
+            joins.push_str(&mut out, fragment.bytes(xml));
             cursor = range.end;
         }
-        out.push_str(&xml[cursor..]);
-        out
+        joins.push_str(&mut out, &xml[cursor..]);
+        joins.finish_string(out)
     }
 }
 

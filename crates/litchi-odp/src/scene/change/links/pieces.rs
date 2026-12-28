@@ -56,5 +56,5 @@ pub(super) fn rewrite(
         cursor = range.end;
         *range = range.start - base..range.end - base;
     }
-    Ok(super::super::Plan { edits }.assemble(body))
+    super::super::Plan { edits }.assemble(body, &mut Default::default())
 }

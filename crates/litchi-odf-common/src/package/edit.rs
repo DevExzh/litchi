@@ -915,10 +915,11 @@ pub fn splice(xml: &str, start: usize, end: usize, replacement: &str) -> Result<
         return invalid("invalid XML splice range");
     }
     let mut out = String::with_capacity(xml.len() - (end - start) + replacement.len());
-    out.push_str(&xml[..start]);
-    out.push_str(replacement);
-    out.push_str(&xml[end..]);
-    Ok(out)
+    let mut joins = crate::core::xml_splice::TextJoins::default();
+    joins.push_str(&mut out, &xml[..start]);
+    joins.push_str(&mut out, replacement);
+    joins.push_str(&mut out, &xml[end..]);
+    joins.finish_string(out)
 }
 
 fn invalid<T>(message: impl Into<String>) -> Result<T> {
