@@ -187,9 +187,19 @@ fn runs_are_stored_read_and_replayed() {
         .unwrap();
     let undone = edit.patch().inverse().apply(edit.file()).unwrap();
     assert_eq!(undone.to_bytes().unwrap(), source);
-    let replayed = file
-        .batch(edit.file().dump().unwrap().items(), BatchMode::Atomic)
+    let dump = edit.file().dump().unwrap();
+    let runs = dump
+        .items()
+        .iter()
+        .find_map(|item| item.props.as_ref()?.get(Key::wire("runs")))
+        .unwrap()
+        .as_text()
         .unwrap();
+    assert!(
+        runs.contains(r##"{"bold":true,"color":"#C00000","font":"Georgia""##),
+        "{runs}"
+    );
+    let replayed = file.batch(dump.items(), BatchMode::Atomic).unwrap();
     for (written, eager) in [
         (edit.file(), true),
         (edit.file(), false),

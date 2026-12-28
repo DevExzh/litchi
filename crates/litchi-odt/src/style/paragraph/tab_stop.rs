@@ -862,7 +862,7 @@ fn take(attrs: &mut Attributes, local: &str) -> Option<String> {
     attrs.remove(&(Ns::Style, local.into()))
 }
 fn reject(attrs: &Attributes, element: &str) -> Result<()> {
-    if let Some(((namespace, local), _)) = attrs.iter().next() {
+    if let Some((namespace, local)) = attrs.keys().min_by_key(|(ns, name)| (name, *ns as u8)) {
         return invalid(format!(
             "unsupported {element} attribute {namespace:?}:{local}"
         ));
