@@ -196,7 +196,7 @@ impl Band {
         Ok(())
     }
 
-    // Excel 2024 keeps the first formula in a single line beyond the
+    // Excel 2024 keeps the first formula in a two-cell line beyond the
     // edit when a backward reference reaches the cut only at the last
     // cell. A vertical line that itself moves is split there instead.
     // On a left shift, a deleted first input gives the entire trailing
@@ -214,8 +214,11 @@ impl Band {
             return Ok(self.rect(first, first, lo, hi));
         }
         let relative = if self.vertical { 0x8000 } else { 0x4000 };
-        if col & relative != 0 && self.axes(input)[0].checked_add(last - first) == Some(start) {
-            return Ok(self.rect(first, last - 1, lo, hi));
+        if last - first == 1
+            && col & relative != 0
+            && self.axes(input)[0].checked_add(1) == Some(start)
+        {
+            return Ok(self.rect(first, first, lo, hi));
         }
         Ok(area)
     }

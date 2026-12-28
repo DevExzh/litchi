@@ -433,8 +433,13 @@ fn split_rule_is_refused_without_publishing_a_shift() {
             ("F1:I3", "F2>1", "/Data/C2:D2", "right"),
             ("B1:J1", "B2>0", "/Data/C2:D2", "left"),
             ("A6:C9", "$D$1>1", "/Data/B3:B4", "up"),
+            ("H20:H24", "B4>1", "/Data/B8:B9", "down"),
+            ("V4:X4", "A2>1", "/Data/C2:D2", "right"),
+            ("D11:D13", "B1>1", "/Data/B3:B4", "up"),
         ] {
-            let source = with_rule(kind, range, expr);
+            let source = with_rule(kind, range, expr)
+                .set("/Data/B10", props! {Key::wire("value")=>8})
+                .unwrap();
             let before = source.to_bytes().unwrap();
             let err = source.apply(shift(selection, direction)).unwrap_err();
             assert_eq!(err.code(), Code::UnsupportedProperty);
