@@ -21,8 +21,49 @@ impl Edit {
         let duplicate = axes.is_some();
         let source_slide = resolve_snapshot_slide(source, source_slide)?;
         let destination = self.resolve_slide(destination_slide)?;
-        let source_owner = source.package.get_part(&source_slide.part_name)?;
-        let source_shape_limits = source.semantic_limits().shape();
+        let mut candidate = self.working.clone();
+        let transfer = Transfer {
+            source: &source.package,
+            source_limits: source.semantic_limits(),
+            limits: self.semantic_limits(),
+            max_parts: self.source_ref()?.limits.max_parts(),
+            reserved: super::transfer_reservations(&self.working),
+        };
+        let (shape_id, copied_timing) = transfer.stage(
+            &source_slide,
+            &destination,
+            source_shape,
+            axes,
+            &mut candidate,
+        )?;
+        self.working = candidate;
+        if copied_timing || duplicate {
+            self.preserve_timing(&destination.part_name);
+        }
+        Ok(shape_id)
+    }
+}
+
+pub(crate) struct Transfer<'a> {
+    pub source: &'a litchi_opc::OpcPackage,
+    pub source_limits: crate::open_options::SemanticLimits,
+    pub limits: crate::open_options::SemanticLimits,
+    pub max_parts: usize,
+    pub reserved: std::collections::HashSet<crate::parts::PartNameKey>,
+}
+
+impl Transfer<'_> {
+    pub(crate) fn stage(
+        self,
+        source_slide: &super::Slide,
+        destination: &super::Slide,
+        source_shape: crate::shape::Key<'_>,
+        axes: Option<[Option<i64>; 4]>,
+        candidate: &mut litchi_opc::OpcPackage,
+    ) -> Result<(u32, bool)> {
+        let duplicate = axes.is_some();
+        let source_owner = self.source.get_part(&source_slide.part_name)?;
+        let source_shape_limits = self.source_limits.shape();
         let source_scene = crate::shape::Scene::read(source_owner.blob(), source_shape_limits)?;
         let key = source_shape;
         let shape = source_scene.shape(key)?;
@@ -57,11 +98,11 @@ impl Edit {
             if !included_roots.insert(root_index) {
                 continue;
             }
-            if included_roots.len() > self.source_ref()?.limits.max_parts() {
+            if included_roots.len() > self.max_parts {
                 return Err(Error::Limit {
                     kind: crate::opened::LimitKind::Parts,
                     observed: included_roots.len(),
-                    maximum: self.source_ref()?.limits.max_parts(),
+                    maximum: self.max_parts,
                 });
             }
             let root = source_roots
@@ -129,18 +170,12 @@ impl Edit {
             }
             relationships.push(relationship.clone());
         }
-        let mapping = plan_transfer_roots(
-            source.package.as_ref(),
-            &self.working,
-            roots,
-            self.source_ref()?.limits.max_parts(),
-            duplicate,
-        )?;
-        let mut candidate = self.working.clone();
-        publish_transfer(source.package.as_ref(), &mut candidate, &mapping)?;
+        let mapping =
+            plan_transfer_roots(self.source, self.reserved, roots, self.max_parts, duplicate)?;
+
+        publish_transfer(self.source, candidate, &mapping)?;
         let destination_xml = candidate.get_part(&destination.part_name)?.blob();
-        let destination_scene =
-            crate::shape::Scene::read(destination_xml, self.semantic_limits().shape())?;
+        let destination_scene = crate::shape::Scene::read(destination_xml, self.limits.shape())?;
         let destination_len = destination_scene.len();
         let plain = duplicate
             || xml::plain_transfer(
@@ -151,13 +186,13 @@ impl Edit {
         let floor = if plain {
             let source_conformance = crate::media_parts::edit_conformance(
                 source_owner.blob(),
-                source.semantic_limits().media_parts(),
-                source.package.read_limits(),
+                self.source_limits.media_parts(),
+                self.source.read_limits(),
             )?;
             if source_conformance
                 != crate::media_parts::edit_conformance(
                     destination_xml,
-                    self.semantic_limits().media_parts(),
+                    self.limits.media_parts(),
                     candidate.read_limits(),
                 )?
             {
@@ -192,7 +227,6 @@ impl Edit {
                 let source_target = relationship.target_partname()?;
                 let copied_target = if duplicate && copy_plan::graph::shared(relationship.reltype())
                 {
-                    source.package.get_part(&source_target)?;
                     &source_target
                 } else {
                     mapping.get(&source_target).ok_or_else(|| {
@@ -229,7 +263,7 @@ impl Edit {
                     &litchi_ooxml_common::mce::Limits {
                         max_input_bytes: source_shape_limits.input_bytes(),
                         max_depth: source_shape_limits.depth(),
-                        max_output_bytes: self.semantic_limits().shape().output_bytes(),
+                        max_output_bytes: self.limits.shape().output_bytes(),
                         ..Default::default()
                     },
                 )?
@@ -273,7 +307,7 @@ impl Edit {
                         && root.bounds().is_none()
                     {
                         placeholders::inherited_geometry(
-                            &source.package,
+                            self.source,
                             &source_slide.part_name,
                             ph,
                             source_shape_limits,
@@ -282,14 +316,14 @@ impl Edit {
                     } else {
                         None
                     },
-                    self.semantic_limits().shape().output_bytes(),
+                    self.limits.shape().output_bytes(),
                 )?,
                 None => fragment,
             };
             xml = xml::append_with_placement(
                 &xml,
                 &fragment,
-                self.semantic_limits().shape().output_bytes(),
+                self.limits.shape().output_bytes(),
                 plain,
             )?;
         }
@@ -297,12 +331,12 @@ impl Edit {
             source_owner.blob(),
             &mut xml,
             &shape_id_mapping,
-            self.semantic_limits().animations(),
+            self.limits.animations(),
         )?;
         if plain {
             // Check every copied root and descendant in source order. An ID
             // alone cannot prove the destination still recognizes the text body.
-            let published = crate::shape::Scene::read(&xml, self.semantic_limits().shape())?;
+            let published = crate::shape::Scene::read(&xml, self.limits.shape())?;
             let expected = source_scene.iter().filter_map(|shape| {
                 let id = *shape_id_mapping.get(&shape.id()?)?;
                 Some((Some(id), shape.text()))
@@ -319,20 +353,12 @@ impl Edit {
                 ));
             }
         } else {
-            ensure_shape_id(
-                &xml,
-                shape_id,
-                "transferred shape",
-                self.semantic_limits().shape(),
-            )?;
+            ensure_shape_id(&xml, shape_id, "transferred shape", self.limits.shape())?;
         }
         candidate
             .get_part_mut(&destination.part_name)?
             .set_blob(xml);
-        self.working = candidate;
-        if copied_timing || duplicate {
-            self.preserve_timing(&destination.part_name);
-        }
-        Ok(shape_id)
+
+        Ok((shape_id, copied_timing))
     }
 }

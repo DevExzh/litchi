@@ -25,7 +25,7 @@ mod smartart;
 mod table;
 mod text;
 mod theme;
-mod transfer;
+pub(crate) mod transfer;
 
 pub use animation::{MediaPlayback, MediaPlaybackChange};
 pub use background::BackgroundEdit;
@@ -4109,12 +4109,18 @@ fn plan_transfer(
     root: &PackURI,
     limit: usize,
 ) -> Result<HashMap<PackURI, PackURI>> {
-    plan_transfer_roots(source, destination, vec![root.clone()], limit, false)
+    plan_transfer_roots(
+        source,
+        transfer_reservations(destination),
+        vec![root.clone()],
+        limit,
+        false,
+    )
 }
 
 fn plan_transfer_roots(
     source: &OpcPackage,
-    destination: &OpcPackage,
+    mut reserved: HashSet<PartNameKey>,
     roots: Vec<PackURI>,
     limit: usize,
     same_deck: bool,
@@ -4122,7 +4128,7 @@ fn plan_transfer_roots(
     let names = super::copy_plan::graph::dependencies(roots, limit, same_deck, &|name| {
         Ok(source.get_part(name)?.rels())
     })?;
-    let mut reserved = transfer_reservations(destination);
+
     let mut mapping = HashMap::new();
     for source_name in names {
         let target = available_transfer_name(&source_name, &reserved)?;

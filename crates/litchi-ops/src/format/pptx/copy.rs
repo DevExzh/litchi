@@ -4,7 +4,8 @@ use super::node::Item;
 use super::spec::{Kind, SHAPE_WRITE_TABLE, SLIDE_WRITE_COUNT, SLIDE_WRITE_TABLE, SlideProperty};
 use super::stacking::numbered;
 use super::structure::{bound, error};
-use super::write::Commit;
+use super::write::{Commit, Proof};
+use super::{Editable, PptxOwner};
 use super::{Nav, Pptx, steps};
 use crate::batch::BatchItem;
 use crate::path::navigate::ElementKind as _;
@@ -20,6 +21,30 @@ fn slide_path(index: usize) -> Path<'static> {
 }
 
 impl Pptx {
+    fn selected_copy(
+        &self,
+        source: &Editable,
+        from: usize,
+        to: usize,
+        drawing: Option<(usize, [Option<i64>; 4])>,
+        limits: &SemanticLimits,
+    ) -> Option<(Commit, u32)> {
+        let Editable::Source(package) = source else {
+            return None;
+        };
+        // The complete native editor handles overlays and OPC structures
+        // that cannot be published by a source topology plan.
+        let (target, id, bytes) = package
+            .copy_selected(from, to, drawing, limits.max_snapshot_bytes())
+            .ok()??;
+        let after = self.adopt_owner(PptxOwner::Source(target), false);
+        let target = after.editable_owner().ok()?;
+        Some((
+            Commit::new(after, source.clone(), target, Proof::Copied(bytes), 1),
+            id,
+        ))
+    }
+
     fn copy_slides(
         &self,
         position: usize,
@@ -28,6 +53,12 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let source = self.editable_owner_for_write()?;
+        if let [from] = copies
+            && props.is_empty()
+            && let Some((copy, _)) = self.selected_copy(&source, *from, position, None, limits)
+        {
+            return Ok(copy);
+        }
         let mut edit = self.native_edit(&source, limits)?;
         edit.duplicate_slides(position, copies)?;
         // Placeholder text uses the same add shorthand as a new slide.
@@ -131,7 +162,6 @@ impl Pptx {
                 let from = tree.slide_position().expect("slide drawing") as usize;
                 let to = slide.position as usize;
                 let source = self.editable_owner_for_write()?;
-                let mut edit = self.native_edit(&source, limits)?;
                 let mut axes = [None; 4];
                 let mut names = [None; 4];
                 let mut rest = Props::new();
@@ -167,21 +197,32 @@ impl Pptx {
                         .map_err(|e| e.with_property_wire(key.as_str()))?;
                 }
                 props = rest;
-                let id = edit
-                    .duplicate_drawing_at(from, tree.handle.position().get(), to, axes)
-                    .map_err(|e| {
-                        if let Some(r) = e.refusal()
-                            && let Some(axis) = ["x", "y", "width", "height"]
-                                .iter()
-                                .position(|&key| r.operation() == key)
-                            && let Some(key) = names[axis]
-                        {
-                            return error(Code::UnsupportedProperty, r.reason())
-                                .with_property_wire(key);
-                        }
-                        super::write::native_error(e)
-                    })?;
-                let commit = self.commit_native(source, edit)?;
+                let (commit, id) = if let Some(copy) = self.selected_copy(
+                    &source,
+                    from,
+                    to,
+                    Some((tree.handle.position().get(), axes)),
+                    limits,
+                ) {
+                    copy
+                } else {
+                    let mut edit = self.native_edit(&source, limits)?;
+                    let id = edit
+                        .duplicate_drawing_at(from, tree.handle.position().get(), to, axes)
+                        .map_err(|e| {
+                            if let Some(r) = e.refusal()
+                                && let Some(axis) = ["x", "y", "width", "height"]
+                                    .iter()
+                                    .position(|&key| r.operation() == key)
+                                && let Some(key) = names[axis]
+                            {
+                                return error(Code::UnsupportedProperty, r.reason())
+                                    .with_property_wire(key);
+                            }
+                            super::write::native_error(e)
+                        })?;
+                    (self.commit_native(source, edit)?, id)
+                };
                 let path = commit.after.copied_drawing(to, tree.kind, id)?;
                 (commit, path, Some((to, tree.kind, id)))
             },

@@ -7,8 +7,8 @@
 //! the current package model can prove independent, then builds the complete
 //! exact-resource candidate without publishing it.
 
-pub(super) mod duplicate;
-pub(super) mod graph;
+pub(crate) mod duplicate;
+pub(crate) mod graph;
 pub(super) mod identities;
 
 use std::collections::{HashMap, HashSet, VecDeque};

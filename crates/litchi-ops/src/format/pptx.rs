@@ -598,9 +598,13 @@ impl Pptx {
     }
 
     fn adopt_opened(&self, package: Arc<pptx::Package>, resumed: bool) -> Self {
+        self.adopt_owner(PptxOwner::Eager(package), resumed)
+    }
+
+    fn adopt_owner(&self, owner: PptxOwner, resumed: bool) -> Self {
         let source_guard = self.eager_source_guard();
         Self(Opened::new(PptxState {
-            owner: PptxOwner::Eager(package),
+            owner,
             resumed,
             source_guard,
             metadata: self.0.metadata.clone(),

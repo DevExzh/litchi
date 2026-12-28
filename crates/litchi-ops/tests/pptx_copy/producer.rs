@@ -365,3 +365,15 @@ fn direct_copy_and_set_pairs_share_one_edit() {
         );
     }
 }
+
+#[test]
+fn single_copies_keep_the_source_backed_package() {
+    let deck = super::deck();
+    for (parent, from) in [("/", "/slide[1]"), ("/slide[2]", "/slide[1]/shape[1]")] {
+        let copy = deck.add(parent, NewNode::copy_from(from)).unwrap();
+        assert!(
+            matches!(&copy.file,File::Pptx(owner) if owner.is_source_backed()),
+            "{from}"
+        );
+    }
+}

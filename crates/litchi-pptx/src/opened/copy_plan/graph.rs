@@ -29,7 +29,7 @@ pub(super) fn walk(
     Ok(seen)
 }
 
-pub(in crate::opened) fn dependencies<'a>(
+pub(crate) fn dependencies<'a>(
     roots: Vec<PackURI>,
     limit: usize,
     same_deck: bool,
