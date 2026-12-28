@@ -21,41 +21,76 @@ impl Bindings<'_> {
             .map(|binding| binding.ordinal)
     }
 
-    /// Visit the names in the cell formulas of `items`, with the sheet
-    /// number and the path of each cell.
-    fn each_use(&self, items: &[crate::BatchItem<'_>], visit: &mut dyn FnMut(usize, &str, usize)) {
+    /// Visit dependencies of scalar and block formulas, and of rule
+    /// operands when planning additions to the scalar projection.
+    fn each_use(
+        &self,
+        items: &[crate::BatchItem<'_>],
+        rules: bool,
+        mut tables: Option<&mut std::collections::HashSet<String>>,
+        visit: &mut dyn FnMut(usize, &str, usize),
+    ) {
         for item in items {
-            let Some(path) = item.path.as_deref() else {
+            let path = match item.kind.as_deref() {
+                Some("dataValidation" | "conditionalFormatting") if rules => item.parent.as_deref(),
+                _ => item.path.as_deref(),
+            };
+            let Some(path) = path else {
                 continue;
             };
-            let formula = item
-                .props
-                .as_ref()
-                .and_then(|props| {
-                    props
-                        .get(crate::Key::wire("formula"))
-                        .or_else(|| props.get(crate::Key::wire("arrayformula")))
-                })
-                .and_then(crate::PropValue::as_text);
-            let sheet = path
+            let Some(sheet) = path
                 .strip_prefix("/sheet[")
-                .and_then(|rest| rest.split_once(']')?.0.parse::<usize>().ok());
-            if let (Some(sheet), Some(Ok(expr))) = (sheet, formula.map(text::parse)) {
-                expr.walk(&mut |node| {
-                    if let Some(name) = self.of(node, NameScope::Sheet(sheet - 1)) {
-                        visit(sheet, path, name);
-                    }
-                });
+                .and_then(|s| s.split_once(']')?.0.parse::<usize>().ok())
+            else {
+                continue;
+            };
+            let Some(props) = &item.props else { continue };
+            for (key, value) in props.iter() {
+                let Some(raw) = value.as_text() else { continue };
+                let formula = match (item.kind.as_deref(), key.as_str()) {
+                    (_, "formula") => raw,
+                    (Some("cells"), field) if field.ends_with(".formula") => raw,
+                    (Some("dataValidation"), "formula1" | "formula2") => {
+                        raw.strip_prefix('=').unwrap_or(raw)
+                    },
+                    (Some("conditionalFormatting"), "value" | "value2") => raw,
+                    (Some("conditionalFormatting"), "min" | "midpoint" | "max") => {
+                        let Some(f) = raw.strip_prefix("formula:") else {
+                            continue;
+                        };
+                        f
+                    },
+                    _ => continue,
+                };
+                if let Ok(expr) = text::parse(formula) {
+                    expr.walk(&mut |node| {
+                        // SUM(Table[Column]) and ROWS(Table) both use the table.
+                        if let Some(used) = tables.as_deref_mut() {
+                            let name = match node {
+                                Expr::Structured(s) => s.split_once('[').map(|(n, _)| n),
+                                Expr::Name(n) => Some(n.name.as_str()),
+                                _ => None,
+                            };
+                            if let Some(name) = name {
+                                used.insert(name.to_uppercase());
+                            }
+                        }
+                        if let Some(name) = self.of(node, NameScope::Sheet(sheet - 1)) {
+                            if let Some((at, _)) = key.as_str().split_once('.') {
+                                visit(sheet, &format!("{path}/{at}"), name);
+                            } else {
+                                visit(sheet, path, name);
+                            }
+                        }
+                    });
+                }
             }
         }
     }
 }
 
 impl super::Node<'_> {
-    pub(crate) fn dump_array(
-        &self,
-        omitted: &mut bool,
-    ) -> crate::Result<Option<litchi_xlsx::Rect>> {
+    pub(crate) fn dump_array(&self) -> crate::Result<Option<(usize, litchi_xlsx::Rect, String)>> {
         use super::{CellSource, CellState, Item};
         use litchi_xlsx::{Cell, Rect, formula::Kind};
         let Some(CellState::Stored(Cell::Formula(f))) = self.cell_state()? else {
@@ -68,18 +103,17 @@ impl super::Node<'_> {
             && let Item::Cell(cell) = self.item()
             && area.start() == cell.at
             && super::super::write::array::fits_dump(area, f.text())
+            && !super::super::write::dump::external(f.text())
             && let CellSource::Record { grid, .. } | CellSource::Grid(grid) = &cell.source
             && !grid.cells(Rect::single(cell.at))?.has_cell_metadata()
         {
-            if area == Rect::single(cell.at) || f.cached().is_none() {
-                return Ok(Some(area));
-            }
+            let ready = area == Rect::single(cell.at) || f.cached().is_none();
             #[cfg(feature = "eval")]
-            if crate::calc::array::plan(f.text(), area).is_some() {
-                return Ok(Some(area));
+            let ready = ready || crate::calc::array::plan(f.text(), area).is_some();
+            if ready {
+                return Ok(Some((self.sheet_position() + 1, area, f.text().to_owned())));
             }
         }
-        *omitted = true;
         Ok(None)
     }
 
@@ -464,7 +498,9 @@ impl super::Node<'_> {
     /// Returns the others, by their position in the workbook.
     pub(crate) fn dump_names(
         &self,
+        core: bool,
         warnings: &mut Vec<crate::Error>,
+        managed: &mut std::collections::HashMap<(usize, bool), Option<usize>>,
         add: &mut dyn FnMut(usize, usize, crate::Props<'static>),
     ) -> Vec<usize> {
         use crate::{Code, Error, Key, Props};
@@ -481,8 +517,24 @@ impl super::Node<'_> {
         let mut done = vec![None; names.len()];
         let mut chain = Vec::new();
         let mut omitted = std::collections::HashSet::new();
+        use litchi_sheet::names::BuiltinName;
+        for (i, entry) in table.entries().iter().enumerate() {
+            if let Some(id) = names[i].local_sheet_id
+                && let Some(builtin @ (BuiltinName::PrintArea | BuiltinName::PrintTitles)) =
+                    entry.builtin
+            {
+                let key = (id as usize + 1, builtin == BuiltinName::PrintArea);
+                done[i] = Some(
+                    !core
+                        && managed.get_mut(&key).is_some_and(|x| {
+                            *x = Some(i);
+                            true
+                        }),
+                );
+            }
+        }
         for mut i in 0..names.len() {
-            if done[i].is_some() || table.entries()[i].builtin.is_some() {
+            if done[i].is_some() {
                 continue;
             }
             let valid = loop {
@@ -493,11 +545,10 @@ impl super::Node<'_> {
                 chain.push(i);
                 let n = &names[i];
                 let b = &table.entries()[i];
-                if !super::super::names::valid_name(&n.name)
-                    || n.hidden
+                if (core && (n.hidden || b.builtin.is_some()))
+                    || !super::super::names::valid_name(&n.name)
                     || b.kind.is_procedure()
                     || !table.unique(i)
-                    || b.builtin.is_some()
                     || n.local_sheet_id.is_some_and(|id| {
                         sheets
                             .get(id as usize)
@@ -511,8 +562,10 @@ impl super::Node<'_> {
                 };
                 match &expr {
                     Expr::Number(_) | Expr::Bool(_) | Expr::Text(_) => break true,
+                    Expr::Error(_) | Expr::Array(_) => break !core,
                     Expr::Reference(r) => {
-                        break matches!(r.scope, SheetScope::Local | SheetScope::Sheet(_));
+                        break matches!(r.scope, SheetScope::Local | SheetScope::Sheet(_))
+                            || (!core && matches!(r.scope, SheetScope::Span(..)));
                     },
                     Expr::Name(_) => {
                         let Some(target) =
@@ -542,6 +595,9 @@ impl super::Node<'_> {
                 if let Some(pos) = n.local_sheet_id {
                     props.push(Key::wire("scope"), sheets[pos as usize].clone());
                 }
+                if n.hidden {
+                    props.push(Key::wire("hidden"), true);
+                }
                 if let Some(comment) = &n.comment {
                     props.push(Key::wire("comment"), comment.clone());
                 }
@@ -564,14 +620,19 @@ impl super::Node<'_> {
 
     /// Which defined names the formulas of `items` need, also through others.
     #[cold]
-    pub(crate) fn dump_name_uses(&self, items: &[crate::BatchItem<'_>]) -> Vec<bool> {
+    pub(crate) fn dump_name_uses(
+        &self,
+        core: bool,
+        items: &[crate::BatchItem<'_>],
+        tables: Option<&mut std::collections::HashSet<String>>,
+    ) -> Vec<bool> {
         let names = super::defined_names(self.file());
         let mut used = vec![false; names.len()];
-        if names.is_empty() {
+        if names.is_empty() && tables.is_none() {
             return used;
         }
         let bindings = self.name_bindings();
-        bindings.each_use(items, &mut |_, _, mut name| {
+        let mut retain = |mut name: usize| {
             // A name that a dump writes refers to at most one other.
             while !std::mem::replace(&mut used[name], true) {
                 let scope = bindings.table.entries()[name].scope.formula_sheet();
@@ -581,7 +642,19 @@ impl super::Node<'_> {
                 let Some(next) = next else { break };
                 name = next;
             }
-        });
+        };
+        bindings.each_use(items, !core, tables, &mut |_, _, name| retain(name));
+        if core {
+            return used;
+        }
+        // An alias can be used by a validation, a rule or INDIRECT. Keep
+        // its target chain ahead of unrelated declarations even when no
+        // cell formula names the alias directly.
+        for (i, name) in names.iter().enumerate() {
+            if !name.hidden && matches!(text::parse(&name.reference), Ok(Expr::Name(_))) {
+                retain(i);
+            }
+        }
         used
     }
 
@@ -608,7 +681,7 @@ impl super::Node<'_> {
                 ));
             }
         };
-        self.name_bindings().each_use(items, &mut warn);
+        self.name_bindings().each_use(items, true, None, &mut warn);
     }
 
     pub(crate) fn dump_titles(
@@ -640,7 +713,7 @@ impl super::Xlsx {
     pub(crate) fn same_array_values(
         &self,
         copy: &Self,
-        checks: &[(usize, litchi_xlsx::Rect)],
+        checks: &[(usize, litchi_xlsx::Rect, String)],
     ) -> crate::Result<bool> {
         use litchi_xlsx::Cell;
         fn value(cell: &Cell) -> Option<&litchi_xlsx::Value> {
@@ -660,12 +733,18 @@ impl super::Xlsx {
             };
             let original = original.grid()?;
             let after = after.grid()?;
-            for &(_, area) in group {
+            for &(_, area, _) in group {
                 for (at, cell) in original.cells(area)? {
-                    if let Some(expected) = value(cell)
-                        && after.record(at)?.and_then(value) != Some(expected)
-                    {
-                        return Ok(false);
+                    let actual = after.record(at)?.and_then(value);
+                    // Do not turn a missing cache into explicit empty text.
+                    // ISBLANK can observe this distinction after replay.
+                    match value(cell) {
+                        Some(expected) if actual != Some(expected) => return Ok(false),
+                        None if matches!(actual,Some(litchi_xlsx::Value::Text(t)) if t.is_empty()) =>
+                        {
+                            return Ok(false);
+                        },
+                        _ => {},
                     }
                 }
             }

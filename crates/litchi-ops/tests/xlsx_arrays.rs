@@ -527,7 +527,11 @@ fn dump_preserves_cached_followers_of_unsupported_powers() {
                 .unwrap(),
             Some(true)
         );
-        for (path, expected) in [("/Sheet1/B2", "36"), ("/Sheet1/B3", "81")] {
+        for (path, expected) in [
+            ("/Sheet1/B1", "9"),
+            ("/Sheet1/B2", "36"),
+            ("/Sheet1/B3", "81"),
+        ] {
             assert_eq!(
                 copy.file()
                     .get(path)

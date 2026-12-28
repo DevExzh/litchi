@@ -179,3 +179,15 @@ fn malformed_unsupported_calls_are_invalid() {
         );
     }
 }
+
+#[test]
+fn odd_last_yield_has_one_optional_argument() {
+    for n in 6..=9 {
+        let formula = format!("ODDLYIELD({})", vec!["1"; n].join(","));
+        assert_eq!(
+            Compiler::compile(&formula).is_ok(),
+            (7..=8).contains(&n),
+            "{formula}"
+        );
+    }
+}

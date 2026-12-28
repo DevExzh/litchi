@@ -1241,10 +1241,18 @@ fn invalid_formula() -> Error {
 fn formula_error(error: litchi_xls::package::edit::Error) -> Error {
     use litchi_xls::package::edit::Error as Native;
     match &error {
+        Native::CellValues(litchi_xls::Error::UnsupportedFeature(reason)) => {
+            Error::new(Code::UnsupportedProperty, reason.clone())
+                .with_format(FileFormat::Xls)
+                .with_property_wire("formula")
+        },
+        Native::CellValues(litchi_xls::Error::InvalidFormula(reason)) => {
+            Error::new(Code::InvalidValue, reason.clone())
+                .with_format(FileFormat::Xls)
+                .with_property_wire("formula")
+        },
         Native::CellValues(
-            litchi_xls::Error::InvalidFormula(_)
-            | litchi_xls::Error::InvalidCellReference(_)
-            | litchi_xls::Error::InvalidData(_),
+            litchi_xls::Error::InvalidCellReference(_) | litchi_xls::Error::InvalidData(_),
         ) => Error::new(
             Code::InvalidValue,
             "the XLS formula expression cannot be encoded as BIFF8 tokens",

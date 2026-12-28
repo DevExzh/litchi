@@ -56,7 +56,7 @@ impl File {
                     #[cfg(feature = "xlsb")]
                     File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
                     #[cfg(feature = "pptx")]
-                    File::Pptx(_) if coalesce => appends.next(&mut items, edit, limits, results)?,
+                    File::Pptx(_) => appends.next(&mut items, edit, limits, coalesce, results)?,
                     _ => items.next(),
                 };
                 #[cfg(not(any(feature = "xlsb", feature = "pptx")))]

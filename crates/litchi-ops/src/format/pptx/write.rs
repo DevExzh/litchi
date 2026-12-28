@@ -39,6 +39,8 @@ fn needs_body_edit(old: &str, new: &str) -> bool {
 pub(crate) enum Proof {
     /// Both endpoints share the same eager owner. Retain only the charge.
     Identity(usize),
+    /// A new independent source archive. Charge its complete retained size.
+    Copied(usize),
     Source(litchi_pptx::source::Patch),
     Eager(litchi_pptx::opened::Patch),
     /// A document-metadata patch.
@@ -54,7 +56,7 @@ pub(crate) enum Proof {
 impl Proof {
     pub(crate) fn retained_bytes(&self) -> usize {
         match self {
-            Self::Identity(bytes) => *bytes,
+            Self::Identity(bytes) | Self::Copied(bytes) => *bytes,
             Self::Source(patch) => patch.retained_bytes(),
             Self::Eager(patch) => patch.retained_bytes(),
             Self::Metadata(patch) => patch.retained_bytes(),
@@ -67,6 +69,7 @@ impl Proof {
     pub(crate) fn is_noop(&self) -> bool {
         match self {
             Self::Identity(_) => true,
+            Self::Copied(_) => false,
             Self::Source(patch) => patch.is_noop(),
             Self::Eager(patch) => patch.is_noop(),
             Self::Metadata(patch) => patch.is_noop(),
