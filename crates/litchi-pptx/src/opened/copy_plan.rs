@@ -236,7 +236,7 @@ impl Snapshot {
         // This validates that the reused layout is registered through exactly
         // the package's modeled master/layout/theme owners.  No shared owner is
         // copied or rewritten by this plan.
-        crate::master_layout::validate_master_layout_graph(self.package.as_ref())?;
+        let keep_order = crate::master_layout::package::validate_copy_destination(&self.package)?;
 
         let slide = self.package.get_part(&source.part_name)?;
         crate::parts::validate_content_type(slide, ct::PML_SLIDE)?;
@@ -296,7 +296,7 @@ impl Snapshot {
             position,
             &[index],
             false,
-            Some(&parts),
+            Some((&parts, keep_order)),
         )?;
         let captured = super::model::capture_with_parent_snapshot(&candidate, self)?;
         let target = parts

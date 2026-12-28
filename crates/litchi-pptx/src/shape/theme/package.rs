@@ -475,15 +475,32 @@ pub(crate) fn theme_target(rels: &Relationships) -> Result<Option<PackURI>> {
         .map_err(Into::into)
 }
 
+fn presentation_themes(rels: &Relationships) -> impl Iterator<Item = &Relationship> {
+    rels.iter()
+        .filter(|rel| !rel.is_external() && is_theme_rel(rel.reltype()))
+}
+
+fn has_theme(rels: &Relationships, master: &PackURI) -> bool {
+    presentation_themes(rels).any(|rel| {
+        rel.target_partname()
+            .is_ok_and(|target| target.is_equivalent_to(master))
+    })
+}
+
+pub(crate) fn order_selects_theme(rels: &Relationships, first: Option<&Relationships>) -> bool {
+    presentation_themes(rels).nth(1).is_some()
+        && !first
+            .and_then(|links| theme_target(links).ok().flatten())
+            .is_some_and(|master| has_theme(rels, &master))
+}
+
 /// Resolve the first master only if the presentation has no direct theme
 /// or competing links. A broken reference cannot safely break a tie.
 pub(crate) fn presentation_target(
     rels: &Relationships,
     first_master: &dyn Fn() -> Result<Option<PackURI>>,
 ) -> Result<Option<PackURI>> {
-    let mut themes = rels
-        .iter()
-        .filter(|r| !r.is_external() && is_theme_rel(r.reltype()));
+    let mut themes = presentation_themes(rels);
     let Some(first) = themes.next() else {
         return first_master();
     };
@@ -491,13 +508,7 @@ pub(crate) fn presentation_target(
         return Ok(Some(first.target_partname()?));
     }
     if let Some(master) = first_master()?
-        && rels.iter().any(|rel| {
-            !rel.is_external()
-                && is_theme_rel(rel.reltype())
-                && rel
-                    .target_partname()
-                    .is_ok_and(|target| target.is_equivalent_to(&master))
-        })
+        && has_theme(rels, &master)
     {
         return Ok(Some(master));
     }

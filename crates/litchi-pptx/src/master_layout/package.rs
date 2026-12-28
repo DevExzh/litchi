@@ -450,7 +450,25 @@ pub(crate) fn remove_slide_layout(
 ///
 /// Returns an error if the input cannot be read or is malformed.
 pub fn validate_master_layout_graph(package: &OpcPackage) -> Result<()> {
+    validated_first_master(package, package.main_document_part()?).map(|_| ())
+}
+
+/// Reuse the master list already needed for copy validation. Only competing
+/// presentation themes need a lookup in the first master's relationships.
+pub(crate) fn validate_copy_destination(package: &OpcPackage) -> Result<bool> {
     let presentation = package.main_document_part()?;
+    let first = validated_first_master(package, presentation)?;
+    Ok(crate::shape::theme::package::order_selects_theme(
+        presentation.rels(),
+        first,
+    ))
+}
+
+fn validated_first_master<'a>(
+    package: &'a OpcPackage,
+    presentation: &dyn Part,
+) -> Result<Option<&'a litchi_opc::Relationships>> {
+    let mut first = None;
     require_presentation_part(presentation.content_type())?;
     let entries = parse_master_id_list(presentation.blob())?;
     let mut master_parts = HashSet::new();
@@ -488,8 +506,11 @@ pub fn validate_master_layout_graph(package: &OpcPackage) -> Result<()> {
             )));
         }
         validate_master_layouts(package, master_part)?;
+        if first.is_none() {
+            first = Some(master_part.rels());
+        }
     }
-    Ok(())
+    Ok(first)
 }
 
 fn validate_master_layouts(package: &OpcPackage, master_part: &dyn Part) -> Result<()> {

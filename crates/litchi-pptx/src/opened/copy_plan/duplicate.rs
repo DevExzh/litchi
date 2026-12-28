@@ -22,11 +22,23 @@ pub(in crate::opened) fn stage(
     position: usize,
     copies: &[usize],
     fixed_index: bool,
-    planned: Option<&[super::Part]>,
+    planned: Option<(&[super::Part], bool)>,
 ) -> Result<(u32, String)> {
-    if planned.is_none() {
-        super::reject_unknown_non_part_members(&source.package, "slide copy")?;
-        crate::master_layout::validate_master_layout_graph(&source.package)?;
+    let (planned, keep_order) = match planned {
+        Some((parts, order)) => (Some(parts), order),
+        None => {
+            super::reject_unknown_non_part_members(&source.package, "slide copy")?;
+            (
+                None,
+                crate::master_layout::package::validate_copy_destination(&source.package)?,
+            )
+        },
+    };
+    if keep_order {
+        output
+            .get_part_mut(&source.presentation_name)?
+            .rels_mut()
+            .keep_source_order();
     }
     Deck {
         package: &source.package,
@@ -76,7 +88,6 @@ impl Deck<'_> {
         let mut rel_number = 0u32;
         let mut used: std::collections::HashSet<_> = self.slides.iter().map(|s| s.id()).collect();
         let mut additions = Vec::with_capacity(copies.len());
-        let mut links = Vec::with_capacity(copies.len());
         let mut number = 0usize;
         let reserved = &self.reserved;
         for &index in copies {
@@ -163,14 +174,17 @@ impl Deck<'_> {
                 }
                 output.try_add_part(Box::new(copied))?;
             }
-            links.push((
-                rel.reltype(),
-                mapping[slide.part_name()].relative_ref(self.presentation_name.base_uri()),
-                rid.clone(),
-            ));
+            output
+                .get_part_mut(self.presentation_name)?
+                .rels_mut()
+                .try_add_relationship(
+                    rel.reltype().to_owned(),
+                    mapping[slide.part_name()].relative_ref(self.presentation_name.base_uri()),
+                    rid.clone(),
+                    TargetMode::Internal,
+                )?;
             additions.push((id, rid));
         }
-        append_slide_links(output, self.presentation_name, links)?;
         if fixed_index {
             additions.reverse();
         }

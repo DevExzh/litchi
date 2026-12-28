@@ -179,8 +179,13 @@ fn accent(file: &litchi_ops::File) -> String {
 #[test]
 fn slide_copy_preserves_theme_order_and_edits_after_reopen() {
     let bytes = deck(false, None);
-    let links = presentation_links(&bytes);
-    let (prefix, _) = links.rsplit_once("</Relationships>").unwrap();
+    let ids = |xml: &str| {
+        xml.split(" Id=\"")
+            .skip(1)
+            .map(|tail| tail.split_once('"').unwrap().0.to_owned())
+            .collect::<Vec<_>>()
+    };
+    let original = ids(&presentation_links(&bytes));
     for mode in [SourceMode::Auto, SourceMode::Eager] {
         let opts = OpenOptions::new().source_mode(mode);
         let file = open_bytes_with(bytes.clone(), &opts).unwrap();
@@ -221,7 +226,9 @@ fn slide_copy_preserves_theme_order_and_edits_after_reopen() {
                 expected,
                 "{mode:?}, named={named}, before={edit_before:?}"
             );
-            assert!(presentation_links(&saved).starts_with(prefix));
+            let links = ids(&presentation_links(&saved));
+            assert_eq!(links.len(), original.len() + 1);
+            assert!(links.starts_with(&original));
             assert!(
                 commit
                     .patch()

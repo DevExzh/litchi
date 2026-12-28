@@ -274,6 +274,8 @@ pub struct Relationships {
 
     /// Map of relationship ID to Relationship
     rels: HashMap<String, Relationship>,
+    /// The owner relies on file order to choose between competing links.
+    keep_source_order: bool,
 
     /// Canonical serialization captured when the owning package was opened.
     ///
@@ -347,6 +349,7 @@ impl Relationships {
             base_uri,
             source_uri: None,
             rels: HashMap::new(),
+            keep_source_order: false,
             source_capture: None,
         }
     }
@@ -357,6 +360,7 @@ impl Relationships {
             base_uri: source.base_uri().to_string(),
             source_uri: Some(source.as_str().to_string()),
             rels: HashMap::new(),
+            keep_source_order: false,
             source_capture: None,
         }
     }
@@ -439,6 +443,7 @@ impl Relationships {
             source_uri,
             rels,
             source_capture,
+            ..
         } = self;
         match rels.entry(r_id) {
             Entry::Occupied(entry) => entry.into_mut(),
@@ -762,10 +767,22 @@ impl Relationships {
         self.rels.retain(|_, relationship| keep(relationship));
     }
 
-    /// Serialize relationships to XML format.
-    ///
-    /// Generates the XML for a .rels file, with relationships sorted by rId
-    /// for consistent output.
+    /// Keep admitted links in their original order when regenerating a
+    /// compact member. Authored links follow the admitted ones.
+    #[doc(hidden)]
+    pub fn keep_source_order(&mut self) {
+        self.keep_source_order = true;
+    }
+
+    fn order_for_publication(&self, links: &mut [&Relationship]) {
+        if self.keep_source_order {
+            links.sort_unstable_by_key(|link| link.source_order_key());
+        } else {
+            links.sort_unstable_by_key(|link| link.r_id());
+        }
+    }
+
+    /// Serialize the compact relationships member in its publication order.
     #[must_use]
     pub fn to_xml(&self) -> String {
         let mut xml = String::with_capacity(1024);
@@ -775,9 +792,8 @@ impl Relationships {
             r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
         );
 
-        // Sort relationships by rId for consistent output
         let mut rels: Vec<&Relationship> = self.rels.values().collect();
-        rels.sort_by_key(|rel| rel.r_id());
+        self.order_for_publication(&mut rels);
 
         for rel in rels {
             let target_mode = match rel.target_mode() {
@@ -842,7 +858,7 @@ impl Relationships {
                 source,
             })?;
         rels.extend(self.rels.values());
-        rels.sort_unstable_by_key(|rel| rel.r_id());
+        self.order_for_publication(&mut rels);
 
         visit(HEADER)?;
         for rel in rels {
