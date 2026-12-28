@@ -10,7 +10,7 @@ pub(super) fn empty() -> [u8; 8] {
     encode_formula_cache(&FormulaCache::Empty)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Source {
     Cell(usize, u16, u16),
     Name(u32),
@@ -20,6 +20,25 @@ enum Source {
     Caller(u32, bool),
     Intersection(u32, bool),
     Group(usize, u16, u16),
+}
+
+impl Source {
+    // One comparison per link. A BoundSheet offset occupies 32 bits,
+    // leaving 24 bits for a BIFF8 cell and a byte for the source kind.
+    fn key(self) -> u64 {
+        let cell = |sheet: usize, row: u16, col: u16| {
+            ((sheet as u64) << 24) | (u64::from(row) << 8) | u64::from(col)
+        };
+        match self {
+            Self::Cell(s, r, c) => cell(s, r, c),
+            Self::Group(s, r, c) => (1 << 56) | cell(s, r, c),
+            Self::Name(n) => (2 << 56) | u64::from(n),
+            Self::Address(n) => (3 << 56) | u64::from(n),
+            Self::Shape(n) => (4 << 56) | u64::from(n),
+            Self::Caller(n, moved) => (5 << 56) | (u64::from(moved) << 32) | u64::from(n),
+            Self::Intersection(n, moved) => (6 << 56) | (u64::from(moved) << 32) | u64::from(n),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -397,7 +416,7 @@ impl Results {
                 Source::Address(_) | Source::Caller(..) | Source::Intersection(..)
             )
         }) {
-            let seeds: HashSet<_> = self.pending.iter().copied().collect();
+            let seeds: HashSet<_> = self.pending.iter().map(|s| s.key()).collect();
             if !self
                 .templates
                 .keys()
@@ -405,7 +424,7 @@ impl Results {
                 && (seeds.is_empty()
                     || !self.links.iter().any(|(k, _)| {
                         !matches!(k, Source::Cell(..) | Source::Group(..) | Source::Name(_))
-                            && seeds.contains(k)
+                            && seeds.contains(&k.key())
                     }))
             {
                 return Vec::new();
@@ -415,9 +434,14 @@ impl Results {
         if self.pending.is_empty() {
             return Vec::new();
         }
-        // Group readers in place instead of allocating a vector for
+        // Group readers by key instead of allocating a vector for
         // every input, most of which are never reached by this edit.
-        self.links.sort_unstable_by_key(|&(input, _)| input);
+        let mut links: Vec<_> = self
+            .links
+            .into_iter()
+            .map(|(input, reader)| (input.key(), reader))
+            .collect();
+        links.sort_unstable_by_key(|&(input, _)| input);
         let mut pending = self.pending;
         let mut affected = HashSet::new();
         let mut ranges = Ranges::default();
@@ -426,12 +450,13 @@ impl Results {
         }
         // Follow chains in either storage order and stop at cycles.
         while let Some(key) = pending.pop() {
-            if !affected.insert(key) {
+            let id = key.key();
+            if !affected.insert(id) {
                 continue;
             }
-            let first = self.links.partition_point(|&(input, _)| input < key);
-            for &(input, reader) in &self.links[first..] {
-                if input != key {
+            let first = links.partition_point(|&(input, _)| input < id);
+            for &(input, reader) in &links[first..] {
+                if input != id {
                     break;
                 }
                 pending.push(reader);
@@ -452,7 +477,7 @@ impl Results {
         }
         self.cells
             .into_iter()
-            .filter_map(|(i, cell)| affected.contains(&cell).then_some(i))
+            .filter_map(|(i, cell)| affected.contains(&cell.key()).then_some(i))
             .collect()
     }
 
@@ -500,10 +525,15 @@ pub(super) fn string_records(records: &[RawRecord], i: usize) -> Option<std::ops
 #[derive(Default)]
 struct Ranges {
     sizes: Vec<(u32, u32)>,
-    blocks: HashMap<(usize, u32, u32), Vec<(Area, Source)>>,
+    blocks: HashMap<u64, Vec<(Area, Source)>>,
 }
 
 impl Ranges {
+    // The doubled centres need 17 row bits and 9 column bits.
+    fn block(sheet: usize, row: u32, col: u32) -> u64 {
+        ((sheet as u64) << 26) | (u64::from(row) << 9) | u64::from(col)
+    }
+
     fn insert(&mut self, sheet: usize, area: Area, reader: Source) {
         let extent = |a: u16, b: u16| (u32::from(b - a) + 1).next_power_of_two();
         let h = extent(area.first_row, area.last_row);
@@ -515,7 +545,7 @@ impl Ranges {
         for r in u32::from(area.first_row) / h..=u32::from(area.last_row) / h {
             for c in u32::from(area.first_column) / w..=u32::from(area.last_column) / w {
                 self.blocks
-                    .entry((sheet, (2 * r + 1) * h, (2 * c + 1) * w))
+                    .entry(Self::block(sheet, (2 * r + 1) * h, (2 * c + 1) * w))
                     .or_default()
                     .push((area, reader));
             }
@@ -524,7 +554,10 @@ impl Ranges {
     fn visit(&mut self, sheet: usize, row: u16, col: u16, pending: &mut Vec<Source>) {
         let key = |v: u16, n: u32| (2 * (u32::from(v) / n) + 1) * n;
         for &(h, w) in &self.sizes {
-            if let Some(entries) = self.blocks.get_mut(&(sheet, key(row, h), key(col, w))) {
+            if let Some(entries) =
+                self.blocks
+                    .get_mut(&Self::block(sheet, key(row, h), key(col, w)))
+            {
                 entries.retain(|&(a, reader)| {
                     let hit = a.overlaps(Area::cell(row, col));
                     if hit {
