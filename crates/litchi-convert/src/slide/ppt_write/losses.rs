@@ -1,7 +1,15 @@
 //! Drawing properties for which the binary writer has no equivalent.
 
 use super::{Autofit, Category, Fill, Line, Location, Result, Shape, ShapeKind, TextBody, Writer};
-use crate::slide::model::{BodyProps, Dash, Opaque};
+use crate::slide::model::{BodyProps, Dash, Opaque, TextPreset};
+
+// Office commonly spells an ordinary, undistorted text body as textNoShape.
+fn layout(mut props: BodyProps) -> BodyProps {
+    if props.warp.is_some_and(|w| w.preset == TextPreset::NoShape) {
+        props.warp = None;
+    }
+    props
+}
 
 pub(super) fn linked(body: &TextBody) -> bool {
     body.paragraphs
@@ -157,7 +165,7 @@ impl Writer<'_, '_, '_> {
         if cell.text.is_empty() && linked(&cell.text) {
             self.missing_text(&cell.text, location, "empty table cell hyperlink")?;
         }
-        if cell.text.props != BodyProps::default() && !cell.text.is_empty() {
+        if layout(cell.text.props) != BodyProps::default() && !cell.text.is_empty() {
             self.recorder
                 .unmapped(Category::Tables, location, "table cell text layout")?;
         }
@@ -178,7 +186,7 @@ impl Writer<'_, '_, '_> {
     }
 
     pub(super) fn layout_losses(&mut self, body: &TextBody, location: Location) -> Result<()> {
-        if body.props.warp.is_some() {
+        if layout(body.props).warp.is_some() {
             self.recorder
                 .unmapped(Category::Shapes, location, "text warp")?;
         }

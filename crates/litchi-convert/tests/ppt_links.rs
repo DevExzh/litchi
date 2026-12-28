@@ -279,3 +279,26 @@ fn empty_and_covered_cells_report_their_unwritable_links() {
         );
     }
 }
+
+#[test]
+fn no_shape_is_a_neutral_text_warp() {
+    use authoring::{TextPreset, TextWarp};
+    use litchi_convert::Category;
+    for (preset, expected) in [(TextPreset::NoShape, 0), (TextPreset::ArchUp, 1)] {
+        let mut s = shape(2, ShapeKind::Shape { text_box: true }, Link::NextSlide);
+        let mut body = TextBody::plain("Go");
+        body.props.warp = Some(TextWarp {
+            preset,
+            adjustments: [None, None],
+        });
+        s.text = Some(body);
+        let result = convert(&source(vec![s]), FileFormat::Ppt, &Options::new()).unwrap();
+        let losses = result
+            .report
+            .findings_in(Category::Shapes)
+            .filter(|f| f.to_string().contains("text warp"))
+            .count();
+        assert_eq!(losses, expected, "{preset:?}");
+        assert_eq!(result.report.converted(Category::Hyperlinks), 1);
+    }
+}
