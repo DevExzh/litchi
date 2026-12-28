@@ -35,3 +35,43 @@ impl Package {
         }
     }
 }
+
+impl Package {
+    /// The content type and uncompressed length of an embedded image or clip
+    /// in the effective slide, including parts restored by an inverse patch.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid slide position or a stale source.
+    pub fn slide_media_info(
+        &self,
+        position: litchi_core::Position,
+        media: &crate::media_parts::Reference<'_>,
+    ) -> Result<Option<(String, u64)>> {
+        let package = self.effective()?;
+        package.check()?;
+        let key = package
+            .order
+            .get(position.get())
+            .ok_or(crate::Error::SlideIndexOutOfBounds {
+                index: position.get(),
+                len: package.order.len(),
+            })?;
+        if let Some(revision) = &package.topology {
+            let slide = revision.prepared.part(&key.part_uri)?;
+            let Some(name) = media.target(slide.rels()) else {
+                return Ok(None);
+            };
+            return Ok(litchi_ooxml_common::embedded::prepared_part_info(
+                &revision.prepared,
+                &name,
+            )?);
+        }
+        let source = &package.owner.package;
+        let Some(name) = media.target(source.part(&key.part_uri)?.rels()) else {
+            return Ok(None);
+        };
+        Ok(litchi_ooxml_common::embedded::source_part_info(
+            source, &name,
+        )?)
+    }
+}
