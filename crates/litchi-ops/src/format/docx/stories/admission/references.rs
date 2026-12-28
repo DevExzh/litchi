@@ -68,13 +68,14 @@ const DEFINED: u8 = 1;
 const USED: u8 = 2;
 /// The number of a separator, which nothing in the body may name.
 const TAKEN: u8 = 4;
+const STANDALONE: u8 = 8;
+const REQUIRED: u8 = 16;
+const REPEATED: u8 = 32;
 #[derive(Default)]
 pub(super) struct Graph<'a>(HashMap<String, (&'a str, u8)>);
 
 enum Mode<'a> {
     Capture(&'a mut Stories, &'a mut dyn FnMut(u32) -> i64),
-    // A dump is checked before the replay assigns list numbers. Replay
-    // always has the mapping, even when no list was added.
     Check(Option<&'a HashMap<i64, i64>>),
 }
 
@@ -109,13 +110,52 @@ impl<'a> Graph<'a> {
         self.mark(key, target.to_owned(), USED);
     }
 
+    // Old dumps could retain any subset of the nested markers. Only a
+    // standalone boundary needs a unique match. Record that requirement
+    // even when the partner's block comes later in the JSON object.
+    fn boundary(
+        &mut self,
+        key: &'a str,
+        name: &str,
+        partner: &str,
+        id: i64,
+        standalone: bool,
+    ) -> Option<()> {
+        let own = self
+            .0
+            .entry(format!("move/{name}/{id}"))
+            .or_insert((key, 0));
+        if own.1 & DEFINED != 0 {
+            own.1 |= REPEATED;
+        }
+        own.1 |= DEFINED | USED;
+        if standalone {
+            if own.1 & STANDALONE != 0 {
+                return None;
+            }
+            own.0 = key;
+            own.1 |= STANDALONE | REQUIRED;
+            let other = self
+                .0
+                .entry(format!("move/{partner}/{id}"))
+                .or_insert((key, 0));
+            if other.1 & STANDALONE == 0 {
+                other.0 = key;
+            }
+            other.1 |= REQUIRED | USED;
+        }
+        Some(())
+    }
+
     pub(super) fn finish(self) -> Result<()> {
         // The map has no fixed order, so of several faults the first key counts.
         let first = |fault: fn(u8) -> bool| {
             let faults = self.0.values().filter(|(_, state)| fault(*state));
             faults.map(|(key, _)| *key).min()
         };
-        if let Some(key) = first(|state| state & (USED | DEFINED) == USED) {
+        if let Some(key) = first(|state| {
+            state & (USED | DEFINED) == USED || state & (REQUIRED | REPEATED) == REQUIRED | REPEATED
+        }) {
             return Err(error(key, "unresolved or mistyped story reference"));
         }
         if let Some(key) = first(|state| state == DEFINED) {
@@ -329,14 +369,8 @@ impl<'a> Graph<'a> {
                         stories.boundary(name, record, start..end, empty);
                         continue;
                     }
-                    // Older batches may carry just one end inside a
-                    // paragraph. The new standalone elements require pairs.
                     if let Some(id) = record {
-                        let unique = self.mark(key, format!("move/{name}/{id}"), DEFINED | USED);
-                        if move_marker {
-                            unique?;
-                            self.mark(key, format!("move/{partner}/{id}"), USED)?;
-                        }
+                        self.boundary(key, name, partner, id, move_marker)?;
                     }
                 }
             }

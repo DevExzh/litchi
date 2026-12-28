@@ -256,3 +256,22 @@ fn faulty_move_boundaries_do_not_displace_other_blocks() {
         });
     }
 }
+
+#[test]
+fn standalone_move_cannot_use_a_repeated_nested_partner() {
+    use super::{NS, admission::refuses};
+    use serde_json::json;
+    let start = r#"<w:moveToRangeStart w:id="9" w:name="m" w:author="Alex"/>"#;
+    let end = format!(r#"<w:moveToRangeEnd {NS} w:id="9"/>"#);
+    let nested = format!("<w:p {NS}>{start}{start}</w:p>");
+    refuses(
+        json!({"block/1":nested,"block/2":end}),
+        "block/2",
+        "reference",
+    );
+    refuses(
+        json!({"block/2":end,"block/1":nested}),
+        "block/2",
+        "reference",
+    );
+}
