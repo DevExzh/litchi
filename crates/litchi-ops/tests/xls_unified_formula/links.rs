@@ -62,3 +62,31 @@ fn renamed_functions_enforce_their_own_arity() {
         assert!(error.message().contains(formula.split('(').next().unwrap()));
     }
 }
+
+#[test]
+fn spills_are_not_reduced_to_one_cell() {
+    let source = fixture(None, 0.0);
+    for formula in [
+        "SEQUENCE(3)",
+        "FILTER(B1:B3,A1:A3>1)",
+        "UNIQUE(A1:A3)",
+        "XLOOKUP(1,A1:A3,B1:C3)",
+        "IFERROR(XLOOKUP(2,A1:A3,B1:C3),0)",
+        "SORT(A1:A3)+1",
+        "TEXTSPLIT(A1,\",\")",
+    ] {
+        let error = set(&source, formula).unwrap_err();
+        assert_eq!(
+            error.code(),
+            Code::UnsupportedProperty,
+            "{formula}: {error}"
+        );
+        assert_eq!(error.property_wire(), Some("FoRmUlA"));
+        assert!(error.message().contains(if formula.starts_with("IFERROR") {
+            "XLOOKUP"
+        } else {
+            formula.split('(').next().unwrap()
+        }));
+    }
+    assert!(set(&source, "XLOOKUP(1,A1:A3,B1:B3)").is_ok());
+}

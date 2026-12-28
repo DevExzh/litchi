@@ -255,6 +255,7 @@ impl Signature {
 
 pub(super) fn validate(expr: &mut Expr) -> Result<()> {
     let mut result = Ok(());
+    let mut check_arrays = false;
     expr.walk_mut(&mut |node| {
         let Expr::Call(Function::Named(name), args) = node else {
             return;
@@ -269,12 +270,16 @@ pub(super) fn validate(expr: &mut Expr) -> Result<()> {
             _ => bare,
         };
         let arity = signature(bare);
-        let Some(Signature { min, max, .. }) = arity else {
+        let Some(Signature {
+            min, max, returns, ..
+        }) = arity
+        else {
             result = Err(Error::UnsupportedFeature(format!(
                 "unsupported XLS function '{bare}'"
             )));
             return;
         };
+        check_arrays |= returns != V;
         let n = args.len();
         if !(usize::from(min)..=usize::from(max)).contains(&n)
             || match bare {
@@ -291,5 +296,85 @@ pub(super) fn validate(expr: &mut Expr) -> Result<()> {
             *name = bare.to_owned();
         }
     });
-    result
+    result?;
+    if check_arrays {
+        check_spills(expr)?;
+    }
+    Ok(())
+}
+
+// A scalar lookup in a single row or column returns one value when the
+// return range runs in the same direction. Other shapes can return a row
+// or column, even when the lookup value is a single number.
+fn scalar_lookup(args: &[Expr]) -> bool {
+    use litchi_sheet::formula::Target;
+    fn axes(mut expr: &Expr) -> (bool, bool) {
+        while let Expr::Paren(inner) = expr {
+            expr = inner;
+        }
+        match expr {
+            Expr::Reference(r) => match r.target {
+                Target::Cell(_) => (true, true),
+                Target::Area(a, b) => (a.row == b.row, a.column == b.column),
+                Target::Rows(a, b) => (a.row == b.row, false),
+                Target::Columns(a, b) => (false, a.column == b.column),
+                Target::Error => (false, false),
+            },
+            _ => (false, false),
+        }
+    }
+    let [key, lookup, values, ..] = args else {
+        return false;
+    };
+    let a = axes(lookup);
+    let b = axes(values);
+    (a.0 && b.0 || a.1 && b.1)
+        && (!matches!(key, Expr::Reference(_) | Expr::Paren(_)) || axes(key) == (true, true))
+}
+
+// Ordinary BIFF cells cannot own a spill. Only let an array through to
+// a consumer which takes the whole result, without an intervening scalar
+// operator or function.
+fn check_spills(expr: &Expr) -> Result<()> {
+    let mut pending = vec![(expr, false)];
+    while let Some((node, whole)) = pending.pop() {
+        match node {
+            Expr::Call(f, args) => {
+                let name = match f {
+                    Function::Named(n) => n.as_str(),
+                    _ => "",
+                };
+                if !whole
+                    && signature(name).is_some_and(|s| s.returns != V)
+                    && !(name == "XLOOKUP" && scalar_lookup(args))
+                {
+                    return Err(Error::UnsupportedFeature(format!(
+                        "XLS function {name} can return multiple cells and requires an array formula"
+                    )));
+                }
+                let aggregate = matches!(
+                    name,
+                    "SUM"
+                        | "SUMPRODUCT"
+                        | "MAX"
+                        | "MIN"
+                        | "AVERAGE"
+                        | "PRODUCT"
+                        | "COUNT"
+                        | "COUNTA"
+                        | "ROWS"
+                        | "COLUMNS"
+                );
+                pending.extend(args.iter().map(|a| (a, aggregate)));
+            },
+            Expr::Paren(inner) => pending.push((inner, whole)),
+            Expr::Unary(_, inner) | Expr::Percent(inner) => pending.push((inner, false)),
+            Expr::Binary(_, a, b) => {
+                pending.push((a, false));
+                pending.push((b, false));
+            },
+            _ => {},
+        }
+    }
+    Ok(())
 }
