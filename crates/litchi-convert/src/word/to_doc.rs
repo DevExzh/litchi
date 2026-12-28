@@ -813,7 +813,22 @@ impl Writer<'_, '_, '_> {
                     continue;
                 },
                 Inline::NoteReference { kind, index, props } => {
-                    if !main {
+                    if !main && story == Story::Main {
+                        // A cell has its own paragraph stream. The table writer
+                        // supplies the actual CP of this run to the note PLCF.
+                        let mut format =
+                            self.character_formatting(paragraph.props.style, props, location)?;
+                        format.special = Some(true);
+                        self.note(
+                            *kind,
+                            *index,
+                            location,
+                            true,
+                            self.cp,
+                            (None, Default::default()),
+                        )?;
+                        items.push(ParagraphItem::Text("\u{2}".into(), format));
+                    } else if !main {
                         self.loss_once(
                             Category::FootnotesEndnotes,
                             location,
@@ -839,7 +854,7 @@ impl Writer<'_, '_, '_> {
                             location,
                             at_end,
                             reference_cp,
-                            (reference, end),
+                            (Some(reference), end),
                         )?;
                     }
                     continue;

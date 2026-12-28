@@ -7,7 +7,7 @@ use super::{Builder, FootnoteEntry, ParagraphFormatting};
 pub(in crate::writer::core) struct FormattedNote {
     pub entry: FootnoteEntry,
     pub paragraphs: Box<[(usize, ParagraphFormatting)]>,
-    pub reference: MarkFormat,
+    pub reference: Option<MarkFormat>,
     pub mark: MarkFormat,
     pub paragraph_end: MarkFormat,
 }
@@ -16,7 +16,7 @@ impl FormattedNote {
     fn new(
         entry: FootnoteEntry,
         paragraphs: Vec<(usize, ParagraphFormatting)>,
-        reference: MarkFormat,
+        reference: Option<MarkFormat>,
         mark: MarkFormat,
         paragraph_end: MarkFormat,
     ) -> Self {
@@ -35,7 +35,7 @@ impl From<FootnoteEntry> for FormattedNote {
         Self::new(
             entry,
             Vec::new(),
-            MarkFormat::default(),
+            Some(MarkFormat::default()),
             MarkFormat::default(),
             MarkFormat::default(),
         )
@@ -45,12 +45,13 @@ impl From<FootnoteEntry> for FormattedNote {
 impl Builder {
     /// Add a footnote with separate formatting for the main text reference, note number and host paragraph end.
     /// Each paragraph specifies its exclusive end in the run list and its formatting.
-    /// An empty list gives a single default paragraph.
+    /// An empty list gives a single default paragraph. If the reference is
+    /// absent, its special run is already in a table cell, in reference order.
     pub fn add_footnote_with_marks(
         &mut self,
         entry: FootnoteEntry,
         paragraphs: Vec<(usize, ParagraphFormatting)>,
-        reference: MarkFormat,
+        reference: Option<MarkFormat>,
         mark: MarkFormat,
         paragraph_end: MarkFormat,
     ) {
@@ -65,12 +66,13 @@ impl Builder {
 
     /// Add an endnote with separate formatting for the main text reference, note number and host paragraph end.
     /// Each paragraph specifies its exclusive end in the run list and its formatting.
-    /// An empty list gives a single default paragraph.
+    /// An empty list gives a single default paragraph. If the reference is
+    /// absent, its special run is already in a table cell, in reference order.
     pub fn add_endnote_with_marks(
         &mut self,
         entry: FootnoteEntry,
         paragraphs: Vec<(usize, ParagraphFormatting)>,
-        reference: MarkFormat,
+        reference: Option<MarkFormat>,
         mark: MarkFormat,
         paragraph_end: MarkFormat,
     ) {

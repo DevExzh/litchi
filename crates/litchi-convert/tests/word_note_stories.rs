@@ -149,3 +149,70 @@ fn doc_note_paragraphs_have_their_own_formatting() {
     }
     assert_eq!(bodies(&back), bodies(&model));
 }
+
+fn table(cells: Vec<Vec<Block>>) -> Block {
+    use compose::{Cell, Row, Table};
+    Block::Table(Table {
+        grid: vec![1800; cells.len()],
+        rows: vec![Row {
+            cells: cells
+                .into_iter()
+                .map(|blocks| Cell {
+                    blocks,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    })
+}
+
+#[test]
+fn notes_in_cells_and_in_the_following_paragraph_stay_with_their_hosts() {
+    for kind in [NoteKind::Footnote, NoteKind::Endnote] {
+        let mut model = notes(kind, &[&["one", "two"], &["three"], &["four", "", "five"]]);
+        let following = model.body.pop().unwrap();
+        let cells = model.body.drain(..).map(|b| vec![b]).collect();
+        model.body = vec![table(cells), following];
+        for target in [
+            FileFormat::Doc,
+            #[cfg(feature = "odt")]
+            FileFormat::Odt,
+            #[cfg(feature = "rtf")]
+            FileFormat::Rtf,
+        ] {
+            let result = convert(&docx(&model), target, &Options::new()).unwrap();
+            let back = readback(&result.output);
+            assert_eq!(
+                bodies(&back),
+                bodies(&model),
+                "{target:?} {kind:?} {:?}",
+                result.report.findings()
+            );
+            if target == FileFormat::Rtf {
+                // RTF stores the notes inside the cells. Its flat input model
+                // only knows how much body text preceded each reference.
+                let rtf = std::str::from_utf8(&result.output).unwrap();
+                assert_eq!(
+                    rtf.split_once(r"\row ")
+                        .unwrap()
+                        .0
+                        .matches(r"{\footnote")
+                        .count(),
+                    2
+                );
+                continue;
+            }
+            let Block::Table(t) = &back.body[0] else {
+                panic!("missing table")
+            };
+            for (index, c) in t.rows[0].cells.iter().enumerate() {
+                let Block::Paragraph(p) = &c.blocks[0] else {
+                    unreachable!()
+                };
+                assert!(p.inlines.iter().any(|item| matches!(item, Inline::NoteReference { index: i, kind: k, .. } if (*i,*k) == (index,kind))), "{target:?} {kind:?} {index}");
+            }
+        }
+    }
+}

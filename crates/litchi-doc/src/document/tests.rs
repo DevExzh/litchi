@@ -312,12 +312,14 @@ fn note_references_stop_before_the_host_paragraph_break() {
     writer.add_footnote_with_marks(
         FootnoteEntry::new(1, "one", 1),
         Vec::new(),
-        CharacterFormatting {
-            superscript: Some(true),
-            font_size: Some(34),
-            ..Default::default()
-        }
-        .into(),
+        Some(
+            CharacterFormatting {
+                superscript: Some(true),
+                font_size: Some(34),
+                ..Default::default()
+            }
+            .into(),
+        ),
         Default::default(),
         CharacterFormatting {
             font_size: Some(22),

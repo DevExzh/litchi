@@ -121,7 +121,7 @@ impl Writer<'_, '_, '_> {
         self.cp += super::utf16_len(text);
         let reference = self.note_format(None, citation, at)?;
         let end = self.note_format(None, &paragraph.mark, at)?;
-        self.note(*kind, *note, at, true, self.cp, (reference, end))?;
+        self.note(*kind, *note, at, true, self.cp, (Some(reference), end))?;
         self.cp += 1;
         let para = litchi_doc::writer::ParagraphFormatting {
             style_index: base.paragraph_slot,
@@ -140,7 +140,7 @@ impl Writer<'_, '_, '_> {
         location: Location,
         at_end: bool,
         reference_cp: u32,
-        (reference, end): (MarkFormat, MarkFormat),
+        (reference, end): (Option<MarkFormat>, MarkFormat),
     ) -> Result<()> {
         let note = match kind {
             NoteKind::Footnote => self.model.footnotes.get(index),

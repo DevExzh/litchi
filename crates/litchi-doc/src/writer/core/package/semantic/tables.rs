@@ -596,7 +596,17 @@ impl Builder {
                 })?)
                 .ok_or_else(|| WriteError::InvalidData("DOC table run FC overflows".to_string()))?;
             chpx_entries.push((run_fc_start, run_fc_end, grpprl));
-            last_chpx = Some(chpx_entries.len() - 1);
+            if run_text == "\u{2}"
+                && run.formatting.special == Some(true)
+                && matches!(pictures, PictureSource::Main(_))
+            {
+                // A cell's reference is already in the run stream. Keep the
+                // cell mark out of the reference's special character span.
+                text_stream.table_note_cps.push(*current_cp + paragraph_cps);
+                last_chpx = None;
+            } else {
+                last_chpx = Some(chpx_entries.len() - 1);
+            }
             paragraph_cps = paragraph_cps.checked_add(run_cps).ok_or_else(|| {
                 WriteError::InvalidData("DOC table paragraph CP range overflows".to_string())
             })?;
@@ -612,7 +622,7 @@ impl Builder {
         if let Some(index) = last_chpx {
             chpx_entries[index].1 = fc_end;
         } else {
-            chpx_entries.push((fc_start, fc_end, Vec::new()));
+            chpx_entries.push((fc_end - 2, fc_end, Vec::new()));
         }
         let mut papx = codec::build_revision_papx_grpprl(&paragraph.formatting, revision_data)?;
         codec::append_table_depth_sprms_with_flags(&mut papx, depth, inner_cell, false, open_cell);

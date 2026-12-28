@@ -353,11 +353,19 @@ impl Builder {
 
         // Build one sorted list for all main-story reference characters.
         let mut main_refs: Vec<(u32, MainReferenceKind, usize)> = Vec::new();
-        for (idx, note) in self.footnotes.iter().enumerate() {
-            main_refs.push((note.entry.ref_position, MainReferenceKind::Footnote, idx));
-        }
-        for (idx, note) in self.endnotes.iter().enumerate() {
-            main_refs.push((note.entry.ref_position, MainReferenceKind::Endnote, idx));
+        let mut cell_refs = Vec::new();
+        for (notes, kind) in [
+            (&self.footnotes, MainReferenceKind::Footnote),
+            (&self.endnotes, MainReferenceKind::Endnote),
+        ] {
+            for (idx, note) in notes.iter().enumerate() {
+                let refs = if note.reference.is_some() {
+                    &mut main_refs
+                } else {
+                    &mut cell_refs
+                };
+                refs.push((note.entry.ref_position, kind, idx));
+            }
         }
         for (idx, (entry, _)) in self.comments.iter().enumerate() {
             main_refs.push((entry.ref_position, MainReferenceKind::Comment, idx));
@@ -493,7 +501,10 @@ impl Builder {
                                 _ => &self.endnotes[entry_idx],
                             };
                             note_end = Some(&note.paragraph_end);
-                            note.reference.encode(true, &mut font_builder)?
+                            note.reference
+                                .as_ref()
+                                .expect("only injected notes have reference formatting")
+                                .encode(true, &mut font_builder)?
                         },
                         MainReferenceKind::Comment => {
                             note_end = note_end.or(self.comments[entry_idx].1.as_ref());
@@ -592,6 +603,14 @@ impl Builder {
         let text_length = current_cp;
         let last_body_papx = papx_entries.last().map(|entry| entry.2.clone());
 
+        cell_refs.sort_unstable_by_key(|entry| entry.0);
+        for ((_, kind, index), &cp) in cell_refs.into_iter().zip(&text_stream.table_note_cps) {
+            match kind {
+                MainReferenceKind::Footnote => footnote_actual_cps.push((index, cp)),
+                MainReferenceKind::Endnote => endnote_actual_cps.push((index, cp)),
+                MainReferenceKind::Comment => unreachable!(),
+            }
+        }
         footnote_actual_cps.sort_by_key(|&(idx, _)| idx);
         endnote_actual_cps.sort_by_key(|&(idx, _)| idx);
         comment_actual_cps.sort_by_key(|&(idx, _)| idx);
