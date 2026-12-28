@@ -84,6 +84,31 @@ impl<'a> Package<'a> {
         spent: &mut usize,
         visit: &mut Visitor<'_>,
     ) -> Result<usize> {
+        self.visit_selected(sheet, extended_only, spent, None, visit)
+    }
+
+    /// Visit extended and ordinary charts with separate byte budgets.
+    ///
+    /// # Errors
+    /// Returns an error if the drawing cannot be read.
+    pub fn visit_layouts(
+        self,
+        sheet: &Relationships,
+        spent: &mut usize,
+        ordinary: &mut usize,
+        visit: &mut Visitor<'_>,
+    ) -> Result<usize> {
+        self.visit_selected(sheet, true, spent, Some(ordinary), visit)
+    }
+
+    fn visit_selected(
+        self,
+        sheet: &Relationships,
+        extended_only: bool,
+        spent: &mut usize,
+        ordinary: Option<&mut usize>,
+        visit: &mut Visitor<'_>,
+    ) -> Result<usize> {
         let Some(uri) = objects::drawing_of(sheet)? else {
             return Ok(0);
         };
@@ -106,9 +131,12 @@ impl<'a> Package<'a> {
                 .entry(frame.relationship_id.as_str())
                 .or_insert(0_usize) += 1;
         }
-        let mut remaining = MAX_MARKUP.saturating_sub(*spent);
+        let mut primary = MAX_MARKUP.saturating_sub(*spent);
+        let mut classic = ordinary
+            .as_deref()
+            .map_or(0, |n| MAX_MARKUP.saturating_sub(*n));
         for (i, frame) in frames.iter().enumerate() {
-            if remaining == 0 {
+            if primary == 0 && classic == 0 {
                 break;
             }
             let Some(link) = drawing.rels.get(&frame.relationship_id) else {
@@ -118,7 +146,9 @@ impl<'a> Package<'a> {
                 continue;
             }
             let extended = link.reltype() == chartex::RELATIONSHIP_TYPE;
-            if extended_only && !extended {
+            let manual = extended_only && !extended;
+            let remaining = if manual { &mut classic } else { &mut primary };
+            if *remaining == 0 {
                 continue;
             }
             let Ok(target) = link.target_partname() else {
@@ -134,13 +164,13 @@ impl<'a> Package<'a> {
                         .ok()
                         .and_then(|n| usize::try_from(n).ok()),
                 };
-                if size.is_some_and(|n| n.saturating_add(FRAME) > remaining / copies) {
-                    remaining = 0;
-                    break;
+                if size.is_some_and(|n| n.saturating_add(FRAME) > *remaining / copies) {
+                    *remaining = 0;
+                    continue;
                 }
             }
-            if !charge(&mut remaining, FRAME) {
-                break;
+            if !charge(remaining, FRAME) {
+                continue;
             }
             let Ok(Some(anchor)) = frames::anchor_of(&drawing.bytes, frame) else {
                 continue;
@@ -153,17 +183,20 @@ impl<'a> Package<'a> {
             if expected.as_bytes() != fragment {
                 continue;
             }
-            let Ok(Some(chart)) = self.read(&target, &mut remaining) else {
+            let Ok(Some(chart)) = self.read(&target, remaining) else {
                 continue;
             };
             if chart.content_type != frames::chart_content_type(link.reltype())
-                || !self.standard_companions(chart.rels, extended, &mut remaining)
+                || !self.standard_companions(chart.rels, extended, remaining)
             {
                 continue;
             }
             visit(i + 1, name, anchor, &chart.bytes);
         }
-        *spent = MAX_MARKUP - remaining;
+        *spent = MAX_MARKUP - primary;
+        if let Some(bytes) = ordinary {
+            *bytes = MAX_MARKUP - classic;
+        }
         Ok(frames.len())
     }
 

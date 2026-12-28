@@ -16,6 +16,8 @@ pub(super) struct Charts {
     groups: Vec<Group>,
     markup: usize,
     #[cfg(feature = "xlsx")]
+    ordinary: usize,
+    #[cfg(feature = "xlsx")]
     pub(super) modes: Option<super::trial::Modes>,
 }
 
@@ -25,7 +27,7 @@ impl Charts {
         let mut commands = Vec::new();
         let before = self.markup;
         let total = visit(&mut self.markup, &mut |i, props| commands.push((i, props)))?;
-        if total > 0 && before == 0 && self.markup == 0 {
+        if total > 0 && before == 0 && self.markup == 0 && commands.is_empty() {
             // Only ordinary frames on a worksheet where none can be emitted.
             return Ok(true);
         }
@@ -47,18 +49,30 @@ impl Charts {
         let limit = crate::transaction::SemanticLimits::default()
             .max_operations()
             .saturating_sub(reserved);
-        for group in &mut self.groups {
-            let parent = format!("/sheet[{}]", group.sheet);
-            for (_, props) in &mut group.commands {
-                if out.items.len() >= limit {
-                    break;
-                }
-                out.add(&parent, crate::ElementKind::Chart, std::mem::take(props));
-            }
-        }
+        self.append(out, limit);
         #[cfg(feature = "xlsx")]
-        if out.format == super::FileFormat::Xlsx {
-            self.extend(out, base);
+        if out.format == super::FileFormat::Xlsx && out.items.len() > base {
+            let all_fit = self.groups.iter().map(|g| g.commands.len()).sum::<usize>()
+                == out.items.len() - base;
+            if self.ordinary != 0 && (!all_fit || !super::xlsx::history_fits(&out.items)) {
+                // Restore the original ChartEx plan before trimming its prefix.
+                let mut appended = out.items.drain(base..);
+                for group in &mut self.groups {
+                    group.commands.retain_mut(|(_, props)| {
+                        if let Some(item) = appended.next() {
+                            *props = item.props.unwrap_or_default();
+                        }
+                        !props
+                            .iter()
+                            .any(|(k, _)| crate::format::chart::layout::is_layout_key(k.as_str()))
+                    });
+                }
+                drop(appended);
+                self.append(out, limit);
+                self.extend(out, base);
+            } else if self.ordinary == 0 {
+                self.extend(out, base);
+            }
         }
         let mut room = out.items.len() - base;
         for Group {
@@ -79,6 +93,18 @@ impl Charts {
                 let count = total - kept;
                 out.warnings.push(Error::new(Code::UnsupportedElement,
                     format!("dump skipped charts on /sheet[{sheet}] ({count}, first at /sheet[{sheet}]/chart[{first}])")));
+            }
+        }
+    }
+
+    fn append(&mut self, out: &mut Out, limit: usize) {
+        for group in &mut self.groups {
+            let parent = format!("/sheet[{}]", group.sheet);
+            for (_, props) in &mut group.commands {
+                if out.items.len() >= limit {
+                    return;
+                }
+                out.add(&parent, crate::ElementKind::Chart, std::mem::take(props));
             }
         }
     }
@@ -134,13 +160,17 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
             if !links.charts {
                 return;
             }
+            let mut ordinary = out.charts.ordinary;
             if out
                 .charts
-                .collect(index, &mut |spent, visit| node.dump_charts(spent, visit))
+                .collect(index, &mut |spent, visit| {
+                    node.dump_charts(spent, &mut ordinary, visit)
+                })
                 .unwrap_or(true)
             {
                 omitted_charts(out, index);
             }
+            out.charts.ordinary = ordinary;
         },
         #[cfg(feature = "xlsb")]
         Node::Xlsb(node) => {
