@@ -37,7 +37,11 @@ pub fn default_shared_strings_xml() -> &'static str {
 /// Generate a minimal valid theme.xml content for Excel.
 #[must_use]
 pub fn default_theme_xml() -> &'static str {
-    include_str!("resources/generated/theme/theme1.xml")
+    // The binary workbook's theme name includes two zero-width spaces.
+    // Keep the plain name historically returned by the XML template API.
+    static XML: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| litchi_drawingml::theme::EXCEL_THEME.replace('\u{200b}', ""));
+    &XML
 }
 
 /// Generate a minimal valid core.xml (core properties) content.

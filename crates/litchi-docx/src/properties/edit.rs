@@ -1971,7 +1971,7 @@ fn edit_container(
                 });
             },
             (Some(node), None) => {
-                if container.is("trPr") || container.is("tcPr") {
+                if container.is("trPr") || container.is("tcPr") || change.local == "shd" {
                     row::check_clear(context, node, change.local)?;
                 }
                 if let Err(error) = removable(node, change.holds) {

@@ -1660,6 +1660,11 @@ impl MutablePresentation {
                 .is_some_and(|source| source.defines_style(name))
         };
         let mut output = String::new();
+        super::builder::add_placeholder_styles(
+            &mut output,
+            regenerated.iter().map(|&i| &self.slides[i]),
+            defines,
+        );
         let needs_default = regenerated.iter().any(|index| {
             self.slides.get(*index).is_some_and(|slide| {
                 super::builder::slide_style_name(slide, *index)
@@ -1777,7 +1782,7 @@ impl MutablePresentation {
             if let Some(ref title) = slide.title {
                 let title_paragraphs = super::builder::generate_text_paragraphs(title, Some("P1"));
                 body.push_str(&xml_minifier::minified_xml_format!(
-                    r#"<draw:frame draw:style-name="gr1" draw:text-style-name="P1" draw:layer="layout" presentation:class="title" svg:width="25.199cm" svg:height="3.506cm" svg:x="1.4cm" svg:y="0.962cm"><draw:text-box>{}</draw:text-box></draw:frame>"#,
+                    r#"<draw:frame presentation:style-name="Default-title" draw:text-style-name="P1" draw:layer="layout" presentation:class="title" svg:width="25.199cm" svg:height="3.506cm" svg:x="1.4cm" svg:y="0.962cm"><draw:text-box>{}</draw:text-box></draw:frame>"#,
                     title_paragraphs
                 ));
             }
@@ -1792,7 +1797,7 @@ impl MutablePresentation {
                 let text_paragraphs =
                     super::builder::generate_text_paragraphs(&slide.text, Some("P2"));
                 body.push_str(&xml_minifier::minified_xml_format!(
-                    r#"<draw:frame draw:style-name="gr2" draw:text-style-name="P2" draw:layer="layout" presentation:class="object" svg:width="25.199cm" svg:height="10cm" svg:x="1.4cm" svg:y="{}"><draw:text-box>{}</draw:text-box></draw:frame>"#,
+                    r#"<draw:frame presentation:style-name="Default-outline1" draw:text-style-name="P2" draw:layer="layout" presentation:class="outline" svg:width="25.199cm" svg:height="10cm" svg:x="1.4cm" svg:y="{}"><draw:text-box>{}</draw:text-box></draw:frame>"#,
                     y_position,
                     text_paragraphs
                 ));

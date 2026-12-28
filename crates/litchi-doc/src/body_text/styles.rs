@@ -34,6 +34,32 @@ pub struct StyleUpdate<'a> {
     pub paragraph: &'a [ParagraphValue],
 }
 
+/// Additional direct settings for [`StyleEdits::stage_with_settings`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StyleSetting {
+    /// Include the style in the quick style gallery.
+    QuickFormat(bool),
+    /// Hide the style in the simplified style list.
+    SemiHidden(bool),
+    /// Reveal a hidden style when it is used.
+    UnhideWhenUsed(bool),
+    /// Restrict application of the style in Word.
+    Locked(bool),
+    /// Ordering in the styles UI, from 0 to 99.
+    Priority(u16),
+    /// Inherit the vertical character position from the parent.
+    ClearVerticalPosition,
+    /// Inherit the paragraph spacing and its rule.
+    ClearLineSpacing,
+    /// Inherit paragraph direction.
+    ClearDirection,
+    /// Inherit paragraph grid snapping.
+    ClearSnapToGrid,
+    /// Inherit shading of the style's own kind.
+    ClearShading,
+}
+
 fn word(data: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([data[offset], data[offset + 1]])
 }
@@ -204,7 +230,20 @@ impl StyleEdits<'_> {
     /// # Errors
     /// Rejects invalid relationships, conflicting formatting and overflows.
     pub fn stage(&mut self, index: u16, change: &StyleUpdate<'_>) -> Result<bool> {
-        self.stage_style(index, change, None, false)
+        self.stage_with_settings(index, change, &[])
+    }
+
+    /// Stage formatting and display settings together against the current slot.
+    ///
+    /// # Errors
+    /// Refuses invalid style changes or a priority outside 0 through 99.
+    pub fn stage_with_settings(
+        &mut self,
+        index: u16,
+        change: &StyleUpdate<'_>,
+        settings: &[StyleSetting],
+    ) -> Result<bool> {
+        self.stage_style(index, change, None, false, settings)
     }
 
     /// Whether the stylesheet ASCII face already matches the supplied default.
@@ -287,6 +326,7 @@ impl StyleEdits<'_> {
         change: &StyleUpdate<'_>,
         line: Option<i16>,
         defaults: bool,
+        settings: &[StyleSetting],
     ) -> Result<bool> {
         self.property = None;
         let sheet = &self.sheet;
@@ -315,6 +355,58 @@ impl StyleEdits<'_> {
             }
             stylesheet::serialize_style(&style, index, base, None).map_err(|_error| INVALID)?
         };
+        let mut priority = None;
+        let mut clear_pap = Vec::new();
+        let mut clear_chp = Vec::new();
+        for &setting in settings {
+            // [MS-DOC] 2.9.112 GRFSTD. Preserve all unrelated and reserved bits.
+            use crate::sprm_operations as op;
+            let (mask, on) = match setting {
+                StyleSetting::ClearVerticalPosition => {
+                    clear_chp.push(op::SPRM_C_ISS);
+                    continue;
+                },
+                StyleSetting::ClearShading if kind == StyleKind::Character => {
+                    clear_chp.extend([op::SPRM_C_SHD80, op::SPRM_C_SHD]);
+                    continue;
+                },
+                StyleSetting::ClearShading => {
+                    clear_pap.extend([op::SPRM_P_SHD80, op::SPRM_P_SHD]);
+                    continue;
+                },
+                StyleSetting::ClearDirection => {
+                    clear_pap
+                        .extend_from_slice(crate::parts::pap::ParagraphFlag::RightToLeft.opcodes());
+                    continue;
+                },
+                StyleSetting::ClearLineSpacing => {
+                    clear_pap.push(op::SPRM_P_DYA_LINE);
+                    continue;
+                },
+                StyleSetting::ClearSnapToGrid => {
+                    clear_pap.push(op::SPRM_P_F_USE_PGSU_SETTINGS);
+                    continue;
+                },
+                StyleSetting::QuickFormat(on) => (0x1000, on),
+                StyleSetting::SemiHidden(on) => (0x0100, on),
+                StyleSetting::UnhideWhenUsed(on) => (0x0800, on),
+                StyleSetting::Locked(on) => (0x0200, on),
+                StyleSetting::Priority(n) => {
+                    if n > 99 {
+                        self.property = Some("uiPriority");
+                        return Err(INVALID);
+                    }
+                    priority = Some(n);
+                    continue;
+                },
+            };
+            let flags = word(&record, 8);
+            put(
+                &mut record,
+                8,
+                if on { flags | mask } else { flags & !mask },
+            );
+        }
         if let Some(parent) = change.based_on {
             let info = word(&record, 2);
             put(&mut record, 2, (parent << 4) | (info & 15));
@@ -346,13 +438,19 @@ impl StyleEdits<'_> {
         let changing_base = change
             .based_on
             .is_some_and(|i| original.and_then(|s| s.base_style) != Some(i));
-        if kind == StyleKind::Paragraph
-            && (line.is_some() || !change.paragraph.is_empty() || !change.character.is_empty())
-        {
+        if kind != StyleKind::Paragraph && !clear_pap.is_empty() {
+            return Err(INVALID);
+        }
+        let edit_pap = line.is_some() || !change.paragraph.is_empty() || !clear_pap.is_empty();
+        let edit_chp = !change.character.is_empty() || !clear_chp.is_empty();
+        if kind == StyleKind::Paragraph && (edit_pap || edit_chp) {
             let mut pap = original
                 .and_then(StyleDefinition::paragraph_sprms)
                 .unwrap_or_default()
                 .to_vec();
+            if !clear_pap.is_empty() {
+                pap = super::properties::grpprl_without(&pap, &clear_pap)?;
+            }
             for &v in change.paragraph {
                 let (ops, fragment) = v.style_fragment(&pap)?;
                 replace(&mut pap, ops, &fragment, None)?;
@@ -382,18 +480,21 @@ impl StyleEdits<'_> {
             rewrite_set(
                 &mut record,
                 &mut offset,
-                ((line.is_some() || !change.paragraph.is_empty())
+                (edit_pap
                     && original.and_then(StyleDefinition::paragraph_sprms) != Some(&set[2..]))
                 .then_some(&set),
             )?;
         }
-        if !change.character.is_empty() {
+        if edit_chp {
             let start = offset + 2;
             let length = record
                 .get(offset..start)
                 .map(|b| usize::from(word(b, 0)))
                 .ok_or(INVALID)?;
             let mut chp = record.get(start..start + length).ok_or(INVALID)?.to_vec();
+            if !clear_chp.is_empty() {
+                chp = super::properties::grpprl_without(&chp, &clear_chp)?;
+            }
             let parent = change
                 .based_on
                 .or_else(|| original.and_then(|s| s.base_style));
@@ -435,22 +536,25 @@ impl StyleEdits<'_> {
             rewrite_set(&mut record, &mut offset, Some(&chp))?;
         }
         let old_link = original.and_then(link);
-        if original.is_some_and(|s| record == s.raw_std)
-            && change.linked.is_none_or(|i| {
-                if i == 0 {
-                    old_link.is_none()
-                } else {
-                    Some(i) == old_link && sheet.get(i).and_then(link) == Some(index)
-                }
-            })
-        {
+        if original.is_some_and(|s| {
+            record == s.raw_std
+                && priority.is_none_or(|n| s.post_2000.as_ref().is_some_and(|p| p.priority == n))
+        }) && change.linked.is_none_or(|i| {
+            if i == 0 {
+                old_link.is_none()
+            } else {
+                Some(i) == old_link && sheet.get(i).and_then(link) == Some(index)
+            }
+        }) {
             return Ok(false);
         }
         self.property = None;
         self.admit()?;
+        self.property = priority.map(|_| "uiPriority");
         self.sheet
-            .stage_record(index, record, change.linked)
+            .stage_record(index, record, change.linked, priority)
             .map_err(Error::Invalid)?;
+        self.property = None;
         if change.alias.is_some() {
             self.sheet.mark_identified(index);
         }

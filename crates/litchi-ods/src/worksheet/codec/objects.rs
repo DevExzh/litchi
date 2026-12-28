@@ -18,6 +18,30 @@ impl WorksheetHandler {
     ) {
         let local = tag.local_name();
         let (uri, name): (&str, &[u8]) = match local.as_ref() {
+            b"conditional-format" => {
+                if let Some(sheet) = self.columns.layout.sheets.last_mut() {
+                    sheet.conditional = true;
+                }
+                return;
+            },
+            b"map" => {
+                // Number formats also use maps, with value() conditions.
+                if !self.columns.layout.maps {
+                    self.columns.layout.maps = optional_attribute_resolved(
+                        resolver,
+                        decoder,
+                        tag,
+                        ns::STYLENS.as_bytes(),
+                        b"condition",
+                    )
+                    .ok()
+                    .flatten()
+                    .is_some_and(|value| {
+                        crate::advanced::sheet_features::maps::condition(&value).is_some()
+                    });
+                }
+                return;
+            },
             b"custom-shape" | b"rect" | b"ellipse" | b"image" => {
                 if self.current_sheet.is_some()
                     && let Some(sheet) = self.columns.layout.sheets.last_mut()
@@ -90,6 +114,37 @@ impl WorksheetHandler {
 }
 
 impl LayoutIndex {
+    /// Whether a sheet declares conditional formats and whether the style
+    /// prelude can contain additional maps.
+    #[must_use]
+    pub fn conditional_formats(&self, sheet: usize) -> (bool, bool) {
+        (
+            self.sheets.get(sheet).is_some_and(|s| s.conditional),
+            self.maps,
+        )
+    }
+
+    /// Next column run boundary relevant to a conditional default.
+    pub fn next_column_boundary(&self, sheet: usize, column: usize) -> usize {
+        let i = self
+            .columns
+            .partition_point(|&(s, _, end, ..)| (s, end) <= (sheet, column));
+        match self.columns.get(i) {
+            Some(&(s, start, end, ..)) if s == sheet => {
+                if start > column {
+                    start
+                } else {
+                    end
+                }
+            },
+            _ => usize::MAX,
+        }
+    }
+
+    pub(crate) fn has_rules(&self) -> bool {
+        self.maps || self.sheets.iter().any(|s| s.conditional)
+    }
+
     /// Whether the worksheet contains a drawing shape or image.
     #[must_use]
     pub fn has_drawings(&self, sheet: usize) -> bool {

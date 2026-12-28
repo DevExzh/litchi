@@ -554,3 +554,35 @@ fn paragraph_characters_apply_to_every_run_and_existing_marks() {
         assert_value(&changed, "/body/p[2]/r[1]", "italic", "false");
     }
 }
+
+#[test]
+fn styles_accept_the_shd_alias_without_duplicating_shading() {
+    let path = "/styles/Ink";
+    let file = sample()
+        .add(
+            "/styles",
+            NewNode::wire("style")
+                .with_props(props(&[("id", "Ink"), ("name", "Ink"), ("shd", "red")]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
+    assert_value(&file, path, "shading", "#FF0000");
+    let changed = file
+        .set(path, props(&[("ShD", "pct25;FFFFFF;112233")]))
+        .unwrap();
+    assert_value(&changed, path, "shading", "pct25;FFFFFF;112233");
+    assert_eq!(
+        changed
+            .query(r#"style[shd="pct25;FFFFFF;112233"]"#)
+            .unwrap()
+            .count(),
+        1
+    );
+    for [a, b] in [["shd", "shading"], ["shading", "SHD"]] {
+        let error = file
+            .set(path, props(&[(a, "red"), (b, "blue")]))
+            .unwrap_err();
+        assert_eq!(error.property_wire(), Some(b));
+    }
+}

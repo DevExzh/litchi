@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 mod breaks;
 mod history;
 mod lists;
+mod shading;
 pub(super) use breaks::Breaks;
 pub(super) use lists::Lists;
 
@@ -82,6 +83,7 @@ pub(super) fn finish(
     body: &litchi_docx::Blocks,
     docx: &crate::format::docx::Docx,
 ) -> Result<()> {
+    let shading = std::mem::take(&mut out.docx_tables.shading);
     Tables::finish(out, body)?;
     // Last of the content: the formatting of tables goes first when both
     // do not fit.
@@ -159,13 +161,16 @@ pub(super) fn finish(
             "dump skipped inline math in the DOCX body",
         ));
     }
-    Lists::finish(out, docx)
+    Lists::finish(out, docx)?;
+    shading.emit(out);
+    Ok(())
 }
 
 #[derive(Default)]
 pub(super) struct Tables {
     cells: usize,
     entries: Vec<Table>,
+    shading: shading::Shading,
 }
 
 impl Tables {
@@ -288,8 +293,17 @@ impl Tables {
             return Ok(());
         };
         let before = report.cell_edits;
-        match cell.dump_cell_layout(width, &mut report.cell_edits, &mut report.markers) {
+        let mut shading = None;
+        match cell.dump_cell_layout(
+            width,
+            &mut report.cell_edits,
+            &mut report.markers,
+            &mut shading,
+        ) {
             Ok(Some(props)) => {
+                if let Some(value) = shading {
+                    out.docx_tables.shading.note(report.index, path, value);
+                }
                 report.shared += usize::from(!props.is_empty() && report.cell_edits != before);
                 out.set(path, props);
             },

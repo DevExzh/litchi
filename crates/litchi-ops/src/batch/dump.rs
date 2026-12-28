@@ -707,13 +707,6 @@ impl Out {
         } else {
             format
         };
-        #[cfg(feature = "xlsx")]
-        if element == ElementKind::Sheet && format.active_xlsx_fit() {
-            let message = format!("dump skipped XLSX fitToPage on {}", node.positional_path());
-            self.warnings.push(
-                Error::new(Code::UnsupportedProperty, message).with_property_wire("fitToPage"),
-            );
-        }
         for prop in format {
             let key = prop.key();
             // The compound shading value already includes the background.
@@ -2306,6 +2299,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let mut settings = Props::new();
         let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
         let (properties, palette) = workbook.workbook_dump_props()?;
+        let mut theme = Props::new();
         extras.names(out, workbook);
         extras.titles(workbook);
         let mut calculation = Props::new();
@@ -2343,6 +2337,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             if implicit {
                 continue;
             }
+            if key.starts_with("theme.") {
+                theme.push(crate::Key::wire(key), value);
+                continue;
+            }
             if key.starts_with("calc.") {
                 calculation.push(crate::Key::wire(key), value);
                 continue;
@@ -2350,10 +2348,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             settings.push(crate::Key::wire(key), value);
         }
         if palette {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                "dump skipped the XLSX palette because a new workbook has no theme",
-            ));
+            extras.theme(theme);
         }
         if let Some(warning) = crate::format::xlsx::write::dump::plan_calculation(
             &mut out.items,

@@ -149,7 +149,7 @@ fn agreeing_inner_spans_allow_a_uniform_edit() {
             )
             .unwrap_err()
             .code(),
-            Code::UnsupportedCapability
+            Code::UnsupportedProperty
         );
     }
 }

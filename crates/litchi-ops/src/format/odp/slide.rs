@@ -226,3 +226,45 @@ pub(super) fn read(
         )),
     }
 }
+
+pub(super) fn layout(file: &Odp, value: &str) -> Result<String> {
+    if value.eq_ignore_ascii_case("blank") {
+        return Ok(String::new());
+    }
+    if value.trim().is_empty() {
+        return Err(Error::new(Code::InvalidValue, "empty slide layout name"));
+    }
+    let layouts = file.layouts()?;
+    if let Ok(position) = value.parse::<usize>()
+        && let Some(layout) = position.checked_sub(1).and_then(|i| layouts.get(i))
+    {
+        return Ok(layout.name.clone());
+    }
+    let mut matches = layouts.iter().filter(|l| {
+        l.name.eq_ignore_ascii_case(value)
+            || l.display_name
+                .as_ref()
+                .is_some_and(|s| s.eq_ignore_ascii_case(value))
+    });
+    if let Some(found) = matches.next() {
+        if matches.next().is_some() {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "ambiguous slide layout name",
+            ));
+        }
+        return Ok(found.name.clone());
+    }
+    if file
+        .scene()?
+        .pages()
+        .iter()
+        .any(|page| page.layout() == Some(value))
+    {
+        return Ok(value.to_owned());
+    }
+    Err(Error::new(
+        Code::UnsupportedProperty,
+        "the requested layout is unavailable in this presentation",
+    ))
+}

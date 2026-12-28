@@ -148,14 +148,14 @@ impl StyleEdits<'_> {
             .iter()
             .any(|v| matches!(v, CharacterValue::Bold(_) | CharacterValue::Italic(_)));
         if other.is_empty() && !emphasis {
-            return self.stage_style(source, change, line, true);
+            return self.stage_style(source, change, line, true, &[]);
         }
         // A failed item must not publish an earlier root in a settings batch.
         let before = self.sheet.clone();
         let result = (|| {
-            let mut changed = self.stage_style(source, change, line, true)?;
+            let mut changed = self.stage_style(source, change, line, true, &[])?;
             for index in other {
-                changed |= self.stage_style(index, change, line, true)?;
+                changed |= self.stage_style(index, change, line, true, &[])?;
             }
             if changed && emphasis {
                 let effects = deltas(&before, &mut self.sheet)?;
@@ -238,7 +238,7 @@ fn deltas(before: &StyleSheet, after: &mut StyleSheet) -> Result<Vec<u8>> {
                 }
                 if let Some(record) = patched {
                     after
-                        .stage_record(child.index, record, None)
+                        .stage_record(child.index, record, None, None)
                         .map_err(super::Error::Invalid)?;
                 }
             }
