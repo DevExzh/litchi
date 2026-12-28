@@ -119,3 +119,24 @@ fn shared_latin_font_does_not_spread_to_other_scripts() {
         );
     }
 }
+
+#[test]
+fn notes_name_fields_without_cached_text_even_inside_spans() {
+    for text in [
+        "<text:page-number/>",
+        "Slide <text:span>no. <text:page-number/></text:span>",
+    ] {
+        for file in presentations(&FLAT.replace("Speak", text)) {
+            let dump = file.dump().unwrap();
+            assert_eq!(
+                dump.warnings()
+                    .iter()
+                    .filter(|w| w.message().contains("speaker note fields")
+                        && w.message().contains(FIRST))
+                    .count(),
+                1,
+                "{text}"
+            );
+        }
+    }
+}

@@ -209,6 +209,7 @@ struct ParagraphBuilder {
     item: Option<usize>,
     /// Inline content that is not text.
     objects: Vec<(usize, String)>,
+    has_fields: bool,
 }
 
 struct RunBuilder {
@@ -924,6 +925,7 @@ impl Scanner<'_> {
             wrappers,
             item,
             objects: Vec::new(),
+            has_fields: false,
         });
         Ok(())
     }
@@ -1317,6 +1319,7 @@ impl Scanner<'_> {
                 removal: range,
                 item: None,
                 objects: paragraph.objects,
+                has_fields: paragraph.has_fields,
             },
         );
         if let Some(item) = paragraph.item

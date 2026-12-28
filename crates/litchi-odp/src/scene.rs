@@ -687,6 +687,7 @@ pub struct Paragraph {
     /// (frames, notes, annotations, fields, hyperlinks), at most eight:
     /// a text set that would replace one is refused.
     pub(crate) objects: Vec<(usize, String)>,
+    pub(crate) has_fields: bool,
 }
 
 /// One enclosing list wrapper of a paragraph.
@@ -698,6 +699,12 @@ pub(crate) struct Wrapper {
 }
 
 impl Paragraph {
+    /// Whether the paragraph contains a field, even without cached text.
+    #[must_use]
+    pub fn has_fields(&self) -> bool {
+        self.has_fields
+    }
+
     /// The bytes of the whole element.
     #[must_use]
     pub fn range(&self) -> Range<usize> {

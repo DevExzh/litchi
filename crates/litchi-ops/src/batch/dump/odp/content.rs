@@ -174,13 +174,13 @@ impl Content {
             .is_some_and(|frame| frame.style_name().is_some() || frame.text_style_name().is_some());
         let mut losses = [false; 3];
         let text = story.text();
-        if text.is_empty() {
-            return;
+        let empty = text.is_empty();
+        if !empty {
+            let mut props = Props::new();
+            put(&mut props, "text", text.into());
+            out.add(path, ElementKind::Notes, props);
+            self.notes.push(out.items.pop().expect("added note"));
         }
-        let mut props = Props::new();
-        put(&mut props, "text", text.into());
-        out.add(path, ElementKind::Notes, props);
-        self.notes.push(out.items.pop().expect("added note"));
         let mut offset = 0;
         let mut lost = false;
         for (i, p) in story.paragraphs().iter().enumerate() {
@@ -189,15 +189,15 @@ impl Content {
             let mut styled = inherited || p.style_name().is_some();
             let mut linked = false;
             losses[0] |= p.level() != 0;
+            losses[2] |= p.has_fields();
             for run in p.runs() {
                 if run.kind() == litchi_odp::scene::RunKind::Link {
                     linked = true;
                     losses[1] |= link(run).is_none();
                 }
-                losses[2] |= run.kind() == litchi_odp::scene::RunKind::Field;
                 styled |= run.style_name().is_some() || run.link_text_style_name().is_some();
             }
-            if !styled && !linked {
+            if empty || !styled && !linked {
                 continue;
             }
             let first = out.items.len();
