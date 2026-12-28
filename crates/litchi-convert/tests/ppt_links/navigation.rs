@@ -486,3 +486,26 @@ fn a_show_reports_each_missing_member_and_keeps_survivors() {
         );
     }
 }
+
+#[test]
+fn inert_clicks_and_hovers_are_lossless_but_a_tip_is_content() {
+    for (name, count) in [("noop", 0), ("noop-hover", 0), ("noop-text", 1)] {
+        let ppt = convert(
+            &deck(name),
+            FileFormat::Ppt,
+            &Options::new().on_loss(litchi_convert::OnLoss::Fail),
+        )
+        .unwrap();
+        assert_eq!(ppt.report.converted(Category::Hyperlinks), count);
+    }
+    for (name, tip) in [("tip-only", "Informational"), ("noop-tip", "No target")] {
+        let ppt = binary(name);
+        let losses: Vec<_> = ppt.report.findings_in(Category::Hyperlinks).collect();
+        assert_eq!(losses.len(), 1);
+        let message = losses[0].to_string();
+        assert!(
+            message.contains("tip") && message.contains(tip),
+            "{message}"
+        );
+    }
+}

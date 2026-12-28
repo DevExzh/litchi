@@ -62,17 +62,26 @@ impl Reader<'_> {
                 "hlinkClick" if link.is_none() => "click",
                 _ => continue,
             };
-            if is_link(event) {
+            let at = if site.is_some_and(|s| s.run.is_some()) {
+                "text"
+            } else {
+                "shape"
+            };
+            if action_target(event).is_some() {
+                // The media reader reports a displaced hover action with its sound.
+                if event.is("hlinkHover")
+                    && event.child("snd").is_some()
+                    && site.is_some_and(|s| s.run.is_none())
+                {
+                    continue;
+                }
                 let id = event.attr("r:id").unwrap_or_default();
                 let rel = self.target(owner, id);
                 let address = rel.as_ref().map_or(id, |(url, ..)| url);
                 let action = event.attr("action").unwrap_or_default();
-                let at = if site.is_some_and(|s| s.run.is_some()) {
-                    "text"
-                } else {
-                    "shape"
-                };
                 self.lost_action(location, format!("{at} {trigger} {action} {address}"));
+            } else if let Some(tip) = event.attr("tooltip").filter(|tip| !tip.is_empty()) {
+                self.lost_action(location, format!("{at} {trigger} screen tip {tip}"));
             }
         }
         let Some(click) = props.child("hlinkClick").filter(|_| link.is_some()) else {
@@ -88,10 +97,13 @@ impl Reader<'_> {
     }
 }
 
-fn is_link(element: &Element) -> bool {
-    let action = element.attr("action").unwrap_or_default();
-    action != "ppaction://media"
-        && (!action.is_empty() || element.attr("r:id").is_some_and(|id| !id.is_empty()))
+/// An empty action can still own an independent sound or screen tip.
+pub(super) fn action_target(event: &Element) -> Option<&str> {
+    match event.attr("action") {
+        Some("ppaction://media") => None,
+        None | Some("" | "ppaction://noaction") => event.attr("r:id").filter(|id| !id.is_empty()),
+        action => action,
+    }
 }
 
 impl Reader<'_> {

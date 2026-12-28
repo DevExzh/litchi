@@ -217,10 +217,7 @@ impl crate::authoring::MediaAssets {
                 })
             };
             if trigger == SoundTrigger::Hover
-                && let Some(action) = node
-                    .attr("action")
-                    .filter(|a| !a.is_empty())
-                    .or_else(|| relationship(node, "id").filter(|id| !id.is_empty()))
+                && let Some(action) = super::drawing_details::action_target(node)
             {
                 unsupported(action);
             }
