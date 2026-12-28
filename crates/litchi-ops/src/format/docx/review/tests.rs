@@ -614,10 +614,9 @@ fn removing_a_whole_final_cell_paragraph_cannot_consume_the_next_cell() {
     let file = open(&body, true);
     let reviewed = put(&file, "/revision", "action", "accept");
     assert!(doc_xml(&reviewed).contains(&format!("{kept}</w:tc>{other}")));
-    let error = file
-        .set("/revision[1]", Props::from_wire([("action", "accept")]))
-        .unwrap_err();
-    assert!(error.message().contains("Paragraph Mark Delete"), "{error}");
+    let mark_only = put(&file, "/revision[1]", "action", "accept");
+    assert_eq!(mark_only.query("revision").unwrap().count(), 1);
+    assert!(doc_xml(&mark_only).contains(&format!("{deleted}</w:p></w:tc>{other}")));
 }
 
 fn moved_paragraph(side: &str, start: u32, extra: &str) -> String {
@@ -730,4 +729,54 @@ fn a_move_ending_a_cell_must_not_restructure_the_adjacent_cell() {
         "{error}"
     );
     assert_eq!(file.to_bytes().unwrap(), original);
+}
+
+fn marked_paragraph(kind: &str, contents: &str) -> String {
+    let mark = marker(kind, 1, "");
+    format!("<w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr>{contents}</w:p>")
+}
+
+#[test]
+fn terminal_marks_keep_the_last_paragraph_and_do_not_block_bulk_review() {
+    let kept = "<w:r><w:t>last</w:t></w:r>";
+    for (kind, action) in [("ins", "reject"), ("del", "accept")] {
+        let last = marked_paragraph(kind, kept);
+        let prefix = marked_paragraph(kind, "<w:r><w:t>A</w:t></w:r>");
+        for body in [
+            format!("{last}<w:sectPr/>"),
+            format!("<w:tbl><w:tr><w:tc>{last}</w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>"),
+            format!("<w:p><w:r><w:pict><w:txbxContent>{last}</w:txbxContent></w:pict></w:r></w:p>"),
+        ] {
+            let file = open(
+                &format!("{prefix}<w:p><w:r><w:t>B</w:t></w:r></w:p>{body}"),
+                false,
+            );
+            let reviewed = reopened(&put(&file, "/revision", "action", action));
+            let xml = doc_xml(&reviewed);
+            assert!(xml.contains("<w:t>A</w:t></w:r><w:r><w:t>B</w:t>"), "{xml}");
+            assert!(xml.contains(&format!("{kept}</w:p>")), "{xml}");
+            assert_eq!(reviewed.query("revision").unwrap().count(), 0);
+        }
+    }
+}
+
+#[test]
+fn whole_chains_end_with_one_required_empty_paragraph() {
+    for (kind, action, tag) in [("ins", "reject", "t"), ("del", "accept", "delText")] {
+        let run = marker(kind, 2, &format!("<w:r><w:{tag}>remove</w:{tag}></w:r>"));
+        for count in [1, 2, 3] {
+            let paragraphs = marked_paragraph(kind, &run).repeat(count);
+            for (start, end) in [
+                ("", "<w:sectPr/>"),
+                ("<w:tbl><w:tr><w:tc>", "</w:tc></w:tr></w:tbl>"),
+            ] {
+                let input = open(&format!("{start}{paragraphs}{end}"), true);
+                let output = put(&input, "/revision", "action", action);
+                let xml = doc_xml(&output);
+                assert_eq!(xml.matches("<w:p>").count(), 1, "{xml}");
+                assert!(!xml.contains("remove"), "{xml}");
+                assert_eq!(output.query("revision").unwrap().count(), 0);
+            }
+        }
+    }
 }

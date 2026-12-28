@@ -69,11 +69,16 @@ pub(super) fn merge_paragraphs(
                 ));
             }
             let Some(boundary) = index.following_paragraph(last, revision)? else {
-                // Deleting an entire final paragraph in a cell leaves the
-                // preceding paragraph as the cell's required final paragraph.
-                if preceding.is_empty() && index.removable_tail(last, merge) {
-                    edits.push((node.range(), Vec::new()));
-                    break;
+                // The final mark belongs to its story. There is no paragraph
+                // across a cell, text box or document boundary to absorb it.
+                if index.at_story_end(last) {
+                    if preceding.is_empty() && index.removable_tail(last, merge) {
+                        edits.push((node.range(), Vec::new()));
+                        break;
+                    }
+                    if matches!(revision, R::ParagraphMarkInsert | R::ParagraphMarkDelete) {
+                        break;
+                    }
                 }
                 return Err(unsupported_kind(
                     revision,
@@ -153,6 +158,7 @@ pub(super) fn role(local: &[u8]) -> Option<&'static str> {
     Some(match local {
         b"sdt" => "sdt",
         b"sectPr" => "sectPr",
+        b"txbxContent" | b"footnote" | b"endnote" | b"comment" | b"hdr" | b"ftr" => "story",
         b"sdtContent" => "sdtContent",
         b"customXml" => "customXml",
         name if litchi_docx::revision::authoring::is_paragraph_anchor(name) => "anchor",
@@ -191,32 +197,46 @@ impl Index<'_> {
         out.extend_from_slice(&self.xml[para.end..wrapper.end]);
     }
 
-    fn removable_tail(&self, p: usize, merge: &HashMap<usize, R>) -> bool {
+    fn at_story_end(&self, p: usize) -> bool {
         let para = &self.elements[p];
         let Some(parent) = para.parent else {
             return false;
         };
         let owner = &self.elements[parent];
-        let end = self
-            .elements
-            .get(para.after)
-            .filter(|e| {
-                owner.kind == "body"
-                    && e.kind == "sectPr"
-                    && e.parent == Some(parent)
-                    && self.blank(e.end..owner.tail)
-            })
-            .map_or(owner.tail, |e| e.start);
-        // Moving the final paragraph of a cell may also move the cell
-        // boundary. A paragraph-only splice cannot reproduce that operation.
-        if (owner.kind == "tc"
-            && matches!(
-                merge.get(&para.start),
-                Some(R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo)
-            ))
-            || !matches!(owner.kind, "tc" | "body")
-            || !self.blank(self.paragraph_content(p))
-            || !self.blank(para.end..end)
+        if !matches!(owner.kind, "tc" | "body" | "story") {
+            return false;
+        }
+        let mut end = para.end;
+        for node in &self.elements[para.after..owner.after] {
+            if node.parent != Some(parent) || !self.blank(end..node.start) {
+                return false;
+            }
+            if owner.kind == "body" && node.kind == "sectPr" {
+                return self.blank(node.end..owner.tail);
+            }
+            if node.kind != "anchor" {
+                return false;
+            }
+            end = node.end;
+        }
+        self.blank(end..owner.tail)
+    }
+
+    fn removable_tail(&self, p: usize, merge: &HashMap<usize, R>) -> bool {
+        let para = &self.elements[p];
+        let Some(parent) = para.parent else {
+            return false;
+        };
+        // Never remove the only paragraph in a cell. Moving the last one
+        // would also move its cell boundary.
+        if !matches!(
+            (self.elements[parent].kind, merge.get(&para.start)),
+            ("tc", Some(R::ParagraphMarkDelete | R::ParagraphMarkInsert))
+                | (
+                    "body",
+                    Some(R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo)
+                )
+        ) || !self.blank(self.paragraph_content(p))
         {
             return false;
         }
