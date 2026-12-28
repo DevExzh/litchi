@@ -73,7 +73,7 @@ pub(super) fn inverse_error(error: PatchError, has_results: bool) -> Error {
         return Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedOperation,
             "edit cells",
-            "too many formula results change for one XLS undo patch. Move fewer lines or make this edit in Excel",
+            "too many formula results change for one XLS undo patch. Make this edit in Excel",
         );
     }
     super::patch_error(error)
@@ -96,7 +96,7 @@ pub(super) fn export_error(error: PatchError, operations: &[PatchOperation]) -> 
         return Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedOperation,
             "export XLS patch",
-            "the XLS patch exceeds the JSON size limit. Apply it in memory or move fewer lines",
+            "the XLS patch exceeds the JSON size limit. Apply it in memory",
         );
     }
     super::patch_error(error)

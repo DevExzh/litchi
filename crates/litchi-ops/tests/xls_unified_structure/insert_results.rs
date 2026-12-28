@@ -263,6 +263,7 @@ fn long_formula_results_allow_undo_beyond_the_json_export_limit() {
         let error = patch.to_deterministic_json().unwrap_err();
         assert!(matches!(error, litchi_xls::Error::Refused(_)), "{error}");
         assert!(error.to_string().contains("Apply it in memory"));
+        assert!(!error.to_string().contains("fewer lines"));
     }
     let restored = commit.package().apply_semantic(inverse.semantic()).unwrap();
     assert!(restored.package().to_bytes().unwrap() == bytes);
@@ -527,4 +528,40 @@ fn horizontal_intersection_distinguishes_columns_from_rows() {
         check_results(edit.file(), 0, &[(2, 9, 10.)]);
         cell_moves::caches(edit.file(), &[], &[("/Data/J4", "900"), ("/Data/J5", "68")]);
     }
+}
+
+#[test]
+fn a_single_line_can_exceed_the_result_history_limit() {
+    // Calc changes the suffix from 4 to 5 through 903 to 904 on insertion.
+    let mut data = Sheet::new("Data");
+    for row in 3..903 {
+        let mut cell = formula(row, 0, r#"REPT("x",4000)&ROW()"#, 0.);
+        cell.value = Value::Text(book::RichText::plain(format!(
+            "{}{}",
+            "x".repeat(4000),
+            row + 1
+        )));
+        data.cells.push(cell);
+    }
+    let bytes = source(data, Sheet::new("Refs"), &[]);
+    let file = open_owner(&bytes, true);
+    let err = file.apply(insert("row", 2)).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert!(err.message().contains("too many formula results"));
+    assert!(!err.message().contains("fewer lines"));
+    assert_eq!(file.to_bytes().unwrap(), bytes);
+
+    // A cell shift has an exact inverse without the whole-line patch limit.
+    let shifted = file.apply(cell_moves::shift("/Data/A3", "down")).unwrap();
+    cell_moves::caches(shifted.file(), &["/Data/A5", "/Data/A904"], &[]);
+    assert!(
+        shifted
+            .patch()
+            .inverse()
+            .apply(shifted.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
 }
