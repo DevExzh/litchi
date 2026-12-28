@@ -167,8 +167,10 @@ DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
 `/header[1]/p[1]/shape[1]` or `/footer[1]/p[1]/ole[1]`. A DOCX revision
 exposes its integer `id`, `type`, `author` and `date` when present.
-`query revision` returns one node per live XML marker. Word can group
-several markers into one item in its Revisions collection. For paragraph
+`query revision` returns one node per live XML marker in the main story,
+including text boxes. It omits changes in headers, footers, notes and
+comments. Word can group several markers into one item in its Revisions
+collection. For paragraph
 marks, the metadata also appears as `paraMarkIns.author`, `paraMarkIns.date`
 and `paraMarkIns.id`, or with the `paraMarkDel` prefix. Section, table, row
 and cell formatting changes use `sectPrChange`, `tblPrChange`, `trPrChange`
@@ -179,7 +181,8 @@ the current formatting alone would lose previous settings.
 Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
 to review one DOCX change, or on `/revision` to review the main story atomically.
 The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
-also works as a review target. Keep the XML names and their casing exactly
+works with `get` and as a review target in single commands, batches and
+transactions. Keep the XML names and their casing exactly
 as returned. Read the path again after edits that shift positions.
 For example, `query revision[@author=Ada][@type=del]` finds Ada's deletions.
 Setting `revision.action=reject` on `/revision[@author=Ada][@type=del]`

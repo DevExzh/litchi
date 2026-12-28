@@ -172,3 +172,27 @@ fn review_actions_are_unique_and_read_only_keys_keep_the_callers_spelling() {
         assert_eq!(err.property_wire(), Some(key));
     }
 }
+
+#[test]
+fn native_paths_in_reads_and_transactions_use_the_current_document() {
+    for eager in [true, false] {
+        let file = open(&format!("<w:p>{REV}</w:p>"), eager);
+        let path = "/body/p[1]/ins[1]";
+        assert_eq!(values(&file, path), values(&file, "/revision[1]"));
+        let reviewed = file
+            .edit(|tx| tx.set(path, Props::from_wire([("revision.action", "accept")])))
+            .unwrap();
+        assert!(reviewed.file().find(path).unwrap().is_none());
+        assert_eq!(reviewed.file().query("revision").unwrap().count(), 1);
+        assert_eq!(
+            reviewed
+                .patch()
+                .inverse()
+                .apply(reviewed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}

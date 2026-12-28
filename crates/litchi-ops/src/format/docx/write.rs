@@ -783,7 +783,7 @@ impl Docx {
     pub(super) fn resolve_targets<'f>(&'f self, target: &TargetArg<'_>) -> Result<Few<Node<'f>>> {
         let nav = Nav::new(self);
         let nodes = if let Some(path) = target.path() {
-            Few::One([crate::path::resolve::get(&nav, path)?])
+            Few::One([self.get_path(path)?])
         } else if let Some(query) = target.query() {
             let walk = nav.query(query)?;
             // Query diagnostics are harmless for reads because an unknown
