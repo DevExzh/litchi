@@ -391,3 +391,27 @@ fn paragraph_run_and_shape_list_edits_share_one_commit_and_exact_undo() {
         );
     }
 }
+
+#[test]
+fn format_reports_match_the_native_splice_on_empty_text() {
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/connectorConnection.pptx");
+    for eager in [false, true] {
+        let source = open(bytes, eager);
+        for property in ["size", "bold", "italic"] {
+            let value = if property == "size" { "12pt" } else { "true" };
+            let commands = ["/slide[1]/shape[1]", "/slide[1]/shape[2]/paragraph[1]"]
+                .map(|path| item(path.to_owned(), Props::from_wire([(property, value)])));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = source.batch(&commands, mode).unwrap();
+                assert!(!batch.diagnostics().changed());
+                for result in batch.value() {
+                    assert!(
+                        matches!(result, ItemResult::Applied(a) if !a.changed),
+                        "{mode:?} {property} {result:?}"
+                    );
+                }
+                assert!(batch.file().to_bytes().unwrap() == bytes);
+            }
+        }
+    }
+}
