@@ -94,3 +94,23 @@ fn formatting_is_refused() {
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(error.property_wire(), Some("bold"));
 }
+
+#[test]
+fn empty_unicode_replacement_lets_equal_neighbors_join() {
+    let bytes = br"{\rtf1\ansi\pard caf\u233? au lait{\b chaud}\par}";
+    let source = open_bytes(bytes).unwrap();
+    let (after, matched) = find(
+        &source,
+        "/body/p[1]",
+        Props::new()
+            .with(litchi_ops::Key::wire("find"), "é")
+            .with(litchi_ops::Key::wire("replace"), ""),
+    )
+    .unwrap();
+    assert_eq!(matched, Some(1));
+    let file = open_bytes(after.to_bytes().unwrap()).unwrap();
+    assert_eq!(text(&file, "/body/p[1]/r[1]"), "caf au lait");
+    assert_eq!(text(&file, "/body/p[1]/r[2]"), "chaud");
+    assert_eq!(file.query("r[bold=true]").unwrap().count(), 1);
+    assert_eq!(source.to_bytes().unwrap(), bytes);
+}

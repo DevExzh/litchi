@@ -14,7 +14,7 @@ pub(super) struct Scope {
     pub at: usize,
     pub close: Option<usize>,
     pub active: Active,
-    pub list_text: Option<Range<usize>>,
+    pub list_text: Vec<Range<usize>>,
 }
 
 struct Lead {
@@ -47,7 +47,7 @@ impl History {
         let mut destination = 0usize;
         let mut mark = None;
         let mut marker_start = None;
-        let mut list_text = None;
+        let mut list_text = Vec::new();
         for (token, span) in tokens.iter().zip(spans).skip(self.offset) {
             if span.start >= range.end {
                 break;
@@ -78,7 +78,7 @@ impl History {
                         if destination == 0
                             && let Some(start) = marker_start.take()
                         {
-                            list_text = Some(start..span.end);
+                            list_text.push(start..span.end);
                         }
                     },
                     _ => {},
@@ -89,7 +89,7 @@ impl History {
                 Token::OpenBrace => {
                     let after = bytes.get(span.end..).unwrap_or_default();
                     let name = control_name(after.trim_ascii_start());
-                    if name == b"listtext" {
+                    if matches!(name, b"listtext" | b"pntext") {
                         marker_start = Some(span.start);
                     }
                     if opens_destination(after) || matches!(name, b"listtext" | b"pntext") {
