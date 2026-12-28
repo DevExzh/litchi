@@ -16,6 +16,7 @@ mod from_doc;
 #[cfg(any(feature = "rtf", feature = "odt"))]
 mod highlight;
 mod loss;
+mod note_order;
 #[cfg(feature = "odt")]
 mod odt;
 #[cfg(any(feature = "odt", feature = "rtf"))]
@@ -243,10 +244,20 @@ fn audit_source_doc_shape(
         (Story::Endnote, DocStory::Endnote, None),
         (Story::Comment, DocStory::Comment, None),
     ] {
-        let target_content = compose_story_content(target, story);
+        let target_content = if matches!(story, Story::Footnote | Story::Endnote) {
+            // Native cell and row marks are present even in a note. A table
+            // inside a note does not have a writer-added host paragraph.
+            compose_story_content_as(target, story, Form::DocCell)
+        } else {
+            compose_story_content(target, story)
+        };
         let source_content =
             cached_text.unwrap_or_else(|| doc_story_content(&source, source_story));
-        record_story_loss(story, &source_content, &target_content, recorder)?;
+        if matches!(story, Story::Footnote | Story::Endnote) {
+            record_text_loss(story, source_content, target_content, recorder)?;
+        } else {
+            record_story_loss(story, &source_content, &target_content, recorder)?;
+        }
     }
     let mut target_header_footer = compose_header_footer_content(target, Story::Header);
     target_header_footer.push_str(&compose_header_footer_content(target, Story::Footer));
@@ -316,10 +327,11 @@ fn read_docx(
     source: &litchi_docx::Package,
     recorder: &mut Recorder<'_>,
 ) -> Result<model::Composition> {
-    let (document, resources, notices) =
+    let (mut document, resources, notices) =
         litchi_docx::compose::read_with_resources(source, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
+    note_order::order(&mut document, &notices, recorder)?;
     bridge::count(&document, recorder);
     Ok((document, resources))
 }
@@ -372,7 +384,9 @@ fn audit_compose_shape(
         },
         _ => compose_story_content_as(document, story, Form::Written),
     };
-    let expected = stories.map(|story| written_text(&source, story));
+    // Keep only the used bytes of each story while the entire output is
+    // reopened for verification. The source model is released below.
+    let expected = stories.map(|story| written_text(&source, story).into_boxed_str());
     let sections = source.sections.len();
     let footnotes = source.footnotes.len();
     let endnotes = source.endnotes.len();
@@ -381,10 +395,11 @@ fn audit_compose_shape(
 
     #[cfg(test)]
     OUTPUT_READS.with(|reads| reads.set(reads.get() + 1));
-    let (target, notices) =
+    let (mut target, notices) =
         litchi_docx::compose::read_for_verification(package, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
+    note_order::order(&mut target, &notices, recorder)?;
     for (story, text) in stories.into_iter().zip(expected) {
         record_written_loss(story, &text, &written_text(&target, story), recorder)?;
     }
@@ -441,15 +456,26 @@ impl DocContent {
                 (Slot::EvenPageFooter, &section.footers.even),
             ] {
                 if let Some(blocks) = blocks {
-                    let text = compose_blocks_content(blocks, false, Form::Story);
+                    let mut text = compose_blocks_content(blocks, false, Form::DocBody);
+                    // A written slot ends with an additional guard paragraph.
+                    if blocks.is_empty() {
+                        text.push('\r');
+                    }
+                    text.push('\r');
                     headers_footers.push((index, kind, text));
                 }
             }
         }
         Self {
-            stories: DOC_STORIES.map(|story| compose_story_content(source, story)),
+            stories: DOC_STORIES.map(|story| match story {
+                Story::Main if source.body.is_empty() => "\r".into(), // DOC needs a final paragraph.
+                Story::Main => compose_blocks_content(&source.body, true, Form::DocBody),
+                _ => compose_story_content(source, story),
+            }),
             headers_footers,
-            text_boxes: compose_main_textbox_content(source),
+            text_boxes: compose_main_textbox_content(source)
+                .replace("\r\n", "\r")
+                .replace('\n', "\r"),
             sections: source.sections.len(),
             notes: source.footnotes.len() + source.endnotes.len(),
             comments: source.comments.len(),
@@ -471,12 +497,27 @@ fn audit_doc_shape(
             Story::Comment => litchi_doc::body_text::Story::Comment,
             _ => continue,
         };
-        record_text_loss(
-            story,
-            source_content,
-            doc_story_content(&document, target_story),
-            recorder,
-        )?;
+        let actual = if story == Story::Main
+            && source.notes != 0
+            && let Ok(Some(range)) = document.story_range(target_story)
+            && let text = document.text_in_range(range)
+            && !text.contains(to_doc::SYMBOL_PLACEHOLDER)
+        {
+            // Note references are control characters in the stored text.
+            // Only symbols need run properties to exclude placeholders.
+            let mut content = String::new();
+            append_doc_text(text, &mut Vec::new(), &mut content);
+            content
+        } else {
+            doc_story_content(&document, target_story)
+        };
+        if matches!(story, Story::Footnote | Story::Endnote)
+            && source_content != actual
+            && note_order::same_bodies(&document, target_story, &source_content, &actual)
+        {
+            continue;
+        }
+        record_text_loss(story, source_content, actual, recorder)?;
     }
     for (section, kind, expected) in source.headers_footers {
         let mut actual = String::new();
@@ -529,12 +570,7 @@ fn record_text_loss(
     target: String,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
-    // Paragraph and break marks are compared by the shape checks.
-    if source
-        .bytes()
-        .filter(|&b| b != b'\r')
-        .ne(target.bytes().filter(|&b| b != b'\r'))
-    {
+    if source != target {
         recorder.degraded(
             Category::Text,
             Location::Paragraph { story, index: 0 },
@@ -545,7 +581,8 @@ fn record_text_loss(
 }
 
 /// Records a text loss when the package written from a model does not read
-/// back as the same text, in the same order. The text is compared as
+/// back as the same text, in the same order. Compare notes exactly,
+/// including each body delimiter and empty paragraph. Other stories use
 /// [`text_tokens`]: a paragraph mark that the writer turns into a line
 /// break, or a run of white space it reflows, is the same word break.
 fn record_written_loss(
@@ -554,7 +591,10 @@ fn record_written_loss(
     target: &str,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
-    if source != target && !text_tokens(source).eq(text_tokens(target)) {
+    if source != target
+        && (matches!(story, Story::Footnote | Story::Endnote)
+            || !text_tokens(source).eq(text_tokens(target)))
+    {
         recorder.degraded(
             Category::Text,
             Location::Paragraph { story, index: 0 },
@@ -650,6 +690,10 @@ enum Form {
     /// Each story's own text: main-story text boxes are audited as their
     /// own story.
     Story,
+    /// The DOC main story, including table terminators.
+    DocBody,
+    /// A DOC table cell has no extra paragraph after its tables.
+    DocCell,
     /// The text as the DOCX writer lays it out: a text box joins the story
     /// at its anchor.
     Written,
@@ -662,23 +706,20 @@ fn compose_story_content(document: &model::Document, story: Story) -> String {
 fn compose_story_content_as(document: &model::Document, story: Story, form: Form) -> String {
     let blocks = match story {
         Story::Main => &document.body,
-        Story::Footnote => {
-            return document
-                .footnotes
-                .iter()
-                .fold(String::new(), |mut content, note| {
-                    content.push_str(&compose_blocks_content(&note.blocks, false, form));
-                    content
-                });
-        },
-        Story::Endnote => {
-            return document
-                .endnotes
-                .iter()
-                .fold(String::new(), |mut content, note| {
-                    content.push_str(&compose_blocks_content(&note.blocks, false, form));
-                    content
-                });
+        Story::Footnote | Story::Endnote => {
+            let notes = if story == Story::Footnote {
+                &document.footnotes
+            } else {
+                &document.endnotes
+            };
+            let mut content = String::new();
+            for note in notes {
+                // Keep each note's own paragraph boundaries. The reference
+                // delimiter cannot occur as literal XML text.
+                content.push('\u{2}');
+                append_model_blocks(&note.blocks, false, form, &mut Vec::new(), &mut content);
+            }
+            return content;
         },
         Story::Comment => {
             return document
@@ -734,6 +775,15 @@ fn append_model_blocks(
     for block in blocks {
         match block {
             model::Block::Paragraph(paragraph) => {
+                if main_story && form == Form::DocBody {
+                    // Floating text boxes are anchored in separate paragraphs
+                    // emitted immediately before the host's own text.
+                    for item in &paragraph.inlines {
+                        if matches!(item, model::Inline::TextBox { .. }) {
+                            content.push('\r');
+                        }
+                    }
+                }
                 for inline in &paragraph.inlines {
                     match inline {
                         model::Inline::FieldBegin(_) => in_field_code.push(true),
@@ -750,6 +800,11 @@ fn append_model_blocks(
                                 content.push_str(text);
                             }
                         },
+                        model::Inline::Symbol { character, .. }
+                            if form != Form::Written && !in_field_code.contains(&true) =>
+                        {
+                            content.push(symbol_character(*character));
+                        },
                         model::Inline::Tab(_) if !in_field_code.iter().any(|code| *code) => {
                             content.push('\t');
                         },
@@ -764,7 +819,7 @@ fn append_model_blocks(
                         model::Inline::TextBox { text, .. }
                             if !in_field_code.iter().any(|code| *code) =>
                         {
-                            if main_story && form == Form::Story {
+                            if main_story && form != Form::Written {
                                 // Main-story text boxes are compared through their
                                 // dedicated textbox story below.
                             } else {
@@ -780,9 +835,19 @@ fn append_model_blocks(
                 content.push('\r');
             },
             model::Block::Table(table) => {
-                for row in &table.rows {
-                    for cell in &row.cells {
-                        append_model_blocks(&cell.blocks, main_story, form, in_field_code, content);
+                if matches!(form, Form::DocBody | Form::DocCell) {
+                    to_doc::append_table_text(table, main_story, form, in_field_code, content);
+                } else {
+                    for row in &table.rows {
+                        for cell in &row.cells {
+                            append_model_blocks(
+                                &cell.blocks,
+                                main_story,
+                                form,
+                                in_field_code,
+                                content,
+                            );
+                        }
                     }
                 }
             },
@@ -795,27 +860,33 @@ fn doc_story_content(
     story: litchi_doc::body_text::Story,
 ) -> String {
     let mut content = String::new();
+    use litchi_doc::body_text::Story as DocStory;
     match story {
-        litchi_doc::body_text::Story::Footnote => {
-            if let Ok(notes) = document.footnotes() {
-                for note in notes {
-                    append_doc_text(note.text(), &mut Vec::new(), &mut content);
+        DocStory::Footnote | DocStory::Endnote => {
+            for (index, (_, text)) in document.note_texts_for_conversion(story).enumerate() {
+                content.push('\u{2}');
+                // Most notes need no materialized runs. A literal parenthesis
+                // and a symbol placeholder can only be distinguished by CHPX.
+                if text.contains(to_doc::SYMBOL_PLACEHOLDER) {
+                    let position = litchi_core::Position::new(index);
+                    let note = if story == DocStory::Footnote {
+                        document.footnote(position)
+                    } else {
+                        document.endnote(position)
+                    };
+                    if let Ok(Some(note)) = note {
+                        append_doc_paragraphs(&note.paragraphs, &mut content);
+                        continue;
+                    }
                 }
-                return content;
+                append_doc_text(text, &mut Vec::new(), &mut content);
             }
+            return content;
         },
-        litchi_doc::body_text::Story::Endnote => {
-            if let Ok(notes) = document.endnotes() {
-                for note in notes {
-                    append_doc_text(note.text(), &mut Vec::new(), &mut content);
-                }
-                return content;
-            }
-        },
-        litchi_doc::body_text::Story::Comment => {
+        DocStory::Comment => {
             if let Ok(comments) = document.comments() {
                 for comment in comments {
-                    append_doc_text(comment.text(), &mut Vec::new(), &mut content);
+                    append_doc_paragraphs(&comment.paragraphs, &mut content);
                 }
                 return content;
             }
@@ -828,17 +899,28 @@ fn doc_story_content(
     content
 }
 
+fn symbol_character(character: u16) -> char {
+    char::from_u32(u32::from(character)).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
 /// The text of `paragraphs`, without field instructions.
 fn append_doc_paragraphs(paragraphs: &[litchi_doc::Paragraph], content: &mut String) {
     let mut in_field_code = Vec::new();
     for paragraph in paragraphs {
         for run in paragraph.iter_runs() {
-            if run.properties().symbol.is_some() {
-                continue;
-            }
             if let Ok(text) = run.text() {
-                append_doc_text(text, &mut in_field_code, content);
+                if let Some(symbol) = run.properties().symbol {
+                    if !in_field_code.contains(&true) {
+                        content.extend(text.chars().map(|_| symbol_character(symbol.character)));
+                    }
+                } else {
+                    append_doc_text(text, &mut in_field_code, content);
+                }
             }
+        }
+        // The run iterator excludes the paragraph or cell mark.
+        if paragraph.content_cp_range() != paragraph.cp_range() {
+            content.push('\r');
         }
     }
 }
@@ -940,7 +1022,15 @@ fn doc_main_textbox_content(document: &litchi_doc::Document) -> String {
     document
         .text_boxes()
         .into_iter()
-        .map(|textbox| textbox.text.trim_end_matches('\r').to_owned())
+        // The reader already excludes the box guard. The writer terminates
+        // the last paragraph even when the supplied string has no line ending.
+        .map(|textbox| {
+            textbox
+                .text
+                .strip_suffix('\r')
+                .unwrap_or(&textbox.text)
+                .to_owned()
+        })
         .collect()
 }
 
@@ -1511,7 +1601,13 @@ mod tests {
 
     #[test]
     fn text_audit_reports_short_drops_and_substitutions() {
-        for (source, target) in [("A", ""), ("😀", ""), ("A", "B")] {
+        for (source, target) in [
+            ("A", ""),
+            ("😀", ""),
+            ("A", "B"),
+            ("One\rTwo\r", "OneTwo\r"),
+            ("A\r\r", "A\r"),
+        ] {
             let options = Options::new();
             let mut recorder = Recorder::new(&options);
             record_text_loss(

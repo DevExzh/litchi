@@ -62,6 +62,8 @@ pub(super) struct Offsets {
     pub(super) plc_spa_mom: Range,
     pub(super) plcftxbx_txt: Range,
     pub(super) plcf_hdr_txbx_txt: Range,
+    pub(super) plcf_txbx_bkd: Range,
+    pub(super) plcf_hdr_txbx_bkd: Range,
     pub(super) plc_spa_hdr: Range,
     pub(super) dgg_info: Range,
 }
@@ -75,6 +77,39 @@ macro_rules! define_setter {
 }
 
 impl FibBuilder {
+    /// Associate each unlinked text box with its text range. Word requires
+    /// this PLC alongside the text table, even when no box overflows.
+    pub(in crate::writer) fn append_textbox_breaks(
+        &mut self,
+        table: &mut Vec<u8>,
+        kind: crate::TextBoxBreakKind,
+        starts: &[u32],
+        story_length: u32,
+    ) {
+        use crate::{TextBoxBreak, TextBoxBreakKind};
+        // A Tbkd index is signed. Leave the optional table absent when the
+        // entire set cannot be addressed instead of wrapping an index.
+        if starts.is_empty() || starts.len() > i16::MAX as usize + 1 {
+            return;
+        }
+        let start = table.len();
+        for cp in starts {
+            table.extend_from_slice(&cp.to_le_bytes());
+        }
+        // The final paragraph mark belongs to the unassociated entry.
+        table.extend_from_slice(&(story_length - 1).to_le_bytes());
+        table.extend_from_slice(&story_length.to_le_bytes());
+        for index in 0..starts.len() {
+            table.extend_from_slice(&TextBoxBreak::new(index as i16).to_bytes());
+        }
+        table.extend_from_slice(&TextBoxBreak::new(-1).to_bytes());
+        let range = Range::new(start as u32, (table.len() - start) as u32);
+        match kind {
+            TextBoxBreakKind::Main => self.offsets.plcf_txbx_bkd = range,
+            TextBoxBreakKind::Header => self.offsets.plcf_hdr_txbx_bkd = range,
+        }
+    }
+
     define_setter!(set_stshf, stshf);
     define_setter!(set_dop, dop);
     define_setter!(set_sttbf_assoc, sttbf_assoc);
@@ -184,6 +219,8 @@ impl Offsets {
         set(buf, 41, self.plc_spa_hdr);
         set(buf, 56, self.plcftxbx_txt);
         set(buf, 58, self.plcf_hdr_txbx_txt);
+        set(buf, 75, self.plcf_txbx_bkd);
+        set(buf, 76, self.plcf_hdr_txbx_bkd);
         set(buf, 50, self.dgg_info);
     }
 }
