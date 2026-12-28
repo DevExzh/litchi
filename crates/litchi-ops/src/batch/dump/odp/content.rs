@@ -13,8 +13,10 @@ pub(super) struct Content {
     pub(super) items: Vec<BatchItem<'static>>,
     pub(super) inherited: bool,
     pub(super) skip_inherited: bool,
-    // A paragraph replacement and its following runs must survive together.
-    blocks: Vec<std::ops::Range<usize>>,
+    notes: Vec<BatchItem<'static>>,
+    paragraphs: Vec<BatchItem<'static>>,
+    runs: Vec<BatchItem<'static>>,
+    format_start: Option<usize>,
     comments: Option<Vec<litchi_odp::annotation::Info>>,
     comment: usize,
 }
@@ -68,10 +70,10 @@ impl Content {
         if page.has_comments() {
             self.comments(out, root, index, path);
         }
-        if page.notes().is_some() {
-            self.notes(out, root, index, path, start);
-        }
         self.items.extend(out.items.drain(start..));
+        if page.notes().is_some() {
+            self.notes(out, root, index, path);
+        }
     }
 
     fn comments(&mut self, out: &mut Out, root: &Node<'_>, index: usize, path: &str) {
@@ -154,7 +156,7 @@ impl Content {
         }
     }
 
-    fn notes(&mut self, out: &mut Out, root: &Node<'_>, index: usize, path: &str, start: usize) {
+    fn notes(&mut self, out: &mut Out, root: &Node<'_>, index: usize, path: &str) {
         let notes = root.child(Item::Slide(index), "slide", Some(index)).child(
             Item::Notes(index),
             "notes",
@@ -178,6 +180,7 @@ impl Content {
         let mut props = Props::new();
         put(&mut props, "text", text.into());
         out.add(path, ElementKind::Notes, props);
+        self.notes.push(out.items.pop().expect("added note"));
         let mut offset = 0;
         let mut lost = false;
         for (i, p) in story.paragraphs().iter().enumerate() {
@@ -205,9 +208,12 @@ impl Content {
                 lost |= styled;
                 losses[1] |= linked;
                 out.items.truncate(first);
-            } else if out.items.len() > first + 1 {
-                let at = self.items.len() + first - start;
-                self.blocks.push(at..at + out.items.len() - first);
+            } else {
+                let mut edits = out.items.drain(first..);
+                if let Some(set) = edits.next() {
+                    self.paragraphs.push(set);
+                    self.runs.extend(edits);
+                }
             }
         }
         for (lost, label) in losses.into_iter().zip([
@@ -224,6 +230,17 @@ impl Content {
         }
     }
 
+    // Publish the complete text before replacing any paragraph with
+    // formatted runs. Each pass addresses nodes created by the previous one.
+    pub(super) fn finish(&mut self) {
+        self.items.append(&mut self.notes);
+        if !self.runs.is_empty() {
+            self.format_start = Some(self.items.len());
+        }
+        self.items.append(&mut self.paragraphs);
+        self.items.append(&mut self.runs);
+    }
+
     // On a large projection, try both the drawings and the additions in
     // the same replay. A cut into the drawings invalidates the projection.
     pub(super) fn settle(
@@ -238,6 +255,7 @@ impl Content {
         }
         let required = out.items.len();
         let drawings_only = self.items.is_empty();
+        let full = required + self.items.len();
         let mut ranks = vec![0; header];
         out.items.extend(self.items);
         ranks.extend(1..=(out.items.len() - header) as u32);
@@ -279,9 +297,12 @@ impl Content {
                 }
             },
         );
-        let kept = out.items.len().saturating_sub(required);
-        if let Some(block) = self.blocks.iter().find(|r| r.start < kept && kept < r.end) {
-            out.items.truncate(required + block.start);
+        // A partial formatting pass could leave a cleared paragraph without
+        // its text. In that case keep the original plain note instead.
+        if out.items.len() < full
+            && let Some(first) = self.format_start
+        {
+            out.items.truncate(required + first);
         }
         for (skip, name) in lost.into_iter().zip([
             "comments",

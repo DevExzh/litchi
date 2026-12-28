@@ -127,8 +127,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
 // The new package is a small fixed template. Charge uncompressed XML, including
 // escaping, namespace declarations, style markup and ZIP overhead. Consecutive
 // boxes and free connectors, including their direct paint, publish at most
-// twice per slide (the first opens an empty page). An attached connector may
-// require pending targets. Count it and all other edits separately.
+// twice per slide (the first opens an empty page). Likewise the three notes
+// passes each retain at most two pairs, including a possible boundary edit.
+// Only the stored packages count towards history. Using their uncompressed
+// size also covers inputs whose text or styles compress poorly.
 pub(super) fn bound(items: &[BatchItem<'static>]) -> usize {
     let mut package = 16_384usize;
     let mut retained = 0usize;
@@ -136,6 +138,7 @@ pub(super) fn bound(items: &[BatchItem<'static>]) -> usize {
     for item in items {
         let kind = item.kind.as_deref();
         let mut drawing = matches!(kind, Some("shape" | "connector"));
+        let mut plain = kind == Some("shape");
         let mut size = 0;
         let mut fields = 0;
         let mut simple = false;
@@ -143,6 +146,7 @@ pub(super) fn bound(items: &[BatchItem<'static>]) -> usize {
             fields = props.len();
             for (key, v) in props.iter() {
                 let key = key.as_str();
+                plain &= matches!(key, "x" | "y" | "width" | "height" | "text" | "name");
                 drawing &= matches!(
                     key,
                     "x" | "y"
@@ -185,29 +189,47 @@ pub(super) fn bound(items: &[BatchItem<'static>]) -> usize {
         }
         // A frame and a paint style, or the larger namespace declarations
         // and text styles of an annotation, run or paragraph.
-        size += if drawing {
+        size += if plain {
+            // The frame tag with four dimensions and a plain text box.
+            320
+        } else if drawing {
             768 + 96 * fields.saturating_sub(5)
         } else if kind == Some("slide") {
             256
         } else if simple {
-            768
+            if fields == 1 { 512 } else { 896 }
+        } else if kind == Some("notes") {
+            640
         } else {
             2048 + 224 * fields
         };
-        let run = drawing.then_some(item.parent.as_deref());
+        let run = match kind {
+            _ if drawing => Some(("drawing", item.parent.as_deref())),
+            Some(k @ ("notes" | "run")) => Some((k, None)),
+            Some("comment") => Some(("comment", item.parent.as_deref())),
+            None if item
+                .path
+                .as_deref()
+                .is_some_and(|p| p.contains("/notes/paragraph[")) =>
+            {
+                Some(("paragraph", None))
+            },
+            None if simple && fields == 1 => Some(("role", None)),
+            _ => None,
+        };
         if previous.is_some() && previous != run {
-            retained += 2 * package;
+            retained = retained.saturating_add(2 * package);
         }
         package += size;
         if package > litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES {
             return usize::MAX;
         }
         if run.is_none() || run != previous {
-            retained += 2 * package;
+            retained = retained.saturating_add(2 * package);
         }
         previous = run;
     }
-    retained + 2 * package
+    retained.saturating_add(2 * package)
 }
 
 #[cfg(test)]
@@ -267,3 +289,6 @@ fn drawing_runs_and_notes_stay_below_the_replay_bound() {
         }
     }
 }
+
+#[cfg(test)]
+mod notes;

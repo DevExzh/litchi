@@ -620,6 +620,7 @@ fn project(
             warn(out, &what, &path);
         }
     }
+    content.finish();
     file.check_source()
 }
 
