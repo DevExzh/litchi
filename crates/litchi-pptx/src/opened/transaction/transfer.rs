@@ -9,6 +9,16 @@ use crate::opened::{copy_plan, xml};
 use crate::{Error, Result};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
+// Only the public transfer operation needs to inspect the namespaces of
+// both presentations. Keep that decision out of same-file copy callers.
+type PlainTransfer = fn(&[u8], &mut dyn Iterator<Item = std::ops::Range<usize>>, &[u8]) -> bool;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Mode {
+    Copy([Option<i64>; 4]),
+    Transfer(PlainTransfer),
+}
+
 impl Edit {
     pub(super) fn transfer_shape_inner(
         &mut self,
@@ -16,9 +26,9 @@ impl Edit {
         source_slide: crate::slide::Selector<'_>,
         source_shape: crate::shape::Key<'_>,
         destination_slide: crate::slide::Selector<'_>,
-        axes: Option<[Option<i64>; 4]>,
+        mode: Mode,
     ) -> Result<u32> {
-        let duplicate = axes.is_some();
+        let duplicate = matches!(mode, Mode::Copy(_));
         let source_slide = resolve_snapshot_slide(source, source_slide)?;
         let destination = self.resolve_slide(destination_slide)?;
         let mut candidate = self.working.clone();
@@ -33,7 +43,7 @@ impl Edit {
             &source_slide,
             &destination,
             source_shape,
-            axes,
+            mode,
             &mut candidate,
         )?;
         self.working = candidate;
@@ -58,10 +68,10 @@ impl Transfer<'_> {
         source_slide: &super::Slide,
         destination: &super::Slide,
         source_shape: crate::shape::Key<'_>,
-        axes: Option<[Option<i64>; 4]>,
+        mode: Mode,
         candidate: &mut litchi_opc::OpcPackage,
     ) -> Result<(u32, bool)> {
-        let duplicate = axes.is_some();
+        let duplicate = matches!(mode, Mode::Copy(_));
         let source_owner = self.source.get_part(&source_slide.part_name)?;
         let source_shape_limits = self.source_limits.shape();
         let source_scene = crate::shape::Scene::read(source_owner.blob(), source_shape_limits)?;
@@ -182,12 +192,14 @@ impl Transfer<'_> {
         let destination_xml = candidate.get_part(&destination.part_name)?.blob();
         let destination_scene = crate::shape::Scene::read(destination_xml, self.limits.shape())?;
         let destination_len = destination_scene.len();
-        let plain = duplicate
-            || xml::plain_transfer(
+        let plain = match mode {
+            Mode::Copy(_) => true,
+            Mode::Transfer(check) => check(
                 source_owner.blob(),
-                planned_roots.iter().map(|(_, _, span)| span.clone()),
+                &mut planned_roots.iter().map(|(_, _, span)| span.clone()),
                 destination_xml,
-            );
+            ),
+        };
         let floor = if plain {
             let source_conformance = crate::media_parts::edit_conformance(
                 source_owner.blob(),
@@ -303,8 +315,8 @@ impl Transfer<'_> {
             } else {
                 fragment
             };
-            let fragment = match axes {
-                Some(axes) => copy::placement::place(
+            let fragment = match mode {
+                Mode::Copy(axes) => copy::placement::place(
                     fragment,
                     source_slide.part_name == destination.part_name,
                     axes,
@@ -323,7 +335,7 @@ impl Transfer<'_> {
                     },
                     self.limits.shape().output_bytes(),
                 )?,
-                None => fragment,
+                Mode::Transfer(_) => fragment,
             };
             xml = xml::append_with_placement(
                 &xml,

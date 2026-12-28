@@ -1682,7 +1682,7 @@ impl Edit {
             source_slide.into(),
             source_shape.into(),
             destination_slide.into(),
-            None,
+            transfer::Mode::Transfer(super::xml::plain_transfer),
         )
     }
 

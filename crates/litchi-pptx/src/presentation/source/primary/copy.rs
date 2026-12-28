@@ -3,7 +3,7 @@
 //! The OPC publication plan preserves every other compressed member.
 use super::{Package, SourceBackedPresentation};
 use crate::opened::{
-    Limits, Slide, Transfer,
+    Limits, Slide, Transfer, TransferMode,
     copy_plan::{duplicate::Deck, graph},
 };
 use crate::parts::PartNameKey;
@@ -125,7 +125,13 @@ impl Package {
                 max_parts: limits.max_parts(),
                 reserved,
             }
-            .stage(input, slide(to)?, index.into(), Some(axes), &mut candidate)?
+            .stage(
+                input,
+                slide(to)?,
+                index.into(),
+                TransferMode::Copy(axes),
+                &mut candidate,
+            )?
             .0
         } else {
             Deck {

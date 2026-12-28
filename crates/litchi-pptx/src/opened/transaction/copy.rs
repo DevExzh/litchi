@@ -72,7 +72,7 @@ impl Edit {
             slide.into(),
             shape.into(),
             destination.into(),
-            Some(axes),
+            super::transfer::Mode::Copy(axes),
         )
     }
 

@@ -2300,7 +2300,7 @@ pub(crate) fn strip_appended_text_boxes_with_limits(
 /// raw-fragment operation.
 pub(super) fn plain_transfer(
     source: &[u8],
-    selected: impl Iterator<Item = Range<usize>>,
+    selected: &mut dyn Iterator<Item = Range<usize>>,
     destination: &[u8],
 ) -> bool {
     matches!(
