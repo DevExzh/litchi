@@ -144,7 +144,18 @@ impl<'i> Appends<'i> {
                 }
                 continue;
             }
-            if !shape(&item)
+            // The paired splice only fills empty shapes. A box that
+            // already supplies its text cannot start or extend a pair.
+            let pairable = |add: &BatchItem<'_>| {
+                shape(add)
+                    && (options.mode == BatchMode::Atomic
+                        || !add.props.as_ref().is_some_and(|props| {
+                            props
+                                .iter()
+                                .any(|(key, _)| key.eq_ignore_ascii_case("text"))
+                        }))
+            };
+            if !pairable(&item)
                 || !source
                     .peek()
                     .is_some_and(|(i, next)| *i < limit && text(next))
@@ -158,9 +169,9 @@ impl<'i> Appends<'i> {
                 source.next_if(|(i, next)| *i < limit && text(next) && fits(next, &mut remaining))
             {
                 group.push(set);
-                let Some((_, add)) = source
-                    .next_if(|(i, next)| *i < limit && shape(next) && fits(next, &mut remaining))
-                else {
+                let Some((_, add)) = source.next_if(|(i, next)| {
+                    *i < limit && pairable(next) && fits(next, &mut remaining)
+                }) else {
                     break;
                 };
                 group.push(add);

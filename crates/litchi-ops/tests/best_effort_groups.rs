@@ -390,3 +390,31 @@ fn missing_click_owners_precede_validation_of_other_shape_keys() {
         }
     }
 }
+
+#[test]
+fn filled_shapes_do_not_buffer_unrelated_text_assignments() {
+    let source = deck();
+    let pair = items(
+        r#"[
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"width":"2cm","height":"1cm","text":"already set"}},
+        {"command":"set","path":"/slide[1]/shape[9999]","props":{"text":"missing"}}
+    ]"#,
+    );
+    let mut consumed = 0;
+    let stream = pair.iter().cycle().take(700).inspect(|_| consumed += 1);
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = Options::new()
+        .mode(BatchMode::BestEffort)
+        .edit_options(litchi_ops::EditOptions::new().semantic_limits(limits));
+    let error = source.batch_with(stream, &options).unwrap_err();
+    assert_eq!(error.code(), litchi_ops::Code::LimitExceeded);
+    assert_eq!(error.item(), Some(0));
+    assert!(
+        consumed <= 2,
+        "read {consumed} commands for a single append"
+    );
+}
