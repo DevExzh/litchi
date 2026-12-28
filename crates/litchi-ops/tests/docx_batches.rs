@@ -11,6 +11,8 @@ use std::io::{Cursor, Write as _};
 mod cell_format;
 #[path = "docx_batches/fields.rs"]
 mod fields;
+#[path = "docx_batches/frames.rs"]
+mod frames;
 #[path = "docx_batches/sections.rs"]
 mod sections;
 #[path = "docx_batches/table_format.rs"]

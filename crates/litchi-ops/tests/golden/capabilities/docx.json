@@ -1833,24 +1833,47 @@
         },
         "framePr.hAnchor": {
           "type": "enum",
+          "values": [
+            "page",
+            "margin",
+            "text"
+          ],
           "add": true,
           "set": true,
           "get": true
         },
         "framePr.vAnchor": {
           "type": "enum",
+          "values": [
+            "page",
+            "margin",
+            "text"
+          ],
           "add": true,
           "set": true,
           "get": true
         },
         "framePr.wrap": {
           "type": "enum",
+          "values": [
+            "auto",
+            "none",
+            "notBeside",
+            "around",
+            "through",
+            "tight"
+          ],
           "add": true,
           "set": true,
           "get": true
         },
         "framePr.dropCap": {
           "type": "enum",
+          "values": [
+            "none",
+            "drop",
+            "margin"
+          ],
           "add": true,
           "set": true,
           "get": true

@@ -53,7 +53,9 @@ impl Field {
         if value.is_none() && p.frame.as_deref().and_then(|f| self.read(f)).is_none() {
             return Ok(());
         }
-        let f = p.frame.get_or_insert_default();
+        // A refused clear must leave the staged paragraph unchanged for
+        // warning-mode retries of the other assignments.
+        let mut f = p.frame.as_deref().cloned().unwrap_or_default();
         let length = || value.map(int).transpose().map(|n| n.map(direct::Twips));
         match self {
             Self::Width => f.width = length()?,
@@ -100,6 +102,8 @@ impl Field {
                 ));
             }
             p.frame = None;
+        } else {
+            **p.frame.get_or_insert_default() = f;
         }
         Ok(())
     }
