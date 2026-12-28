@@ -143,3 +143,25 @@ fn impossible_riff_sizes_are_readable_but_not_authored() {
         );
     }
 }
+
+#[test]
+fn unrelated_broken_signature_in_either_deck_does_not_block_transfer() {
+    let mut second = TONE.to_vec();
+    second[44] = 3;
+    let intact = click_deck(&[TONE]);
+    let mut damaged = click_deck(&[TONE, &second]);
+    let at = damaged
+        .windows(second.len())
+        .position(|w| w == second)
+        .unwrap();
+    damaged[at] = 0;
+    for (from, to) in [(&damaged, &intact), (&intact, &damaged)] {
+        let transferred = transfer_first(from, to).presentation().unwrap();
+        let sounds = transferred.sound_inventory().unwrap().unwrap();
+        let actions = transferred.slides().unwrap()[1]
+            .shape_interactions()
+            .unwrap();
+        let click = &actions[0].interactions[0];
+        assert_eq!(sounds.get(click.sound_id).unwrap().data, TONE);
+    }
+}
