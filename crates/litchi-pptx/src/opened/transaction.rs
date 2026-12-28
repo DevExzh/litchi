@@ -38,7 +38,7 @@ pub use smartart::SmartArtParts;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock, Weak};
 
-use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, TargetMode};
+use litchi_opc::{BlobPart, OpcPackage, PackURI, Part};
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -1798,7 +1798,7 @@ impl Edit {
                 invalid("opened-presentation transferred shape relationship is missing")
             })?;
             if !(relationship.is_external()
-                || duplicate && super::copy_plan::duplicate::shared(relationship.reltype()))
+                || duplicate && super::copy_plan::graph::shared(relationship.reltype()))
             {
                 roots.push(relationship.target_partname()?);
             }
@@ -1809,6 +1809,7 @@ impl Edit {
             &self.working,
             roots,
             self.source_ref()?.limits.max_parts(),
+            duplicate,
         )?;
         let mut candidate = self.working.clone();
         publish_transfer(source.package.as_ref(), &mut candidate, &mapping)?;
@@ -1865,7 +1866,7 @@ impl Edit {
             } else {
                 let source_target = relationship.target_partname()?;
                 let copied_target =
-                    if duplicate && super::copy_plan::duplicate::shared(relationship.reltype()) {
+                    if duplicate && super::copy_plan::graph::shared(relationship.reltype()) {
                         source.package.get_part(&source_target)?;
                         &source_target
                     } else {
@@ -4433,7 +4434,7 @@ fn plan_transfer(
     root: &PackURI,
     limit: usize,
 ) -> Result<HashMap<PackURI, PackURI>> {
-    plan_transfer_roots(source, destination, vec![root.clone()], limit)
+    plan_transfer_roots(source, destination, vec![root.clone()], limit, false)
 }
 
 fn plan_transfer_roots(
@@ -4441,32 +4442,11 @@ fn plan_transfer_roots(
     destination: &OpcPackage,
     roots: Vec<PackURI>,
     limit: usize,
+    same_deck: bool,
 ) -> Result<HashMap<PackURI, PackURI>> {
-    let mut queue = VecDeque::from(roots);
-    let mut seen = HashSet::new();
-    while let Some(name) = queue.pop_front() {
-        if !seen.insert(name.clone()) {
-            continue;
-        }
-        if seen.len() > limit {
-            return Err(Error::Limit {
-                kind: crate::opened::LimitKind::Parts,
-                observed: seen.len(),
-                maximum: limit,
-            });
-        }
-        let part = source.get_part(&name)?;
-        for relationship in part.rels().iter().filter(|item| !item.is_external()) {
-            if relationship.target_query().is_some() || relationship.target_fragment().is_some() {
-                return Err(invalid(
-                    "opened-presentation transfer dependency has a query or fragment",
-                ));
-            }
-            queue.push_back(relationship.target_partname()?);
-        }
-    }
-    let mut names: Vec<_> = seen.into_iter().collect();
-    names.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
+    let names = super::copy_plan::graph::dependencies(roots, limit, same_deck, &|name| {
+        Ok(source.get_part(name)?.rels())
+    })?;
     let mut reserved = transfer_reservations(destination);
     let mut mapping = HashMap::new();
     for source_name in names {
@@ -4510,32 +4490,7 @@ fn publish_transfer(
         let target_name = mapping
             .get(&source_name)
             .ok_or_else(|| invalid("opened-presentation transfer mapping disappeared"))?;
-        let mut part = BlobPart::new_shared(
-            target_name.clone(),
-            source_part.content_type().to_owned(),
-            source_part.blob_arc(),
-        );
-        for relationship in source_part.rels().iter() {
-            let target = if relationship.is_external() {
-                relationship.target_ref().to_owned()
-            } else {
-                let source_target = relationship.target_partname()?;
-                let copied_target = mapping.get(&source_target).ok_or_else(|| {
-                    invalid("opened-presentation transfer dependency closure is incomplete")
-                })?;
-                copied_target.relative_ref(target_name.base_uri())
-            };
-            part.rels_mut().try_add_relationship(
-                relationship.reltype().to_owned(),
-                target,
-                relationship.r_id().to_owned(),
-                if relationship.is_external() {
-                    TargetMode::External
-                } else {
-                    TargetMode::Internal
-                },
-            )?;
-        }
+        let part = super::copy_plan::graph::part(source_part, target_name, mapping)?;
         staged.push(part);
     }
     for part in staged {

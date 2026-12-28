@@ -3,56 +3,9 @@
 //! gets its own notes page, charts, workbooks and comment parts. PowerPoint
 //! keeps the comment and reply identifiers inside those parts.
 use super::{
-    BlobPart, Error, HashMap, OpcPackage, OpcPart, PackURI, Result, SlideCopyRefusal, Snapshot,
-    TargetMode, ct, invalid, office_relationship,
+    Error, HashMap, OpcPackage, OpcPart, Result, Snapshot, TargetMode, ct, graph, invalid,
 };
 use crate::opened::{sections, xml};
-
-pub(in crate::opened) fn shared(kind: &str) -> bool {
-    office_relationship(kind, "slide")
-        || office_relationship(kind, "notesMaster")
-        || office_relationship(kind, "image")
-        || office_relationship(kind, "audio")
-        || office_relationship(kind, "video")
-        || kind == super::rt::MEDIA
-}
-
-pub(super) fn part(
-    source: &dyn OpcPart,
-    name: &PackURI,
-    mapping: &HashMap<PackURI, PackURI>,
-    layout: &PackURI,
-) -> Result<BlobPart> {
-    let mut copied = BlobPart::new_shared(
-        name.clone(),
-        source.content_type().to_owned(),
-        source.blob_arc(),
-    );
-    for rel in source.rels().iter() {
-        let (target, mode) = if rel.is_external() {
-            (rel.target_ref().to_owned(), TargetMode::External)
-        } else {
-            let original = rel.target_partname()?;
-            let target = if original == *layout
-                || shared(rel.reltype()) && !mapping.contains_key(&original)
-            {
-                &original
-            } else {
-                mapping
-                    .get(&original)
-                    .ok_or_else(|| Error::slide_copy_refused(SlideCopyRefusal::AmbiguousTopology))?
-            };
-            (target.relative_ref(name.base_uri()), TargetMode::Internal)
-        };
-        copied.rels_mut().try_add_relationship(
-            rel.reltype().to_owned(),
-            target,
-            rel.r_id().to_owned(),
-            mode,
-        )?;
-    }
-    Ok(copied)
-}
 
 pub(in crate::opened) fn stage(
     source: &Snapshot,
@@ -126,18 +79,13 @@ pub(in crate::opened) fn stage(
                 },
             )?;
         }
-        let (parts, edges, layout, _, charge) =
-            super::collect_closure(package, slide.part_name(), source.limits, true)?;
-        super::reject_cycles(&parts, &edges)?;
-        bytes = bytes.saturating_add(charge);
-        if bytes > maximum {
-            return Err(Error::Limit {
-                kind: crate::opened::LimitKind::PatchBytes,
-                observed: bytes,
-                maximum,
-            });
-        }
-        let total = output.part_count().saturating_add(parts.len());
+        let names = graph::dependencies(
+            vec![slide.part_name().clone()],
+            source.limits.max_parts(),
+            true,
+            &|name| Ok(package.get_part(name)?.rels()),
+        )?;
+        let total = output.part_count().saturating_add(names.len());
         if total > source.limits.max_parts() {
             return Err(Error::Limit {
                 kind: crate::opened::LimitKind::Parts,
@@ -145,8 +93,6 @@ pub(in crate::opened) fn stage(
                 maximum: source.limits.max_parts(),
             });
         }
-        let mut names: Vec<_> = parts.into_iter().collect();
-        names.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
         let mut mapping = HashMap::new();
         for name in &names {
             let target = super::next_part_name(
@@ -160,7 +106,15 @@ pub(in crate::opened) fn stage(
         }
         for name in &names {
             let original = package.get_part(name)?;
-            let mut copied = part(original, &mapping[name], &mapping, &layout)?;
+            bytes = super::checked_plan_bytes(bytes, original)?;
+            if bytes > maximum {
+                return Err(Error::Limit {
+                    kind: crate::opened::LimitKind::PatchBytes,
+                    observed: bytes,
+                    maximum,
+                });
+            }
+            let mut copied = graph::part(original, &mapping[name], &mapping)?;
             if original.content_type() == ct::PML_SLIDE
                 && memchr::memmem::find(original.blob(), b"creationId").is_some()
             {

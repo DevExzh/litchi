@@ -247,3 +247,56 @@ fn successive_copies_reserve_short_private_part_names() {
         assert!(name.matches("-copy").count() <= 1, "{name}");
     }
 }
+
+#[test]
+fn private_office_relationships_survive_slide_copies() {
+    for (path, index) in [
+        ("ooxml/pptx/SmartArt.pptx", 1),
+        (
+            "microsoft-office/powerpoint/powerpoint-visual-objects.pptx",
+            3,
+        ),
+        (
+            "microsoft-office/powerpoint/powerpoint-visual-objects.pptx",
+            4,
+        ),
+        ("libreoffice-core/sd/qa/unit/data/pptx/tdf114821.pptx", 1),
+    ] {
+        let src = fixture(path);
+        let copy = src
+            .add("/", NewNode::copy_from(&format!("/slide[{index}]")))
+            .unwrap();
+        let zip = zip::ZipArchive::new(Cursor::new(copy.to_bytes().unwrap())).unwrap();
+        assert!(
+            zip.file_names()
+                .map(Result::unwrap)
+                .any(|n| n.contains("copy") && (n.contains("drawing") || n.contains("style"))),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn private_graph_is_not_limited_to_recognized_types() {
+    let deck = super::deck()
+        .add(
+            "/slide[1]",
+            NewNode::wire("chart").prop(Key::wire("data"), "S:1,2"),
+        )
+        .unwrap();
+    let deck = rewrite(&deck, "ppt/charts/_rels/chart1.xml.rels", |s| {
+        s.replace(
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package",
+            "urn:custom:workbook",
+        )
+    });
+    let copy = deck.add("/", NewNode::copy_from("/slide[1]")).unwrap();
+    let zip = zip::ZipArchive::new(Cursor::new(copy.to_bytes().unwrap())).unwrap();
+    assert_eq!(
+        zip.file_names()
+            .map(Result::unwrap)
+            .filter(|p| p.ends_with(".xlsx"))
+            .count(),
+        2
+    );
+}
