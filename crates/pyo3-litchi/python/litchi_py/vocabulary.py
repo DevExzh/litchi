@@ -1155,6 +1155,7 @@ PropertyKey: TypeAlias = Literal[
     "gridAfter",
     "gridBefore",
     "gridlines",
+    "gridspan",
     "group",
     "gutterAtTop",
     "h",
