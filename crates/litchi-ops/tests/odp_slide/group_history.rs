@@ -2,18 +2,22 @@
 use super::FLAT;
 use litchi_ops::BatchMode;
 
-#[test]
-fn grouped_replay_retains_the_large_ungrouped_story() {
+fn noisy_text(len: usize) -> String {
     let mut state = 179_u32;
     let alphabet = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/";
-    let story: String = (0..1_000_000)
+    (0..len)
         .map(|_| {
             state ^= state << 13;
             state ^= state >> 17;
             state ^= state << 5;
             alphabet[(state % 64) as usize] as char
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn grouped_replay_retains_the_large_ungrouped_story() {
+    let story = noisy_text(1_000_000);
     let frame = |s: &str| {
         format!(
             r#"<d:frame svg:width="3cm" svg:height="2cm"><d:text-box><text:p>{s}</text:p></d:text-box></d:frame>"#
@@ -153,7 +157,7 @@ fn interleaved_drawings_share_history_without_changing_order() {
 }
 
 #[test]
-fn a_group_limit_on_another_slide_preserves_order_and_forward_targets() {
+fn group_overflow_keeps_the_required_drawing_order_and_targets() {
     let pair = format!("<d:g d:name=\"Pair\">{BOX}{BOX}</d:g>");
     let target = BOX.replace("<d:frame ", r#"<d:frame d:id="box0" "#);
     let forward = LINE.replace("Arrow", "Forward").replace(
@@ -175,13 +179,13 @@ fn a_group_limit_on_another_slide_preserves_order_and_forward_targets() {
                 .iter()
                 .map(|o| o.name().unwrap())
                 .collect::<Vec<_>>(),
-            ["Arrow", "Forward", "Box", "Box", "Pair"]
+            ["Box", "Box", "Arrow", "Forward", "Pair"]
         );
         assert_eq!(objects[4].children().len(), 2);
-        assert!(objects[2].id().is_some());
+        assert!(objects[0].id().is_some());
         assert_eq!(
-            scene.connector_routing(&raw, &objects[1]).targets[0].as_deref(),
-            objects[2].id()
+            scene.connector_routing(&raw, &objects[3]).targets[0].as_deref(),
+            objects[0].id()
         );
     }
     assert!(
@@ -192,7 +196,7 @@ fn a_group_limit_on_another_slide_preserves_order_and_forward_targets() {
 }
 
 #[test]
-fn forward_moves_do_not_push_retained_drawings_over_the_limit() {
+fn forward_moves_cannot_displace_the_required_last_story() {
     let target = BOX.replace("<d:frame ", r#"<d:frame d:id="a" "#);
     let arrow = LINE.replace(
         "<d:connector ",
@@ -205,6 +209,11 @@ fn forward_moves_do_not_push_retained_drawings_over_the_limit() {
     let file = two_slides(&body, &format!("{padding}{}", BOX.replace(">x<", ">Last<")));
     let dump = file.dump().unwrap();
     assert_eq!(dump.items().len(), limit);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("stacking order"))
+    );
     assert_eq!(
         dump.items()
             .last()
@@ -223,13 +232,51 @@ fn forward_moves_do_not_push_retained_drawings_over_the_limit() {
         let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
         let objects = scene.pages()[0].objects();
         let names: Vec<_> = objects.iter().map(|o| o.name().unwrap()).collect();
-        assert_eq!(names, ["Arrow", "Box", "Arrow", "Box", "Box"]);
-        let target = objects[3].id().unwrap();
-        for i in [0, 2] {
+        assert_eq!(names, ["Box", "Box", "Box", "Arrow", "Arrow"]);
+        let target = objects[1].id().unwrap();
+        for i in [3, 4] {
             assert_eq!(
                 scene.connector_routing(&raw, &objects[i]).targets[0].as_deref(),
                 Some(target)
             );
         }
+    }
+}
+
+#[test]
+fn many_forward_connections_keep_every_label_target_and_final_slide() {
+    let story = noisy_text(1_200_000);
+    let mut body = String::new();
+    for i in 0..163 {
+        use std::fmt::Write as _;
+        write!(body, r#"<d:connector d:name="Arrow{i}" d:start-shape="T" d:start-glue-point="1" svg:x1="2cm" svg:y1="5cm" svg:x2="14cm" svg:y2="8cm"><text:p>Link{i}</text:p></d:connector>"#).unwrap();
+    }
+    body.push_str(&BOX.replace("<d:frame ", r#"<d:frame d:id="T" "#));
+    body.push_str(&LINE.replace("/>", &format!("><text:p>{story}</text:p></d:connector>")));
+    let deck = two_slides(&body, &BOX.replace(">x<", ">EndMarker<"));
+    let dump = deck.dump().unwrap();
+    assert_eq!(dump.items().len(), 169);
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("stacking order"))
+    );
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        let raw = super::xml(replay.file());
+        let scene = litchi_odp::scene::Scene::parse(&raw).unwrap();
+        let objects = scene.pages()[0].objects();
+        assert_eq!(objects.len(), 165);
+        let target = objects[0].id().unwrap();
+        for (i, line) in objects[1..164].iter().enumerate() {
+            assert_eq!(line.text(), format!("Link{i}"));
+            assert_eq!(
+                scene.connector_routing(&raw, line).targets[0].as_deref(),
+                Some(target)
+            );
+        }
+        assert_eq!(objects[164].text(), story);
+        assert_eq!(scene.pages()[1].objects()[0].text(), "EndMarker");
     }
 }

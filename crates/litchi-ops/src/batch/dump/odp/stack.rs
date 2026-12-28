@@ -1,6 +1,6 @@
 //! Flatten each sibling list in visible order. Close groups from the right
 //! and inside out, so a completed subtree takes exactly one member slot.
-use super::{ElementKind, Layer, Object, ObjectKind, Out, Props, put};
+use super::{ElementKind, Object, ObjectKind, Out, Props, is_connector, put};
 use crate::format::odp::write::effective;
 use litchi_odp::scene::Scene;
 use std::ops::Range;
@@ -17,9 +17,20 @@ pub(super) struct Stack<'a> {
 }
 
 impl<'a> Stack<'a> {
-    pub(super) fn new(scene: &Scene, xml: &str, objects: &'a [Object], layer: Layer) -> Self {
+    pub(super) fn new(scene: &Scene, xml: &str, objects: &'a [Object], fallback: bool) -> Self {
         let mut stack = Self::default();
-        stack.visit(scene, xml, objects, 0, layer);
+        if fallback {
+            // The required list uses source positions, boxes before lines.
+            // Group members may follow as a separate, optional block.
+            for line in [false, true] {
+                for o in objects {
+                    if o.kind() != ObjectKind::Group && is_connector(o) == line {
+                        stack.leaves.push((o, false));
+                    }
+                }
+            }
+        }
+        stack.visit(scene, xml, objects, 0, fallback);
         stack
     }
 
@@ -29,12 +40,14 @@ impl<'a> Stack<'a> {
         xml: &str,
         siblings: &'a [Object],
         depth: usize,
-        layer: Layer,
+        fallback: bool,
     ) {
         for i in effective(&mut siblings.iter(), &[]) {
             let object = &siblings[i];
-            if layer == Layer::Groups
-                && object.kind() == ObjectKind::Group
+            if fallback && object.kind() != ObjectKind::Group {
+                continue;
+            }
+            if object.kind() == ObjectKind::Group
                 && object.children().len() >= 2
                 && scene.can_ungroup(xml, object)
             {
@@ -42,7 +55,7 @@ impl<'a> Stack<'a> {
                     self.levels.push(Vec::new());
                 }
                 let start = self.leaves.len();
-                self.visit(scene, xml, object.children(), depth + 1, layer);
+                self.visit(scene, xml, object.children(), depth + 1, false);
                 self.levels[depth].push(Group {
                     object,
                     leaves: start..self.leaves.len(),

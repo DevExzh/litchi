@@ -1,5 +1,6 @@
 //! Replay top-level ODP drawings. Shape references must point at the new
 //! slide's positions, since its XML identifiers are allocated on attachment.
+mod fallback;
 mod replay;
 mod stack;
 use super::{Code, ElementKind, Error, Out, Props, Result};
@@ -9,8 +10,8 @@ use crate::{
     node::Value,
     value::{Length, compare::DIMENSION_TOLERANCE},
 };
+use fallback::Fallback;
 use litchi_odp::scene::{Object, ObjectKind, parts::ConnectorRouting};
-use replay::Layer;
 use std::collections::HashMap;
 
 #[inline(never)]
@@ -112,12 +113,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     replay::presentation(out, root)
 }
 
-fn project(
-    out: &mut Out,
-    root: &Node<'_>,
-    layers: &[Layer],
-    optional: &mut Vec<(usize, usize)>,
-) -> Result<()> {
+fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) -> Result<()> {
+    let base = fallback.is_some();
     let file = root.file();
     file.check_source()?;
     let scene = root.scene();
@@ -130,8 +127,8 @@ fn project(
     }
     let xml = file.content_xml()?;
     let mut names = std::collections::HashSet::new();
-    // Keep one overflow item so that replay can drop optional layers before
-    // the fixed operation limit cuts off any later required content.
+    // One overflow item proves the full list cannot fit. It is discarded
+    // together with the rest of that projection before building the fallback.
     let limit = crate::transaction::SemanticLimits::default().max_operations();
     let decorations = connector::Decorations::default();
     let has_styles = memchr::memmem::find(xml.as_bytes(), b":style-name").is_some();
@@ -140,9 +137,7 @@ fn project(
         if out.items.len() > limit {
             return file.check_source();
         }
-        let layer = layers[index];
         let path = format!("/slide[{}]", index + 1);
-        let mut skipped = Vec::<String>::new();
         let mut lost = [false; 7];
         let mut styled_text = false;
         let mut styled_shape = false;
@@ -167,36 +162,53 @@ fn project(
             put(&mut props, "name", name.into());
             omitted = true;
         }
+        if let Some(plan) = &mut fallback
+            && !plan.admit(out, &props, true)
+        {
+            break;
+        }
         if index == 0 {
             out.set(&path, props)
         } else {
             out.add("/", ElementKind::Slide, props)
         }
         let mut targets = Targets::default();
-        let stack = stack::Stack::new(scene, xml, page.objects(), layer);
+        let stack = stack::Stack::new(scene, xml, page.objects(), base);
+        let mut runs = [0usize; 2];
+        let mut group_start = None;
+        if base {
+            let mut seen_line = false;
+            for object in page.objects() {
+                if object.z_index().is_some() || seen_line && !is_connector(object) {
+                    warn(out, "stacking order beyond replay limits", &path);
+                    break;
+                }
+                seen_line |= is_connector(object);
+            }
+        }
         let len = stack.leaves.len();
         let mut prefix = vec![0usize; len + 1];
         let mut late = Vec::new();
-        let mut inserted = Vec::new();
         let mut number = 0;
         let mut connectors = 0;
         let mut moves = Vec::new();
         for step in 0..len * 2 {
             let i = if step < len {
                 step
-            } else if let Some(&(slot, _)) = late.get(step - len) {
+            } else if let Some(&slot) = late.get(step - len) {
                 slot
             } else {
                 break;
             };
             let (object, grouped) = stack.leaves[i];
-            if layer < Layer::Groups && object.kind() == ObjectKind::Group {
-                if !skipped.iter().any(|s| s == "groups and their members") {
-                    skipped.push("groups and their members".to_owned());
-                }
-                continue;
+            let required = base && !grouped;
+            if base && grouped {
+                group_start.get_or_insert(out.items.len());
             }
             if out.items.len() > limit {
+                if base {
+                    break;
+                }
                 return file.check_source();
             }
             // The scene already indexes these references. Reading the style
@@ -225,14 +237,15 @@ fn project(
                 // A forward attachment needs its target on the slide first.
                 // Defer just this connector and return it to its own slot
                 // before any group consumes positional references.
-                if step < len
+                if !required
+                    && step < len
                     && route
                         .targets
                         .iter()
                         .flatten()
                         .any(|id| !targets.ids.contains_key(id.as_str()))
                 {
-                    late.push((i, number));
+                    late.push(i);
                     continue;
                 }
                 lost[4] |= route.kind.as_deref() == Some("lines");
@@ -368,23 +381,10 @@ fn project(
             {
                 put(&mut props, "rotation", PropValue::Number(angle));
             }
+            let mut extra = Props::new();
             if let Some(direct) = direct {
                 for (key, value) in direct.iter() {
-                    if layer == Layer::Base
-                        && matches!(key.as_str(), "fill" | "pattern" | "gradient" | "opacity")
-                        || layer < Layer::Lines
-                            && (if line {
-                                !matches!(key.as_str(), "color" | "lineWidth")
-                            } else {
-                                matches!(
-                                    key.as_str(),
-                                    "headEndWidth" | "tailEndWidth" | "lineDashPattern"
-                                )
-                            })
-                    {
-                        if !skipped.iter().any(|s| s == key.as_str()) {
-                            skipped.push(key.as_str().to_owned());
-                        }
+                    if required && line && matches!(key.as_str(), "color" | "lineWidth") {
                         continue;
                     }
                     let key = if reverse_markers {
@@ -398,38 +398,55 @@ fn project(
                     } else {
                         key.clone()
                     };
-                    props.push(key, value.clone());
+                    if required
+                        && (line
+                            || !shape_style
+                            || matches!(
+                                key.as_str(),
+                                "fill"
+                                    | "pattern"
+                                    | "gradient"
+                                    | "opacity"
+                                    | "headEndWidth"
+                                    | "tailEndWidth"
+                                    | "lineDashPattern"
+                            ))
+                    {
+                        extra.push(key, value.clone());
+                    } else {
+                        props.push(key, value.clone());
+                    }
                 }
+            }
+            if required && let Some(plan) = &mut fallback {
+                let count = &mut runs[usize::from(line)];
+                // Charge the same properties at the same point as the
+                // original writer, before attaching connector metadata.
+                if !plan.admit(out, &props, *count < 2) {
+                    return file.check_source();
+                }
+                *count += 1;
+                plan.paint(&path, line, *count, extra);
             }
             if line {
                 if let Some(Value::Text(t)) = shape {
                     put(&mut props, "shape", PropValue::Text(t));
                 }
+                if required && object.style_name().is_some() {
+                    fallback::pen(file, object, &mut props);
+                }
                 for (i, end) in ends.into_iter().enumerate() {
                     if let Some((n, site)) = end {
-                        let shift = inserted.partition_point(|&slot| slot < n);
-                        put_end(&mut props, i, n + shift, site);
+                        put_end(&mut props, i, n, site);
                     }
                 }
             }
             number += 1;
             prefix[i + 1] = 1;
-            if grouped {
-                optional.push((out.items.len(), index));
-            }
             if line {
                 connectors += 1;
                 if step >= len {
-                    if layer == Layer::Base {
-                        // No room for a separate move. Insert forward lines
-                        // from left to right. Earlier insertions win ties, so
-                        // each rank counts only preceding nondeferred objects.
-                        let slot = late[step - len].1;
-                        put(&mut props, "zorder", PropValue::Int(slot as i64));
-                        inserted.push(slot);
-                    } else {
-                        moves.push((i, connectors));
-                    }
+                    moves.push((i, connectors));
                 }
                 out.add(&path, ElementKind::Connector, props);
             } else {
@@ -445,6 +462,9 @@ fn project(
         }
         for (i, ordinal) in moves {
             if out.items.len() > limit {
+                if base {
+                    break;
+                }
                 return file.check_source();
             }
             let mut item = super::BatchItem::new("move");
@@ -452,7 +472,7 @@ fn project(
             item.index = Some(prefix[i] as i32);
             out.items.push(item);
         }
-        if stack.keep_indices(&prefix) {
+        if !base && stack.keep_indices(&prefix) {
             // Publish explicit indices only after every insertion and move.
             // An index on an earlier add could change later member positions.
             let mut counts = [0; 2];
@@ -465,10 +485,6 @@ fn project(
                 let Some(z) = object.z_index().and_then(|v| v.trim().parse::<u32>().ok()) else {
                     continue;
                 };
-                if layer < Layer::Groups {
-                    skipped.push("zorder".to_owned());
-                    break;
-                }
                 let value = PropValue::Int(i64::from(z));
                 if out.items.len() > limit {
                     return file.check_source();
@@ -476,24 +492,17 @@ fn project(
                 let kind = if line { "connector" } else { "shape" };
                 let mut props = Props::new();
                 put(&mut props, "zorder", value);
-                optional.push((out.items.len(), index));
                 out.set(
                     &format!("{path}/{kind}[{}]", counts[usize::from(line)]),
                     props,
                 );
             }
         }
-        let start = out.items.len();
-        omitted |= stack.close(&path, &prefix, out, limit);
-        for slot in start..out.items.len() {
-            optional.push((slot, index));
-        }
-        if !skipped.is_empty() {
-            warn(
-                out,
-                &format!("{} beyond replay limits", skipped.join(", ")),
-                &path,
-            );
+        let incomplete = stack.close(&path, &prefix, out, limit);
+        if let (Some(plan), Some(start)) = (&mut fallback, group_start) {
+            plan.groups(out, start, index, incomplete);
+        } else {
+            omitted |= incomplete;
         }
         for (skip, what) in lost.into_iter().zip([
             "connector dash patterns",
