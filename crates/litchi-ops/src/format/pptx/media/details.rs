@@ -8,24 +8,24 @@ use crate::format::pptx::spec::{MediaKey, PICTURE_DETAILS};
 use crate::node::Value;
 
 pub(in crate::format::pptx) struct Details {
-    kind: Option<MediaKind>,
+    kind: Option<&'static str>,
     part: Option<(String, u64)>,
+}
+
+fn clip_kind(kind: MediaKind) -> &'static str {
+    match kind {
+        MediaKind::Video => "video",
+        MediaKind::Audio => "audio",
+    }
 }
 
 impl Details {
     pub(in crate::format::pptx) fn picture(file: &Pptx, tree: &TreeItem) -> Self {
         let shape = tree.handle.view();
         let part = Reference::picture(shape).and_then(|image| info(file, tree, image));
-        // The common case is a still picture. Only media need a trim reader.
-        let kind = shape
-            .xml()
+        let kind = MediaKind::of_picture(shape)
             .ok()
-            .filter(|xml| {
-                memchr::memmem::find(xml, b"File").is_some()
-                    || memchr::memmem::find(xml, b"audioCd").is_some()
-            })
-            .and_then(|_| media_parts::summary(shape).ok().flatten())
-            .map(|summary| summary.kind);
+            .map(|kind| kind.map_or("picture", clip_kind));
         Self { kind, part }
     }
 
@@ -35,7 +35,7 @@ impl Details {
     ) -> Result<(Self, media_parts::Trim)> {
         let (summary, clip) = media_parts::summary_with_reference(tree.handle.view())?;
         let details = Self {
-            kind: summary.as_ref().map(|summary| summary.kind),
+            kind: summary.as_ref().map(|summary| clip_kind(summary.kind)),
             part: clip.and_then(|clip| info(file, tree, clip)),
         };
         Ok((
@@ -52,14 +52,7 @@ impl Details {
 
     pub(in crate::format::pptx) fn value(&self, key: MediaKey) -> Option<Value<'static>> {
         match key {
-            MediaKey::MediaType => Some(Value::Text(
-                match self.kind {
-                    Some(MediaKind::Video) => "video",
-                    Some(MediaKind::Audio) => "audio",
-                    None => "picture",
-                }
-                .into(),
-            )),
+            MediaKey::MediaType => Some(Value::Text(self.kind?.into())),
             MediaKey::ContentType => Some(Value::Text(self.part.as_ref()?.0.clone().into())),
             MediaKey::FileSize => Some(Value::Int(i64::try_from(self.part.as_ref()?.1).ok()?)),
             _ => None,

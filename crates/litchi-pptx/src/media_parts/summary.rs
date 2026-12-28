@@ -20,6 +20,28 @@ pub struct Summary {
     pub trim: Option<Trim>,
 }
 
+enum Read {
+    Kind,
+    Playback,
+}
+
+impl Kind {
+    /// Classify a picture by its media element, independently of playback settings.
+    /// A still picture has no media kind.
+    ///
+    /// # Errors
+    /// Returns an error if the picture fragment cannot be read.
+    pub fn of_picture(shape: crate::shape::Shape<'_>) -> Result<Option<Self>> {
+        let xml = shape.xml()?;
+        if memchr::memmem::find(xml, b"File").is_none()
+            && memchr::memmem::find(xml, b"audioCd").is_none()
+        {
+            return Ok(None);
+        }
+        Ok(read(shape, Read::Kind, None)?.map(|summary| summary.kind))
+    }
+}
+
 /// The media summary of a picture shape: `Some` when its non-visual
 /// properties name an audio or video file (`a:audioFile`, `a:wavAudioFile`,
 /// `a:audioCd`, `a:videoFile`, `a:quickTimeFile`), else `None`.
@@ -28,7 +50,7 @@ pub struct Summary {
 ///
 /// Returns an error for a malformed fragment or trim offset.
 pub fn summary(shape: crate::shape::Shape<'_>) -> Result<Option<Summary>> {
-    read(shape, None)
+    read(shape, Read::Playback, None)
 }
 
 /// A picture or media reference scoped to the part holding its shape.
@@ -137,7 +159,7 @@ pub fn summary_with_reference(
     shape: crate::shape::Shape<'_>,
 ) -> Result<(Option<Summary>, Option<Reference<'static>>)> {
     let mut id = None;
-    let summary = read(shape, Some(&mut id))?;
+    let summary = read(shape, Read::Playback, Some(&mut id))?;
     let reference = summary.as_ref().and_then(|s| {
         Some(Reference {
             id: id?.into(),
@@ -149,6 +171,7 @@ pub fn summary_with_reference(
 
 fn read(
     shape: crate::shape::Shape<'_>,
+    mode: Read,
     mut target: Option<&mut Option<String>>,
 ) -> Result<Option<Summary>> {
     if !matches!(shape, crate::shape::Shape::Picture(_)) {
@@ -173,6 +196,9 @@ fn read(
                         b"videoFile" | b"quickTimeFile" => Some(Kind::Video),
                         _ => None,
                     };
+                    if kind.is_some() && matches!(mode, Read::Kind) {
+                        break;
+                    }
                 }
                 if let Some(target) = target.as_deref_mut()
                     && ((media_element && kind.is_some()) || (p14 && local.as_ref() == b"media"))
@@ -191,7 +217,7 @@ fn read(
                         *target = Some(id);
                     }
                 }
-                if p14 && local.as_ref() == b"trim" {
+                if p14 && local.as_ref() == b"trim" && matches!(mode, Read::Playback) {
                     let mut value = Trim::default();
                     for attribute in element.checked_attributes() {
                         let attribute =

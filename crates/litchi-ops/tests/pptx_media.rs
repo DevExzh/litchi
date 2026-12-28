@@ -224,6 +224,35 @@ fn an_automatic_start_leaves_the_other_effects_alone() {
 }
 
 #[test]
+fn picture_kind_survives_damaged_playback_trim() {
+    for (kind, src, key, side) in [
+        ("video", MP4, "trimStart", "st"),
+        ("audio", MP3, "trimEnd", "end"),
+    ] {
+        let file = presentation()
+            .add("/slide[1]", media(kind, src, &[(key, "100")]))
+            .unwrap()
+            .file;
+        let bytes = file.to_bytes().unwrap();
+        let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+        let part = package.get_part_mut(&name).unwrap();
+        let xml = std::str::from_utf8(part.blob()).unwrap();
+        let damaged = xml.replace(&format!(r#"{side}="100""#), &format!(r#"{side}="abc""#));
+        assert_ne!(xml, damaged);
+        part.set_blob(damaged.into_bytes());
+        let file = open_bytes(litchi_opc::PackageWriter::to_bytes(&package).unwrap()).unwrap();
+        let path = "/slide[1]/picture[1]";
+        assert_eq!(value(&file, path, "mediaType").as_deref(), Some(kind));
+        assert_eq!(value(&file, path, "fileSize").as_deref(), Some("70"));
+        let selector = format!("picture[mediaType={kind}]");
+        let mut matches = file.query(selector.as_str()).unwrap();
+        assert!(matches.next().unwrap().is_ok());
+        assert!(file.get(&format!("/slide[1]/{kind}[1]")).is_err());
+    }
+}
+
+#[test]
 fn a_powerpoint_clip_keeps_its_click_sequence() {
     let file = data("poi/test-data/slideshow/EmbeddedVideo.pptx");
     assert_eq!(values(&file, VIDEO)[..3], some(["80", "", ""]));
