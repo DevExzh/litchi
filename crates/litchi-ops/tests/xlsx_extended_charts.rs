@@ -193,3 +193,66 @@ fn chart_hosts_publish_the_border_reads() {
         }
     }
 }
+
+#[test]
+fn preset_applies_area_paints_without_overriding_explicit_aliases() {
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let chart = || {
+        NewNode::wire("chart")
+            .prop(Key::wire("chartType"), "waterfall")
+            .prop(Key::wire("data"), "Cash:4,-1,3")
+            .prop(Key::wire("title"), "Sales")
+    };
+    let file = blank
+        .add("/Sheet1", chart().prop(Key::wire("preset"), "dark"))
+        .unwrap()
+        .file;
+    assert_eq!(read(&file, "chartFill"), "#1E1E1E");
+    assert_eq!(read(&file, "plotFill"), "#2D2D2D");
+    assert_eq!(read(&file, "chartborder"), "444444:0.5");
+    assert_eq!(read(&file, "plotborder"), "none");
+    for fields in [
+        [("preset", "dark"), ("chartareafill", "112233")],
+        [("chartareafill", "112233"), ("preset", "dark")],
+    ] {
+        let props = Props::from_wire(fields);
+        let added = blank
+            .add("/Sheet1", chart().with_props(props.clone()).unwrap())
+            .unwrap();
+        let edited = file.set(PATH, props.clone()).unwrap();
+        for book in [&added.file, &edited] {
+            assert_eq!(read(book, "chartFill"), "#112233");
+            assert_eq!(read(book, "plotFill"), "#2D2D2D");
+            assert!(!book.apply(set(props.clone())).unwrap().value().changed);
+        }
+    }
+}
+
+#[test]
+fn preset_applies_area_paints_only_when_the_preset_can_be_replayed() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file = open_bytes(
+        include_bytes!(
+            "../../../test-data/libreoffice-core/chart2/qa/extras/data/xlsx/boxWhisker.xlsx"
+        )
+        .to_vec(),
+    )
+    .unwrap();
+    for fields in [
+        [("style.PRESET", "corporate"), ("chartFill", "112233")],
+        [("chartFill", "112233"), ("style.PRESET", "corporate")],
+    ] {
+        let edited = file
+            .apply_with(
+                set(Props::from_wire(fields)),
+                &Options::new().unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        assert_eq!(edited.value().warnings.len(), 1);
+        assert_eq!(
+            edited.value().warnings[0].property_wire(),
+            Some("style.PRESET")
+        );
+        assert_eq!(read(edited.file(), "chartFill"), "#112233");
+    }
+}
