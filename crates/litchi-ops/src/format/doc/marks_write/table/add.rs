@@ -193,6 +193,12 @@ fn insert(
                             "choose a paragraph outside the revision or accept or reject it first",
                         )
                 },
+                Body(Refused(Refusal::PropertyModifiers)) => {
+                    unsupported("the DOC text pieces carry property modifiers from a fast save")
+                        .with_suggestion(
+                            "save a copy in Word without fast save before inserting the table",
+                        )
+                },
                 Body(Refused(reason @ Refusal::PositionDependency { .. })) => {
                     Error::new(Code::UnsupportedCapability, reason.to_string())
                         .with_format(FileFormat::Doc)

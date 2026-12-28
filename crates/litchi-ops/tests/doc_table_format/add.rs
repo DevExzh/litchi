@@ -259,6 +259,16 @@ fn insertion_refusals_explain_the_block_boundary() {
             3,
             "tracked",
         ),
+        (
+            include_bytes!("../../../../test-data/govdocs1/doc/168065.doc").as_slice(),
+            33,
+            "tracked",
+        ),
+        (
+            include_bytes!("../../../../test-data/govdocs1/doc/522584.doc").as_slice(),
+            0,
+            "property modifiers",
+        ),
     ] {
         let mut item = table(Props::from_wire([("data", "a,b")]));
         item.index = Some(index);
