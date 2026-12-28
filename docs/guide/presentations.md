@@ -248,7 +248,9 @@ the original drawings. For example, set `placeholderType` to `title`,
 `outline`. Setting `layout` on a slide changes its layout reference without
 moving the frames. Use `blank` to clear the reference. Replay creates an
 empty named layout when the destination lacks it. A dump does not copy
-master pages or the original layout definitions.
+master pages or the original layout definitions. Replay keeps the
+destination’s slide size. A frame from a larger slide can fall outside
+the visible page.
 
 Speaker notes are at `/slide[1]/notes`. Replay keeps paragraph breaks and
 writable paragraph and run formatting. A comment needs an author. Replay
