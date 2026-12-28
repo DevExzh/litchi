@@ -1055,6 +1055,20 @@ class AddItem(TypedDict):
     before: NotRequired[str]
 
 
+CopyItem = TypedDict(
+    "CopyItem",
+    {
+        "command": Literal["add"],
+        "parent": str,
+        "from": str,
+        "props": NotRequired[BatchProps],
+        "index": NotRequired[int],
+        "after": NotRequired[str],
+        "before": NotRequired[str],
+    },
+)
+
+
 @final
 class RemoveItem(TypedDict):
     """Removes the element(s) ``path`` names."""
@@ -1095,7 +1109,15 @@ class ImportCellsItem(TypedDict):
 
 
 BatchItem: TypeAlias = Union[
-    MetaItem, SetItem, AddItem, RemoveItem, MoveItem, SwapItem, WordStoriesItem, ImportCellsItem
+    MetaItem,
+    SetItem,
+    AddItem,
+    CopyItem,
+    RemoveItem,
+    MoveItem,
+    SwapItem,
+    WordStoriesItem,
+    ImportCellsItem,
 ]
 """One OfficeCLI batch item (``File.batch``, ``File.apply``, ``File.dump``).
 The keys are the canonical spellings; the extension also reads OfficeCLI's
