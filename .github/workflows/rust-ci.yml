@@ -541,7 +541,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [iwork-leaves, cli-facade, ops, ops-slides]
+        shard: [iwork-leaves, cli-facade, ops, ops-word, ops-sheets, ops-slides]
     env:
       CARGO_TARGET_DIR: target/iwork-gate
       CARGO_BUILD_JOBS: 4
@@ -574,10 +574,9 @@ jobs:
       - name: Run iWork-lane library and integration tests
         run: python3 tools/non_iwork_gate.py --lane iwork --jobs 4 --test-threads 4 --shard ${{ matrix.shard }} --record-file target/iwork-gate-reports/lib-tests-${{ matrix.shard }}.json lib-tests
 
-      # The PowerPoint shard holds integration tests only; `ops` runs the
-      # documentation tests of the same package.
+      # Only the package owner runs its documentation tests.
       - name: Run iWork-lane documentation tests
-        if: matrix.shard != 'ops-slides'
+        if: ${{ !startsWith(matrix.shard, 'ops-') }}
         run: python3 tools/non_iwork_gate.py --lane iwork --jobs 4 --test-threads 4 --shard ${{ matrix.shard }} --record-file target/iwork-gate-reports/doc-tests-${{ matrix.shard }}.json doc-tests
 
       - name: Upload iWork gate reports
@@ -825,18 +824,22 @@ jobs:
     strategy:
       fail-fast: false
       # Every part keeps `--workspace --all-features`, so feature unification
-      # is the same as in a single run. `lib` runs the library harnesses; the
-      # three `tests` partitions share the remaining commands.
+      # is the same as in a single run. Assign integration batches by name
+      # so adding a test cannot move every later batch to a different runner.
       matrix:
         include:
           - part: lib
             selection: --part lib
           - part: tests-1
-            selection: --part tests --partition 1/3
+            selection: --part word
           - part: tests-2
-            selection: --part tests --partition 2/3
+            selection: --part slides
           - part: tests-3
-            selection: --part tests --partition 3/3
+            selection: --part sheets
+          - part: tests-4
+            selection: --part corpus
+          - part: tests-5
+            selection: --part other
 
     steps:
       - name: Checkout repository
