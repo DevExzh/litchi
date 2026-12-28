@@ -265,6 +265,20 @@ pub enum Refusal {
     SlideNotFound { position: Position },
     /// Reviewer diff trees associate their slide entries by list position.
     ReviewHistoryDependency,
+    /// A surviving slide, master or notes page links to the selected slide.
+    SlideLink {
+        destination: Position,
+        source: Option<Position>,
+        id: u32,
+    },
+    /// Insertion would activate an unresolved ordinal slide hyperlink.
+    DanglingOrdinal { id: u32, destination: Position },
+    /// The selected slide belongs to the active one-based show range.
+    SlideRange {
+        destination: Position,
+        start: u16,
+        end: u16,
+    },
     /// A slide depends on notes, drawings, media, or another owner whose
     /// identifiers cannot yet be rewritten as a closed transfer unit.
     UnsupportedSlideDependency { dependency: TransferDependency },
@@ -323,6 +337,38 @@ impl fmt::Display for Refusal {
             ),
             Self::RepairedUserEditChain => formatter
                 .write_str("PPT source contains a repaired UserEdit chain and is read-only"),
+            Self::SlideLink {
+                destination,
+                source,
+                id,
+            } => {
+                write!(
+                    formatter,
+                    "PPT slide_removal refused (unsupported_content): the selected slide has a shared owner. Remove hyperlink {id}"
+                )?;
+                if let Some(source) = source {
+                    write!(formatter, " on slide {}", source.get() + 1)?;
+                }
+                write!(
+                    formatter,
+                    " before deleting slide {}",
+                    destination.get() + 1
+                )
+            },
+            Self::DanglingOrdinal { id, destination } => write!(
+                formatter,
+                "PPT slide insertion would redirect unresolved hyperlink {id} to slide {}. Remove or retarget the link first",
+                destination.get() + 1
+            ),
+            Self::SlideRange {
+                destination,
+                start,
+                end,
+            } => write!(
+                formatter,
+                "PPT slide_removal refused (unsupported_content): slide {} belongs to the active show range {start}–{end}",
+                destination.get() + 1
+            ),
             Self::SlideNotFound { position } => {
                 write!(
                     formatter,
@@ -415,6 +461,9 @@ impl Refusal {
             | Self::DualFormatSource
             | Self::RepairedUserEditChain
             | Self::ReviewHistoryDependency
+            | Self::SlideLink { .. }
+            | Self::SlideRange { .. }
+            | Self::DanglingOrdinal { .. }
             | Self::UnsupportedSlideDependency { .. }
             | Self::UnsupportedElement { .. } => RefusalKind::UnsupportedContent,
         }
@@ -691,6 +740,7 @@ mod fonts;
 mod grids;
 mod insert;
 mod layout;
+pub(crate) mod navigation;
 mod notes;
 mod objects;
 mod order;
@@ -1246,6 +1296,7 @@ impl Snapshot {
             allocation_base: self.clone(),
             working: self.clone(),
             document: self.document.edit(),
+            destinations: navigation::Destinations::open(&self.document, &self.limits),
             changes: Vec::new(),
             structural: Vec::new(),
             visibility_changes: Vec::new(),
@@ -1989,6 +2040,7 @@ pub(crate) struct Transaction {
     allocation_base: Snapshot,
     working: Snapshot,
     document: document_structure::Transaction,
+    destinations: navigation::Destinations,
     changes: Vec<Change>,
     structural: Vec<StructuralChange>,
     visibility_changes: Vec<SlideVisibilityChange>,
@@ -3186,9 +3238,10 @@ impl Transaction {
         for (persist_id, record) in &self.inserted_records {
             editor.insert_persisted_record(*persist_id, record.clone())?;
         }
-        let mut document_bytes = blank::register_inserted_drawings(
-            document_commit.snapshot().bytes(),
+        let mut document_bytes = navigation::publication(
+            document_commit.snapshot(),
             &self.inserted_records,
+            &self.structural,
         )?;
         let picture_stream = if self.inserted_pictures.is_empty() {
             None
@@ -3351,9 +3404,10 @@ impl Transaction {
         for (persist_id, record) in &self.inserted_records {
             editor.insert_persisted_record(*persist_id, record.clone())?;
         }
-        let mut document_bytes = blank::register_inserted_drawings(
-            document_commit.snapshot().bytes(),
+        let mut document_bytes = navigation::publication(
+            document_commit.snapshot(),
             &self.inserted_records,
+            &self.structural,
         )?;
         let picture_stream = if self.inserted_pictures.is_empty() {
             None

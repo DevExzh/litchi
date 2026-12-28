@@ -190,8 +190,10 @@ pub(crate) fn add_part(args: &cli::AddPart, json: bool, out: &mut impl Write) ->
 }
 
 pub(crate) fn validate(args: &cli::Validate, json: bool, out: &mut impl Write) -> Result<u8> {
-    let file = crate::limits::open(&args.file)?;
-    let validation = file.validate()?;
+    let validation = match crate::limits::open(&args.file) {
+        Ok(file) => file.validate()?,
+        Err(error) => litchi_ops::raw::Validation::from_iwork_path_error(&args.file, error)?,
+    };
     if json {
         render::json(out, &validation)?;
     } else if validation.is_valid() {

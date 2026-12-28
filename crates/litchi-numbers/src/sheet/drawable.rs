@@ -694,6 +694,38 @@ impl Drawable {
     }
 }
 
+impl crate::Package {
+    /// Locate a missing member when the worksheet reader could not open a table.
+    #[doc(hidden)]
+    pub fn missing_member(source: litchi_iwa_detect::PreparedSource) -> Option<String> {
+        if source.format() != litchi_iwa_detect::Format::Numbers {
+            return None;
+        }
+        let catalog = source.__into_source_catalog()?;
+        match litchi_iwa_table::structure::data_files::validate_members(&catalog) {
+            Err(litchi_core::Error::ComponentNotFound(part)) => Some(part),
+            _ => None,
+        }
+    }
+
+    /// Check comment references and the data files declared as stored.
+    ///
+    /// # Errors
+    /// Reports missing members, invalid metadata or a resource failure.
+    pub fn validate_package_references(&self) -> litchi_core::Result<()> {
+        litchi_iwa_table::structure::data_files::validate(self)
+    }
+
+    /// Retain the position of a malformed comment for the validation report.
+    #[doc(hidden)]
+    pub fn validate_package_references_at(
+        &self,
+        object: &mut Option<u64>,
+    ) -> litchi_core::Result<()> {
+        litchi_iwa_table::structure::data_files::validate_at(self, object)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
