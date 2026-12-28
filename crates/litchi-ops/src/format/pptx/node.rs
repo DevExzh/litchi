@@ -1567,8 +1567,8 @@ impl<'f> Node<'f> {
                 },
                 Kind::Table => {
                     let (rows, cols) = tree.table_shape()?;
-                    let table = tree.handle.table()?;
-                    let properties = table.properties()?;
+                    let table = tree.table_index()?;
+                    let properties = table.properties()?.cloned();
                     let frame = TreeProps::read(tree, false)?;
                     // Only new descriptors need the direct-child projection.
                     // Its absence must not make an existing table unreadable.

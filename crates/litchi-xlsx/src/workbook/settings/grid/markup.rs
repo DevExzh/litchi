@@ -2,11 +2,10 @@
 //! grid scanner can process with their base SpreadsheetML counterparts.
 
 use super::guard::{REVISION, X14, X15};
-use super::{GridResult, unsupported};
+use super::{GridResult, Shift, unsupported};
 use crate::workbook::model::SheetData;
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_sheet::formula::{Expr, SheetScope, Target, text};
-use quick_xml::events::Event;
+use litchi_spreadsheet_drawing::grid;
 use std::sync::Arc;
 
 const XM: &[u8] = b"http://schemas.microsoft.com/office/excel/2006/main";
@@ -41,7 +40,10 @@ pub(super) fn check_parts(
     opc: &litchi_opc::OpcPackage,
     sheets: &[Arc<SheetData>],
     sheet: usize,
+    shift: Shift<'_>,
 ) -> crate::Result<()> {
+    let name = sheets.get(sheet).map_or("", |sheet| sheet.name.as_str());
+    let moves = |area| shift.moves(area);
     for part in opc.iter_parts() {
         let ty = part.content_type();
         static BLOCKED: [(&str, &str); 6] = [
@@ -62,54 +64,18 @@ pub(super) fn check_parts(
         }
         // Inspect linked drawings on unedited sheets too. A shape or form
         // control can refer to cells on any worksheet.
-        if ty.contains("drawing")
-            || ty.contains("vmlDrawing")
-            || part.partname().as_str().ends_with(".vml")
-            || part.partname().as_str().contains("/drawings/")
-        {
-            drawing(opc.get_part(part.partname())?.blob(), false).map_err(unsupported)?;
+        if grid::is_drawing(ty, part.partname().as_str()) {
+            grid::drawing(opc.get_part(part.partname())?.blob(), false, name, &moves)
+                .map_err(unsupported)?;
+        }
+        if let Some(link) = grid::moved_link(part.rels(), name, &moves) {
+            return Err(crate::Error::InternalLink {
+                part: part.partname().to_string(),
+                target: link.to_owned(),
+            });
         }
     }
     Ok(())
-}
-
-// Even an empty worksheet can have a drawing part. Only anchors need
-// moving. Ordinary shapes often carry empty macro and textlink attributes.
-pub(super) fn drawing(bytes: &[u8], local: bool) -> GridResult<()> {
-    let mut reader = quick_xml::Reader::from_reader(bytes);
-    let reason = "drawing or control formula";
-    loop {
-        match reader.read_event().map_err(|_| reason)? {
-            Event::Start(tag) | Event::Empty(tag) => {
-                let name = tag.local_name();
-                if local && name.as_ref().ends_with(b"Anchor") {
-                    return Err("cannot shift drawing anchors");
-                }
-                if name.as_ref().starts_with(b"Fmla") {
-                    return Err(reason);
-                }
-                // Check every occurrence. Even a repeated attribute with
-                // a nonempty link must prevent the edit.
-                for attr in tag.unchecked_attributes() {
-                    let attr = attr.map_err(|_| reason)?;
-                    let key = attr.key.local_name();
-                    let key = key.as_ref();
-                    if !attr.value.is_empty()
-                        && (key.starts_with(b"fmla")
-                            || key == b"textlink"
-                            || key == b"macro"
-                            || key == b"linkedCell"
-                            || key == b"listFillRange")
-                    {
-                        return Err(reason);
-                    }
-                }
-            },
-            Event::Eof => return Ok(()),
-            Event::DocType(_) => return Err(reason),
-            _ => {},
-        }
-    }
 }
 
 // The selected sheet's own table relationships were checked separately.
