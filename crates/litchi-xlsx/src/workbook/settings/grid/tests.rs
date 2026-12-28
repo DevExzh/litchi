@@ -251,6 +251,7 @@ const ROW_BEFORE_2: Shift<'static> = Shift {
     live: &[],
     at: 1,
     count: 1,
+    first_cut: 1,
     rows: true,
     insert: true,
 };
