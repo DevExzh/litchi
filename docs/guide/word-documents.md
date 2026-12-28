@@ -187,11 +187,14 @@ For example, `query revision[@author=Ada][@type=del]` finds Ada's deletions.
 Setting `revision.action=reject` on `/revision[@author=Ada][@type=del]`
 rejects them together. Both author filters ignore case. A single `get` by
 author still requires a unique, exact match.
-Removing a paragraph mark joins adjacent paragraphs in the same story. The
-join keeps the first paragraph's formatting if it retains any content. If the
-first paragraph is fully removed, the following paragraph keeps its own formatting.
-Accepting the deletion of a paragraph mark that carries a section break removes
-that section. The joined text uses the following section's layout.
+
+When you accept a deleted paragraph mark or reject an inserted one, the
+joined paragraph takes the style, numbering and other formatting of the
+following paragraph, even if either paragraph is empty. For consecutive
+marks, the last paragraph supplies the formatting. A section break on a
+removed mark disappears. Immediately before a table, the text joins the
+first paragraph of the first cell.
+
 Review also handles row and cell insertions and deletions, vertical cell
 merges, list revisions and saved formatting. Selecting either side of a
 complete named inline move reviews the pair. A paragraph-mark move or an

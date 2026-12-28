@@ -271,3 +271,54 @@ fn matching_review_actions_can_be_repeated() {
         }
     }
 }
+
+#[test]
+fn joins_keep_the_last_paragraph_and_its_complete_properties() {
+    let tail = r#"<w:p w:rsidR="33333333"><w:pPr><w:pStyle w:val="Tail"/><w:numPr><w:numId w:val="2"/></w:numPr><w:sectPr><w:pgSz w:w="15000"/></w:sectPr></w:pPr></w:p>"#;
+    for (kind, action) in [("del", "accept"), ("ins", "reject")] {
+        let first = format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="First"/><w:rPr>{}</w:rPr><w:sectPr/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#,
+            marker(kind, 1, "")
+        );
+        let middle = format!(
+            r#"<w:p><w:pPr><w:rPr>{}</w:rPr></w:pPr><w:r><w:t>B</w:t></w:r></w:p>"#,
+            marker(kind, 2, "")
+        );
+        let payload = "<w:r><w:t>A</w:t></w:r><w:r><w:t>B</w:t></w:r>";
+        for eager in [false, true] {
+            for (end, expected) in [
+                (tail, tail.replace("</w:p>", &format!("{payload}</w:p>"))),
+                ("<w:p/>", format!("<w:p>{payload}</w:p>")),
+            ] {
+                let input = open(&format!("{first}{middle}{end}<w:sectPr/>"), eager);
+                let commit = input
+                    .edit(|tx| tx.set("/revision", Props::from_wire([("action", action)])))
+                    .unwrap();
+                let xml = doc_xml(&reopened(commit.file()));
+                assert!(
+                    xml.contains(&format!("<w:body>{expected}<w:sectPr/>")),
+                    "{xml}"
+                );
+                assert_eq!(
+                    commit
+                        .patch()
+                        .inverse()
+                        .apply(commit.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    input.to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_the_mark_before_a_table_prepends_only_to_the_first_cell() {
+    let body = r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="Ada"/></w:rPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p><w:tbl><w:tblPr/><w:tblGrid/><w:tr><w:tc><w:tcPr/><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>B</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p/>"#;
+    let reviewed = reopened(&put(&open(body, false), "/revision", "action", "accept"));
+    let xml = doc_xml(&reviewed);
+    assert!(xml.contains("<w:body><w:tbl>"), "{xml}");
+    assert!(xml.contains(r#"<w:jc w:val="right"/></w:pPr><w:r><w:t>A</w:t></w:r><w:r><w:t>B</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc>"#), "{xml}");
+}
