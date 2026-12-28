@@ -1,5 +1,5 @@
 //! Namespace bindings inherited by an annotation fragment.
-use super::{Body, Range, xml};
+use super::{Body, Node, Ns, Range, xml};
 use quick_xml::events::Event;
 use std::borrow::Cow;
 
@@ -95,5 +95,72 @@ impl Destination {
             }
         }
         marker.insert_str(1 + xml::tag_name(marker).len(), &declarations);
+    }
+}
+
+impl<'a> Node<'a> {
+    /// Add a namespace for new attributes without changing any existing
+    /// element or attribute that uses the preferred prefix.
+    pub(super) fn attribute_prefixes(self, out: &mut String, ns: Ns) -> Cow<'a, xml::Prefixes> {
+        let p = self.body().prefixes();
+        let prefix = p.prefix(ns);
+        if self.bound(ns, prefix) {
+            return Cow::Borrowed(p);
+        }
+        let mut fresh = prefix.to_owned();
+        while self
+            .body()
+            .binding(self.range().start + 1, &fresh)
+            .is_some()
+        {
+            fresh.push('_');
+        }
+        declare(out, &fresh, ns.uri());
+        if fresh == prefix {
+            Cow::Borrowed(p)
+        } else {
+            Cow::Owned(p.with_prefix(ns, &fresh))
+        }
+    }
+
+    pub(super) fn comment_name(self) -> Option<Cow<'a, str>> {
+        self.body().marker_name(self.start_tag())
+    }
+}
+
+impl<'a> Body<'a> {
+    pub(super) fn marker_name(self, tag: &'a str) -> Option<Cow<'a, str>> {
+        let element = xml::tag_name(tag).split_once(':').map(|q| q.0);
+        xml::attributes(tag).find_map(|(key, value)| {
+            let prefix = key.strip_suffix(":name")?;
+            // The element's own prefix is already known to be office.
+            let office = Some(prefix) == element
+                || self
+                    .binding(
+                        tag.as_ptr() as usize - self.content().as_ptr() as usize + 1,
+                        prefix,
+                    )
+                    .is_some_and(|(_, uri)| uri == Ns::Office.uri());
+            office.then(|| xml::unescape(value))
+        })
+    }
+
+    pub(in crate::body) fn comment_element<'n>(
+        self,
+        at: usize,
+        name: &'n [u8],
+    ) -> Option<(Ns, &'n [u8])> {
+        let local = xml::tag_name_local(name);
+        let prefix = std::str::from_utf8(name)
+            .ok()?
+            .split_once(':')
+            .map_or("", |q| q.0);
+        let Some((_, uri)) = self.binding(at + 1, prefix) else {
+            return self.prefixes().resolve(name);
+        };
+        Ns::ALL
+            .into_iter()
+            .find(|n| n.uri() == uri)
+            .map(|ns| (ns, local))
     }
 }

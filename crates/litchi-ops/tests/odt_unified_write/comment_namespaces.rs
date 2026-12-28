@@ -153,3 +153,160 @@ fn moving_a_detached_reply_does_not_copy_the_removed_attributes_binding() {
     assert!(!xml(&copy).contains("parent-name"));
     names(&copy);
 }
+
+const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const REPLY: &str = "/body/p[1]/comment[2]";
+
+fn shadowed(prefix: &str) -> File {
+    let tag = if prefix == "text" { "t:p" } else { "text:p" };
+    let paragraph = format!(
+        r#"<{tag} xmlns:t="{TEXT}" xmlns:{prefix}="urn:foreign">a</{tag}><text:p xmlns:office="urn:other">b</text:p>"#
+    );
+    let source = xml(&document("", &paragraph)).replace(
+        "<office:document ",
+        &format!(r#"<office:document xmlns:loext="{EXT}" xmlns:meta="{META}" xmlns:dc="{DC}" "#),
+    );
+    super::open_bytes(source.into_bytes()).unwrap()
+}
+
+fn original_and_reply(file: &File, mode: BatchMode) -> File {
+    use super::marks::add;
+    let items = [
+        add(
+            P,
+            "comment",
+            &[
+                ("text", "parent"),
+                ("initials", "AB"),
+                ("author", "Alice"),
+                ("date", "2025-02-20"),
+                ("done", "true"),
+                ("range", "true"),
+                ("endParagraph", "2"),
+            ],
+        ),
+        add(P, "comment", &[("text", "reply"), ("parentId", "1")]),
+    ];
+    let commit = file.batch(&items, mode).unwrap();
+    super::open_bytes(commit.file().to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn added_markers_bind_all_names_in_their_own_paragraphs() {
+    let expected = names(&original_and_reply(
+        &document("", "<text:p>a</text:p><text:p>b</text:p>"),
+        BatchMode::Atomic,
+    ));
+    for prefix in ["loext", "office", "dc", "meta", "text"] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let changed = original_and_reply(&shadowed(prefix), mode);
+            assert_eq!(names(&changed), expected, "{prefix}");
+            check(
+                &changed,
+                C,
+                &[
+                    ("text", "parent"),
+                    ("author", "Alice"),
+                    ("initials", "AB"),
+                    ("date", "2025-02-20"),
+                    ("done", "true"),
+                    ("id", "1"),
+                    ("endParagraph", "2"),
+                ],
+            );
+            check(&changed, REPLY, &[("text", "reply"), ("parentId", "1")]);
+            let remaining = changed.remove(C).unwrap();
+            names(&remaining);
+            check(&remaining, C, &[("text", "reply")]);
+            assert!(!xml(&remaining).contains("parent-name"));
+        }
+    }
+}
+
+#[test]
+fn replacing_comment_text_and_fields_observes_the_parent_scope() {
+    use super::marks::{add, apply, set};
+    let values = [
+        ("text", "new"),
+        ("author", "Alice"),
+        ("date", "2025-02-21"),
+        ("initials", "AB"),
+        ("done", "true"),
+    ];
+    let change = |base: &File| {
+        let file = apply(base, &[add(P, "comment", &[("text", "before")])]);
+        let copy = apply(&file, &[set(C, &values)]);
+        check(&copy, C, &values);
+        assert_eq!(xml(&copy), xml(&apply(&copy, &[set(C, &values)])));
+        names(&copy)
+    };
+    let expected = change(&document("", "<text:p>p</text:p>"));
+    for prefix in ["dc", "meta", "loext", "office", "text"] {
+        assert_eq!(change(&shadowed(prefix)), expected, "{prefix}");
+    }
+}
+
+#[test]
+fn a_local_office_alias_pairs_named_and_unnamed_parents() {
+    use super::marks::{add, apply};
+    for name in [r#"o:name="1""#, ""] {
+        let end = if name.is_empty() {
+            ""
+        } else {
+            r#"<o:annotation-end o:name="1"/>"#
+        };
+        let file = document(
+            "",
+            &format!(
+                r#"<text:p xmlns:office="urn:shadow" xmlns:o="{OFFICE}"><o:annotation {name}><text:p>note</text:p></o:annotation>{end}rest</text:p>"#
+            ),
+        );
+        let added = apply(
+            &file,
+            &[add(P, "comment", &[("text", "reply"), ("parentId", "1")])],
+        );
+        let parsed = names(&added);
+        assert_eq!(
+            parsed
+                .iter()
+                .filter(|s| s.contains(OFFICE) && s.contains("\"name\""))
+                .count(),
+            4
+        );
+        check(&added, REPLY, &[("parentId", "1")]);
+        let remaining = added.remove(C).unwrap();
+        assert!(!xml(&remaining).contains("o:annotation-end"));
+    }
+}
+
+#[test]
+fn state_does_not_shadow_a_foreign_descendant() {
+    use super::marks::{apply, set};
+    let file = document(
+        "",
+        r#"<text:p xmlns:loext="urn:foreign"><office:annotation><text:p loext:value="untouched">note</text:p></office:annotation></text:p>"#,
+    );
+    let changed = apply(&file, &[set(C, &[("resolved", "true")])]);
+    check(&changed, C, &[("done", "true")]);
+    assert!(
+        names(&changed)
+            .iter()
+            .any(|s| s.contains("urn:foreign") && s.contains("value"))
+    );
+}
+
+#[test]
+fn fields_edit_only_their_bound_header_element() {
+    use super::marks::{apply, set};
+    let file = document(
+        "",
+        &format!(
+            r#"<text:p xmlns:dc="urn:foreign" xmlns:d="{DC}"><office:annotation><dc:creator>other</dc:creator><d:creator>Alice</d:creator><text:p>note</text:p></office:annotation></text:p>"#
+        ),
+    );
+    check(&file, C, &[("author", "Alice")]);
+    let changed = apply(&file, &[set(C, &[("author", "Bob")])]);
+    check(&changed, C, &[("author", "Bob")]);
+    assert!(xml(&changed).contains("<dc:creator>other</dc:creator><d:creator>Bob</d:creator>"));
+    names(&changed);
+}

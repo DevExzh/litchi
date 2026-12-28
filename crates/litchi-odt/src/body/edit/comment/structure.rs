@@ -116,7 +116,7 @@ impl Moves {
                 break;
             }
             if !self.deleted(next, out, edits) {
-                name = next.raw_attribute(Ns::Office, "name");
+                name = next.comment_name();
                 break;
             }
             parent = next;

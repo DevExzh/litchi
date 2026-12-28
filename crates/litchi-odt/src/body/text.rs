@@ -265,17 +265,27 @@ pub(super) fn child_element_text<'a>(node: Node<'a>, ns: Ns, local: &str) -> Opt
     reader.config_mut().check_end_names = false;
     let mut depth = 0usize;
     let mut capture: Option<String> = None;
+    let matches = |tag: &BytesStart<'_>| {
+        if node.kind() != Kind::Annotation {
+            return prefixes.is(tag.name().as_ref(), ns, local);
+        }
+        tag.local_name().as_ref() == local.as_bytes()
+            && node.body.comment_element(
+                tag.as_ptr() as usize - node.body.content().as_ptr() as usize - 1,
+                tag.name().as_ref(),
+            ) == Some((ns, local.as_bytes()))
+    };
     loop {
         let event = reader.read_event().ok()?;
         match event {
             Event::Start(tag) => {
-                if depth == 0 && capture.is_none() && prefixes.is(tag.name().as_ref(), ns, local) {
+                if depth == 0 && capture.is_none() && matches(&tag) {
                     capture = Some(String::new());
                 }
                 depth += 1;
             },
             Event::Empty(tag) => {
-                if depth == 0 && capture.is_none() && prefixes.is(tag.name().as_ref(), ns, local) {
+                if depth == 0 && capture.is_none() && matches(&tag) {
                     return Some(Cow::Borrowed(""));
                 }
             },
