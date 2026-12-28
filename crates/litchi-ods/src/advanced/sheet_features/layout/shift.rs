@@ -15,6 +15,7 @@ mod columns;
 mod database;
 mod insert;
 mod parts;
+mod pictures;
 mod references;
 mod removal;
 use references::Origin;
@@ -118,6 +119,12 @@ pub(in crate::advanced) struct Grid<'a> {
 impl Grid<'_> {
     #[inline(never)]
     pub(in crate::advanced) fn plan(&self, change: Change<'_>) -> Result<Vec<Splice>> {
+        if !matches!(change, Change::Drop)
+            && self.spans.iter().any(sf::drawing::grid_object)
+            && !self.package.standard_drawing_prefixes()
+        {
+            return Err(sf::drawing::unsupported_prefixes());
+        }
         if change.rows().is_none()
             && !matches!(change, Change::Drop)
             && self
@@ -155,6 +162,7 @@ impl Grid<'_> {
         let mut row = 0u32;
         let mut column = 0u32;
         let mut deleted_row = false;
+        let mut positions = None;
         for (index, s) in spans.iter().enumerate() {
             if parent.is_some_and(|i| s.start >= spans[i].end) {
                 break;
@@ -209,6 +217,20 @@ impl Grid<'_> {
                 continue;
             }
             let selected = parent.is_some() && sheet.start <= s.start && s.start < sheet.end;
+            if sf::is_element(s, TABLE, "shapes")
+                || (s.namespace.as_deref() == Some(sf::DRAW)
+                    && matches!(s.local.as_str(), "g" | "a")
+                    && !xml[s.start..s.tag_end].contains("end-cell-address"))
+            {
+                continue;
+            }
+            if parent.is_some()
+                && s.namespace.as_deref() == Some(sf::DRAW)
+                && self.picture(index, change, selected, &mut positions, edits)?
+            {
+                database_end = s.end;
+                continue;
+            }
             if sf::is_element(s, sf::TEXT, "a") {
                 return invalid("ODS structural edit cannot update hyperlink targets");
             }
@@ -475,7 +497,7 @@ pub(in crate::advanced) fn shift(
             })
             .map_or(s.start, |prev| prev.start);
         let inner = columns::nested(s, &mut edits);
-        let repeat = |n| grid.fragment(run, n, "table:number-rows-repeated", inner);
+        let repeat = |n, keep| grid.fragment(run, n, "table:number-rows-repeated", inner, keep);
         if let Some(mut data) = insert {
             if filtered(xml, s)? && data == sf::row_markup(1, &[], "", None) {
                 data = data.replacen(
@@ -484,22 +506,22 @@ pub(in crate::advanced) fn shift(
                     1,
                 );
             }
-            if run.repeat < MAX_ROWS && data == repeat(1)? {
-                markup = repeat(run.repeat + 1)?;
+            if run.repeat < MAX_ROWS && data == repeat(1, true)? {
+                markup = repeat(run.repeat + 1, true)?;
                 columns::consume(inner);
                 s.start..s.end
             } else if at == run.first {
                 markup = data;
                 start..start
             } else {
-                markup = repeat(at - run.first)?;
+                markup = repeat(at - run.first, true)?;
                 markup.push_str(&data);
-                markup.push_str(&repeat(run.repeat - (at - run.first))?);
+                markup.push_str(&repeat(run.repeat - (at - run.first), false)?);
                 columns::consume(inner);
                 s.start..s.end
             }
         } else if run.repeat > 1 {
-            markup = repeat(run.repeat - 1)?;
+            markup = repeat(run.repeat - 1, at != run.first)?;
             columns::consume(inner);
             s.start..s.end
         } else {

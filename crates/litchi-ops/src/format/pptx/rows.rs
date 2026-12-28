@@ -818,3 +818,79 @@ impl Pptx {
         Ok((commit, path))
     }
 }
+
+impl super::Node<'_> {
+    pub(crate) fn dump_table_index(&self) -> Option<&litchi_pptx::table::shape::TableIndex> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        tree.table_index().ok()
+    }
+
+    /// The table add verb trims each field and uses unescaped delimiters.
+    pub(crate) fn table_data(&self, add: &mut Props<'static>, data: String) -> Option<()> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        let table = tree.table_index().ok()?;
+        let options = TableOptions::parse(add, Operation::Add, &SemanticLimits::default()).ok()?;
+        let cols = options.cols? as usize;
+        let rows = options.rows?;
+        let max = i128::from(litchi_drawingml::coordinate::MAX_EMU);
+        if options
+            .row_height
+            .is_some_and(|h| h <= 0 || i128::from(h) * i128::from(rows) > max)
+            || options.widths.is_some_and(|w| {
+                w.len() != cols
+                    || w.iter().any(|&v| v <= 0)
+                    || w.iter().map(|&n| i128::from(n)).sum::<i128>() > max
+            })
+            || tree.table_grid().ok()??.iter().any(|&n| n as usize != cols)
+        {
+            return None;
+        }
+        // add defaults to a header and banded rows even if the source
+        // has no tblPr. The other switches default to off.
+        for name in ["firstRow", "bandedRows"] {
+            if add.get(crate::Key::wire(name)).is_none() {
+                add.push(crate::Key::wire(name), false);
+            }
+        }
+        if let Some(style) = table.properties().ok()?.and_then(|p| p.style_id.as_deref())
+            && let Ok(style) = style_id(style)
+        {
+            add.push(crate::Key::wire("style"), style);
+        }
+        if table.grid().ok()?.len() != rows as usize
+            || (0..rows as usize).any(|row| table.cell_count(row).ok() != Some(cols))
+        {
+            return None;
+        }
+        add.push(crate::Key::wire("data"), data);
+        Some(())
+    }
+
+    /// The cell texts as `data` spells them, if it can.
+    pub(crate) fn table_text(&self) -> Option<String> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        let table = tree.table_index().ok()?;
+        let mut data = String::new();
+        for row in 0..table.grid().ok()?.len() {
+            for col in 0..table.cell_count(row).ok()? {
+                let value = table.cell(row, col).ok()??.text().ok()?;
+                if value.contains([',', ';', '\r', '\n']) || value.trim() != value {
+                    return None;
+                }
+                if col > 0 {
+                    data.push(',');
+                } else if row > 0 {
+                    data.push(';');
+                }
+                data.push_str(&value);
+            }
+        }
+        Some(data)
+    }
+}

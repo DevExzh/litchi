@@ -872,3 +872,29 @@ fn table_extents_scale_unequal_rows_and_columns() {
 
 #[path = "pptx_table_rows/merges.rs"]
 mod merges;
+
+#[test]
+fn dump_restores_table_dimensions_and_text() {
+    use litchi_ops::{BatchMode, Key};
+    for eager in [false, true] {
+        let file = open(&fixture(), eager)
+            .set(
+                TABLE,
+                props! { Key::wire("style")=>"medium2-accent1",Key::wire("colWidths")=>"1in,2in" },
+            )
+            .unwrap();
+        let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+        let replay = blank
+            .batch(file.dump().unwrap().into_items(), BatchMode::Atomic)
+            .unwrap();
+        let restored = reopen(replay.file(), eager);
+        assert_eq!(text(&restored, "/slide[1]/table[1]/tr[2]/tc[2]"), "b2");
+        for key in ["height", "width", "colWidths", "rowHeight", "name"] {
+            assert_eq!(
+                prop(&restored, TABLE, key),
+                prop(&file, TABLE, key),
+                "{key}"
+            );
+        }
+    }
+}

@@ -735,3 +735,63 @@ fn clearing_an_absent_merge_in_a_spanned_table_preserves_all_bytes() {
         assert_eq!(cleared.to_bytes().unwrap(), before);
     }
 }
+
+#[test]
+fn shading_never_displaces_the_layout_of_any_table() {
+    let shade = r#"<w:shd w:val="clear" w:fill="DDEEFF" w:color="auto"/>"#;
+    for (rows, cols, copies) in [(50, 6, 1), (5, 5, 20), (40, 5, 1)] {
+        let grid = r#"<w:gridCol w:w="1500"/>"#.repeat(cols);
+        let mut table = format!(
+            r#"<w:tbl><w:tblPr><w:tblLook w:val="04A0"/></w:tblPr><w:tblGrid>{grid}</w:tblGrid>"#
+        );
+        for r in 0..rows {
+            table.push_str("<w:tr>");
+            for c in 0..cols {
+                let merge = match (r, c) {
+                    (1, 0) => r#"<w:vMerge w:val="restart"/>"#,
+                    (2, 0) => "<w:vMerge/>",
+                    _ => "",
+                };
+                table.push_str(&format!(r#"<w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/>{merge}{shade}</w:tcPr><w:p><w:r><w:t>v</w:t></w:r></w:p></w:tc>"#));
+            }
+            table.push_str("</w:tr>");
+        }
+        table.push_str("</w:tbl><w:p/>");
+        let source = XML.replace("<w:sectPr/>", &table.repeat(copies));
+        let dump = |xml: &str| {
+            litchi_ops::open_bytes(bytes_with_xml(xml))
+                .unwrap()
+                .dump()
+                .unwrap()
+        };
+        let reference = dump(&source.replace(shade, ""));
+        let shaded = dump(&source);
+        let mut actual = serde_json::to_value(&shaded).unwrap();
+        let mut colors = 0;
+        actual.as_array_mut().unwrap().retain_mut(|item| {
+            if let Some(props) = item.get_mut("props").and_then(|p| p.as_object_mut())
+                && props.remove("shd").is_some()
+            {
+                colors += 1;
+                return !props.is_empty();
+            }
+            true
+        });
+        assert!(
+            actual == serde_json::to_value(&reference).unwrap(),
+            "{copies} tables of {rows} x {cols} lost required edits"
+        );
+        assert_eq!(colors % (rows * cols), 0);
+        if rows == 40 {
+            assert_eq!(colors, rows * cols);
+        }
+        if colors < rows * cols * copies {
+            assert!(
+                shaded
+                    .warnings()
+                    .iter()
+                    .any(|w| w.message().contains("shading"))
+            );
+        }
+    }
+}
