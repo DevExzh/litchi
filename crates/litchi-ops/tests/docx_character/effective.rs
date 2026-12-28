@@ -267,3 +267,63 @@ fn writes_identify_read_only_formatting_and_preserve_unknown_key_diagnostics() {
         .unwrap();
     assert!(err.message().contains("no such property"));
 }
+
+#[test]
+fn edge_columns_use_cells_in_each_row() {
+    let cell = |span| {
+        format!(
+            r#"<w:tc><w:tcPr><w:gridSpan w:val="{span}"/></w:tcPr><w:p><w:r><w:t>X</w:t></w:r></w:p></w:tc>"#
+        )
+    };
+    let (a, b) = (cell(1), cell(2));
+    let file = document(
+        &format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Edges"/><w:tblLook w:val="0580"/></w:tblPr>
+        <w:tblGrid><w:gridCol/><w:gridCol/><w:gridCol/></w:tblGrid>
+        <w:tr>{a}{b}</w:tr>
+        <w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>{a}{a}</w:tr>
+        <w:tr><w:trPr><w:gridAfter w:val="1"/></w:trPr>{a}{a}</w:tr>
+        <w:tr>{a}{a}{a}{a}</w:tr></w:tbl>"#
+        ),
+        r#"<w:style w:type="table" w:styleId="Edges">
+          <w:tblStylePr w:type="firstCol"><w:rPr><w:color w:val="550000"/></w:rPr></w:tblStylePr>
+          <w:tblStylePr w:type="lastCol"><w:rPr><w:color w:val="660000"/></w:rPr></w:tblStylePr></w:style>"#,
+    );
+    for (row, last) in [(1, 2), (2, 2), (3, 2), (4, 4)] {
+        for (col, color) in [(1, "#550000"), (last, "#660000")] {
+            assert_value(
+                &file,
+                &format!("/body/tbl[1]/tr[{row}]/tc[{col}]/p[1]/r[1]"),
+                "effective.color",
+                color,
+            );
+        }
+    }
+}
+
+#[test]
+fn vertical_bands_count_cells_after_spans_and_grid_offsets() {
+    let ordinary = "<w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>";
+    let merged = r#"<w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>"#;
+    let file = document(
+        &format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Bands"/><w:tblLook w:val="0200"/></w:tblPr>
+        <w:tr>{merged}{ordinary}{ordinary}</w:tr>
+        <w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>{ordinary}{ordinary}{ordinary}</w:tr>
+        <w:tr><w:trPr><w:gridAfter w:val="1"/></w:trPr>{ordinary}{ordinary}{ordinary}</w:tr></w:tbl>"#
+        ),
+        r#"<w:style w:type="table" w:styleId="Bands"><w:tblPr><w:tblStyleColBandSize w:val="1"/></w:tblPr>
+        <w:tblStylePr w:type="band1Vert"><w:rPr><w:color w:val="110000"/></w:rPr></w:tblStylePr>
+        <w:tblStylePr w:type="band2Vert"><w:rPr><w:color w:val="220000"/></w:rPr></w:tblStylePr></w:style>"#,
+    );
+    for row in 1..=3 {
+        for (col, color) in [(1, "#110000"), (2, "#220000"), (3, "#110000")] {
+            assert_value(
+                &file,
+                &format!("/body/tbl[1]/tr[{row}]/tc[{col}]/p[1]"),
+                "effective.color",
+                color,
+            );
+        }
+    }
+}

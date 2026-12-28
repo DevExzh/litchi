@@ -10,7 +10,7 @@ pub struct Cell<'a> {
     pub table: &'a Table,
     /// Row index and row count.
     pub row: (usize, usize),
-    /// Grid column index and column count.
+    /// Cell index and cell count within the row, independent of grid spans.
     pub column: (usize, usize),
 }
 

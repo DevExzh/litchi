@@ -9,7 +9,7 @@ enum Layer {
     Notes,
     Blocks(Blocks),
     Table(Arc<properties::Table>, Vec<Row>),
-    Row(Vec<(usize, litchi_docx::Cell)>, usize),
+    Row(Vec<litchi_docx::Cell>),
     Paragraph(Arc<properties::Paragraph>),
 }
 
@@ -38,21 +38,9 @@ impl Layer {
                 )
             },
             (Some(Self::Table(_, rows)), Kind::Row) => {
-                let row = rows.get(i)?;
-                let props = row.properties().ok()?;
-                let mut columns = props.grid_before.unwrap_or_default() as usize;
-                let mut cells = Vec::new();
-                for cell in row.cells().ok()? {
-                    let column = columns;
-                    columns = columns.saturating_add(cell.grid_span().unwrap_or(1));
-                    cells.push((column, cell));
-                }
-                Self::Row(
-                    cells,
-                    columns.saturating_add(props.grid_after.unwrap_or_default() as usize),
-                )
+                Self::Row(rows.get(i)?.cells().ok()?.into_vec())
             },
-            (Some(Self::Row(cells, _)), Kind::Cell) => Self::Blocks(cells.get(i)?.1.blocks().ok()?),
+            (Some(Self::Row(cells)), Kind::Cell) => Self::Blocks(cells.get(i)?.blocks().ok()?),
             (Some(Self::Blocks(blocks)), Kind::Paragraph) => {
                 Self::Paragraph(Arc::new(blocks.paragraph(pos)?.direct_properties().ok()?))
             },
@@ -99,7 +87,7 @@ impl Context {
         if let Some(at) = path.iter().rposition(|s| s.kind == Kind::Table) {
             let [
                 (_, Layer::Table(props, rows)),
-                (row, Layer::Row(cells, columns)),
+                (row, Layer::Row(cells)),
                 (cell, _),
                 ..,
             ] = &stack[at..]
@@ -108,10 +96,8 @@ impl Context {
             };
             ctx.table = Some(Arc::clone(props));
             ctx.row = (row.ordinal as usize, rows.len());
-            ctx.column = (
-                cells.get(cell.ordinal as usize)?.0,
-                props.grid.as_ref().map_or(*columns, Vec::len),
-            );
+            // Word counts actual cells for both the edge flags and the bands.
+            ctx.column = (cell.ordinal as usize, cells.len());
         }
         Some(ctx)
     }
