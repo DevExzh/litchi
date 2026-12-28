@@ -197,3 +197,33 @@ fn parent_grid(parent: &Node<'_>) -> Result<Grid> {
         },
     })
 }
+
+impl Node<'_> {
+    pub(crate) fn array_retry(
+        &self,
+        item: &mut crate::BatchItem<'_>,
+    ) -> Result<Option<(String, Path<'static>)>> {
+        let Some(props) = &mut item.props else {
+            return Ok(None);
+        };
+        if item.kind.is_none()
+            && self.write_cell_target().is_none()
+            && self.write_range_target().is_none()
+        {
+            return Ok(None);
+        }
+        let (reference, _) = array::split(props)?;
+        let Some(area) = reference.or_else(|| self.write_range_target().map(|(_, area)| area))
+        else {
+            return Ok(None);
+        };
+        let sheet = self.sheet_position();
+        props.retain(&mut |k, _| {
+            !k.eq_ignore_ascii_case("ref") && !k.eq_ignore_ascii_case("address")
+        });
+        Ok(Some((
+            array::path(sheet, area),
+            cell_path(sheet, area.start()),
+        )))
+    }
+}

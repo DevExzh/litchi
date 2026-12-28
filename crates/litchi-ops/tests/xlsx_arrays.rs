@@ -301,3 +301,57 @@ fn indexed_array_add_is_never_an_implicit_a1() {
     assert!(!matches!(&batch.value()[0], ItemResult::Applied(_)));
     assert_eq!(batch.file().to_bytes().unwrap(), book.to_bytes().unwrap());
 }
+
+#[test]
+fn array_warning_retry_keeps_the_add_rectangle() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchItem, ItemResult, Props};
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let book = inputs()
+        .set(
+            "/Sheet1/F1:H1",
+            props! {Key::wire("arrayformula")=>"TRANSPOSE(A1:A3)"},
+        )
+        .unwrap();
+    let mut set = BatchItem::new("set");
+    set.path = Some("/Sheet1/G1".into());
+    set.props = Some(
+        Props::new()
+            .with(Key::wire("bold"), true)
+            .with(Key::wire("address"), "G1:H1")
+            .with(Key::wire("arrayformula"), "A1:A2*3"),
+    );
+    let retry = book.apply_with(set, &warn).unwrap();
+    assert_eq!(
+        retry.file().query("cell[font.bold=true]").unwrap().count(),
+        2
+    );
+    for parent in ["/Sheet1", "/Sheet1/G1:H1", "/Sheet1/G1"] {
+        let mut item = BatchItem::new("add");
+        item.kind = Some("cell".into());
+        item.parent = Some(parent.into());
+        let mut props = Props::new()
+            .with(Key::wire("ArRayFoRmUla"), "D1:D2*2")
+            .with(Key::wire("bold"), true);
+        if !parent.contains(':') {
+            props.push(Key::wire("ReF"), "G1:H1");
+        }
+        item.props = Some(props);
+        let one = book.apply_with(item.clone(), &warn).unwrap();
+        assert_eq!(
+            one.value().warnings[0].property_wire(),
+            Some("ArRayFoRmUla")
+        );
+        assert_eq!(one.file().query("cell[font.bold=true]").unwrap().count(), 2);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let copy = book.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+            assert!(
+                matches!(&copy.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some("ArRayFoRmUla"))
+            );
+            assert_eq!(
+                copy.file().to_bytes().unwrap(),
+                one.file().to_bytes().unwrap()
+            );
+        }
+    }
+}
