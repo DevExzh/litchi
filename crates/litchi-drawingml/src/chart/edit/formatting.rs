@@ -292,7 +292,7 @@ impl crate::chart::Series {
     #[must_use]
     pub fn color_properties(&self) -> Option<&crate::chart::ShapeProperties> {
         let shape = self.shape_properties.as_ref()?;
-        if self.x_values.is_some()
+        if self.y_values.is_some()
             && self.bubble_sizes.is_none()
             && let Some(mut r) = fragment(shape.as_xml())
             && child(&mut r, &[b"ln"]).is_some()

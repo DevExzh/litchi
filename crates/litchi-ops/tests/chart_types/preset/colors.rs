@@ -63,7 +63,17 @@ fn series_color_paints_the_visible_part_of_office_charts() {
             shape.contains(r#"<a:solidFill><a:srgbClr val="123456""#),
             "{path}"
         );
-        assert_eq!(prop(&edited, &target, "color").as_deref(), Some("123456"));
+        assert_eq!(
+            prop(&edited, &target, "color").as_deref(),
+            Some("123456"),
+            "{target}"
+        );
+        if marker {
+            assert_eq!(
+                prop(&edited, &target, "markerColor").as_deref(),
+                Some("#123456")
+            );
+        }
         assert!(ok(edited.set(&target, &props)).to_bytes().unwrap() == edited.to_bytes().unwrap());
     }
 }
