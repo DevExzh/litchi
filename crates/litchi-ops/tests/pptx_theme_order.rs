@@ -60,7 +60,7 @@ fn master_match_before_file_order_on_reads_and_edits() {
                     .unwrap()
                     .value()
                     .to_string();
-                assert_eq!(value, color);
+                assert_eq!(value, color, "{mode:?} master match {link_master}");
                 let set = |v: &str| {
                     file.set("/", Props::new().with(Key::wire(key), v))
                         .unwrap()

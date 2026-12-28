@@ -616,7 +616,10 @@ impl SourceBackedPresentation {
 
     fn theme_uri(&self) -> Result<Option<PackURI>> {
         let root = &self.inner._presentation;
-        crate::shape::theme::package::presentation_target(root.rels(), &|| {
+        // The projected root recreates its links. Only the catalog has
+        // their positions in the original relationships member.
+        let view = self.inner.package.part(root.source_partname())?;
+        crate::shape::theme::package::presentation_target(view.rels(), &|| {
             self.first_master_theme(&master_targets(&self.inner, root)?)
         })
     }
