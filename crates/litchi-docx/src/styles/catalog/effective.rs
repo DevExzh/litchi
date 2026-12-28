@@ -206,7 +206,7 @@ impl Resolver {
             catalog,
             defaults,
             override_table_size,
-            theme: Theme::new(theme, settings, preferences.as_ref()),
+            theme: Theme::new(theme, preferences.as_ref()),
             ids,
             default,
             styles,

@@ -87,6 +87,34 @@ impl ThemeFonts {
         }))
     }
 
+    /// Resolve the same slots from an already decoded DrawingML theme.
+    pub(crate) fn from_set(
+        set: &litchi_drawingml::theme::FontSet,
+        languages: [Option<&str>; 2],
+    ) -> Self {
+        let scripts = [
+            None,
+            languages[0].and_then(east_asian_script),
+            languages[1].and_then(complex_script),
+        ];
+        Self([set.major(), set.minor()].map(|face| {
+            let names = [&face.latin, &face.east_asian, &face.complex_script];
+            std::array::from_fn(|i| {
+                let value = if names[i].is_empty() {
+                    let script = scripts[i]?;
+                    &face
+                        .scripts
+                        .iter()
+                        .find(|font| font.code.as_str() == script)?
+                        .typeface
+                } else {
+                    names[i]
+                };
+                (!value.is_empty()).then(|| value.clone())
+            })
+        }))
+    }
+
     /// Whether the document has no theme fonts, so that no slot resolves.
     pub(crate) fn is_empty(&self) -> bool {
         self.0.iter().flatten().all(Option::is_none)

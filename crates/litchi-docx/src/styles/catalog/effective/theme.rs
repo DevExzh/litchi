@@ -24,17 +24,21 @@ fn physical(key: Key) -> Option<Slot> {
 }
 
 impl Theme {
-    pub(super) fn new(
-        xml: Option<&[u8]>,
-        settings: Option<&[u8]>,
-        preferences: Option<&crate::part_scan::Tree>,
-    ) -> Self {
-        let fonts = xml
-            .map(|x| ThemeFonts::read(x, settings))
+    pub(super) fn new(xml: Option<&[u8]>, preferences: Option<&crate::part_scan::Tree>) -> Self {
+        let (fonts, palette) = xml
+            .and_then(|x| codec::read_with_format_scheme(x, codec::Limits::DEFAULT).ok())
+            .map(|(theme, _)| {
+                let languages = [b"eastAsia".as_slice(), b"bidi"].map(|key| {
+                    let tree = preferences?;
+                    let lang = tree.child(0, b"themeFontLang")?;
+                    Some(crate::document::settings_xml::attribute(tree, lang, key)?.1)
+                });
+                (
+                    ThemeFonts::from_set(&theme.fonts, languages),
+                    Some(theme.colors),
+                )
+            })
             .unwrap_or_default();
-        let palette = xml
-            .and_then(|x| codec::read(x, codec::Limits::DEFAULT).ok())
-            .map(|t| t.colors);
         let mut logical = [Slot::Light1, Slot::Dark1, Slot::Light2, Slot::Dark2];
         if let Some(tree) = preferences
             && let Some(i) = tree.child(0, b"clrSchemeMapping")

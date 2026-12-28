@@ -211,3 +211,27 @@ fn logical_colors_follow_the_settings_map() {
         );
     }
 }
+
+#[test]
+fn fonts_and_colors_come_from_the_same_theme_elements() {
+    let xml = THEME.replace(
+        "</a:theme>",
+        "<!-- Ignore the text fontScheme here. --></a:theme>",
+    );
+    let resolver = Resolver::new(None, Some(xml.as_bytes()), None);
+    let mut run = Run::default();
+    run.fonts.get_or_insert_default().ascii_theme =
+        Some(litchi_docx::properties::ThemeFont::MajorAscii);
+    run.color = Some(litchi_docx::properties::Color {
+        value: HexColor::Auto,
+        theme: Some(litchi_docx::color::Theme::Accent1),
+        theme_shade: None,
+        theme_tint: None,
+    });
+    let text = resolver.resolve(&Paragraph::default(), Some(&run), None, None);
+    assert_eq!(text.fonts[0], Some(("Calibri", Source::Direct)));
+    assert_eq!(
+        text.color,
+        Some((HexColor::Rgb([0x4f, 0x81, 0xbd]), Source::Direct))
+    );
+}
