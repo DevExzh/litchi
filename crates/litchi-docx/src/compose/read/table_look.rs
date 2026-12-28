@@ -34,24 +34,37 @@ impl Format {
             Self::default()
         };
         if let Some(tc) = tc {
-            format.borders = props::table_borders(tc.child("tcBorders")).over(format.borders);
+            // Word retains tcBorders at the style root but draws its
+            // tblBorders. A conditional region does draw its tcBorders.
+            if conditional {
+                format.borders = props::table_borders(tc.child("tcBorders")).over(format.borders);
+            }
             format.fill = props::shading(tc.child("shd")).or(format.fill);
             format.margins = props::margins(tc.child("tcMar")).over(format.margins);
             format.align = props::vertical_align(tc);
             format.lost = tc.elements().any(|item| match item.name() {
-                "tcW" | "shd" | "tcMar" => false,
+                "tcW" => false,
+                "shd" => item
+                    .attr("val")
+                    .and_then(crate::compose::vocab::parse_shading)
+                    .is_none(),
+                "tcMar" => item
+                    .elements()
+                    .any(|side| props::twips_width(Some(side)).is_none()),
                 "tcBorders" => item.elements().any(|line| {
-                    !matches!(
-                        line.name(),
-                        "top"
-                            | "bottom"
-                            | "left"
-                            | "right"
-                            | "start"
-                            | "end"
-                            | "insideH"
-                            | "insideV"
-                    ) && !matches!(line.attr("val"), Some("nil" | "none"))
+                    (props::border(Some(line)).is_none()
+                        || !matches!(
+                            line.name(),
+                            "top"
+                                | "bottom"
+                                | "left"
+                                | "right"
+                                | "start"
+                                | "end"
+                                | "insideH"
+                                | "insideV"
+                        ))
+                        && !matches!(line.attr("val"), Some("nil" | "none"))
                 }),
                 "vAlign" => format.align.is_none(),
                 _ => enabled(item),
@@ -60,6 +73,10 @@ impl Format {
         if let Some(row) = part.child("trPr") {
             // Word often repeats a table's cell spacing on its rows.
             format.lost |= row.elements().any(|n| match n.name() {
+                "jc" => {
+                    !matches!(n.attr("val"), Some("left" | "start"))
+                        && n.attr("val") != tbl.and_then(|t| t.child_val("jc"))
+                },
                 "tblCellSpacing" => {
                     n.attr("w")
                         != tbl
@@ -87,6 +104,7 @@ impl Format {
                 _ => p.elements().next().is_some(),
             });
         }
+        format.fill = format.fill.map(uniform);
         format
     }
 
@@ -97,7 +115,7 @@ impl Format {
         Self {
             borders: props::table_borders(t.child("tblBorders")),
             margins: props::margins(t.child("tblCellMar")),
-            fill: props::shading(t.child("shd")),
+            fill: props::shading(t.child("shd")).map(uniform),
             ..Self::default()
         }
     }
@@ -116,6 +134,7 @@ impl Format {
 struct Regions {
     bands: Bands,
     layers: Vec<(usize, Format)>,
+    unknown: bool,
 }
 
 impl Regions {
@@ -140,7 +159,7 @@ struct Definition {
 
 #[derive(Default)]
 pub(super) struct Styles {
-    default: Option<usize>,
+    pub(super) default: Option<usize>,
     entries: Vec<Option<Box<Definition>>>,
 }
 
@@ -156,11 +175,11 @@ impl Styles {
             own.add(0, &Format::read(node, false));
         }
         for part in node.children_named("tblStylePr") {
-            if let Some(region) = ORDER
-                .iter()
-                .position(|name| Some(*name) == part.attr("type"))
-            {
+            let name = part.attr("type");
+            if let Some(region) = ORDER.iter().position(|n| Some(*n) == name) {
                 own.add(region, &Format::read(part, true));
+            } else if part.elements().any(|p| p.elements().next().is_some()) {
+                own.unknown = true;
             }
         }
         self.entries
@@ -187,6 +206,7 @@ impl Styles {
             for &i in chain.iter().rev() {
                 let own = &self.entries[i].as_ref()?.own;
                 result.bands.overlay(own.bands);
+                result.unknown |= own.unknown;
                 for (at, layer) in &own.layers {
                     result.add(*at, layer);
                 }
@@ -209,7 +229,7 @@ impl Reader<'_, '_> {
             return;
         };
         let look = Look::new(properties, rows, style.bands);
-        let (mut whole, mut conditional) = (false, false);
+        let (mut whole, mut conditional) = (false, style.unknown);
         let height = rows.len();
         for (r, (row, node)) in rows.iter_mut().zip(nodes).enumerate() {
             let exceptions = node.child("tblPrEx");
@@ -221,7 +241,13 @@ impl Reader<'_, '_> {
             let row_format = Format::table(exceptions);
             for (c, cell) in row.cells.iter_mut().enumerate() {
                 let vertical = look.column(c, width);
-                let mut fmt = Format::default();
+                // A row exception changes table defaults. Properties on
+                // the style's cells still take precedence over them.
+                let mut fmt = row_format;
+                if exceptions.is_some() {
+                    let edges = [r == 0, c == 0, r + 1 == height, c + 1 == width];
+                    fmt.borders = fmt.borders.for_cell(TableBorders::default(), edges);
+                }
                 for &(region, mut layer) in &style.layers {
                     let Some(edges) = horizontal.edges(vertical, region) else {
                         continue;
@@ -233,21 +259,13 @@ impl Reader<'_, '_> {
                     layer.borders = layer.borders.for_cell(TableBorders::default(), edges);
                     fmt.overlay(&layer);
                 }
-                let edges = [r == 0, c == 0, r + 1 == height, c + 1 == width];
-                if exceptions.is_some() {
-                    let mut ex = row_format;
-                    ex.borders = ex.borders.for_cell(TableBorders::default(), edges);
-                    fmt.overlay(&ex);
-                }
                 self.table_text
                     .apply(fmt.text, &mut cell.blocks, &self.model.styles);
                 let direct = &mut cell.props;
                 direct.borders = direct.borders.over(fmt.borders);
                 direct.margins = direct.margins.over(fmt.margins);
                 direct.vertical_align = direct.vertical_align.or(fmt.align);
-                if direct.shading.is_none() {
-                    direct.shading = fmt.fill.map(uniform);
-                }
+                direct.shading = direct.shading.or(fmt.fill);
             }
         }
         if whole {

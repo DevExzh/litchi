@@ -24,13 +24,10 @@ fn look(properties: Option<Node<'_>>) -> u16 {
     let Some(node) = properties.and_then(|n| n.child("tblLook")) else {
         return 0x4a0;
     };
-    if let Some(mask) = node
-        .attr("val")
-        .and_then(|v| u16::from_str_radix(v, 16).ok())
-    {
-        return mask;
-    }
-    let mut flags = 0;
+    // With separate switches Word rebuilds the mask on import. Omitted
+    // switches in that form are on, even when the legacy value disagrees.
+    let mut flags = 0x7e0;
+    let mut named = false;
     for (i, name) in [
         "firstRow",
         "lastRow",
@@ -42,11 +39,20 @@ fn look(properties: Option<Node<'_>>) -> u16 {
     .iter()
     .enumerate()
     {
-        if matches!(node.attr(name), Some("1" | "true" | "on")) {
-            flags |= 0x20 << i;
+        if let Some(value) = node.attr(name) {
+            named = true;
+            if matches!(value, "0" | "false" | "off") {
+                flags &= !(0x20 << i);
+            }
         }
     }
-    flags
+    if named {
+        flags
+    } else {
+        node.attr("val")
+            .and_then(|v| u16::from_str_radix(v, 16).ok())
+            .unwrap_or(0x4a0)
+    }
 }
 
 #[derive(Default, Clone, Copy)]

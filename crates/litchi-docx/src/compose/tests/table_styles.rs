@@ -8,7 +8,7 @@ fn table(style: &str, properties: &str, body: &str) -> (compose::Table, Vec<comp
         <w:tblPr><w:tblStyleRowBandSize w:val="1"/><w:tblStyleColBandSize w:val="1"/></w:tblPr>
         <w:tcPr><w:shd w:val="solid" w:color="FF0000" w:fill="0000FF"/></w:tcPr>
         </w:style><w:style w:type="table" w:styleId="Child" w:default="1">
-        <w:basedOn w:val="Base"/><w:trPr/>{style}</w:style></w:styles>"#
+        <w:basedOn w:val="Base"/>{style}</w:style></w:styles>"#
     );
     let doc = format!(
         r#"<w:document {NAMESPACE}><w:body><w:tbl><w:tblPr>{properties}</w:tblPr>{body}</w:tbl><w:p/></w:body></w:document>"#
@@ -76,9 +76,9 @@ fn row_bands_columns_and_corners_override_inherited_cells() {
 
 #[test]
 fn exceptions_and_direct_cells_override_individual_style_properties() {
-    let style = r#"<w:tcPr><w:tcMar><w:left w:w="160"/><w:top w:w="80"/></w:tcMar><w:vAlign w:val="bottom"/></w:tcPr>
+    let style = r#"<w:trPr/><w:tcPr><w:tcMar><w:left w:w="160"/><w:top w:w="80"/></w:tcMar><w:vAlign w:val="bottom"/></w:tcPr>
         <w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders><w:bottom w:val="single" w:sz="8"/><w:insideV w:val="single" w:sz="16"/></w:tcBorders></w:tcPr></w:tblStylePr>"#;
-    let body = r#"<w:tr><w:tblPrEx><w:tblCellMar><w:top w:w="60"/></w:tblCellMar></w:tblPrEx>
+    let body = r#"<w:tr><w:tblPrEx><w:tblCellMar><w:top w:w="60"/><w:bottom w:w="90"/></w:tblCellMar></w:tblPrEx>
         <w:tc><w:p/></w:tc><w:tc><w:tcPr><w:tcBorders><w:bottom w:val="nil"/></w:tcBorders>
         <w:shd w:val="clear" w:fill="00FF00"/><w:tcMar><w:left w:w="240"/></w:tcMar><w:vAlign w:val="top"/></w:tcPr><w:p/></w:tc></w:tr>"#;
     for name in ["", r#"<w:tblStyle w:val="Child"/>"#] {
@@ -95,7 +95,8 @@ fn exceptions_and_direct_cells_override_individual_style_properties() {
         assert_eq!(last.borders.left, first.borders.right);
         assert_eq!(first.margins.left, Some(160));
         assert_eq!(last.margins.left, Some(240));
-        assert_eq!(last.margins.top, Some(60));
+        assert_eq!(last.margins.top, Some(80));
+        assert_eq!(last.margins.bottom, Some(90));
         assert_eq!(first.vertical_align, Some(CellVerticalAlign::Bottom));
         assert_eq!(last.vertical_align, Some(CellVerticalAlign::Top));
     }
@@ -146,4 +147,44 @@ fn repeating_headers_and_spans_use_the_physical_row_and_cell_positions() {
         let shade = |c: usize| row.cells[c].props.shading.unwrap().fill.unwrap().b;
         assert_eq!([shade(0), shade(1)], [blue, 0x33]);
     }
+}
+
+#[test]
+fn only_the_active_unrepresented_format_has_a_finding() {
+    let row = "<w:tr><w:tc><w:p/></w:tc></w:tr>";
+    let style = r#"<w:trPr><w:jc w:val="left"/></w:trPr><w:tblStylePr w:type="firstRow"><w:tcPr/></w:tblStylePr>
+        <w:tblStylePr w:type="lastRow"><w:tcPr><w:tcBorders><w:top w:val="unsupported"/></w:tcBorders></w:tcPr></w:tblStylePr>"#;
+    let (_, off) = table(style, r#"<w:tblLook w:val="0620"/>"#, row);
+    assert!(off.is_empty(), "{off:?}");
+    let (_, on) = table(style, r#"<w:tblLook w:val="0640"/>"#, row);
+    assert_eq!(on.len(), 1);
+    assert_eq!(
+        on[0].cause,
+        compose::Cause::Property {
+            name: "table style row and column formatting",
+            count: 1
+        }
+    );
+}
+
+#[test]
+fn word_rebuilds_the_region_stamps_and_keeps_cell_fill_above_row_defaults() {
+    let style = r#"<w:tcPr><w:tcBorders><w:top w:val="single"/></w:tcBorders></w:tcPr>
+        <w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="000011"/></w:tcPr></w:tblStylePr>
+        <w:tblStylePr w:type="seCell"><w:tcPr><w:shd w:val="clear" w:fill="000022"/></w:tcPr></w:tblStylePr>"#;
+    let look =
+        r#"<w:tblLook w:val="0600" w:firstRow="1" w:firstColumn="1" w:noHBand="1" w:noVBand="1"/>"#;
+    let row = r#"<w:tr><w:tblPrEx><w:shd w:val="clear" w:fill="000033"/></w:tblPrEx>
+        <w:trPr><w:cnfStyle w:val="100000000000"/></w:trPr><w:tc><w:p/></w:tc>
+        <w:tc><w:tcPr><w:cnfStyle w:val="001000000000"/></w:tcPr><w:p/></w:tc></w:tr>"#;
+    let (t, lost) = table(style, look, &row.repeat(2));
+    assert!(lost.is_empty(), "{lost:?}");
+    assert!(t.rows[0].cells[0].props.borders.top.is_none());
+    let blue: Vec<_> = t
+        .rows
+        .iter()
+        .flat_map(|r| &r.cells)
+        .map(|c| c.props.shading.unwrap().fill.unwrap().b)
+        .collect();
+    assert_eq!(blue, [0x11, 0x11, 0, 0x22]);
 }

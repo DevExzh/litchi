@@ -868,7 +868,7 @@ impl<'p> Reader<'p, '_> {
     /// The space between the cells of a table with these properties.
     fn cell_spacing(&self, table: &TableProps) -> i32 {
         let mut spacing = table.cell_spacing;
-        let mut style = table.style;
+        let mut style = table.style.or(self.table_styles.default);
         for _ in 0..64 {
             let Some(parent) = style.and_then(|index| self.model.styles.get(index)) else {
                 break;
