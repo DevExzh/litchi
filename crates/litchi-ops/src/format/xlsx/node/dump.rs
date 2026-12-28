@@ -67,7 +67,7 @@ impl super::Node<'_> {
         if let Some(area) = f.kind().result_range()
             && let Item::Cell(cell) = self.item()
             && area.start() == cell.at
-            && let (CellSource::Record { grid, .. } | CellSource::Grid(grid)) = &cell.source
+            && let CellSource::Record { grid, .. } | CellSource::Grid(grid) = &cell.source
             && !grid.cells(Rect::single(cell.at))?.has_cell_metadata()
         {
             if area == Rect::single(cell.at) || f.cached().is_none() {
