@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Excel now displays ODS comparison and formula rules, including overlapping and disjoint ranges. Rule edits preserve values, formulas and shared styles. Moving or removing a rule restores the original cell style. Litchi warns when an edit removes another rule’s Excel formatting.
+- Excel now displays ODS comparison and formula rules, including overlapping and disjoint ranges. Rule edits preserve shared formatting and whitespace inside formulas. Moving or removing a rule restores the original cell style. Litchi warns when an edit removes another rule’s Excel formatting.
 - ODS users can anchor pictures and shapes to cells, rotate them, replace or crop images and adjust brightness and contrast. Row and column edits keep drawings with their cells. Dumps store each shared image once and identify the first picture whose offset within a cell cannot be replayed.
 - XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.
 - XLS cell formulas can use `TEXT`, `COUNTIF`, `SUMIF`, `INDEX`, `MATCH` and the other built-in functions of Excel 97.
