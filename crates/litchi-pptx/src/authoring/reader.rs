@@ -30,7 +30,6 @@ mod table_style;
 use crate::{Error, Result};
 
 const REL_LAYOUT: &str = "/slideLayout";
-const REL_THEME: &str = "/theme";
 const REL_NOTES: &str = "/notesSlide";
 const REL_COMMENTS: &str = "/comments";
 
@@ -312,6 +311,9 @@ impl Reader<'_> {
             .unwrap_or_default();
         let mut layout_index: HashMap<String, (usize, usize, Inherited)> = HashMap::new();
         let mut contexts: Vec<MasterContext> = Vec::new();
+        let presentation_theme = crate::shape::theme::presentation_theme(self.opc)
+            .ok()
+            .flatten();
         for (index, name) in master_names.iter().enumerate() {
             let Some(master) = self.load(name) else {
                 self.issue(
@@ -321,14 +323,26 @@ impl Reader<'_> {
                 );
                 continue;
             };
-            let theme = self
-                .related(name, REL_THEME)
-                .first()
-                .and_then(|theme| self.load(theme))
+            let target = self.opc.part_metadata(name).and_then(|part| {
+                crate::shape::theme::package::theme_target(part.rels())
+                    .ok()
+                    .flatten()
+            });
+            let theme = target
+                .as_ref()
+                .and_then(|uri| self.load(uri))
                 .map(|theme| theme_from(&theme.root))
                 .unwrap_or_default();
             if index == 0 {
-                deck.theme = theme.clone();
+                deck.theme = if presentation_theme == target {
+                    theme.clone()
+                } else {
+                    presentation_theme
+                        .as_ref()
+                        .and_then(|uri| self.load(uri))
+                        .map(|part| theme_from(&part.root))
+                        .unwrap_or_default()
+                };
             }
             self.theme = theme.clone();
             let styles = master.root.child("txStyles");

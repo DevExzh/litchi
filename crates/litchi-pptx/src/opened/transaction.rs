@@ -4112,7 +4112,7 @@ fn plan_transfer(
     plan_transfer_roots(
         source,
         transfer_reservations(destination),
-        vec![root.clone()],
+        std::slice::from_ref(root),
         limit,
         false,
     )
@@ -4121,7 +4121,7 @@ fn plan_transfer(
 fn plan_transfer_roots(
     source: &OpcPackage,
     mut reserved: HashSet<PartNameKey>,
-    roots: Vec<PackURI>,
+    roots: &[PackURI],
     limit: usize,
     same_deck: bool,
 ) -> Result<HashMap<PackURI, PackURI>> {

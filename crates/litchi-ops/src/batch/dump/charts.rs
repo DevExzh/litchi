@@ -1,45 +1,146 @@
 //! Warnings for omitted workbook charts and worksheet drawings.
 use super::{Code, Error, Node, Out};
 
-/// The charts to add once every sheet has its cells: a chart takes its values
-/// from them, also from those of a later sheet.
-#[cfg(feature = "xlsb")]
-#[derive(Default)]
-pub(super) struct Charts {
-    charts: Vec<(usize, crate::Props<'static>)>,
-    markup: usize,
+/// Keep positions from the original drawing, including gaps left by
+/// frames that cannot be replayed. Chart names need not be unique.
+#[cfg(any(feature = "xlsb", feature = "xlsx"))]
+struct Group {
+    sheet: usize,
+    total: usize,
+    commands: Vec<(usize, crate::Props<'static>)>,
 }
 
-#[cfg(feature = "xlsb")]
+#[cfg(any(feature = "xlsb", feature = "xlsx"))]
+#[derive(Default)]
+pub(super) struct Charts {
+    groups: Vec<Group>,
+    markup: usize,
+    #[cfg(feature = "xlsx")]
+    pub(super) modes: Option<super::trial::Modes>,
+}
+
+#[cfg(any(feature = "xlsb", feature = "xlsx"))]
 impl Charts {
-    pub(super) fn emit(self, out: &mut Out) {
-        for (sheet, props) in self.charts {
-            out.add(
-                &format!("/sheet[{sheet}]"),
-                crate::ElementKind::Chart,
-                props,
-            );
+    fn collect(&mut self, sheet: usize, visit: &mut Visit<'_>) -> crate::Result<bool> {
+        let mut commands = Vec::new();
+        let before = self.markup;
+        let total = visit(&mut self.markup, &mut |i, props| commands.push((i, props)))?;
+        if total > 0 && before == 0 && self.markup == 0 {
+            // Only ordinary frames on a worksheet where none can be emitted.
+            return Ok(true);
+        }
+        self.groups.push(Group {
+            sheet,
+            total,
+            commands,
+        });
+        Ok(false)
+    }
+
+    /// Charts follow all cell assignments. A failed trial can only
+    /// shorten the sequence of charts, never the workbook they belong to.
+    pub(super) fn emit(mut self, out: &mut Out, reserved: usize) {
+        if self.groups.is_empty() {
+            return;
+        }
+        let base = out.items.len();
+        let limit = crate::transaction::SemanticLimits::default()
+            .max_operations()
+            .saturating_sub(reserved);
+        for group in &mut self.groups {
+            let parent = format!("/sheet[{}]", group.sheet);
+            for (_, props) in &mut group.commands {
+                if out.items.len() >= limit {
+                    break;
+                }
+                out.add(&parent, crate::ElementKind::Chart, std::mem::take(props));
+            }
+        }
+        #[cfg(feature = "xlsx")]
+        if out.format == super::FileFormat::Xlsx {
+            self.extend(out, base);
+        }
+        let mut room = out.items.len() - base;
+        for Group {
+            sheet,
+            total,
+            commands,
+        } in self.groups
+        {
+            let kept = room.min(commands.len());
+            room -= kept;
+            if kept < total {
+                let first = commands[..kept]
+                    .iter()
+                    .enumerate()
+                    .take_while(|(i, entry)| entry.0 == i + 1)
+                    .count()
+                    + 1;
+                let count = total - kept;
+                out.warnings.push(Error::new(Code::UnsupportedElement,
+                    format!("dump skipped charts on /sheet[{sheet}] ({count}, first at /sheet[{sheet}]/chart[{first}])")));
+            }
+        }
+    }
+
+    #[cfg(feature = "xlsx")]
+    fn extend(&self, out: &mut Out, base: usize) {
+        let keep = out.items.len() - base;
+        if keep == 0
+            || out.items.len() <= crate::transaction::SemanticLimits::default().max_operations()
+                && super::xlsx::history_fits(&out.items)
+        {
+            return;
+        }
+        let modes = self.modes.unwrap_or(super::trial::Modes::Both);
+        Self::try_prefix(out, base, &mut |plan| {
+            modes.accepts(plan.format, &plan.items)
+        });
+    }
+
+    #[cfg(feature = "xlsx")]
+    fn try_prefix(out: &mut Out, base: usize, accepts: &mut dyn FnMut(&Out) -> bool) {
+        let mut keep = out.items.len() - base;
+        for attempt in 0..4 {
+            if keep == 0 || accepts(out) {
+                break;
+            }
+            keep = if attempt == 3 { 0 } else { keep / 2 };
+            out.items.truncate(base + keep);
         }
     }
 }
 
 /// XLSX image links suffice for a warning even when a drawing is damaged.
-/// Detect omitted charts per sheet without opening chart parts.
+/// Only open chart parts of families that the dump can replay.
 pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
-    let omitted: crate::Result<bool> = match sheet {
+    match sheet {
         #[cfg(feature = "ods")]
-        Node::Ods(node) => node.dump_omits_charts(),
+        Node::Ods(node) => {
+            if node.dump_omits_charts().unwrap_or(false) {
+                omitted_charts(out, index);
+            }
+        },
         #[cfg(feature = "xlsx")]
         Node::Xlsx(node) => {
+            if out.xlsx_core {
+                return;
+            }
             let links = node.dump_drawing_links();
-            if links.present && !out.xlsx_core {
+            if links.present {
                 let (pictures, objects) = out.xlsx_drawings.collect(node, index, links.images);
                 warn_objects(out, index, pictures, objects);
             }
             if !links.charts {
                 return;
             }
-            node.dump_omits_charts()
+            if out
+                .charts
+                .collect(index, &mut |spent, visit| node.dump_charts(spent, visit))
+                .unwrap_or(true)
+            {
+                omitted_charts(out, index);
+            }
         },
         #[cfg(feature = "xlsb")]
         Node::Xlsb(node) => {
@@ -53,20 +154,28 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
             if !links.charts {
                 return;
             }
-            let (charts, skipped) = node.dump_charts(&mut out.xlsb_charts.markup);
-            let sheet = charts.into_iter().map(|props| (index, props));
-            out.xlsb_charts.charts.extend(sheet);
-            Ok(skipped)
+            if out
+                .charts
+                .collect(index, &mut |spent, visit| node.dump_charts(spent, visit))
+                .unwrap_or(true)
+            {
+                omitted_charts(out, index);
+            }
         },
-        _ => return,
-    };
-    if omitted.unwrap_or(false) {
-        out.warnings.push(Error::new(
-            Code::UnsupportedElement,
-            format!("dump skipped charts on /sheet[{index}]"),
-        ));
+        _ => {},
     }
 }
+
+fn omitted_charts(out: &mut Out, index: usize) {
+    out.warnings.push(Error::new(
+        Code::UnsupportedElement,
+        format!("dump skipped charts on /sheet[{index}]"),
+    ));
+}
+
+#[cfg(any(feature = "xlsb", feature = "xlsx"))]
+type Visit<'a> = dyn FnMut(&mut usize, &mut dyn FnMut(usize, crate::Props<'static>)) -> crate::Result<usize>
+    + 'a;
 
 #[cfg(any(feature = "xlsb", feature = "xlsx"))]
 fn warn_objects(out: &mut Out, index: usize, images: bool, drawing: bool) {
@@ -86,5 +195,60 @@ fn warn_objects(out: &mut Out, index: usize, images: bool, drawing: bool) {
             Code::UnsupportedElement,
             format!("dump skipped {what} on /sheet[{index}]"),
         ));
+    }
+}
+
+#[cfg(all(test, feature = "xlsb"))]
+#[test]
+fn a_full_binary_workbook_has_no_room_for_charts() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsb);
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    out.items
+        .resize_with(limit, || crate::BatchItem::new("set"));
+    let mut charts = Charts::default();
+    charts.groups.push(Group {
+        sheet: 2,
+        total: 1,
+        commands: vec![(
+            1,
+            crate::Props::new().with(crate::Key::wire("name"), "Same"),
+        )],
+    });
+    charts.emit(&mut out, 0);
+    assert_eq!(out.items.len(), limit);
+    assert!(out.warnings[0].message().contains("/sheet[2]/chart[1]"));
+}
+
+#[cfg(all(test, feature = "xlsx"))]
+#[test]
+fn charts_cannot_displace_validations() {
+    use crate::{ElementKind, Props};
+    for (charts, room, kept, attempts) in [(1, 0, 0, 1), (8, 3, 2, 3), (16, 0, 0, 4)] {
+        let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+        for cell in ["D1", "D2", "D3"] {
+            out.add(
+                "/sheet[1]",
+                ElementKind::DataValidation,
+                Props::from_wire([("ref", cell), ("type", "whole")]),
+            );
+        }
+        let required = out.items.clone();
+        let limit = required.len() + room;
+        for _ in 0..charts {
+            out.add(
+                "/sheet[1]",
+                ElementKind::Chart,
+                Props::from_wire([("chartType", "funnel"), ("data", "A:3,2,1")]),
+            );
+        }
+        let mut tried = 0;
+        Charts::try_prefix(&mut out, required.len(), &mut |plan| {
+            tried += 1;
+            assert!(plan.items.starts_with(&required));
+            plan.items.len() <= limit
+        });
+        assert_eq!(tried, attempts);
+        assert!(out.items.starts_with(&required));
+        assert_eq!(out.items.len(), required.len() + kept);
     }
 }

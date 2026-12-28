@@ -169,8 +169,10 @@ fn note_fonts_and_rich_runs() {
             Some("Alice: check")
         );
         let runs = get("/Sheet1/comment[2]", "runs").unwrap();
-        // JSON object ordering depends on serde_json's feature set; the
-        // stored text and formatting values are the public contract.
+        assert!(
+            runs.starts_with(r##"[{"bold":true,"color":"#0000FF","##),
+            "{runs}"
+        );
         let runs: serde_json::Value = serde_json::from_str(&runs).unwrap();
         assert_eq!(runs.as_array().unwrap().len(), 2);
         assert_eq!(runs[0]["text"], "Alice:");

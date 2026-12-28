@@ -308,3 +308,12 @@ fn byte_order_marks_do_not_move_what_is_removed() {
         }
     }
 }
+
+#[test]
+fn slicer_precedes_timeline_on_a_report_with_both() {
+    for _ in 0..24 {
+        let file = fixture("microsoft-office/excel/excel-pivot-controls.xlsx");
+        let error = file.remove("/sheet[2]/pivottable[1]").unwrap_err();
+        assert!(error.message().contains("a slicer filters"), "{error}");
+    }
+}
