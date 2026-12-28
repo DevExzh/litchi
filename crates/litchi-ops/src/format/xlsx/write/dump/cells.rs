@@ -91,6 +91,10 @@ fn write(
     let budget = limits.max_snapshot_bytes();
     let source = file.editor_with_snapshot_limit(budget)?;
     let mut edit = edit_with_snapshot_limit(&source, budget)?;
+    let sheet = source
+        .workbook_ref()
+        .sheet(origin.sheet)?
+        .ok_or_else(|| Error::new(Code::NotFound, "missing worksheet"))?;
     let mut staged = 0usize;
     let mut seen = HashSet::new();
     for group in props
@@ -134,6 +138,31 @@ fn write(
             sheet: origin.sheet,
             address: at,
         }];
+        // Sparse blocks have no range owner. Never turn an array
+        // expression into a scalar or hide an equal partial assignment.
+        if let Some(key) = super::super::array::key(&fields) {
+            return Err(qualify(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "use a separate arrayformula set for the whole output range",
+                )
+                .with_property_wire(key),
+                group,
+                props,
+            ));
+        }
+        if op.payload.is_some()
+            && let Some(area) = sheet.array_at(at)?
+        {
+            return Err(qualify(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!("edit the entire array {area}"),
+                ),
+                group,
+                props,
+            ));
+        }
         let fill =
             prepare_fill_changes(file, &target, &op).map_err(|e| qualify(e, group, props))?;
         let border = prepare_border_change(file, &target, &op).map_err(|e| {

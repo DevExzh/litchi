@@ -620,3 +620,63 @@ fn later_arrays_can_retain_the_sheet_within_the_batch_budget() {
         );
     }
 }
+
+#[test]
+fn sparse_import_refuses_array_payloads_before_pruning_equal_followers() {
+    use litchi_ops::{BatchItem, Props};
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let mut block = BatchItem::new("import");
+    block.kind = Some("cells".into());
+    block.path = Some("/Sheet1".into());
+    block.props = Some(Props::new().with(Key::wire("A1.ArRaYfOrMuLa"), "1+2"));
+    let warn = litchi_ops::batch::Options::new().unsupported(litchi_ops::batch::Unsupported::Warn);
+    block
+        .props
+        .as_mut()
+        .unwrap()
+        .push(Key::wire("A1.bold"), true);
+    let err = blank.apply(&block).unwrap_err();
+    assert_eq!(err.property_wire(), Some("A1.ArRaYfOrMuLa"));
+    let book = inputs()
+        .set(
+            "/Sheet1/B1:B2",
+            props! {Key::wire("arrayformula")=>"A1:A2*2"},
+        )
+        .unwrap();
+    block.props = Some(
+        Props::new()
+            .with(Key::wire("A2.value"), 10)
+            .with(Key::wire("B2.VaLuE"), 10),
+    );
+    assert_eq!(
+        book.apply(&block).unwrap_err().property_wire(),
+        Some("B2.VaLuE")
+    );
+    for (key, source) in [("A1.ArRaYfOrMuLa", &blank), ("B2.VaLuE", &book)] {
+        block.props = Some(
+            Props::new()
+                .with(Key::wire(key), "1+2")
+                .with(Key::wire("C2.value"), "GOOD"),
+        );
+        let single = source.apply_with(&block, &warn).unwrap();
+        assert_eq!(single.value().warnings[0].property_wire(), Some(key));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let retry = source.batch_with([&block], &warn.mode(mode)).unwrap();
+            assert_eq!(
+                retry
+                    .file()
+                    .get("/Sheet1/C2")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some("GOOD")
+            );
+            assert_eq!(
+                single.file().to_bytes().unwrap(),
+                retry.file().to_bytes().unwrap()
+            );
+        }
+    }
+}
