@@ -344,7 +344,18 @@ fn scan(
             && let Some(reason) = BLOCKED.split_ascii_whitespace().find(|&key| key == name)
         {
             match name {
-                "oleSize" if shift.band.is_some() => {},
+                "oleSize" | "dataConsolidate" if shift.band.is_some() => {},
+                "dataRef" if shift.band.is_some() => {
+                    let reason = "cell shift may affect a data consolidation source";
+                    let source =
+                        quick_xml::escape::unescape(attr.value(b"sheet")?).map_err(|_| reason)?;
+                    let rect = Rect::from_a1(attr.value(b"ref")?).map_err(|_| reason)?;
+                    if (source.is_empty() || crate::sheet::equivalent(&source, sheet))
+                        && shift.intact(rect, reason)?
+                    {
+                        return Err(reason);
+                    }
+                },
                 "scenarios" | "inputCells" | "customSheetViews" | "customSheetView"
                 | "cellWatch" | "cellSmartTags" | "pivotSelection"
                     if shift.band.is_some() && !selected => {},

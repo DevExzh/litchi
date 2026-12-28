@@ -168,3 +168,12 @@ fn drawing_and_control_dependencies_are_sheet_and_band_specific() {
         assert!(shift.links(local.as_bytes(), "Data", Some(true)).is_err());
     }
 }
+
+#[test]
+fn consolidation_blocks_only_affected_sources() {
+    let body = r#"<dataConsolidate><dataRefs><dataRef sheet="Sheet1" ref="A1:B3"/></dataRefs></dataConsolidate>"#;
+    assert!(edit(body, "ZZ900", true).is_ok());
+    assert!(edit(body, "B2", true).is_err());
+    assert!(edit(&body.replace("Sheet1", "Other"), "B2", true).is_ok());
+    assert!(edit(&body.replace("A1:B3", "?"), "B2", true).is_err());
+}
