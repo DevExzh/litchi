@@ -631,10 +631,11 @@ object also removes its file and picture, unless something else uses them.
 Replay the entire batch, starting with its version declaration, on a newly
 created DOCX. Keep the final `import` item of type `wordStories` together
 with the preceding commands. It inserts the WordprocessingML blocks that
-hold fields, bookmarks, controls, links, pictures, embedded objects and
-shapes at their original positions. It also carries headers, footers,
-notes and comments with their formatting and references. Several references
-to the same media part share one payload.
+hold fields, bookmarks, controls, smart tags, links, pictures, embedded
+objects, shapes and nested tables at their original positions. Tracked
+changes retain their authors, dates and deleted text. The import also
+carries headers, footers, notes and comments with their formatting and
+references. Several references to the same media part share one payload.
 
 Schema and capabilities reports identify this batch-only item as
 `batchReplay`. The separate `import` verb describes worksheet import.
@@ -663,7 +664,8 @@ the whole item.
 Best effort can still apply independent commands. If related content is
 unreadable, unsupported or exceeds 4 MiB, 128 package parts or the replay
 budget, the dump warns and uses ordinary text and formatting commands
-for those blocks. Charts and SmartArt diagrams are omitted.
+for affected blocks. That fallback omits runs in deletions and at the
+source of moves. Charts and SmartArt diagrams are omitted.
 
 ## DOC and DOCX section breaks
 

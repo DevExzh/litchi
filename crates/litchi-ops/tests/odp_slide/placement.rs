@@ -362,3 +362,288 @@ fn turned_boxes_replay() {
     }
     assert_eq!(replay.file().dump().unwrap().items(), dump.items());
 }
+
+#[test]
+fn moving_a_shape_resynchronizes_explicit_stacking_order() {
+    use litchi_ops::Placement;
+    let frames = (0..3)
+        .map(|i| format!(r#"<d:rect d:name="Box{i}" d:z-index="{i}"/>"#))
+        .collect::<String>();
+    let src = FLAT.replace("<d:g><d:rect><text:p>Body</text:p></d:rect></d:g>", &frames);
+    for file in presentations(&src) {
+        let path = "/slide[1]/shape[2]";
+        for (placement, ordinal) in [
+            (Placement::Start, 1),
+            (Placement::End, 4),
+            // The unindexed title follows all three indexed boxes in Impress.
+            (Placement::before("/slide[1]/shape[4]").unwrap(), 2),
+            (Placement::after("/slide[1]/shape[4]").unwrap(), 3),
+        ] {
+            let moved = file.move_to(path, placement).unwrap();
+            check(
+                &moved,
+                &format!("/slide[1]/shape[{ordinal}]"),
+                "name",
+                "Box0",
+            );
+            for i in 1..=4 {
+                check(
+                    &moved,
+                    &format!("/slide[1]/shape[{i}]"),
+                    "zorder",
+                    &(i - 1).to_string(),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn groups_replay_in_drawing_order_and_ungroup_without_rewriting_members() {
+    use litchi_ops::Placement;
+    let mut deck = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for i in 1..=6 {
+        deck = deck
+            .add(
+                FIRST,
+                NewNode::wire("shape")
+                    .prop(Key::wire("name"), format!("B{i}"))
+                    .prop(Key::wire("line"), "#ab1122:2pt:dash")
+                    .prop(Key::wire("width"), "3cm")
+                    .prop(Key::wire("height"), "2cm"),
+            )
+            .unwrap()
+            .file;
+    }
+    let group = |name: &'static str, members: &'static str| {
+        NewNode::wire("group")
+            .prop(Key::wire("name"), name)
+            .prop(Key::wire("shapes"), members)
+    };
+    let first = deck
+        .add(
+            FIRST,
+            group("Pair", "/slide[1]/shape[3],/slide[1]/shape[1]"),
+        )
+        .unwrap()
+        .file;
+    let second = first
+        .add(
+            FIRST,
+            NewNode::wire("group")
+                .prop(Key::wire("name"), "Second")
+                .prop(Key::wire("shapes"), vec!["3", "4"]),
+        )
+        .unwrap()
+        .file;
+    let dump = second.dump().unwrap();
+    let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let path = "/slide[1]/group[1]";
+    for file in [&second, replay.file()] {
+        check(file, path, "name", "Pair");
+        check(file, "/slide[1]/group[1]/shape[2]", "name", "B3");
+        check(file, "/slide[1]/group[2]/shape[1]", "lineDash", "dash");
+        let moved = file.move_to(path, Placement::End).unwrap();
+        check(&moved, "/slide[1]/group[2]", "name", "Pair");
+        let loose = file
+            .set(path, Props::from_wire([("ungroup", "true")]))
+            .unwrap();
+        check(&loose, "/slide[1]/shape[3]", "name", "B3");
+        check(&loose, path, "name", "Second");
+    }
+}
+
+#[test]
+fn ungroup_promotes_at_the_explicit_group_position() {
+    let input = FLAT.replace("<d:g>", r#"<d:g d:z-index="5">"#);
+    for file in presentations(&input) {
+        let path = "/slide[1]/group[1]";
+        let loose = file
+            .set(path, Props::from_wire([("UnGroup", "true")]))
+            .unwrap();
+        assert!(!xml(&loose).contains("z-index="));
+        assert_eq!(
+            loose
+                .get("/slide[1]/shape[2]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("Body")
+        );
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("other unsupported content"))
+        );
+    }
+}
+
+#[test]
+fn grouping_relocates_producer_markup_without_rewriting_it() {
+    let members =
+        r#"<d:rect d:name = 'First' /><d:rect d:name="Last" ><text:p>old</text:p></d:rect>"#;
+    let source = FLAT.replace("<d:g><d:rect><text:p>Body</text:p></d:rect></d:g>", members);
+    for file in presentations(&source) {
+        let group = file
+            .add(
+                FIRST,
+                NewNode::wire("group").prop(Key::wire("shapes"), "2,3"),
+            )
+            .unwrap()
+            .file;
+        assert!(xml(&group).contains(members));
+        let loose = group
+            .set(
+                "/slide[1]/group[1]",
+                Props::from_wire([("ungroup", "true")]),
+            )
+            .unwrap();
+        assert_eq!(xml(&loose), xml(&file));
+    }
+}
+
+#[test]
+fn numeric_stacking_equality_preserves_spelling_and_observes_staged_changes() {
+    for z in ["003", "+3", " 3 "] {
+        let input = FLAT.replace("<p:notes>", &format!(r#"<d:line d:z-index="{z}" svg:x1="1cm" svg:y1="1cm" svg:x2="4cm" svg:y2="2cm"/><d:rect d:z-index="{z}"/><p:notes>"#));
+        for file in presentations(&input) {
+            for path in ["/slide[1]/connector[1]", "/slide[1]/shape[2]"] {
+                let same = file.set(path, Props::from_wire([("zorder", "3")])).unwrap();
+                assert_eq!(xml(&file), xml(&same), "{path} {z}");
+                let commands = ["8", "3"].map(|n| {
+                    let mut cmd = BatchItem::new("set");
+                    cmd.path = Some(path.into());
+                    cmd.props = Some(Props::from_wire([("zorder", n), ("name", "New")]));
+                    cmd
+                });
+                let back = file.batch(commands, BatchMode::Atomic).unwrap();
+                check(back.file(), path, "zorder", "3");
+            }
+        }
+    }
+}
+
+#[test]
+fn grouping_a_wrapped_link_names_the_unsafe_key() {
+    for position in [0, 1] {
+        let linked = r#"<d:a xlink:type="simple" xlink:href="https://example.net/"><d:rect d:name="Linked"/></d:a>"#;
+        let plain = r#"<d:rect d:name="Plain"/>"#;
+        let mut members = [linked, plain];
+        members.swap(0, position);
+        let input = FLAT.replace("<p:notes>", &format!("{}<p:notes>", members.concat()));
+        for file in presentations(&input) {
+            let original = file.to_bytes().unwrap();
+            let err = file
+                .add(
+                    FIRST,
+                    NewNode::wire("group").prop(Key::wire("sHaPes"), "3,4"),
+                )
+                .unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some("sHaPes"));
+            assert_eq!(file.to_bytes().unwrap(), original);
+            check(
+                &file,
+                &format!("/slide[1]/shape[{}]", position + 2),
+                "link",
+                "https://example.net/",
+            );
+        }
+    }
+}
+
+#[test]
+fn group_refuses_animated_members_before_editing() {
+    for markup in [
+        r#"<d:rect d:id="a"/><d:rect/><p:animations><p:show-shape d:shape-id="a"/></p:animations>"#,
+        r#"<d:rect xml:id="a"/><d:rect/><m:set m:targetElement="&#97;"/>"#,
+    ] {
+        for f in presentations(&FLAT.replace("<p:notes>", &format!("{markup}<p:notes>"))) {
+            let err = f
+                .add(
+                    FIRST,
+                    NewNode::wire("group").prop(Key::wire("sHaPes"), "3,4"),
+                )
+                .unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some("sHaPes"));
+        }
+    }
+}
+
+#[test]
+fn ungroup_checks_every_direct_child_and_enclosing_link() {
+    for extra in [
+        "<svg:title>Important</svg:title>",
+        "<svg:desc>Keep this</svg:desc>",
+        "<d:glue-point d:id=\"9\"/>",
+        "<office:event-listeners/>",
+        "<p:animations/>",
+        "<text:p>caption</text:p>",
+        "wrapped",
+    ] {
+        let group = if extra == "wrapped" {
+            r#"<d:a xlink:type="simple" xlink:href="https://example.org"><d:g><d:rect/><d:rect/></d:g></d:a>"#.into()
+        } else {
+            format!("<d:g><d:rect/>{extra}<d:rect/></d:g>")
+        };
+        let input = FLAT.replace("<p:notes>", &format!("{group}<p:notes>"));
+        for file in presentations(&input) {
+            let err = file
+                .set(
+                    "/slide[1]/group[2]",
+                    Props::from_wire([("UnGroup", "true")]),
+                )
+                .unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty, "{extra}");
+            assert_eq!(err.property_wire(), Some("UnGroup"));
+        }
+    }
+}
+
+#[test]
+fn moving_in_a_shuffled_stack_uses_the_visible_positions_and_anchor_identities() {
+    use litchi_ops::Placement;
+    let frames = [2, 0, 1]
+        .iter()
+        .enumerate()
+        .map(|(i, z)| format!(r#"<d:rect d:name="Box{i}" d:z-index="{z}"/>"#))
+        .collect::<String>();
+    let source = FLAT.replace(
+        "<d:page d:name=\"Two\" d:style-name=\"dp\" d:master-page-name=\"Default\"/>",
+        &format!("<d:page d:name=\"Two\">{frames}</d:page>"),
+    );
+    for file in presentations(&source) {
+        for (who, placement, order) in [
+            (1, Placement::Start, [0, 1, 2]),
+            (2, Placement::End, [2, 0, 1]),
+            (
+                3,
+                Placement::before("/slide[2]/shape[2]").unwrap(),
+                [2, 1, 0],
+            ),
+            (
+                2,
+                Placement::after("/slide[2]/shape[3]").unwrap(),
+                [2, 1, 0],
+            ),
+        ] {
+            let path = format!("/slide[2]/shape[{who}]");
+            let moved = file.move_to(path.as_str(), placement).unwrap();
+            for (pos, id) in order.into_iter().enumerate() {
+                let path = format!("/slide[2]/shape[{}]", pos + 1);
+                check(&moved, &path, "name", &format!("Box{id}"));
+                check(&moved, &path, "zorder", &pos.to_string());
+            }
+        }
+    }
+}
+
+#[path = "placement/stack.rs"]
+mod stack;
