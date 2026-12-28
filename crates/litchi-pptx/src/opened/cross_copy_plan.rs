@@ -1941,18 +1941,37 @@ fn build_candidate(
         slide_id,
         presentation_relationship_id,
     )?;
-    super::copy_plan::duplicate::append_slide_links(
-        &mut candidate,
-        &destination.presentation_name,
-        vec![(
-            destination_relationship.reltype(),
-            copied_slide.relative_ref(destination.presentation_name.base_uri()),
-            presentation_relationship_id.to_owned(),
-        )],
-    )?;
-    candidate
-        .get_part_mut(&destination.presentation_name)?
-        .set_blob(xml);
+    let owner = &destination.presentation_name;
+    let target = copied_slide.relative_ref(owner.base_uri());
+    let kind = destination_relationship.reltype();
+    // Durable cross-deck patches bind the exact destination ZIP. Keep their
+    // original encoding only when the destination already has that exact
+    // relationship ordering and spelling. Otherwise splice the new link.
+    let canonical = destination_view
+        .retained_relationships_xml(owner)?
+        .is_some_and(|(raw, _)| {
+            destination_view
+                .authored_relationships_xml(owner, destination_view.read_limits())
+                .is_ok_and(|bytes| *bytes == *raw)
+        });
+    if canonical {
+        candidate
+            .get_part_mut(owner)?
+            .rels_mut()
+            .try_add_relationship(
+                kind.to_owned(),
+                target,
+                presentation_relationship_id.to_owned(),
+                TargetMode::Internal,
+            )?;
+    } else {
+        super::copy_plan::duplicate::append_slide_links(
+            &mut candidate,
+            owner,
+            vec![(kind, target, presentation_relationship_id.to_owned())],
+        )?;
+    }
+    candidate.get_part_mut(owner)?.set_blob(xml);
     // A retained candidate archive is the serialization of this exact graph.
     // Both input packages were proved unchanged before this call -- semantic
     // graph and serialized archive alike -- and `write_to` is a deterministic
