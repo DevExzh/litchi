@@ -91,7 +91,11 @@ pub(super) fn arrange(
 fn refers_to_sheet(item: &BatchItem<'_>) -> bool {
     item.props
         .as_ref()
-        .and_then(|props| props.get(Key::wire("formula")))
+        .and_then(|props| {
+            props
+                .get(Key::wire("formula"))
+                .or_else(|| props.get(Key::wire("arrayformula")))
+        })
         .and_then(crate::PropValue::as_text)
         .is_some_and(|formula| {
             formula.contains('!') && formula.split('"').step_by(2).any(|part| part.contains('!'))

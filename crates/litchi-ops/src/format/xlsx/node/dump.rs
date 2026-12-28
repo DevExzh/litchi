@@ -31,7 +31,11 @@ impl Bindings<'_> {
             let formula = item
                 .props
                 .as_ref()
-                .and_then(|props| props.get(crate::Key::wire("formula")))
+                .and_then(|props| {
+                    props
+                        .get(crate::Key::wire("formula"))
+                        .or_else(|| props.get(crate::Key::wire("arrayformula")))
+                })
                 .and_then(crate::PropValue::as_text);
             let sheet = path
                 .strip_prefix("/sheet[")
@@ -48,6 +52,18 @@ impl Bindings<'_> {
 }
 
 impl super::Node<'_> {
+    pub(crate) fn dump_array(&self) -> crate::Result<Option<litchi_xlsx::Rect>> {
+        use litchi_xlsx::{Cell, formula::Kind};
+        Ok(match self.cell_state()? {
+            Some(super::CellState::Stored(Cell::Formula(f)))
+                if matches!(f.kind(), Kind::Array { .. }) =>
+            {
+                f.kind().result_range()
+            },
+            _ => None,
+        })
+    }
+
     /// Merges and hyperlinks have their own commands. Project only local
     /// cell formatting, without scanning the merge list on each record.
     pub(crate) fn dump_format(&self) -> crate::Result<super::Format<'_>> {

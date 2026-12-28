@@ -431,6 +431,8 @@ fn meta() -> BatchItem<'static> {
 
 struct Out {
     #[cfg(feature = "xlsx")]
+    arrays: Vec<litchi_xlsx::Rect>,
+    #[cfg(feature = "xlsx")]
     external_sheet: usize,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
@@ -518,6 +520,8 @@ impl Out {
         Self {
             format,
             #[cfg(feature = "xlsx")]
+            arrays: Vec::new(),
+            #[cfg(feature = "xlsx")]
             external_sheet: 0,
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
@@ -589,7 +593,7 @@ impl Out {
         ));
     }
 
-    #[cfg(any(feature = "xls", feature = "ods"))]
+    #[cfg(any(feature = "xls", feature = "ods", feature = "xlsx"))]
     fn skip_sheet_format(&mut self, index: usize, what: &str) {
         self.warnings.push(Error::new(
             Code::UnsupportedProperty,
@@ -2503,7 +2507,13 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
         ));
     }
+    #[cfg(feature = "xlsx")]
+    let start = out.items.len();
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if !out.arrays.is_empty() {
+        xlsx::arrays::finish(out, start, index);
+    }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet
         && node.dump_omits_pivots()
@@ -2599,7 +2609,15 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
     // of a cell it covers cannot be one assignment.
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     const EXCLUDE_MERGES: &[&str] = &[
-        "value", "formula", "type", "clear", "display", "link", "tooltip", "merge",
+        "value",
+        "formula",
+        "arrayformula",
+        "type",
+        "clear",
+        "display",
+        "link",
+        "tooltip",
+        "merge",
     ];
     let exclude = match cell {
         #[cfg(feature = "xlsb")]
@@ -2685,6 +2703,12 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         false
     });
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
+        #[cfg(feature = "xlsx")]
+        if let Some(node) = cell.as_xlsx()
+            && let Some(area) = node.dump_array()?
+        {
+            out.arrays.push(area);
+        }
         content.push(crate::Key::wire("formula"), formula);
     } else if let Some(runs) = xlsb_runs {
         content.push(crate::Key::wire("runs"), runs);
