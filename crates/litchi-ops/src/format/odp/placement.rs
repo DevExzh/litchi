@@ -12,70 +12,21 @@ use super::node::Node;
 use crate::format::odf_units::odf_length;
 use crate::value::Length;
 use crate::{Code, Error, Result};
-use litchi_odf_common::drawing::{
-    GraphicAttribute as Attr,
-    transform::{Motion, turn},
-};
+use litchi_odf_common::drawing::{GraphicAttribute as Attr, transform::Motion};
 use litchi_odp::scene::{Attribute, Change, FrameContent, Object, ObjectKind, ObjectRef};
-use std::f64::consts::{PI, TAU};
 
 const NO_MIRROR: &str = "ODF mirrors only pictures and custom shapes with a geometry; use one of these or leave the flip out";
 
 /// The keys after the graphic properties of shapes and pictures.
 pub(super) static KEYS: [&str; 3] = ["rotation", "flipH", "flipV"];
 
-/// The unturned box in EMU and its clockwise turn in degrees, as stored.
-struct Stored {
-    bounds: [f64; 4],
-    angle: f64,
-    /// Whether the other reading of a mirrored picture is meant.
-    other: bool,
-}
-
-fn emu(raw: &str) -> Option<f64> {
-    Length::parse(raw.trim()).ok().map(|l| l.emu() as f64)
-}
-
-/// Degrees from zero up to a full turn, at the precision PPTX has.
-fn normalize(degrees: f64) -> f64 {
-    ((degrees * 60_000.0).round() / 60_000.0).rem_euclid(360.0)
-}
+use crate::format::odf_picture::{Stored, emu, normalize, read_transform, settle, transform};
 
 fn stored(object: &Object) -> Option<Stored> {
     let position = |raw: Option<&str>| raw.map_or(Some(0.0), emu);
     let [x, y] = [position(object.x())?, position(object.y())?];
     let [w, h] = [emu(object.width()?)?, emu(object.height()?)?];
-    let Some(transform) = object.transform() else {
-        return Some(Stored {
-            bounds: [x, y, w, h],
-            angle: 0.0,
-            other: false,
-        });
-    };
-    let motion = Motion::parse(transform, emu)?;
-    let centre = turn([x + w / 2.0, y + h / 2.0], motion.clockwise);
-    Some(Stored {
-        bounds: [
-            centre[0] + motion.offset[0] - w / 2.0,
-            centre[1] + motion.offset[1] - h / 2.0,
-            w,
-            h,
-        ],
-        angle: normalize(motion.clockwise.to_degrees()),
-        other: motion.clockwise.abs() > PI + 1e-9,
-    })
-}
-
-/// Undo the rounding of a position that went through the turn: hundredths of
-/// a point and of a millimetre stay what they were, and files of Impress hold
-/// thousandths of a centimetre.
-fn settle(value: f64) -> i64 {
-    let nearest = |step: f64| (value / step).round() * step;
-    [360.0, 127.0]
-        .map(nearest)
-        .into_iter()
-        .find(|n| (n - value).abs() <= 2.0)
-        .unwrap_or_else(|| nearest(360.0)) as i64
+    read_transform([x, y, w, h], object.transform())
 }
 
 /// The corner of the unturned box, for an object that is turned.
@@ -244,22 +195,6 @@ fn sizes(geometry: &[String; 4]) -> [f64; 4] {
 }
 
 /// The transform that turns a box about its centre.
-fn transform([x, y, w, h]: [f64; 4], degrees: f64, other: bool) -> String {
-    let clockwise = degrees.to_radians();
-    let corner = turn([w / 2.0, h / 2.0], clockwise);
-    let [x, y] = [x + w / 2.0 - corner[0], y + h / 2.0 - corner[1]]
-        .map(|v| odf_length(Length::from_emu(v.round() as i64)));
-    // Impress reads the angle counterclockwise and in radians.
-    let mut radians = -clockwise;
-    if degrees > 180.0 {
-        radians += TAU;
-    }
-    if other {
-        radians += TAU.copysign(radians);
-    }
-    format!("rotate ({radians}) translate ({x} {y})")
-}
-
 /// Plan the placement of an existing object. Takes the geometry of the call
 /// when a turned box needs it; leaves it when the box is upright.
 pub(super) fn plan(

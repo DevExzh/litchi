@@ -31,6 +31,11 @@ impl Edit {
             && let Some(step) = self.steps.last()
         {
             for effect in &step.effects {
+                // The effect list omits the manifest. Removing a picture also
+                // splices out its file entry, keeping the producer's layout.
+                if effect.starts_with("part:Pictures/") || effect.starts_with("part:media/") {
+                    self.spliced_parts.insert("META-INF/manifest.xml".into());
+                }
                 if let Some(
                     path
                     @ ("content.xml" | "styles.xml" | "settings.xml" | "META-INF/manifest.xml"),
