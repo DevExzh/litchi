@@ -349,7 +349,7 @@ pub(crate) const BUILTIN_FUNCTIONS: &[(u16, &str, u8, u8)] = &[
     (458, "DURATION", 5, 6),
     (459, "MDURATION", 5, 6),
     (460, "ODDLPRICE", 7, 8),
-    (461, "ODDLYIELD", 8, 9),
+    (461, "ODDLYIELD", 7, 8),
     (462, "ODDFPRICE", 8, 9),
     (463, "ODDFYIELD", 8, 9),
     (464, "RANDBETWEEN", 2, 2),
