@@ -772,11 +772,17 @@ fn rank(
         if *tag != 0 {
             continue;
         }
-        let path = item.path.as_deref().unwrap_or_default();
+        let path = item
+            .path
+            .as_deref()
+            .or(item.parent.as_deref())
+            .unwrap_or_default();
         let what = match item.kind.as_deref() {
             Some("cells") => CELLS,
             Some("sheet") if compact => "sheets",
+            Some("hyperlink") => "hyperlinks",
             None if blocks::empty(item) => CACHES,
+            _ if compact && sheet_number(path).is_some_and(|n| n > 1) => unlabelled(item),
             _ => continue,
         };
         labels.push(Label {

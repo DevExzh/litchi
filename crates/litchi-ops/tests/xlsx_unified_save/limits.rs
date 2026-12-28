@@ -399,3 +399,67 @@ fn atomic_scalar_replay_keeps_every_sheets_number_format() {
         assert!(text.contains(r#"r="A1" s=""#), "missing style on sheet {i}");
     }
 }
+
+#[test]
+fn hyperlink_pressure_never_empties_the_grid() {
+    let book = many_tabs(250, |i| {
+        let mut xml = String::from("<sheetData>");
+        for j in 1..=3 {
+            write!(xml, r#"<row r="{j}"><c r="A{j}"><v>{i}</v></c></row>"#).unwrap();
+        }
+        xml.push_str("</sheetData>");
+        if i % 30 == 0 {
+            xml.push_str("<hyperlinks>");
+            for j in 1..=60 {
+                write!(
+                    xml,
+                    r#"<hyperlink ref="H{j}" location="Sheet1!A{j}" display="d"/>"#
+                )
+                .unwrap();
+            }
+            xml.push_str("</hyperlinks>");
+        }
+        xml
+    });
+    let dump = book.dump().unwrap();
+    let links = dump
+        .items()
+        .iter()
+        .filter(|i| i.kind.as_deref() == Some("hyperlink"))
+        .count();
+    let dropped: usize = dump
+        .warnings()
+        .iter()
+        .filter(|w| w.message().contains("XLSX hyperlinks on"))
+        .map(|w| {
+            w.message()
+                .split_once(" (")
+                .unwrap()
+                .1
+                .split_once(',')
+                .unwrap()
+                .0
+                .parse::<usize>()
+                .unwrap()
+        })
+        .sum();
+    assert_eq!(links + dropped, 8 * 60);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert!(
+            result
+                .value()
+                .iter()
+                .all(|i| !matches!(i, litchi_ops::ItemResult::Failed(_)))
+        );
+        let xml = String::from_utf8(member(
+            &result.file().to_bytes().unwrap(),
+            "xl/worksheets/sheet1.xml",
+        ))
+        .unwrap();
+        assert!(xml.contains("<v>1</v>"));
+    }
+}
