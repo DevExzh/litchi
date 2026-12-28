@@ -200,3 +200,27 @@ fn runs_behind_their_paragraph_share_one_step() {
     let [together, upper, ..] = check(&parse(&items), "runs");
     assert!(upper < together * 3 / 2, "{together} {upper}");
 }
+
+#[test]
+fn a_smart_tag_after_plain_paragraphs_needs_no_trial() {
+    let mut commands = vec![json!({"command":"meta", "dumpVersion":2})];
+    for n in 1..=2000 {
+        commands.push(json!({"command":"add","parent":"/body","type":"paragraph"}));
+        commands.push(
+            json!({"command":"add","parent":format!("/body/p[{n}]"),"type":"run",
+            "props":{"text":format!("{}{n}", "word ".repeat(8))}}),
+        );
+    }
+    let ordinary = commands.len();
+    let xml = r#"<w:p xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:smartTag w:uri="u" w:element="e"><w:r><w:t>tag</w:t></w:r></w:smartTag></w:p>"#;
+    commands.push(
+        json!({"command":"import","path":"/","type":"wordStories","props":{"block/2001":xml}}),
+    );
+    let items = parse(&commands);
+    let bytes = "block/2001".len() + xml.len();
+    assert!(ceiling(&items, ordinary, bytes) > SemanticLimits::default().max_snapshot_bytes());
+    assert!(fits(&items, ordinary, bytes, &|mode| panic!(
+        "unexpected {mode:?} trial"
+    )));
+    assert!(crate::batch::execute::permits_stories(&items[..ordinary]));
+}

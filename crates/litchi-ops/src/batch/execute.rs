@@ -6,6 +6,8 @@ mod ods;
 mod doc;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(feature = "docx")]
+pub(super) use docx::permits_stories;
 #[cfg(feature = "ppt")]
 mod ppt;
 #[cfg(feature = "doc")]

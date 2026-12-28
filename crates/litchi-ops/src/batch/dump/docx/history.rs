@@ -114,7 +114,7 @@ fn import(main: usize, items: usize, stories: usize) -> usize {
 
 /// At least the history of a replay in either mode, without a look at the
 /// writer: no step keeps more than the main part before and after it.
-pub(super) fn ceiling(items: &[BatchItem<'_>], ordinary: usize, stories: usize) -> usize {
+fn ceiling(items: &[BatchItem<'_>], ordinary: usize, stories: usize) -> usize {
     let (mut main, mut spent) = (BLANK, 0_usize);
     for item in &items[..ordinary] {
         let added = added(item).bytes();
@@ -292,10 +292,15 @@ fn least_separate(steps: &[Step]) -> usize {
     spent
 }
 
-/// Whether the items from `ordinary` on, the import with `stories` bytes and
-/// the setting before it, replay in both modes. An import counts as fitting
-/// where the items before it already fail: leaving it out helps nobody then.
-pub(super) fn fits(items: &[BatchItem<'_>], ordinary: usize, stories: usize) -> bool {
+/// Use both bounds before consulting `uncertain`. The original anchors can
+/// try just the mode concerned. Extra blocks defer that decision to the
+/// shared trial, which tests the import and its publication together.
+pub(super) fn fits(
+    items: &[BatchItem<'_>],
+    ordinary: usize,
+    stories: usize,
+    uncertain: &dyn Fn(BatchMode) -> bool,
+) -> bool {
     let limit = SemanticLimits::default().max_snapshot_bytes();
     if ceiling(items, ordinary, stories) <= limit {
         return true;
@@ -303,14 +308,14 @@ pub(super) fn fits(items: &[BatchItem<'_>], ordinary: usize, stories: usize) -> 
     let steps: Vec<_> = items[..ordinary].iter().map(Step::read).collect();
     let (main, alone) = separate(&steps);
     let import = import(main, items.len() - ordinary, stories);
-    (atomic(&steps).saturating_add(import) <= limit || replays(items, ordinary, BatchMode::Atomic))
+    (atomic(&steps).saturating_add(import) <= limit || uncertain(BatchMode::Atomic))
         && (alone.saturating_add(import) <= limit
             || least_separate(&steps) > limit
-            || replays(items, ordinary, BatchMode::BestEffort))
+            || uncertain(BatchMode::BestEffort))
 }
 
 /// Run the items as the replay does and see whether the import succeeds.
-fn replays(items: &[BatchItem<'_>], ordinary: usize, mode: BatchMode) -> bool {
+pub(super) fn replays(items: &[BatchItem<'_>], ordinary: usize, mode: BatchMode) -> bool {
     let Ok(blank) = crate::create(FileFormat::Docx) else {
         return false;
     };

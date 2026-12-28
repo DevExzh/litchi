@@ -644,8 +644,14 @@ pub(super) fn publish(out: &mut Out) -> Option<bool> {
     out.items.push(stories.item());
     if selection != Selection::Anchors {
         let count = out.items.len();
-        let near = selection == Selection::Independent
-            || history::ceiling(&out.items, ordinary, bytes) > limits.max_snapshot_bytes();
+        // Independent blocks may follow commands for content whose parts
+        // could not be imported. Use the batch grammar before testing size.
+        if selection == Selection::Independent
+            && !crate::batch::execute::permits_stories(&out.items[..ordinary])
+        {
+            return Some(false);
+        }
+        let near = !history::fits(&out.items, ordinary, bytes, &|_| false);
         if near || count > limits.max_operations() {
             let mut ranks = vec![0; count];
             ranks[count - 1] = 1;
@@ -667,7 +673,9 @@ pub(super) fn publish(out: &mut Out) -> Option<bool> {
     // again without the stories only makes their number larger.
     let fits = ordinary > limits.max_operations()
         || (ordinary + 1 + even <= limits.max_operations()
-            && history::fits(&out.items, ordinary, bytes));
+            && history::fits(&out.items, ordinary, bytes, &|mode| {
+                history::replays(&out.items, ordinary, mode)
+            }));
     (!fits).then_some(false)
 }
 
