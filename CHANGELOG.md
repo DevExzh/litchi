@@ -921,7 +921,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - `VLOOKUP` and `HLOOKUP` evaluate to `#N/A`, as in Excel, when the value is missing and the column or row number is too large. An error as the value to look for is then returned itself.
-- `LCM` counts a blank cell of an area as 0, and `LOOKUP` returns an error given in place of its lookup vector, as in Excel.
+- `LCM` counts a blank cell of an area of several cells as 0, and `LOOKUP` returns an error given in place of its lookup vector, as in Excel.
 - `SUMIF` and `AVERAGEIF` accept an area to add up that has another size than the area with the criteria. As in Excel, only its first cell counts.
 - XLSX row and column edits are refused when a shape or picture links to a cell that moves, instead of leaving that link at the old cell.
 - Spreadsheet recalculation keeps space-separated numbers and numbers pasted with nonbreaking spaces as text. It also matches Excel on mixed values in conditional aggregates, blank lookup keys, error cells in statistical tests, array `TYPE` and decimal halves in `MROUND`.
