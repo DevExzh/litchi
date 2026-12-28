@@ -441,13 +441,22 @@ impl DocContent {
                 (Slot::EvenPageFooter, &section.footers.even),
             ] {
                 if let Some(blocks) = blocks {
-                    let text = compose_blocks_content(blocks, false, Form::Story);
+                    let mut text = compose_blocks_content(blocks, false, Form::DocCell);
+                    // A written slot ends with an additional guard paragraph.
+                    if blocks.is_empty() {
+                        text.push('\r');
+                    }
+                    text.push('\r');
                     headers_footers.push((index, kind, text));
                 }
             }
         }
         Self {
-            stories: DOC_STORIES.map(|story| compose_story_content(source, story)),
+            stories: DOC_STORIES.map(|story| match story {
+                Story::Main if source.body.is_empty() => "\r".into(), // DOC needs a final paragraph.
+                Story::Main => compose_blocks_content(&source.body, true, Form::DocBody),
+                _ => compose_story_content(source, story),
+            }),
             headers_footers,
             text_boxes: compose_main_textbox_content(source),
             sections: source.sections.len(),
@@ -545,12 +554,7 @@ fn record_text_loss(
     target: String,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
-    // Paragraph and break marks are compared by the shape checks.
-    if source
-        .bytes()
-        .filter(|&b| b != b'\r')
-        .ne(target.bytes().filter(|&b| b != b'\r'))
-    {
+    if source != target {
         recorder.degraded(
             Category::Text,
             Location::Paragraph { story, index: 0 },
@@ -666,6 +670,10 @@ enum Form {
     /// Each story's own text: main-story text boxes are audited as their
     /// own story.
     Story,
+    /// The DOC main story, including table terminators.
+    DocBody,
+    /// A DOC table cell or header has no extra paragraph after its tables.
+    DocCell,
     /// The text as the DOCX writer lays it out: a text box joins the story
     /// at its anchor.
     Written,
@@ -774,7 +782,7 @@ fn append_model_blocks(
                         model::Inline::TextBox { text, .. }
                             if !in_field_code.iter().any(|code| *code) =>
                         {
-                            if main_story && form == Form::Story {
+                            if main_story && form != Form::Written {
                                 // Main-story text boxes are compared through their
                                 // dedicated textbox story below.
                             } else {
@@ -790,10 +798,37 @@ fn append_model_blocks(
                 content.push('\r');
             },
             model::Block::Table(table) => {
+                let doc = matches!(form, Form::DocBody | Form::DocCell);
+                let inner = if doc { Form::DocCell } else { form };
+                let width = if doc {
+                    to_doc::table_columns(table)
+                } else {
+                    None
+                };
                 for row in &table.rows {
                     for cell in &row.cells {
-                        append_model_blocks(&cell.blocks, main_story, form, in_field_code, content);
+                        append_model_blocks(
+                            &cell.blocks,
+                            main_story,
+                            inner,
+                            in_field_code,
+                            content,
+                        );
+                        if doc && cell.blocks.is_empty() {
+                            content.push('\r');
+                        }
                     }
+                    if let Some(width) = width {
+                        // DOC writes one empty paragraph per merged or missing
+                        // cell, then a separate row-end mark.
+                        content.extend(std::iter::repeat_n(
+                            '\r',
+                            1 + width.saturating_sub(row.cells.len()),
+                        ));
+                    }
+                }
+                if form == Form::DocBody && width.is_some() && !table.rows.is_empty() {
+                    content.push('\r');
                 }
             },
         }
@@ -849,6 +884,10 @@ fn append_doc_paragraphs(paragraphs: &[litchi_doc::Paragraph], content: &mut Str
             if let Ok(text) = run.text() {
                 append_doc_text(text, &mut in_field_code, content);
             }
+        }
+        // The run iterator excludes the paragraph or cell mark.
+        if paragraph.content_cp_range() != paragraph.cp_range() {
+            content.push('\r');
         }
     }
 }
@@ -1521,7 +1560,13 @@ mod tests {
 
     #[test]
     fn text_audit_reports_short_drops_and_substitutions() {
-        for (source, target) in [("A", ""), ("😀", ""), ("A", "B")] {
+        for (source, target) in [
+            ("A", ""),
+            ("😀", ""),
+            ("A", "B"),
+            ("One\rTwo\r", "OneTwo\r"),
+            ("A\r\r", "A\r"),
+        ] {
             let options = Options::new();
             let mut recorder = Recorder::new(&options);
             record_text_loss(

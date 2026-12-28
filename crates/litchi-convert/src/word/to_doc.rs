@@ -13,6 +13,7 @@ mod notes;
 /// character come from the run properties.
 pub(super) const SYMBOL_PLACEHOLDER: &str = "(";
 mod tables;
+pub(super) use tables::written_columns as table_columns;
 
 use std::collections::HashMap;
 

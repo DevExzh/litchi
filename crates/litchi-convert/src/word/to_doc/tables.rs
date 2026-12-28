@@ -95,6 +95,11 @@ impl Grid {
     }
 }
 
+pub(in crate::word) fn written_columns(table: &Table) -> Option<usize> {
+    let count = columns(table);
+    (count <= MAX_TABLE_COLUMNS).then_some(count.max(1))
+}
+
 fn columns(table: &Table) -> usize {
     table
         .rows
