@@ -156,6 +156,13 @@ fn preview_data(preview: Option<&Resource>) -> Result<(&str, &str, &[u8])> {
     Ok((extension, &image.content_type, image.data.as_slice()))
 }
 
+fn next_drawing_id(xml: &[u8], count: u32) -> Result<u32> {
+    super::max_shape_reference_id(xml)?
+        .unwrap_or(1)
+        .checked_add(count)
+        .ok_or_else(|| invalid("OLE shape ID overflow"))
+}
+
 impl Edit {
     fn check_embedding(
         &self,
@@ -214,12 +221,7 @@ impl Edit {
         let scene = crate::shape::Scene::read(xml, limits)?;
         // Removal proves uniqueness across the raw tree, including the
         // hidden preview. Keep the frame highest for later visible shapes.
-        let mut highest = 1;
-        let reference = super::visit_shape_ids(xml, |id| highest = highest.max(id), |_| {})?;
-        let shape_id = highest
-            .max(reference.unwrap_or(1))
-            .checked_add(2)
-            .ok_or_else(|| invalid("OLE shape ID overflow"))?;
+        let shape_id = next_drawing_id(xml, 2)?;
         let ordinal = scene
             .roots()
             .filter(|shape| matches!(shape, crate::shape::Shape::Ole(_)))
@@ -427,7 +429,13 @@ impl Edit {
                         + obj.element.start;
                     splice.replace(
                         close..close,
-                        picture_xml((x, y, cx, cy), "", &new_id, 0, Some(conformance)),
+                        picture_xml(
+                            (x, y, cx, cy),
+                            "",
+                            &new_id,
+                            next_drawing_id(xml, 1)?,
+                            Some(conformance),
+                        ),
                     );
                 }
                 changed = true;

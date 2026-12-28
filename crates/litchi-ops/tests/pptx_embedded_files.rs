@@ -465,3 +465,24 @@ fn copying_a_slide_gives_its_native_workbook_an_independent_part() {
     assert_eq!(value(&reopened, "progId"), "Excel.Sheet.8");
     assert_eq!(reopened.query("ole[progId=Package]").unwrap().count(), 1);
 }
+
+#[test]
+fn restored_previews_do_not_reuse_an_existing_drawing_id() {
+    let file = edit_slide(&add(&add(&slide(), TEXT), TEXT), |xml| {
+        let start = xml.find("<p:pic>").unwrap();
+        let end = xml.find("</p:pic>").unwrap() + "</p:pic>".len();
+        xml.replace_range(start..end, "");
+        let start = xml.find("<p:pic>").unwrap();
+        let pos = start + xml[start..].find("cNvPr id=\"").unwrap() + "cNvPr id=\"".len();
+        let len = xml[pos..].find('"').unwrap();
+        xml.replace_range(pos..pos + len, "0");
+    });
+    let next = file
+        .set(
+            OBJECT,
+            Props::from_wire([("src", "data:text/plain;base64,YQ==")]),
+        )
+        .unwrap();
+    let other = next.remove(OBJECT).unwrap();
+    assert_eq!(value(&other, "progId"), "Package");
+}
