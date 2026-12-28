@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- ODS users can anchor pictures and shapes to cells, rotate them, replace or crop images and adjust brightness and contrast. Row and column edits keep drawings with their cells. Pictures inside groups and shapes follow direct pictures and object previews in the numbered list. Dumps preserve picture positions, name omitted grouped pictures and store each shared image once.
 - Pages, Numbers and Keynote report damaged package members through `validate` and `view issues`. Matching assignments preserve package bytes, including Numbers values after type conversion. Cell comments clear independently and JSON views warn once when omitting unreadable chart font sizes.
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
@@ -920,6 +921,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Resizing or hiding a repeated ODS row with standard prefixes keeps its drawings and comments together. Picture edits preserve crops with long image headers. ODS dumps keep cell formatting when pictures exceed the replay limit.
+- Spreadsheet recalculation keeps space-separated numbers and numbers pasted with nonbreaking spaces as text. It also matches Excel on mixed values in conditional aggregates, blank lookup keys, error cells in statistical tests, array `TYPE` and decimal halves in `MROUND`.
 - PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports name each affected frame or control when a sound is omitted and list playback settings such as trim and volume that cannot be preserved.
 - Row and column edits in XLS and XLSX now keep merged cells and references at the last row or column aligned with Excel, and undo restores the original XLS ranges.
 - Removing a DOCX section break preserves inherited headers and footers. Batches edit fields and insert paragraphs faster, keep list numbering on replay and retain valid edits when the final section cannot be removed. Warnings identify blocked text boxes and distinct watermarks.

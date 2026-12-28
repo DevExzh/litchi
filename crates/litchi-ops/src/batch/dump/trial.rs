@@ -298,6 +298,8 @@ fn the_number_of_replays_does_not_grow_with_the_items() {
         FileFormat::Doc,
         #[cfg(feature = "odt")]
         FileFormat::Odt,
+        #[cfg(feature = "ods")]
+        FileFormat::Ods,
         #[cfg(feature = "pptx")]
         FileFormat::Pptx,
         #[cfg(feature = "xlsx")]

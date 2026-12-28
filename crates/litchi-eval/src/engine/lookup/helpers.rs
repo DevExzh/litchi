@@ -4,7 +4,7 @@ use crate::parser::{Expr, RangeRef};
 use litchi_core::sheet::{CellValue, Result};
 
 use super::super::bin_op::arithmetic;
-use super::super::criteria::{text_equal, wildcard_match};
+use super::super::criteria::{excel_pattern, text_equal, wildcard_match};
 use super::super::{
     EvalCtx, FlatRange, ResolvedName, evaluate_expression, flatten_range_expr, to_number,
 };
@@ -69,13 +69,22 @@ pub(super) fn name_error() -> CellValue {
     CellValue::Error("#NAME?".into())
 }
 
+/// Legacy lookups coerce a blank search key to zero. A blank in the
+/// searched range is still a gap. XMATCH and XLOOKUP keep blank keys.
+pub(super) fn legacy_key(value: CellValue) -> CellValue {
+    match value {
+        CellValue::Empty => CellValue::Int(0),
+        other => other,
+    }
+}
+
 /// Decide once per lookup whether the key needs pattern matching.
 pub(super) fn exact_matcher(key: &CellValue, wildcards: bool) -> impl Fn(&CellValue) -> bool {
     let pattern = match key {
-        CellValue::String(s) if wildcards && s.contains(['*', '?', '~']) => Some(s),
+        CellValue::String(s) if wildcards && s.contains(['*', '?', '~']) => Some(excel_pattern(s)),
         _ => None,
     };
-    move |candidate| match pattern {
+    move |candidate| match pattern.as_deref() {
         Some(p) => matches!(candidate, CellValue::String(s) if wildcard_match(p, s)),
         None => values_equal(key, candidate),
     }
@@ -125,7 +134,7 @@ pub(super) fn mode_argument(
     };
     let mode = match evaluate_expression(ctx, current_sheet, expr)? {
         error @ CellValue::Error(_) => return Ok(Mode::Invalid(error)),
-        value => match arithmetic(&value, ctx.is_1904_date_system()) {
+        value => match arithmetic(&value, ctx.into())? {
             Some(n) if n.is_finite() => n.trunc() as i64,
             _ => return Ok(Mode::Invalid(value_error())),
         },

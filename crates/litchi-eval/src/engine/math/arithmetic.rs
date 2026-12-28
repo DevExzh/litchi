@@ -25,7 +25,7 @@ pub(crate) fn eval_abs(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
             .checked_abs()
             .map_or_else(|| CellValue::Float(i.unsigned_abs() as f64), CellValue::Int)),
         other => Ok(
-            match crate::engine::bin_op::arithmetic(&other, ctx.is_1904_date_system()) {
+            match crate::engine::bin_op::arithmetic(&other, ctx.into())? {
                 Some(n) => CellValue::Float(n.abs()),
                 None => CellValue::Error("#VALUE!".into()),
             },
