@@ -67,7 +67,7 @@ pub(super) fn merge_paragraphs(
         }
         let mut last = first;
         let mut target = first;
-        let mut preceding = Vec::new();
+        let mut preceding = Vec::<(usize, R, Boundary)>::new();
         let mut empty_chain = true;
         while let Some(&(revision, start)) = merge.get(&index.elements[last].start) {
             // The move splices have already removed the outgoing runs.

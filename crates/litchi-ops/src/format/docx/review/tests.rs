@@ -805,11 +805,13 @@ fn disappearing_paragraphs_leave_the_following_block_intact() {
             &marker(kind, 2, &format!("<w:r><w:{tag}>gone</w:{tag}></w:r>")),
         );
         for block in [toc, custom] {
-            let body = format!("<w:p/>{gone}{block}<w:p/>");
-            let file = open(&body, false);
-            let result = put(&file, "/revision", "action", action);
-            assert!(doc_xml(&result).contains(&format!("<w:p/>{block}<w:p/>")));
-            assert_eq!(result.query("revision").unwrap().count(), 0);
+            for count in [1, 2] {
+                let body = format!("<w:p/>{}{block}<w:p/>", gone.repeat(count));
+                let file = open(&body, false);
+                let result = put(&file, "/revision", "action", action);
+                assert!(doc_xml(&result).contains(&format!("<w:p/>{block}<w:p/>")));
+                assert_eq!(result.query("revision").unwrap().count(), 0);
+            }
         }
     }
 }
