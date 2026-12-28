@@ -431,12 +431,17 @@ fn ordinary_reports_hide_native_selection_fields() {
                     ),
                     "{name}"
                 );
-                assert!(property.set(), "{name}");
+                assert_eq!(
+                    property.set(),
+                    !matches!(name, "shading.val" | "shading.color"),
+                    "{name}"
+                );
                 assert_eq!(
                     property.add(),
                     matches!(
                         name,
                         "text"
+                            | "fill"
                             | "width"
                             | "nowrap"
                             | "hideMark"

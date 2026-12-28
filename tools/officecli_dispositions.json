@@ -168,7 +168,7 @@
     {"id": "harness-environment", "keys": ["corpus:H1"], "disposition": "out-of-scope", "reason": "the harness replays the scripts with the Python standard library only"},
     {"id": "element-copy", "keys": ["corpus:G2"], "disposition": "deferred", "reason": "copying an element (`add --from`) is not in the priority tiers; cross-document copy is P2"},
     {"id": "tracked-removal", "keys": ["corpus:G4"], "disposition": "deferred", "reason": "revision-tracked removal belongs to tracked-change workflows (priority P2)"},
-    {"id": "corpus-docx-breadth", "keys": ["corpus:docx|*|*|*|*"], "disposition": "deferred", "reason": "DOCX P1/P2 elements and formatting breadth the help schemas do not list"},
+    {"id": "corpus-docx-breadth", "keys": ["corpus:docx|*|*|*|*"], "disposition": "deferred", "reason": "Remaining DOCX example properties include paragraph frames and cell merges that would remove other cells."},
     {"id": "xlsx-combined-sheet-settings", "keys": ["corpus:xlsx|set|sheet|unsupported_property|"], "disposition": "planned", "reason": "Print setup, view settings and layout settings of a worksheet cannot be combined in one command, and fitToPage is read-only."},
     {"id": "xlsx-new-workbook-theme", "keys": ["corpus:xlsx|set|workbook|unsupported_capability|"], "disposition": "planned", "reason": "Theme colors and fonts can be set only in a workbook that has a theme part, which newly created workbooks do not."},
     {"id": "corpus-xlsx-breadth", "keys": ["corpus:xlsx|*|*|*|*"], "disposition": "deferred", "reason": "XLSX P1/P2 elements and formatting breadth the help schemas do not list"},

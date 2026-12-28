@@ -2783,7 +2783,10 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "shd": "shading"
+        }
       }
     },
     {
@@ -3495,8 +3498,20 @@
         },
         "fill": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
+          "get": true
+        },
+        "shading.val": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading.color": {
+          "type": "color",
+          "add": false,
+          "set": false,
           "get": true
         },
         "border.all": {
@@ -3712,7 +3727,11 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "shd": "fill",
+          "shading": "fill"
+        }
       }
     },
     {
@@ -6347,7 +6366,10 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "shd": "shading"
+        }
       }
     },
     {

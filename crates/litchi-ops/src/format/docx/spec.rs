@@ -996,7 +996,7 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("shading.fill", ValueType::Color(ColorContext::Word))),
     crate::registry::Entry::read(PropSpec::new("shading.color", ValueType::Color(ColorContext::Word))),
     write_only("text", ValueType::Text, Setter::RunText),
-    }
+    } aliases { "shd" => "shading" }
 }
 
 // `HyperlinkToNode`, in its order: the link's attributes, then the
@@ -1130,7 +1130,7 @@ const fn cell_set(
 }
 
 #[rustfmt::skip]
-pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 39, 0> = crate::registry::Table::new([
+pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 41, 2> = crate::registry::Table::new([
     read_set_add("width", ValueType::Text, Setter::TableLayout(LayoutKey::CellWidth), Constraint::NotEmpty),
     read_set("valign", ValueType::Token(&VALIGN), Setter::TableLayout(LayoutKey::VerticalAlign), Constraint::None),
     read_set("vmerge", ValueType::Token(&MERGE),Setter::CellVerticalMerge,Constraint::None),
@@ -1144,7 +1144,9 @@ pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 39, 0> = crate::
     writable("nowrap", ValueType::Bool, Setter::CellNoWrap, Constraint::None, true),
     writable("hideMark", ValueType::Bool, Setter::CellHideMark, Constraint::None, true),
     writable("tcFitText", ValueType::Bool, Setter::CellFit, Constraint::None, true),
-    cell_set("fill", ValueType::Color(ColorContext::Word), Setter::ParagraphShadingFill, Constraint::None),
+    writable("fill", ValueType::Color(ColorContext::Word), Setter::ParagraphShadingFill, Constraint::None, true),
+    crate::registry::Entry::read(PropSpec::new("shading.val", ValueType::Text)),
+    crate::registry::Entry::read(PropSpec::new("shading.color", ValueType::Color(ColorContext::Word))),
     writable("border.all", ValueType::Text, Setter::TableBorderAll, Constraint::NotEmpty, true),
     cell_set("border.top", ValueType::Text, Setter::TableBorderTop, Constraint::NotEmpty),
     cell_set("border.left", ValueType::Text, Setter::TableBorderLeft, Constraint::NotEmpty),
@@ -1170,7 +1172,10 @@ pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 39, 0> = crate::
     write_set("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty),
     write_set("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
     write_only("text", ValueType::Text, Setter::CellText),
-], []);
+], [
+    crate::registry::Alias { name: "shd", entry: 13 },
+    crate::registry::Alias { name: "shading", entry: 13 },
+]);
 
 pub(crate) static CELL_PROPS: &[PropSpec] = &CELL_REGISTRY.readable();
 

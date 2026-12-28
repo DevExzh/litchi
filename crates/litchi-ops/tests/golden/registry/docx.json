@@ -2998,6 +2998,9 @@
         },
         "shading": {
           "type": "string",
+          "aliases": [
+            "shd"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -3249,7 +3252,10 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "shd": "shading"
+        }
       }
     },
     {
@@ -4133,10 +4139,27 @@
         },
         "fill": {
           "type": "color",
+          "aliases": [
+            "shd",
+            "shading"
+          ],
           "colorContext": "word",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
+          "get": true
+        },
+        "shading.val": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
           "get": true
         },
         "border.all": {
@@ -4444,7 +4467,11 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "shd": "fill",
+          "shading": "fill"
+        }
       }
     },
     {
@@ -7059,6 +7086,9 @@
         },
         "shading": {
           "type": "string",
+          "aliases": [
+            "shd"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -7584,7 +7614,10 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "shd": "shading"
+        }
       }
     },
     {
