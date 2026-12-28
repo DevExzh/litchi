@@ -538,7 +538,7 @@ fn style_properties(
         if !is_element(span, STYLE, "style") {
             continue;
         }
-        if attribute(xml, span, b"style:family")
+        if attributes::field(xml, spans, index, "style:family")
             .ok()
             .flatten()
             .as_deref()
@@ -546,7 +546,10 @@ fn style_properties(
         {
             continue;
         }
-        let Some(name) = attribute(xml, span, b"style:name").ok().flatten() else {
+        let Some(name) = attributes::field(xml, spans, index, "style:name")
+            .ok()
+            .flatten()
+        else {
             continue;
         };
         let tags: String = drawing::direct(spans, index, STYLE, properties)
@@ -689,7 +692,7 @@ fn read_spans(
     for run in row_runs(xml, spans, table)? {
         if breaks(
             &row_styles,
-            attribute(xml, &spans[run.span], b"table:style-name")?,
+            attributes::field(xml, spans, run.span, "table:style-name")?,
         ) {
             out.row_breaks
                 .extend(run.first..run.first.saturating_add(run.repeat.min(1_024)));
@@ -698,7 +701,7 @@ fn read_spans(
     for run in column_runs(xml, spans, table)? {
         if breaks(
             &column_styles,
-            attribute(xml, &spans[run.span], b"table:style-name")?,
+            attributes::field(xml, spans, run.span, "table:style-name")?,
         ) {
             out.column_breaks
                 .extend(run.first..run.first.saturating_add(run.repeat.min(1_024)));
@@ -2644,7 +2647,8 @@ pub(crate) fn set_breaks(
         return Ok(source.to_vec());
     }
     // A derived style per (base, break) pair, reusing an equal one.
-    let (_, names) = automatic_styles(&xml, &spans);
+    let (container, names) = automatic_styles(&xml, &spans);
+    let unbound = !root_namespace_declared(&xml, "table");
     let mut created: BTreeMap<(Option<String>, bool), String> = BTreeMap::new();
     let mut new_styles = String::new();
     let mut next = 1u32;
@@ -2657,6 +2661,17 @@ pub(crate) fn set_breaks(
             .and_then(|name| styles.get(name))
             .cloned()
             .unwrap_or_default();
+        // This writer copies properties into a new canonical style. Do
+        // not enable a formerly unbound run edit if that copy would
+        // discard the layout or rely on a locally bound style prefix.
+        if base.is_some()
+            && unbound
+            && (base_tag.is_empty()
+                || attributes::scope(&xml, &spans, container.unwrap_or(0))?.prefix(STYLE)
+                    != Some("style"))
+        {
+            return invalid("unbound ODS prefix 'table'");
+        }
         let mut attributes: Vec<(String, String)> = if base_tag.is_empty() {
             Vec::new()
         } else {
@@ -2788,9 +2803,9 @@ fn drop_unreferenced_break_styles(source: &[u8], max_output: usize) -> Result<Ve
     };
     let mut candidates = BTreeMap::new();
     for i in children(&spans, container, STYLE, "style") {
-        if let Some(name) = attribute(&xml, &spans[i], b"style:name")?
+        if let Some(name) = attributes::field(&xml, &spans, i, "style:name")?
             && name.starts_with(LITCHI_BREAK_STYLE)
-            && attribute(&xml, &spans[i], b"style:display-name")?.is_none()
+            && attributes::field(&xml, &spans, i, "style:display-name")?.is_none()
         {
             candidates.insert(name, i);
         }

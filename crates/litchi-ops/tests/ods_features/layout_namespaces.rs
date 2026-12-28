@@ -191,3 +191,44 @@ fn an_existing_filter_keeps_its_range_and_name_under_a_rebinding() {
     assert!(xml.contains(r#"t:name="Sales""#) && xml.contains("table:target-range-address='keep'"));
     assert_eq!(super::prop(&file, path, "range").as_deref(), Some("A1:B3"));
 }
+#[test]
+fn page_breaks_cannot_drop_locally_rebound_dimensions() {
+    let xml = format!(
+        r#"<o:document-content xmlns:o="{OFFICENS}" xmlns:t="{TABLENS}" xmlns:s="{STYLENS}" o:version="1.3"><o:automatic-styles>
+<s:style xmlns:style="urn:foreign" s:name="r" s:family="table-row"><s:table-row-properties s:row-height="1cm"/></s:style>
+<s:style xmlns:style="urn:foreign" s:name="c" s:family="table-column"><s:table-column-properties s:column-width="2cm"/></s:style>
+</o:automatic-styles><o:body><o:spreadsheet><t:table t:name="S"><t:table-column xmlns:table="urn:foreign" t:number-columns-repeated="5" t:style-name="c"/><t:table-row xmlns:table="urn:foreign" t:number-rows-repeated="3" t:style-name="r"><t:table-cell/></t:table-row></t:table></o:spreadsheet></o:body></o:document-content>"#
+    );
+    let file = packed(&xml).must();
+    for (kind, key) in [("rowbreak", "row"), ("colbreak", "col")] {
+        let error = file
+            .add("/S", super::NewNode::wire(kind).prop(Key::wire(key), 2))
+            .err()
+            .expect("cannot safely copy the original layout");
+        assert!(
+            error.message().contains("unbound ODS prefix 'table'"),
+            "{error}"
+        );
+        assert_eq!(part(&file, "content.xml"), xml);
+    }
+}
+
+#[test]
+fn existing_breaks_on_aliased_runs_stay_in_the_plan() {
+    let xml = format!(
+        r#"<o:document-content xmlns:o="{OFFICENS}" xmlns:t="{TABLENS}" xmlns:style="{STYLENS}" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" o:version="1.3"><o:automatic-styles>
+<style:style style:name="r" style:family="table-row"><style:table-row-properties style:row-height="1cm" fo:break-before="page"/></style:style>
+</o:automatic-styles><o:body><o:spreadsheet><t:table t:name="S"><t:table-row t:number-rows-repeated="3"><t:table-cell/></t:table-row><t:table-row t:style-name="r"><t:table-cell/></t:table-row></t:table></o:spreadsheet></o:body></o:document-content>"#
+    );
+    let file = packed(&xml).must();
+    assert_eq!(file.query("rowbreak").must().count(), 1);
+    let changed = file
+        .add(
+            "/S",
+            super::NewNode::wire("rowbreak").prop(Key::wire("row"), 2),
+        )
+        .must()
+        .file;
+    assert_eq!(changed.query("rowbreak").must().count(), 2);
+    assert!(part(&changed, "content.xml").contains(r#"t:style-name="r""#));
+}
