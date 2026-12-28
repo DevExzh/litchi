@@ -266,3 +266,14 @@ fn preset_matches_marker_edges_as_well_as_fills() {
         }
     }
 }
+
+#[test]
+fn preset_reads_a_common_ring_palette_even_over_previous_series_colors() {
+    let node = chart("doughnut").prop(Key::wire("colors"), "FFFFFF,000000");
+    let source = ok(workbook().add("/Sheet1", node)).file;
+    let result = ok(source.set(FIRST, Props::from_wire([("preset", "corporate")])));
+    assert_eq!(
+        prop(&result, FIRST, "colors").as_deref(),
+        Some("2E75B6,44546A,4472C4")
+    );
+}

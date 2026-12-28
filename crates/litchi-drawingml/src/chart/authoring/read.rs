@@ -273,7 +273,29 @@ fn of_chart(chart: &Chart, header: &Header) -> Result<Spec> {
         };
         spec.categories = categories;
     }
-    let single_pie = matches!(variant.kind, Kind::Pie | Kind::Doughnut) && series_list.len() == 1;
+    // Matching point fills across rings take precedence over old series
+    // fills. Different ring palettes have no single chart-level value.
+    if matches!(variant.kind, Kind::Pie | Kind::Doughnut)
+        && let Some(((first, _), others)) = series_list.split_first()
+        && !first.data_points.is_empty()
+        && others.iter().all(|(ring, _)| {
+            ring.data_points.len() == first.data_points.len()
+                && ring
+                    .data_points
+                    .iter()
+                    .zip(&first.data_points)
+                    .all(|(a, b)| a.index == b.index && a.shape_properties == b.shape_properties)
+        })
+    {
+        appearance.colors = first
+            .data_points
+            .iter()
+            .filter_map(|point| shape_color(point.shape_properties.as_ref()))
+            .collect();
+        if !others.is_empty() && !appearance.colors.is_empty() {
+            spec.use_slice_palette();
+        }
+    }
     for (series, _) in &series_list {
         let values = series
             .values
@@ -287,13 +309,6 @@ fn of_chart(chart: &Chart, header: &Header) -> Result<Spec> {
         );
         if let Some(color) = shape_color(series.color_properties()) {
             built = built.with_color(color);
-        }
-        if single_pie && !series.data_points.is_empty() {
-            appearance.colors = series
-                .data_points
-                .iter()
-                .filter_map(|point| shape_color(point.shape_properties.as_ref()))
-                .collect();
         }
         if series.smooth {
             appearance.smooth = Some(true);
