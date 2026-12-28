@@ -52,6 +52,11 @@ impl ParagraphLayouts {
                     return Ok(changed);
                 }
                 direct.publish_direct(inner)?;
+                // Many changed texts would each rewrite the page list. The
+                // group writes them once.
+                if direct.is_divided() {
+                    return self.set_with_style(position, None, values);
+                }
             }
             self.edit.set_paragraph_values(position, values)?;
             return Ok(self.edit.changes()?.len() != before);
