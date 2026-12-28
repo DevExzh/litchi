@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX pivot slicers support creation, editing, removal and replay with their source pivot. New slicers follow the pivot’s filter and item order.
+- XLSX pivot slicers follow their pivot’s filter and item order. You can add, edit, remove and replay them with their source pivot.
 - XLSX extended charts support chart and plot fills and borders, title formatting on existing Excel charts, and dump replay for reproducible charts with inline data.
 - DOCX and PPTX pictures report the embedded image’s content type and byte size. DOCX also reports the drawing ID. PPTX identifies pictures, audio and video, and reports clip details separately from the poster image.
 - XLS cell formulas can reference other sheets, use workbook and sheet names, and call newer Excel functions such as `SUMIFS`, `IFERROR`, `TEXTJOIN`, `XLOOKUP` and `EOMONTH`. Dumps keep stored values when a formula cannot be replayed.
