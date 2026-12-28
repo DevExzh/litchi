@@ -63,14 +63,7 @@ pub(super) fn patch(
     let property = change.property();
     let f = &mut change.format;
     if let Some(old) = original.extended_settings() {
-        for (area, before) in [(&mut f.chart, &old.chart), (&mut f.plot, &old.plot)] {
-            if area.fill == before.fill {
-                area.fill = None;
-            }
-            if area.border == before.border {
-                area.border = None;
-            }
-        }
+        old.retain_area_changes(&mut f.chart, &mut f.plot);
         let title = &old.text.title;
         if f.title.name == title.name {
             f.title.name = None;

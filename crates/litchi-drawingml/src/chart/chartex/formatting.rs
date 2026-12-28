@@ -149,7 +149,7 @@ fn run_font(run: &Node, defaults: Option<&Node>) -> Font {
         run.drawing_child(name)
             .or_else(|| defaults?.drawing_child(name))
     };
-    let color = child("solidFill").and_then(super::area::color);
+    let color = child("solidFill").and_then(super::area::plain_color);
     Font {
         size: attr("sz").and_then(|v| TextSize::new(v.parse().ok()?).ok()),
         bold: attr("b").map(|v| matches!(v, "1" | "true")),

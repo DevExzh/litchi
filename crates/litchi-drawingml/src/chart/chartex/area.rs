@@ -14,6 +14,32 @@ pub struct Settings {
     pub chart: Area,
     /// The plot within the axes.
     pub plot: Area,
+    adjusted: [Adjusted; 2],
+}
+
+// The public fill and border strings project only base colours. A write
+// of that string removes any transforms and restores regular gradient stops.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Adjusted {
+    fill: bool,
+    border: bool,
+}
+
+impl Settings {
+    /// Drop assignments that exactly match the stored chart and plot paints.
+    pub fn retain_area_changes(&self, chart: &mut Area, plot: &mut Area) {
+        for ((area, stored), adjusted) in [(chart, &self.chart), (plot, &self.plot)]
+            .into_iter()
+            .zip(self.adjusted)
+        {
+            if !adjusted.fill && area.fill == stored.fill {
+                area.fill = None;
+            }
+            if !adjusted.border && area.border == stored.border {
+                area.border = None;
+            }
+        }
+    }
 }
 
 impl Spec {
@@ -71,45 +97,67 @@ pub(super) fn write(xml: &mut BoundedXml, area: &Area) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn color(node: &Node) -> Option<Color> {
-    if let Some(rgb) = node.drawing_child("srgbClr") {
-        return Rgb::parse(rgb.attribute("val")?).ok().map(Color::Rgb);
-    }
-    Scheme::from_token(node.drawing_child("schemeClr")?.attribute("val")?).map(Color::Scheme)
+pub(super) fn plain_color(node: &Node) -> Option<Color> {
+    let mut adjusted = false;
+    let color = color(node, &mut adjusted)?;
+    (!adjusted).then_some(color)
 }
 
-fn fill(shape: &Node) -> Option<Fill> {
+fn color(node: &Node, adjusted: &mut bool) -> Option<Color> {
+    let clr = node
+        .drawing_child("srgbClr")
+        .or_else(|| node.drawing_child("schemeClr"))?;
+    *adjusted |= !clr.children.is_empty();
+    let value = clr.attribute("val")?;
+    if clr.name == "srgbClr" {
+        Rgb::parse(value).ok().map(Color::Rgb)
+    } else {
+        Scheme::from_token(value).map(Color::Scheme)
+    }
+}
+
+fn fill(shape: &Node, adjusted: &mut bool) -> Option<Fill> {
     if shape.drawing_child("noFill").is_some() {
         return Some(Fill::None);
     }
     if let Some(solid) = shape.drawing_child("solidFill") {
-        return color(solid).map(Fill::Solid);
+        return color(solid, adjusted).map(Fill::Solid);
     }
     let gradient = shape.drawing_child("gradFill")?;
-    let angle = gradient
-        .drawing_child("lin")?
-        .attribute("ang")
-        .unwrap_or("0")
-        .parse::<u32>()
-        .ok()?;
-    let colors = gradient
+    let linear = gradient.drawing_child("lin")?;
+    let angle = linear.attribute("ang").unwrap_or("0").parse::<u32>().ok()?;
+    *adjusted |= angle >= 21_600_000
+        || !angle.is_multiple_of(60_000)
+        || !matches!(linear.attribute("scaled"), Some("1" | "true"))
+        || gradient.drawing_child("path").is_some()
+        || gradient.drawing_child("tileRect").is_some()
+        || gradient.attribute("flip").is_some_and(|v| v != "none");
+    let stops = gradient
         .drawing_child("gsLst")?
         .children
         .iter()
         .filter(|n| n.drawing && n.name == "gs")
-        .take(257)
-        .map(color)
-        .collect::<Option<Vec<_>>>()?;
-    (2..=256)
-        .contains(&colors.len())
-        .then_some(Fill::Linear(colors, ((angle / 60_000) % 360) as u16))
+        .take(257);
+    let count = stops.clone().count();
+    if !(2..=256).contains(&count) {
+        return None;
+    }
+    let mut colors = Vec::with_capacity(count);
+    for (i, stop) in stops.enumerate() {
+        let position = stop
+            .attribute("pos")
+            .and_then(|v| crate::lexical::percentage_in(v, 0, 100_000).ok());
+        *adjusted |= position != Some((i * 100_000 / (count - 1)) as i32);
+        colors.push(color(stop, adjusted)?);
+    }
+    Some(Fill::Linear(colors, ((angle / 60_000) % 360) as u16))
 }
 
-fn border(line: &Node) -> Option<Option<Border>> {
+fn border(line: &Node, adjusted: &mut bool) -> Option<Option<Border>> {
     if line.drawing_child("noFill").is_some() {
         return Some(None);
     }
-    let color = color(line.drawing_child("solidFill")?)?;
+    let color = color(line.drawing_child("solidFill")?, adjusted)?;
     let width = line.attribute("w").unwrap_or("9525").parse().ok()?;
     let dash = line
         .drawing_child("prstDash")
@@ -118,14 +166,18 @@ fn border(line: &Node) -> Option<Option<Border>> {
 }
 
 pub(super) fn read(spec: &mut Spec, root: &Node, region: &Node) {
-    let paint = |shape: &Node| Area {
-        fill: fill(shape),
-        border: shape.drawing_child("ln").and_then(border),
+    let paint = |shape: &Node, adjusted: &mut Adjusted| Area {
+        fill: fill(shape, &mut adjusted.fill),
+        border: shape
+            .drawing_child("ln")
+            .and_then(|line| border(line, &mut adjusted.border)),
     };
     if let Some(shape) = root.child("spPr") {
-        spec.extended_settings_mut().chart = paint(shape);
+        let settings = spec.extended_settings_mut();
+        settings.chart = paint(shape, &mut settings.adjusted[0]);
     }
     if let Some(shape) = region.child("plotSurface").and_then(|s| s.child("spPr")) {
-        spec.extended_settings_mut().plot = paint(shape);
+        let settings = spec.extended_settings_mut();
+        settings.plot = paint(shape, &mut settings.adjusted[1]);
     }
 }
