@@ -6,6 +6,7 @@ use super::{
 use crate::format::xlsb::{
     projection,
     setup::{TABLE, fit_dimensions},
+    spec::print,
     write::SheetTarget,
 };
 use xlsb::{Margins, sheet::FeatureSet};
@@ -33,9 +34,7 @@ impl Layout {
                     layout.fit = Some(None);
                 },
                 (9, Arg::Text(text)) => {
-                    layout.fit = Some(Some(
-                        crate::format::xlsb::print::fit(&text).ok_or_else(bad)?,
-                    ));
+                    layout.fit = Some(Some(print::fit(&text).ok_or_else(bad)?));
                 },
                 _ => return Err(invalid(name, "invalid worksheet layout value")),
             }
