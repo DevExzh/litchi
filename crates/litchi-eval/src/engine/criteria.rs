@@ -2,6 +2,9 @@ use litchi_core::sheet::CellValue;
 
 use super::{to_number, to_text};
 
+mod condition;
+pub(super) use condition::Condition;
+
 pub(crate) enum CriteriaOperator {
     Eq,
     Ne,
@@ -21,10 +24,9 @@ pub(crate) struct Criteria {
     pub(crate) rhs: CriteriaValue,
 }
 
-pub(crate) fn parse_criteria(spec: &str) -> Option<Criteria> {
-    let s = spec.trim();
+fn split_operator(s: &str) -> (CriteriaOperator, &str) {
     // Operators are ASCII, so prefix stripping never splits a character.
-    let (op, rest) = if let Some(rest) = s.strip_prefix(">=") {
+    if let Some(rest) = s.strip_prefix(">=") {
         (CriteriaOperator::Ge, rest)
     } else if let Some(rest) = s.strip_prefix("<=") {
         (CriteriaOperator::Le, rest)
@@ -38,8 +40,12 @@ pub(crate) fn parse_criteria(spec: &str) -> Option<Criteria> {
         (CriteriaOperator::Eq, rest)
     } else {
         (CriteriaOperator::Eq, s)
-    };
+    }
+}
 
+pub(crate) fn parse_criteria(spec: &str) -> Option<Criteria> {
+    let s = spec.trim();
+    let (op, rest) = split_operator(s);
     let rhs_str = rest.trim();
     if rhs_str.is_empty() {
         return Some(Criteria {
@@ -74,6 +80,42 @@ pub(super) fn fold_char(c: char) -> char {
     single(c.to_uppercase())
         .and_then(|upper| single(upper.to_lowercase()))
         .unwrap_or(c)
+}
+
+/// Excel sorts punctuation before digits and letters, with arithmetic
+/// comparison symbols at the end of the punctuation group.
+pub(super) fn text_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    fn key(c: char) -> (u8, char) {
+        let group = match c {
+            '+' | '<' | '=' | '>' => 1,
+            c if c.is_ascii_punctuation() || c.is_ascii_whitespace() => 0,
+            _ => 2,
+        };
+        (group, fold_char(c))
+    }
+    a.chars().map(key).cmp(b.chars().map(key))
+}
+
+/// In Excel patterns a tilde quotes the next character and a trailing
+/// tilde is ignored. Keep the escapes understood by the shared matcher.
+pub(super) fn excel_pattern(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains('~') {
+        return s.into();
+    }
+    let mut pattern = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '~' {
+            let Some(literal) = chars.next() else { break };
+            if matches!(literal, '*' | '?' | '~') {
+                pattern.push('~');
+            }
+            pattern.push(literal);
+        } else {
+            pattern.push(c);
+        }
+    }
+    pattern.into()
 }
 
 pub(super) fn text_equal(a: &str, b: &str) -> bool {
