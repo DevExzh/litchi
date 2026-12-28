@@ -5,13 +5,12 @@ use quick_xml::events::Event;
 use std::io::Cursor;
 
 pub(super) fn variants(
-    input: &[u8],
+    mut package: OpcPackage,
     part: &str,
     local: &str,
     key: &str,
     value: &str,
 ) -> [String; 3] {
-    let mut package = OpcPackage::from_bytes(input, Default::default()).unwrap();
     let name = PackURI::new(format!("/{part}")).unwrap();
     let xml = package.get_part(&name).unwrap().blob_arc();
     let origin = litchi_core::xml::ReaderOrigin::of(xml.as_slice());

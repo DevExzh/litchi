@@ -34,6 +34,21 @@ const fn character_color(color: CharacterColor) -> Option<RGBColor> {
     }
 }
 
+impl super::Reader<'_, '_, '_> {
+    /// Keep the same style inheritance for ordinary runs and paragraph marks.
+    pub(super) fn direct_format(&mut self, paragraph: u16, chp: &CharacterProperties) -> RunProps {
+        let own = run_props(chp, &*self);
+        let mut props = match self.run_bases.get(&(paragraph, chp.style_index)) {
+            Some(base) => own.minus(base),
+            None => own.minus(&self.run_base(paragraph, chp.style_index)),
+        };
+        props.style = chp
+            .style_index
+            .and_then(|index| self.styles.get(&index).copied());
+        props
+    }
+}
+
 /// The model value of a DOC character property set.
 pub(super) fn run_props(chp: &CharacterProperties, fonts: &dyn FontNames) -> RunProps {
     let mut props = RunProps {

@@ -33,6 +33,26 @@ except ImportError:  # imported as part of the `tools.gate` package
 GIB = 1024**3
 MIN_FREE_GB = 150
 
+# Assign whole batches so the split and unsplit plans run identical commands.
+# The first matching group wins at a batch boundary. Keep the expensive PPTX
+# corpus comparisons separate from the remaining slide tests even when a
+# new target shifts the alphabetical batches.
+TEST_GROUPS = {
+    'corpus': ('corpus', 'pptx_projection', 'pptx_property', 'pptx_read', 'pptx_report'),
+    'slides': ('ppt', 'odp', 'slide', 'shape'),
+    'word': ('doc', 'odt', 'rtf'),
+    'sheets': ('xls', 'ods', 'sheet', 'query', 'cell', 'chart', 'formula', 'numbers'),
+}
+
+
+def test_group(command):
+    _, arguments = command
+    names = [name for flag, name in zip(arguments, arguments[1:]) if flag == '--test']
+    for group, prefixes in TEST_GROUPS.items():
+        if any(name.startswith(prefixes) for name in names):
+            return group
+    return 'other'
+
 
 def plan(packages, selection, enabled_features, chunk_size, lib_tests_only):
     """Keep Cargo's package and feature selection fixed across all batches."""
@@ -80,12 +100,15 @@ def select(commands, part, partition):
     """Keep the commands of one part and, within it, of one partition.
 
     The `--lib` command belongs to part `lib`; every other command belongs to
-    part `tests`. A partition K/N applies to the non-`--lib` commands only and
-    keeps the i-th of them when i % N == K - 1.
+    part `tests`. The named groups divide `tests` by target prefix. A partition
+    K/N keeps the i-th non-`--lib` command of the part when i % N == K - 1.
     """
     index, count = partition
     lib = [command for command in commands if is_lib_command(command)]
     others = [command for command in commands if not is_lib_command(command)]
+    if part in TEST_GROUPS or part == 'other':
+        others = [command for command in others if test_group(command) == part]
+        part = 'tests'
     others = [command for position, command in enumerate(others) if position % count == index - 1]
     return [*(lib if part in ('all', 'lib') else []), *(others if part in ('all', 'tests') else [])]
 
@@ -175,8 +198,8 @@ def main():
     parser.add_argument('--lib-tests', action='store_true',
                         help='run the targets selected by cargo test --lib --tests')
     parser.add_argument('--chunk-size', type=int, default=8)
-    parser.add_argument('--part', choices=('all', 'lib', 'tests'), default='all',
-                        help='lib: only the --lib command; tests: every other command')
+    parser.add_argument('--part', choices=('all', 'lib', 'tests', *TEST_GROUPS, 'other'), default='all',
+                        help='lib selects --lib, tests selects all other commands or choose one test group')
     parser.add_argument('--partition', type=parse_partition, default=(1, 1), metavar='K/N',
                         help='of the commands other than --lib, keep the i-th when i %% N == K - 1')
     parser.add_argument('--plan', action='store_true',

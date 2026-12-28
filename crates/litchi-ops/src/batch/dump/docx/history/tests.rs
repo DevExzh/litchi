@@ -280,3 +280,31 @@ fn mixed_stories_need_only_the_uncertain_best_effort_replay() {
     assert_eq!(REPLAYS.get(), 1);
     assert_eq!(items.last().unwrap().command, "import");
 }
+
+#[test]
+fn one_frame_beside_plain_paragraphs_needs_no_trial() {
+    use crate::tests::{content_type, minimal_ooxml};
+    let run = format!("<w:r><w:t>{}</w:t></w:r>", "x".repeat(50));
+    let plain = format!("<w:p>{run}</w:p>").repeat(700);
+    let xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:framePr w:w="4320" w:h="720" w:x="120" w:y="60" w:hAnchor="margin" w:vAnchor="text" w:hSpace="180" w:vSpace="180" w:wrap="around"/></w:pPr>{run}</w:p>{plain}</w:body></w:document>"#
+    );
+    let file = crate::open_bytes(minimal_ooxml(
+        "word/document.xml",
+        content_type::DOCX,
+        xml.as_bytes(),
+        None,
+    ))
+    .unwrap();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter_map(|item| item.props.as_ref())
+            .filter(|p| p.get(crate::Key::wire("framePr.w")).is_some())
+            .count(),
+        1
+    );
+}

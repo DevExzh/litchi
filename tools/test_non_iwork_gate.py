@@ -324,7 +324,7 @@ def metadata_fixture() -> dict[str, object]:
                     "src_path": str(package_root / f"tests/{test}.rs"),
                     "test": True,
                 }
-                for test in ("doc_fixture", "ppt_fixture")
+                for test in ("doc_fixture", "xls_fixture", "ppt_fixture")
             ]
         if name == "litchi-py":
             raw["dependencies"] = [
@@ -2458,15 +2458,22 @@ class NonIworkGateTests(unittest.TestCase):
                     self.assertEqual(sorted(shards), gate.shard_names(lane))
                     self.assertEqual(len(shards), len(set(shards)))
                     self.assertIn("      fail-fast: false\n", body)
+                    self.assertIn(f"shared-key: {name}\n", body)
+                    self.assertEqual(
+                        re.findall(r"save-if: .*&& matrix.shard == '([^']+)' }}", body),
+                        ["ops" if lane == "iwork" else "facade"],
+                    )
                 else:
                     self.assertEqual(shards, [])
                 for value in shards or [None]:
                     for step_name, step in steps:
-                        skipped = re.search(r"if: matrix\.shard != '([^']+)'", step)
-                        if skipped and skipped.group(1) == value:
-                            self.assertIn(value, gate.SPLIT_SHARDS[lane])
-                            self.assertIn(" doc-tests\n", step + "\n")
-                            continue
+                        if lane == "iwork" and " doc-tests\n" in step + "\n":
+                            self.assertIn("if: ${{ !startsWith(matrix.shard, 'ops-') }}", step)
+                            self.assertEqual(
+                                value.startswith("ops-"), value in gate.SPLIT_SHARDS[lane]
+                            )
+                            if value in gate.SPLIT_SHARDS[lane]:
+                                continue
                         for invocation in gate_invocations(step):
                             if value is not None:
                                 invocation = [
@@ -2837,8 +2844,10 @@ class NonIworkGateTests(unittest.TestCase):
                 gate.command_specs("cargo", self.plan, "lib-tests", lane="iwork")
 
     def _plan_with_split_tests(self) -> gate.WorkspacePlan:
-        names = [f"doc_{index:02}" for index in range(35)]
+        names = [f"other_{index:02}" for index in range(35)]
         names += [f"pptx_{index:02}" for index in range(40)]
+        formats = ("docx", "odt", "rtf", "xlsb", "xlsx", "ods")
+        names += [f"{fmt}_new" for fmt in formats]
         return self._plan_with_targets(
             "litchi-ops", [self._fixture_target("litchi-ops", name, "test") for name in names]
         )
@@ -2863,7 +2872,11 @@ class NonIworkGateTests(unittest.TestCase):
         plan = self._plan_with_split_tests()
         scopes, every_test = selected(None)
         self.assertEqual(
-            scopes, ["lib", "tests-1", "tests-2", "ops-slides-1", "ops-slides-2"]
+            scopes,
+            [
+                "lib", "tests-1", "tests-2", "ops-word-1", "ops-sheets-1",
+                "ops-slides-1", "ops-slides-2",
+            ],
         )
         package_tests = [
             target.name
@@ -2873,18 +2886,35 @@ class NonIworkGateTests(unittest.TestCase):
         self.assertEqual(sorted(every_test), sorted(package_tests))
         scopes, rest = selected("ops")
         self.assertEqual(scopes, ["lib", "tests-1", "tests-2"])
-        self.assertFalse([name for name in rest if name.startswith("ppt")])
+        self.assertTrue(all(name.startswith("other_") for name in rest))
+        scopes, word = selected("ops-word")
+        self.assertEqual(scopes, ["ops-word-1"])
+        self.assertEqual(word, ["doc_fixture", "docx_new", "odt_new", "rtf_new"])
+        scopes, sheets = selected("ops-sheets")
+        self.assertEqual(scopes, ["ops-sheets-1"])
+        self.assertEqual(sheets, ["ods_new", "xls_fixture", "xlsb_new", "xlsx_new"])
         scopes, slides = selected("ops-slides")
         self.assertEqual(scopes, ["ops-slides-1", "ops-slides-2"])
-        self.assertEqual(rest + slides, every_test)
+        self.assertTrue(all(name.startswith("ppt") for name in slides))
+        self.assertEqual(rest + word + sheets + slides, every_test)
 
-        with self.assertRaisesRegex(gate.GateError, "no documentation tests"):
-            gate.command_specs("cargo", plan, "doc-tests", lane="iwork", shard="ops-slides")
-        unused = {"ops-slides": gate.SplitShard("litchi-ops", "unused")}
+        for shard in gate.SPLIT_SHARDS["iwork"]:
+            with self.assertRaisesRegex(gate.GateError, "no documentation tests"):
+                gate.command_specs("cargo", plan, "doc-tests", lane="iwork", shard=shard)
+        unused = {"ops-slides": gate.SplitShard("litchi-ops", ("unused",))}
         with mock.patch.dict(gate.SPLIT_SHARDS, {"iwork": unused}):
             for shard in (None, "ops", "ops-slides"):
                 with self.assertRaisesRegex(gate.GateError, "selects no test"):
                     selected(shard)
+
+        for prefix in ("", "doc", "docx", "do"):
+            splits = {
+                **gate.SPLIT_SHARDS["iwork"],
+                "extra": gate.SplitShard("litchi-ops", (prefix,)),
+            }
+            with mock.patch.dict(gate.SPLIT_SHARDS, {"iwork": splits}):
+                with self.assertRaisesRegex(gate.GateError, "empty or overlapping"):
+                    selected("ops")
 
     def test_shard_is_rejected_outside_test_modes(self) -> None:
         for argv in (

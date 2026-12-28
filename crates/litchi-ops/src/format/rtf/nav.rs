@@ -661,6 +661,7 @@ pub(super) fn text_box_node<'f>(
 
 impl<'f> Inspect<'f> for Nav<'f> {
     const SPEC: &'static FormatSpec<Kind> = &SPEC;
+    const EXPLICIT_ONLY: &'static [Kind] = &[Kind::Document];
     const TOP: &'static [Kind] = &[Kind::Body];
 
     fn kind(&self, node: &Node<'f>) -> Kind {
@@ -695,7 +696,7 @@ impl<'f> Inspect<'f> for Nav<'f> {
             Kind::Comments => PathStep::new("comments"),
             Kind::Styles => PathStep::new("styles"),
             Kind::Numbering => PathStep::new("numbering"),
-            Kind::Document => PathStep::new("document"),
+            Kind::Document => return Ok(()),
             _ => node.last_step().unwrap_or_else(|| {
                 PathStep::at(crate::path::navigate::ElementKind::name(kind), ordinal)
             }),
