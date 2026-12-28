@@ -34,6 +34,8 @@ pub enum TableValue {
     NoWrap(bool),
     /// Cell width or preferred table width.
     Width(i16),
+    /// Preferred table width in fiftieths of a percent.
+    PercentWidth(i16),
     /// Cell margins or row defaults.
     Padding(u8, i16),
     /// Cell or table borders.
@@ -309,6 +311,7 @@ fn same_value(
         V::Indent(i) => tap.preferred_indent == Some(twips(i)),
         V::CellSpacing(n) => tap.cell_spacing.map_or(0, |v| i32::from(v.width)) == i32::from(n),
         V::Width(w) if w > 0 => width_is(tap, None, w),
+        V::PercentWidth(w) => tap.preferred_width == Some(width::percentage(w)),
         V::Columns(ref widths) if widths.len() == tap.cell_count => tap
             .cell_boundaries
             .windows(2)
@@ -356,6 +359,7 @@ fn table_borders(tap: &TableProperties) -> [Option<BorderStyle>; 6] {
 fn overlaps(a: &TableValue, b: &TableValue) -> bool {
     use TableValue as V;
     match (a, b) {
+        (V::Width(_), V::PercentWidth(_)) | (V::PercentWidth(_), V::Width(_)) => true,
         (V::Border(a, _), V::Border(b, _)) | (V::Padding(a, _), V::Padding(b, _)) => a & b != 0,
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
@@ -629,6 +633,10 @@ fn format_copy(
             (None, &V::CantSplit(b)) => {
                 put(&mut body, op::SPRM_T_F_CANT_SPLIT90, &[], &[b.into()])?;
                 put(&mut body, op::SPRM_T_F_CANT_SPLIT, &[], &[b.into()])?;
+            },
+            (None, &V::PercentWidth(w @ 0..=30000)) => {
+                let [lo, hi] = w.to_le_bytes();
+                put(&mut body, op::SPRM_T_TABLE_WIDTH, &[], &[2, lo, hi])?
             },
             (None, &V::Width(1..=31680)) => {
                 put(&mut body, op::SPRM_T_TABLE_WIDTH, &[], &[3, lo, hi])?

@@ -54,16 +54,6 @@ pub(in crate::format::doc::marks_write) fn add(
                 data = Some(s);
             },
             _ => {
-                if index == 2
-                    && value.as_text().is_some_and(|s| {
-                        s == "auto"
-                            || s.strip_suffix('%').is_some_and(|p| {
-                                p.parse::<f64>().is_ok_and(|v| v.is_finite() && v >= 0.0)
-                            })
-                    })
-                {
-                    return Err(refused(name, "use a DOC table width in twips"));
-                }
                 formatting.push(key.clone(), value.reborrow());
             },
         }

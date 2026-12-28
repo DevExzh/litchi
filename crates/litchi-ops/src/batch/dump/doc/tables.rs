@@ -144,6 +144,14 @@ impl Tables {
                 props.push(Key::wire(key), i64::from(w.value));
             }
         }
+        if let Some(w) = first.preferred_width
+            && w.width_type == WidthType::Percentage
+        {
+            props.push(
+                Key::wire("width"),
+                format!("{}%", f64::from(w.value) / 50.0),
+            );
+        }
         if let Some(s) = first.cell_spacing {
             props.push(Key::wire("cellSpacing"), i64::from(s.width));
         }

@@ -98,7 +98,7 @@ fn grid_and_layout_survive_replay_and_undo() {
 fn an_equal_follow_up_keeps_the_table_and_warn_skips_only_the_named_key() {
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         for (key, value) in [
-            ("wIDth", "80%"),
+            ("wIDth", "601%"),
             ("DiRecTion", "rtl"),
             ("DaTa", "one,two,three"),
             ("CoLwidths", "1200"),
@@ -353,5 +353,43 @@ fn table_art_warns_by_wire_name_but_an_unknown_border_is_invalid() {
             .set(TABLE, Props::from_wire([("border.top", "garbage;8")]))
             .unwrap_err();
         assert_eq!(err.code(), Code::InvalidValue);
+    }
+}
+
+#[test]
+fn percent_width_is_independent_of_the_column_grid() {
+    for order in [false, true] {
+        let mut props = [
+            ("width", "50%"),
+            ("colWidths", "2200,3800"),
+            ("data", "left,right"),
+        ];
+        if order {
+            props.reverse();
+        }
+        let file = create(FileFormat::Doc)
+            .unwrap()
+            .batch(&[table(Props::from_wire(props))], BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        assert_eq!(read(&file, TABLE, "width").as_deref(), Some("50%"));
+        let changed = file
+            .set(TABLE, Props::from_wire([("width", "33.34%")]))
+            .unwrap();
+        let again = changed
+            .set(TABLE, Props::from_wire([("width", "33.34%")]))
+            .unwrap();
+        assert_eq!(again.to_bytes().unwrap(), changed.to_bytes().unwrap());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let back = create(FileFormat::Doc)
+                .unwrap()
+                .batch(changed.dump().unwrap().items(), mode)
+                .unwrap();
+            assert_eq!(read(back.file(), TABLE, "width").as_deref(), Some("33.34%"));
+            assert_eq!(
+                read(back.file(), TABLE, "colWidths").as_deref(),
+                Some("2200dxa,3800dxa")
+            );
+        }
     }
 }

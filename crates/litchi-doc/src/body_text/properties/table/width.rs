@@ -27,3 +27,10 @@ pub(super) fn width_is(tap: &TableProperties, column: Option<u8>, width: i16) ->
         actual.abs_diff(i32::from(width)) <= if column.is_none() { 2 } else { 0 }
     })
 }
+
+pub(super) fn percentage(value: i16) -> TableWidth {
+    TableWidth {
+        width_type: WidthType::Percentage,
+        value,
+    }
+}

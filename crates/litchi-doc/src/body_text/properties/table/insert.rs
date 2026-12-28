@@ -61,6 +61,7 @@ impl Edit {
                     width = i32::from(*w);
                     row.preferred_width = Some(twips(*w));
                 },
+                V::PercentWidth(w) => row.preferred_width = Some(super::width::percentage(*w)),
                 V::Columns(ws) if ws.len() == columns => widths = Some(ws),
                 V::Align(_)
                 | V::AutoFit(_)

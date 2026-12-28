@@ -188,6 +188,24 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
         let bad = || invalid("invalid DOC table value", key);
         let value = match (kind, index) {
             (Kind::Cell, 1) => V::Fill(edit::color(v)?.ok_or_else(bad)?),
+            (Kind::Table, 2) if v.as_text().is_some_and(|s| s.trim().ends_with('%')) => {
+                let raw = literal()?.trim().strip_suffix('%').ok_or_else(bad)?;
+                let units = crate::format::word::table_percent(raw)
+                    .ok_or_else(|| invalid("use a percentage in steps of 0.02%", name.as_str()))?;
+                if units > 30_000 {
+                    return Err(edit::unsupported_property(
+                        name.as_str(),
+                        "DOC table widths cannot exceed 600%",
+                    ));
+                }
+                V::PercentWidth(units as i16)
+            },
+            (Kind::Table, 2) if v.as_text() == Some("auto") => {
+                return Err(edit::unsupported_property(
+                    name.as_str(),
+                    "use a DOC table width in twips or percent",
+                ));
+            },
             (Kind::Cell | Kind::Table, 2) => V::Width(number()?),
             (Kind::Cell, 5) => V::Vertical(match token(v, p.ty, key)? {
                 "top" => Vertical::Top,
@@ -248,6 +266,17 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
             },
             _ => return Err(bad()),
         };
+        if kind == Kind::Table
+            && index == 2
+            && values
+                .iter()
+                .any(|v| matches!(v, V::Width(_) | V::PercentWidth(_)))
+        {
+            return Err(edit::unsupported_property(
+                name.as_str(),
+                "specify DOC table width once",
+            ));
+        }
         values.push(value);
     }
     Ok(values)
