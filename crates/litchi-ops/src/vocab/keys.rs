@@ -5907,6 +5907,32 @@ pub mod frame {
     pub const Z_INDEX: PropKey<i64> = PropKey::new("zIndex");
 }
 
+/// The `framePr.*` properties.
+pub mod frame_pr {
+    use super::*;
+
+    /// `framePr.h` (int): paragraph in docx.
+    pub const H: PropKey<i64> = PropKey::new("framePr.h");
+
+    /// `framePr.hSpace` (int): paragraph in docx.
+    pub const H_SPACE: PropKey<i64> = PropKey::new("framePr.hSpace");
+
+    /// `framePr.lines` (int): paragraph in docx.
+    pub const LINES: PropKey<i64> = PropKey::new("framePr.lines");
+
+    /// `framePr.vSpace` (int): paragraph in docx.
+    pub const V_SPACE: PropKey<i64> = PropKey::new("framePr.vSpace");
+
+    /// `framePr.w` (int): paragraph in docx.
+    pub const W: PropKey<i64> = PropKey::new("framePr.w");
+
+    /// `framePr.x` (int): paragraph in docx.
+    pub const X: PropKey<i64> = PropKey::new("framePr.x");
+
+    /// `framePr.y` (int): paragraph in docx.
+    pub const Y: PropKey<i64> = PropKey::new("framePr.y");
+}
+
 /// The `group.*` properties.
 pub mod group {
     use super::*;
@@ -8054,6 +8080,50 @@ pub mod paragraph {
     /// `font.name` (string), scoped to the `paragraph` element.
     /// Declared by pages.
     pub const NAME: PropKey<Text> = PropKey::new("font.name");
+
+    /// `framePr.dropCap` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const DROP_CAP: PropKey<tokens::paragraph::DropCap> = PropKey::new("framePr.dropCap");
+
+    /// `framePr.h` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H: PropKey<i64> = PropKey::new("framePr.h");
+
+    /// `framePr.hAnchor` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H_ANCHOR: PropKey<tokens::paragraph::FrameAnchor> = PropKey::new("framePr.hAnchor");
+
+    /// `framePr.hSpace` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H_SPACE: PropKey<i64> = PropKey::new("framePr.hSpace");
+
+    /// `framePr.lines` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const LINES: PropKey<i64> = PropKey::new("framePr.lines");
+
+    /// `framePr.vAnchor` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const V_ANCHOR: PropKey<tokens::paragraph::FrameAnchor> = PropKey::new("framePr.vAnchor");
+
+    /// `framePr.vSpace` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const V_SPACE: PropKey<i64> = PropKey::new("framePr.vSpace");
+
+    /// `framePr.w` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const W: PropKey<i64> = PropKey::new("framePr.w");
+
+    /// `framePr.wrap` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const WRAP: PropKey<tokens::paragraph::FrameWrap> = PropKey::new("framePr.wrap");
+
+    /// `framePr.x` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const X: PropKey<i64> = PropKey::new("framePr.x");
+
+    /// `framePr.y` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const Y: PropKey<i64> = PropKey::new("framePr.y");
 
     /// `markRPr.kern` (int), scoped to the `paragraph` element.
     /// Declared by doc, docx.

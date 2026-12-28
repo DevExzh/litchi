@@ -6,6 +6,7 @@
 //! registry has already admitted.
 
 pub(crate) mod character;
+pub(crate) mod frame;
 mod shading;
 pub(super) mod table;
 pub(crate) mod text_effects;
@@ -253,6 +254,13 @@ pub(crate) fn replayable_property(
             matches!(value, crate::PropValue::Int(0..=character::MAX_KERN))
         },
         (Run, "bdr") => value.as_text().is_some_and(|s| parse_border(s).is_ok()),
+        (Paragraph, name) if name.starts_with("framePr.") => super::spec::PARAGRAPH_REGISTRY
+            .lookup(name)
+            .is_some_and(|(_, entry)| {
+                entry
+                    .prepare(crate::registry::Operation::Add, value, |_, _| Ok(()))
+                    .is_ok()
+            }),
         (Paragraph, "tabs") => {
             matches!(value, crate::PropValue::List(items) if tab_stops(Some(Scalar::List(items))).is_ok())
         },
@@ -434,6 +442,7 @@ pub(crate) enum Setter {
     ParagraphHangingChars,
     ParagraphLeftChars,
     ParagraphRightChars,
+    ParagraphFrame(frame::Field),
     ParagraphTabs,
     ParagraphSuppressLineNumbers,
     ParagraphSuppressAutoHyphens,
@@ -795,6 +804,7 @@ impl Setter {
                     .transpose()?;
                 Ok(())
             },
+            Self::ParagraphFrame(key) => key.apply(paragraph, value),
             Self::ParagraphTextboxTightWrap => {
                 paragraph.textbox_tight_wrap = token(value)?
                     .map(|v| {

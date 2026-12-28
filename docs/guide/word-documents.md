@@ -163,6 +163,26 @@ positions are rejected. An empty list clears the direct stops. Set a property
 to `null` to remove the direct setting. The `markRPr.kern` threshold accepts
 0 through 1638 half-points.
 
+To float a DOCX paragraph, add or set `framePr.w=4320` and
+`framePr.wrap=around` for a three-inch frame. Width (`w`), height (`h`),
+offsets (`x`, `y`) and clearance (`hSpace`, `vSpace`) accept integer twips or
+lengths such as `3in`, `2cm` and `9pt`. They read back as integer twips.
+Only offsets can be negative. Set `framePr.hAnchor` and `framePr.vAnchor`
+to `page`, `margin` or `text`. A numeric offset replaces alignment on that axis.
+Word groups adjacent paragraphs with the same frame settings into one frame,
+so apply a change to every paragraph in the frame to keep them together.
+Word creates no frame from `framePr.hSpace`, `framePr.lines` or
+`framePr.dropCap=none` alone.
+
+For a dropped initial, put the letter in its own paragraph before the
+remaining text. Set `framePr.dropCap` to `drop` or `margin` and
+`framePr.lines` to the number of lines (1 through 10). A new drop cap
+defaults to `framePr.wrap=around` when no wrapping is specified. Use JSON
+`null` to clear an attribute. Clear a drop cap before or alongside its
+wrapping. Clearing the last setting removes the frame unless that would
+discard unrecognized XML. A dump warns when it leaves out unsupported
+attributes or omits frames to stay within replay limits.
+
 DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
 `/header[1]/p[1]/shape[1]` or `/footer[1]/p[1]/ole[1]`. A DOCX revision
