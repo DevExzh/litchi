@@ -112,7 +112,7 @@ fn replacing_a_formula_retains_atomicity_and_reversible_tokens() {
     edit.set_formula(Selector::Position(Position::new(0)), reference(0, 0), "B1")
         .unwrap();
     edit.set_formula(0.into(), reference(3, 0), "A1+2").unwrap();
-    for (row, column, expression) in [(2, 2, ""), (2, 2, "Other!A1")] {
+    for (row, column, expression) in [(2, 2, ""), (2, 2, "Missing!A1")] {
         let before = edit.clone();
         assert!(
             edit.set_formula(
@@ -155,4 +155,59 @@ fn replacing_a_formula_retains_atomicity_and_reversible_tokens() {
         formula_at(target, 0, 0),
         (Some("=B1".into()), Some(Storage::Formula))
     );
+}
+
+#[test]
+fn semantic_replay_carries_the_functions_behind_the_tokens() {
+    let source = Snapshot::from_bytes(fixture(), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    let at = reference(5, 3);
+    assert!(
+        edit.set_formula(0.into(), at, "IFERROR(UnknownTax,0)")
+            .is_err()
+    );
+    edit.set_formula(0.into(), at, "IFERROR(EOMONTH(A1,1),0)")
+        .unwrap();
+    edit.set_formula(0.into(), reference(6, 3), "IFERROR(ISODD(A1),0)")
+        .unwrap();
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    assert_eq!(
+        formula_at(&target, 5, 3).0.as_deref(),
+        Some("=IFERROR(EOMONTH(A1,1),0)")
+    );
+    assert_eq!(
+        patch.inverse().apply(&target).unwrap().bytes(),
+        source.bytes()
+    );
+    let json = patch.semantic().to_deterministic_json().unwrap();
+    let semantic = SemanticPatch::from_deterministic_json(&json).unwrap();
+    let replay = semantic.apply(&source).unwrap().into_parts().0;
+    assert_eq!(target.bytes(), replay.bytes());
+    let restored = semantic.inverse().apply(&target).unwrap().into_parts().0;
+    assert_eq!(formula_at(&restored, 5, 3), (None, None));
+    assert!(!restored.bytes().windows(6).any(|bytes| bytes == b"_xlfn."));
+}
+
+#[test]
+fn sheet_links_replay_and_undo_with_name_links() {
+    let source = Snapshot::from_bytes(fixture(), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    let at = reference(6, 2);
+    edit.set_formula(0.into(), at, "IFERROR(EOMONTH(Other!B1,0),Data!C1)")
+        .unwrap();
+    let (target, patch) = edit.commit().unwrap().into_parts();
+    let replay = patch.semantic().apply(&source).unwrap().into_parts().0;
+    assert_eq!(target.bytes(), replay.bytes());
+    assert_eq!(
+        patch.inverse().apply(&target).unwrap().bytes(),
+        source.bytes()
+    );
+    let restored = patch
+        .semantic()
+        .inverse()
+        .apply(&target)
+        .unwrap()
+        .into_parts()
+        .0;
+    assert_eq!(formula_at(&restored, 6, 2), (None, None));
 }

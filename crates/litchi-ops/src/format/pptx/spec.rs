@@ -1060,6 +1060,9 @@ props! {
         Volume = "volume": ValueType::Number,
         AutoPlay = "autoPlay": ValueType::Bool,
         Loop = "loop": ValueType::Bool,
+        MediaType = "mediaType": ValueType::Text,
+        ContentType = "contentType": ValueType::Text,
+        FileSize = "fileSize": ValueType::Int,
     }
 }
 
@@ -1832,12 +1835,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "notes",
             "not supported yet",
             "the slide's notes live in another part; read /slide[N]/notes",
-        ),
-        property_gap(
-            "picture",
-            "mediaType",
-            "not supported yet",
-            "a picture node does not report its media kind; read /slide[N]/video[N] or audio[N]",
         ),
     ],
 };
@@ -3166,8 +3163,9 @@ static BLIP_COMPRESSION: Tokens = Tokens::new(
     &["email", "screen", "print", "hqprint", "none"],
     &[],
 );
-pub(super) const PICTURE_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("crop", ValueType::Text); LINKED_FRAME_PROPS.len() + 11];
+pub(super) const PICTURE_DETAILS: usize = LINKED_FRAME_PROPS.len() + 11;
+pub(super) static PICTURE_PROPS: &[PropSpec] = &{
+    let mut props = [PropSpec::new("crop", ValueType::Text); PICTURE_DETAILS + 3];
     let mut i = 0;
     while i < LINKED_FRAME_PROPS.len() {
         props[i] = LINKED_FRAME_PROPS[i];
@@ -3183,6 +3181,9 @@ pub(super) const PICTURE_PROPS: &[PropSpec] = &{
     props[i + 8] = PropSpec::new("compressionState", ValueType::Token(&BLIP_COMPRESSION));
     props[i + 9] = PropSpec::new("shadow", ValueType::Text);
     props[i + 10] = PropSpec::new("glow", ValueType::Text);
+    props[PICTURE_DETAILS] = MEDIA_PROPS[MediaKey::MediaType as usize];
+    props[PICTURE_DETAILS + 1] = MEDIA_PROPS[MediaKey::ContentType as usize];
+    props[PICTURE_DETAILS + 2] = MEDIA_PROPS[MediaKey::FileSize as usize];
     props
 };
 const PICTURE_WRITE_COUNT: usize = PICTURE_PROPS.len() + 1;
@@ -3216,6 +3217,8 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
             Some(PictureSetter::Effect(ShapeKey::Shadow))
         } else if index == LINKED_FRAME_PROPS.len() + 10 {
             Some(PictureSetter::Effect(ShapeKey::Glow))
+        } else if index >= PICTURE_DETAILS {
+            None
         } else if index >= LINKED_FRAME_PROPS.len() + 5 {
             Some(PictureSetter::Drawing(
                 match index - LINKED_FRAME_PROPS.len() {

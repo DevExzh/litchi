@@ -347,7 +347,7 @@ fn missing_layout(master: u32, position: u32) -> Error {
 }
 
 /// The scene container owning a shape-tree element.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TreeContainer {
     Slide(u32),
     Master(u32),
@@ -1407,6 +1407,9 @@ impl<'f> Node<'f> {
                     None => None,
                 }
             },
+            Kind::Picture if index >= super::spec::PICTURE_DETAILS => {
+                super::media::Details::picture(self.file, tree).picture_value(index)
+            },
             Kind::Picture if index >= LINKED_FRAME_PROPS.len() => match PICTURE_PROPS.get(index) {
                 Some(prop) => visual::Visual::of_shape(tree.handle.view())?.value(prop.name),
                 None => None,
@@ -1559,7 +1562,8 @@ impl<'f> Node<'f> {
                     props.link = super::links::of_frame(self.file, tree)?.map(|item| item.link);
                     if tree.kind == Kind::Picture {
                         props.visual = visual::Visual::of_shape(tree.handle.view())?;
-                        (PICTURE_PROPS, PropKind::LinkedFrame(Box::new(props)))
+                        let details = super::media::Details::picture(self.file, tree);
+                        (PICTURE_PROPS, PropKind::Picture(Box::new((props, details))))
                     } else {
                         (LINKED_FRAME_PROPS, PropKind::LinkedFrame(Box::new(props)))
                     }
@@ -1583,17 +1587,18 @@ impl<'f> Node<'f> {
                         })),
                     )
                 },
-                Kind::Video | Kind::Audio | Kind::Media => (
-                    MEDIA_PROPS,
-                    PropKind::Media(Box::new(MediaProps {
-                        tree: TreeProps::read(tree, false)?,
-                        trim: (
-                            super::media::trim(tree, true)?,
-                            super::media::trim(tree, false)?,
-                        ),
-                        playback: super::media::playback(tree),
-                    })),
-                ),
+                Kind::Video | Kind::Audio | Kind::Media => {
+                    let (details, trim) = super::media::Details::clip(self.file, tree)?;
+                    (
+                        MEDIA_PROPS,
+                        PropKind::Media(Box::new(MediaProps {
+                            tree: TreeProps::read(tree, false)?,
+                            trim,
+                            details,
+                            playback: super::media::playback(tree),
+                        })),
+                    )
+                },
                 Kind::Zoom => (
                     super::zoom::KEYS,
                     PropKind::Zoom(super::zoom::Values::read(self.file, tree)?),
@@ -1717,7 +1722,8 @@ impl<'f> Node<'f> {
 /// A media picture's values: its frame's, then its playback trim.
 struct MediaProps<'a> {
     tree: TreeProps<'a>,
-    trim: (Option<String>, Option<String>),
+    trim: litchi_pptx::media_parts::Trim,
+    details: super::media::Details,
     playback: litchi_pptx::opened::MediaPlayback,
 }
 
@@ -1890,6 +1896,7 @@ enum PropKind<'a> {
     Frame(Box<TreeProps<'a>>),
     /// A picture or a group.
     LinkedFrame(Box<TreeProps<'a>>),
+    Picture(Box<(TreeProps<'a>, super::media::Details)>),
     SmartArt(Box<SmartArtProps<'a>>),
     DiagramNode(&'a DiagramItem),
     Chart(Box<ChartProps<'a>>),
@@ -2642,6 +2649,10 @@ impl<'a> Props<'a> {
             },
             PropKind::Frame(props) => props.frame(FrameKey::at(index)?),
             PropKind::LinkedFrame(props) => props.linked_frame(index),
+            PropKind::Picture(props) if index >= super::spec::PICTURE_DETAILS => {
+                props.1.picture_value(index)
+            },
+            PropKind::Picture(props) => props.0.linked_frame(index),
             PropKind::Zoom(props) => props.value(index),
             PropKind::SmartArt(props) => props.value(SmartArtKey::at(index)?),
             PropKind::DiagramNode(item) => match NodeKey::at(index)? {
@@ -2734,8 +2745,19 @@ impl<'a> Props<'a> {
             PropKind::Hyperlink(item) => super::links::value(item, index),
             PropKind::Equation(item) => super::equations::value(item, index),
             PropKind::Media(props) => match MediaKey::at(index)? {
-                MediaKey::TrimStart => props.trim.0.clone().map(|ms| Value::Text(Cow::Owned(ms))),
-                MediaKey::TrimEnd => props.trim.1.clone().map(|ms| Value::Text(Cow::Owned(ms))),
+                MediaKey::TrimStart => props
+                    .trim
+                    .start
+                    .as_ref()
+                    .map(|ms| Value::Text(ms.as_str().to_owned().into())),
+                MediaKey::TrimEnd => props
+                    .trim
+                    .end
+                    .as_ref()
+                    .map(|ms| Value::Text(ms.as_str().to_owned().into())),
+                key @ (MediaKey::MediaType | MediaKey::ContentType | MediaKey::FileSize) => {
+                    props.details.value(key)
+                },
                 MediaKey::Volume => props
                     .playback
                     .volume
