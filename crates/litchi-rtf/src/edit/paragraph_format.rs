@@ -145,6 +145,7 @@ impl super::RunTables {
                 .start;
         let mut body = super::BoundedVec::new(source.limits().max_input_bytes());
         let mut expected = Vec::with_capacity(paragraphs.len());
+        let mut marks = Vec::with_capacity(paragraphs.len());
         let mut extras = overrides.iter().peekable();
         let default = default_paragraph(&source);
         for (i, &(align, layout)) in paragraphs.iter().enumerate() {
@@ -163,7 +164,9 @@ impl super::RunTables {
             }
             // The individual paragraph editor leaves an empty run group
             // before the mark, even when a later command supplies the text.
-            body.append(br"{}\par}")?;
+            body.append(b"{}")?;
+            marks.push(at + body.bytes.len());
+            body.append(br"\par}")?;
         }
         if extras.next().is_some() {
             return Err(Error::unsupported_operation(
@@ -203,7 +206,8 @@ impl super::RunTables {
         if !runs.is_empty() {
             let mut edit = snapshot.edit_with_options(options);
             edit.insert_body_runs(runs)?;
-            snapshot = edit.commit()?.into_package();
+            snapshot =
+                super::commit_body_run_insertions(edit, runs.len(), Some(&marks))?.into_package();
         }
         if !tables.is_empty() {
             snapshot = tables.insert(&snapshot, at)?;

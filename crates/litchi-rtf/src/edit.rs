@@ -4824,7 +4824,7 @@ impl Edit {
             .iter()
             .all(|operation| matches!(operation, Operation::RunInsert { .. }))
         {
-            return commit_body_run_insertions(self, operation_count);
+            return commit_body_run_insertions(self, operation_count, None);
         }
         if self
             .operations
@@ -6019,7 +6019,11 @@ fn ordinary_run_insertion_source_offsets(
     Ok(offsets)
 }
 
-fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Commit, Error> {
+fn commit_body_run_insertions(
+    edit: Edit,
+    operation_count: usize,
+    paragraph_marks: Option<&[usize]>,
+) -> Result<Commit, Error> {
     let semantic_delta = semantic_changes(&edit.operations, &[]);
     if semantic_delta.is_empty() {
         return Ok(Commit::new(
@@ -6055,9 +6059,25 @@ fn commit_body_run_insertions(edit: Edit, operation_count: usize) -> Result<Comm
         },
         _ => None,
     };
-    let source_offsets = match &replay_end {
-        Some((offset, _)) => vec![*offset],
-        None => ordinary_run_insertion_source_offsets(&edit.source, &edit.operations)?,
+    let source_offsets = if let Some(marks) = paragraph_marks {
+        // The empty paragraphs were just written and checked. Their mark
+        // offsets already identify every run insertion, including repeats.
+        edit.operations
+            .iter()
+            .map(|op| match op {
+                Operation::RunInsert {
+                    paragraph, run: 0, ..
+                } => marks
+                    .get(*paragraph)
+                    .copied()
+                    .ok_or(Error::Internal("missing RTF paragraph mark")),
+                _ => Err(Error::Internal("unexpected RTF replay insertion")),
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else if let Some((offset, _)) = &replay_end {
+        vec![*offset]
+    } else {
+        ordinary_run_insertion_source_offsets(&edit.source, &edit.operations)?
     };
     let mut replacements = Vec::new();
     replacements
