@@ -6,11 +6,51 @@ use crate::workbook::worksheet::related_names;
 use quick_xml::escape::escape;
 use std::fmt::Write as _;
 
-pub(super) fn caches(stage: &Staged) -> Result<Vec<PackURI>> {
-    related_names(
+struct Cache {
+    uri: PackURI,
+    name: String,
+    binding: crate::slicer::Binding,
+    uid: bool,
+}
+
+#[inline(never)]
+fn caches(
+    stage: &Staged,
+    target: Option<(u32, &str)>,
+    tables_only: bool,
+    visit: &mut dyn FnMut(Cache) -> bool,
+) -> Result<()> {
+    for uri in related_names(
         stage.opc().main_document_part()?.rels(),
         &[CACHE_RELATIONSHIP_TYPE],
-    )
+    )? {
+        let xml = stage.blob(&uri)?;
+        if tables_only && memchr::memmem::find(xml, b"tableSlicerCache").is_none() {
+            continue;
+        }
+        let (name, binding) = crate::slicer::binding(xml, target)?;
+        let uid = target.is_some() && memchr::memmem::find(xml, b":uid=").is_some();
+        if !visit(Cache {
+            uri,
+            name,
+            binding,
+            uid,
+        }) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn tables(stage: &Staged) -> Result<std::collections::HashSet<Box<str>>> {
+    let mut tables = std::collections::HashSet::new();
+    caches(stage, None, true, &mut |c| {
+        if c.binding.table {
+            tables.insert(crate::sheet::key(&c.name));
+        }
+        true
+    })?;
+    Ok(tables)
 }
 
 pub(super) fn connect(
@@ -50,14 +90,18 @@ pub(super) fn connect(
     }
     let mut taken = std::collections::HashSet::new();
     let mut uid = false;
-    for cache in caches(stage)? {
-        let xml = stage.blob(&cache)?;
-        let (name, binding) = crate::slicer::binding(xml, Some((tab, &table.name)))?;
-        if binding.connected && equivalent(&binding.field, field) {
-            return Ok((name, field.to_owned()));
+    let mut existing = None;
+    caches(stage, Some((tab, &table.name)), false, &mut |c| {
+        if c.binding.connected && equivalent(&c.binding.field, field) {
+            existing = Some(c.name);
+            return false;
         }
-        uid |= memchr::memmem::find(xml, b":uid=").is_some();
-        taken.insert(crate::sheet::key(&name));
+        uid |= c.uid;
+        taken.insert(crate::sheet::key(&c.name));
+        true
+    })?;
+    if let Some(name) = existing {
+        return Ok((name, field.to_owned()));
     }
     for name in book.defined_names() {
         taken.insert(crate::sheet::key(&name.name));
@@ -158,14 +202,18 @@ pub(super) fn release(stage: &mut Staged, name: &str) -> Result<()> {
     if super::in_use(stage, None, Some(name))? {
         return Ok(());
     }
-    for uri in caches(stage)? {
-        let (old, binding) = crate::slicer::binding(stage.blob(&uri)?, None)?;
-        if equivalent(&old, name) && binding.pivot_cache_id.is_some() {
-            let owner = stage.opc().main_document_part()?.partname().clone();
-            links::link(stage, &owner, &uri, true, false)?;
-            links::defined_name(stage, &owner, name, false)?;
-            break;
+    let mut unused = None;
+    caches(stage, None, false, &mut |c| {
+        if equivalent(&c.name, name) && c.binding.pivot_cache_id.is_some() {
+            unused = Some(c.uri);
+            return false;
         }
+        true
+    })?;
+    if let Some(uri) = unused {
+        let owner = stage.opc().main_document_part()?.partname().clone();
+        links::link(stage, &owner, &uri, true, false)?;
+        links::defined_name(stage, &owner, name, false)?;
     }
     Ok(())
 }

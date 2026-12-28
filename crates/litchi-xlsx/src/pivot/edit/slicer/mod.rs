@@ -19,15 +19,18 @@ use crate::{Address, EditOptions, Package};
 pub(crate) use frame::positions;
 use litchi_opc::PackURI;
 
+#[inline(never)]
+fn views(stage: &Staged, uri: &PackURI) -> Result<Vec<Slicer>> {
+    Ok(parse_slicers_limited(stage.blob(uri)?, &stage.opc().read_limits())?.slicers)
+}
+
 fn in_use(stage: &Staged, name: Option<&str>, cache: Option<&str>) -> Result<bool> {
     for part in stage
         .opc()
         .iter_parts()
         .filter(|p| p.content_type() == SLICERS_CONTENT_TYPE)
     {
-        let views =
-            parse_slicers_limited(stage.blob(part.partname())?, &stage.opc().read_limits())?;
-        if views.slicers.iter().any(|v| {
+        if views(stage, part.partname())?.iter().any(|v| {
             name.is_some_and(|s| equivalent(s, &v.name))
                 || cache.is_some_and(|s| equivalent(s, &v.cache))
         }) {
@@ -132,18 +135,21 @@ fn parts(stage: &Staged, sheet: &PackURI) -> Result<Vec<PackURI>> {
     Ok(uris)
 }
 
-fn table_caches(stage: &Staged) -> Result<std::collections::HashSet<Box<str>>> {
-    let mut names = std::collections::HashSet::new();
-    for uri in cache::caches(stage)? {
-        let xml = stage.blob(&uri)?;
-        if memchr::memmem::find(xml, b"tableSlicerCache").is_some() {
-            let (name, b) = crate::slicer::binding(xml, None)?;
-            if b.table {
-                names.insert(crate::sheet::key(&name));
-            }
+// Stream one part at a time. Once the requested view is found an
+// unrelated broken part later in the list need not be parsed.
+#[inline(never)]
+fn sheet_views(
+    stage: &Staged,
+    sheet: &PackURI,
+    visit: &mut dyn FnMut(PackURI, Vec<Slicer>) -> Result<bool>,
+) -> Result<()> {
+    for uri in parts(stage, sheet)? {
+        let list = views(stage, &uri)?;
+        if !visit(uri, list)? {
+            break;
         }
     }
-    Ok(names)
+    Ok(())
 }
 
 impl Package {
@@ -189,22 +195,21 @@ impl Package {
             &attributes(&view),
         )?)
         .map_err(malformed)?;
-        let tables = table_caches(stage)?;
+        let tables = cache::tables(stage)?;
         let mut sizes = Vec::new();
         let mut index = 0;
         let mut owned = None;
-        for uri in parts(stage, &owner)? {
-            let views = parse_slicers_limited(stage.blob(&uri)?, &stage.opc().read_limits())?;
-            sizes.push(views.slicers.len());
-            index += views.slicers.len();
+        sheet_views(stage, &owner, &mut |uri, views| {
+            sizes.push(views.len());
+            index += views.len();
             if views
-                .slicers
                 .iter()
                 .all(|v| !tables.contains(&crate::sheet::key(&v.cache)))
             {
                 owned = Some((uri, index));
             }
-        }
+            Ok(true)
+        })?;
         let added = if let Some((uri, index)) = owned {
             let xml = stage.blob(&uri)?;
             let root = Element::parse(xml)?;
@@ -254,18 +259,17 @@ impl Package {
             .ok_or_else(|| invalid("missing worksheet"))?;
         let mut local = index;
         let mut found = None;
-        for uri in parts(stage, &owner)? {
-            let mut views =
-                parse_slicers_limited(stage.blob(&uri)?, &stage.opc().read_limits())?.slicers;
+        sheet_views(stage, &owner, &mut |uri, mut views| {
             if local < views.len() {
                 let old = views.remove(local);
                 found = Some((uri, old, views.is_empty()));
-                break;
+                return Ok(false);
             }
             local -= views.len();
-        }
+            Ok(true)
+        })?;
         let (uri, old, last) = found.ok_or_else(|| invalid("missing slicer"))?;
-        if table_caches(stage)?.contains(&crate::sheet::key(&old.cache)) {
+        if cache::tables(stage)?.contains(&crate::sheet::key(&old.cache)) {
             return Err(unsupported(
                 "edit_slicer",
                 "a table slicer cannot be changed or removed",

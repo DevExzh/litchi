@@ -4,7 +4,7 @@ use super::{
     error, part_edit_options,
 };
 use crate::node::{Value, spec::PropSpec};
-use crate::registry::PropAlias;
+use crate::registry::{PropAlias, compare};
 use crate::value::{
     Scalar,
     ValueType::{self, Int, Text},
@@ -72,14 +72,13 @@ pub(crate) static ALIASES: &[PropAlias] = &[
     },
 ];
 
+#[inline(never)]
 fn index(key: &str) -> Option<usize> {
     let canonical = ALIASES
         .iter()
-        .find(|a| a.alias.eq_ignore_ascii_case(key))
+        .find(|a| compare(a.alias, key) == 0)
         .map_or(key, |a| a.name);
-    PROPS
-        .iter()
-        .position(|p| p.name.eq_ignore_ascii_case(canonical))
+    PROPS.iter().position(|p| compare(p.name, canonical) == 0)
 }
 
 impl Xlsx {

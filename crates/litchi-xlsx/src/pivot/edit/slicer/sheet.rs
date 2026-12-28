@@ -1,8 +1,7 @@
 //! Remove worksheet-owned controls before checking the remaining pivot users.
-use super::{SLICERS_RELATIONSHIP_TYPE, Staged, cache, links, parts, table_caches, unsupported};
+use super::{SLICERS_RELATIONSHIP_TYPE, Staged, cache, links, sheet_views, unsupported};
 use crate::error::{Result, invalid};
 use crate::part_edit::{WorksheetLayout, exclusively_owned_drawing, remove_unreferenced};
-use crate::slicer_cache::views::parse_slicers_limited;
 use litchi_opc::PackURI;
 use litchi_spreadsheet_drawing::objects::drawing_of;
 use std::collections::HashSet;
@@ -20,15 +19,19 @@ pub(in crate::pivot::edit) fn detach(
         return Ok(());
     }
     let drawing = drawing_of(rels)?;
-    let tables = table_caches(stage)?;
-    for uri in parts(stage, owner)? {
-        let views = parse_slicers_limited(stage.blob(&uri)?, &stage.opc().read_limits())?;
-        for view in views.slicers {
+    let tables = cache::tables(stage)?;
+    let mut parts = Vec::new();
+    sheet_views(stage, owner, &mut |uri, views| {
+        for view in views {
             if tables.contains(&crate::sheet::key(&view.cache)) {
                 return Err(unsupported("remove", "the sheet contains a table slicer"));
             }
             released.insert(view.cache);
         }
+        parts.push(uri);
+        Ok(true)
+    })?;
+    for uri in parts {
         links::link(stage, owner, &uri, false, false)?;
     }
     // Only this sheet's drawing is leaving. A link to a drawing in use

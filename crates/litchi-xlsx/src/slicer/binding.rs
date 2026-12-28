@@ -16,6 +16,7 @@ pub struct Binding {
     tab: Option<u32>,
     pub(crate) connected: bool,
     pub(crate) table: bool,
+    pub(crate) table_id: Option<u32>,
     pub pivot_cache_id: Option<u32>,
     pub item_count: Option<u32>,
     /// All the buttons in a tabular cache are selected.
@@ -54,10 +55,14 @@ pub(crate) fn binding(xml: &[u8], target: Option<(u32, &str)>) -> Result<(String
     let mut pivots = 0;
     loop {
         let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
-        if matches!(&event,Event::Start(e)|Event::Empty(e) if e.local_name().as_ref()==b"tableSlicerCache")
-            && matches!(&ns,ResolveResult::Bound(n) if n.as_ref()==b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main")
+        if let Event::Start(tag) | Event::Empty(tag) = &event
+            && tag.local_name().as_ref() == b"tableSlicerCache"
         {
-            value.table = true;
+            let table = matches!(&ns,ResolveResult::Bound(n) if n.as_ref()==b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main");
+            if table || matches!(ns, ResolveResult::Unknown(_) | ResolveResult::Unbound) {
+                value.table |= table;
+                value.table_id = attribute(tag, b"tableId").and_then(|s| s.parse().ok());
+            }
         }
         if !matches!(event, Event::Eof)
             && !matches!(ns,ResolveResult::Bound(n) if n.as_ref()==crate::slicer_cache::X14.as_bytes())

@@ -132,32 +132,14 @@ impl ColumnUse {
     /// A slicer of a table names the table column in its cache.
     pub(super) fn slicer(&self, xml: &[u8]) {
         if memchr::memmem::find(xml, b"tableSlicerCache").is_some() {
-            let mut reader = quick_xml::Reader::from_reader(xml);
-            while let Ok(event) = reader.read_event() {
-                use quick_xml::events::Event;
-                match event {
-                    Event::Start(tag) | Event::Empty(tag)
-                        if tag.local_name().as_ref() == b"tableSlicerCache" =>
-                    {
-                        let id = crate::pivot::reader::reports::attribute(&tag, b"tableId")
-                            .and_then(|s| s.parse::<u32>().ok());
-                        if let Some(id) = id {
-                            for table in &self.tables {
-                                if table.id == id {
-                                    table.used.borrow_mut().fill(true);
-                                }
-                            }
-                            return;
-                        }
-                        break;
-                    },
-                    Event::Eof => break,
-                    _ => {},
-                }
-            }
+            let id = crate::slicer::binding(xml, None)
+                .ok()
+                .and_then(|(_, b)| b.table_id);
             // Without a readable table ID any table might be the source.
             for table in &self.tables {
-                table.used.borrow_mut().fill(true);
+                if id.is_none_or(|id| id == table.id) {
+                    table.used.borrow_mut().fill(true);
+                }
             }
         }
     }
@@ -444,6 +426,23 @@ mod tests {
         uses.push("/xl/tables/table1.xml", 11, 0, "T1", area, &["Name".into()]);
         uses.push("/xl/tables/table2.xml", 12, 1, "T2", area, &["Name".into()]);
         uses.slicer(br#"<x15:tableSlicerCache tableId="12" column="1"/>"#);
+        assert_eq!(
+            uses.into_used().collect::<Vec<_>>(),
+            [vec![false], vec![true]]
+        );
+    }
+
+    #[test]
+    fn a_foreign_element_does_not_redirect_a_table_slicer() {
+        let mut uses = ColumnUse::new();
+        let area = Rect::from_a1("A1:A3").unwrap();
+        uses.push("/xl/tables/table1.xml", 11, 0, "T1", area, &["Name".into()]);
+        uses.push("/xl/tables/table2.xml", 12, 1, "T2", area, &["Name".into()]);
+        uses.slicer(
+            br#"<extLst xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main">
+        <ext><other:tableSlicerCache xmlns:other="urn:custom" tableId="11"/></ext>
+        <ext><x15:tableSlicerCache tableId="12" column="1"/></ext></extLst>"#,
+        );
         assert_eq!(
             uses.into_used().collect::<Vec<_>>(),
             [vec![false], vec![true]]
