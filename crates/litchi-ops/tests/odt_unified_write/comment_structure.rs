@@ -103,6 +103,11 @@ fn removing_a_subtree_detaches_its_outside_reply() {
         "",
         r#"<text:p><office:annotation office:name="parent"><text:p>old</text:p></office:annotation></text:p><text:p><office:annotation xmlns:e="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" e:parent-name="parent" office:name="reply"><text:p>kept</text:p></office:annotation></text:p>"#,
     );
+    let source = xml(&file).replace(
+        "<office:document ",
+        r#"<office:document xmlns:e="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" "#,
+    );
+    let file = super::open_bytes(source.into_bytes()).unwrap();
     let remaining = file.remove(P).unwrap();
     check(&remaining, C, &[("text", "kept")]);
     assert!(!xml(&remaining).contains("parent-name"));

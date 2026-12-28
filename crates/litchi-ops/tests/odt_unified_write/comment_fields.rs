@@ -26,6 +26,20 @@ fn state_updates_the_bound_attribute() {
         format!(r#"xmlns:loext="{EXT}" loext:resolved="1""#),
     ] {
         let file = comment(&attr, "");
+        let file = if attr.contains("xmlns:l=") {
+            let xml = String::from_utf8(file.to_bytes().unwrap()).unwrap();
+            super::open_bytes(
+                xml.replace("xmlns:loext=", "xmlns:l=")
+                    .replace(
+                        "<office:document ",
+                        &format!(r#"<office:document xmlns:l="{EXT}" "#),
+                    )
+                    .into_bytes(),
+            )
+            .unwrap()
+        } else {
+            file
+        };
         let edited = apply(&file, &[set(C, &[("resolved", "true")])]);
         let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
         if attr.contains("xmlns:l=") {
@@ -94,12 +108,16 @@ fn cdata_and_empty_initials_are_lossless() {
 #[test]
 fn state_ignores_rebound_foreign_attributes() {
     let file = comment(r#"xmlns:loext="urn:foreign" loext:resolved="true""#, "");
-    check(&file, C, &[("done", "false")]);
-    let changed = apply(&file, &[set(C, &[("done", "true")])]);
-    check(&changed, C, &[("done", "true")]);
-    let raw = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
-    assert!(raw.contains(r#"loext:resolved="true""#));
-    assert!(raw.contains(r#"loext_:resolved="true""#));
+    assert!(super::prop(&file, C, "done").is_none());
+    let error = file
+        .set(C, Props::from_wire([("done", "true")]))
+        .unwrap_err();
+    assert_eq!(error.property_wire(), Some("done"));
+    assert!(
+        error
+            .message()
+            .contains("namespace prefixes a second meaning")
+    );
 }
 
 #[test]

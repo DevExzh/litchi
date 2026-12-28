@@ -226,6 +226,10 @@ fn comment(
     path: &str,
     run: usize,
 ) -> Result<()> {
+    if leaf.body().has_rebound_prefixes() {
+        out.skip(node);
+        return Ok(());
+    }
     let mut props = Props::new();
     let text = super::super::text(node)?;
     if text.len() > MAX_TEXT {

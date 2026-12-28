@@ -358,7 +358,10 @@ fn translate(
     if kind == Kind::Comment
         && let Some(node) = node
     {
-        return comment::set(leaf(node)?, props);
+        if !body.has_rebound_prefixes() {
+            return comment::set(leaf(node)?, props);
+        }
+        comment::original(props, false)?;
     }
     let mut staged = Staged::default();
     let mut character = formatting::CharacterAssignments::default();
@@ -1355,6 +1358,14 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                 endnote: kind == Kind::Endnote,
                 text: text()?,
                 properties: Box::new((staged.text_properties, staged.paragraph_properties)),
+            }
+        },
+        Kind::Comment if body.has_rebound_prefixes() => {
+            comment::original(props, true)?;
+            admit_add(props, &["text", "author"])?;
+            LeafNew::Annotation {
+                text: text()?,
+                author: add_text(props, "author")?,
             }
         },
         Kind::Comment => comment::new(props)?,

@@ -125,6 +125,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         list_ids: builder.list_ids,
         native_ids: builder.native_ids,
         lists: Default::default(),
+        rebound_prefixes: Default::default(),
         comments: Default::default(),
         comment_runs: Default::default(),
         comment_ends: builder.comment_ends,

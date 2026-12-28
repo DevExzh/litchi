@@ -23,6 +23,32 @@ pub(in crate::format::odt) fn value(comment: LeafNode<'_>, index: usize) -> Opti
 }
 
 #[cold]
+pub(super) fn rebound(name: &str) -> crate::Error {
+    refusal(
+        Code::UnsupportedProperty,
+        "this ODT document gives namespace prefixes a second meaning",
+    )
+    .with_property_wire(name)
+}
+
+/// Keep the original annotation operations on documents with local aliases.
+pub(super) fn original(props: &Props<'_>, adding: bool) -> Result<()> {
+    for (key, _) in props {
+        let name = key.as_str();
+        if !name.eq_ignore_ascii_case("text")
+            && !(adding && name.eq_ignore_ascii_case("author"))
+            && (name.eq_ignore_ascii_case("resolved")
+                || spec::COMMENT_PROPS
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(name)))
+        {
+            return Err(rebound(name));
+        }
+    }
+    Ok(())
+}
+
+#[cold]
 fn unsupported(name: &str) -> crate::Error {
     refusal(
         Code::UnsupportedProperty,

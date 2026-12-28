@@ -210,6 +210,7 @@ pub struct Tree {
     prefixes: Prefixes,
     style_prefixes: Prefixes,
     nodes: Vec<NodeData>,
+    rebound_prefixes: std::sync::OnceLock<bool>,
     comments: std::sync::OnceLock<Box<edit::comment::Index>>,
     comment_runs: edit::comment::RunIndex,
     comment_ends: Vec<(u32, Range<u32>)>,

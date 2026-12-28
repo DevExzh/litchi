@@ -99,30 +99,6 @@ impl Destination {
 }
 
 impl<'a> Node<'a> {
-    /// Add a namespace for new attributes without changing any existing
-    /// element or attribute that uses the preferred prefix.
-    pub(super) fn attribute_prefixes(self, out: &mut String, ns: Ns) -> Cow<'a, xml::Prefixes> {
-        let p = self.body().prefixes();
-        let prefix = p.prefix(ns);
-        if self.bound(ns, prefix) {
-            return Cow::Borrowed(p);
-        }
-        let mut fresh = prefix.to_owned();
-        while self
-            .body()
-            .binding(self.range().start + 1, &fresh)
-            .is_some()
-        {
-            fresh.push('_');
-        }
-        declare(out, &fresh, ns.uri());
-        if fresh == prefix {
-            Cow::Borrowed(p)
-        } else {
-            Cow::Owned(p.with_prefix(ns, &fresh))
-        }
-    }
-
     pub(super) fn comment_name(self) -> Option<Cow<'a, str>> {
         self.body().marker_name(self.start_tag())
     }
