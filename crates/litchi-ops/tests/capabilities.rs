@@ -1050,6 +1050,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                         | "header"
                         | "footer"
                         | "orientation"
+                        | "paperSize"
+                        | "fitToPage"
                 );
             let cell_write = matches!(element.name(), "cell" | "range")
                 && matches!(
@@ -1179,10 +1181,13 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 property.name()
             );
             // An added cell takes the cell setters; an added sheet takes its
-            // tab color and auto-filter.
+            // tab color, auto-filter and page dimensions.
             let cell_add = element.name() == "cell" && (cell_write || link_write);
-            let sheet_add =
-                element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
+            let sheet_add = element.name() == "sheet"
+                && matches!(
+                    property.name(),
+                    "tabColor" | "autoFilter" | "paperSize" | "fitToPage"
+                );
             assert_eq!(
                 property.add(),
                 (sheet_write && property.name() != "visibility")

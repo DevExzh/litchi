@@ -750,3 +750,31 @@ fn of_pie_labels_precede_split_settings_and_keep_deleted_series_labels() {
     assert!(updated.contains("</c:ser><c:splitType"));
     assert_eq!(updated.matches("showLeaderLines").count(), 1);
 }
+
+#[test]
+fn slice_color_selects_by_point_index_and_preserves_explosion_and_extensions() {
+    use super::SeriesFormat;
+    use crate::chart::authoring::{Kind, Series, Spec, Variant};
+    use crate::color::Rgb;
+
+    let spec =
+        Spec::new(Variant::new(Kind::Pie)).with_series(Series::new("Sales", vec![2.0, 4.0, 6.0]));
+    let xml = String::from_utf8(spec.to_xml(None).unwrap()).unwrap();
+    let point = r#"<c:dPt><c:idx val="1"/><c:explosion val="20"/><c:extLst><c:ext uri="future"/></c:extLst></c:dPt>"#;
+    let xml = xml.replace("<c:val>", &format!("{point}<c:val>"));
+    let snapshot = Package::from_xml(xml.into_bytes()).unwrap();
+    let mut edit = snapshot.edit();
+    for i in [1, 0] {
+        edit.format_series(
+            Some(0),
+            SeriesFormat::SliceColor(i, Rgb::new(0x12, 0x34, 0x56).into()),
+        )
+        .unwrap();
+    }
+    let commit = edit.commit().unwrap();
+    let result = std::str::from_utf8(commit.package().xml_bytes()).unwrap();
+    assert_eq!(result.matches("<c:dPt>").count(), 2);
+    assert_eq!(result.matches("123456").count(), 2);
+    assert!(result.contains(r#"<c:explosion val="20"/><c:spPr>"#));
+    assert!(result.contains(r#"</c:spPr><c:extLst><c:ext uri="future"/>"#));
+}

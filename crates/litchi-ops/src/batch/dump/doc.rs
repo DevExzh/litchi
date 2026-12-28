@@ -13,13 +13,6 @@ pub(super) mod runs;
 
 pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
     let (document, skipped) = doc::replay_document(source);
-    if source.loses_default_spacing() {
-        warn_key(
-            out,
-            "DOC replay cannot preserve every root style's line spacing".to_owned(),
-            "docDefaults.lineSpacing",
-        );
-    }
     if skipped {
         warn(
             out,
@@ -215,6 +208,7 @@ pub(super) fn limit_run_settings(out: &mut Out) {
                             | "scale"
                             | "em"
                             | "bdr"
+                            | "vertAlign"
                             | "snapToGrid"
                             | "shading"
                     )
