@@ -1,11 +1,11 @@
 //! Annotation elements, their header fields and the range they comment on.
-use super::super::{Body, Kind, Node, NodeId};
+use super::super::{Body, Kind, Node, NodeId, xml::Prefixes};
 use super::{
     BodyEdits, Claim, Fragment, Location, Ns, Placement, Result, Splice, end_tag, invalid,
-    open_form, push_attribute, start_tag_range, xml,
+    open_form, push_attribute, render_paragraph, start_tag_range, xml,
 };
 mod anchors;
-mod scope;
+mod namespaces;
 pub(super) mod structure;
 pub(in crate::body) use anchors::{Index, RunIndex};
 use std::ops::Range;
@@ -87,33 +87,29 @@ fn is_initials(ns: Ns, local: &[u8]) -> bool {
 }
 
 /// Whether a child of an annotation describes it and is not its text.
-pub(in crate::body) fn is_header(ns: Ns, local: &[u8]) -> bool {
-    ns == Ns::Dc || (ns, local) == (Ns::Meta, b"date-string") || is_initials(ns, local)
+pub(in crate::body) fn is_header(node: Node<'_>, ns: Ns, local: &[u8]) -> bool {
+    ns == Ns::Dc
+        || (ns, local) == (Ns::Meta, b"date-string")
+        || is_initials(ns, local) && !node.body().has_rebound_prefixes()
 }
 
-/// Each new element owns any declaration missing from its insertion scope.
-fn declare(out: &mut String, parent: Node<'_>, ns: Ns) {
-    let prefix = parent.body().prefixes().prefix(ns);
-    if !parent.bound(ns, prefix) {
-        scope::declare(out, prefix, ns.uri());
+/// Declare the namespaces a document that never used them leaves out.
+fn declare(out: &mut String, prefixes: &Prefixes, wanted: &[Ns]) {
+    for &ns in wanted {
+        if !prefixes.is_bound(ns) {
+            out.push_str(" xmlns:");
+            out.push_str(prefixes.prefix(ns));
+            out.push_str("=\"");
+            out.push_str(ns.uri());
+            out.push('"');
+        }
     }
 }
 
-pub(super) fn paragraph(out: &mut String, parent: Node<'_>, text: &str, kept: &[super::Kept]) {
-    let body = parent.body();
-    let prefixes = body.prefixes();
-    prefixes.tag(out, "<", Ns::Text, "p", "");
-    declare(out, parent, Ns::Text);
-    super::close_element(out, prefixes, Ns::Text, "p", &mut |out| {
-        crate::body::kept::encode(out, parent, text, kept);
-    });
-}
-
-fn element(out: &mut String, parent: Node<'_>, ns: Ns, local: &str, text: &str) {
-    let prefixes = parent.body().prefixes();
+fn element(out: &mut String, prefixes: &Prefixes, ns: Ns, local: &str, text: &str) {
     out.push('<');
     prefixes.push_name(out, ns, local);
-    declare(out, parent, ns);
+    declare(out, prefixes, &[ns]);
     out.push('>');
     xml::escape_into(out, text);
     out.push_str("</");
@@ -125,7 +121,10 @@ impl<'a> Node<'a> {
     /// The initials of the author of a comment.
     #[must_use]
     pub fn initials(self) -> Option<std::borrow::Cow<'a, str>> {
-        if self.kind() != Kind::Annotation || !self.xml().contains("initials") {
+        if self.kind() != Kind::Annotation
+            || !self.xml().contains("initials")
+            || self.body().has_rebound_prefixes()
+        {
             return None;
         }
         INITIALS
@@ -133,21 +132,12 @@ impl<'a> Node<'a> {
             .find_map(|(ns, local)| self.child_element_text(ns, local))
     }
 
-    fn bound(self, ns: Ns, prefix: &str) -> bool {
-        self.body()
-            .binding(self.range().start + 1, prefix)
-            .is_some_and(|(_, uri)| uri == ns.uri())
-    }
-
     fn field(self, ns: Ns, local: &str) -> Option<(&'a str, &'a str)> {
         let tag = self.start_tag();
-        if !tag.contains(local) {
+        if !tag.contains(local) || self.body().has_rebound_prefixes() {
             return None;
         }
-        xml::attributes(tag).find(|(key, _)| {
-            key.split_once(':')
-                .is_some_and(|(prefix, attr)| attr == local && self.bound(ns, prefix))
-        })
+        xml::attributes(tag).find(|(key, _)| self.body().prefixes().is(key.as_bytes(), ns, local))
     }
 
     /// Writer only treats the literal true in its extension as resolved.
@@ -192,29 +182,24 @@ impl<'a> Node<'a> {
     }
 }
 
-fn end_marker(out: &mut String, parent: Node<'_>, name: &str) {
-    let prefixes = parent.body().prefixes();
+fn end_marker(out: &mut String, prefixes: &Prefixes, name: &str) {
     prefixes.tag(out, "<", Ns::Office, "annotation-end", "");
-    declare(out, parent, Ns::Office);
     push_attribute(out, prefixes, Ns::Office, "name", name);
     out.push_str("/>");
 }
 
 impl BodyEdits {
-    fn render_comment(
-        &mut self,
-        owner: Node<'_>,
-        last: Node<'_>,
-        new: &NewComment,
-    ) -> Result<(String, String)> {
-        let body = owner.body();
+    fn render_comment(&mut self, body: Body<'_>, new: &NewComment) -> Result<(String, String)> {
         let prefixes = body.prefixes();
         xml::check_text(&new.text, "comment text")?;
         new.fields.validate()?;
         let mut id = self.generated.next_comment.unwrap_or_else(|| body.free(1));
         let parent = if let Some(number) = new.parent {
             if let Some(node) = body.comment(number) {
-                if let Some(name) = node.comment_name().filter(|v| !v.is_empty()) {
+                if let Some(name) = node
+                    .raw_attribute(Ns::Office, "name")
+                    .filter(|v| !v.is_empty())
+                {
                     Some(name.into_owned())
                 } else {
                     self.claim(body, node.id(), start_tag_range(node), Claim::StartTag)?;
@@ -232,10 +217,10 @@ impl BodyEdits {
                         let name = assigned.to_string();
                         fields.push((Ns::Office, "name", Some(name.clone())));
                         let mut end = String::new();
+                        end_marker(&mut end, prefixes, &name);
                         let owner = node
                             .parent()
                             .ok_or_else(|| invalid("the ODT comment has no parent"))?;
-                        end_marker(&mut end, owner, &name);
                         self.place(
                             body,
                             owner,
@@ -257,31 +242,30 @@ impl BodyEdits {
         let name = id.to_string();
         let mut out = String::from("<");
         prefixes.push_name(&mut out, Ns::Office, "annotation");
-        declare(&mut out, owner, Ns::Office);
-        push_attribute(&mut out, prefixes, Ns::Office, "name", &name);
         if new.parent.is_some() || new.fields.done == Some(true) {
-            let ext = owner.attribute_prefixes(&mut out, Ns::Loext);
-            if new.fields.done == Some(true) {
-                push_attribute(&mut out, &ext, Ns::Loext, "resolved", "true");
-            }
-            if let Some(parent) = &parent {
-                push_attribute(&mut out, &ext, Ns::Loext, "parent-name", parent);
-            }
+            declare(&mut out, prefixes, &[Ns::Loext]);
+        }
+        push_attribute(&mut out, prefixes, Ns::Office, "name", &name);
+        if new.fields.done == Some(true) {
+            push_attribute(&mut out, prefixes, Ns::Loext, "resolved", "true");
+        }
+        if let Some(parent) = &parent {
+            push_attribute(&mut out, prefixes, Ns::Loext, "parent-name", parent);
         }
         out.push('>');
         for (ns, local, text) in new.fields.elements() {
             if let Some(text) = text {
-                element(&mut out, owner, ns, local, text);
+                element(&mut out, prefixes, ns, local, text);
             }
         }
-        paragraph(&mut out, owner, &new.text, &[]);
+        render_paragraph(&mut out, prefixes, None, &new.text);
         out.push_str("</");
         prefixes.push_name(&mut out, Ns::Office, "annotation");
         out.push('>');
         let mut end = String::new();
         // Word drops a named point comment without its matching marker.
         // Keep the pair together even when another edit uses this offset.
-        end_marker(if new.range { &mut end } else { &mut out }, last, &name);
+        end_marker(if new.range { &mut end } else { &mut out }, prefixes, &name);
         Ok((out, end))
     }
 
@@ -291,6 +275,7 @@ impl BodyEdits {
         location: Location,
         new: &NewComment,
     ) -> Result<()> {
+        namespaces::check(body)?;
         let parent = super::node(body, location.parent)?;
         let start = match new.after_runs {
             Some(count) => parent.boundary(count)?,
@@ -318,7 +303,7 @@ impl BodyEdits {
             Some(count) => last.boundary(count)?,
             None => Placement::End,
         };
-        let (markup, end) = self.render_comment(parent, last, new)?;
+        let (markup, end) = self.render_comment(body, new)?;
         self.place(body, parent, start, Fragment::Markup(markup))?;
         if !end.is_empty() {
             self.place(body, last, finish, Fragment::Markup(end))?;
@@ -337,6 +322,7 @@ impl BodyEdits {
         if target.kind() != Kind::Annotation {
             return Err(invalid("only an ODT comment has comment fields"));
         }
+        namespaces::check(body)?;
         update.validate()?;
         self.claim(body, id, start_tag_range(target), Claim::StartTag)?;
         let held = self.edit_mut(id).comment.get_or_insert_default();
@@ -354,18 +340,9 @@ impl BodyEdits {
     }
 }
 
-/// A formerly unnamed point must have a name before it can receive a reply.
-pub(super) fn named_tag(target: Node<'_>, name: &str) -> String {
-    let mut tag = super::normalize_tag(target.start_tag());
-    let mut pair = String::new();
-    let prefixes = target.attribute_prefixes(&mut pair, Ns::Office);
-    push_attribute(&mut pair, &prefixes, Ns::Office, "name", name);
-    tag.insert_str(1 + xml::tag_name(&tag).len(), &pair);
-    tag
-}
-
 /// The start tag of `target` with the state `done`.
 pub(super) fn tag(target: Node<'_>, done: Option<bool>) -> String {
+    let prefixes = target.body().prefixes();
     let mut tag = super::normalize_tag(target.start_tag());
     let Some(done) = done else {
         return tag;
@@ -378,8 +355,11 @@ pub(super) fn tag(target: Node<'_>, done: Option<bool>) -> String {
             }
         } else if ns == Ns::Loext {
             let mut pair = String::new();
-            let prefixes = target.attribute_prefixes(&mut pair, ns);
-            push_attribute(&mut pair, &prefixes, ns, "resolved", value);
+            let prefix = prefixes.prefix(ns);
+            if !xml::attributes(&tag).any(|(key, _)| xml::declaration(key) == Some(prefix)) {
+                declare(&mut pair, prefixes, &[ns]);
+            }
+            push_attribute(&mut pair, prefixes, ns, "resolved", value);
             tag.insert_str(1 + xml::tag_name(&tag).len(), &pair);
         }
     }
@@ -392,19 +372,21 @@ fn header(
     update: &CommentUpdate,
     whole: bool,
 ) -> Result<Vec<(Range<usize>, String)>> {
+    let prefixes = target.body().prefixes();
     let source = &target.body().content()[target.content_range()];
     let mut out: Vec<(Range<usize>, String)> = Vec::new();
     let mut fields = update.elements();
     let mut seen = [false; 3];
     let mut after = 0;
     for (name, range) in super::direct_children(source)? {
-        let Some((ns, local)) = target
-            .body()
-            .comment_element(target.content_range().start + range.start, name.as_bytes())
-        else {
+        let Some((ns, local)) = prefixes.resolve(name.as_bytes()) else {
             continue;
         };
-        if !is_header(ns, local) {
+        if !is_header(target, ns, local) {
+            continue;
+        }
+        if whole && target.body().has_rebound_prefixes() {
+            out.push((range.clone(), source[range].to_owned()));
             continue;
         }
         let index = match (ns, local) {
@@ -427,7 +409,7 @@ fn header(
             if !seen[i]
                 && let Some(text) = value.take()
             {
-                element(&mut bytes, target, *space, key, text);
+                element(&mut bytes, prefixes, *space, key, text);
             }
         }
         let raw = &source[range.clone()];
@@ -455,7 +437,7 @@ fn header(
         if !seen[i]
             && let Some(text) = value
         {
-            element(&mut extra, target, ns, key, text);
+            element(&mut extra, prefixes, ns, key, text);
         }
     }
     if !extra.is_empty() {
@@ -516,20 +498,20 @@ pub(super) fn splices(
 /// A plain unnamed point annotation for the original low-level insertion.
 pub(super) fn render(
     out: &mut String,
-    parent: Node<'_>,
+    prefixes: &Prefixes,
     text: &str,
     author: Option<&str>,
 ) -> Result<()> {
-    let prefixes = parent.body().prefixes();
     xml::check_text(text, "comment text")?;
-    prefixes.tag(out, "<", Ns::Office, "annotation", "");
-    declare(out, parent, Ns::Office);
-    out.push('>');
+    prefixes.tag(out, "<", Ns::Office, "annotation", ">");
     if let Some(author) = author {
         xml::check_text(author, "comment author")?;
-        element(out, parent, Ns::Dc, "creator", author);
+        super::require_bound(prefixes, Ns::Dc)?;
+        prefixes.tag(out, "<", Ns::Dc, "creator", ">");
+        xml::escape_into(out, author);
+        prefixes.tag(out, "</", Ns::Dc, "creator", ">");
     }
-    paragraph(out, parent, text, &[]);
+    render_paragraph(out, prefixes, None, text);
     prefixes.tag(out, "</", Ns::Office, "annotation", ">");
     Ok(())
 }

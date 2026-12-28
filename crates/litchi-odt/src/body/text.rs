@@ -74,7 +74,7 @@ fn is_plain(content: &str) -> bool {
 }
 
 /// Whether the element `ns:local` is left out of the text of a `root` node.
-pub(super) fn skipped(root: Kind, ns: Ns, local: &[u8]) -> bool {
+pub(super) fn skipped(root: Kind, ns: Ns, local: &[u8], node: Option<Node<'_>>) -> bool {
     match (ns, local) {
         (Ns::Text, b"tracked-changes" | b"ruby-text" | b"note-citation") => true,
         (Ns::Text, b"note") => !matches!(root, Kind::Footnote | Kind::Endnote),
@@ -82,24 +82,10 @@ pub(super) fn skipped(root: Kind, ns: Ns, local: &[u8]) -> bool {
         (Ns::Office, b"forms" | b"binary-data") => true,
         (Ns::Draw, _) => !matches!(root, Kind::Frame | Kind::TextBox | Kind::Image),
         (Ns::Meta, b"creator-initials") | (Ns::Loext | Ns::Text, b"sender-initials") => {
-            root == Kind::Annotation
+            root == Kind::Annotation && node.is_none_or(|n| !n.body().has_rebound_prefixes())
         },
         (Ns::Svg, b"title" | b"desc") | (Ns::Dc, _) | (Ns::Meta, b"date-string") => true,
         _ => false,
-    }
-}
-
-impl Node<'_> {
-    /// Resolve aliases unknown to the root only for markers and their contents.
-    pub(super) fn scoped_marker<'t>(self, tag: &'t BytesStart<'_>) -> Option<(Ns, &'t [u8])> {
-        let name = tag.name();
-        if self.kind() != Kind::Annotation
-            && !matches!(tag.local_name().as_ref(), b"annotation" | b"annotation-end")
-        {
-            return None;
-        }
-        let start = tag.as_ptr() as usize - self.body.content().as_ptr() as usize - 1;
-        self.body.comment_element(start, name.into_inner())
     }
 }
 
@@ -174,16 +160,14 @@ fn walk(
             continue;
         }
         let name = tag.name();
-        let resolved = prefixes
-            .resolve(name.as_ref())
-            .or_else(|| node?.scoped_marker(&tag));
+        let resolved = prefixes.resolve(name.as_ref());
         if let Some((ns, local)) = resolved
             && separates_spaces(ns, local)
         {
             state.last_space = false;
         }
         match resolved {
-            Some((ns, local)) if skipped(root, ns, local) => {
+            Some((ns, local)) if skipped(root, ns, local, node) => {
                 if !empty {
                     state.skip_depth = 1;
                 }
@@ -283,27 +267,17 @@ pub(super) fn child_element_text<'a>(node: Node<'a>, ns: Ns, local: &str) -> Opt
     reader.config_mut().check_end_names = false;
     let mut depth = 0usize;
     let mut capture: Option<String> = None;
-    let matches = |tag: &BytesStart<'_>| {
-        if node.kind() != Kind::Annotation {
-            return prefixes.is(tag.name().as_ref(), ns, local);
-        }
-        tag.local_name().as_ref() == local.as_bytes()
-            && node.body.comment_element(
-                tag.as_ptr() as usize - node.body.content().as_ptr() as usize - 1,
-                tag.name().as_ref(),
-            ) == Some((ns, local.as_bytes()))
-    };
     loop {
         let event = reader.read_event().ok()?;
         match event {
             Event::Start(tag) => {
-                if depth == 0 && capture.is_none() && matches(&tag) {
+                if depth == 0 && capture.is_none() && prefixes.is(tag.name().as_ref(), ns, local) {
                     capture = Some(String::new());
                 }
                 depth += 1;
             },
             Event::Empty(tag) => {
-                if depth == 0 && capture.is_none() && matches(&tag) {
+                if depth == 0 && capture.is_none() && prefixes.is(tag.name().as_ref(), ns, local) {
                     return Some(Cow::Borrowed(""));
                 }
             },
@@ -321,7 +295,9 @@ pub(super) fn child_element_text<'a>(node: Node<'a>, ns: Ns, local: &str) -> Opt
                 }
             },
             Event::CData(data) => {
-                if let Some(capture) = capture.as_mut() {
+                if let Some(capture) = capture.as_mut()
+                    && (node.kind() != Kind::Annotation || !node.body().has_rebound_prefixes())
+                {
                     capture.push_str(std::str::from_utf8(data.as_ref()).ok()?);
                 }
             },

@@ -306,6 +306,7 @@ impl<'a> Props<'a> {
                     _ => super::write::drawing::value(*child, style, i),
                 }
             },
+            Self::Comment(leaf, _, _) if index >= 3 && leaf.body().has_rebound_prefixes() => None,
             Self::Comment(_, node, _) if index == 11 => {
                 let mut path = node.path().to_string();
                 path.truncate(path.rfind('/').unwrap_or(0));

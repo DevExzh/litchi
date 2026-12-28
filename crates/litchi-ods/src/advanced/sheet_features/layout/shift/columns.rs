@@ -78,7 +78,7 @@ pub(super) enum Runs {
 }
 
 impl Grid<'_> {
-    pub(super) fn fragment(
+    pub(in crate::advanced) fn fragment(
         &self,
         run: &RowRun,
         n: u32,

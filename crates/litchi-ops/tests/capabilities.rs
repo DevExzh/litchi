@@ -418,12 +418,17 @@ fn ordinary_reports_hide_native_selection_fields() {
                     ),
                     "{name}"
                 );
-                assert!(property.set(), "{name}");
+                assert_eq!(
+                    property.set(),
+                    !matches!(name, "shading.val" | "shading.color"),
+                    "{name}"
+                );
                 assert_eq!(
                     property.add(),
                     matches!(
                         name,
                         "text"
+                            | "fill"
                             | "width"
                             | "nowrap"
                             | "hideMark"
@@ -1032,6 +1037,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                         | "header"
                         | "footer"
                         | "orientation"
+                        | "paperSize"
+                        | "fitToPage"
                 );
             let cell_write = matches!(element.name(), "cell" | "range")
                 && matches!(
@@ -1161,10 +1168,13 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 property.name()
             );
             // An added cell takes the cell setters; an added sheet takes its
-            // tab color and auto-filter.
+            // tab color, auto-filter and page dimensions.
             let cell_add = element.name() == "cell" && (cell_write || link_write);
-            let sheet_add =
-                element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
+            let sheet_add = element.name() == "sheet"
+                && matches!(
+                    property.name(),
+                    "tabColor" | "autoFilter" | "paperSize" | "fitToPage"
+                );
             assert_eq!(
                 property.add(),
                 (sheet_write && property.name() != "visibility")
@@ -1415,8 +1425,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         {
             true
         },
-        // PowerPoint derives a table's size from its grid, so only its
-        // position is writable through the frame.
+        // Width and height resize the grid along with the frame.
         "table"
             if matches!(
                 property,
@@ -1424,6 +1433,8 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                     | "x"
                     | "y"
                     | "alt"
+                    | "width"
+                    | "height"
                     | "colWidths"
                     | "rowHeight"
                     | "border.horizontal"

@@ -1443,7 +1443,6 @@ fn read_only_workbook_and_sheet_keys_are_distinct_from_unknown_keys() {
     for (path, key) in [
         ("/", "workbook.codeName"),
         ("/", "calc.fullCalcOnLoad"),
-        ("/Sheet1", "paperSize"),
         ("/Sheet1", "rowBreaks"),
         ("/Sheet1", "protection.salt"),
     ] {

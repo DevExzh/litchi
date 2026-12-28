@@ -189,7 +189,7 @@ pub const BEVEL: PropKey<Text> = PropKey::new("bevel");
 /// `bevelBottom` (string): placeholder, shape in pptx.
 pub const BEVEL_BOTTOM: PropKey<Text> = PropKey::new("bevelBottom");
 
-/// `bidi` (bool): style in docx.
+/// `bidi` (bool): style in doc, docx.
 pub const BIDI: PropKey<bool> = PropKey::new("bidi");
 
 /// `binCount` (int): chart in docx, pptx, xlsb, xlsx.
@@ -417,7 +417,7 @@ pub const COL_LAST: PropKey<i64> = PropKey::new("colLast");
 /// `colSpaces` (string, read only): section in doc, docx.
 pub const COL_SPACES: PropKey<Text> = PropKey::new("colSpaces");
 
-/// `colSpan` (int, read only): tc in odp.
+/// `colSpan` (int): tc in odp.
 pub const COL_SPAN: PropKey<i64> = PropKey::new("colSpan");
 
 /// `colWidths` (string): table in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
@@ -1002,7 +1002,7 @@ pub const KEEP_LINES: PropKey<bool> = PropKey::new("keepLines");
 /// `keepNext` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const KEEP_NEXT: PropKey<bool> = PropKey::new("keepNext");
 
-/// `kern` (int): paragraph, placeholder, run, shape, style in doc, docx, pptx, rtf.
+/// `kern` (int): paragraph, placeholder, run, shape, style in doc, docx, odp, pptx, rtf.
 pub const KERN: PropKey<i64> = PropKey::new("kern");
 
 /// `kerning` (bool): placeholder, run, shape in odp.
@@ -1506,7 +1506,7 @@ pub const POSTER: PropKey<Text> = PropKey::new("poster");
 /// `preserved` (bool, read only): slideMaster in pptx.
 pub const PRESERVED: PropKey<bool> = PropKey::new("preserved");
 
-/// `preset` (string): shape in keynote.
+/// `preset` (string): chart, shape in docx, keynote, pptx, xlsb, xlsx.
 pub const PRESET: PropKey<Text> = PropKey::new("preset");
 
 /// `presetId` (int): animation in ppt, pptx.
@@ -1671,7 +1671,7 @@ pub const ROW_GROUPS: PropKey<Text> = PropKey::new("rowGroups");
 /// `rowHeight` (length): table in odp, ppt, pptx.
 pub const ROW_HEIGHT: PropKey<Length> = PropKey::new("rowHeight");
 
-/// `rowSpan` (int, read only): tc in odp.
+/// `rowSpan` (int): tc in odp.
 pub const ROW_SPAN: PropKey<i64> = PropKey::new("rowSpan");
 
 /// `rows` (int | string): drawing, pivottable, table in doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -1814,6 +1814,9 @@ pub const SHD: PropKey<Text> = PropKey::new("shd");
 
 /// `sheetCount` (int, read only): workbook in numbers.
 pub const SHEET_COUNT: PropKey<i64> = PropKey::new("sheetCount");
+
+/// `shift` (string): cell in xls.
+pub const SHIFT: PropKey<Text> = PropKey::new("shift");
 
 /// `showColHeaders` (bool): pivottable in xls, xlsb, xlsx.
 pub const SHOW_COL_HEADERS: PropKey<bool> = PropKey::new("showColHeaders");
@@ -2976,6 +2979,10 @@ pub mod cell {
     /// Declared by odm, odt, oth.
     pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
+    /// `shift` (string), scoped to the `cell` element.
+    /// Declared by xls.
+    pub const SHIFT: PropKey<Text> = PropKey::new("shift");
+
     /// `strike` (bool), scoped to the `cell` element.
     /// Declared by doc, docx, odm, ods, odt, oth, xls, xlsb, xlsx.
     pub const STRIKE: PropKey<bool> = PropKey::new("strike");
@@ -3203,6 +3210,10 @@ pub mod cell {
     /// `protection.locked` (bool), scoped to the `cell` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const LOCKED: PropKey<bool> = PropKey::new("protection.locked");
+
+    /// `shading.val` (string, read only), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const VAL: PropKey<Text> = PropKey::new("shading.val");
 }
 
 /// The `chart.*` properties.
@@ -3540,6 +3551,10 @@ pub mod chart {
     /// `plotvisonly` (bool), scoped to the `chart` element.
     /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const PLOTVISONLY: PropKey<bool> = PropKey::new("plotvisonly");
+
+    /// `preset` (string), scoped to the `chart` element.
+    /// Declared by docx, pptx, xlsb, xlsx.
+    pub const PRESET: PropKey<Text> = PropKey::new("preset");
 
     /// `progId` (string, read only), scoped to the `chart` element.
     /// Declared by ppt.
@@ -3885,7 +3900,7 @@ pub mod column {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `column` element.
-    /// Declared by odb, xls, xlsx.
+    /// Declared by odb, xls, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `numberformat` (string), scoped to the `column` element.
@@ -4009,11 +4024,11 @@ pub mod comment {
     pub const VISIBLE: PropKey<bool> = PropKey::new("visible");
 
     /// `x` (length), scoped to the `comment` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const X: PropKey<Length> = PropKey::new("x");
 
     /// `y` (length), scoped to the `comment` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
     /// `font.bold` (bool), scoped to the `comment` element.
@@ -7050,10 +7065,10 @@ pub mod media {
 pub mod merge {
     use super::*;
 
-    /// `merge.down` (int): tc in pptx.
+    /// `merge.down` (int): tc in odp, pptx.
     pub const DOWN: PropKey<i64> = PropKey::new("merge.down");
 
-    /// `merge.right` (int): tc in pptx.
+    /// `merge.right` (int): tc in odp, pptx.
     pub const RIGHT: PropKey<i64> = PropKey::new("merge.right");
 }
 
@@ -7227,7 +7242,7 @@ pub mod notes {
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `direction` (enum), scoped to the `notes` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const DIRECTION: PropKey<tokens::notes::Direction> = PropKey::new("direction");
 
     /// `font` (string), scoped to the `notes` element.
@@ -7239,7 +7254,7 @@ pub mod notes {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `lang` (string), scoped to the `notes` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const LANG: PropKey<Text> = PropKey::new("lang");
 
     /// `size` (font-size), scoped to the `notes` element.
@@ -9770,7 +9785,7 @@ pub mod row {
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
     /// `cols` (int), scoped to the `row` element.
-    /// Declared by docx, rtf, xls, xlsx.
+    /// Declared by docx, rtf, xls, xlsb, xlsx.
     pub const COLS: PropKey<i64> = PropKey::new("cols");
 
     /// `customHeight` (bool, read only), scoped to the `row` element.
@@ -9957,7 +9972,7 @@ pub mod run {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `kern` (int), scoped to the `run` element.
-    /// Declared by doc, docx, pptx, rtf.
+    /// Declared by doc, docx, odp, pptx, rtf.
     pub const KERN: PropKey<i64> = PropKey::new("kern");
 
     /// `kerning` (bool), scoped to the `run` element.
@@ -11052,7 +11067,7 @@ pub mod series9 {
 pub mod shading {
     use super::*;
 
-    /// `shading.color` (color): paragraph, run in doc, docx.
+    /// `shading.color` (color): cell, paragraph, run in doc, docx.
     pub const COLOR: PropKey<Color> = PropKey::new("shading.color");
 
     /// `shading.fill` (color): heading, paragraph, run in doc, docx, odm, odt, oth.
@@ -11064,7 +11079,7 @@ pub mod shading {
     /// `shading.pattern` (int): paragraph in doc, docx.
     pub const PATTERN: PropKey<i64> = PropKey::new("shading.pattern");
 
-    /// `shading.val` (string): paragraph, run in doc, docx.
+    /// `shading.val` (string): cell, paragraph, run in doc, docx.
     pub const VAL: PropKey<Text> = PropKey::new("shading.val");
 }
 
@@ -12267,7 +12282,7 @@ pub mod style {
     pub const BASED_ON: PropKey<Text> = PropKey::new("basedOn");
 
     /// `bidi` (bool), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const BIDI: PropKey<bool> = PropKey::new("bidi");
 
     /// `bold` (bool), scoped to the `style` element.
@@ -12299,7 +12314,7 @@ pub mod style {
     pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 
     /// `direction` (enum), scoped to the `style` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const DIRECTION: PropKey<tokens::style::Direction> = PropKey::new("direction");
 
     /// `displayName` (string, read only), scoped to the `style` element.
@@ -12379,7 +12394,7 @@ pub mod style {
     pub const LINE_RULE: PropKey<tokens::style::LineRule> = PropKey::new("lineRule");
 
     /// `lineSpacing` (string), scoped to the `style` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
 
     /// `linked` (string), scoped to the `style` element.
@@ -12447,7 +12462,7 @@ pub mod style {
     pub const SEMI_HIDDEN: PropKey<bool> = PropKey::new("semiHidden");
 
     /// `shading` (color | string), scoped to the `style` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SHADING: PropKey<Color> = PropKey::new("shading");
 
     /// `size` (font-size), scoped to the `style` element.
@@ -12459,7 +12474,7 @@ pub mod style {
     pub const SMALL_CAPS: PropKey<bool> = PropKey::new("smallCaps");
 
     /// `snapToGrid` (bool), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SNAP_TO_GRID: PropKey<bool> = PropKey::new("snapToGrid");
 
     /// `spaceAfter` (length), scoped to the `style` element.
@@ -12543,7 +12558,7 @@ pub mod style {
     pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
     /// `vertAlign` (enum), scoped to the `style` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const VERT_ALIGN: PropKey<tokens::style::VertAlign> = PropKey::new("vertAlign");
 
     /// `w14glow` (string), scoped to the `style` element.
@@ -12934,7 +12949,7 @@ pub mod tc {
     /// Declared by odp, ppt, pptx.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
-    /// `colSpan` (int, read only), scoped to the `tc` element.
+    /// `colSpan` (int), scoped to the `tc` element.
     /// Declared by odp.
     pub const COL_SPAN: PropKey<i64> = PropKey::new("colSpan");
 
@@ -12951,7 +12966,7 @@ pub mod tc {
     pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 
     /// `direction` (enum), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const DIRECTION: PropKey<tokens::tc::Direction> = PropKey::new("direction");
 
     /// `fill` (color | string), scoped to the `tc` element.
@@ -12979,7 +12994,7 @@ pub mod tc {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `lineSpacing` (string), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
 
     /// `opacity` (number | string), scoped to the `tc` element.
@@ -12990,7 +13005,7 @@ pub mod tc {
     /// Declared by odp, ppt, pptx.
     pub const PADDING: PropKey<Length> = PropKey::new("padding");
 
-    /// `rowSpan` (int, read only), scoped to the `tc` element.
+    /// `rowSpan` (int), scoped to the `tc` element.
     /// Declared by odp.
     pub const ROW_SPAN: PropKey<i64> = PropKey::new("rowSpan");
 
@@ -13003,11 +13018,11 @@ pub mod tc {
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `spaceAfter` (length | string), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const SPACE_AFTER: PropKey<Text> = PropKey::new("spaceAfter");
 
     /// `spaceBefore` (length | string), scoped to the `tc` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const SPACE_BEFORE: PropKey<Text> = PropKey::new("spaceBefore");
 
     /// `strike` (enum), scoped to the `tc` element.
@@ -13087,11 +13102,11 @@ pub mod tc {
     pub const BORDER_TR2BL: PropKey<Text> = PropKey::new("border.tr2bl");
 
     /// `merge.down` (int), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const MERGE_DOWN: PropKey<i64> = PropKey::new("merge.down");
 
     /// `merge.right` (int), scoped to the `tc` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const MERGE_RIGHT: PropKey<i64> = PropKey::new("merge.right");
 
     /// `padding.bottom` (length), scoped to the `tc` element.
@@ -14015,6 +14030,9 @@ pub mod doc {
         /// `id` in `doc`'s `style` element.
         /// Declared by the format-qualified schema domain.
         pub const ID: PropKey<Text> = PropKey::new("id");
+        /// `shading` in `doc`'s `style` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SHADING: PropKey<Text> = PropKey::new("shading");
     }
     pub mod table {
         use super::super::*;
@@ -14441,6 +14459,12 @@ pub mod odp {
     }
     pub mod tc {
         use super::super::*;
+        /// `spaceAfter` in `odp`'s `tc` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SPACE_AFTER: PropKey<Length> = PropKey::new("spaceAfter");
+        /// `spaceBefore` in `odp`'s `tc` element.
+        /// Declared by the format-qualified schema domain.
+        pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("spaceBefore");
         /// `underline` in `odp`'s `tc` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<tokens::Underline> = PropKey::new("underline");

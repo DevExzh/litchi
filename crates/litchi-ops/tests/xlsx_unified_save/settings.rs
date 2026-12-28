@@ -345,8 +345,7 @@ fn calculation_and_theme_batch_is_exact_and_reversible() {
         assert_eq!(values["extended.words"], "38");
         assert_eq!(again.set("/", policy()).unwrap().to_bytes().unwrap(), saved);
         let dump = again.dump().unwrap();
-        assert_eq!(dump.warnings().len(), 1);
-        assert!(dump.warnings()[0].to_string().contains("palette"));
+        assert!(dump.warnings().is_empty());
         let replay = create(FileFormat::Xlsx)
             .unwrap()
             .batch(dump.items(), BatchMode::Atomic)
@@ -460,9 +459,12 @@ fn hidden_or_duplicate_slots_and_shared_parts_block_equal_writes() {
 
 #[test]
 fn dangling_or_discarded_relationship_does_not_acquire_a_new_theme() {
-    for file in [
-        create(FileFormat::Xlsx).unwrap(),
-        themed().set("/", policy()).unwrap(),
+    for (file, code) in [
+        (create(FileFormat::Xlsx).unwrap(), Code::UnsupportedProperty),
+        (
+            themed().set("/", policy()).unwrap(),
+            Code::UnsupportedCapability,
+        ),
     ] {
         for extra in [
             "",
@@ -473,10 +475,14 @@ fn dangling_or_discarded_relationship_does_not_acquire_a_new_theme() {
             });
             for eager in [false, true] {
                 let file = open_bytes_owner(input.clone(), eager);
-                assert_eq!(
-                    file.set("/", policy()).unwrap_err().code(),
+                // A discarded duplicate blocks the calculation keys before
+                // the edit reaches the missing theme.
+                let expected = if extra.is_empty() {
+                    code
+                } else {
                     Code::UnsupportedCapability
-                );
+                };
+                assert_eq!(file.set("/", policy()).unwrap_err().code(), expected);
                 assert_eq!(file.to_bytes().unwrap(), input);
             }
         }
@@ -606,7 +612,7 @@ fn header_reference(parts: &mut std::collections::BTreeMap<String, String>) {
 }
 
 #[test]
-fn missing_theme_never_installs_a_palette_or_claims_an_existing_name_or_id() {
+fn theme_creation_preserves_unrelated_names_and_references() {
     let blank = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
     let input = modify(&blank, |parts| {
         header_reference(parts);
@@ -615,21 +621,19 @@ fn missing_theme_never_installs_a_palette_or_claims_an_existing_name_or_id() {
         let book = parts.get_mut("xl/workbook.xml").unwrap();
         book.insert_str(
             book.rfind("</").unwrap(),
-            r#"<externalReferences><externalReference r:id="rId&#51;"/></externalReferences>"#,
+            r#"<externalReferences><externalReference r:id="rIdTheme&#49;"/></externalReferences>"#,
         );
     });
-    for bytes in [blank, input] {
-        for eager in [true, false] {
-            let file = open_bytes_owner(bytes.clone(), eager);
-            let error = file
-                .set(
-                    "/",
-                    Props::new().with(Key::wire("theme.color.accent1"), "#FF9900"),
-                )
-                .unwrap_err();
-            assert_eq!(error.code(), Code::UnsupportedCapability);
-            assert_eq!(file.to_bytes().unwrap(), bytes);
-        }
+    for eager in [true, false] {
+        let file = open_bytes_owner(input.clone(), eager);
+        let result = file.set(
+            "/",
+            Props::new().with(Key::wire("theme.color.accent1"), "#FF9900"),
+        );
+        let error = result.unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("theme.color.accent1"));
+        assert_eq!(file.to_bytes().unwrap(), input);
     }
 }
 

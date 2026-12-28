@@ -1155,7 +1155,7 @@ impl BodyEdits {
                 self.render_note(&mut out, body, *endnote, text, Some(properties))?;
             },
             NewNode::Annotation { text, author } => {
-                comment::render(&mut out, parent, text, author.as_deref())?;
+                comment::render(&mut out, prefixes, text, author.as_deref())?;
             },
             NewNode::Comment(_) => {
                 return Err(invalid("an ODT comment is placed by its own insertion"));
@@ -1330,7 +1330,10 @@ fn end_marker(node: Node<'_>) -> Option<Range<usize>> {
             }
             (Ns::Text, "bookmark-end", Ns::Text)
         },
-        Kind::Annotation => return node.comment_end().map(|(_, range)| range),
+        Kind::Annotation if !node.body().has_rebound_prefixes() => {
+            return node.comment_end().map(|(_, range)| range);
+        },
+        Kind::Annotation => (Ns::Office, "annotation-end", Ns::Office),
         _ => return None,
     };
     let name = node.raw_attribute(name_ns, "name")?;
@@ -1464,18 +1467,18 @@ fn render_paragraph(out: &mut String, prefixes: &Prefixes, style: Option<&str>, 
 /// [`render_paragraph`] with the elements a text set keeps.
 fn render_kept_paragraph(
     out: &mut String,
-    target: Node<'_>,
+    prefixes: &Prefixes,
     style: Option<&str>,
+    content: &str,
     text: &str,
     kept: &[Kept],
 ) {
-    let prefixes = target.body().prefixes();
     prefixes.tag(out, "<", Ns::Text, "p", "");
     if let Some(style) = style {
         push_attribute(out, prefixes, Ns::Text, "style-name", style);
     }
     close_element(out, prefixes, Ns::Text, "p", &mut |out| {
-        super::kept::encode(out, target, text, kept);
+        super::kept::encode(out, prefixes, content, text, kept);
     });
 }
 
@@ -2046,7 +2049,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             start_tag: false,
         });
     }
-    moves.repair(body, &node_edits, &mut splices)?;
+    moves.repair(body, &node_edits, &mut splices, &mut edits.marker_removals)?;
     for marker in &edits.marker_removals {
         splices.push(Splice {
             range: marker.clone(),
@@ -2409,17 +2412,13 @@ fn node_splices(
             return comment::splices(target, update, out);
         }
         comment::tag(target, update.done)
-    } else if kind == Kind::Annotation
-        && let [(Ns::Office, "name", Some(name))] = changes.as_slice()
-    {
-        comment::named_tag(target, name)
     } else if changes.is_empty() {
         normalize_tag(original)
     } else if kind == Kind::Hyperlink
         && let Some(prefix) = target.href_prefix()
         && prefix != prefixes.prefix(Ns::Xlink)
     {
-        rewrite_tag(original, &prefixes.with_prefix(Ns::Xlink, prefix), &changes)
+        rewrite_tag(original, &prefixes.with_xlink(prefix), &changes)
     } else {
         rewrite_tag(original, prefixes, &changes)
     };
@@ -2440,7 +2439,7 @@ fn node_splices(
         if kind == Kind::Cell
             && let Some(style) = &edit.cell_paragraph
         {
-            render_kept_paragraph(&mut bytes, target, Some(style), text, &edit.kept);
+            render_kept_paragraph(&mut bytes, prefixes, Some(style), content, text, &edit.kept);
         } else {
             let style = edit.cell_paragraph.as_deref();
             whole_content(
@@ -2480,7 +2479,7 @@ fn whole_content(
     let content = body.content();
     match target.kind() {
         Kind::Paragraph | Kind::Heading | Kind::Span | Kind::Hyperlink => {
-            super::kept::encode(out, target, text, kept);
+            super::kept::encode(out, prefixes, content, text, kept);
         },
         Kind::Cell | Kind::ListItem | Kind::TextBox => {
             let style = target
@@ -2488,9 +2487,9 @@ fn whole_content(
                 .find(|child| matches!(child.kind(), Kind::Paragraph | Kind::Heading))
                 .and_then(Node::style_name);
             if target.kind() == Kind::TextBox && text.contains('\n') {
-                drawing::paragraphs(out, target, style.as_deref(), text, kept);
+                drawing::paragraphs(out, prefixes, style.as_deref(), content, text, kept);
             } else {
-                render_kept_paragraph(out, target, style.as_deref(), text, kept);
+                render_kept_paragraph(out, prefixes, style.as_deref(), content, text, kept);
             }
         },
         Kind::Footnote | Kind::Endnote => {
@@ -2504,12 +2503,12 @@ fn whole_content(
             prefixes.tag(out, "<", Ns::Text, "note-body", ">");
             let style = target.children().next().and_then(Node::style_name);
             let style = note_style.or(style.as_deref());
-            render_kept_paragraph(out, target, style, text, kept);
+            render_kept_paragraph(out, prefixes, style, content, text, kept);
             prefixes.tag(out, "</", Ns::Text, "note-body", ">");
         },
         Kind::Annotation => {
             comment::whole_header(target, comment, out)?;
-            comment::paragraph(out, target, text, kept);
+            render_kept_paragraph(out, prefixes, None, content, text, kept);
         },
         other => {
             return Err(invalid(format!(

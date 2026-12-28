@@ -7,7 +7,7 @@ use litchi_pptx::authoring::{SoundCue, SoundTrigger};
 impl Reader<'_, '_, '_> {
     pub(super) fn sound_name(&mut self, id: u32) -> String {
         if self.sounds.is_none() {
-            self.sounds = self.presentation.embedded_sounds().ok().flatten();
+            self.sounds = self.presentation.sound_inventory().ok().flatten();
         }
         self.sounds
             .as_ref()

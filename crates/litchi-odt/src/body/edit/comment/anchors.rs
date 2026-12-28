@@ -1,5 +1,5 @@
 //! Resolve ODF marker names and paragraph positions once per body.
-use super::{Body, Kind, Node, NodeId, Placement, Result, invalid, xml};
+use super::{Body, Kind, Node, NodeId, Ns, Placement, Result, invalid, xml};
 use crate::body::{lookup, names::sort_names};
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -43,7 +43,7 @@ impl Index {
             let id = node.id().0;
             match node.kind() {
                 Kind::Annotation => {
-                    let name = node.comment_name().unwrap_or_default();
+                    let name = node.raw_attribute(Ns::Office, "name").unwrap_or_default();
                     // Writer uses arbitrary names. Reserve numeric names first
                     // so inserting a reply never renumbers an existing thread.
                     if let Some(number) = numeric(&name) {
@@ -88,7 +88,7 @@ impl Index {
         sort_names(&mut index.names);
         for (i, (_, range)) in body.tree().comment_ends.iter().enumerate() {
             let tag = &body.content()[range.start as usize..range.end as usize];
-            if let Some(name) = body.marker_name(tag) {
+            if let Some(name) = xml::attribute(tag, body.prefixes(), Ns::Office, "name") {
                 index
                     .ends
                     .push((name.into_owned().into_boxed_str(), i as u32));
@@ -174,10 +174,10 @@ impl<'a> Node<'a> {
     /// Numeric identifier for this comment in its source document.
     #[must_use]
     pub fn comment_id(self) -> Option<u32> {
-        if self.kind() != Kind::Annotation {
+        if self.kind() != Kind::Annotation || self.body().has_rebound_prefixes() {
             return None;
         }
-        self.comment_name()
+        self.raw_attribute(Ns::Office, "name")
             .as_deref()
             .and_then(numeric)
             .or_else(|| find(&self.body().comments().nodes, self.id().0))
@@ -192,13 +192,20 @@ impl<'a> Node<'a> {
 
     pub(in crate::body::edit) fn comment_end(self) -> Option<(Node<'a>, Range<usize>)> {
         let body = self.body();
-        let name = self.comment_name()?;
+        if body.has_rebound_prefixes() {
+            return None;
+        }
+        let name = self.raw_attribute(Ns::Office, "name")?;
         let markers = &body.tree().comment_ends;
         let first = markers.partition_point(|(_, r)| (r.start as usize) < self.range().end);
         let mut marker = markers.get(first)?;
-        if body
-            .marker_name(&body.content()[marker.1.start as usize..marker.1.end as usize])
-            .as_deref()
+        if xml::attribute(
+            &body.content()[marker.1.start as usize..marker.1.end as usize],
+            body.prefixes(),
+            Ns::Office,
+            "name",
+        )
+        .as_deref()
             != Some(&*name)
         {
             marker = &markers[lookup(&body.comments().ends, &name)? as usize];

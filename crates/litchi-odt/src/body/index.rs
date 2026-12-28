@@ -36,7 +36,6 @@ enum Open {
 
 struct Builder<'x> {
     masters: bool,
-    annotation_bindings: std::sync::OnceLock<super::links::Bindings>,
     xml: &'x str,
     prefixes: Prefixes,
     nodes: Vec<NodeData>,
@@ -68,7 +67,6 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
     }
     let mut builder = Builder {
         masters,
-        annotation_bindings: Default::default(),
         xml: content,
         prefixes: Prefixes::styles(content),
         nodes: Vec::new(),
@@ -129,7 +127,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         comment_runs: Default::default(),
         comment_ends: builder.comment_ends,
         links: Default::default(),
-        annotation_bindings: builder.annotation_bindings,
+        rebound_prefixes: Default::default(),
         styles: styles_out,
         automatic_names,
         common_names,
@@ -260,25 +258,7 @@ impl Builder<'_> {
             let resolved = self.prefixes.style_name(start, name);
             return Ok(self.open_outside(resolved, start, end, empty));
         }
-        // A paragraph or marker can use a local alias when it rebinds
-        // the root spelling. Read that scope only for otherwise unknown names.
-        let resolved = self.prefixes.resolve(name).or_else(|| {
-            let local = super::xml::tag_name_local(name);
-            let ns = match local {
-                b"p" | b"h" => Ns::Text,
-                b"annotation" | b"annotation-end" => Ns::Office,
-                _ => return None,
-            };
-            let prefix = std::str::from_utf8(name)
-                .ok()?
-                .split_once(':')
-                .map_or("", |q| q.0);
-            let scopes = self
-                .annotation_bindings
-                .get_or_init(|| super::links::Bindings::read(self.xml, None));
-            let (_, uri) = scopes.binding(self.xml, start as usize + 1, prefix)?;
-            (uri == ns.uri()).then_some((ns, local))
-        });
+        let resolved = self.prefixes.resolve(name);
         let Some((ns, local)) = resolved else {
             self.segment = None;
             return Ok(Open::Plain);

@@ -366,15 +366,15 @@ impl Prefixes {
         ns == Ns::Xml || self.bound[ns.slot()].is_some()
     }
 
-    /// Use a scoped prefix without copying the style catalog.
-    pub(super) fn with_prefix(&self, ns: Ns, prefix: &str) -> Self {
+    /// Select the actual prefix of a link whose binding is local to the body.
+    pub(super) fn with_xlink(&self, prefix: &str) -> Self {
         // Scoped hyperlinks need the prefix spellings alone. Style tags
         // may contain a copy of every style in the part.
         let mut names = Self {
             bound: self.bound.clone(),
             ..Self::default()
         };
-        names.bound[ns.slot()] = Some(prefix.into());
+        names.bound[Ns::Xlink.slot()] = Some(prefix.into());
         names
     }
 
