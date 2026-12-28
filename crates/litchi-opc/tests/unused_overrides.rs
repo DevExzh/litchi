@@ -231,6 +231,12 @@ fn both_manifest_planners_reuse_or_replace_only_unused_overrides() {
 
 #[test]
 fn source_topology_measures_publishes_and_reverses_the_same_overrides() {
+    for parts in PARTS.chunks(64) {
+        check_source_topology(parts);
+    }
+}
+
+fn check_source_topology(parts: &[(&str, &str)]) {
     let limits = SourceLimits::default();
     let open = |bytes| {
         SourceBackedPackage::from_vec(bytes, limits, SourceCacheLimits::default(), None).unwrap()
@@ -245,7 +251,7 @@ fn source_topology_measures_publishes_and_reverses_the_same_overrides() {
         let package = open(input);
         let plan = || {
             let mut plan = SourceTopologyPlan::new();
-            for &(name, ty) in PARTS {
+            for &(name, ty) in parts {
                 plan.try_add_part(PackURI::new(name).unwrap(), ty, b"<part/>".to_vec())
                     .unwrap();
             }
@@ -263,7 +269,7 @@ fn source_topology_measures_publishes_and_reverses_the_same_overrides() {
         assert_eq!(len, after.bytes().len());
         assert_eq!(before.bytes() == after.bytes(), matching);
         let mut reverse = SourceTopologyPlan::new();
-        for &(name, ty) in PARTS {
+        for &(name, ty) in parts {
             let name = PackURI::new(name).unwrap();
             assert_eq!(after.part_content_type(&name), Some(ty));
             reverse.try_remove_part(name).unwrap();

@@ -3677,8 +3677,8 @@ impl OpcPackage {
         let source_blob = source_xml.then(|| part.payload_handle());
         self.revoke_exact_source();
         self.signature = self.signature.graph_edited(false);
-        self.content_types_source_state.reset();
         self.prepare_part_content_type(&*part);
+        self.content_types_source_state.reset();
         self.source_relationships_xml.remove(&partname);
         self.part_bytes = None;
         self.parts.insert(partname.clone(), part);
