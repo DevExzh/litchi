@@ -793,3 +793,35 @@ fn rejecting_the_last_inserted_paragraph_keeps_an_empty_cell_paragraph() {
     assert!(xml.contains(&format!("{kept}<w:p>")), "{xml}");
     assert!(!xml.contains(">new<"), "{xml}");
 }
+
+#[test]
+fn disappearing_paragraphs_leave_the_following_block_intact() {
+    let toc = r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Contents</w:t></w:r></w:p><w:p><w:r><w:t>Entry</w:t></w:r></w:p></w:sdtContent></w:sdt>"#;
+    let custom =
+        r#"<w:customXml w:element="item"><w:p><w:r><w:t>data</w:t></w:r></w:p></w:customXml>"#;
+    for (kind, action, tag) in [("ins", "reject", "t"), ("del", "accept", "delText")] {
+        let gone = marked_paragraph(
+            kind,
+            &marker(kind, 2, &format!("<w:r><w:{tag}>gone</w:{tag}></w:r>")),
+        );
+        for block in [toc, custom] {
+            let body = format!("<w:p/>{gone}{block}<w:p/>");
+            let file = open(&body, false);
+            let result = put(&file, "/revision", "action", action);
+            assert!(doc_xml(&result).contains(&format!("<w:p/>{block}<w:p/>")));
+            assert_eq!(result.query("revision").unwrap().count(), 0);
+        }
+    }
+}
+
+#[test]
+fn a_control_joins_the_first_table_paragraph_when_its_scope_is_unchanged() {
+    let paragraph = marked_paragraph("del", "<w:r><w:t>A</w:t></w:r>");
+    let table = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+    let source = open(
+        &format!("<w:sdt><w:sdtContent>{paragraph}</w:sdtContent></w:sdt>{table}"),
+        false,
+    );
+    let xml = doc_xml(&put(&source, "/revision", "action", "accept"));
+    assert!(xml.contains("<w:tc><w:p><w:sdt><w:sdtContent><w:r><w:t>A</w:t></w:r></w:sdtContent></w:sdt><w:r><w:t>B</w:t></w:r></w:p>"),"{xml}");
+}

@@ -887,6 +887,16 @@ impl Index<'_> {
             .make_self_contained(&self.xml[node.range()], &Default::default())
             .map_err(|e| Error::from(litchi_docx::Error::from(e)))
     }
+    // A table, row or cell between the paragraphs can also rebind a prefix.
+    fn destination_rebinds(&self, i: usize, dest: usize) -> bool {
+        let parent = self.elements[i].parent_start;
+        std::iter::successors(Some(dest), |&j| {
+            let element = &self.elements[j];
+            element.parent.filter(|_| element.parent_start != parent)
+        })
+        .any(|j| self.declares_namespaces(j))
+    }
+
     fn lift_content(
         &self,
         i: usize,
@@ -895,14 +905,7 @@ impl Index<'_> {
     ) -> Result<std::borrow::Cow<'_, [u8]>> {
         let n = &self.elements[i];
         let content = &self.xml[range];
-        // A table, row or cell between the paragraphs can also rebind a prefix.
-        let mut destination = std::iter::successors(Some(dest), |&j| {
-            let element = &self.elements[j];
-            element
-                .parent
-                .filter(|_| element.parent_start != n.parent_start)
-        });
-        if !self.declares_namespaces(i) && !destination.any(|j| self.declares_namespaces(j)) {
+        if !self.declares_namespaces(i) && !self.destination_rebinds(i, dest) {
             return Ok(content.into());
         }
         let context = self.difference(n.head, dest)?;

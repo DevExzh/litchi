@@ -49,7 +49,7 @@ pub(super) fn merge_paragraphs(
     let index = Index::read(xml, &HashMap::new(), true)?;
     let mut edits = Vec::new();
     let mut consumed = HashSet::new();
-    for (first, node) in index.elements.iter().enumerate() {
+    'paragraphs: for (first, node) in index.elements.iter().enumerate() {
         if node.kind != "p" || !merge.contains_key(&node.start) || consumed.contains(&first) {
             continue;
         }
@@ -79,6 +79,18 @@ pub(super) fn merge_paragraphs(
                     if matches!(revision, R::ParagraphMarkInsert | R::ParagraphMarkDelete) {
                         break;
                     }
+                } else if index.blank(index.paragraph_content(last))
+                    && preceding
+                        .iter()
+                        .all(|(p, _, _)| index.blank(index.paragraph_content(*p)))
+                {
+                    // Removing an empty chain leaves the following block
+                    // intact, including any intervening range markers.
+                    for (p, _, _) in preceding {
+                        edits.push((index.elements[p].range(), Vec::new()));
+                    }
+                    edits.push((index.elements[last].range(), Vec::new()));
+                    continue 'paragraphs;
                 }
                 return Err(unsupported_kind(
                     revision,
@@ -95,10 +107,7 @@ pub(super) fn merge_paragraphs(
         for (p, revision, boundary) in preceding {
             let content = index.paragraph_content(p);
             if boundary.block != p {
-                if index.declares_namespaces(last)
-                    || index.elements[boundary.block].parent_start
-                        != index.elements[target].parent_start
-                {
+                if index.destination_rebinds(boundary.block, target) {
                     return Err(unsupported_kind(
                         revision,
                         "cannot preserve the scope of a block w:sdt",
@@ -321,6 +330,11 @@ impl Index<'_> {
             } else {
                 next
             };
+            if matches!(elements[next_block].kind, "sdt" | "customXml")
+                && self.blank(self.paragraph_content(p))
+            {
+                return Ok(None);
+            }
             let next = match elements[next_block].kind {
                 "p" => next_block,
                 "sdt" => self.control_paragraph(next_block, revision)?,
