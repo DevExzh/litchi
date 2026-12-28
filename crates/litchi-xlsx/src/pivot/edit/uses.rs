@@ -21,7 +21,7 @@ pub(super) enum Use {
 impl Use {
     pub(super) const fn reason(&self) -> &'static str {
         match self {
-            Self::Slicer => "a slicer filters this pivot table; remove the slicer in Excel first",
+            Self::Slicer => "a slicer filters this pivot table. Remove the slicer first.",
             Self::Timeline => {
                 "a timeline filters this pivot table; remove the timeline in Excel first"
             },

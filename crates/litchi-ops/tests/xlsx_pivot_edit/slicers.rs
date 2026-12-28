@@ -335,3 +335,13 @@ fn schema_lists_the_slicer_aliases() {
         );
     }
 }
+
+#[test]
+fn dependent_pivot_message_names_the_control_without_requiring_excel() {
+    let file = sample();
+    let e = file.remove(PATH).err().unwrap();
+    assert!(
+        e.message().contains("slicer") && !e.message().contains("in Excel"),
+        "{e}"
+    );
+}

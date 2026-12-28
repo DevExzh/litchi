@@ -389,8 +389,11 @@ fn a_chart_names_its_pivot_with_the_workbook_in_the_quotes() {
 }
 
 #[test]
-fn slicers_and_timelines_are_to_be_removed_in_excel() {
+fn linked_controls_must_be_removed_first() {
     let file = fixture("microsoft-office/excel/excel-pivot-controls.xlsx");
     let error = file.remove("/Sheet2/pivottable[1]").err().unwrap();
-    assert!(error.message().contains("in Excel"), "{error}");
+    assert!(
+        error.message().contains("slicer") || error.message().contains("timeline"),
+        "{error}"
+    );
 }
