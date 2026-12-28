@@ -173,6 +173,10 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
                 );
             },
             PictureItem::Limit { count, index, name } => skipped[sheet].add(count, index, &name),
+            PictureItem::Grouped(i,name)=>out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                format!("dump skipped grouped ODS picture {name:?} on /sheet[{sheet}]/picture[{i}]"),
+            )),
             PictureItem::Warning(i, reason) => out.warnings.push(crate::Error::new(
                 crate::Code::UnsupportedProperty,
                 format!(

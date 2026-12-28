@@ -91,7 +91,7 @@ fn picture_dump_shares_one_payload_across_sheets() {
 }
 
 #[test]
-fn missing_picture_data_is_omitted_without_hiding_the_next_image() {
+fn missing_picture_data_cannot_renumber_the_next_image() {
     let file=super::structure::input("","",r#"<table:shapes><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" draw:name="Broken"><draw:image/></draw:frame></table:shapes>"#,"","")
     .add("/S",NewNode::wire("picture").prop(Key::wire("src"),PNG).prop(Key::wire("name"),"Good")).must().file;
     assert_eq!(
@@ -103,10 +103,7 @@ fn missing_picture_data_is_omitted_without_hiding_the_next_image() {
             .count(),
         1
     );
-    assert_eq!(
-        prop(&replay(&file), "/S/picture[1]", "name").as_deref(),
-        Some("Good")
-    );
+    assert_eq!(replay(&file).query("picture").must().count(), 0);
 }
 
 #[test]

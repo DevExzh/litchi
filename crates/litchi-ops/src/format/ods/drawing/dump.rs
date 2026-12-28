@@ -9,7 +9,7 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_odf_common::media::authoring::Format;
-use litchi_ods::document::Resource;
+use litchi_ods::{advanced::sheet_features::drawing::Role, document::Resource};
 
 pub(crate) enum PictureItem {
     Add(u32, Props<'static>),
@@ -18,6 +18,7 @@ pub(crate) enum PictureItem {
         index: u32,
         name: String,
     },
+    Grouped(u32, String),
     Warning(u32, &'static str),
     Unsupported,
 }
@@ -61,7 +62,9 @@ impl Pictures {
                 send(sheet, PictureItem::Unsupported);
                 continue;
             };
-            let mut skip = frames.len() != count;
+            let mut skip = false;
+            let mut emitted = 0;
+            let mut last = None;
             let mut offset = None;
             let mut crop_warning = false;
             let mut names = std::collections::HashSet::new();
@@ -70,6 +73,20 @@ impl Pictures {
                     continue;
                 };
                 let d = &frame.drawing;
+                if frame.role == Role::Nested {
+                    send(
+                        sheet,
+                        PictureItem::Grouped(feature.index + 1, d.name.clone().unwrap_or_default()),
+                    );
+                    continue;
+                }
+                // Page frames precede cells on replay, and cells are ordered
+                // by row then column. No later picture may fill a gap or
+                // insert itself ahead of an already emitted picture.
+                if feature.index != emitted || frame.role == Role::Preview || d.cell < last {
+                    skip = true;
+                    continue;
+                }
                 if frame.format.iter().any(|(k, _)| *k == super::A::Clip)
                     && frame.image.crop(&file, d, &frame.format).is_none()
                 {
@@ -155,6 +172,8 @@ impl Pictures {
                     );
                     break;
                 }
+                emitted += 1;
+                last = d.cell;
             }
             if let Some((index, reason)) = offset {
                 send(sheet, PictureItem::Warning(index, reason));

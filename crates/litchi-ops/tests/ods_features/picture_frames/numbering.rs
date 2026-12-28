@@ -73,7 +73,8 @@ fn grouped_frames_follow_all_direct_pictures() {
         .batch(book.dump().must().items(), super::BatchMode::Atomic)
         .must()
         .into_file();
-    for i in 1..=3 {
+    assert_eq!(replay.query("picture").must().count(), 2);
+    for i in 1..=2 {
         let path = format!("/Sheet1/picture[{i}]");
         assert_eq!(prop(&replay, &path, "name"), prop(&book, &path, "name"));
     }
@@ -94,4 +95,77 @@ fn grouped_frames_follow_all_direct_pictures() {
         prop(&added.file, "/Sheet1/picture[4]", "name").as_deref(),
         Some("Grouped")
     );
+}
+
+fn payload(file: &File, path: &str) -> Vec<u8> {
+    use std::io::{Cursor, Read};
+    let src = prop(file, path, "src").unwrap();
+    let mut z = zip::ZipArchive::new(Cursor::new(file.to_bytes().must())).unwrap();
+    let mut bytes = Vec::new();
+    z.by_name(&src).unwrap().read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn grouped_page_picture_cannot_replace_a_direct_cell_picture_on_replay() {
+    let gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            picture()
+                .prop(Key::wire("anchor"), "B3:D5")
+                .prop(Key::wire("name"), "Direct"),
+        )
+        .must()
+        .file
+        .add(
+            "/Sheet1",
+            super::NewNode::wire("picture")
+                .prop(Key::wire("src"), gif)
+                .prop(Key::wire("name"), "Grouped"),
+        )
+        .must()
+        .file;
+    let file = modify(&file, |xml| {
+        xml.replace("<table:shapes>",r#"<table:shapes><draw:g xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">"#).replace("</table:shapes>","</draw:g></table:shapes>")
+    });
+    let file = file
+        .add(
+            "/Sheet1",
+            super::NewNode::wire("picture")
+                .prop(Key::wire("src"), gif)
+                .prop(Key::wire("name"), "Another")
+                .prop(Key::wire("anchor"), "C8:D9"),
+        )
+        .must()
+        .file;
+    let dump = file.dump().must();
+    assert!(dump.warnings().iter().any(
+        |w| w.to_string().contains("Grouped") && w.to_string().contains("/sheet[1]/picture[3]")
+    ));
+    for mode in [super::BatchMode::Atomic, super::BatchMode::BestEffort] {
+        let blank = litchi_ops::create(litchi_core::FileFormat::Ods).must();
+        let replay = blank.batch(dump.items(), mode).must().into_file();
+        assert_eq!(replay.query("picture").must().count(), 2);
+        for i in 1..=2 {
+            let path = format!("/Sheet1/picture[{i}]");
+            assert_eq!(payload(&replay, &path), payload(&file, &path));
+            for key in ["name", "x", "y", "width", "height", "anchorMode"] {
+                assert_eq!(
+                    prop(&replay, &path, key),
+                    prop(&file, &path, key),
+                    "{path} {key}"
+                );
+            }
+        }
+        let mut commands = dump.items().to_vec();
+        let mut remove = litchi_ops::BatchItem::new("remove");
+        remove.path = Some("/Sheet1/picture[1]".into());
+        commands.push(remove);
+        let removed = blank.batch(&commands, mode).must().into_file();
+        assert_eq!(
+            payload(&removed, "/Sheet1/picture[1]"),
+            payload(&file, "/Sheet1/picture[2]")
+        );
+    }
 }
