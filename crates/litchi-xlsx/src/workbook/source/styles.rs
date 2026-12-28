@@ -173,6 +173,24 @@ impl SourceWorksheet {
         self.owner.format(style)
     }
 
+    /// Resolve the explicit column default through the shared format table.
+    ///
+    /// # Errors
+    /// Returns the grid or format read error for an unreadable reference.
+    pub fn column_format(&self, column: litchi_sheet::Column) -> Result<Option<Format>> {
+        let style = self
+            .store()?
+            .column_entry(column)
+            .and_then(|entry| entry.properties.style);
+        let Some(index) = style else {
+            return self.finish_result(Ok(None));
+        };
+        self.format(Some(&StyleKey::new(
+            index,
+            Arc::clone(&self.owner.style_lineage),
+        )))
+    }
+
     /// The stored record at one coordinate, with its local style.
     ///
     /// `None` means no `<c>` record is stored there. Unlike [`Self::cell`],
