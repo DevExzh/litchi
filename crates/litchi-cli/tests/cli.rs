@@ -36,6 +36,8 @@ mod xls_string_index;
 mod xlsb_conversion;
 #[path = "cli/xlsb_formula.rs"]
 mod xlsb_formula;
+#[path = "cli/xlsx_overrides.rs"]
+mod xlsx_overrides;
 
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 

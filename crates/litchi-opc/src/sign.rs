@@ -160,15 +160,7 @@ impl Graph {
         require_signature_path(&origin, "signature origin")?;
         require_type(origin_part, ORIGIN_TYPE, "signature origin")?;
 
-        for relationship in package.rels().iter() {
-            if relationship.r_id() != origin_id && is_signature_relationship(relationship.reltype())
-            {
-                return Err(Error::Graph(format!(
-                    "unexpected package-level signature relationship {}",
-                    relationship.r_id()
-                )));
-            }
-        }
+        reject_stray_root_relationships(package, Some(&origin_id))?;
         if origin_part
             .rels()
             .iter()
@@ -310,16 +302,7 @@ impl Graph {
         }
         signatures.sort_by(|left, right| left.part.as_str().cmp(right.part.as_str()));
 
-        for part in package.iter_parts() {
-            if is_infrastructure_named(part.partname(), part.content_type())
-                && !reachable.contains(part.partname())
-            {
-                return Err(Error::Graph(format!(
-                    "orphan or spoofed signature infrastructure part {}",
-                    part.partname().as_str()
-                )));
-            }
-        }
+        reject_orphan_parts(package, &reachable)?;
         reject_inbound_spoofs(package, &reachable, &origin_id)?;
 
         Ok(Self {
@@ -649,38 +632,77 @@ fn author(package: &OpcPackage, signer: &Signer, limits: &Limits) -> Result<Vec<
     Ok(xml::author(Profile::Package, signer, &references, limits)?)
 }
 
-fn reject_orphan_graph(package: &OpcPackage) -> Result<()> {
+fn reject_orphan_parts(package: &OpcPackage, reachable: &HashSet<PackURI>) -> Result<()> {
     if let Some(part) = package
         .iter_parts()
-        .find(|part| is_infrastructure_named(part.partname(), part.content_type()))
+        .filter(|part| {
+            is_infrastructure_named(part.partname(), part.content_type())
+                && !reachable.contains(part.partname())
+        })
+        .min_by_key(|part| part.partname().as_str())
     {
         return Err(Error::Graph(format!(
             "orphan or spoofed signature infrastructure part {}",
             part.partname().as_str()
         )));
     }
-    if let Some(relationship) = package
+    Ok(())
+}
+
+fn reject_stray_root_relationships(package: &OpcPackage, origin: Option<&str>) -> Result<()> {
+    if let Some(id) = package
         .rels()
         .iter()
-        .find(|relationship| is_signature_relationship(relationship.reltype()))
+        .filter(|rel| is_signature_relationship(rel.reltype()) && Some(rel.r_id()) != origin)
+        .map(Relationship::r_id)
+        .min()
     {
         return Err(Error::Graph(format!(
-            "unexpected package-level signature relationship {}",
-            relationship.r_id()
+            "unexpected package-level signature relationship {id}"
         )));
     }
-    for part in package.iter_parts() {
-        if let Some(relationship) = part
-            .rels()
-            .iter()
-            .find(|relationship| is_signature_relationship(relationship.reltype()))
-        {
-            return Err(Error::Graph(format!(
-                "part {} owns stray signature relationship {}",
-                part.partname().as_str(),
-                relationship.r_id()
-            )));
+    Ok(())
+}
+
+fn reject_orphan_graph(package: &OpcPackage) -> Result<()> {
+    let empty = HashSet::new();
+    reject_orphan_parts(package, &empty)?;
+    reject_stray_root_relationships(package, None)?;
+    reject_stray_part_relationships(package, &empty)
+}
+
+// Only the refused edge is observable. Keep the least (owner, Id) without
+// ordering the graph or formatting errors for unrelated relationships.
+fn reject_stray_part_relationships(
+    package: &OpcPackage,
+    reachable: &HashSet<PackURI>,
+) -> Result<()> {
+    let mut first = None;
+    for part in package
+        .iter_parts()
+        .filter(|part| !reachable.contains(part.partname()))
+    {
+        for rel in part.rels().iter() {
+            let key = (part.partname().as_str(), rel.r_id());
+            if first.as_ref().is_some_and(|(best, _)| *best <= key) {
+                continue;
+            }
+            if is_signature_relationship(rel.reltype()) {
+                first = Some((key, Ok(true)));
+            } else if !reachable.is_empty() {
+                let target = targets_graph(rel, reachable);
+                if !matches!(target, Ok(false)) {
+                    first = Some((key, target.map(|_| false)));
+                }
+            }
         }
+    }
+    if let Some(((part, id), stray)) = first {
+        return Err(Error::Graph(if stray? {
+            format!("part {part} owns stray signature relationship {id}")
+        } else {
+            format!("part {part} points into signature infrastructure")
+        }));
     }
     Ok(())
 }
@@ -690,35 +712,20 @@ fn reject_inbound_spoofs(
     reachable: &HashSet<PackURI>,
     origin_id: &str,
 ) -> Result<()> {
-    for relationship in package.rels().iter() {
-        if relationship.r_id() != origin_id && targets_graph(relationship, reachable)? {
-            return Err(Error::Graph(format!(
-                "package relationship {} points into signature infrastructure",
-                relationship.r_id()
-            )));
-        }
-    }
-    for part in package
-        .iter_parts()
-        .filter(|part| !reachable.contains(part.partname()))
+    if let Some((id, result)) = package
+        .rels()
+        .iter()
+        .filter(|rel| rel.r_id() != origin_id)
+        .map(|rel| (rel.r_id(), targets_graph(rel, reachable)))
+        .filter(|(_, result)| !matches!(result, Ok(false)))
+        .min_by_key(|(id, _)| *id)
     {
-        for relationship in part.rels().iter() {
-            if is_signature_relationship(relationship.reltype()) {
-                return Err(Error::Graph(format!(
-                    "part {} owns stray signature relationship {}",
-                    part.partname().as_str(),
-                    relationship.r_id()
-                )));
-            }
-            if targets_graph(relationship, reachable)? {
-                return Err(Error::Graph(format!(
-                    "part {} points into signature infrastructure",
-                    part.partname().as_str()
-                )));
-            }
-        }
+        result?;
+        return Err(Error::Graph(format!(
+            "package relationship {id} points into signature infrastructure"
+        )));
     }
-    Ok(())
+    reject_stray_part_relationships(package, reachable)
 }
 
 fn targets_graph(relationship: &Relationship, reachable: &HashSet<PackURI>) -> Result<bool> {
