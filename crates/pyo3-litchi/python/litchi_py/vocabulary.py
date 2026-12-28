@@ -4500,8 +4500,10 @@ SheetProps = TypedDict(
     "SheetProps",
     {
         "autoFilter": str,
+        "fitToPage": str,
         "hidden": bool,
         "name": str,
+        "paperSize": int,
         "tabColor": Union[str, RGBColor],
         "visibility": Literal["hidden", "veryHidden", "visible"],
     },
