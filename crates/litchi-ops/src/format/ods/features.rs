@@ -210,7 +210,7 @@ impl Feature {
                 AutofilterKey::Criteria => None,
             },
             Data::Chart(chart, _) => chart.values.get(index)?.clone(),
-            Data::Break(item) => match *BREAK_KEYS.get(index)? {
+            Data::Break(item) => match *ROW_BREAK_KEYS.get(index)? {
                 BreakKey::Index => Some(int(*item)),
                 BreakKey::Manual => Some(Value::Bool(true)),
                 BreakKey::Min | BreakKey::Max => None,
@@ -303,7 +303,10 @@ pub(super) fn list(file: &Ods, sheet: u32, kind: Kind) -> Result<Vec<Feature>> {
                 Vec::new()
             } else {
                 let styles = file.cache().format_styles(|| {
-                    sf::format_styles(file.materialized()?.as_bytes()).map_err(super::core_error)
+                    let package = file.materialized()?;
+                    let book = package.workbook().map_err(super::odf_error)?;
+                    sf::read_format_styles(book.styles_xml(), file.maps_allowed())
+                        .map_err(super::core_error)
                 })?;
                 features
                     .formats
@@ -398,8 +401,13 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
         .ok_or_else(super::node::missing_sheet)?
         .name;
     file.cache().features(sheets.len(), sheet as usize, || {
-        let (mut data, formats) =
-            sf::drawing::read_with_roles(file.format_xml()?, name).map_err(super::core_error)?;
+        let xml = file.format_xml()?;
+        let (mut data, formats) = sf::drawing::read_with_roles_and_maps(
+            xml,
+            name,
+            xml.contains(":map") && file.maps_allowed(),
+        )
+        .map_err(super::core_error)?;
         let mut drawings: [Vec<Data>; 2] = Default::default();
         let mut source = Default::default();
         for (mut drawing, (role, format)) in data.drawings.drain(..).zip(formats) {
@@ -661,6 +669,7 @@ impl Rule {
     }
 
     /// The projection of a format's first rule.
+    #[cold]
     pub(super) fn of(format: &cf::Format) -> Option<Self> {
         Some(match format.rules.first()? {
             cf::Rule::ColorScale(_) => Self::new(CfKind::ColorScale),
@@ -700,6 +709,7 @@ impl Rule {
     }
 
     /// The projection of a `calcext:condition` value.
+    #[cold]
     fn condition(value: &str) -> Option<Self> {
         let value = value.trim();
         let a1 = |text: &str| shown(text.trim());
@@ -931,9 +941,25 @@ static SHAPE_GLOW_GAP: GapSpec = drawing_gap("shape", "glow");
 static SHAPE_REFLECTION_GAP: GapSpec = drawing_gap("shape", "reflection");
 static SHAPE_SOFT_EDGE_GAP: GapSpec = drawing_gap("shape", "softEdge");
 
+// The reader and writer address the same ordered set of properties.
+// Keep only the index and typed key alongside the published descriptors.
+pub(super) struct Fields<K: 'static> {
+    pub(super) specs: &'static [PropSpec],
+    pub(super) keys: &'static [K],
+    pub(super) resolve: fn(&str) -> Result<usize>,
+}
+
 macro_rules! keyed {
-    ($key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, $entries:tt, $aliases:tt) => {
-        keyed!(const $key, $setter, $table, $props, $keys, $entries, $aliases);
+    ($key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
+        static $keys: &[$key] = &[$($key::$variant),+];
+        pub(crate) static $props: &[PropSpec] = &Table::new([$($entry),+], [$($alias),*]).readable();
+        pub(super) static $table: Fields<$setter> = {
+            static INDEX: crate::registry::PropertyIndex<
+                { <[&str]>::len(&[$(stringify!($variant)),+]) },
+                { <[&str]>::len(&[$(stringify!($alias)),*]) },
+            > = Table::new([$($entry),+], [$($alias),*]).index;
+            Fields {specs:$props,keys:$keys,resolve:|key|INDEX.resolve(key,&|i|$props[i].name)}
+        };
     };
     ($storage:ident $key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
         pub(crate) $storage $table: Table<
@@ -1247,6 +1273,7 @@ fn threshold(kind: EntryType, value: &str) -> Option<Value<'static>> {
     }
 }
 
+#[cold]
 fn cf_value(feature: &CfFeature, key: CfKey) -> Option<Value<'_>> {
     let format = &feature.format;
     let style = &feature.style;
@@ -1565,23 +1592,19 @@ pub(crate) enum BreakKey {
     Max,
 }
 
-keyed!(BreakKey, BreakKey, ROW_BREAK_TABLE, ROW_BREAK_PROPS, BREAK_KEYS, [
+keyed!(BreakKey, BreakKey, ROW_BREAK_TABLE, ROW_BREAK_PROPS, ROW_BREAK_KEYS, [
     entry(read("row", INT), Access::SetAndAdd(BreakKey::Index)) => Index,
     entry(read("manual", BOOL), Access::SetAndAdd(BreakKey::Manual)) => Manual,
     entry(write_only("min", INT), Access::Gap(&BREAK_SPAN_GAP)) => Min,
     entry(write_only("max", INT), Access::Gap(&BREAK_SPAN_MAX_GAP)) => Max,
 ], [alias("index", 0)]);
 
-pub(crate) const COL_BREAK_TABLE: Table<BreakKey, 4, 2> = Table::new(
-    [
-        entry(read("col", SCALAR), Access::SetAndAdd(BreakKey::Index)),
-        entry(read("manual", BOOL), Access::SetAndAdd(BreakKey::Manual)),
-        entry(write_only("min", INT), Access::Gap(&COL_BREAK_SPAN_GAP)),
-        entry(write_only("max", INT), Access::Gap(&COL_BREAK_SPAN_MAX_GAP)),
-    ],
-    [alias("column", 0), alias("index", 0)],
-);
-pub(crate) const COL_BREAK_PROPS: &[PropSpec] = &COL_BREAK_TABLE.readable();
+keyed!(BreakKey, BreakKey, COL_BREAK_TABLE, COL_BREAK_PROPS, COL_BREAK_KEYS, [
+    entry(read("col", SCALAR), Access::SetAndAdd(BreakKey::Index)) => Index,
+    entry(read("manual", BOOL), Access::SetAndAdd(BreakKey::Manual)) => Manual,
+    entry(write_only("min", INT), Access::Gap(&COL_BREAK_SPAN_GAP)) => Min,
+    entry(write_only("max", INT), Access::Gap(&COL_BREAK_SPAN_MAX_GAP)) => Max,
+], [alias("column", 0),alias("index",0)]);
 
 /// The `Code` of a missing feature, for the write module.
 pub(super) fn missing(message: &'static str) -> Error {
