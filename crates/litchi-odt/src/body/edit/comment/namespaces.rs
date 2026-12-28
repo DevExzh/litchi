@@ -64,7 +64,10 @@ fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
         let scope = reader.resolver();
         let level = scope.level();
         let (ns, local) = scope.resolve_element(tag.name());
-        let office = if matches!(local.as_ref(), b"text" | b"annotation" | b"annotation-end") {
+        // A missing binding has no declaration value to decode.
+        let office = if matches!(ns, ResolveResult::Bound(_))
+            && matches!(local.as_ref(), b"text" | b"annotation" | b"annotation-end")
+        {
             let Ok(resolved) = uri(ns, reader.decoder()) else {
                 return true;
             };
