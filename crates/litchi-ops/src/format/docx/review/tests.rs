@@ -908,3 +908,32 @@ fn terminal_marks_inside_block_controls_do_not_join_outside_the_story() {
         );
     }
 }
+
+#[test]
+fn the_prefix_of_a_final_moved_paragraph_stays_in_the_document() {
+    let first = moved_paragraph("moveTo", 20, "");
+    let last = moved_paragraph("moveFrom", 10, "")
+        .replace("</w:pPr>", "</w:pPr><w:r><w:t>prefix</w:t></w:r>");
+    let file = open(
+        &format!("{first}<w:p><w:r><w:t>mid</w:t></w:r></w:p>{last}<w:sectPr/>"),
+        false,
+    );
+    assert_eq!(
+        put(&file, "/revision", "action", "accept").text().unwrap(),
+        "S\nmid\nprefix"
+    );
+}
+
+#[test]
+fn a_move_does_not_claim_an_unrelated_mark_in_a_discarded_row() {
+    let row = marker("del", 5, "");
+    let table = format!(
+        r#"<w:tbl><w:tr><w:trPr>{row}</w:trPr><w:tc><w:p><w:pPr><w:rPr><w:moveFrom w:id="7" w:author="Ben"/></w:rPr></w:pPr></w:p></w:tc></w:tr><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#
+    );
+    let first = moved_paragraph("moveFrom", 10, "");
+    let last = moved_paragraph("moveTo", 20, "");
+    let file = open(&format!("{table}{first}<w:p/>{last}<w:p/>"), false);
+    let result = put(&file, "/revision[@author=Ada]", "action", "accept");
+    assert_eq!(result.query("revision").unwrap().count(), 0);
+    assert_eq!(doc_xml(&result).matches("<w:t>S</w:t>").count(), 1);
+}

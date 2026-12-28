@@ -505,6 +505,7 @@ pub(super) fn apply(
                 && let Some(p) = index.elements[props]
                     .parent
                     .filter(|&i| index.elements[i].kind == "p")
+                && !deleted_at(&edits, index.elements[p].start)
             {
                 let revision = if accept {
                     R::ParagraphMarkMoveFrom

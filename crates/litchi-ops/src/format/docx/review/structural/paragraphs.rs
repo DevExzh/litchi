@@ -101,7 +101,15 @@ pub(super) fn merge_paragraphs(
                         edits.push((node.range(), Vec::new()));
                         break;
                     }
-                    if matches!(revision, R::ParagraphMarkInsert | R::ParagraphMarkDelete) {
+                    // A prefix before a final move also stays in its story.
+                    let para = &index.elements[last];
+                    if matches!(revision, R::ParagraphMarkInsert | R::ParagraphMarkDelete)
+                        || para
+                            .parent
+                            .is_some_and(|i| matches!(index.elements[i].kind, "body" | "story"))
+                            && (!preceding.is_empty()
+                                || !index.blank(index.paragraph_content(last)))
+                    {
                         break;
                     }
                 } else if index.blank(index.paragraph_content(last))
