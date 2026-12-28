@@ -60,26 +60,6 @@ pub(super) fn plan(
     Ok(tree)
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn mixed_order_and_repeated_ranks_match_a_shrinking_list() {
-        let mut seed = 42u32;
-        let mut live: Vec<_> = (0..1000).collect();
-        let mut positions = Vec::new();
-        for _ in 0..950 {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let at = seed as usize % live.len();
-            live.remove(at);
-            positions.push(at as u32);
-        }
-        let map = super::plan(&positions, 1000, None).unwrap();
-        for (i, n) in map.into_iter().enumerate() {
-            assert_eq!(n as usize, live.partition_point(|&r| r < i));
-        }
-    }
-}
-
 // A negative probe is only a hint. The XML scanner still checks every
 // actual element. In ordinary sheets the suffix is just a few dozen bytes.
 pub(super) fn check_metadata(xml: &[u8]) -> GridResult<()> {
@@ -102,22 +82,43 @@ pub(super) fn check_metadata(xml: &[u8]) -> GridResult<()> {
     Ok(())
 }
 
-#[test]
-fn avoid_planning_a_group_that_the_scanner_will_reject() {
-    assert_eq!(
-        check_metadata(b"<sheetData><row><c><v>mergeCell</v></c></row></sheetData>"),
-        Ok(())
-    );
-    for name in [
-        "conditionalFormatting",
-        "dataValidation",
-        "mergeCell",
-        "autoFilter",
-        "hyperlink",
-        "protectedRange",
-        "ignoredError",
-    ] {
-        let xml = format!("<sheetData/><x:{name}/>");
-        assert_eq!(check_metadata(xml.as_bytes()), Err(name));
+#[cfg(test)]
+mod tests {
+    use super::check_metadata;
+    #[test]
+    fn mixed_order_and_repeated_ranks_match_a_shrinking_list() {
+        let mut seed = 42u32;
+        let mut live: Vec<_> = (0..1000).collect();
+        let mut positions = Vec::new();
+        for _ in 0..950 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let at = seed as usize % live.len();
+            live.remove(at);
+            positions.push(at as u32);
+        }
+        let map = super::plan(&positions, 1000, None).unwrap();
+        for (i, n) in map.into_iter().enumerate() {
+            assert_eq!(n as usize, live.partition_point(|&r| r < i));
+        }
+    }
+
+    #[test]
+    fn avoid_planning_a_group_that_the_scanner_will_reject() {
+        assert_eq!(
+            check_metadata(b"<sheetData><row><c><v>mergeCell</v></c></row></sheetData>"),
+            Ok(())
+        );
+        for name in [
+            "conditionalFormatting",
+            "dataValidation",
+            "mergeCell",
+            "autoFilter",
+            "hyperlink",
+            "protectedRange",
+            "ignoredError",
+        ] {
+            let xml = format!("<sheetData/><x:{name}/>");
+            assert_eq!(check_metadata(xml.as_bytes()), Err(name));
+        }
     }
 }
