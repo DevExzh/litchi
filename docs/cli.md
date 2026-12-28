@@ -163,7 +163,16 @@ when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
 
 In XLSX, `remove book.xlsx /Sheet1/B2:C4` erases the stored values,
 formulas and cell formatting. Use `--shift left` or `--shift up` to close
-the gap within those rows or columns. Cell shifts leave formulas, hyperlinks, conditional formatting and validation ranges unchanged.
+the gap within those rows or columns. For example, after
+`litchi remove book.xlsx /Sheet1/A2 --shift up`, a formula `=A4*10`
+becomes `=A3*10`. A direct reference to A2 becomes `#REF!`, and
+`SUM(A1:A4)` becomes `SUM(A1:A3)`. Excel recalculates the workbook on open.
+
+References on other sheets follow the moved cells too. A hyperlink moves
+with its cell and keeps its destination. A shift that would split an array,
+a table or a rule that needs different formulas for different cells fails
+without changing the file. With `--unsupported warn`, the command reports
+the skipped shift and leaves those cells intact.
 
 In XLS, `add book.xls /Sheet1/B2:C4 --type cell --prop shift=down`
 opens a gap in columns B and C. Use `shift=right` to move cells in rows
