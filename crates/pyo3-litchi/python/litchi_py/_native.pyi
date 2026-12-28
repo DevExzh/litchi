@@ -1605,6 +1605,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Slicer],
+        props: Optional[_v.SlicerProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Slide],
         props: Optional[_v.SlideProps] = None,
         *,
@@ -2768,6 +2779,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Sheet],
         props: Optional[_v.SheetProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Slicer],
+        props: Optional[_v.SlicerProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
