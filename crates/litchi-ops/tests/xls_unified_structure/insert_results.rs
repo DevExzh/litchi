@@ -627,3 +627,146 @@ fn offset_follows_its_base_sheet_and_results_cleared_there() {
         check_results(edit.file(), 1, &[(0, 0, 50.), (0, 1, 50.), (0, 2, 51.)]);
     }
 }
+
+#[test]
+fn moving_the_caller_of_a_range_uses_the_new_intersection() {
+    let mut data = series();
+    data.cells.extend([
+        formula(8, 8, "IF(TRUE,Refs!P5:P12,0)", 9.),
+        formula(8, 9, "INDEX(Refs!P5:P12,0)", 9.),
+        formula(8, 10, "CHOOSE(1,Refs!P5:P12,0)", 9.),
+        formula(8, 11, "CHOOSE(1,C5:C10,0)", 900.),
+        formula(8, 12, "OFFSET(Refs!P5:P12,0,0)", 9.),
+        formula(8, 13, "SUM(OFFSET(Refs!P5,0,0,8,1))", 68.),
+        formula(8, 14, "IF(TRUE,OFFSET(Refs!P5,0,0,8,1),0)", 9.),
+        formula(8, 15, "ABS((Refs!P5:P12 Refs!P6:P11))", 9.),
+        formula(8, 16, "OFFSET(Refs!P5,0,0,1,1)", 5.),
+        formula(8, 17, "OFFSET(Refs!P9,0,0,2,1)", 9.),
+        formula(8, 18, "OFFSET(Refs!P9,0,0,1+1,1)", 9.),
+    ]);
+    data.cells.sort_by_key(|c| (c.row, c.column));
+    let mut refs = Sheet::new("Refs");
+    for r in 4..12 {
+        refs.cells
+            .push(formula(r, 15, &(r + 1).to_string(), f64::from(r + 1)));
+    }
+    let bytes = source(data, refs, &[]);
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3:S3", "down")] {
+        let edit = file.apply(item).unwrap();
+        check_results(
+            edit.file(),
+            0,
+            &[
+                (9, 8, 10.),
+                (9, 9, 10.),
+                (9, 10, 10.),
+                (9, 12, 10.),
+                (9, 14, 10.),
+                (9, 15, 10.),
+                (9, 17, 10.),
+                (9, 18, 10.),
+            ],
+        );
+        cell_moves::caches(
+            edit.file(),
+            &[],
+            &[
+                ("/Data/L10", "900"),
+                ("/Data/N10", "68"),
+                ("/Data/Q10", "5"),
+            ],
+        );
+    }
+}
+
+#[test]
+fn intersect_the_result_of_reference_expressions() {
+    let data = series();
+    let mut refs = Sheet::new("Refs");
+    let cases = [
+        "IF(TRUE,Data!C5:C10,0)",
+        "CHOOSE(1,Data!C5:C10,0)",
+        "INDEX(Data!C5:C10,0)",
+        "INDEX(Data!B5:C10,0,2)",
+        "ABS(INDEX(Data!C5:C10,0))",
+        "IF(TRUE,IVals,0)",
+        "NIf",
+        "NIx",
+        "CHOOSE(1,IF(TRUE,INDEX(IVals,0),0),0)",
+        "INDEX(Data!B5:C10,,2)",
+    ];
+    for (col, expr) in cases.iter().enumerate() {
+        refs.cells.push(formula(8, col as u32, expr, 900.));
+    }
+    refs.cells.extend([
+        formula(8, 10, "A9+1", 901.),
+        formula(8, 11, "INDEX(Data!C5:C10,MATCH(700,Data!C5:C10,0))", 700.),
+        formula(8, 12, "IF(TRUE,INDEX(Data!C5:C10,2),0)", 600.),
+        formula(8, 13, "SUM(IF(TRUE,Data!C5:C10,0))", 4500.),
+        formula(8, 14, "SUM(CHOOSE(2,IVals,NDoubled))", 1800.),
+        formula(8, 16, "INDEX(Data!C5:C10,1):INDEX(Data!C5:C10,6)", 900.),
+    ]);
+    refs.cells.sort_by_key(|c| (c.row, c.column));
+    let bytes = source(
+        data,
+        refs,
+        &[
+            ("IVals", "Data!$C$5:$C$10"),
+            ("NIf", "IF(TRUE,Data!$C$5:$C$10,0)"),
+            ("NIx", "INDEX(Data!$C$5:$C$10,0)"),
+            ("NDoubled", "Data!$C$5:$C$10*2"),
+        ],
+    );
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3:C3", "down")] {
+        let edit = file.apply(item).unwrap();
+        let mut expected: Vec<_> = (0..cases.len() as u32).map(|col| (8, col, 800.)).collect();
+        expected.extend([(8, 10, 801.), (8, 14, 1600.), (8, 16, 800.)]);
+        check_results(edit.file(), 1, &expected);
+        cell_moves::caches(
+            edit.file(),
+            &[],
+            &[
+                ("/Refs/L9", "700"),
+                ("/Refs/M9", "600"),
+                ("/Refs/N9", "4500"),
+            ],
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
+fn horizontal_index_returns_a_row_until_a_column_is_selected() {
+    let mut data = Sheet::new("Data");
+    for c in 4..10 {
+        data.cells.push(formula(
+            0,
+            c,
+            &(100 * (c + 1)).to_string(),
+            100. * f64::from(c + 1),
+        ));
+    }
+    let mut refs = Sheet::new("Refs");
+    refs.cells = vec![
+        formula(1, 8, "INDEX(Data!E1:J1,1,0)", 900.),
+        formula(2, 8, "IF(TRUE,Data!E1:J1,0)", 900.),
+        formula(3, 8, "INDEX(Data!E1:J1,1,2)", 600.),
+    ];
+    let bytes = source(data, refs, &[]);
+    let file = open_owner(&bytes, true);
+    for item in [insert("column", 2), cell_moves::shift("/Data/C1", "right")] {
+        let edit = file.apply(item).unwrap();
+        check_results(edit.file(), 1, &[(1, 8, 800.), (2, 8, 800.)]);
+        cell_moves::caches(edit.file(), &[], &[("/Refs/I4", "600")]);
+    }
+}
