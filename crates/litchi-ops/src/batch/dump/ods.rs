@@ -78,10 +78,9 @@ fn plain_cell(props: &Props<'_>) -> bool {
             .any(|&k| props.get(Key::wire(k)).is_some())
 }
 
-// A trial republishes the growing workbook for every styled cell and
-// picture. Plain consecutive cells share a publication. Charge the bytes
-// written so far on every publication, including embedded data only once
-// in the size of the document. Later references are short package paths.
+// Bound both trial modes by the more expensive publication pattern.
+// Best-effort replay writes the growing package for every command, even
+// consecutive plain cells that share one publication in atomic replay.
 struct Work {
     bytes: usize,
     left: usize,
@@ -93,21 +92,13 @@ impl Work {
             bytes: 4096,
             left: 192 * 1024 * 1024,
         };
-        let mut pending = false;
         for item in items {
-            let Some(props) = &item.props else { continue };
-            let plain = plain_cell(props);
-            if !plain && pending {
-                work.charge();
+            if let Some(props) = &item.props {
+                work.grow(props, 1024);
             }
-            work.grow(props, if plain { 128 } else { 1024 });
-            if !plain {
-                work.charge();
+            if !work.charge() {
+                break;
             }
-            pending = plain;
-        }
-        if pending {
-            work.charge();
         }
         work
     }
@@ -247,4 +238,25 @@ fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
         total = total.saturating_add(bytes.saturating_mul(2));
     }
     total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn best_effort_charges_each_plain_cell_before_pictures() {
+        let mut items = Vec::new();
+        for _ in 0..200 {
+            let mut sheet = BatchItem::new("add");
+            sheet.props = Some(Props::new().with(Key::wire("name"), "Tab"));
+            items.push(sheet);
+            for _ in 0..10 {
+                let mut cell = BatchItem::new("set");
+                cell.props = Some(Props::new().with(Key::wire("value"), "plain"));
+                items.push(cell);
+            }
+        }
+        assert_eq!(Work::grid(&items).left, 0);
+    }
 }
