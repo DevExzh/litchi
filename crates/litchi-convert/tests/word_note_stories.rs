@@ -81,6 +81,9 @@ fn bodies(model: &Document) -> Vec<Vec<String>> {
                         .iter()
                         .filter_map(|i| match i {
                             Inline::Text { text, .. } => Some(text.as_str()),
+                            Inline::Symbol {
+                                character: 0xf061, ..
+                            } => Some("\u{f061}"),
                             _ => None,
                         })
                         .collect()
@@ -321,4 +324,80 @@ fn doc_symbols_in_every_story_are_distinct_from_literal_parentheses() {
     assert_eq!(doc.report.findings_in(Category::Text).count(), 0);
     let back = convert(&doc.output, FileFormat::Docx, &Options::new()).unwrap();
     assert_eq!(back.report.findings_in(Category::Text).count(), 0);
+}
+
+#[cfg(all(feature = "rtf", feature = "odt"))]
+#[test]
+fn every_word_route_preserves_note_boundaries_and_symbols() {
+    for kind in [NoteKind::Footnote, NoteKind::Endnote] {
+        let mut model = notes(
+            kind,
+            &[
+                &["one"],
+                &["First", "Second"],
+                &["", "middle", ""],
+                &["A", "", "", "B"],
+            ],
+        );
+        let note = model
+            .footnotes
+            .iter_mut()
+            .chain(&mut model.endnotes)
+            .next()
+            .unwrap();
+        let Block::Paragraph(first) = &mut note.blocks[0] else {
+            unreachable!()
+        };
+        first.inlines.push(Inline::Symbol {
+            font: "Symbol".into(),
+            character: 0xf061,
+            props: Default::default(),
+        });
+        let input = docx(&model);
+        let formats = [
+            FileFormat::Docx,
+            FileFormat::Doc,
+            FileFormat::Rtf,
+            FileFormat::Odt,
+        ];
+        for source in formats {
+            let bytes = if source == FileFormat::Docx {
+                input.clone()
+            } else {
+                convert(&input, source, &Options::new()).unwrap().output
+            };
+            for target in formats {
+                if source == target {
+                    continue;
+                }
+                let out = convert(&bytes, target, &Options::new()).unwrap();
+                let back = if target == FileFormat::Docx {
+                    compose::read(&litchi_docx::Package::from_bytes(&out.output).unwrap())
+                        .unwrap()
+                        .0
+                } else {
+                    readback(&out.output)
+                };
+                assert_eq!(
+                    bodies(&back),
+                    bodies(&model),
+                    "{source:?} -> {target:?} {kind:?}"
+                );
+                assert_eq!(
+                    out.report
+                        .findings_in(litchi_convert::Category::Text)
+                        .count(),
+                    0,
+                    "{source:?} -> {target:?} {kind:?} {:?}",
+                    out.report.findings()
+                );
+                let strict = convert(&bytes, target, &Options::new().on_loss(OnLoss::Fail));
+                assert_eq!(
+                    strict.is_ok(),
+                    out.report.is_lossless(),
+                    "{source:?} -> {target:?} {kind:?}"
+                );
+            }
+        }
+    }
 }

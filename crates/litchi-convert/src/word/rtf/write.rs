@@ -56,6 +56,8 @@ pub(in crate::word) fn write(
             let story = |d: &Document| {
                 if matches!(s, Story::Header | Story::Footer) {
                     crate::word::compose_header_footer_content_as(d, s, crate::word::Form::Written)
+                } else if matches!(s, Story::Footnote | Story::Endnote) {
+                    crate::word::compose_story_content(d, s)
                 } else {
                     crate::word::compose_story_content_as(d, s, crate::word::Form::Written)
                 }
@@ -158,7 +160,7 @@ impl Resources {
         self.borders(edges(&props.borders));
         self.shading(props.shading);
     }
-    fn blocks(&mut self, blocks: &[Block]) {
+    fn blocks(&mut self, blocks: &[Block], note: bool) {
         for b in blocks {
             match b {
                 Block::Paragraph(p) => {
@@ -169,6 +171,10 @@ impl Resources {
                             self.run(p);
                         }
                         match i {
+                            Inline::Symbol { font, .. } if note => {
+                                let index = self.fonts.len();
+                                self.fonts.entry(font.clone()).or_insert(index);
+                            },
                             Inline::BookmarkStart { id, name } => {
                                 self.bookmarks.insert(*id, name.clone());
                             },
@@ -185,7 +191,7 @@ impl Resources {
                         for c in &row.cells {
                             self.borders(edges(&c.props.borders));
                             self.shading(c.props.shading);
-                            self.blocks(&c.blocks);
+                            self.blocks(&c.blocks, note);
                         }
                     }
                 },
@@ -218,17 +224,17 @@ impl Resources {
                 r.paragraph(&level.paragraph);
             }
         }
-        r.blocks(&d.body);
+        r.blocks(&d.body, false);
         for n in d.footnotes.iter().chain(&d.endnotes) {
-            r.blocks(&n.blocks);
+            r.blocks(&n.blocks, true);
         }
         for c in &d.comments {
-            r.blocks(&c.blocks);
+            r.blocks(&c.blocks, false);
         }
         for s in &d.sections {
             for set in [&s.headers, &s.footers] {
                 for b in [&set.default, &set.even, &set.first].into_iter().flatten() {
-                    r.blocks(b);
+                    r.blocks(b, false);
                 }
             }
         }
@@ -936,6 +942,15 @@ impl Writer<'_, '_, '_> {
             })?,
             Inline::NoBreakHyphen(_) => self.raw("\\_")?,
             Inline::SoftHyphen(_) => self.raw("\\-")?,
+            Inline::Symbol {
+                character, font, ..
+            } if matches!(self.story, Story::Footnote | Story::Endnote) => {
+                // RTF note text has no field result stream. Store the glyph
+                // itself in its symbol font so it survives a plain-text read.
+                let index = self.res.fonts[font];
+                put!(self, "\\f{index} ");
+                self.text(&crate::word::symbol_character(*character).to_string())?;
+            },
             Inline::Symbol {
                 character, font, ..
             } => {
