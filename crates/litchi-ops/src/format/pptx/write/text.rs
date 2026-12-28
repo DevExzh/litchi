@@ -1,6 +1,7 @@
 //! Rich text formatting on shapes, paragraphs, runs and table cells, staged
 //! through the native `set_text_properties` edits of both PPTX owners.
 pub(in crate::format::pptx) mod glyph;
+mod merge;
 mod paragraph;
 pub(in crate::format::pptx) mod picture_fill;
 use super::{Commit, Editable, Pptx, Proof, allocation, bound, error, validate_text};
@@ -107,7 +108,7 @@ pub(in crate::format::pptx) struct TextValues {
     strike: Option<Option<Strike>>,
     fill: Option<Option<CellFill>>,
     span: [Option<u16>; 2],
-    borders: Vec<(
+    pub(super) borders: Vec<(
         litchi_pptx::table::CellEdge,
         Option<litchi_pptx::table::CellBorder>,
     )>,
@@ -1431,7 +1432,16 @@ pub(in crate::format::pptx) fn admit_for<const N: usize, const A: usize>(
         let prepared = entry.prepare(operation, value, |setter, value| {
             values.stage(setter, value, limits)
         });
-        prepared.map_err(|e| super::property_error(e, key.as_str()))?;
+        prepared.map_err(|e| {
+            if matches!(
+                entry.access,
+                crate::registry::Access::Set(TextSetter::Span(_))
+            ) {
+                e.with_property_wire(key.as_str())
+            } else {
+                super::property_error(e, key.as_str())
+            }
+        })?;
     }
     Ok(values)
 }
@@ -1462,14 +1472,9 @@ impl Pptx {
                     .with_property_wire("text"),
             );
         }
-        let area = values
-            .span
-            .iter()
-            .map(|n| usize::from(n.unwrap_or(1)))
-            .product::<usize>();
-        let per_target = values
-            .charge()
-            .saturating_add((area - 1).saturating_mul(FORMAT_BYTES));
+        let target_charge = values.charge();
+        let mut expanded = 0usize;
+        let mut staged = 0usize;
         // `(notes page, slide, target)`: a notes body's text is edited in
         // its notes part.
         let mut targets: Vec<(bool, usize, TextTarget)> = Vec::new();
@@ -1486,6 +1491,7 @@ impl Pptx {
                     cell.text_body()?;
                 }
             }
+            let mut area = 1usize;
             let (container, target) = match (kind, node.item()) {
                 (TextKind::Paragraph, Item::Paragraph(text)) => (
                     text.shape.container,
@@ -1520,19 +1526,8 @@ impl Pptx {
                     },
                 ),
                 (TextKind::Cell, Item::Cell(cell)) => {
-                    let shape = cell.table.handle.position();
-                    let row = Position::new(cell.row as usize);
-                    let column = Position::new(cell.column as usize);
-                    let target = match values.span {
-                        [None, None] => TextTarget::Cell { shape, row, column },
-                        [columns, rows] => TextTarget::CellMerge {
-                            shape,
-                            row,
-                            column,
-                            columns: columns.unwrap_or(1),
-                            rows: rows.unwrap_or(1),
-                        },
-                    };
+                    let (target, cells) = merge::target(cell, values.span)?;
+                    area = cells;
                     (cell.table.container, target)
                 },
                 _ => {
@@ -1556,17 +1551,16 @@ impl Pptx {
             if seen.contains(&key) {
                 return Ok(());
             }
-            let count = targets.len().saturating_add(1);
+            expanded = expanded.saturating_add(area);
+            staged = staged
+                .saturating_add(target_charge)
+                .saturating_add((area - 1).saturating_mul(FORMAT_BYTES));
             bound(
                 LimitKind::ExpandedTargets,
-                count.saturating_mul(area),
+                expanded,
                 limits.max_expanded_targets(),
             )?;
-            bound(
-                LimitKind::StagedBytes,
-                count.saturating_mul(per_target),
-                limits.max_staged_bytes(),
-            )?;
+            bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
             targets.try_reserve(1).map_err(allocation)?;
             seen.try_reserve(1).map_err(allocation)?;
             seen.insert(key);
@@ -1645,9 +1639,14 @@ impl Pptx {
                     // A refused opacity, bevel or picture names its key.
                     refused => {
                         let key = props.iter().map(|(key, _)| key.as_str()).find(|key| {
-                            CELL_WRITE_TABLE
-                                .lookup(key)
-                                .is_some_and(|(_, entry)| entry.spec.name == refused)
+                            CELL_WRITE_TABLE.lookup(key).is_some_and(|(_, entry)| {
+                                entry.spec.name == refused
+                                    || (refused == "merged_cell_border"
+                                        && matches!(
+                                            entry.access,
+                                            crate::registry::Access::Set(TextSetter::Border(_))
+                                        ))
+                            })
                         });
                         return match key {
                             Some(key) => err.with_property_wire(key),

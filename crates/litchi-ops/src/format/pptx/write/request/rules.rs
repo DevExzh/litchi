@@ -58,6 +58,13 @@ pub(super) const REPLACEMENT_RULES: &[Rules] = &[
         rules: &[Rule::Retain("src", "progId")],
     },
     Rules {
+        kinds: &[Kind::Table],
+        rules: &[
+            Rule::Covers("width", &["colWidths"], Code::InvalidArgument),
+            Rule::Covers("height", &["rowHeight"], Code::InvalidArgument),
+        ],
+    },
+    Rules {
         kinds: &[Kind::Paragraph],
         rules: &[
             Rule::Covers("text", &PARAGRAPH_OVERRIDES, Code::UnsupportedProperty),
@@ -67,6 +74,8 @@ pub(super) const REPLACEMENT_RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Cell],
         rules: &[
+            Rule::Covers("colspan", &["merge.right"], Code::InvalidArgument),
+            Rule::Covers("rowspan", &["merge.down"], Code::InvalidArgument),
             Rule::Paint("image", "fill"),
             Rule::Retain("fill", "opacity"),
         ],

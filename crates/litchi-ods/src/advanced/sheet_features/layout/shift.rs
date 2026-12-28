@@ -337,6 +337,24 @@ impl Grid<'_> {
                         if origin.fixed_offsets && change.rows().is_some(){ continue; }
                         self.addresses(&value, change, origin, true)?
                     },
+                    "calcext:target-range-address" if selected && matches!(change, Change::Line { action: Action::Remove(_), .. }) => {
+                        let mut areas = sf::split_unquoted(&value, ' ');
+                        areas.retain(|addr| {
+                            let Some((owner, (a, b, c, d))) = sf::parse_address(addr) else {
+                                return true;
+                            };
+                            let (lo, hi) = if change.rows() == Some(true) { (a, c) } else { (b, d) };
+                            owner.is_some_and(|name| !self.is_sheet(&name))
+                                || change.range(lo, hi).is_some()
+                        });
+                        if areas.is_empty() {
+                            put(edits, s.start..s.end, String::new());
+                            database_end = s.end;
+                            tag = None;
+                            break;
+                        }
+                        self.addresses(&areas.join(" "), change, origin, false)?
+                    },
                     "calcext:target-range-address" | "table:print-ranges" | "table:cell-range-address" => {
                         if selected && matches!(change, Change::Copy(_)) {
                             return invalid(format!("ODS sheet copy cannot retarget '{key}'"));

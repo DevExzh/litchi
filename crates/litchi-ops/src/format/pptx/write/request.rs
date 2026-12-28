@@ -303,16 +303,9 @@ impl Request {
                     if matches!(
                         entry.access,
                         Access::Set(
-                            TextSetter::Direction
-                                | TextSetter::LineSpacing
-                                | TextSetter::SpaceBefore
-                                | TextSetter::SpaceAfter
-                                | TextSetter::BodyDirection
-                                | TextSetter::Wrap
-                                | TextSetter::Baseline
+                            TextSetter::Baseline
                                 | TextSetter::TextOutline(_)
                                 | TextSetter::Script(_)
-                                | TextSetter::Border(_)
                         )
                     ) {
                         return Err(error(

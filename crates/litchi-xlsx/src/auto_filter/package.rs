@@ -20,32 +20,13 @@ const MAX_DEPTH: usize = 128;
 const MAX_EVENTS: usize = 1_000_000;
 const MCE: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
 
-const SUCCESSORS: &[&[u8]] = &[
-    b"mergeCells",
-    b"phoneticPr",
-    b"conditionalFormatting",
-    b"dataValidations",
-    b"hyperlinks",
-    b"printOptions",
-    b"pageMargins",
-    b"pageSetup",
-    b"headerFooter",
-    b"rowBreaks",
-    b"colBreaks",
-    b"customProperties",
-    b"cellWatches",
-    b"ignoredErrors",
-    b"smartTags",
-    b"drawing",
-    b"legacyDrawing",
-    b"legacyDrawingHF",
-    b"picture",
-    b"oleObjects",
-    b"controls",
-    b"webPublishItems",
-    b"tableParts",
-    b"extLst",
-];
+fn follows_filter(name: &[u8]) -> bool {
+    crate::part_edit::WORKSHEET_CHILDREN
+        .iter()
+        .rev()
+        .take_while(|&&child| child != b"autoFilter")
+        .any(|&child| child == name)
+}
 
 /// Parse the worksheet's effective direct auto-filter declaration.
 pub fn parse_auto_filter(xml: &[u8]) -> Result<Option<Definition>> {
@@ -168,7 +149,7 @@ fn scan_layout(xml: &[u8]) -> Result<Layout> {
                         if span.is_some() || open.replace(start).is_some() {
                             return Err(invalid("duplicate direct worksheet autoFilter"));
                         }
-                    } else if SUCCESSORS.contains(&local.as_ref()) && insertion.is_none() {
+                    } else if follows_filter(local.as_ref()) && insertion.is_none() {
                         insertion = Some(start);
                     }
                 }
@@ -189,7 +170,7 @@ fn scan_layout(xml: &[u8]) -> Result<Layout> {
                         if span.replace(start..end).is_some() || open.is_some() {
                             return Err(invalid("duplicate direct worksheet autoFilter"));
                         }
-                    } else if SUCCESSORS.contains(&local.as_ref()) && insertion.is_none() {
+                    } else if follows_filter(local.as_ref()) && insertion.is_none() {
                         insertion = Some(start);
                     }
                 }

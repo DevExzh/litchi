@@ -735,7 +735,18 @@ pub(super) fn set_cells(
                 } else {
                     file.default_cell_style(sheet, r, c)?
                 };
-                if base.replace(name).is_some_and(|prior| prior != name) {
+                if let Some(prior) = base.replace(name)
+                    && prior != name
+                    && !name
+                        .or(prior)
+                        .and_then(|n| file.cell_formats(n))
+                        .is_some_and(|formats| {
+                            file.maps_allowed()
+                                && file
+                                    .format_xml()
+                                    .is_ok_and(|xml| formats.same_base(xml, prior, name))
+                        })
+                {
                     return Err(refusal(
                         Code::UnsupportedCapability,
                         "format cells with different base styles separately",

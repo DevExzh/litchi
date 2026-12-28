@@ -60,11 +60,14 @@ static PROPERTIES: &[Property] = &[
     prop(Attr::Position, "baseline", ValueType::Text),
     prop(Attr::Position, "superscript", ValueType::Bool),
     prop(Attr::Position, "subscript", ValueType::Bool),
+    prop(Attr::Kerning, "kern", ValueType::Int),
 ];
 
 const LANGUAGE: usize = 8;
+pub(super) static NOTES: &[Property] = &[PROPERTIES[4], PROPERTIES[LANGUAGE]];
+pub(super) static CELL_LAYOUT: &[Property] = PROPERTIES.split_at(LANGUAGE).0.split_at(4).1;
 pub(super) static PARAGRAPH: &[Property] = PROPERTIES.split_at(LANGUAGE + 1).0;
-pub(super) static SHAPE: &[Property] = PROPERTIES.split_at(PROPERTIES.len() - 3).0.split_at(3).1;
+pub(super) static SHAPE: &[Property] = PROPERTIES.split_at(PROPERTIES.len() - 4).0.split_at(3).1;
 pub(super) static RUN: &[Property] = PROPERTIES.split_at(LANGUAGE).1;
 
 pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
@@ -130,11 +133,20 @@ pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
         } else {
             Length::parse(raw?).ok()?.points()
         }),
-        Attr::Kerning => Some(Value::Bool(match raw? {
-            "true" | "1" => true,
-            "false" | "0" => false,
-            _ => return None,
-        })),
+        // PowerPoint reads the switch as zero or twelve points. PPTX
+        // reports its kerning threshold in hundredths of a point.
+        Attr::Kerning => {
+            let on = match raw? {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => return None,
+            };
+            Some(if key == "kern" {
+                Value::Int(if on { 1200 } else { 0 })
+            } else {
+                Value::Bool(on)
+            })
+        },
         Attr::Asian | Attr::Complex => {
             let face = if attr == Attr::Asian {
                 Attr::AsianName
@@ -172,6 +184,14 @@ pub(super) fn stage(
                 Scalar::Bool(true) | Scalar::Text("super") => "super 58%",
                 Scalar::Text("sub") => "sub 58%",
                 Scalar::Text(s) if s.parse::<Percent>().is_ok() => s,
+                Scalar::Text(s) => {
+                    let offset = s.trim().parse::<f64>().map_err(|_| invalid())?;
+                    if !offset.is_finite() || offset.abs() > 100. {
+                        return Err(invalid());
+                    }
+                    put(attr, &format!("{offset}%"));
+                    return Ok(());
+                },
                 _ => return Err(invalid()),
             };
             put(attr, pos);
@@ -195,6 +215,14 @@ pub(super) fn stage(
                 return Err(invalid());
             }
             put(attr, &raw);
+        },
+        (Attr::Kerning, Scalar::Int(1200)) => put(attr, "true"),
+        (Attr::Kerning, Scalar::Int(0)) => put(attr, "false"),
+        (Attr::Kerning, Scalar::Int(1..=400_000)) => {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "ODP cannot store this kerning threshold",
+            ));
         },
         (Attr::Kerning, Scalar::Bool(on)) => put(attr, if on { "true" } else { "false" }),
         (Attr::Asian | Attr::Complex, Scalar::Text(font)) => put(attr, font),
