@@ -522,6 +522,9 @@ pub const CUSTOM_STYLE: PropKey<bool> = PropKey::new("customStyle");
 /// `customWidth` (bool, read only): column in xls, xlsb, xlsx.
 pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 
+/// `d` (string): animation in pptx.
+pub const D: PropKey<Text> = PropKey::new("d");
+
 /// `data` (string): chart, table in doc, docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
@@ -1295,6 +1298,9 @@ pub const MITER_LIMIT: PropKey<f64> = PropKey::new("miterLimit");
 
 /// `modified` (string): document, metadata, presentation, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
+
+/// `morphMode` (string, read only): slide in pptx.
+pub const MORPH_MODE: PropKey<Text> = PropKey::new("morphMode");
 
 /// `motionPath` (string): animation in pptx.
 pub const MOTION_PATH: PropKey<Text> = PropKey::new("motionPath");
@@ -2124,6 +2130,9 @@ pub const TRACK_REVISIONS: PropKey<bool> = PropKey::new("trackRevisions");
 /// `transition` (string): slide in odp, ppt, pptx.
 pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
 
+/// `transitionDuration` (int, read only): slide in pptx.
+pub const TRANSITION_DURATION: PropKey<i64> = PropKey::new("transitionDuration");
+
 /// `transparency` (number): chart in docx, pptx, xlsb, xlsx.
 pub const TRANSPARENCY: PropKey<f64> = PropKey::new("transparency");
 
@@ -2368,6 +2377,10 @@ pub mod animation {
     /// `class` (string), scoped to the `animation` element.
     /// Declared by ppt, pptx.
     pub const CLASS: PropKey<Text> = PropKey::new("class");
+
+    /// `d` (string), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const D: PropKey<Text> = PropKey::new("d");
 
     /// `delay` (int), scoped to the `animation` element.
     /// Declared by ppt, pptx.
@@ -12033,6 +12046,10 @@ pub mod slide {
     /// Declared by ppt.
     pub const MASTER_ID: PropKey<i64> = PropKey::new("masterId");
 
+    /// `morphMode` (string, read only), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const MORPH_MODE: PropKey<Text> = PropKey::new("morphMode");
+
     /// `name` (string), scoped to the `slide` element.
     /// Declared by keynote, odp, ppt, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
@@ -12057,8 +12074,12 @@ pub mod slide {
     /// Declared by odp, ppt, pptx.
     pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
 
+    /// `transitionDuration` (int, read only), scoped to the `slide` element.
+    /// Declared by pptx.
+    pub const TRANSITION_DURATION: PropKey<i64> = PropKey::new("transitionDuration");
+
     /// `transitionSpeed` (enum), scoped to the `slide` element.
-    /// Declared by ppt.
+    /// Declared by ppt, pptx.
     pub const TRANSITION_SPEED: PropKey<tokens::slide::TransitionSpeed> = PropKey::new("transitionSpeed");
 
     /// `background.alpha` (int), scoped to the `slide` element.

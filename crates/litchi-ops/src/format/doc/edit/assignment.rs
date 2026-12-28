@@ -10,7 +10,49 @@ use crate::value::ValueType;
 use litchi_core::{FileFormat, VerticalPosition};
 use litchi_doc::body_text::{CharacterValue, ParagraphValue, ScriptFont};
 
+impl crate::NewNode<'_> {
+    /// Check only values independent of a body append's final position.
+    pub(crate) fn check_doc_append(&self) -> Result<()> {
+        if !matches!(self.placement(), None | Some(crate::Placement::End)) {
+            return Ok(());
+        }
+        let props = self.props();
+        if props.iter().any(|(k, _)| !k.eq_ignore_ascii_case("text")) {
+            // Mark formatting needs the document's styles and fonts.
+            if props
+                .iter()
+                .any(|(key, _)| super::mark::named(key.as_str()))
+            {
+                return Ok(());
+            }
+            Assignment::check_add_keys(props)
+                .and_then(|()| Assignment::parse(props, false).map(drop))
+        } else {
+            super::add_text(props).map(|_| ())
+        }
+        .map_err(|error| run::target_error(props, error))
+    }
+}
+
 impl Assignment {
+    pub(super) fn check_add_keys(props: &Props<'_>) -> Result<()> {
+        for (key, _) in props.iter() {
+            if !super::mark::named(key.as_str())
+                && !super::super::spec::PARAGRAPH_PROPS
+                    .iter()
+                    .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
+            {
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "unsupported DOC paragraph addition property",
+                )
+                .with_property_wire(key.as_str().to_owned())
+                .with_format(FileFormat::Doc));
+            }
+        }
+        decoration::check_keys(props)
+    }
+
     pub(super) fn format_initial_text(
         &self,
         edit: &mut super::BodyEdit,

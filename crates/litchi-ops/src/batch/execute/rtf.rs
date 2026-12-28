@@ -3,7 +3,8 @@
 //! warning mode can retry the refused assignment on its own.
 
 use super::{
-    Applied, BatchItem, Code, Edit, ItemResult, Result, Unsupported, Verb, apply_item, set_fields,
+    Applied, BatchItem, BatchMode, Code, Edit, ItemResult, Result, Unsupported, Verb, apply_item,
+    best_effort, set_fields,
 };
 use litchi_core::FileFormat;
 
@@ -15,18 +16,6 @@ pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
             .is_some_and(crate::format::rtf::write::coalesce::deferred_set)
 }
 
-fn single(edit: &mut Edit, item: &BatchItem<'_>, index: usize) -> Result<Applied> {
-    apply_item(
-        Some(FileFormat::Rtf),
-        edit,
-        Verb::Set,
-        item,
-        Unsupported::Warn,
-        index,
-    )
-    .map_err(|e| e.with_item(index))
-}
-
 pub(super) fn apply(
     edit: &mut Edit,
     items: &[BatchItem<'_>],
@@ -34,8 +23,14 @@ pub(super) fn apply(
 ) -> Result<()> {
     let first = results.len();
     if let [item] = items {
-        results.push(ItemResult::Applied(single(edit, item, first)?));
-        return Ok(());
+        return best_effort::single(
+            FileFormat::Rtf,
+            edit,
+            item,
+            BatchMode::Atomic,
+            Unsupported::Warn,
+            results,
+        );
     }
     let attempt = edit.isolated(|edit| {
         for item in items {
@@ -60,17 +55,23 @@ pub(super) fn apply(
                 },
                 Err(e) => return Err(e.with_item(index)),
             };
-            let applied = if let Some(changed) = joined {
-                Applied {
+            if let Some(changed) = joined {
+                results.push(ItemResult::Applied(Applied {
                     changed,
                     path: None,
                     warnings: Box::default(),
                     found: 0,
-                }
+                }));
             } else {
-                single(edit, item, index)?
-            };
-            results.push(ItemResult::Applied(applied));
+                best_effort::single(
+                    FileFormat::Rtf,
+                    edit,
+                    item,
+                    BatchMode::Atomic,
+                    Unsupported::Warn,
+                    results,
+                )?;
+            }
         }
         Ok(())
     });
@@ -93,39 +94,14 @@ pub(super) fn paragraph_add(item: &BatchItem<'_>) -> bool {
         })
 }
 
-fn single_add(
-    edit: &mut Edit,
-    item: &BatchItem<'_>,
-    options: &super::Options,
-    results: &mut Vec<ItemResult>,
-) -> Result<()> {
-    let index = results.len();
-    let result = apply_item(
-        Some(FileFormat::Rtf),
-        edit,
-        Verb::Add,
-        item,
-        options.unsupported,
-        index,
-    );
-    results.push(match result {
-        Ok(done) => ItemResult::Applied(done),
-        Err(e) if options.mode == super::BatchMode::Atomic || super::fatal(&e) => {
-            return Err(e.with_item(index));
-        },
-        Err(e) => ItemResult::Failed(e.with_item(index)),
-    });
-    Ok(())
-}
-
 /// Check a suspected refusal against the accepted prefix. Roll back the
 /// prefix too, so one discarded command does not split the body history.
-fn confirm(
+pub(super) fn confirm(
     edit: &mut Edit,
     items: &[BatchItem<'_>],
     options: &super::Options,
     results: &mut Vec<ItemResult>,
-    known: &[(usize, ItemResult)],
+    known: &[best_effort::Known],
     at: usize,
     refusal: &super::Error,
 ) -> Option<Result<ItemResult>> {
@@ -135,8 +111,15 @@ fn confirm(
     let _ = edit.isolated(|edit| {
         attempt(edit, &items[..at - first], options, results, known)?;
         outcome = Some(
-            single_add(edit, item, options, results)
-                .map(|()| results.pop().expect("single command recorded its result")),
+            best_effort::single(
+                FileFormat::Rtf,
+                edit,
+                item,
+                options.mode,
+                options.unsupported,
+                results,
+            )
+            .map(|()| results.pop().expect("single command recorded its result")),
         );
         Err::<(), _>(refusal.clone())
     });
@@ -181,7 +164,7 @@ fn stage(
         let refusal = match &command {
             Err(error) => Some(error.clone()),
             Ok(super::BatchOp::Add { parent, node })
-                if options.mode == super::BatchMode::BestEffort
+                if options.mode == BatchMode::BestEffort
                     || options.unsupported == Unsupported::Warn =>
             {
                 edit.rtf_appends()
@@ -201,7 +184,7 @@ fn stage(
             let error = error
                 .with_warnings(warnings.into_boxed_slice())
                 .with_item(index);
-            if options.mode == super::BatchMode::BestEffort && !super::fatal(&error) {
+            if options.mode == BatchMode::BestEffort && !super::fatal(&error) {
                 return Ok(ItemResult::Failed(error));
             }
             return Err(error);
@@ -226,13 +209,13 @@ fn stage(
     }
 }
 
-fn attempt(
+pub(super) fn attempt(
     edit: &mut Edit,
     items: &[BatchItem<'_>],
     options: &super::Options,
     results: &mut Vec<ItemResult>,
-    known: &[(usize, ItemResult)],
-) -> Result<()> {
+    known: &[best_effort::Known],
+) -> Result<usize> {
     edit.isolated(|edit| {
         let mut previous = known.iter().peekable();
         for item in items {
@@ -242,66 +225,7 @@ fn attempt(
         }
         Ok(())
     })?;
-    Ok(())
-}
-
-/// Preserve every individually verified outcome while retrying the same
-/// group. Only an unlocated failure or a full window needs a smaller prefix.
-pub(super) fn publish(
-    edit: &mut Edit,
-    mut items: &[BatchItem<'_>],
-    options: &super::Options,
-    results: &mut Vec<ItemResult>,
-) -> Result<()> {
-    results
-        .try_reserve(items.len())
-        .map_err(|source| super::TransactionError::Allocation { source })?;
-    let mut width = items.len();
-    let mut known = Vec::new();
-    while let Some((item, tail)) = items.split_first() {
-        let count = width.min(items.len());
-        if count == 1 {
-            single_add(edit, item, options, results)?;
-            items = tail;
-            width = 2;
-        } else {
-            let first = results.len();
-            let group = &items[..count];
-            if let Err(error) = attempt(edit, group, options, results, &known) {
-                let at = results.len();
-                results.truncate(first);
-                if super::fatal(&error) && error.code() != Code::LimitExceeded {
-                    return Err(error);
-                }
-                // A scalar argument was rejected during admission, or the
-                // individual editor has already resolved the current item.
-                if options.mode == super::BatchMode::Atomic
-                    && at < first + count
-                    && error.code() != Code::LimitExceeded
-                    && (error.code() != Code::UnsupportedProperty
-                        || options.unsupported == Unsupported::Refuse)
-                    && (error.item() == Some(at)
-                        || error.item().is_none() && error.code() == Code::InvalidValue)
-                {
-                    return Err(error.with_item(at));
-                }
-                if !super::fatal(&error)
-                    && known.last().is_none_or(|(i, _)| *i < at)
-                    && let Some(outcome) =
-                        confirm(edit, group, options, results, &known, at, &error)
-                {
-                    known.push((at, outcome?));
-                    continue;
-                }
-                width = count / 2;
-                continue;
-            }
-            items = &items[count..];
-            width = count.saturating_mul(2);
-        }
-        known.retain(|(i, _)| *i >= results.len());
-    }
-    Ok(())
+    Ok(items.len())
 }
 
 #[test]
@@ -315,7 +239,7 @@ fn known_argument_errors_do_not_restart_the_attempt() {
         {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left","NuMiD":999}},
         {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left","numId":1}}
     ]"#, &SourceLimits::default()).unwrap();
-    let options = Options::new().mode(super::BatchMode::BestEffort);
+    let options = Options::new().mode(BatchMode::BestEffort);
     let mut results = Vec::new();
     blank
         .edit(|edit| {

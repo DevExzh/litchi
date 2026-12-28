@@ -36,6 +36,7 @@ pub(crate) static KEYS: &[PropSpec] = &[
     key("chartBuild", ValueType::Text),
     PropSpec::new("order", ValueType::Int),
     PropSpec::new("shapeId", ValueType::Int),
+    key("d", ValueType::Text),
 ];
 
 // Entrance and exit share these PowerPoint preset numbers.
@@ -172,6 +173,7 @@ pub(in crate::format::pptx) fn value(p: &Playback, index: usize) -> Option<Value
         14 => text(CHARTS.iter().find(|x| Some(x.0) == p.chart_build)?.1),
         15 => number(e.order),
         16 => number(e.shape_id),
+        17 if class == "path" && id == 0 => Value::Text(Cow::Borrowed(p.motion_path.as_deref()?)),
         _ => return None,
     })
 }

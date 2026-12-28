@@ -3251,61 +3251,12 @@ impl Edit {
             return Ok(Some(changed));
         }
         #[cfg(feature = "pptx")]
-        if let File::Pptx(handle) = &self.current {
-            let planned = match &mut self.pending {
-                RunState::PptxShapes(run) => run.shape_plan(_target, _props, &self.limits),
-                _ => handle.shape_plan(_target, _props, &self.limits),
-            };
-            if planned.is_err() {
-                // Preserve an earlier deferred native failure's wire index.
-                self.flush_pending()?;
-            }
-            let Some(mut plan) = planned? else {
+        if matches!(self.current, File::Pptx(_)) {
+            let plan = self.plan_pptx(_target, _props);
+            let Some(plan) = self.admit_argument(plan)? else {
                 return Ok(None);
             };
-            if self.operations >= self.limits.max_operations() {
-                return Err(Error::Limit {
-                    kind: LimitKind::Operations,
-                    observed: self.operations.checked_add(1).unwrap_or(usize::MAX),
-                    maximum: self.limits.max_operations(),
-                }
-                .into());
-            }
-            if matches!(
-                &self.pending,
-                RunState::PptxShapes(run) if run.requires_barrier(&plan, &self.limits)
-            ) {
-                self.flush_pending()?;
-                // A repeated shape may merge partial geometry with earlier
-                // assignments. Resolve it again against the published run.
-                let File::Pptx(handle) = &self.current else {
-                    return Err(pending());
-                };
-                let Some(replanned) = handle.shape_plan(_target, _props, &self.limits)? else {
-                    return Ok(None);
-                };
-                plan = replanned;
-            }
-            let changed = match &mut self.pending {
-                RunState::PptxShapes(run) => run.stage(plan, _index)?,
-                _ => {
-                    let File::Pptx(handle) = &self.current else {
-                        return Err(pending());
-                    };
-                    let mut run = crate::format::pptx::write::coalesce::Run::new(
-                        handle,
-                        &self.limits,
-                        self.limits
-                            .max_snapshot_bytes()
-                            .saturating_sub(self.snapshot_bytes),
-                    )?;
-                    let staged = run.stage(plan, _index);
-                    self.begin(RunState::PptxShapes(run))?;
-                    staged?
-                },
-            };
-            self.operations += 1;
-            return Ok(Some(changed));
+            return self.stage_pptx(plan, _target, _props, _index);
         }
         #[cfg(feature = "ppt")]
         if let File::Ppt(handle) = &self.current {

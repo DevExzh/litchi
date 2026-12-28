@@ -1,4 +1,8 @@
 //! Strict command admission over the shared immutable coordinator.
+#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf"))]
+mod best_effort;
+#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf"))]
+mod buffer;
 #[cfg(feature = "odp")]
 mod odp;
 #[cfg(feature = "ods")]
@@ -274,6 +278,9 @@ impl File {
     /// group. If the whole group fails at a known item, the coordinator
     /// retries the preceding items together and dispatches that item alone.
     /// A second failure or a group limit resumes ordinary execution.
+    /// Best effort also groups DOC body paragraph commands and direct
+    /// PPTX shape edits. A refused publication retries shorter groups in
+    /// order, so later paths see only successful edits.
     /// PPTX batches group distinct direct shape text and geometry sets.
     /// Repeated shapes and selectors close the group.
     /// RTF dump replay groups consecutive additions. Best effort keeps
@@ -393,6 +400,14 @@ impl File {
     {
         self.preflight_batch()?;
         self.batch_stream(&mut items.into_iter().map(Into::into).enumerate(), options)
+    }
+}
+
+fn report_changes(edit: &mut Edit, results: &mut [ItemResult]) {
+    for (index, changed) in edit.take_reported() {
+        if let Some(ItemResult::Applied(applied)) = results.get_mut(index) {
+            applied.changed = changed;
+        }
     }
 }
 
