@@ -1,9 +1,11 @@
 //! Map DOC table properties to direct formatting on existing row marks.
 
+mod add;
+pub(super) use add::add;
+
 use litchi_doc::body_text::TableValue as V;
 use litchi_doc::parts::tap::{
-    BorderStyle, BorderType, TableJustification as Align, TextDirection as Flow,
-    VerticalAlignment as Vertical,
+    BorderStyle, TableJustification as Align, TextDirection as Flow, VerticalAlignment as Vertical,
 };
 
 use super::super::{edit, spec};
@@ -45,51 +47,16 @@ fn distance(value: &PropValue<'_>, key: &str) -> Result<i16> {
         })
 }
 
-fn border(s: &str, key: &str) -> Result<BorderStyle> {
-    static STYLES: &[(&str, BorderType)] = &[
-        ("none", BorderType::None),
-        ("nil", BorderType::None),
-        ("single", BorderType::Single),
-        ("solid", BorderType::Single),
-        ("double", BorderType::Double),
-        ("thick", BorderType::Thick),
-        ("dashed", BorderType::Dashed),
-        ("dash", BorderType::Dashed),
-        ("dotted", BorderType::Dotted),
-        ("dot", BorderType::Dotted),
-    ];
-    let bad = || invalid("use a DOC border such as single;8;#336699", key);
-    let mut parts = ["", "", "", "0"];
-    for (i, part) in s.split(';').enumerate() {
-        *parts.get_mut(i).ok_or_else(bad)? = part.trim();
+pub(crate) fn replay_border(b: BorderStyle) -> Option<String> {
+    let name = edit::decoration::table_style_name(b.border_type)?;
+    if !(2..=96).contains(&b.width) || b.spacing > 31 {
+        return None;
     }
-    let [style, width, color, spacing] = parts;
-    let &(_, border_type) = STYLES
-        .iter()
-        .find(|(name, _)| style.eq_ignore_ascii_case(name))
-        .ok_or_else(bad)?;
-    let width = if width.is_empty() {
-        4
-    } else {
-        width.parse().map_err(|_| bad())?
-    };
-    let color = if color.is_empty() {
-        None
-    } else {
-        edit::color(&PropValue::from(color))?.map(|[r, g, b]| (r, g, b))
-    };
-    let spacing = spacing.parse().map_err(|_| bad())?;
-    if !(2..=96).contains(&width) || spacing > 31 {
-        return Err(bad());
-    }
-    Ok(BorderStyle {
-        border_type,
-        width,
-        color,
-        spacing,
-        shadow: false,
-        frame: false,
-    })
+    let color = b
+        .color
+        .map(|(r, g, b)| format!("{r:02X}{g:02X}{b:02X}"))
+        .unwrap_or_default();
+    Some(format!("{name};{};{color};{}", b.width, b.spacing))
 }
 
 fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
@@ -101,6 +68,12 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
     let mut values = Vec::new();
     for (name, v) in props.iter() {
         if matches!(v, PropValue::Null) {
+            if kind == Kind::Table {
+                return Err(edit::unsupported_property(
+                    name.as_str(),
+                    "DOC table formatting cannot be cleared with null",
+                ));
+            }
             return Err(
                 unsupported("DOC table formatting cannot be cleared with null")
                     .with_property_wire(name.as_str().to_owned()),
@@ -111,8 +84,11 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
             .enumerate()
             .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(name.as_str()))
             .ok_or_else(|| {
-                unsupported("unsupported DOC table property")
-                    .with_property_wire(name.as_str().to_owned())
+                if kind == Kind::Table {
+                    edit::unsupported_property(name.as_str(), "unsupported DOC table property")
+                } else {
+                    unsupported("unsupported DOC table property").with_property_wire(name.as_str())
+                }
             })?;
         let key = p.name;
         let number = || distance(v, key);
@@ -121,6 +97,24 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
         let bad = || invalid("invalid DOC table value", key);
         let value = match (kind, index) {
             (Kind::Cell, 1) => V::Fill(edit::color(v)?.ok_or_else(bad)?),
+            (Kind::Table, 2) if v.as_text().is_some_and(|s| s.trim().ends_with('%')) => {
+                let raw = literal()?.trim().strip_suffix('%').ok_or_else(bad)?;
+                let units = crate::format::word::table_percent(raw)
+                    .ok_or_else(|| invalid("use a percentage in steps of 0.02%", name.as_str()))?;
+                if units > 30_000 {
+                    return Err(edit::unsupported_property(
+                        name.as_str(),
+                        "DOC table widths cannot exceed 600%",
+                    ));
+                }
+                V::PercentWidth(units as i16)
+            },
+            (Kind::Table, 2) if v.as_text() == Some("auto") => {
+                return Err(edit::unsupported_property(
+                    name.as_str(),
+                    "use a DOC table width in twips or percent",
+                ));
+            },
             (Kind::Cell | Kind::Table, 2) => V::Width(number()?),
             (Kind::Cell, 5) => V::Vertical(match token(v, p.ty, key)? {
                 "top" => Vertical::Top,
@@ -150,6 +144,15 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
                 _ => Align::Right,
             }),
             (Kind::Table, 4) => V::Indent(number()?),
+            (Kind::Table, 17) => {
+                if values.iter().any(|v| matches!(v, V::AutoFit(_))) {
+                    return Err(edit::unsupported_property(
+                        name.as_str(),
+                        "specify DOC table layout once",
+                    ));
+                }
+                V::AutoFit(token(v, p.ty, name.as_str())? == "autofit")
+            },
             (Kind::Table, 5) => {
                 let mut widths = Vec::new();
                 for s in literal()?.split(',').take(64) {
@@ -163,15 +166,28 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
                 V::Style(super::super::parts::find_style(doc, literal()?).ok_or_else(bad)?)
             },
             (Kind::Cell, 14..=20) | (Kind::Table, 9..=15) => {
-                let mask = match index + 7 - specs.len() {
+                let mask = match index - if kind == Kind::Table { 9 } else { 14 } {
                     0 if kind == Kind::Table => 63,
                     0 => 15,
                     n => 1 << (n - 1),
                 };
-                V::Border(mask, border(literal()?, key)?)
+                let line = edit::decoration::table_border(literal()?, key)
+                    .map_err(|e| e.with_property_wire(name.as_str()))?;
+                V::Border(mask, line)
             },
             _ => return Err(bad()),
         };
+        if kind == Kind::Table
+            && index == 2
+            && values
+                .iter()
+                .any(|v| matches!(v, V::Width(_) | V::PercentWidth(_)))
+        {
+            return Err(edit::unsupported_property(
+                name.as_str(),
+                "specify DOC table width once",
+            ));
+        }
         values.push(value);
     }
     Ok(values)
@@ -224,6 +240,22 @@ pub(in crate::format::doc) fn stage(
             V::Columns(_) => Some("colWidths"),
             _ => None,
         });
+        let refused = |reason: Refusal| {
+            if node.kind == Kind::Table {
+                let property = match reason {
+                    Refusal::ExternalTableStyle => "style",
+                    _ => "layout",
+                };
+                let key = props
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(property))
+                    .or_else(|| props.iter().next());
+                if let Some((key, _)) = key {
+                    return edit::unsupported_property(key.as_str(), &reason.to_string());
+                }
+            }
+            Error::new(Code::UnsupportedCapability, reason.to_string()).with_format(FileFormat::Doc)
+        };
         match (error, dimension) {
             (
                 Body(BodyError::Refused(
@@ -232,15 +264,11 @@ pub(in crate::format::doc) fn stage(
                     | Refusal::ExternalTableStyle),
                 )),
                 _,
-            ) => Error::new(Code::UnsupportedCapability, reason.to_string())
-                .with_format(FileFormat::Doc),
-            (Body(BodyError::Refused(reason @ Refusal::ExternalTableProperties)), _) => {
-                Error::new(Code::UnsupportedCapability, reason.to_string())
-                    .with_format(FileFormat::Doc)
-                    .with_suggestion(
-                        "save a copy as Word 97 DOC with LibreOffice and edit the copy",
-                    )
-            },
+            ) => refused(reason),
+            (Body(BodyError::Refused(reason @ Refusal::ExternalTableProperties)), _) => refused(
+                reason,
+            )
+            .with_suggestion("save a copy as Word 97 DOC with LibreOffice and edit the copy"),
             (Body(BodyError::Refused(Refusal::InvalidProperty)), Some(key)) => invalid(
                 "DOC table edges must stay between -31680 and 31680 twips, including the indent",
                 key,

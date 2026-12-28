@@ -106,7 +106,7 @@ pub enum TableVerticalPosition {
 ///
 /// Contains formatting and structural information for a table.
 /// Based on Apache POI's `TableProperties` class.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableProperties {
     /// Number of cells in the row
     pub cell_count: usize,
@@ -198,7 +198,7 @@ pub struct TableProperties {
 ///
 /// Contains formatting for an individual table cell.
 /// Based on Apache POI's `TableCellDescriptor` class.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CellProperties {
     /// Horizontal merge status
     pub merge_status: CellMergeStatus,

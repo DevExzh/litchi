@@ -8,7 +8,7 @@ use litchi_core::FileFormat;
 use super::{Docx, Nav};
 use crate::Result;
 use crate::node::Node;
-use crate::path::{IntoPath, resolve};
+use crate::path::IntoPath;
 use crate::query::walk::{PlanRef, Walk};
 use crate::query::{Plan, Query};
 use crate::view::mode::{Mode, Options};
@@ -20,7 +20,7 @@ use crate::view::mode::{Mode, Options};
 /// As `File::get`.
 pub fn get<'f, 'p>(file: &'f Docx, path: impl IntoPath<'p>) -> Result<Node<'f>> {
     let path = path.into_path()?;
-    resolve::get(&Nav::new(file), &path).map(Node::Docx)
+    file.get_path(&path).map(Node::Docx)
 }
 
 /// Resolves `path` with `find`.
@@ -30,7 +30,7 @@ pub fn get<'f, 'p>(file: &'f Docx, path: impl IntoPath<'p>) -> Result<Node<'f>> 
 /// As `File::find`.
 pub fn find<'f, 'p>(file: &'f Docx, path: impl IntoPath<'p>) -> Result<Option<Node<'f>>> {
     let path = path.into_path()?;
-    Ok(resolve::find(&Nav::new(file), &path)?.map(Node::Docx))
+    Ok(file.find_path(&path)?.map(Node::Docx))
 }
 
 /// Compiles `query` for DOCX documents.

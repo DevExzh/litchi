@@ -7,38 +7,62 @@ use crate::node::Value;
 use litchi_doc::parts::pap::{
     Border, BorderStyle as B, ParagraphProperties, Shading, ShadingPattern, TabLeader as L, TabStop,
 };
+use litchi_doc::parts::tap::{self, BorderType as T};
 
-static STYLES: &[(&str, B)] = &[
-    ("nil", B::None),
-    ("single", B::Single),
-    ("thick", B::Thick),
-    ("double", B::Double),
-    ("dotted", B::Dotted),
-    ("dashed", B::Dashed),
-    ("dotDash", B::DotDash),
-    ("dotDotDash", B::DotDotDash),
-    ("triple", B::Triple),
-    ("thinThickSmallGap", B::ThinThickSmallGap),
-    ("thickThinSmallGap", B::ThickThinSmallGap),
-    ("thinThickThinSmallGap", B::ThinThickThinSmallGap),
-    ("thinThickMediumGap", B::ThinThickMediumGap),
-    ("thickThinMediumGap", B::ThickThinMediumGap),
-    ("thinThickThinMediumGap", B::ThinThickThinMediumGap),
-    ("thinThickLargeGap", B::ThinThickLargeGap),
-    ("thickThinLargeGap", B::ThickThinLargeGap),
-    ("thinThickThinLargeGap", B::ThinThickThinLargeGap),
-    ("wave", B::Wave),
-    ("doubleWave", B::DoubleWave),
-    ("dashSmallGap", B::DashSmallGap),
-    ("dashDotStroked", B::DashDotStroked),
-    ("threeDEmboss", B::ThreeDEmboss),
-    ("threeDEngrave", B::ThreeDEngrave),
-    ("outset", B::Outset),
-    ("inset", B::Inset),
+static STYLES: &[(&str, B, T)] = &[
+    ("nil", B::None, T::None),
+    ("single", B::Single, T::Single),
+    ("thick", B::Thick, T::Thick),
+    ("double", B::Double, T::Double),
+    ("dotted", B::Dotted, T::Dotted),
+    ("dashed", B::Dashed, T::Dashed),
+    ("dotDash", B::DotDash, T::DotDash),
+    ("dotDotDash", B::DotDotDash, T::DotDotDash),
+    ("triple", B::Triple, T::Triple),
+    ("thinThickSmallGap", B::ThinThickSmallGap, T::ThinThickSmall),
+    ("thickThinSmallGap", B::ThickThinSmallGap, T::ThickThinSmall),
+    (
+        "thinThickThinSmallGap",
+        B::ThinThickThinSmallGap,
+        T::ThinThickThinSmall,
+    ),
+    (
+        "thinThickMediumGap",
+        B::ThinThickMediumGap,
+        T::ThinThickMedium,
+    ),
+    (
+        "thickThinMediumGap",
+        B::ThickThinMediumGap,
+        T::ThickThinMedium,
+    ),
+    (
+        "thinThickThinMediumGap",
+        B::ThinThickThinMediumGap,
+        T::ThinThickThinMedium,
+    ),
+    ("thinThickLargeGap", B::ThinThickLargeGap, T::ThinThickLarge),
+    ("thickThinLargeGap", B::ThickThinLargeGap, T::ThickThinLarge),
+    (
+        "thinThickThinLargeGap",
+        B::ThinThickThinLargeGap,
+        T::ThinThickThinLarge,
+    ),
+    ("wave", B::Wave, T::Wave),
+    ("doubleWave", B::DoubleWave, T::DoubleWave),
+    ("dashSmallGap", B::DashSmallGap, T::DashSmall),
+    ("dashDotStroked", B::DashDotStroked, T::DashDotStroked),
+    ("threeDEmboss", B::ThreeDEmboss, T::Emboss),
+    ("threeDEngrave", B::ThreeDEngrave, T::Engrave),
+    ("outset", B::Outset, T::Outset),
+    ("inset", B::Inset, T::Inset),
 ];
 
 pub(in crate::format::doc) fn style_name(style: B) -> Option<&'static str> {
-    STYLES.iter().find(|(_, line)| *line == style).map(|s| s.0)
+    STYLES
+        .iter()
+        .find(|(_, line, _)| *line == style)
+        .map(|s| s.0)
 }
 
 fn width(token: &str) -> Option<u8> {
@@ -55,12 +79,11 @@ fn width(token: &str) -> Option<u8> {
     None
 }
 
-pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Border> {
-    let bad = || invalid("expected STYLE;SIZE;COLOR;SPACE or SIZE STYLE COLOR", key);
+fn border_fields(wire: &str) -> Option<[&str; 4]> {
     let mut fields = [""; 4];
     if wire.contains(';') {
         for (i, token) in wire.split(';').enumerate() {
-            *fields.get_mut(i).ok_or_else(bad)? = token.trim();
+            *fields.get_mut(i)? = token.trim();
         }
     } else {
         for token in wire.split_whitespace() {
@@ -72,15 +95,50 @@ pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Bo
                 2
             };
             if !fields[i].is_empty() {
-                return Err(bad());
+                return None;
             }
             fields[i] = token;
         }
     }
-    let [name, size, rgb, space] = fields;
+    Some(fields)
+}
+
+pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Border> {
+    parse_border(wire, key, false)
+}
+
+pub(in crate::format::doc) fn table_style_name(style: T) -> Option<&'static str> {
+    STYLES.iter().find(|s| s.2 == style).map(|s| s.0)
+}
+
+pub(in crate::format::doc) fn table_border(
+    wire: &str,
+    key: &'static str,
+) -> Result<tap::BorderStyle> {
+    let b = parse_border(wire, key, true)?;
+    let line = STYLES
+        .iter()
+        .find(|s| s.1 == b.style)
+        .ok_or_else(|| invalid("unknown DOC table line", key))?;
+    Ok(tap::BorderStyle {
+        border_type: line.2,
+        width: b.width,
+        spacing: b.spacing,
+        color: b.color,
+        shadow: b.shadow,
+        frame: b.frame,
+    })
+}
+
+fn parse_border(wire: &str, key: &'static str, table: bool) -> Result<Border> {
+    let bad = || invalid("expected STYLE;SIZE;COLOR;SPACE or SIZE STYLE COLOR", key);
+    let [name, size, rgb, space] = border_fields(wire).ok_or_else(bad)?;
     let mut art = false;
     let style = match name.to_ascii_lowercase().as_str() {
         "none" => B::None,
+        "solid" if table => B::Single,
+        "dash" if table => B::Dashed,
+        "dot" if table => B::Dotted,
         "thin" => B::Single,
         "medium" => B::Thick,
         "wavy" => B::Wave,
@@ -89,10 +147,10 @@ pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Bo
         "3dengrave" => B::ThreeDEngrave,
         _ => STYLES
             .iter()
-            .find(|(s, _)| s.eq_ignore_ascii_case(name))
+            .find(|s| s.0.eq_ignore_ascii_case(name))
             .map(|s| s.1)
             .or_else(|| {
-                art = key.starts_with("pgBorders.")
+                art = (table || key.starts_with("pgBorders."))
                     && litchi_core::style::border::BORDER_STYLES
                         .binary_search(&name)
                         .is_ok();
@@ -114,11 +172,18 @@ pub(in crate::format::doc) fn border(wire: &str, key: &'static str) -> Result<Bo
         return Err(bad());
     }
     let color = channel(rgb, key)?;
+    if (table || art) && !(2..=96).contains(&width) {
+        return Err(bad());
+    }
     if art {
-        if !(2..=96).contains(&width) {
-            return Err(bad());
-        }
-        return Err(unsupported(key, "DOC page border art is not writable"));
+        return Err(unsupported(
+            key,
+            if table {
+                "DOC table borders cannot use page border art"
+            } else {
+                "DOC page border art is not writable"
+            },
+        ));
     }
     Ok(Border {
         style,
@@ -524,6 +589,25 @@ pub(in crate::format::doc) fn border_issue(setting: V) -> Option<(Code, &'static
     }
 }
 
+/// Whether a setting that keeps a paragraph from being changed applies to the
+/// property `name`. An empty `control` applies to all of them.
+fn governs(control: &str, name: &str) -> bool {
+    const INDENTS: [&str; 4] = ["indent", "firstLineIndent", "hangingIndent", "rightIndent"];
+    let names: &[&str] = match control {
+        "leftChars" => &INDENTS[..1],
+        "firstLineChars" => &INDENTS[1..3],
+        "rightChars" => &INDENTS[3..],
+        "mirrorIndents" if name.eq_ignore_ascii_case("align") => return true,
+        "list numbering" | "mirrorIndents" => &INDENTS,
+        "contextualSpacing" => &["spaceBefore", "spaceAfter"],
+        "spaceBeforeAuto" | "spaceBeforeLines" => &["spaceBefore"],
+        "spaceAfterAuto" | "spaceAfterLines" => &["spaceAfter"],
+        "the outline level of the heading style" => &["outlineLvl"],
+        _ => return true,
+    };
+    names.iter().any(|known| known.eq_ignore_ascii_case(name))
+}
+
 #[cold]
 pub(in crate::format::doc) fn layout_error(
     err: litchi_doc::package::edit::Error,
@@ -555,6 +639,28 @@ pub(in crate::format::doc) fn layout_error(
                 return Error::new(Code::UnsupportedProperty, reason.to_string())
                     .with_format(litchi_core::FileFormat::Doc)
                     .with_property_wire(key.as_str());
+            }
+        }
+    }
+    if let litchi_doc::package::edit::Error::Body(Refused(
+        reason @ (Refusal::TrackedText
+        | Refusal::ParagraphLayoutDependency
+        | Refusal::ParagraphLayoutConflict { .. }),
+    )) = &err
+    {
+        let control = match reason {
+            Refusal::ParagraphLayoutConflict { control } => *control,
+            _ => "",
+        };
+        for (key, value) in props.iter() {
+            let name = key.as_str();
+            if governs(control, name)
+                && (name.eq_ignore_ascii_case("tabs")
+                    || matches!(super::paragraph_value(name, value), Ok(Some(_))))
+            {
+                return Error::new(Code::UnsupportedCapability, reason.to_string())
+                    .with_format(litchi_core::FileFormat::Doc)
+                    .with_property_wire(name);
             }
         }
     }
