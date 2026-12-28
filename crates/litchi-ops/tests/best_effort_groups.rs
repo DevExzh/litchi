@@ -421,14 +421,19 @@ fn filled_shapes_do_not_buffer_unrelated_text_assignments() {
 
 #[test]
 fn formatting_alone_never_starts_a_doc_append_group() {
-    let source = create(FileFormat::Doc).unwrap();
+    let add =
+        items(r#"[{"command":"add","parent":"/body","type":"p","props":{"text":"original"}}]"#);
+    let source = create(FileFormat::Doc)
+        .unwrap()
+        .apply(&add[0])
+        .unwrap()
+        .into_file();
     let commands = items(
         r#"[
-        {"command":"set","path":"/body/p[1]","props":{"text":"original"}},
-        {"command":"set","path":"/body/p[1]","props":{"align":"center"}},
-        {"command":"set","path":"/body/p[1]","props":{"spaceAfter":"6pt"}},
-        {"command":"set","path":"/body/p[1]","props":{"bold":true}},
-        {"command":"set","path":"/body/p[1]","props":{"style":"Normal"}}
+        {"command":"set","path":"/body/p[2]","props":{"align":"center"}},
+        {"command":"set","path":"/body/p[2]","props":{"spaceAfter":"6pt"}},
+        {"command":"set","path":"/body/p[2]","props":{"bold":true}},
+        {"command":"set","path":"/body/p[2]","props":{"style":"Normal"}}
     ]"#,
     );
     compare(&source, &commands, Unsupported::Refuse);

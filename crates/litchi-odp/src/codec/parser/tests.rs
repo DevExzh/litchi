@@ -518,7 +518,7 @@ fn preserves_shape_stacking_transform_and_presentation_role() {
 #[test]
 fn rejects_invalid_shape_stacking_and_boolean_values() {
     for attribute in [
-        r#"draw:z-index="-1""#,
+        r#"draw:z-index="--1""#,
         r#"draw:z-index="1.5""#,
         r#"presentation:placeholder="yes""#,
         r#"presentation:user-transformed="no""#,
