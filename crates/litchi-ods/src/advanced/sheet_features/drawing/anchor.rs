@@ -131,13 +131,28 @@ pub(in crate::advanced::sheet_features) fn insert(
         xml,
         spans,
         table,
-        &mut [((row, col), element)],
+        &mut [Insertion {
+            row,
+            column: col,
+            element,
+            index: 0,
+            previous_rows: 0,
+        }],
         moving,
+        String::new(),
         &mut edits,
     )?;
     edits
         .pop()
         .ok_or_else(|| super::invalid_error("missing picture insertion"))
+}
+
+pub(super) struct Insertion {
+    pub row: u32,
+    pub column: u32,
+    pub element: String,
+    pub index: usize,
+    pub previous_rows: u32,
 }
 
 // Grouping by logical cell lets a shared anchor take one insertion. For
@@ -146,20 +161,20 @@ pub(super) fn insert_cells(
     xml: &str,
     spans: &[Span],
     table: usize,
-    cells: &mut [((u32, u32), String)],
+    cells: &mut [Insertion],
     moving: Option<usize>,
+    mut appended: String,
     edits: &mut Vec<Splice>,
 ) -> Result<()> {
-    if cells.is_empty() {
+    if cells.is_empty() && appended.is_empty() {
         return Ok(());
     }
     let rows = row_runs(xml, spans, table)?;
     let end = |runs: &[RowRun]| runs.last().map_or(0, |r| r.first.saturating_add(r.repeat));
     let mut next_row = end(&rows);
-    let mut appended = String::new();
     let bind = |markup| super::bind(markup, xml, "table", super::TABLE);
-    for group in cells.chunk_by_mut(|a, b| a.0.0 == b.0.0) {
-        let row = group[0].0.0;
+    for group in cells.chunk_by_mut(|a, b| a.row == b.row) {
+        let row = group[0].row;
         let r = containing(&rows, row);
         let columns = r
             .map(|r| cell_runs(xml, spans, r.span))
@@ -167,10 +182,37 @@ pub(super) fn insert_cells(
             .unwrap_or_default();
         let mut next = end(&columns);
         let mut tail = String::new();
-        for ((_, col), element) in group {
-            if row >= MAX_ROWS || *col >= MAX_COLUMNS {
+        // A row padded by an earlier addition starts with one blank cell.
+        // Appending a one-column gap writes an explicit repeat of one;
+        // splitting a larger gap leaves the repeat implicit.
+        let mut wire: Vec<_> = group
+            .iter()
+            .map(|c| (c.index, c.column, c.previous_rows))
+            .collect();
+        wire.sort_unstable();
+        if r.is_none() && wire[0].2 > row {
+            if group[0].column != 0 {
+                tail.push_str("<table:table-cell/>");
+            }
+            next = 1;
+        }
+        let mut ones = Vec::new();
+        let mut width = next;
+        for (_, col, _) in wire {
+            if row >= MAX_ROWS || col >= MAX_COLUMNS {
                 return invalid("the anchor is outside the worksheet");
             }
+            if col.checked_sub(width) == Some(1) {
+                ones.push(width);
+            }
+            width = width.max(col + 1);
+        }
+        for Insertion {
+            column: col,
+            element,
+            ..
+        } in group
+        {
             let c = containing(&columns, *col);
             if let Some(frame) = moving {
                 let owner = c.or(r).map_or(table, |run| run.span);
@@ -192,12 +234,21 @@ pub(super) fn insert_cells(
                 edits.push(within(xml, spans, r, row, true, change)?);
             } else {
                 if *col > next {
-                    tail.push_str(&bind(format!(
-                        r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
-                        *col - next
-                    )));
+                    if *col - next == 1 && ones.binary_search(&next).is_err() {
+                        tail.push_str(&bind("<table:table-cell/>".to_owned()));
+                    } else {
+                        tail.push_str(&bind(format!(
+                            r#"<table:table-cell table:number-columns-repeated="{}"/>"#,
+                            *col - next
+                        )));
+                    }
                 }
-                let cell = format!("<table:table-cell>{element}</table:table-cell>");
+                let repeat = if ones.binary_search(col).is_ok() {
+                    r#" table:number-columns-repeated="1""#
+                } else {
+                    ""
+                };
+                let cell = format!("<table:table-cell{repeat}>{element}</table:table-cell>");
                 if r.is_none() && next == 0 {
                     tail.push_str(&cell);
                 } else {

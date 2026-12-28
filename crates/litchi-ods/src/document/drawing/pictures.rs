@@ -126,6 +126,8 @@ impl Edit {
                 });
             }
         }
+        // Each single put inserts its member ahead of prior package members.
+        additions.reverse();
         let bytes;
         let source = if additions.is_empty() {
             self.candidate.as_slice()

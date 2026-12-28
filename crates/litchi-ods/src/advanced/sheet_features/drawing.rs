@@ -1,8 +1,8 @@
 //! Direct formatting of spreadsheet drawings and their text.
 
 pub(crate) mod anchor;
-pub(crate) mod pictures;
 pub(super) mod fields;
+pub(crate) mod pictures;
 pub use fields::standard_prefixes;
 
 /// Reason for declining edits that require conventional drawing prefixes.
@@ -789,15 +789,19 @@ pub(super) fn insert_drawing(
                         )
                 })
                 .map_or(spans[table].close_start, |span| span.start);
-            let markup = bind(
-                format!("<table:shapes>{element}</table:shapes>"),
-                xml,
-                "table",
-                TABLE,
-            );
+            let markup = shapes_markup(xml, &element);
             insert(xml, &spans[table], at, markup)
         },
     }
+}
+
+fn shapes_markup(xml: &str, element: &str) -> String {
+    bind(
+        format!("<table:shapes>{element}</table:shapes>"),
+        xml,
+        "table",
+        TABLE,
+    )
 }
 
 /// In an empty sheet or shapes container the closing offset lies after

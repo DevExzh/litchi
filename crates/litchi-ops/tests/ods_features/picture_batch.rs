@@ -149,11 +149,11 @@ fn a_skipped_key_keeps_the_picture_and_its_references() {
 
 #[test]
 fn cell_parents_keep_their_addresses_and_shared_image() {
-    let file = workbook();
+    let file = litchi_ops::create(litchi_core::FileFormat::Ods).must();
     let mut items = [add(PNG), add(CID), add(CID)];
     for (item, parent) in items
         .iter_mut()
-        .zip(["/Sheet1/A2", "/Sheet1/C2", "/Sheet1/A1"])
+        .zip(["/Sheet1/C4", "/Sheet1/A3", "/Sheet1/B2"])
     {
         item.parent = Some(parent.into());
     }
@@ -167,4 +167,23 @@ fn cell_parents_keep_their_addresses_and_shared_image() {
         part(batch.file(), "content.xml"),
         part(&serial, "content.xml")
     );
+}
+
+#[test]
+fn page_and_cell_pictures_share_an_empty_sheet_and_keep_manifest_order() {
+    let blank = litchi_ops::create(litchi_core::FileFormat::Ods).must();
+    let mut items = [
+        add(PNG),
+        add("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="),
+        add(CID),
+    ];
+    items[0].parent = Some("/Sheet1/D5".into());
+    items[2].parent = Some("/Sheet1/B5".into());
+    let mut serial = blank.clone();
+    for item in &items {
+        serial = serial.apply(item).must().into_file();
+    }
+    let batch = blank.batch(&items, BatchMode::Atomic).must();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    assert_eq!(batch.file().to_bytes().must(), serial.to_bytes().must());
 }

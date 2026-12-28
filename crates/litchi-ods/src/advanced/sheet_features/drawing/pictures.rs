@@ -21,9 +21,18 @@ pub(crate) fn insert(
     if !direct.iter().map(|p| p.cell).is_sorted() {
         return invalid("picture anchors are out of order");
     }
+    let mut rows = 0;
+    let mut previous = Vec::with_capacity(frames.len());
+    for (_, placement) in frames {
+        previous.push(rows);
+        if let Some((row, _)) = placement.cell {
+            rows = rows.max(row.saturating_add(1));
+        }
+    }
     let mut order: Vec<_> = (0..frames.len()).collect();
     order.sort_unstable_by_key(|&i| (frames[i].1.cell, i));
     let mut edits = Vec::new();
+    let mut header = String::new();
     let mut positions = vec![(0, 0); frames.len()];
     let mut cells = Vec::new();
     let mut size = 0usize;
@@ -62,10 +71,20 @@ pub(crate) fn insert(
             }
         }
         match cell {
-            Some(cell) => cells.push((cell, markup)),
+            Some((row, column)) => cells.push(anchor::Insertion {
+                row,
+                column,
+                element: markup,
+                index: group[0],
+                previous_rows: previous[group[0]],
+            }),
+            // Expand an empty table only once, including both page and cell anchors.
+            None if spans[table].tag_end == spans[table].end => {
+                header = super::shapes_markup(&xml, &markup)
+            },
             None => edits.push(insert_drawing(&xml, &spans, table, markup)?),
         }
     }
-    anchor::insert_cells(&xml, &spans, table, &mut cells, None, &mut edits)?;
+    anchor::insert_cells(&xml, &spans, table, &mut cells, None, header, &mut edits)?;
     Ok((splice_sheet(source, edits, limit)?, positions))
 }
