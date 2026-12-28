@@ -143,14 +143,7 @@ impl super::Node<'_> {
         views
             .into_iter()
             .map(|control| {
-                let b = control.binding.as_ref()?;
-                if !b.all_selected
-                    || b.pivot_table.is_none()
-                    || control.position.is_none()
-                    || !control.view.show_caption
-                    || control.view.locked_position
-                    || control.view.start_item != 0
-                {
+                if !control.recreatable {
                     return None;
                 }
                 let mut props = Props::new();

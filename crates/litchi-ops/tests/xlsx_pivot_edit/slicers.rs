@@ -492,3 +492,68 @@ fn activation_does_not_rewrite_creation_version_or_layout() {
         "{xml}"
     );
 }
+
+#[test]
+fn restored_slicers_do_not_warn_about_their_own_parts() {
+    let file = sample();
+    let dump = file.dump().unwrap();
+    for w in dump.warnings() {
+        assert!(
+            !w.message().contains("shapes")
+                && !w.message().contains("drawing")
+                && !w.message().contains("Slicer_Region"),
+            "{w}"
+        );
+    }
+    let resized = markup::edited(
+        &file,
+        &[("/xl/drawings/drawing1.xml", &|s| {
+            s.replace("<xdr:col>10</xdr:col>", "<xdr:col>12</xdr:col>")
+        })],
+    );
+    assert!(
+        resized
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("slicer"))
+    );
+}
+
+#[test]
+fn unrelated_shapes_and_unsupported_slicer_styles_still_warn() {
+    let file = sample();
+    let extra = markup::edited(
+        &file,
+        &[("/xl/drawings/drawing1.xml", &|s| {
+            s.replace("</xdr:twoCellAnchor>","</xdr:twoCellAnchor><xdr:twoCellAnchor><xdr:grpSp/><xdr:clientData/></xdr:twoCellAnchor>")
+        })],
+    );
+    assert!(
+        extra
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("shapes"))
+    );
+    let styled = markup::edited(
+        &file,
+        &[("/xl/slicers/slicer1.xml", &|s| {
+            s.replacen("rowHeight=", r#"style="Custom" rowHeight="#, 1)
+        })],
+    );
+    let dump = styled.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("slicers"))
+    );
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("slicer"))
+    );
+}

@@ -28,6 +28,7 @@ impl SourceWorksheet {
         let pkg = &self.owner.package;
         crate::slicer::controls(
             views,
+            self.data.sheet_id,
             pkg.main_document_part()?.rels(),
             self.owner.package.part(&self.data.part_uri)?.rels(),
             &|uri, visit| {

@@ -538,6 +538,9 @@ pub struct Element<C> {
     pub kind: ElementKind,
     /// Where it sits.
     pub placement: Option<Placement>,
+    /// A compatibility branch contains a worksheet slicer frame.
+    #[doc(hidden)]
+    pub slicer_frame: bool,
     /// `cNvPr/@id`.
     pub id: Option<u32>,
     /// `cNvPr/@name`.
@@ -614,6 +617,7 @@ impl<C> Element<C> {
         Self {
             kind,
             placement: None,
+            slicer_frame: false,
             id: None,
             name: None,
             description: None,

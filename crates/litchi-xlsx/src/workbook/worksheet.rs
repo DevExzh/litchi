@@ -289,6 +289,7 @@ impl Worksheet {
         let pkg = &self.owner.package;
         crate::slicer::controls(
             views,
+            self.data.native_id,
             pkg.main_document_part()?.rels(),
             relationships(self)?,
             &|uri, visit| {

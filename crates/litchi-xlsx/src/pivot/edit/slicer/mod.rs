@@ -48,12 +48,34 @@ fn attributes(view: &Slicer) -> [(&'static str, Option<String>); 6] {
     ]
 }
 
+fn builtin(name: &str) -> bool {
+    ["SlicerStyleLight", "SlicerStyleDark"].iter().any(|p| {
+        name.strip_prefix(p)
+            .is_some_and(|s| matches!(s, "1" | "2" | "3" | "4" | "5" | "6"))
+    })
+}
+
+fn label(s: &str, limit: usize) -> bool {
+    !s.is_empty() && s.chars().count() <= limit && !s.chars().any(char::is_control)
+}
+
+impl Slicer {
+    pub(crate) fn can_create(&self) -> bool {
+        self.show_caption
+            && !self.locked_position
+            && self.start_item == 0
+            && self.level == 0
+            && !self.name.trim().is_empty()
+            && label(&self.name, 255)
+            && self.caption.as_deref().is_none_or(|c| label(c, 32767))
+            && (1..=i32::MAX as u32).contains(&self.row_height)
+            && self.style.as_deref().is_none_or(builtin)
+    }
+}
+
 fn apply(stage: &Staged, view: &mut Slicer, change: &Change) -> Result<()> {
     if let Some(name) = &change.name {
-        if name.trim().is_empty()
-            || name.chars().count() > 255
-            || name.chars().any(char::is_control)
-        {
+        if name.trim().is_empty() || !label(name, 255) {
             return Err(bad("name", "invalid slicer name"));
         }
         if !equivalent(name, &view.name) && in_use(stage, Some(name), None)? {
@@ -62,10 +84,7 @@ fn apply(stage: &Staged, view: &mut Slicer, change: &Change) -> Result<()> {
         view.name.clone_from(name);
     }
     if let Some(caption) = &change.caption {
-        if caption.is_empty()
-            || caption.chars().count() > 32767
-            || caption.chars().any(char::is_control)
-        {
+        if !label(caption, 32767) {
             return Err(bad("caption", "invalid slicer caption"));
         }
         view.caption = Some(caption.clone());
@@ -85,10 +104,7 @@ fn apply(stage: &Staged, view: &mut Slicer, change: &Change) -> Result<()> {
     if let Some(name) = &change.style
         && view.style.as_ref() != Some(name)
     {
-        if !["SlicerStyleLight", "SlicerStyleDark"].iter().any(|p| {
-            name.strip_prefix(p)
-                .is_some_and(|s| matches!(s, "1" | "2" | "3" | "4" | "5" | "6"))
-        }) {
+        if !builtin(name) {
             return Err(unsupported(
                 "style",
                 "use a built-in light or dark slicer style",

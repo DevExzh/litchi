@@ -13,6 +13,7 @@ pub struct Binding {
     pub field: String,
     /// Present for a cache connected to a single report.
     pub pivot_table: Option<String>,
+    tab: Option<u32>,
     pub(crate) connected: bool,
     pub(crate) table: bool,
     pub pivot_cache_id: Option<u32>,
@@ -27,6 +28,8 @@ pub struct Control {
     pub view: super::Slicer,
     pub binding: Option<Arc<Binding>>,
     pub position: Option<crate::Address>,
+    /// Can be added to a new copy of the report on this sheet.
+    pub recreatable: bool,
 }
 
 /// A change to the presentation of a slicer. Omitted properties are preserved.
@@ -38,6 +41,8 @@ pub struct Change {
     pub row_height: Option<u32>,
     pub style: Option<String>,
     pub position: Option<crate::Address>,
+    /// Can be added to a new copy of the report on this sheet.
+    pub recreatable: bool,
 }
 
 // Cache data may contain millions of item labels. Read only the attributes
@@ -68,6 +73,7 @@ pub(crate) fn binding(xml: &[u8], target: Option<(u32, &str)>) -> Result<(String
                 b"pivotTable" => {
                     pivots += 1;
                     let tab = attribute(&tag, b"tabId").and_then(|v| v.parse().ok());
+                    value.tab = tab;
                     value.pivot_table = attribute(&tag, b"name");
                     if let Some((id, name)) = target {
                         value.connected |= tab == Some(id)
@@ -121,6 +127,7 @@ fn optional(result: Result<()>) -> Result<()> {
 
 pub(crate) fn controls(
     views: Vec<super::Slicer>,
+    tab: u32,
     workbook: &Relationships,
     sheet: &Relationships,
     read: &PartReader<'_>,
@@ -148,10 +155,19 @@ pub(crate) fn controls(
     }
     Ok(views
         .into_iter()
-        .map(|view| Control {
-            binding: bindings.get(&key(&view.cache)).cloned(),
-            position: positions.remove(&view.name),
-            view,
+        .map(|view| {
+            let frame = positions.remove(&view.name);
+            let binding = bindings.get(&key(&view.cache)).cloned();
+            Control {
+                position: frame.map(|(at, _)| at),
+                recreatable: frame.is_some_and(|(_, standard)| standard)
+                    && binding.as_ref().is_some_and(|b| {
+                        b.tab == Some(tab) && b.pivot_table.is_some() && b.all_selected
+                    })
+                    && view.can_create(),
+                binding,
+                view,
+            }
         })
         .collect())
 }

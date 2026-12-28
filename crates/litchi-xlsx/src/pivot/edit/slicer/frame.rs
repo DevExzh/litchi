@@ -70,14 +70,22 @@ fn frame(start: usize, anchor: &Element) -> frames::Frame {
     }
 }
 
-pub(crate) fn positions(xml: &[u8]) -> Result<HashMap<String, Address>> {
+pub(crate) fn positions(xml: &[u8]) -> Result<HashMap<String, (Address, bool)>> {
     let mut result = HashMap::new();
     visit(xml, &mut |start, anchor, _, view| {
         if let Some(name) = view.attr("name")
             && let Ok(Some(at)) = frames::anchor_of(xml, &frame(start, anchor))
             && let Ok(cell) = Address::at(at.from_row, at.from_col)
         {
-            result.insert(name.to_owned(), cell);
+            let standard = at.to_col.checked_sub(at.from_col) == Some(3)
+                && at.to_row.checked_sub(at.from_row) == Some(13)
+                && [
+                    at.from_col_offset,
+                    at.from_row_offset,
+                    at.to_col_offset,
+                    at.to_row_offset,
+                ] == [0; 4];
+            result.insert(name.to_owned(), (cell, standard));
         }
         Ok(())
     })?;
