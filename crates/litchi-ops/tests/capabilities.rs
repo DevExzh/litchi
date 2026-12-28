@@ -1402,7 +1402,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         {
             true
         },
-        "ole" if frame => true,
+        "ole" if frame || matches!(property, "progId" | "src" | "preview") => true,
         "group" if frame || transform || matches!(property, "keepAspect" | "ungroup") => true,
         "connector"
             if frame
@@ -1628,6 +1628,7 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
         return true;
     }
     match element {
+        "ole" => matches!(property, "src" | "preview" | "embedExt" | "oleKind"),
         "paragraph" => {
             matches!(
                 property,
@@ -1798,6 +1799,9 @@ fn pptx_reports_selection_and_structural_writes() {
                         && pptx_text_format_set("connector", property.name()))
                     || shape_add
                     || picture_add
+                    || (element.name() == "ole"
+                        && (property.set()
+                            || matches!(property.name(), "contentType" | "embedExt" | "oleKind")))
                     || comment_add
                     || modern_add
                     || notes_add

@@ -1,0 +1,295 @@
+//! Embedded files in PowerPoint graphic frames.
+#![cfg(feature = "pptx")]
+
+use litchi_core::FileFormat;
+use litchi_ops::batch::{Options, Unsupported};
+use litchi_ops::{
+    BatchItem, BatchMode, Code, File, ItemResult, Key, NewNode, OpenOptions, Props, SourceMode,
+    create,
+};
+
+const OBJECT: &str = "/slide[1]/ole[1]";
+const TEXT: &str = "data:text/plain;base64,aGVsbG8=";
+const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const PREVIEW: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../test-data/officecli/examples/ppt/ole/thumb-xlsx.png"
+);
+
+fn value(file: &File, key: &str) -> String {
+    file.get(OBJECT)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap()
+        .value()
+        .to_string()
+}
+
+fn slide() -> File {
+    create(FileFormat::Pptx)
+        .unwrap()
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+}
+
+fn add(file: &File, src: &str) -> File {
+    file.add(
+        "/slide[1]",
+        NewNode::wire("embed")
+            .prop(Key::wire("path"), src)
+            .prop(Key::wire("name"), "Costs & revenue")
+            .prop(Key::wire("preview"), PREVIEW)
+            .prop(Key::wire("width"), "3cm")
+            .prop(Key::wire("height"), "2cm")
+            .prop(Key::wire("x"), "1cm")
+            .prop(Key::wire("y"), "2cm"),
+    )
+    .unwrap_or_else(|e| panic!("{e} {:?}", std::error::Error::source(&e)))
+    .file
+}
+
+fn workbook() -> (String, Vec<u8>) {
+    use base64::Engine as _;
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-date1904-breaks.xlsx")
+            .to_vec();
+    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    (format!("data:{XLSX};base64,{data}"), bytes)
+}
+
+fn item(props: &[(&'static str, &'static str)]) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(OBJECT.into());
+    item.props = Some(Props::from_wire(props.iter().copied()));
+    item
+}
+
+#[test]
+fn package_bytes_and_frame_survive_reopening_and_equal_assignments() {
+    let (uri, bytes) = workbook();
+    let deck = add(&slide(), &uri).to_bytes().unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file = litchi_ops::open_bytes_with(deck.clone(), &OpenOptions::new().source_mode(mode))
+            .unwrap();
+        assert_eq!(file.query("ole[progId=Excel.Sheet.12]").unwrap().count(), 1);
+        assert_eq!(value(&file, "objectType"), "ole");
+        assert_eq!(value(&file, "fileSize"), bytes.len().to_string());
+        assert_eq!(value(&file, "contentType"), XLSX);
+        assert_eq!(value(&file, "name"), "Costs & revenue");
+        let rel = value(&file, "relId");
+        let package = litchi_pptx::Package::from_bytes(&deck).unwrap();
+        let presentation = package.presentation().unwrap();
+        let slide = presentation.slide(0).unwrap().unwrap();
+        assert_eq!(slide.embedded_part(&rel).unwrap().blob(), bytes);
+        let mut assignments = vec![
+            ("src", uri.as_str()),
+            ("progId", "Excel.Sheet.12"),
+            ("preview", PREVIEW),
+            ("x", "1cm"),
+            ("height", "2cm"),
+        ];
+        for _ in 0..2 {
+            let same = file
+                .set(OBJECT, Props::from_wire(assignments.iter().copied()))
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == deck);
+            assignments.reverse();
+        }
+        let replaced = file
+            .set(
+                OBJECT,
+                Props::from_wire([("src", TEXT), ("name", "Readme")]),
+            )
+            .unwrap();
+        assert_eq!(value(&replaced, "progId"), "Package");
+        assert_eq!(value(&replaced, "name"), "Readme");
+        let saved = replaced.to_bytes().unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(saved)).unwrap();
+        assert!(
+            archive
+                .by_name("ppt/embeddings/Microsoft_Excel_Worksheet1.xlsx")
+                .is_err()
+        );
+        let removed = replaced.remove(OBJECT).unwrap();
+        let saved = removed.to_bytes().unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(saved)).unwrap();
+        for i in 0..archive.len() {
+            let part = archive.by_index(i).unwrap();
+            let name = part.name().unwrap();
+            assert!(
+                !name.starts_with("ppt/embeddings/") && !name.starts_with("ppt/media/"),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn staged_changes_use_the_current_embedding_and_undo_exactly() {
+    let file = add(&slide(), TEXT);
+    let before = file.to_bytes().unwrap();
+    let change = item(&[
+        ("src", "data:text/plain;base64,Ynll"),
+        ("progid", "Example.File"),
+        ("x", "5cm"),
+    ]);
+    let back = item(&[
+        ("progId", "Package"),
+        ("path", TEXT),
+        ("x", "1cm"),
+        ("preview", PREVIEW),
+    ]);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let one = file.batch([&change], mode).unwrap();
+        assert_eq!(value(one.file(), "progId"), "Example.File");
+        assert!(
+            one.patch()
+                .inverse()
+                .apply(one.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == before
+        );
+        let both = file.batch([&change, &back], mode).unwrap();
+        assert_eq!(value(both.file(), "progId"), "Package");
+        assert_eq!(value(both.file(), "x"), value(&file, "x"));
+        assert!(
+            both.patch()
+                .inverse()
+                .apply(both.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == before
+        );
+    }
+}
+
+#[test]
+fn warnings_retain_the_callers_key_and_apply_the_other_property() {
+    let file = add(&slide(), TEXT);
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let linked = edit_slide(&file, |xml| *xml = xml.replace("<p:embed/>", "<p:link/>"));
+    for (target, key, raw) in [
+        (&file, "EmbedExt", "object"),
+        (&file, "oleKind", "object"),
+        (&file, "FileSize", "object"),
+        (&file, "ContentType", "object"),
+        (&file, "ObjectType", "object"),
+        (&file, "RelId", "object"),
+        (&file, "Path", "https://example.invalid/a.docx"),
+        (&file, "Preview", "https://example.invalid/a.jpg"),
+        (&linked, "Path", TEXT),
+        (&linked, "ProgId", "Example.File"),
+        (&linked, "Preview", PREVIEW),
+    ] {
+        let command = item(&[(key, raw), ("name", "Renamed")]);
+        let commit = target.apply_with(&command, &warn).unwrap();
+        assert_eq!(commit.value().warnings[0].property_wire(), Some(key));
+        assert_eq!(value(commit.file(), "name"), "Renamed");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = target.batch_with([&command], &warn.mode(mode)).unwrap();
+            let ItemResult::Applied(applied) = &result.value()[0] else {
+                panic!("expected a rename")
+            };
+            assert_eq!(applied.warnings[0].property_wire(), Some(key));
+            assert_eq!(value(result.file(), "name"), "Renamed");
+        }
+    }
+    let invalid = item(&[("PROGID", "!"), ("name", "Renamed")]);
+    let err = file.apply_with(&invalid, &warn).unwrap_err();
+    assert_eq!(err.code(), Code::InvalidValue);
+    assert_eq!(err.property_wire(), Some("PROGID"));
+    assert!(
+        file.set(OBJECT, Props::from_wire([("src", TEXT), ("Path", TEXT)]))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_powerpoint_choice_and_fallback_are_replaced_together() {
+    let bytes = include_bytes!("../../../test-data/libreoffice-core/sd/qa/unit/data/pptx/ole.pptx");
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    assert_eq!(value(&file, "progId"), "Word.Document.12");
+    let new = file
+        .set(OBJECT, Props::from_wire([("src", TEXT)]))
+        .unwrap_or_else(|e| panic!("{e} {:?}", std::error::Error::source(&e)));
+    let reopened = litchi_ops::open_bytes(new.to_bytes().unwrap()).unwrap();
+    assert_eq!(value(&reopened, "progId"), "Package");
+    assert!(reopened.get("/slide[1]/shape[1]").is_ok());
+}
+
+fn edit_slide(file: &File, rewrite: impl FnOnce(&mut String)) -> File {
+    let mut package =
+        litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    let part = package
+        .get_part_mut(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    let mut xml = String::from_utf8(part.blob().to_vec()).unwrap();
+    rewrite(&mut xml);
+    part.set_blob(xml.into_bytes());
+    let mut bytes = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
+    litchi_ops::open_bytes(bytes).unwrap()
+}
+
+#[test]
+fn replacing_a_file_without_a_picture_supplies_one() {
+    let file = edit_slide(&add(&slide(), TEXT), |xml| {
+        let start = xml.find("<p:pic>").unwrap();
+        let end = xml.find("</p:pic>").unwrap() + "</p:pic>".len();
+        xml.replace_range(start..end, "");
+    });
+    let (uri, _) = workbook();
+    let changed = file
+        .set(OBJECT, Props::from_wire([("src", uri.as_str())]))
+        .unwrap();
+    let reopened = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(value(&reopened, "progId"), "Excel.Sheet.12");
+    edit_slide(&reopened, |xml| assert!(xml.contains("<p:pic ")));
+}
+
+#[test]
+fn shared_parts_survive_replacement_and_removal() {
+    let file = edit_slide(&add(&slide(), TEXT), |xml| {
+        let start = xml.find("<p:graphicFrame ").unwrap();
+        let end = xml.find("</p:graphicFrame>").unwrap() + "</p:graphicFrame>".len();
+        let mut twin = xml[start..end].to_owned();
+        let pos = twin.find("id=\"").unwrap() + 4;
+        let len = twin[pos..].find('"').unwrap();
+        twin.replace_range(pos..pos + len, "42");
+        let pos = twin.rfind("cNvPr id=\"").unwrap() + "cNvPr id=\"".len();
+        let len = twin[pos..].find('"').unwrap();
+        twin.replace_range(pos..pos + len, "43");
+        xml.insert_str(end, &twin);
+    });
+    let (uri, _) = workbook();
+    let changed = file
+        .set(OBJECT, Props::from_wire([("src", uri.as_str())]))
+        .unwrap();
+    let restored = changed
+        .remove(OBJECT)
+        .unwrap_or_else(|e| panic!("{e} {:?}", std::error::Error::source(&e)));
+    assert_eq!(value(&restored, "progId"), "Package");
+    assert_eq!(value(&restored, "fileSize"), value(&file, "fileSize"));
+}
+
+#[test]
+fn an_explicit_program_survives_the_source_in_both_key_orders() {
+    let file = add(&slide(), TEXT)
+        .set(OBJECT, Props::from_wire([("progId", "Example.File")]))
+        .unwrap();
+    let (uri, _) = workbook();
+    let mut changes = [("progId", "Example.File"), ("path", uri.as_str())];
+    for _ in 0..2 {
+        let changed = file.set(OBJECT, Props::from_wire(changes)).unwrap();
+        assert_eq!(value(&changed, "progId"), "Example.File");
+        assert_eq!(value(&changed, "contentType"), XLSX);
+        changes.reverse();
+    }
+}

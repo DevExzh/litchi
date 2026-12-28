@@ -465,7 +465,7 @@ pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 /// `compatMode` (bool): presentation in pptx.
 pub const COMPAT_MODE: PropKey<bool> = PropKey::new("compatMode");
 
-/// `contentType` (string): ole, picture in docx, ods, xls, xlsb, xlsx.
+/// `contentType` (string): ole, picture in docx, ods, pptx, xls, xlsb, xlsx.
 pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
 /// `contextualSpacing` (bool): heading, paragraph, style in doc, docx, odm, odt, oth, rtf.
@@ -657,7 +657,7 @@ pub const ELEMENT: PropKey<Text> = PropKey::new("element");
 /// `elementCount` (int, read only): math in odf.
 pub const ELEMENT_COUNT: PropKey<i64> = PropKey::new("elementCount");
 
-/// `embedExt` (string): ole in docx.
+/// `embedExt` (string): ole in docx, pptx.
 pub const EMBED_EXT: PropKey<Text> = PropKey::new("embedExt");
 
 /// `embedFonts` (bool): document in doc, docx.
@@ -729,7 +729,7 @@ pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
 /// `fieldType` (string): field in doc, docx, odm, odt, oth, rtf.
 pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
 
-/// `fileSize` (int, read only): ole, picture in docx, ods, xls, xlsb, xlsx.
+/// `fileSize` (int, read only): ole, picture in docx, ods, pptx, xls, xlsb, xlsx.
 pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
 /// `fill` (color | string): cell, conditionalFormatting, heading, paragraph, placeholder, range, run, shape, tc, textbox in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -1356,7 +1356,7 @@ pub const NUMBERFORMAT: PropKey<Text> = PropKey::new("numberformat");
 /// `objectId` (int, read only): chart in ppt.
 pub const OBJECT_ID: PropKey<i64> = PropKey::new("objectId");
 
-/// `objectType` (string, read only): ole in docx.
+/// `objectType` (string, read only): ole in docx, pptx.
 pub const OBJECT_TYPE: PropKey<Text> = PropKey::new("objectType");
 
 /// `objects` (int, read only): paragraph in pages.
@@ -1509,7 +1509,7 @@ pub const PRESET: PropKey<Text> = PropKey::new("preset");
 /// `presetId` (int): animation in ppt, pptx.
 pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 
-/// `preview` (string): ole in docx.
+/// `preview` (string): ole in docx, pptx.
 pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
 
 /// `printArea` (string): sheet in ods, xls, xlsb, xlsx.
@@ -1587,7 +1587,7 @@ pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
 /// `refreshOnLoad` (bool, read only): pivottable in xls, xlsb, xlsx.
 pub const REFRESH_ON_LOAD: PropKey<bool> = PropKey::new("refreshOnLoad");
 
-/// `relId` (string, read only): ole, picture in docx.
+/// `relId` (string, read only): ole, picture in docx, pptx.
 pub const REL_ID: PropKey<Text> = PropKey::new("relId");
 
 /// `relativeHeight` (int): picture, shape, textbox in docx, odm, odt, oth.
@@ -7381,7 +7381,7 @@ pub mod ole {
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
     /// `contentType` (string), scoped to the `ole` element.
-    /// Declared by docx.
+    /// Declared by docx, pptx.
     pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
     /// `display` (string, read only), scoped to the `ole` element.
@@ -7389,11 +7389,11 @@ pub mod ole {
     pub const DISPLAY: PropKey<Text> = PropKey::new("display");
 
     /// `embedExt` (string), scoped to the `ole` element.
-    /// Declared by docx.
+    /// Declared by docx, pptx.
     pub const EMBED_EXT: PropKey<Text> = PropKey::new("embedExt");
 
     /// `fileSize` (int, read only), scoped to the `ole` element.
-    /// Declared by docx.
+    /// Declared by docx, pptx.
     pub const FILE_SIZE: PropKey<i64> = PropKey::new("fileSize");
 
     /// `flipH` (bool, read only), scoped to the `ole` element.
@@ -7417,23 +7417,23 @@ pub mod ole {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `objectType` (string, read only), scoped to the `ole` element.
-    /// Declared by docx.
+    /// Declared by docx, pptx.
     pub const OBJECT_TYPE: PropKey<Text> = PropKey::new("objectType");
 
     /// `oleKind` (enum), scoped to the `ole` element.
-    /// Declared by docx.
+    /// Declared by docx, pptx.
     pub const OLE_KIND: PropKey<tokens::ole::OleKind> = PropKey::new("oleKind");
 
     /// `preview` (string), scoped to the `ole` element.
-    /// Declared by docx.
+    /// Declared by docx, pptx.
     pub const PREVIEW: PropKey<Text> = PropKey::new("preview");
 
     /// `progId` (string), scoped to the `ole` element.
-    /// Declared by docx, ppt.
+    /// Declared by docx, ppt, pptx.
     pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
 
     /// `relId` (string, read only), scoped to the `ole` element.
-    /// Declared by docx.
+    /// Declared by docx, pptx.
     pub const REL_ID: PropKey<Text> = PropKey::new("relId");
 
     /// `rotation` (number, read only), scoped to the `ole` element.
@@ -7445,7 +7445,7 @@ pub mod ole {
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
     /// `src` (string), scoped to the `ole` element.
-    /// Declared by docx.
+    /// Declared by docx, pptx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
 
     /// `width` (length), scoped to the `ole` element.

@@ -118,6 +118,28 @@ These versions support read-only navigation.
 
 LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `border.tr2bl`) and removes them when saving.
 
+## Embedded files in PPTX
+
+Add an `ole` to a slide with a local file path or a base64 `data:` URI in
+`src` (also `path`). PowerPoint opens an embedded DOCX, XLSX or PPTX in
+its Office application. Other files go inside an OLE Package. Supply a
+`preview` image for the slide or keep the neutral page icon.
+
+```sh
+litchi add deck.pptx "/slide[1]" --type ole --prop src=sales.xlsx --prop name=Sales --prop preview=sales.png --prop x=2cm --prop y=3cm --prop width=10cm --prop height=6cm
+litchi get deck.pptx "/slide[1]/ole[1]"
+litchi set deck.pptx "/slide[1]/ole[1]" --prop src=summary.docx
+```
+
+Changing the file updates the program and replaces the old preview. Use
+`progId` to specify a program explicitly. For a data URI without a useful
+media type, `embedExt`, `contentType` and `oleKind` (`package` or `object`)
+describe the part on insertion. Reads show `objectType`, `progId`,
+`relId`, `contentType` and `fileSize` in bytes. Pass `relId` to the PPTX
+slide's `embedded_part` method to read or export the embedded part.
+Litchi never activates the program or follows external object links.
+Removing the frame keeps parts still used by other drawings.
+
 ## Equations in PPTX
 
 With the `equation` feature, add Office Math to a slide to create a text

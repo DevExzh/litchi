@@ -162,6 +162,17 @@ impl Input {
             let (_, entry) = TABLE.resolve(wire).map_err(named)?;
             entry
                 .prepare(operation, value, |field, scalar| {
+                    if let (Field::Source | Field::Preview, Some(Scalar::Text(src))) =
+                        (field, &scalar)
+                        && (src.starts_with(r"\\")
+                            || src.starts_with("//")
+                            || (!src.starts_with("data:") && src.contains("://")))
+                    {
+                        return Err(error(
+                            Code::UnsupportedProperty,
+                            "use a local file or base64 data URI for an embedded object",
+                        ));
+                    }
                     match (field, scalar) {
                         (Field::Source, Some(Scalar::Text(src))) => {
                             input.key = wire.to_owned();
