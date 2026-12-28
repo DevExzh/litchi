@@ -445,7 +445,7 @@ fn required(values: &mut Attributes, local: &str, context: &str) -> Result<Strin
 }
 
 fn reject_attributes(values: &Attributes) -> Result<()> {
-    if let Some(((namespace, local), _)) = values.iter().next() {
+    if let Some((namespace, local)) = values.keys().min_by_key(|(ns, name)| (name, *ns as u8)) {
         return invalid(format!(
             "unsupported draw:hatch attribute {namespace:?}:{local}"
         ));

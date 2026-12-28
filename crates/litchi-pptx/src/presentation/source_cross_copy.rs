@@ -1024,7 +1024,7 @@ fn prepare(
             );
         }
     }
-    let layout_relationship = exact_layout_relationship(
+    let (layout_relationship, slide_links) = exact_layout_relationship(
         &source_slide_view,
         slide_dialect,
         &image_relationship_ids,
@@ -1079,7 +1079,7 @@ fn prepare(
             resource: "source-backed slide relationship order",
             source,
         })?;
-    for relationship in source_slide_view.rels().iter() {
+    for relationship in slide_links {
         check_execution(execution_context)?;
         if relationship.r_id() == layout_relationship.r_id() {
             slide_relationship_order.push(PreparedSlideRelationship::Layout);
@@ -2361,7 +2361,10 @@ fn exact_layout_relationship<'a>(
     image_relationship_ids: &[String],
     chart_relationship_ids: &[String],
     execution_context: Option<&ExecutionContext>,
-) -> Result<&'a litchi_opc::Relationship> {
+) -> Result<(
+    &'a litchi_opc::Relationship,
+    Vec<&'a litchi_opc::Relationship>,
+)> {
     let expected_relationships = 1usize
         .checked_add(image_relationship_ids.len())
         .and_then(|count| count.checked_add(chart_relationship_ids.len()))
@@ -2374,7 +2377,9 @@ fn exact_layout_relationship<'a>(
     }
     let mut layout_relationship = None;
     let mut image_found = 0usize;
-    for relationship in slide.rels().iter() {
+    // The walk assigns chart part names and contributes to the plan digest.
+    let links = crate::opened::copy_plan::graph::by_id(slide.rels())?;
+    for &relationship in &links {
         check_execution(execution_context)?;
         if relation_matches(
             relationship.reltype(),
@@ -2453,7 +2458,9 @@ fn exact_layout_relationship<'a>(
             "embedded image relationship is missing",
         );
     }
-    layout_relationship.ok_or_else(|| Error::Relationship("source slide layout missing".into()))
+    let layout = layout_relationship
+        .ok_or_else(|| Error::Relationship("source slide layout missing".into()))?;
+    Ok((layout, links))
 }
 
 fn anchor_layout_relationship<'a>(
@@ -2479,25 +2486,26 @@ fn anchor_layout_relationship<'a>(
                 "destination anchor slide has multiple slide-layout relationships",
             );
         }
-        validate_internal(
-            relationship,
-            dialect,
-            rt::SLIDE_LAYOUT,
-            STRICT_LAYOUT_REL,
-            "destination anchor slide layout",
-        )?;
-        let layout_uri = relationship.target_partname()?;
-        let layout = package.part(&layout_uri)?;
-        if layout.content_type() != ct::PML_SLIDE_LAYOUT {
-            return Err(Error::ContentType {
-                expected: ct::PML_SLIDE_LAYOUT.into(),
-                actual: layout.content_type().into(),
-            });
-        }
         layout_relationship = Some(relationship);
     }
-    layout_relationship
-        .ok_or_else(|| Error::Relationship("destination anchor slide layout is missing".into()))
+    let relationship = layout_relationship
+        .ok_or_else(|| Error::Relationship("destination anchor slide layout is missing".into()))?;
+    validate_internal(
+        relationship,
+        dialect,
+        rt::SLIDE_LAYOUT,
+        STRICT_LAYOUT_REL,
+        "destination anchor slide layout",
+    )?;
+    let layout_uri = relationship.target_partname()?;
+    let layout = package.part(&layout_uri)?;
+    if layout.content_type() != ct::PML_SLIDE_LAYOUT {
+        return Err(Error::ContentType {
+            expected: ct::PML_SLIDE_LAYOUT.into(),
+            actual: layout.content_type().into(),
+        });
+    }
+    Ok(relationship)
 }
 
 struct EmbeddedImageReference {
@@ -4129,14 +4137,14 @@ fn single_relationship<'a>(
                 format!("{label} has an unsupported edge"),
             );
         }
-        if found.is_some() {
-            return refusal(
-                SlideCopyRefusal::AmbiguousTopology,
-                format!("{label} has multiple edges"),
-            );
-        }
         validate_internal(relationship, dialect, transitional, strict, label)?;
         found = Some(relationship);
+    }
+    if relationships.len() > 1 {
+        return refusal(
+            SlideCopyRefusal::AmbiguousTopology,
+            format!("{label} has multiple edges"),
+        );
     }
     found.ok_or_else(|| Error::Relationship(format!("{label} is missing")))
 }
@@ -4146,16 +4154,11 @@ fn single_theme_relationship<'a>(
     dialect: Dialect,
     execution_context: Option<&ExecutionContext>,
 ) -> Result<&'a litchi_opc::Relationship> {
+    let mut duplicate = false;
     let mut found = None;
     for relationship in relationships.iter() {
         check_execution(execution_context)?;
         if relation_matches(relationship.reltype(), dialect, rt::THEME, STRICT_THEME_REL) {
-            if found.is_some() {
-                return refusal(
-                    SlideCopyRefusal::AmbiguousTopology,
-                    "master has multiple theme edges",
-                );
-            }
             validate_internal(
                 relationship,
                 dialect,
@@ -4163,7 +4166,7 @@ fn single_theme_relationship<'a>(
                 STRICT_THEME_REL,
                 "master theme",
             )?;
-            found = Some(relationship);
+            duplicate |= found.replace(relationship).is_some();
         } else if relation_matches(
             relationship.reltype(),
             dialect,
@@ -4183,6 +4186,12 @@ fn single_theme_relationship<'a>(
                 "master theme has an unsupported edge",
             );
         }
+    }
+    if duplicate {
+        return refusal(
+            SlideCopyRefusal::AmbiguousTopology,
+            "master has multiple theme edges",
+        );
     }
     found.ok_or_else(|| Error::Relationship("master theme is missing".into()))
 }
@@ -6703,6 +6712,9 @@ mod payload_guard_tests;
 #[cfg(test)]
 #[path = "source_cross_copy/registered_layout_limits.rs"]
 mod registered_layout_limits;
+
+#[cfg(test)]
+mod relationship_order;
 
 #[cfg(test)]
 mod envelope_tests {
