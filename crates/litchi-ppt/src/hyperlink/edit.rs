@@ -172,9 +172,10 @@ impl ClickAction {
             return None;
         }
         let (target, definition) = match interaction.action {
-            InteractionAction::Jump if interaction.jump != InteractionJump::None => {
-                (Some(Target::Jump(interaction.jump)), None)
-            },
+            InteractionAction::Jump if interaction.jump != InteractionJump::None => (
+                Some(Target::Jump(interaction.jump)),
+                interaction.hyperlink(hyperlinks),
+            ),
             InteractionAction::Hyperlink => {
                 let definition = interaction.hyperlink(hyperlinks);
                 let target = match interaction.link_target {

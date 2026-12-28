@@ -249,3 +249,20 @@ fn each_loss_names_one_owner_and_target() {
     assert_eq!(losses.len(), 3);
     assert_ne!(losses[0].location, losses[1].location);
 }
+
+#[test]
+fn relative_jump_tips_are_visible_to_public_click_readers() {
+    let ppt = binary("jumps");
+    let package = litchi_ppt::Package::from_bytes(&ppt.output).unwrap();
+    let presentation = package.presentation().unwrap();
+    let id = presentation.slide_at(0).unwrap().unwrap().shapes().unwrap()[0].id();
+    assert_eq!(
+        presentation
+            .shape_click(0, id)
+            .unwrap()
+            .unwrap()
+            .tooltip
+            .as_deref(),
+        Some("First")
+    );
+}

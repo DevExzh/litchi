@@ -1842,18 +1842,7 @@ impl Reader<'_, '_, '_> {
             },
         };
         self.recorder.converted(Category::Hyperlinks, 1);
-        let tip = click.tooltip.or_else(|| {
-            if interaction.action != litchi_ppt::InteractionAction::Jump {
-                return None;
-            }
-            interaction
-                .hyperlink(hyperlinks)?
-                .extension
-                .as_ref()?
-                .screen_tip
-                .clone()
-        });
-        Some((link, tip))
+        Some((link, click.tooltip))
     }
 
     fn image(&mut self, blip: u32, location: Location) -> Result<Option<ImageRef>> {
