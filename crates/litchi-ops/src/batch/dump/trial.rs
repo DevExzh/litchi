@@ -21,6 +21,10 @@ const MARGINS: [usize; 4] = [16, 16, 4, 2];
 /// do not count, as each mode needs one at most.
 const WORK: usize = 2;
 
+/// How many times over the limit the required items must weigh to be tried
+/// first. The measure is coarse, and below that they can still replay.
+const FAR: usize = 2;
+
 /// What a replay does with the items to weigh.
 #[derive(Clone, Copy)]
 #[cfg_attr(
@@ -55,7 +59,9 @@ pub(super) type Weigh<'a> =
 /// `omit` receives each item left out with its rank, after its removal. It
 /// can change the remaining items but not their number or order. It does not
 /// learn where the item stood, so an item may be optional only if no other
-/// item addresses something by a position that changes without it.
+/// item addresses something by a position that changes without it. An optional
+/// item must not make a required one fail either: apart from the limits, the
+/// failure of a required item is taken as its own.
 ///
 /// Without its optional items a dump is what it is without this function, and
 /// is not tried again. That is also the result if the trials take too much
@@ -187,81 +193,134 @@ struct Trials<'a> {
     /// What the refused replays have retained so far.
     work: usize,
     modes: [BatchMode; 2],
-    /// How the required items alone replay, atomically and in best effort.
-    required: [Option<Outcome>; 2],
+    /// Whether the required items alone stay within the limits, atomically and
+    /// in best effort.
+    required: [Option<bool>; 2],
 }
 
 impl Trials<'_> {
     /// The mode that refuses the items, and where. Best effort does not count
-    /// if it stops at the required items alone, and nor does an item that
-    /// fails in the same way in them. If they stop an atomic replay, no
+    /// if the required items alone stop it. If they stop an atomic replay, no
     /// other choice helps.
     fn refused(&mut self, items: &Items, ranks: &[u32]) -> Option<Refusal> {
+        let limit = SemanticLimits::default().max_snapshot_bytes();
+        let required = || {
+            let items = items.iter().zip(ranks);
+            items.filter(|(_, rank)| **rank == 0).map(|(item, _)| item)
+        };
         for mode in self.modes {
             let slot = usize::from(mode == BatchMode::BestEffort);
-            if matches!(self.required[slot], Some(Err(_))) {
-                continue;
+            let stopped = false;
+            // Where even these stop, a replay of all items would be in vain.
+            if self.required[slot].is_none()
+                && (self.weigh)(&mut required(), Replay { mode, stopped }) / FAR > limit
+            {
+                self.required[slot] = Some(replay(&self.blank, &mut required(), mode).is_ok());
             }
-            let outcome = self.replay(&mut items.iter(), mode);
-            // Best effort retains more, so it answers for the atomic mode too.
-            let sound = mode == BatchMode::Atomic && matches!(self.required[1], Some(Ok(_)));
-            let doubt = match &outcome {
-                Ok(failed) => !failed.is_empty(),
-                Err(_) => !sound,
-            };
-            if doubt && self.required[slot].is_none() {
-                let required = items.iter().zip(ranks).filter(|(_, rank)| **rank == 0);
-                self.required[slot] = Some(self.replay(&mut required.map(|r| r.0), mode));
-                if matches!(self.required[slot], Some(Err(_))) {
-                    if mode == BatchMode::Atomic {
-                        return Some(Refusal::Always);
-                    }
-                    continue;
+            if self.required[slot] != Some(false) {
+                let at = match replay(&self.blank, &mut items.iter(), mode) {
+                    Ok(failed) => match failed.into_iter().find(|&at| ranks[at] != 0) {
+                        None => continue,
+                        at => at,
+                    },
+                    Err(at) => {
+                        // Best effort retains more, so it answers for the
+                        // atomic mode too.
+                        let sound = mode == BatchMode::Atomic && self.required[1] == Some(true);
+                        if self.required[slot].is_none() && !sound {
+                            self.required[slot] =
+                                Some(replay(&self.blank, &mut required(), mode).is_ok());
+                        }
+                        at
+                    },
+                };
+                if self.required[slot] != Some(false) {
+                    let stopped = at.is_some();
+                    let seen = &mut items[..at.unwrap_or(items.len())].iter();
+                    // No replay retains more than the limit, whatever the
+                    // measure says.
+                    self.work += (self.weigh)(seen, Replay { mode, stopped }).min(limit);
+                    return Some(Refusal::At(mode, at));
                 }
             }
-            let refused = match (outcome, &self.required[slot]) {
-                (Err(at), _) => Some(at),
-                (Ok(failed), required) => {
-                    let new = |&at: &usize| {
-                        let before = ranks[..at].iter().filter(|rank| **rank == 0).count();
-                        ranks[at] != 0
-                            || !matches!(required, Some(Ok(known)) if known.binary_search(&before).is_ok())
-                    };
-                    failed.into_iter().find(new).map(Some)
-                },
-            };
-            if let Some(at) = refused {
-                let stopped = at.is_some();
-                let seen = &mut items[..at.unwrap_or(items.len())].iter();
-                let work = (self.weigh)(seen, Replay { mode, stopped });
-                // No replay retains more than the limit, whatever the measure
-                // says.
-                self.work += work.min(SemanticLimits::default().max_snapshot_bytes());
-                return Some(Refusal::At(mode, at));
+            if mode == BatchMode::Atomic {
+                return Some(Refusal::Always);
             }
         }
         None
     }
+}
 
-    fn replay(
-        &self,
-        items: &mut dyn Iterator<Item = &BatchItem<'static>>,
-        mode: BatchMode,
-    ) -> Outcome {
-        match self.blank.batch(items, mode) {
-            Ok(commit) if mode == BatchMode::Atomic => {
-                let published = commit.file().publish(&mut std::io::sink());
-                published.map(|_| Vec::new()).map_err(|_| None)
-            },
-            Ok(commit) => {
-                let results = commit.value().iter().enumerate();
-                let failed = results.filter(|(_, r)| matches!(r, ItemResult::Failed(_)));
-                Ok(failed.map(|(at, _)| at).collect())
-            },
-            Err(error) => match error.item() {
-                Some(at) if error.code() != Code::LimitExceeded => Ok(vec![at]),
-                at => Err(at),
-            },
+/// Whether a new file takes the items in one step without reaching a limit.
+#[cfg(feature = "pptx")]
+pub(super) fn fits(format: FileFormat, items: &[BatchItem<'static>]) -> bool {
+    create(format).is_ok_and(|blank| replay(&blank, &mut items.iter(), BatchMode::Atomic).is_ok())
+}
+
+fn replay(
+    blank: &File,
+    items: &mut dyn Iterator<Item = &BatchItem<'static>>,
+    mode: BatchMode,
+) -> Outcome {
+    #[cfg(test)]
+    REPLAYS.set(REPLAYS.get() + 1);
+    match blank.batch(items, mode) {
+        Ok(commit) if mode == BatchMode::Atomic => {
+            let published = commit.file().publish(&mut std::io::sink());
+            published.map(|_| Vec::new()).map_err(|_| None)
+        },
+        // A limit ends best effort as well, so these failures are others.
+        Ok(commit) => {
+            let results = commit.value().iter().enumerate();
+            let failed = results.filter(|(_, r)| matches!(r, ItemResult::Failed(_)));
+            Ok(failed.map(|(at, _)| at).collect())
+        },
+        Err(error) => match error.item() {
+            Some(at) if error.code() != Code::LimitExceeded => Ok(vec![at]),
+            at => Err(at),
+        },
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The replays of this test so far.
+    pub(super) static REPLAYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// However many items there are, five refusals after two replays each and the
+/// required items once in each mode are the most.
+#[cfg(test)]
+#[test]
+fn the_number_of_replays_does_not_grow_with_the_items() {
+    for format in [
+        #[cfg(feature = "doc")]
+        FileFormat::Doc,
+        #[cfg(feature = "odt")]
+        FileFormat::Odt,
+        #[cfg(feature = "pptx")]
+        FileFormat::Pptx,
+        #[cfg(feature = "xlsx")]
+        FileFormat::Xlsx,
+    ] {
+        for count in [1, 40, 400] {
+            for weight in [0, 1 << 20, usize::MAX] {
+                let mut item = BatchItem::new("set");
+                item.path = Some("/nothing[9]".into());
+                item.props = Some(crate::Props::new().with(crate::Key::wire("text"), "x"));
+                let mut items = vec![item; count + 1];
+                REPLAYS.set(0);
+                settle(
+                    format,
+                    &mut items,
+                    &mut (0..=count as u32).collect(),
+                    true,
+                    &|items, _| items.count().saturating_mul(weight),
+                    &mut |_, _, _| {},
+                );
+                assert_eq!(items.len(), 1);
+                assert!((1..=12).contains(&REPLAYS.get()), "{format:?} {count}");
+            }
         }
     }
 }

@@ -112,19 +112,18 @@ impl Tables {
             .collect();
         // Each drawing behind a table retains it once more.
         order.sort_by_key(|(entry, (_, size))| (*size, Reverse(*entry)));
-        let mut lost = Vec::new();
-        order.retain_mut(|(entry, (slide, size))| {
-            let entry = &mut self.0[*entry];
-            // A table that no slide takes tells nothing about the others.
-            entry.kept = !near || !history::large(*size) || alone(&mut out.items, entry.add);
-            if !entry.kept {
-                lost.extend(entry.add);
-                return false;
-            }
+        // A table that no slide takes tells nothing about the others.
+        let small = order.partition_point(|(_, (_, size))| !near || !history::large(*size));
+        let taken = taken(order.len() - small, &mut |at| {
+            alone(&out.items, self.0[order[small + at].0].add)
+        });
+        let beyond = order.split_off(small + taken);
+        let mut lost: Vec<_> = beyond.iter().filter_map(|t| self.0[t.0].add).collect();
+        for (entry, (slide, size)) in &mut order {
+            self.0[*entry].kept = true;
             slides[*slide] += *size;
             *size = slides[*slide];
-            true
-        });
+        }
         order.sort_by_key(|(_, (_, size))| *size);
         let mut ranks = vec![0; out.items.len()];
         let mut by_rank = Vec::with_capacity(order.len());
@@ -195,32 +194,35 @@ impl Tables {
     }
 }
 
+/// How many of `count` tables, the smallest first, are not too large. The
+/// largest one mostly answers for all.
+fn taken(count: usize, fits: &mut dyn FnMut(usize) -> bool) -> usize {
+    if count == 0 || fits(count - 1) {
+        return count;
+    }
+    let (mut low, mut high) = (0, count - 1);
+    while low < high {
+        let middle = low.midpoint(high);
+        if fits(middle) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
 /// Whether a new slide takes this table alone.
 #[cold]
-fn alone(items: &mut [BatchItem<'static>], add: Option<usize>) -> bool {
+fn alone(items: &[BatchItem<'static>], add: Option<usize>) -> bool {
     let Some(at) = add else { return false };
     let mut slide = BatchItem::new("add");
     slide.parent = Some("/".into());
     slide.kind = Some("slide".into());
     slide.props = Some(Props::new().with(Key::wire("layout"), "Blank"));
-    let mut table = std::mem::take(&mut items[at]);
-    let parent = table.parent.replace("/slide[1]".into());
-    let mut both = vec![slide, table];
-    let mut refused = None;
-    trial::settle(
-        FileFormat::Pptx,
-        &mut both,
-        &mut vec![0, 1],
-        true,
-        &history::weigh,
-        &mut |_, _, item| refused = Some(item),
-    );
-    let fits = refused.is_none();
-    if let Some(mut table) = refused.or_else(|| both.pop()) {
-        table.parent = parent;
-        items[at] = table;
-    }
-    fits
+    let mut table = items[at].clone();
+    table.parent = Some("/slide[1]".into());
+    trial::fits(FileFormat::Pptx, &[slide, table])
 }
 
 /// The items that do not belong to a table.
@@ -477,4 +479,53 @@ fn attributes(
         },
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_large_tables_need_few_replays() {
+        for (count, too_large, most) in [(1, 0, 1), (40, 0, 1), (400, 0, 1), (40, 8, 7)] {
+            let mut out = Out::new(FileFormat::Pptx);
+            let mut tables = Tables::default();
+            for i in 0..count {
+                out.add("/", ElementKind::Slide, Props::new());
+                let data = if i < too_large {
+                    "x".repeat(5 << 20)
+                } else {
+                    vec![["x"; 50].join(","); 90].join(";")
+                };
+                tables.0.push(Entry {
+                    path: String::new(),
+                    add: Some(out.items.len()),
+                    kept: false,
+                    preceding: None,
+                    loss: Loss::default(),
+                });
+                let props = Props::new().with(Key::wire("data"), data);
+                out.add("/slide[1]", ElementKind::Table, props);
+            }
+            trial::REPLAYS.set(0);
+            let (_, by_rank) = tables.rank(&mut out, true);
+            assert_eq!(by_rank.len(), count - too_large);
+            assert!((1..=most).contains(&trial::REPLAYS.get()));
+        }
+    }
+
+    #[test]
+    fn the_first_table_that_is_too_large_is_found() {
+        for count in (0..20).chain([40, 400]) {
+            for limit in 0..=count {
+                let mut trials = 0;
+                let found = taken(count, &mut |at| {
+                    trials += 1;
+                    at < limit
+                });
+                assert_eq!(found, limit);
+                assert!(trials <= 10);
+            }
+        }
+    }
 }
