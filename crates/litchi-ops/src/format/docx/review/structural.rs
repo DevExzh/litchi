@@ -132,11 +132,13 @@ impl<'a> Index<'a> {
                             .or_else(|| selected.contains_key(&at).then_some("marker"))
                     } else {
                         match local.as_ref() {
-                            b"p" | b"tbl" | b"tr" | b"tc" => kind(local.as_ref(), false),
+                            b"body" | b"p" | b"tbl" | b"tr" | b"tc" | b"tcPr" => {
+                                kind(local.as_ref(), false)
+                            },
                             b"pPr" if parent_id.is_some_and(|i| elements[i].kind == "p") => {
                                 Some("pPr")
                             },
-                            _ => None,
+                            _ => paragraphs::role(local.as_ref()),
                         }
                     };
                     let index = if let Some(kind) = role {
@@ -360,7 +362,7 @@ pub(super) fn apply(
                 let para = index.parent(properties, "p", revision)?;
                 drops.push(node.range());
                 if accept == (revision == R::ParagraphMarkDelete) {
-                    merges.push(index.elements[para].start);
+                    merges.push((index.elements[para].start, revision));
                 }
             },
             R::RowInsert | R::RowDelete => {
@@ -502,7 +504,12 @@ pub(super) fn apply(
                     .parent
                     .filter(|&i| index.elements[i].kind == "p")
             {
-                merges.push(index.elements[p].start);
+                let revision = if accept {
+                    R::ParagraphMarkMoveFrom
+                } else {
+                    R::ParagraphMarkMoveTo
+                };
+                merges.push((index.elements[p].start, revision));
             }
         }
     }

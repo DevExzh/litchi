@@ -524,3 +524,98 @@ fn move_pairing_keeps_multiple_runs_with_the_right_named_range() {
         assert_eq!(xml.matches("<w:t>A</w:t>").count(), 2);
     }
 }
+
+#[test]
+fn intervening_ranges_stay_between_joined_runs() {
+    let left = "<w:r><w:t>A</w:t></w:r>";
+    let right = "<w:r><w:t>B</w:t></w:r>";
+    for (kind, action) in [("del", "accept"), ("ins", "reject")] {
+        for gap in [
+            r#"<w:bookmarkEnd w:id="1"/><w:bookmarkStart w:id="2" w:name="b"/>"#,
+            r#"<w:commentRangeEnd w:id="3"/><w:proofErr w:type="spellStart"/>"#,
+            r#"<w:permStart w:id="4" w:edGrp="everyone"/><w:permEnd w:id="4"/>"#,
+            r#"<w:moveFromRangeEnd w:id="5"/><w:moveToRangeEnd w:id="6"/>"#,
+            r#"<w:customXmlDelRangeEnd w:id="7"/><w:customXmlInsRangeEnd w:id="8"/>"#,
+        ] {
+            let input = open(
+                &format!(
+                    r#"<w:p><w:pPr><w:rPr>{}</w:rPr></w:pPr>{left}</w:p>{gap}<w:p><w:pPr><w:jc w:val="right"/></w:pPr>{right}</w:p>"#,
+                    marker(kind, 9, "")
+                ),
+                false,
+            );
+            let reviewed = put(&input, "/revision[1]", "action", action);
+            let xml = doc_xml(&reviewed);
+            assert!(
+                xml.contains(&format!("</w:pPr>{left}{gap}{right}</w:p>")),
+                "{xml}"
+            );
+            assert_eq!(values(&reviewed, "/body/p[1]")["align"], "right");
+        }
+    }
+}
+
+#[test]
+fn block_controls_become_inline_only_around_their_own_text() {
+    let a = r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:pPr><w:r><w:t>A</w:t></w:r></w:p>"#;
+    let b = r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>B</w:t></w:r></w:p>"#;
+    let wrap = |x: &str| {
+        format!(
+            r#"<w:sdt><w:sdtPr><w:id w:val="77"/></w:sdtPr><w:sdtContent>{x}</w:sdtContent></w:sdt>"#
+        )
+    };
+    for (body, expected) in [
+        (
+            format!("{}{b}", wrap(a)),
+            format!("{}<w:r><w:t>B</w:t></w:r>", wrap("<w:r><w:t>A</w:t></w:r>")),
+        ),
+        (
+            format!("{a}{}", wrap(b)),
+            format!("<w:r><w:t>A</w:t></w:r>{}", wrap("<w:r><w:t>B</w:t></w:r>")),
+        ),
+        (
+            wrap(&format!("{a}{b}")),
+            "<w:r><w:t>A</w:t></w:r><w:r><w:t>B</w:t></w:r>".to_owned(),
+        ),
+    ] {
+        let xml = doc_xml(&put(&open(&body, false), "/revision", "action", "accept"));
+        assert!(
+            xml.contains(&format!(r#"<w:jc w:val="right"/></w:pPr>{expected}</w:p>"#)),
+            "{xml}"
+        );
+    }
+    for (body, name) in [
+        (format!("{a}{}", wrap(&format!("{b}<w:p/>"))), "w:sdt"),
+        (
+            format!(r#"<w:customXml w:element="item">{a}</w:customXml>{b}"#),
+            "w:customXml",
+        ),
+        (format!("{a}<w:altChunk/>"), "Paragraph Mark"),
+    ] {
+        let file = open(&body, false);
+        let original = file.to_bytes().unwrap();
+        let error = file
+            .set("/revision", Props::from_wire([("action", "accept")]))
+            .unwrap_err();
+        assert!(error.message().contains(name), "{error}");
+        assert_eq!(file.to_bytes().unwrap(), original);
+    }
+}
+
+#[test]
+fn removing_a_whole_final_cell_paragraph_cannot_consume_the_next_cell() {
+    let kept = "<w:p><w:r><w:t>A</w:t></w:r></w:p>";
+    let other = "<w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>";
+    let deleted = marker("del", 2, "<w:r><w:delText>gone</w:delText></w:r>");
+    let body = format!(
+        "<w:tbl><w:tr><w:tc>{kept}<w:p><w:pPr><w:rPr>{}</w:rPr></w:pPr>{deleted}</w:p></w:tc>{other}</w:tr></w:tbl>",
+        marker("del", 1, "")
+    );
+    let file = open(&body, true);
+    let reviewed = put(&file, "/revision", "action", "accept");
+    assert!(doc_xml(&reviewed).contains(&format!("{kept}</w:tc>{other}")));
+    let error = file
+        .set("/revision[1]", Props::from_wire([("action", "accept")]))
+        .unwrap_err();
+    assert!(error.message().contains("Paragraph Mark Delete"), "{error}");
+}

@@ -195,7 +195,11 @@ joined paragraph takes the style, numbering and other formatting of the
 following paragraph, even if either paragraph is empty. For consecutive
 marks, the last paragraph supplies the formatting. A section break on a
 removed mark disappears. Immediately before a table, the text joins the
-first paragraph of the first cell.
+first paragraph of the first cell. Bookmarks and other range boundaries
+between the paragraphs stay between their runs. A single-paragraph content
+control can become an inline control around its own runs. If joining would
+discard a custom XML block or split a control, review fails without changing
+the document.
 
 Review also handles row and cell insertions and deletions, vertical cell
 merges, list revisions and saved formatting. Selecting either side of a

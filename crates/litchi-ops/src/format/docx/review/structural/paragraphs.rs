@@ -1,6 +1,6 @@
 //! Join paragraphs at the tracked marks removed by a review.
 
-use super::{Index, splice};
+use super::{Index, R, splice, unsupported_kind};
 use crate::Result;
 use std::{
     collections::{HashMap, HashSet},
@@ -11,15 +11,15 @@ use std::{
 /// Advance through the sorted edits once for all removed paragraph marks.
 /// Paragraphs inside a discarded row or cell no longer need a join.
 pub(super) fn surviving_paragraphs(
-    mut starts: Vec<usize>,
+    mut starts: Vec<(usize, R)>,
     edits: &[(Range<usize>, Vec<u8>)],
-) -> HashSet<usize> {
-    starts.sort_unstable();
+) -> HashMap<usize, R> {
+    starts.sort_unstable_by_key(|entry| entry.0);
     let mut edits = edits.iter().peekable();
     let (mut removed, mut added) = (0, 0);
     starts
         .into_iter()
-        .filter_map(|at| {
+        .filter_map(|(at, kind)| {
             while let Some((range, bytes)) = edits.next_if(|(range, _)| range.end <= at) {
                 removed += range.len();
                 added += bytes.len();
@@ -27,7 +27,7 @@ pub(super) fn surviving_paragraphs(
             if edits.peek().is_some_and(|(range, _)| range.start <= at) {
                 return None;
             }
-            at.checked_sub(removed)?.checked_add(added)
+            Some((at.checked_sub(removed)?.checked_add(added)?, kind))
         })
         .collect()
 }
@@ -36,46 +36,80 @@ pub(super) fn surviving_paragraphs(
 /// only the preceding inline content into the paragraph whose mark survives.
 pub(super) fn merge_paragraphs(
     xml: &Arc<Vec<u8>>,
-    merge: &HashSet<usize>,
+    merge: &HashMap<usize, R>,
     budget: usize,
 ) -> Result<Arc<Vec<u8>>> {
     let index = Index::read(xml, &HashMap::new(), true)?;
     let mut edits = Vec::new();
     let mut consumed = HashSet::new();
     for (first, node) in index.elements.iter().enumerate() {
-        if node.kind != "p" || !merge.contains(&node.start) || consumed.contains(&first) {
+        if node.kind != "p" || !merge.contains_key(&node.start) || consumed.contains(&first) {
             continue;
         }
         let mut last = first;
+        let mut target = first;
         let mut preceding = Vec::new();
-        while merge.contains(&index.elements[last].start) {
-            let Some(next) = index.following_paragraph(last) else {
-                break;
+        while let Some(&revision) = merge.get(&index.elements[last].start) {
+            let Some(boundary) = index.following_paragraph(last, revision)? else {
+                // Deleting an entire final paragraph in a cell leaves the
+                // preceding paragraph as the cell's required final paragraph.
+                if preceding.is_empty() && index.removable_tail(last, merge) {
+                    edits.push((node.range(), Vec::new()));
+                    break;
+                }
+                return Err(unsupported_kind(
+                    revision,
+                    "cannot join this paragraph to a following paragraph in the same story",
+                ));
             };
-            preceding.push(last);
-            consumed.insert(next);
-            last = next;
+            consumed.insert(boundary.next);
+            target = boundary.next_block;
+            let p = last;
+            last = boundary.next;
+            preceding.push((p, revision, boundary));
         }
         let mut prefix = Vec::new();
-        for p in preceding {
+        for (p, revision, boundary) in preceding {
             let content = index.paragraph_content(p);
-            if !xml[content.clone()].iter().all(u8::is_ascii_whitespace) {
+            if boundary.block != p {
+                if index.declares_namespaces(last)
+                    || index.elements[boundary.block].parent_start
+                        != index.elements[target].parent_start
+                {
+                    return Err(unsupported_kind(
+                        revision,
+                        "cannot preserve the scope of a block w:sdt",
+                    ));
+                }
+                index.inline_control(p, boundary.block, &mut prefix);
+            } else if !index.blank(content.clone()) {
                 prefix.extend_from_slice(&index.lift_content(p, last, content)?);
             }
-            edits.push((index.elements[p].range(), Vec::new()));
+            edits.push((index.elements[boundary.block].range(), Vec::new()));
+            for marker in boundary.markers {
+                let range = index.elements[marker].range();
+                prefix.extend_from_slice(&index.lift_content(marker, last, range.clone())?);
+                edits.push((range, Vec::new()));
+            }
         }
-        if prefix.is_empty() {
+        if prefix.is_empty() && last == target {
             continue;
         }
         let survivor = &index.elements[last];
-        if survivor.empty() {
-            let mut out = xml[survivor.start..survivor.end - 2].to_vec();
-            out.push(b'>');
+        if last != target || survivor.empty() {
+            let mut out = xml[survivor.start..index.paragraph_content(last).start].to_vec();
+            if survivor.empty() {
+                out.truncate(out.len() - 2);
+                out.push(b'>');
+            }
             out.extend(prefix);
+            if last != target {
+                index.inline_control(last, target, &mut out);
+            }
             out.extend_from_slice(b"</");
             out.extend_from_slice(&xml[survivor.name.clone()]);
             out.push(b'>');
-            edits.push((survivor.range(), out));
+            edits.push((index.elements[target].range(), out));
         } else {
             let at = index.paragraph_content(last).start;
             edits.push((at..at, prefix));
@@ -88,24 +122,178 @@ pub(super) fn merge_paragraphs(
     }
 }
 
+/// The block containing a paragraph can itself be a single-paragraph
+/// content control. Word keeps the control around just its own runs.
+struct Boundary {
+    block: usize,
+    markers: Range<usize>,
+    next: usize,
+    next_block: usize,
+}
+
+pub(super) fn role(local: &[u8]) -> Option<&'static str> {
+    Some(match local {
+        b"sdt" => "sdt",
+        b"sectPr" => "sectPr",
+        b"sdtContent" => "sdtContent",
+        b"customXml" => "customXml",
+        b"bookmarkStart"
+        | b"bookmarkEnd"
+        | b"commentRangeStart"
+        | b"commentRangeEnd"
+        | b"permStart"
+        | b"permEnd"
+        | b"proofErr"
+        | b"moveFromRangeStart"
+        | b"moveFromRangeEnd"
+        | b"moveToRangeStart"
+        | b"moveToRangeEnd"
+        | b"customXmlInsRangeStart"
+        | b"customXmlInsRangeEnd"
+        | b"customXmlDelRangeStart"
+        | b"customXmlDelRangeEnd"
+        | b"customXmlMoveFromRangeStart"
+        | b"customXmlMoveFromRangeEnd"
+        | b"customXmlMoveToRangeStart"
+        | b"customXmlMoveToRangeEnd" => "anchor",
+        _ => return None,
+    })
+}
+
 impl Index<'_> {
-    fn following_paragraph(&self, p: usize) -> Option<usize> {
-        let owner = &self.elements[p];
-        let next = owner.after;
-        let sibling = self.elements.get(next)?;
-        if sibling.parent_start != owner.parent_start || sibling.ordinal != owner.ordinal + 1 {
-            return None;
+    fn blank(&self, range: Range<usize>) -> bool {
+        self.xml[range].iter().all(u8::is_ascii_whitespace)
+    }
+
+    fn inline_control(&self, p: usize, block: usize, out: &mut Vec<u8>) {
+        let wrapper = &self.elements[block];
+        let para = &self.elements[p];
+        out.extend_from_slice(&self.xml[wrapper.start..para.start]);
+        out.extend_from_slice(&self.xml[self.paragraph_content(p)]);
+        out.extend_from_slice(&self.xml[para.end..wrapper.end]);
+    }
+
+    fn removable_tail(&self, p: usize, merge: &HashMap<usize, R>) -> bool {
+        let para = &self.elements[p];
+        let Some(parent) = para.parent else {
+            return false;
+        };
+        let owner = &self.elements[parent];
+        let end = self
+            .elements
+            .get(para.after)
+            .filter(|e| {
+                owner.kind == "body"
+                    && e.kind == "sectPr"
+                    && e.parent == Some(parent)
+                    && self.blank(e.end..owner.tail)
+            })
+            .map_or(owner.tail, |e| e.start);
+        if !matches!(owner.kind, "tc" | "body")
+            || !self.blank(self.paragraph_content(p))
+            || !self.blank(para.end..end)
+        {
+            return false;
         }
-        match sibling.kind {
-            "p" => Some(next),
-            // Word joins a mark immediately before a table into its first
-            // cell. A cell's own final paragraph cannot cross a cell boundary.
-            "tbl" => {
-                let cell = self.child(self.child(next, "tr")?, "tc")?;
-                let first = self.children(cell).next()?;
-                (self.elements[first].kind == "p").then_some(first)
-            },
-            _ => None,
+        self.children(parent)
+            .take_while(|&j| j < p)
+            .last()
+            .is_some_and(|j| {
+                self.elements[j].kind == "p" && !merge.contains_key(&self.elements[j].start)
+            })
+    }
+
+    fn control_paragraph(&self, sdt: usize, revision: R) -> Result<usize> {
+        let unsupported = || unsupported_kind(revision, "cannot join across this block w:sdt");
+        let content = self.child(sdt, "sdtContent").ok_or_else(unsupported)?;
+        let p = self.child(content, "p").ok_or_else(unsupported)?;
+        let c = &self.elements[content];
+        let node = &self.elements[p];
+        if !self.blank(c.head..node.start)
+            || !self.blank(node.end..c.tail)
+            || self.blank(self.paragraph_content(p))
+            || [sdt, content, p]
+                .iter()
+                .any(|&j| self.declares_namespaces(j))
+        {
+            return Err(unsupported());
         }
+        Ok(p)
+    }
+
+    fn following_paragraph(&self, p: usize, revision: R) -> Result<Option<Boundary>> {
+        let elements = &self.elements;
+        let mut block = p;
+        let mut owner = &elements[p];
+        if elements
+            .get(owner.after)
+            .is_none_or(|next| next.parent_start != owner.parent_start)
+            && let Some(parent) = owner.parent
+        {
+            match elements[parent].kind {
+                "sdtContent" => {
+                    block = self.parent(parent, "sdt", revision)?;
+                    self.control_paragraph(block, revision)?;
+                    owner = &elements[block];
+                },
+                "customXml" => {
+                    return Err(unsupported_kind(
+                        revision,
+                        "joining would discard a block w:customXml",
+                    ));
+                },
+                _ => {},
+            }
+        }
+        let mut next = owner.after;
+        let mut ordinal = owner.ordinal + 1;
+        while let Some(sibling) = elements.get(next) {
+            if sibling.parent_start != owner.parent_start || sibling.ordinal != ordinal {
+                break;
+            }
+            if sibling.kind == "anchor"
+                && sibling.after == next + 1
+                && self.blank(sibling.head..sibling.tail)
+            {
+                next += 1;
+                ordinal += 1;
+                continue;
+            }
+            let markers = owner.after..next;
+            // A mark before a table joins only into the first cell.
+            let next_block = if sibling.kind == "tbl" {
+                let Some(cell) = self.child(next, "tr").and_then(|row| self.child(row, "tc"))
+                else {
+                    break;
+                };
+                let mut blocks = self.children(cell).peekable();
+                let ordinal =
+                    usize::from(blocks.next_if(|&i| elements[i].kind == "tcPr").is_some());
+                let Some(first) = blocks.next().filter(|&i| elements[i].ordinal == ordinal) else {
+                    break;
+                };
+                first
+            } else {
+                next
+            };
+            let next = match elements[next_block].kind {
+                "p" => next_block,
+                "sdt" => self.control_paragraph(next_block, revision)?,
+                "customXml" => {
+                    return Err(unsupported_kind(
+                        revision,
+                        "joining would discard a block w:customXml",
+                    ));
+                },
+                _ => break,
+            };
+            return Ok(Some(Boundary {
+                block,
+                markers,
+                next,
+                next_block,
+            }));
+        }
+        Ok(None)
     }
 }
