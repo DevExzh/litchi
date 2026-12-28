@@ -5,6 +5,8 @@
 mod add;
 #[path = "doc_table_format/compatibility.rs"]
 mod compatibility;
+#[path = "doc_table_format/dump.rs"]
+mod dump;
 
 use std::io::Cursor;
 

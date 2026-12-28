@@ -1,31 +1,56 @@
 //! Replay plain rectangular DOC tables after the paragraphs have their final positions.
-use super::{Key, Out, Props, SemanticLimits, warn};
+use super::{Code, Error, FileFormat, Key, Out, Props, SemanticLimits};
 use crate::batch::BatchItem;
-use litchi_doc::parts::tap::{TableJustification, WidthType};
+use crate::format::doc::Node;
+use litchi_doc::parts::tap::{CellProperties, TableJustification, TableProperties, WidthType};
+use litchi_doc::parts::{chp::CharacterProperties, pap::ParagraphProperties};
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Tables {
     pending: Vec<BatchItem<'static>>,
     bytes: usize,
-    omitted: bool,
+    omitted: Vec<&'static str>,
+    formatting: Vec<BatchItem<'static>>,
 }
 
 impl Tables {
-    pub(in crate::batch::dump) fn queue(&mut self, node: &crate::format::doc::Node<'_>, at: usize) {
+    fn omit(&mut self, group: &'static str) {
+        if !self.omitted.contains(&group) {
+            self.omitted.push(group);
+        }
+    }
+
+    pub(in crate::batch::dump) fn queue(&mut self, node: &Node<'_>, at: usize) {
         // Even the table marks alone would fill the replay history. Do not
         // keep constructing commands for the tail of a long document.
         if self.bytes.saturating_mul(self.pending.len())
             > SemanticLimits::default().max_snapshot_bytes()
         {
-            self.omitted = true;
+            self.omit("tables beyond replay limits");
             return;
         }
-        let Some((table, widths)) = node.replay_table() else {
-            self.omitted = true;
+        let Some(table) = node.replay_table() else {
+            self.omit("table structure");
             return;
         };
-        let Some((props, bytes)) = self.properties(table, widths) else {
-            self.omitted = true;
+        if table.iter_rows().any(|r| {
+            r.properties().is_some_and(|p| {
+                p.positioning.is_some()
+                    || p.horizontal_position != Default::default()
+                    || p.vertical_position != Default::default()
+            })
+        }) {
+            self.omit("floating table position (table skipped)");
+            return;
+        }
+        let Some(widths) = Node::replay_widths(table) else {
+            self.omit("table width or grid (table skipped)");
+            return;
+        };
+        let before = self.formatting.len();
+        let Some((props, bytes)) = self.properties(table, widths, node) else {
+            self.formatting.truncate(before);
+            self.omit("table content or layout (table skipped)");
             return;
         };
         let mut item = BatchItem::new("add");
@@ -41,6 +66,7 @@ impl Tables {
         &mut self,
         table: &litchi_doc::Table,
         widths: String,
+        node: &Node<'_>,
     ) -> Option<(Props<'static>, usize)> {
         let first = table.iter_rows().next()?.properties()?;
         let cols = first.cell_count;
@@ -64,6 +90,60 @@ impl Tables {
         let mut props = Props::new();
         let mut data = String::new();
         let mut padding = first.cell_properties.first()?.padding_top;
+        // Describe what add will reproduce. Full property comparisons below
+        // also catch future fields without a separate list of unsupported keys.
+        let mut expected = TableProperties {
+            cell_count: cols,
+            cell_boundaries: first.cell_boundaries.clone(),
+            justification: first.justification,
+            auto_fit: first.auto_fit,
+            cell_spacing: first.cell_spacing,
+            preferred_width: first.preferred_width.filter(|w| match w.width_type {
+                WidthType::Twips => (1..=31680).contains(&w.value),
+                WidthType::Percentage => (0..=30000).contains(&w.value),
+                WidthType::Auto => false,
+            }),
+            preferred_indent: first.preferred_indent.filter(|w| {
+                w.width_type == WidthType::Twips && (-31560..=31680).contains(&w.value)
+            }),
+            indent_left: first.preferred_indent.map_or(0, |w| w.value),
+            ..Default::default()
+        };
+        for (key, side, dest) in [
+            ("border.top", first.border_top, &mut expected.border_top),
+            (
+                "border.bottom",
+                first.border_bottom,
+                &mut expected.border_bottom,
+            ),
+            ("border.left", first.border_left, &mut expected.border_left),
+            (
+                "border.right",
+                first.border_right,
+                &mut expected.border_right,
+            ),
+            (
+                "border.horizontal",
+                first.border_horizontal,
+                &mut expected.border_horizontal,
+            ),
+            (
+                "border.vertical",
+                first.border_vertical,
+                &mut expected.border_vertical,
+            ),
+        ] {
+            if let Some(b) = side
+                && let Some(value) = crate::format::doc::replay_border(b)
+            {
+                props.push(Key::wire(key), value);
+                *dest = Some(litchi_doc::parts::tap::BorderStyle {
+                    shadow: false,
+                    frame: false,
+                    ..b
+                });
+            }
+        }
         for (r, row) in table.iter_rows().enumerate() {
             let p = row.properties()?;
             if p.cell_boundaries != first.cell_boundaries
@@ -76,12 +156,20 @@ impl Tables {
             {
                 return None;
             }
-            self.omitted |= p.is_header_row
-                || !p.allow_row_break
-                || p.row_height.is_some()
-                || p.table_style_index.is_some()
-                || p.right_to_left
-                || p.table_look.is_some();
+            if p.table_style_index.is_some() || p.table_look.is_some() {
+                self.omit("table style");
+            }
+            if p.preferred_width != expected.preferred_width {
+                self.omit("table width");
+            }
+            if p.preferred_indent != expected.preferred_indent {
+                self.omit("table indent");
+            }
+            // Justification source and cell override flags track provenance.
+            // The command supplies the resolved values, independent of source.
+            expected.legacy_physical_justification = p.legacy_physical_justification;
+            expected.modern_logical_justification = p.modern_logical_justification;
+            expected.cell_properties.clear();
             if r != 0 {
                 data.push(';');
             }
@@ -99,28 +187,38 @@ impl Tables {
                     data.push(',');
                 }
                 data.push_str(value);
-                let p = cell.properties()?;
-                self.omitted |= p.fit_text
-                    || p.no_wrap
-                    || p.hide_mark
-                    || p.shading.is_some()
-                    || p.borders != Default::default()
-                    || p.text_direction != Default::default()
-                    || p.vertical_alignment != Default::default()
-                    || p.merge_status != Default::default()
-                    || p.vertical_merge_status != Default::default();
+                let cell_props = cell.properties()?;
                 if [
-                    p.padding_top,
-                    p.padding_left,
-                    p.padding_bottom,
-                    p.padding_right,
+                    cell_props.padding_top,
+                    cell_props.padding_left,
+                    cell_props.padding_bottom,
+                    cell_props.padding_right,
                 ]
                 .iter()
-                .any(|&s| s != padding)
+                .any(|&side| side != padding)
                 {
-                    self.omitted = true;
+                    self.omit("cell margins");
                     padding = None;
                 }
+                let projected = CellProperties {
+                    preferred_width: cell_props.preferred_width,
+                    direct_style: cell_props.direct_style,
+                    padding_top: padding,
+                    padding_left: padding,
+                    padding_bottom: padding,
+                    padding_right: padding,
+                    ..Default::default()
+                };
+                if cell_props != &projected {
+                    self.omit("cell formatting");
+                }
+                expected.cell_properties.push(projected);
+                for para in cell.paragraphs_including_nested() {
+                    self.paragraph(node, para, r, c);
+                }
+            }
+            if p != &expected {
+                self.omit("row or table formatting");
             }
         }
         let bytes = count * 512 + data.len() * 2;
@@ -141,24 +239,18 @@ impl Tables {
                 TableJustification::Center => "center",
             },
         );
-        for (key, width, min) in [
-            ("width", first.preferred_width, 1),
-            ("indent", first.preferred_indent, -31560),
-        ] {
-            if let Some(w) = width
-                && w.width_type == WidthType::Twips
-                && (min..=31680).contains(&w.value)
-            {
-                props.push(Key::wire(key), i64::from(w.value));
+        if let Some(w) = expected.preferred_width {
+            if w.width_type == WidthType::Percentage {
+                props.push(
+                    Key::wire("width"),
+                    format!("{}%", f64::from(w.value) / 50.0),
+                );
+            } else {
+                props.push(Key::wire("width"), i64::from(w.value));
             }
         }
-        if let Some(w) = first.preferred_width
-            && w.width_type == WidthType::Percentage
-        {
-            props.push(
-                Key::wire("width"),
-                format!("{}%", f64::from(w.value) / 50.0),
-            );
+        if let Some(w) = expected.preferred_indent {
+            props.push(Key::wire("indent"), i64::from(w.value));
         }
         if let Some(s) = first.cell_spacing {
             props.push(Key::wire("cellSpacing"), i64::from(s.width));
@@ -168,56 +260,122 @@ impl Tables {
         {
             props.push(Key::wire("padding"), i64::from(p));
         }
-        for (key, side) in [
-            ("border.top", first.border_top),
-            ("border.bottom", first.border_bottom),
-            ("border.left", first.border_left),
-            ("border.right", first.border_right),
-            ("border.horizontal", first.border_horizontal),
-            ("border.vertical", first.border_vertical),
-        ] {
-            if let Some(side) = side {
-                if let Some(value) = crate::format::doc::replay_border(side) {
-                    props.push(Key::wire(key), value);
-                } else {
-                    self.omitted = true;
-                }
-            }
-        }
         Some((props, bytes))
     }
 
-    pub(super) fn finish(mut self, out: &mut Out) {
-        if self.pending.is_empty() && !self.omitted {
+    fn paragraph(&mut self, node: &Node<'_>, para: &litchi_doc::Paragraph, r: usize, c: usize) {
+        let p = para.properties();
+        if p.style_index.unwrap_or_default() != 0 {
+            self.omit("paragraph style");
+        }
+        if para.needs_list_label_context()
+            || p.list_level.is_some()
+            || p.list_format_override.is_some()
+        {
+            self.omit("list");
+        }
+        if p != &(ParagraphProperties {
+            in_table: true,
+            table_nesting_level: 1,
+            is_table_cell_end: true,
+            style_index: Some(0),
+            ..Default::default()
+        }) {
+            self.omit("paragraph formatting");
+        }
+        let mut runs = para.iter_runs();
+        let Some(run) = runs.next() else { return };
+        let ch = run.properties();
+        if runs.any(|other| other.properties() != ch) {
+            self.omit("mixed character formatting");
             return;
         }
+        if ch.style_index.is_some() {
+            self.omit("character style");
+        }
+        let mut expected = CharacterProperties::default();
+        let mut props = Props::new();
+        if let Some(v) = ch.is_bold {
+            props.push(Key::wire("bold"), v);
+            expected.is_bold = Some(v);
+        }
+        if let Some((r, g, b)) = ch.color {
+            props.push(Key::wire("color"), format!("#{r:02X}{g:02X}{b:02X}"));
+            expected.color = ch.color;
+        }
+        if let Some(size) = ch.font_size.filter(|s| (2..=3276).contains(s)) {
+            props.push(Key::wire("size"), format!("{}pt", f64::from(size) / 2.0));
+            expected.font_size = Some(size);
+        }
+        if let Some(slot) = ch.font_index
+            && let Ok(Some(name)) = node.doc().parsed().font_name(slot)
+        {
+            props.push(Key::wire("font"), name.to_owned());
+            expected.font_index = Some(slot);
+        }
+        if ch != &expected {
+            self.omit("character formatting");
+        }
+        if props.is_empty() {
+            return;
+        }
+        if para.text().is_ok_and(str::is_empty)
+            || self.formatting.len() >= SemanticLimits::default().max_operations()
+        {
+            self.omit("character formatting");
+            return;
+        }
+        let mut item = BatchItem::new("set");
+        item.path = Some(
+            format!(
+                "/body/tbl[{}]/tr[{}]/tc[{}]",
+                self.pending.len() + 1,
+                r + 1,
+                c + 1
+            )
+            .into(),
+        );
+        item.props = Some(props);
+        self.formatting.push(item);
+    }
+
+    pub(super) fn finish(mut self, out: &mut Out) {
         let start = out.items.len();
-        // Later tables first. Positions in front of them still name the
-        // same paragraphs, even if a previous table could not be replayed.
-        out.items.extend(self.pending.into_iter().rev());
-        if start < out.items.len() && !super::limits::certainly_fits(&out.items) {
-            if super::limits::certainly_fits(&out.items[..start]) {
-                // Tables are inserted in reverse order but the earliest in the
-                // document have priority. None shifts an earlier insertion.
+        let count = self.pending.len();
+        if count != 0 && super::limits::certainly_fits(&out.items) {
+            out.items.extend(self.pending.drain(..).rev());
+            out.items.append(&mut self.formatting);
+            if !super::limits::certainly_fits(&out.items) || out.items.len() > start + count {
+                // Insert backwards to preserve paragraph positions. Keep earlier
+                // tables first and rank cell edits after the tables they address.
                 let mut ranks = vec![0; start];
-                ranks.extend((1..=(out.items.len() - start) as u32).rev());
+                ranks.extend((1..=count as u32).rev());
+                ranks.extend(count as u32 + 1..=(out.items.len() - start) as u32);
                 super::super::trial::settle(
-                    super::FileFormat::Doc,
+                    FileFormat::Doc,
                     &mut out.items,
                     &mut ranks,
                     true,
                     &super::limits::retained,
-                    &mut |_, _, _| self.omitted = true,
+                    &mut |_, _, item| {
+                        self.omit(if item.path.is_some() {
+                            "character formatting"
+                        } else {
+                            "tables beyond replay limits"
+                        })
+                    },
                 );
-            } else {
-                out.items.truncate(start);
-                self.omitted = true;
             }
+        } else if count != 0 {
+            self.omit("tables beyond replay limits");
         }
-        if self.omitted {
-            warn(
-                out,
-                "DOC table replay keeps plain rectangular data and uniform layout only. Other formatting and tables outside replay limits are omitted",
+        if !self.omitted.is_empty() {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    format!("DOC table replay omitted {}", self.omitted.join(", ")),
+                )
+                .with_format(FileFormat::Doc),
             );
         }
     }

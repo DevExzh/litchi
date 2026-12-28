@@ -4,13 +4,15 @@ use super::super::parts::width_value;
 use super::{Color, Cow, Length, Node, Position, Result, Value};
 
 impl Node<'_> {
-    pub(crate) fn replay_table(&self) -> Option<(&litchi_doc::Table, String)> {
+    pub(crate) fn replay_table(&self) -> Option<&litchi_doc::Table> {
         match self.item() {
-            super::Item::Table(table) if self.doc.parsed().sections().len() == 1 => {
-                Some((table, grid(table, true)?))
-            },
+            super::Item::Table(table) if self.doc.parsed().sections().len() == 1 => Some(table),
             _ => None,
         }
+    }
+
+    pub(crate) fn replay_widths(table: &litchi_doc::Table) -> Option<String> {
+        grid(table, true)
     }
 
     /// Recover the owning table and coordinates without cloning its rows.
