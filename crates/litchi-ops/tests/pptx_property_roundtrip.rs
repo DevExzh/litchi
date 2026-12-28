@@ -488,6 +488,7 @@ mod connectors;
 #[path = "pptx_property_roundtrip/glyphs.rs"]
 mod glyphs;
 #[path = "pptx_property_roundtrip/ordering.rs"]
+mod mixed;
 mod ordering;
 #[path = "pptx_property_roundtrip/paragraph.rs"]
 mod paragraph;
