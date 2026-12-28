@@ -5,8 +5,8 @@
 //! to the command that adds the paragraph. So a dump with fewer sections is
 //! read from the document again, which keeps every text at its place.
 //!
-//! An upper bound of what the replay retains only shows that a dump fits.
-//! What does not fit, and in which mode, is left to trying it.
+//! Bound the history before trying a replay. For tables, a lower bound
+//! on required text also identifies a mode that already fails without them.
 use super::super::{BatchItem, Dump, trial};
 use super::{Code, Error, FileFormat, PropValue, Props, SemanticLimits, paragraphs};
 use crate::error::Result;
@@ -129,32 +129,59 @@ fn fit(dump: &mut Dump, both: bool) -> Option<usize> {
     None
 }
 
-/// Whether no limit of a replay can refuse the items in either mode.
-pub(super) fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
-    let limits = SemanticLimits::default();
-    // One command can address many paragraphs, for each of its settings.
+/// The byte and operation limits apart from the history.
+fn within_limits(items: &[BatchItem<'static>], limits: SemanticLimits) -> bool {
     let assigned = |item: &BatchItem<'_>| targets(item) * item.props.as_ref().map_or(1, Props::len);
-    retained(&mut items.iter()) <= limits.max_snapshot_bytes()
-        && items.iter().map(assigned).sum::<usize>() <= limits.max_operations()
+    items.iter().map(assigned).sum::<usize>() <= limits.max_operations()
         && items.iter().map(text).sum::<usize>() <= limits.max_staged_bytes()
 }
 
-/// Base growth charged for an ungrouped body edit.
+pub(super) fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
+    let limits = SemanticLimits::default();
+    within_limits(items, limits) && retained(&mut items.iter()) <= limits.max_snapshot_bytes()
+}
+
+/// As in trial::settle, best effort matters only when the required text
+/// alone can replay in that mode. The tables come after all that text.
+pub(super) fn tables_fit(items: &[BatchItem<'static>]) -> bool {
+    let limits = SemanticLimits::default();
+    if !within_limits(items, limits) {
+        return false;
+    }
+    let h = history(&mut items.iter());
+    let cap = limits.max_snapshot_bytes();
+    h.total <= cap || (h.required_min > cap && h.atomic <= cap)
+}
+
+/// Allow a full edit for marks and stories that rewrite several tables.
 pub(super) const BODY_EDIT_BYTES: usize = 6_000;
 
-/// An upper bound of what a replay of the items retains.
-///
-/// Every edit keeps the file before and after it. In best effort each command
-/// is an edit, except that style commands in a row are one, and so are list
-/// commands. As one step, more commands share an edit, which retains less.
-///
-/// An edit writes the tables again that list the formatting of the text, so
-/// what it adds rises with the number of paragraphs. The table of the fonts is
-/// written again for each name that it does not have yet.
+#[derive(Default)]
+struct History {
+    total: usize,
+    atomic: usize,
+    required_min: usize,
+}
+
+/// Both endpoints of every edit. Atomic replay can share more of them.
 pub(super) fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
-    let (mut file, mut all) = (64_000_usize, 0_usize);
-    let (mut paragraphs, mut last) = (1, None);
-    // The table of a new document takes 76 bytes.
+    history(items).total
+}
+
+/// Formatting pages are 512 bytes. Include the bin table entry and CFB
+/// allocation overhead. A plain PAPX takes 17 bytes of index and four of
+/// data (24 per page), a CHPX without properties takes five.
+fn pages(bytes: usize) -> usize {
+    bytes.div_ceil(512) * 530
+}
+
+fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> History {
+    let mut h = History::default();
+    // A blank file takes 15 KiB. Leave space for directory and stream rounding.
+    let mut file = 24 * 1024_usize;
+    let (mut pieces, mut chpx, mut rows) = (1, 12, 0);
+    let (mut last, mut appending, mut added) = (None, false, false);
+    let mut direct = 0_usize;
     let (mut names, mut fonts) = (BTreeSet::new(), 76_usize);
     for item in items {
         fonts = fonts.saturating_add(item.doc_fonts.as_deref().map_or(0, str::len));
@@ -163,25 +190,73 @@ pub(super) fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> 
         } else {
             item.doc_list_change().map(|_| "lists")
         };
-        let mut grown = text(item)
-            + if shared.is_some() {
-                2_500
-            } else {
-                BODY_EDIT_BYTES + 40 * paragraphs + 500 * targets(item)
-            };
-        if item.kind.as_deref() == Some("table") {
-            // A delimiter for every cell after the first and one row mark
-            // per row. Reserve a whole formatting page per mark.
-            let data = item
-                .props
-                .as_ref()
-                .and_then(|p| p.get(crate::Key::wire("data")))
-                .and_then(PropValue::as_text)
-                .unwrap_or_default();
-            let marks = 2 + data.matches([',', ';']).count() + data.matches(';').count();
-            paragraphs += marks;
-            grown = grown.saturating_add(marks.saturating_mul(512));
+        let props = item.props.as_ref();
+        let get = |key| props.and_then(|p| p.get(crate::Key::wire(key)));
+        let path = item.path.as_deref().unwrap_or_default();
+        let kind = item.kind.as_deref();
+        let paragraph = kind == Some("paragraph")
+            && item.parent.as_deref() == Some("/body")
+            && props.is_none_or(|p| p.iter().all(|(k, _)| k.as_str() == "text"));
+        let run = path.starts_with("/body/p[") && path.ends_with("/r[1]");
+        let joins = added
+            && run
+            && props.is_some_and(|p| {
+                p.iter().all(|(k, _)| {
+                    matches!(k.as_str(), "font" | "size" | "size.cs" | "bold" | "italic")
+                })
+            });
+        if joins
+            && let Some(PropValue::List(slots)) = get("font")
+            && slots.iter().filter(|s| !s.is_empty()).count() >= 3
+        {
+            // Each fresh paragraph and its direct font assignment publish
+            // separately in best effort. For each earlier pair they append
+            // a piece (12), a PAPX index (17) and two copies of the CHPX
+            // (5 plus at least three four-byte font modifiers). Count only
+            // 60 bytes, retained by all four endpoints of each later pair.
+            direct += 1;
         }
+        let bytes = text(item);
+        let mut grown = bytes + bytes.div_ceil(64);
+        grown += match shared {
+            Some("styles") => 256,
+            Some(_) if kind == Some("abstractNum") => 512,
+            Some(_) => 128,
+            None if paragraph || kind == Some("table") => {
+                pieces += 1;
+                chpx += 6;
+                if !paragraph {
+                    // A table is one piece, with a PAPX for each cell and row.
+                    let data = get("data").and_then(PropValue::as_text).unwrap_or_default();
+                    let n = 1 + data.matches(';').count();
+                    rows += 530 * n + 40 * (n + data.matches(',').count());
+                }
+                // Append text up to the next page, both sets of formatting
+                // pages, the piece table and the remaining position tables.
+                640 + pages(chpx) + pages(22 * pieces) + rows + 13 * pieces
+            },
+            None if run => {
+                // Split off the paragraph mark. A run edit only rewrites CHPX.
+                chpx += 8;
+                for (key, _) in props.into_iter().flat_map(Props::iter) {
+                    chpx += match key.as_str() {
+                        "font" => 20,
+                        "size" | "size.cs" | "bold" | "italic" => 4,
+                        _ => 16,
+                    };
+                }
+                96 + pages(chpx)
+            },
+            None => {
+                pieces += usize::from(kind == Some("section"));
+                let n = if path == "/body > p" {
+                    pieces
+                } else {
+                    targets(item)
+                };
+                BODY_EDIT_BYTES + 40 * pieces + rows + 2500 * n
+            },
+        };
         for name in font_names(item) {
             if names.insert(name) {
                 fonts = fonts.saturating_add(42 + 2 * name.len());
@@ -189,16 +264,31 @@ pub(super) fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> 
             }
         }
         file = file.saturating_add(grown);
-        let joins = shared.is_some() && shared == last;
-        let kept = if joins { grown } else { file };
-        all = all.saturating_add(kept.saturating_mul(2));
-        paragraphs += usize::from(matches!(
-            item.kind.as_deref(),
-            Some("paragraph" | "section")
-        ));
+        let kept = if shared.is_some() && shared == last {
+            grown
+        } else {
+            file
+        };
+        h.total = h.total.saturating_add(kept.saturating_mul(2));
+        let grouped = if appending && (paragraph || joins) {
+            grown
+        } else {
+            kept
+        };
+        h.atomic = h.atomic.saturating_add(grouped.saturating_mul(2));
+        appending = paragraph || joins;
+        added = paragraph
+            && get("text")
+                .and_then(PropValue::as_text)
+                .is_some_and(|s| !s.is_empty());
         last = shared;
     }
-    all
+    // Sum the 4 * 60 bytes over triples of pairs in document order.
+    h.required_min = 40_usize
+        .saturating_mul(direct)
+        .saturating_mul(direct.saturating_sub(1))
+        .saturating_mul(direct.saturating_sub(2));
+    h
 }
 
 /// The fonts that the settings of a command name.

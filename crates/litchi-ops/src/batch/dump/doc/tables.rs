@@ -11,6 +11,7 @@ pub(in crate::batch::dump) struct Tables {
     bytes: usize,
     exhausted: bool,
     omitted: Vec<&'static str>,
+    check_layout: bool,
     formatting: Vec<BatchItem<'static>>,
 }
 
@@ -175,6 +176,7 @@ impl Tables {
             if r != 0 {
                 data.push(';');
             }
+            let mut cleared = 0;
             for (c, cell) in row.cells().ok()?.iter().enumerate() {
                 let value = cell.text().ok()?;
                 if cell.direct_paragraph_indices().count()
@@ -217,11 +219,15 @@ impl Tables {
                 expected.cell_properties.push(projected);
                 let mut edits = Props::new();
                 self.clears(cell_props, &expected, &mut edits);
+                cleared += edits.len();
                 for para in cell.paragraphs_including_nested() {
                     self.paragraph(node, para, &mut edits);
                 }
                 self.cell_edit(edits, r, c);
             }
+            // Check the inline formatting page with the actual writer if
+            // the grid or the added border modifiers could crowd it out.
+            self.check_layout |= cols > 8 || cleared > 4;
             if p != &expected {
                 self.omit("row or table formatting");
             }
@@ -407,6 +413,7 @@ impl Tables {
         }
         if let Some(slot) = ch.font_index
             && let Ok(Some(name)) = node.doc().parsed().font_name(slot)
+            && !name.trim().is_empty()
         {
             props.push(Key::wire("font"), name.to_owned());
             expected.font_index = Some(slot);
@@ -446,11 +453,13 @@ impl Tables {
             out.items.append(&mut self.formatting);
             // Give the data priority over separate text edits. Do not try
             // per-cell edits on a large table already near the history cap.
-            if out.items.len() > start + count && !super::limits::certainly_fits(&out.items) {
+            let mut fits = super::limits::tables_fit(&out.items);
+            if out.items.len() > start + count && !fits {
                 out.items.truncate(start + count);
+                fits = super::limits::tables_fit(&out.items);
                 self.omit("cell borders or character formatting");
             }
-            if out.items.len() > start + count || !super::limits::certainly_fits(&out.items) {
+            if self.check_layout || !fits {
                 // Insert backwards to preserve paragraph positions. Keep earlier
                 // tables first and rank cell edits after the tables they address.
                 let mut ranks = vec![0; start];
