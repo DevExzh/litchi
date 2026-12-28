@@ -409,7 +409,7 @@ pub(super) fn fits(
     let together = atomic(&steps);
     let count = items.len();
     let extra = import(main, count - ordinary, stories);
-    let near = trial::Modes {
+    let near = trial::Uncertain {
         atomic: together.saturating_add(extra) > limit,
         best_effort: alone.saturating_add(extra) > limit && least_separate(&steps) <= limit,
     };

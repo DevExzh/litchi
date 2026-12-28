@@ -522,7 +522,7 @@ pub const CUSTOM_STYLE: PropKey<bool> = PropKey::new("customStyle");
 /// `customWidth` (bool, read only): column in xls, xlsb, xlsx.
 pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 
-/// `data` (string): chart, table in docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
+/// `data` (string): chart, table in doc, docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
 /// `dataCaption` (string, read only): pivottable in xls, xlsb, xlsx.
@@ -7231,8 +7231,8 @@ pub mod namedrange {
     /// Declared by xls, xlsb, xlsx.
     pub const COMMENT: PropKey<Text> = PropKey::new("comment");
 
-    /// `hidden` (bool, read only), scoped to the `namedrange` element.
-    /// Declared by xlsb.
+    /// `hidden` (bool), scoped to the `namedrange` element.
+    /// Declared by xlsb, xlsx.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `namedrange` element.
@@ -12914,7 +12914,7 @@ pub mod table {
     pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
     /// `data` (string), scoped to the `table` element.
-    /// Declared by docx, keynote, pages, pptx, rtf.
+    /// Declared by doc, docx, keynote, pages, pptx, rtf.
     pub const DATA: PropKey<Text> = PropKey::new("data");
 
     /// `description` (string), scoped to the `table` element.
@@ -12966,7 +12966,7 @@ pub mod table {
     pub const LAST_ROW: PropKey<bool> = PropKey::new("lastRow");
 
     /// `layout` (enum), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const LAYOUT: PropKey<tokens::table::Layout> = PropKey::new("layout");
 
     /// `mergeCount` (int, read only), scoped to the `table` element.

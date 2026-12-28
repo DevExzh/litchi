@@ -164,24 +164,7 @@ fn table_width(text: &str) -> Option<direct::Width> {
         return Some(direct::Width::Auto);
     }
     if let Some(percent) = text.strip_suffix('%') {
-        let (whole, fraction) = match percent.split_once('.') {
-            Some((_, "")) => return None,
-            Some(parts) => parts,
-            None => (percent, ""),
-        };
-        let whole = whole.parse::<u32>().ok()?;
-        let hundredths = match fraction.trim_end_matches('0').as_bytes() {
-            [] => 0,
-            [a] if a.is_ascii_digit() => (a - b'0') * 10,
-            [a, b] if a.is_ascii_digit() && b.is_ascii_digit() => (a - b'0') * 10 + (b - b'0'),
-            _ => return None,
-        };
-        if hundredths % 2 != 0 {
-            return None;
-        }
-        let units = whole
-            .checked_mul(50)?
-            .checked_add(u32::from(hundredths / 2))?;
+        let units = crate::format::word::table_percent(percent)?;
         return Some(direct::Width::Percent(i64::from(units)));
     }
     let n = table_twips(text)?;
