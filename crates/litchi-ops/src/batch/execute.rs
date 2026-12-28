@@ -14,6 +14,8 @@ pub(crate) use doc::{ListChange as DocListChange, Skip as DocSkip, StyleChange a
 mod pptx;
 #[cfg(feature = "rtf")]
 mod rtf;
+#[cfg(any(feature = "xls", feature = "xlsx"))]
+mod shift;
 mod text;
 mod warnings;
 #[cfg(feature = "xls")]
@@ -714,7 +716,10 @@ impl File {
                     Verb::Remove
                         if coalesce
                             && (item.props.is_none()
-                                || self.format() != Some(FileFormat::Xlsx)) =>
+                                || !matches!(
+                                    self.format(),
+                                    Some(FileFormat::Xls | FileFormat::Xlsx)
+                                )) =>
                     {
                         let path = match remove_fields(&item) {
                             Ok(path) => path,
@@ -994,12 +999,12 @@ fn dispatch(
     verb: Verb,
     item: &BatchItem<'_>,
 ) -> Result<Option<Path<'static>>> {
-    #[cfg(feature = "xlsx")]
+    #[cfg(any(feature = "xls", feature = "xlsx"))]
     if verb == Verb::Remove
-        && format == Some(FileFormat::Xlsx)
+        && let Some(fmt @ (FileFormat::Xls | FileFormat::Xlsx)) = format
         && let Some(props) = &item.props
     {
-        xlsx::shift(edit, item, props)?;
+        shift::remove(fmt, edit, item, props)?;
         return Ok(None);
     }
     let op = admit(verb, item, format)?;
