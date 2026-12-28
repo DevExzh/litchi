@@ -17,7 +17,7 @@ const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const NOTE: &str = r#"<office:annotation office:name="9"><text:p>Old</text:p></office:annotation>"#;
 const END: &str = r#"<office:annotation-end office:name="9"/>"#;
 
-fn source(body: &str) -> File {
+pub(super) fn source(body: &str) -> File {
     let xml = String::from_utf8(document("", "").to_bytes().unwrap()).unwrap();
     let xml = xml.replace("<office:text>", &format!("<office:text>{body}"));
     open_bytes(xml.replace("<office:document ", &format!(r#"<office:document xmlns:loext="{EXT}" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:x="urn:one" "#)).into_bytes()).unwrap()
@@ -258,4 +258,80 @@ fn original_header_read_and_text_replacement_are_preserved() {
             .contains(header)
     );
     check(&changed, C, &[("text", "new")]);
+}
+
+#[test]
+fn inherited_producer_bindings_cannot_escape_their_scope() {
+    for (start, end, first, last) in [
+        (
+            "<text:p xmlns:y=\"urn:outer\"><text:span xmlns:y=\"urn:inner\">",
+            "</text:span></text:p>",
+            " y:info=\"keep\"",
+            "",
+        ),
+        (
+            "<text:p xmlns:y=\"urn:one\">",
+            "</text:p>",
+            " y:info=\"keep\"",
+            "",
+        ),
+        ("<text:p>", "</text:p>", "", " y:info=\"keep\""),
+    ] {
+        let note = NOTE.replace("office:name=", &format!("{first} office:name="));
+        let close = END.replace("office:name=", &format!("{last} office:name="));
+        for dest in ["", r#" xmlns:y="urn:other""#] {
+            if !last.is_empty() && dest.is_empty() {
+                continue;
+            }
+            let file = source(&format!(
+                "{start}a{note}b{end}<text:p{dest}>c{close}d</text:p>"
+            ));
+            refused(&file, remove(P), "range");
+            refused(&file, remove(Q), "range");
+            refused(
+                &file,
+                set(C, &[("text", "Updated"), ("Done", "true")]),
+                "Done",
+            );
+        }
+    }
+}
+
+#[test]
+fn local_marker_declarations_and_nested_rebindings_are_unusual() {
+    for body in [
+        format!(r#"<text:p>{}</text:p>"#,NOTE.replace("office:name=",r#"xmlns:y="urn:one" office:name="#)),
+        format!(r#"<text:p>{NOTE}{}</text:p>"#, END.replace("office:name=",r#"xmlns:y="urn:one" office:name="#)),
+        format!(r#"<text:p xmlns:y="urn:one"><text:span xmlns:y="urn:two">word</text:span>{NOTE}</text:p>"#),
+        r#"<text:p xmlns:y="urn:one"><office:annotation><text:p><y:extra/></text:p></office:annotation></text:p>"#.into(),
+    ] {
+        let file=source(&body);
+        refused(&file,add(P,"comment",&[("text","Reply"),("done","true")]),"done");
+    }
+}
+
+#[test]
+fn new_replies_do_not_make_the_next_edit_unusual() {
+    let file = document("", "<text:p>word</text:p>");
+    let mut current = file.clone();
+    for item in [
+        add(P, "comment", &[("text", "hello"), ("done", "true")]),
+        add(P, "comment", &[("text", "reply"), ("parentId", "1")]),
+        set(C, &[("done", "false")]),
+    ] {
+        let done = current.batch(&[item], BatchMode::Atomic).unwrap();
+        assert_eq!(
+            done.patch()
+                .inverse()
+                .apply(done.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            current.to_bytes().unwrap()
+        );
+        current = open_bytes(done.file().to_bytes().unwrap()).unwrap();
+    }
+    let raw = String::from_utf8(current.to_bytes().unwrap()).unwrap();
+    assert!(raw.contains("<office:text xmlns:loext="));
+    check(&current, "/body/p[1]/comment[2]", &[("parentId", "1")]);
 }

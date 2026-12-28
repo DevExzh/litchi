@@ -819,8 +819,7 @@ fn comments_cross_paragraphs_without_changing_their_text() {
 
 #[test]
 fn writer_fields_and_named_end_survive_edits() {
-    let file = document(
-        "",
+    let file = super::comment_namespaces::source(
         r#"<text:p>A<office:annotation xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" office:name="x" loext:resolved="true" office:resolved="false"><loext:sender-initials loext:keep="yes">A</loext:sender-initials><text:p>note</text:p></office:annotation>B</text:p><text:p><!-- <office:annotation-end office:name="x"/> -->C<office:annotation-end office:name="x"></office:annotation-end>D</text:p>"#,
     );
     let path = "/body/p[1]/comment[1]";

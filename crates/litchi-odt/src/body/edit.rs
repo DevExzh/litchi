@@ -344,6 +344,7 @@ pub(crate) struct BodyEdits {
 #[derive(Debug, Default)]
 struct Generated {
     next_comment: Option<u32>,
+    comment_extension: bool,
     tables: usize,
     notes: Option<Box<note::Notes>>,
 }
@@ -1999,6 +2000,9 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     edits.declare_list_fonts(body)?;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
+    if edits.generated.comment_extension {
+        comment::bind_extension(body, &mut splices);
+    }
     splices.append(&mut edits.flat_page);
     edits.expand_cells(body)?;
     let mut moves = comment::structure::Moves::default();

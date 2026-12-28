@@ -23,121 +23,116 @@ pub(super) fn check(body: Body<'_>) -> Result<()> {
     Ok(())
 }
 
+// A local declaration can stay with its own element. It cannot supply
+// names to a marker that may be moved out of that element.
 fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
     let mut reader = quick_xml::Reader::from_str(xml);
-    let mut root = None;
-    while let Ok(event) = reader.read_event() {
-        let tag = match event {
-            Event::Start(t) | Event::Empty(t) => t,
-            Event::Eof => break,
+    #[derive(Clone, Copy)]
+    enum Site {
+        Root,
+        Body,
+        Fragment,
+        Local,
+    }
+    let mut bindings = std::collections::HashMap::new();
+    let mut depth = 0usize;
+    let mut marker = None;
+    loop {
+        let event = reader.read_event();
+        let tag = match &event {
+            Ok(Event::Start(t) | Event::Empty(t)) => t,
+            Ok(Event::End(_)) => {
+                depth -= 1;
+                if marker == Some(depth) {
+                    marker = None;
+                }
+                continue;
+            },
+            Ok(Event::Eof) => return false,
+            Err(_) => return true,
             _ => continue,
         };
+        let level = depth;
+        depth += usize::from(matches!(event, Ok(Event::Start(_))));
         let start = tag.as_ptr() as usize - xml.as_ptr() as usize - 1;
         let Some(end) = xml::tag_end(xml.as_bytes(), start) else {
             return true;
         };
-        if root.is_none() {
-            // Normal documents have no more namespace declarations.
-            if memchr::memmem::find(&xml.as_bytes()[end..], b"xmlns").is_none() {
-                break;
-            }
-            root = Some(
-                xml::attributes(&xml[start..end])
-                    .filter_map(|(key, uri)| Some((xml::declaration(key)?, xml::unescape(uri))))
-                    .collect::<std::collections::HashMap<_, _>>(),
-            );
-            continue;
+        if level == 0 && memchr::memmem::find(&xml.as_bytes()[end..], b"xmlns").is_none() {
+            return false;
         }
         let raw = &xml[start..end];
-        if !raw.contains("xmlns") {
-            continue;
+        let name = xml::tag_name(raw);
+        let local = xml::tag_name_local(name.as_bytes());
+        let endpoint = matches!(local, b"annotation" | b"annotation-end");
+        if endpoint && marker.is_none() && level < depth {
+            marker = Some(level);
         }
-        for (key, value) in xml::attributes(raw) {
-            let Some(prefix) = xml::declaration(key) else {
-                continue;
-            };
-            let uri = xml::unescape(value);
-            if let Some(original) = root.as_ref().and_then(|r| r.get(prefix)) {
-                if *original != uri {
-                    return true;
+        if raw.contains("xmlns") {
+            let layout = matches!(local, b"style" | b"paragraph-properties")
+                || xml::attributes(raw).any(|(key, _)| {
+                    matches!(
+                        xml::tag_name_local(key.as_bytes()),
+                        b"style-name"
+                            | b"break-before"
+                            | b"break-after"
+                            | b"master-page-name"
+                            | b"page-number"
+                    )
+                });
+            for (key, value) in xml::attributes(raw) {
+                let Some(prefix) = xml::declaration(key) else {
+                    continue;
+                };
+                let uri = xml::unescape(value);
+                if let Some((original, site)) = bindings.get(prefix) {
+                    if *original != uri {
+                        return true;
+                    }
+                    if matches!(site, Site::Root) {
+                        continue;
+                    }
+                    if matches!(site, Site::Local) && marker.is_some() {
+                        return true;
+                    }
                 }
-                continue;
+                let site = if level == 0 {
+                    Site::Root
+                } else if endpoint || layout || changed(prefixes, prefix, &uri) {
+                    return true;
+                } else if prefixes.is(name.as_bytes(), Ns::Office, "text") {
+                    Site::Body
+                } else if marker.is_some() {
+                    Site::Fragment
+                } else {
+                    Site::Local
+                };
+                bindings.insert(prefix, (uri, site));
             }
-            // For undeclared names the body reader and writer use the
-            // conventional prefix, including on newly generated comments.
-            if [
-                Ns::Office,
-                Ns::Text,
-                Ns::Dc,
-                Ns::Meta,
-                Ns::Loext,
-                Ns::Style,
-                Ns::Fo,
-            ]
-            .into_iter()
-            .any(|ns| (prefixes.prefix(ns) == prefix) != (ns.uri() == uri))
+        }
+        if endpoint || marker.is_some() {
+            let inherited = |prefix: &str| matches!(bindings.get(prefix), Some((_, Site::Local)));
+            let uses_local = |key: &str| key.split_once(':').is_some_and(|(p, _)| inherited(p));
+            if uses_local(name)
+                || !name.contains(':') && inherited("")
+                || xml::attributes(raw).any(|(key, _)| uses_local(key))
             {
                 return true;
             }
         }
     }
-    false
 }
 
-/// For structural edits in an unusual document, the root-based index
-/// cannot prove which endpoints will be deleted. Check expanded names
-/// against the proposed splices without exposing any inferred ranges.
-pub(super) fn check_ranges(
-    body: Body<'_>,
-    position: impl Fn(usize) -> Option<(usize, usize)>,
-) -> Result<()> {
-    use litchi_core::edit::{Refusal, RefusalKind};
-    use quick_xml::name::ResolveResult;
-    let refusal = || {
-        litchi_core::Error::Refused(Refusal::new(
-            RefusalKind::UnsupportedContent,
-            "odt.comment.range",
-            "this ODT document gives namespace prefixes a second meaning",
-        ))
-    };
-    let office = |ns: ResolveResult<'_>| matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == Ns::Office.uri().as_bytes());
-    let xml = body.content();
-    let mut reader = quick_xml::NsReader::from_str(xml);
-    let mut starts = std::collections::HashMap::new();
-    loop {
-        let tag = match reader.read_event().map_err(|_| refusal())? {
-            Event::Start(t) | Event::Empty(t) => t,
-            Event::Eof => return Ok(()),
-            _ => continue,
-        };
-        let end = match tag.local_name().as_ref() {
-            b"annotation" => false,
-            b"annotation-end" => true,
-            _ => continue,
-        };
-        let resolver = reader.resolver();
-        if !office(resolver.resolve_element(tag.name()).0) {
-            continue;
-        }
-        let at = tag.as_ptr() as usize - xml.as_ptr() as usize - 1;
-        for attr in tag.attributes().with_checks(false) {
-            let attr = attr.map_err(|_| refusal())?;
-            let (ns, key) = resolver.resolve_attribute(attr.key);
-            if key.as_ref() != b"name" || !office(ns) {
-                continue;
-            }
-            let name = xml::unescape(std::str::from_utf8(&attr.value).map_err(|_| refusal())?);
-            let here = position(at);
-            if !end {
-                starts.insert(name.into_owned(), here);
-            } else if let Some(start) = starts.remove(name.as_ref()) {
-                match (start, here) {
-                    (None, None) => {},
-                    (Some(a), Some(b)) if a < b && (a.1 == usize::MAX) == (b.1 == usize::MAX) => {},
-                    _ => return Err(refusal()),
-                }
-            }
-            break;
-        }
-    }
+fn changed(prefixes: &xml::Prefixes, prefix: &str, uri: &str) -> bool {
+    [
+        Ns::Office,
+        Ns::Text,
+        Ns::Dc,
+        Ns::Meta,
+        Ns::Loext,
+        Ns::Style,
+        Ns::Fo,
+    ]
+    .into_iter()
+    .any(|ns| (prefixes.prefix(ns) == prefix) != (ns.uri() == uri))
 }

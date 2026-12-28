@@ -242,9 +242,7 @@ impl BodyEdits {
         let name = id.to_string();
         let mut out = String::from("<");
         prefixes.push_name(&mut out, Ns::Office, "annotation");
-        if new.parent.is_some() || new.fields.done == Some(true) {
-            declare(&mut out, prefixes, &[Ns::Loext]);
-        }
+        self.generated.comment_extension |= new.parent.is_some() || new.fields.done == Some(true);
         push_attribute(&mut out, prefixes, Ns::Office, "name", &name);
         if new.fields.done == Some(true) {
             push_attribute(&mut out, prefixes, Ns::Loext, "resolved", "true");
@@ -336,8 +334,31 @@ impl BodyEdits {
             }
         }
         held.done = update.done.or(held.done);
+        self.generated.comment_extension |= update.done.is_some();
         Ok(())
     }
+}
+
+/// Bind a previously unused extension once on the body root. It remains
+/// in scope across paragraph moves and survives flat projection merges.
+pub(super) fn bind_extension(body: Body<'_>, out: &mut Vec<Splice>) {
+    let root = body.root();
+    let prefixes = body.prefixes();
+    if prefixes.is_bound(Ns::Loext)
+        || xml::attributes(root.start_tag())
+            .any(|(k, _)| xml::declaration(k) == Some(prefixes.prefix(Ns::Loext)))
+    {
+        return;
+    }
+    let mut bytes = super::normalize_tag(root.start_tag());
+    bytes.pop();
+    declare(&mut bytes, prefixes, &[Ns::Loext]);
+    bytes.push('>');
+    out.push(Splice {
+        range: start_tag_range(root),
+        bytes,
+        start_tag: true,
+    });
 }
 
 /// The start tag of `target` with the state `done`.
@@ -355,10 +376,6 @@ pub(super) fn tag(target: Node<'_>, done: Option<bool>) -> String {
             }
         } else if ns == Ns::Loext {
             let mut pair = String::new();
-            let prefix = prefixes.prefix(ns);
-            if !xml::attributes(&tag).any(|(key, _)| xml::declaration(key) == Some(prefix)) {
-                declare(&mut pair, prefixes, &[ns]);
-            }
             push_attribute(&mut pair, prefixes, ns, "resolved", value);
             tag.insert_str(1 + xml::tag_name(&tag).len(), &pair);
         }

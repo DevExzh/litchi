@@ -16,8 +16,7 @@ fn xml(file: &File) -> String {
 
 #[test]
 fn orphan_names_are_not_reused() {
-    let file = document(
-        "",
+    let file = super::comment_namespaces::source(
         r#"<text:p><office:annotation xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" office:name="child" loext:parent-name="1"><text:p>old</text:p></office:annotation>body<office:annotation-end office:name="2"/></text:p>"#,
     );
     let file = apply(&file, &[add(P, "comment", &[("text", "new")])]);
