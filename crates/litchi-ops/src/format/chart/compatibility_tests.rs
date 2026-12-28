@@ -65,6 +65,7 @@ fn unsupported_edits_of_excel_charts_keep_the_part_and_move_the_frame() {
         (Code::InvalidValue, Some("gapWidth"))
     );
     for (name, value) in [
+        ("style.preSET", "corporate"),
         ("AXISfont", "12:112233:Arial"),
         ("axisMin", "1"),
         ("colors", "FF0000"),
