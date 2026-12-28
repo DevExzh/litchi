@@ -18,6 +18,18 @@ pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
         },
         #[cfg(feature = "doc")]
         File::Doc(_) => {
+            // Formatting between appends shares their history budget during
+            // replay. Text replacements need the ordinary per-command saves.
+            if Verb::of(item) == Verb::Set {
+                return item
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| p.starts_with("/body/p["))
+                    && item.props.as_ref().is_some_and(|props| {
+                        !crate::find::requested(props)
+                            && !props.iter().any(|(k, _)| k.eq_ignore_ascii_case("text"))
+                    });
+            }
             Verb::of(item) == Verb::Add
                 && item.kind.as_deref().is_none_or(|k| {
                     k.eq_ignore_ascii_case("paragraph") || k.eq_ignore_ascii_case("p")
@@ -175,6 +187,10 @@ fn stage(
                 _ => None,
             }
         },
+        #[cfg(feature = "doc")]
+        Ok(BatchOp::Set { props, .. }) if format == FileFormat::Doc => edit
+            .coalesce_set(item.path.as_deref().expect("admitted set"), &props, index)?
+            .map(|changed| (changed, None)),
         #[cfg(feature = "doc")]
         Ok(BatchOp::Add { parent, node }) => {
             if let Err(error) = node.check_doc_append()

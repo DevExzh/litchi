@@ -197,7 +197,8 @@ fn direct_paragraph_saves_retain_their_physical_layout() {
         {"command":"add","parent":"/body","type":"p","props":{"text":"first"}},
         {"command":"add","parent":"/body","type":"p","props":{"text":"second"}},
         {"command":"add","parent":"/body","type":"p","props":{"text":"third"}},
-        {"command":"set","path":"/body/p[4]/r[1]","props":{"bold":true}}
+        {"command":"set","path":"/body/p[4]/r[1]","props":{"bold":true}},
+        {"command":"set","path":"/body/p[3]","props":{"text":"replacement"}}
     ]"#,
     );
     compare(&file, &commands, Unsupported::Refuse);
