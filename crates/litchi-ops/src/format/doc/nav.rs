@@ -596,7 +596,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     "r",
                     parent
                         .native_paragraph()?
-                        .map_or(0, |paragraph| paragraph.iter_runs().len()),
+                        .map_or(0, |p| super::tracked::run_count(self.doc, p)),
                 ),
             _ => {},
         }
