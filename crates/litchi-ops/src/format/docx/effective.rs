@@ -57,11 +57,9 @@ pub(super) fn read(node: &Node<'_>, local: &Props<'_>) -> Values {
     let resolver = cache.styles.get_or_init(|| {
         let styles = parts::shared_styles(docx).ok().flatten().cloned();
         let theme = docx.theme_xml().ok().flatten();
-        let settings = theme.as_ref().and_then(|_| {
-            parts::source_or(docx, |p| p.settings_xml(), |p| p.settings_xml())
-                .ok()
-                .flatten()
-        });
+        let settings = parts::source_or(docx, |p| p.settings_xml(), |p| p.settings_xml())
+            .ok()
+            .flatten();
         Box::new(Resolver::new(
             styles,
             theme.as_deref().map(Vec::as_slice),

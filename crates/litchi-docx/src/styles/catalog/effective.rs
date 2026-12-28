@@ -5,6 +5,7 @@
 mod table;
 mod theme;
 use super::{Catalog, Type};
+use crate::document::settings_xml;
 use crate::numbering::catalog::Catalog as Numbering;
 use crate::properties::{self, Paragraph, Run};
 use crate::styles::Defaults;
@@ -153,6 +154,7 @@ pub struct Resolver {
     catalog: Option<Arc<Catalog>>,
     defaults: Defaults,
     theme: Theme,
+    override_table_size: bool,
     ids: HashMap<Box<str>, usize>,
     styles: Vec<Style>,
     default: [Option<usize>; 4],
@@ -188,9 +190,22 @@ impl Resolver {
             .as_ref()
             .and_then(|c| c.document_defaults().ok())
             .unwrap_or_default();
+        let preferences = settings.and_then(|xml| settings_xml::scan(xml).ok());
+        let override_table_size = preferences.as_ref().is_some_and(|tree| {
+            tree.child(0, b"compat").is_some_and(|compat| {
+                tree.children(compat).any(|i| {
+                    let attr = |k: &[u8]| settings_xml::attribute(tree, i, k).map(|(_, v)| v);
+                    tree.elements[i].is(b"compatSetting")
+                        && attr(b"name") == Some("overrideTableStyleFontSizeAndJustification")
+                        && attr(b"uri") == Some(crate::settings::COMPATIBILITY_SETTING_URI)
+                        && matches!(attr(b"val"), Some("true" | "1" | "on"))
+                })
+            })
+        });
         Self {
             catalog,
             defaults,
+            override_table_size,
             theme: Theme::new(theme, settings),
             ids,
             default,
@@ -245,6 +260,7 @@ impl Resolver {
             return;
         };
         let base = out.toggles(&self.defaults.run);
+        let prior_size = out.size;
         for (at, &i) in chain.iter().enumerate() {
             let layer = self.layer(c, i);
             // Word overlays level pPr where the style first names that
@@ -255,6 +271,15 @@ impl Resolver {
             let src = Source::Style(c.entries[i].id());
             out.paragraph(&layer.paragraph, src);
             out.run(&layer.run, src, &self.theme, base);
+            // MS-DOCX 2.3.1 preserves a table style's size against 11 or
+            // 12 pt on the default paragraph style, even in a basedOn chain.
+            if !self.override_table_size
+                && self.default[Type::Paragraph as usize - 1] == Some(i)
+                && matches!(prior_size, Some((_, Source::Style(_))))
+                && matches!(layer.run.size, Some(properties::HalfPoints(22 | 24)))
+            {
+                out.size = prior_size;
+            }
         }
     }
 

@@ -116,3 +116,55 @@ fn style_toggles_are_relative_to_document_defaults() {
         }
     }
 }
+
+#[test]
+fn default_paragraph_sizes_yield_only_to_stated_table_sizes() {
+    use litchi_docx::properties::HalfPoints;
+    let compat = r#"<w:compat><w:compatSetting w:name="overrideTableStyleFontSizeAndJustification" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/></w:compat>"#;
+    let t = table("0420");
+    for (size, settings, yields) in [
+        (20, "", false),
+        (22, "", true),
+        (24, "", true),
+        (24, compat, false),
+    ] {
+        let r = resolver(
+            r#"<w:sz w:val="20"/>"#,
+            &format!(
+                r#"
+          <w:style w:type="paragraph" w:default="1" w:styleId="Body"><w:rPr><w:sz w:val="{size}"/></w:rPr></w:style>
+          <w:style w:type="paragraph" w:styleId="Child"><w:basedOn w:val="Body"/></w:style>
+          <w:style w:type="paragraph" w:styleId="Own"><w:basedOn w:val="Body"/><w:rPr><w:sz w:val="24"/></w:rPr></w:style>
+          <w:style w:type="table" w:styleId="T"><w:rPr><w:sz w:val="40"/></w:rPr>
+          <w:tblStylePr w:type="firstRow"><w:rPr><w:sz w:val="44"/></w:rPr></w:tblStylePr></w:style>"#
+            ),
+            settings,
+        );
+        for (row, expected) in [(0, 44), (1, 40)] {
+            let cell = Cell {
+                table: &t,
+                row: (row, 2),
+                column: (0, 1),
+            };
+            let mut p = Paragraph::default();
+            for id in [None, Some("Child"), Some("Own")] {
+                p.style = id.map(str::to_owned);
+                let (value, src) = if id == Some("Own") {
+                    (24, "Own")
+                } else if yields {
+                    (expected, "T")
+                } else {
+                    (size, "Body")
+                };
+                assert_eq!(
+                    r.resolve(&p, None, Some(cell), None).size,
+                    Some((HalfPoints(value), Source::Style(src)))
+                );
+            }
+        }
+        assert_eq!(
+            r.resolve(&Paragraph::default(), None, None, None).size,
+            Some((HalfPoints(size), Source::Style("Body")))
+        );
+    }
+}
