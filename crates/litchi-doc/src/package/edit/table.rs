@@ -4,6 +4,27 @@ use super::{DeferredOpenState, Edit, Error, Result, body_text};
 
 #[allow(private_bounds)]
 impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Insert a rectangular main-story table before an ordinary paragraph,
+    /// or append it with a trailing empty paragraph when `before` is absent.
+    /// Missing cells in `data` are empty. Every row has the same layout.
+    ///
+    /// # Errors
+    ///
+    /// Refuses adjacent tables, structural text, invalid dimensions, properties
+    /// outside the row layout, and insertions with unmodeled dependencies.
+    pub fn insert_table(
+        &mut self,
+        before: Option<litchi_core::Position>,
+        rows: usize,
+        columns: usize,
+        data: &[Vec<&str>],
+        values: &[body_text::TableValue],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .insert_table(before, rows, columns, data, values)
+            .map_err(Error::from)
+    }
+
     /// Format one top-level main-story row or one zero-based cell in it.
     /// Use the row read from the current document. The row's end position
     /// identifies its mark in the staged text. Undo uses exact snapshots.
