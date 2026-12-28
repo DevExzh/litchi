@@ -1,6 +1,7 @@
 //! Playback of an audio or video picture: its media node in the timing tree
 //! (`p:video`, `p:audio`), the main-sequence command that starts it and the
 //! trim of its PowerPoint 2010 media element.
+mod copy;
 use super::super::picture::unqualified_attribute;
 use super::index::{Edits, Index, Issue, Plan, number};
 use super::tags;
@@ -10,6 +11,7 @@ use crate::media_parts::{Kind, Trim};
 use crate::opened::xml;
 use crate::time::Offset;
 use crate::{Error, Result};
+pub(super) use copy::playback as copy_playback;
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::ops::Range;
 

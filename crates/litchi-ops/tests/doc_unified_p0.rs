@@ -771,17 +771,18 @@ fn paragraph_layout_replays_without_leaking_into_later_paragraphs() {
     let edited = reopen(commit.file());
     assert_eq!(text(&edited, "/body/p[1]"), "longer first paragraph");
     // Replacing the text placed it in a separate piece from its mark.
-    assert_eq!(
-        edited
+    let centered = reopen(
+        &edited
             .set("/body/p[1]", props! {Key::wire("align") => "center"})
-            .unwrap_err()
-            .code(),
-        Code::UnsupportedCapability
+            .unwrap(),
     );
-    assert_eq!(
-        prop(&edited, "/body/p[1]", "align").as_deref(),
-        Some("right")
-    );
+    for (file, first) in [(&edited, "right"), (&centered, "center")] {
+        assert_eq!(prop(file, "/body/p[1]", "align").as_deref(), Some(first));
+        assert_eq!(
+            prop(file, "/body/p[2]", "align"),
+            prop(&edited, "/body/p[2]", "align")
+        );
+    }
     assert_eq!(
         commit
             .patch()
@@ -872,17 +873,27 @@ fn paragraph_layout_refuses_invalid_and_ambiguous_assignments_atomically() {
 }
 
 #[test]
-fn layout_cannot_end_a_paragraph_at_an_internal_piece_boundary() {
+fn layout_covers_a_paragraph_with_an_internal_piece_boundary() {
     use litchi_ops::Key;
     let bytes = include_bytes!("../../../test-data/ole/doc/HeaderFooterUnicode.doc");
     let file = open_bytes(bytes.to_vec()).unwrap();
     let path = "/body/p[6]";
     assert!(text(&file, path).contains("big"));
-    let error = file
-        .set(path, props! {Key::wire("keepLines") => true})
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert_eq!(file.to_bytes().unwrap(), bytes);
+    let edited = reopen(
+        &file
+            .set(path, props! {Key::wire("keepLines") => true})
+            .unwrap(),
+    );
+    assert_eq!(body_texts(&edited), body_texts(&file));
+    for i in 1..=body_texts(&file).len() {
+        let path = format!("/body/p[{i}]");
+        let expected = if i == 6 {
+            Some("true".into())
+        } else {
+            prop(&file, &path, "keepLines")
+        };
+        assert_eq!(prop(&edited, &path, "keepLines"), expected, "{path}");
+    }
 }
 
 #[test]

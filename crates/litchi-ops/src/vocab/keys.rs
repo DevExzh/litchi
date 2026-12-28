@@ -522,7 +522,7 @@ pub const CUSTOM_STYLE: PropKey<bool> = PropKey::new("customStyle");
 /// `customWidth` (bool, read only): column in xls, xlsb, xlsx.
 pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 
-/// `data` (string): chart, table in docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
+/// `data` (string): chart, table in doc, docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
 /// `dataCaption` (string, read only): pivottable in xls, xlsb, xlsx.
@@ -1307,6 +1307,9 @@ pub const NAME: PropKey<Text> = PropKey::new("name");
 
 /// `nameRef` (string, read only): series in docx, odp, pptx, xls, xlsb, xlsx.
 pub const NAME_REF: PropKey<Text> = PropKey::new("nameRef");
+
+/// `nativePath` (string, read only): revision in docx.
+pub const NATIVE_PATH: PropKey<Text> = PropKey::new("nativePath");
 
 /// `negative` (bool): sparkline in xlsb, xlsx.
 pub const NEGATIVE: PropKey<bool> = PropKey::new("negative");
@@ -7541,6 +7544,34 @@ pub mod paper_src {
     pub const OTHER: PropKey<i64> = PropKey::new("paperSrc.other");
 }
 
+/// The `paraMarkDel.*` properties.
+pub mod para_mark_del {
+    use super::*;
+
+    /// `paraMarkDel.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("paraMarkDel.author");
+
+    /// `paraMarkDel.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("paraMarkDel.date");
+
+    /// `paraMarkDel.id` (int, read only): revision in docx.
+    pub const ID: PropKey<i64> = PropKey::new("paraMarkDel.id");
+}
+
+/// The `paraMarkIns.*` properties.
+pub mod para_mark_ins {
+    use super::*;
+
+    /// `paraMarkIns.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("paraMarkIns.author");
+
+    /// `paraMarkIns.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("paraMarkIns.date");
+
+    /// `paraMarkIns.id` (int, read only): revision in docx.
+    pub const ID: PropKey<i64> = PropKey::new("paraMarkIns.id");
+}
+
 /// The `paragraph.*` properties.
 pub mod paragraph {
     use super::*;
@@ -9730,6 +9761,9 @@ pub mod reply {
 pub mod revision {
     use super::*;
 
+    /// `revision.beforeLost` (bool, read only): revision in docx.
+    pub const BEFORE_LOST: PropKey<bool> = PropKey::new("revision.beforeLost");
+
     /// `action` (enum), scoped to the `revision` element.
     /// Declared by doc, docx.
     pub const ACTION: PropKey<tokens::revision::Action> = PropKey::new("action");
@@ -9749,6 +9783,10 @@ pub mod revision {
     /// `id` (int, read only), scoped to the `revision` element.
     /// Declared by docx.
     pub const ID: PropKey<i64> = PropKey::new("id");
+
+    /// `nativePath` (string, read only), scoped to the `revision` element.
+    /// Declared by docx.
+    pub const NATIVE_PATH: PropKey<Text> = PropKey::new("nativePath");
 
     /// `start` (int, read only), scoped to the `revision` element.
     /// Declared by doc.
@@ -10342,6 +10380,20 @@ pub mod sdt {
     /// `date.storeMappedDataAs` (string), scoped to the `sdt` element.
     /// Declared by docx.
     pub const STORE_MAPPED_DATA_AS: PropKey<Text> = PropKey::new("date.storeMappedDataAs");
+}
+
+/// The `sectPrChange.*` properties.
+pub mod sect_pr_change {
+    use super::*;
+
+    /// `sectPrChange.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("sectPrChange.author");
+
+    /// `sectPrChange.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("sectPrChange.date");
+
+    /// `sectPrChange.id` (string, read only): revision in docx.
+    pub const ID: PropKey<Text> = PropKey::new("sectPrChange.id");
 }
 
 /// The `section.*` properties.
@@ -12792,7 +12844,7 @@ pub mod table {
     pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
     /// `data` (string), scoped to the `table` element.
-    /// Declared by docx, keynote, pages, pptx, rtf.
+    /// Declared by doc, docx, keynote, pages, pptx, rtf.
     pub const DATA: PropKey<Text> = PropKey::new("data");
 
     /// `description` (string), scoped to the `table` element.
@@ -12844,7 +12896,7 @@ pub mod table {
     pub const LAST_ROW: PropKey<bool> = PropKey::new("lastRow");
 
     /// `layout` (enum), scoped to the `table` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const LAYOUT: PropKey<tokens::table::Layout> = PropKey::new("layout");
 
     /// `mergeCount` (int, read only), scoped to the `table` element.
@@ -12950,6 +13002,20 @@ pub mod table {
     /// `border.vertical` (string), scoped to the `table` element.
     /// Declared by doc, docx, odm, odt, oth, ppt, pptx, rtf.
     pub const VERTICAL: PropKey<Text> = PropKey::new("border.vertical");
+}
+
+/// The `tblPrChange.*` properties.
+pub mod tbl_pr_change {
+    use super::*;
+
+    /// `tblPrChange.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("tblPrChange.author");
+
+    /// `tblPrChange.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("tblPrChange.date");
+
+    /// `tblPrChange.id` (string, read only): revision in docx.
+    pub const ID: PropKey<Text> = PropKey::new("tblPrChange.id");
 }
 
 /// The `tc.*` properties.
@@ -13151,6 +13217,20 @@ pub mod tc {
     /// `textOutline.width` (string), scoped to the `tc` element.
     /// Declared by pptx.
     pub const WIDTH: PropKey<Text> = PropKey::new("textOutline.width");
+}
+
+/// The `tcPrChange.*` properties.
+pub mod tc_pr_change {
+    use super::*;
+
+    /// `tcPrChange.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("tcPrChange.author");
+
+    /// `tcPrChange.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("tcPrChange.date");
+
+    /// `tcPrChange.id` (string, read only): revision in docx.
+    pub const ID: PropKey<Text> = PropKey::new("tcPrChange.id");
 }
 
 /// The `textOutline.*` properties.
@@ -13594,6 +13674,20 @@ pub mod tr {
     /// `height` (length), scoped to the `tr` element.
     /// Declared by ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+}
+
+/// The `trPrChange.*` properties.
+pub mod tr_pr_change {
+    use super::*;
+
+    /// `trPrChange.author` (string, read only): revision in docx.
+    pub const AUTHOR: PropKey<Text> = PropKey::new("trPrChange.author");
+
+    /// `trPrChange.date` (string, read only): revision in docx.
+    pub const DATE: PropKey<Text> = PropKey::new("trPrChange.date");
+
+    /// `trPrChange.id` (string, read only): revision in docx.
+    pub const ID: PropKey<Text> = PropKey::new("trPrChange.id");
 }
 
 /// The `trendline.*` properties.

@@ -1855,6 +1855,9 @@ fn document_settings_are_ordered_and_round_trip() {
     }
 }
 
+#[path = "review/tests.rs"]
+mod review;
+
 #[path = "watermark/tests.rs"]
 mod watermark;
 

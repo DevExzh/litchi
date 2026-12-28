@@ -279,3 +279,132 @@ fn settings_of_marks_do_not_share_an_edit() {
     let items: Vec<_> = items.into_iter().map(BatchItem::into_owned).collect();
     assert!(retained(&mut items.iter()) >= done.diagnostics().snapshot_bytes());
 }
+
+#[test]
+fn small_tables_do_not_trigger_trial_replays() {
+    use litchi_doc::CharacterFormatting as Ch;
+    for (paras, tables, formatted) in [
+        (200, 1, false),
+        (100, 50, false),
+        (30, 1, true),
+        (200, 1, true),
+    ] {
+        let mut b = litchi_doc::Builder::new();
+        for n in 0..paras {
+            if formatted {
+                let ch = Ch {
+                    font_name: Some("Calibri".into()),
+                    other_font: Some("Calibri".into()),
+                    complex_script_font: Some("Calibri".into()),
+                    font_size: Some(22),
+                    ..Ch::default()
+                };
+                b.add_paragraph_runs(vec![("word ".repeat(10), ch)], Default::default())
+                    .unwrap();
+            } else {
+                b.add_paragraph("word ").unwrap();
+            }
+            if n % (paras / tables) == 0 {
+                let table = b.add_table_in_flow(3, 3).unwrap();
+                b.set_table_cell_paragraph_runs(
+                    table,
+                    0,
+                    0,
+                    vec![(
+                        "Cell".into(),
+                        Ch {
+                            bold: formatted.then_some(true),
+                            ..Ch::default()
+                        },
+                    )],
+                    Default::default(),
+                )
+                .unwrap();
+            }
+        }
+        let file = open_bytes(b.build().unwrap().to_bytes().unwrap()).unwrap();
+        trial::REPLAYS.set(0);
+        let dump = file.dump().unwrap();
+        let items = dump.items();
+        assert_eq!(
+            items
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("table"))
+                .count(),
+            tables
+        );
+        assert_eq!(trial::REPLAYS.get(), 0, "{paras} {tables} {formatted}");
+        let blank = create(FileFormat::Doc).unwrap();
+        let h = history(&mut items.iter());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let bound = if mode == BatchMode::Atomic {
+                h.atomic
+            } else {
+                h.total
+            };
+            let result = blank.batch(items, mode);
+            if mode == BatchMode::BestEffort && formatted && paras == 200 {
+                let plain = items
+                    .iter()
+                    .take_while(|i| i.kind.as_deref() != Some("table"));
+                assert_eq!(
+                    blank.batch(plain, mode).unwrap_err().code(),
+                    Code::LimitExceeded
+                );
+                assert_eq!(result.unwrap_err().code(), Code::LimitExceeded);
+            } else {
+                let real = result.unwrap().diagnostics().snapshot_bytes();
+                assert!(bound >= real, "{mode:?} {bound} < {real}");
+            }
+        }
+    }
+}
+
+#[test]
+fn history_bounds_cover_doc_fixtures() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data")];
+    let mut checked = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if !entry.file_type().unwrap().is_file() || path.extension().is_none_or(|e| e != "doc")
+            {
+                continue;
+            }
+            let Ok(dump) = open_bytes(std::fs::read(&path).unwrap()).and_then(|f| f.dump()) else {
+                continue;
+            };
+            let bound = history(&mut dump.items().iter());
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let done = blank.batch(dump.items(), mode);
+                let ceiling = if mode == BatchMode::Atomic {
+                    bound.atomic
+                } else {
+                    bound.total
+                };
+                let real = match done {
+                    Ok(done) => {
+                        let real = done.diagnostics().snapshot_bytes();
+                        if mode == BatchMode::BestEffort {
+                            assert!(bound.required_min <= real, "{path:?}");
+                        }
+                        real
+                    },
+                    Err(e) if e.code() == Code::LimitExceeded => {
+                        SemanticLimits::default().max_snapshot_bytes() + 1
+                    },
+                    Err(_) => continue,
+                };
+                assert!(ceiling >= real, "{path:?} {mode:?} {ceiling} < {real}");
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 100, "{checked} replays");
+}
