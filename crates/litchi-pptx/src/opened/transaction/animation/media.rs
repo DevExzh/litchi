@@ -591,13 +591,8 @@ impl Edit {
         }
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let scene = crate::shape::Scene::read(xml, shape_limits)?;
-        if scene.is_rewritten() {
-            return Err(refused(
-                "set_media_playback",
-                "media edits do not select markup-compatibility branches",
-            ));
-        }
-        let picture = scene.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&scene, xml)?;
+        let picture = targets.direct(scene.shape(key)?, "set_media_playback")?;
         let Some((summary, id)) = crate::media_parts::summary(picture)?.zip(picture.id()) else {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedTarget,

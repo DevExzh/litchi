@@ -404,14 +404,8 @@ pub(crate) fn stage_text_structure_with_limits(
     let operation = change.operation();
     validate(change, max_text_bytes)?;
     let original = crate::shape::Scene::read(xml, shape_limits)?;
-    if original.is_rewritten() {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            operation,
-            "text structure edits do not support markup-compatibility branch selection",
-        ));
-    }
-    let shape = original.at(body.shape().get())?;
+    let targets = crate::opened::mixed::Targets::new(&original, xml)?;
+    let shape = targets.direct(original.at(body.shape().get())?, operation)?;
     let span = shape.common().span()?.range(xml.len())?;
     crate::namespace::positions::check(
         xml,
@@ -505,7 +499,7 @@ pub(crate) fn stage_text_structure_with_limits(
     candidate.extend_from_slice(&replacement);
     candidate.extend_from_slice(&xml[span.end..]);
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;
-    if published.is_rewritten() || published.len() != original.len() {
+    if published.len() != original.len() {
         return Err(Error::Invalid(
             "opened-presentation text structure edit changed the semantic shape graph".into(),
         ));

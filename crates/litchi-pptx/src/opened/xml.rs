@@ -2556,11 +2556,7 @@ fn shape_removal_plan_with_limits(
 ) -> Result<(Range<usize>, BTreeSet<u32>, usize)> {
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
     if scene.is_rewritten() {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "remove_shape",
-            "shape removal does not support markup-compatibility branch selection",
-        ));
+        return super::mixed::removal(&scene, xml, key);
     }
     shape_removal_plan_in(&scene, xml, key)
 }
@@ -2618,11 +2614,17 @@ pub(crate) fn stage_shape_removal_from(
 ) -> Result<(Option<Vec<u8>>, usize)> {
     let original = crate::shape::Scene::read(xml, shape_limits)?;
     if original.is_rewritten() {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "remove_shape",
-            "the selected shape has no direct span in the source XML",
-        ));
+        let (span, ids, _) = super::mixed::removal(&original, xml, key)?;
+        let candidate = remove_selected(
+            xml,
+            &original,
+            &[span],
+            &ids,
+            max_output_bytes,
+            shape_limits,
+            reference,
+        )?;
+        return Ok((Some(candidate), 1));
     }
     let (span, removed_identities, _) = shape_removal_plan_in(&original, xml, key)?;
     super::removal_proof::validate_removal_source(xml, &original)?;
@@ -2662,9 +2664,7 @@ pub(super) fn remove_selected(
         max_output_bytes,
     )?;
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;
-    if published.is_rewritten()
-        || published.len().checked_add(removed_identities.len()) != Some(original.len())
-    {
+    if published.len().checked_add(removed_identities.len()) != Some(original.len()) {
         return Err(invalid(
             "opened-presentation shape removal changed the semantic shape graph",
         ));

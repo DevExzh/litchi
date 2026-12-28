@@ -208,7 +208,6 @@ impl Edit {
                         next
                     },
                     Change::Splice(batch) => {
-                        edit.refuse_enclosed("edit_direct_shapes")?;
                         let (xml, scene, shapes) =
                             batch.splice(bytes, limits, edit.source.max_output_bytes)?;
                         counts = Some((scene, shapes));

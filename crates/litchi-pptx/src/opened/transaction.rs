@@ -1346,7 +1346,7 @@ impl Edit {
         let owner = self.working.get_part(&selected.part_name)?;
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
-        let shape_id = next_shape_id(&scene, "text box")?;
+        let shape_id = next_shape_id(&scene, owner.blob(), "text box")?;
         let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
             self.semantic_limits().media_parts(),
@@ -1385,7 +1385,7 @@ impl Edit {
         ))?;
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
-        let id = next_shape_id(&crate::shape::Scene::read(xml, limits)?, "connector")?;
+        let id = next_shape_id(&crate::shape::Scene::read(xml, limits)?, xml, "connector")?;
         let conformance = crate::media_parts::edit_conformance(
             xml,
             self.semantic_limits().media_parts(),
@@ -1441,8 +1441,9 @@ impl Edit {
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, limits)?;
-        let target = scene.shape(shape.get())?;
-        if scene.is_rewritten() || !matches!(target, crate::shape::Shape::Connector(_)) {
+        let targets = super::mixed::Targets::new(&scene, xml)?;
+        let target = targets.direct(scene.shape(shape.get())?, "set_connector_connections")?;
+        if !matches!(target, crate::shape::Shape::Connector(_)) {
             return Err(invalid("expected an editable connector"));
         }
         for &(id, _) in sites.iter().flatten().flatten() {
@@ -1550,7 +1551,7 @@ impl Edit {
         let owner = self.working.get_part(&selected.part_name)?;
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
-        let shape_id = next_shape_id(&scene, "picture")?;
+        let shape_id = next_shape_id(&scene, owner.blob(), "picture")?;
         let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
             self.semantic_limits().media_parts(),
@@ -1960,7 +1961,7 @@ impl Edit {
         let owner = self.working.get_part(&selected.part_name)?;
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
-        let shape_id = next_shape_id(&scene, "table")?;
+        let shape_id = next_shape_id(&scene, owner.blob(), "table")?;
         let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
             self.semantic_limits().media_parts(),
@@ -2066,11 +2067,9 @@ impl Edit {
         let mut candidate = self.working.clone();
         crate::package::signature::refuse_signed_change(&candidate)?;
         let shape_limits = self.semantic_limits().shape();
-        let scene = crate::shape::Scene::read(
-            candidate.get_part(&selected.part_name)?.blob(),
-            shape_limits,
-        )?;
-        let shape_id = next_shape_id(&scene, "chart")?;
+        let xml = candidate.get_part(&selected.part_name)?.blob();
+        let scene = crate::shape::Scene::read(xml, shape_limits)?;
+        let shape_id = next_shape_id(&scene, xml, "chart")?;
         let (chart_stem, content_type, relationship_type) = if extended {
             (
                 "/ppt/charts/chartEx",
@@ -2984,7 +2983,7 @@ impl Edit {
         let selected = self.resolve_slide(slide)?;
         let owner = self.working.get_part(&selected.part_name)?;
         let scene = crate::shape::Scene::read(owner.blob(), self.semantic_limits().shape())?;
-        let shape_id = next_shape_id(&scene, label)?;
+        let shape_id = next_shape_id(&scene, owner.blob(), label)?;
         let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
             self.semantic_limits().media_parts(),
@@ -3186,6 +3185,10 @@ fn compact_changed_slides_with_limits(
         } else {
             Some(compaction_scene_with_limits(after.blob(), shape_limits)?)
         };
+        // Compaction would also serialize unselected branches.
+        if memchr::memmem::find(after_blob, b"AlternateContent").is_some() {
+            continue;
+        }
         let compacted = super::xml::compact_changed_slide_xml(after.blob())?;
         // Compaction that reproduces the staged bytes exactly needs no read
         // back. For a different payload, an exact root witness can prove the
@@ -3423,13 +3426,12 @@ fn chart_frame(
     )
 }
 
-pub(crate) fn next_shape_id(scene: &crate::shape::Scene<'_>, label: &str) -> Result<u32> {
-    if scene.is_rewritten() {
-        return Err(invalid(
-            "opened-presentation shape authoring refuses an MCE-rewritten scene",
-        ));
-    }
-    shape_id_floor(scene, scene.xml())?
+pub(crate) fn next_shape_id(
+    scene: &crate::shape::Scene<'_>,
+    xml: &[u8],
+    label: &str,
+) -> Result<u32> {
+    shape_id_floor(scene, xml)?
         .checked_add(1)
         .ok_or_else(|| invalid(format!("opened-presentation {label} shape ID overflow")))
 }
@@ -3751,11 +3753,7 @@ pub(crate) fn inserted_location(
     };
     let mut matches = scene.iter().filter(|shape| shape.id() == Some(id));
     let found = matches.next().ok_or_else(ambiguous)?;
-    if matches.next().is_some()
-        || scene.is_rewritten()
-        || found.common().parent_index().is_some()
-        || !kind.matches(found)
-    {
+    if matches.next().is_some() || found.common().parent_index().is_some() || !kind.matches(found) {
         return Err(ambiguous());
     }
     let ordinal = scene

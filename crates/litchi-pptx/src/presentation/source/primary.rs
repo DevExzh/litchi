@@ -2596,6 +2596,20 @@ impl Edit {
         } else {
             original
         };
+        // The durable grammar cannot prove arbitrary compatibility edits.
+        // Keep their exact in-memory inverse, as for drawing order changes.
+        use crate::presentation::transition::SlideMce;
+        if current.mce != SlideMce::Plain {
+            let operation = match surface {
+                SlideEditSurface::Append => "add_text_box",
+                SlideEditSurface::TextOrBounds(op) | SlideEditSurface::Local(op) => op,
+                SlideEditSurface::Expanded => "edit_slide",
+            };
+            if current.mce == SlideMce::ShapeTree || !matches!(prove(before), Ok(true)) {
+                return Ok(Some(previous.unwrap_or(operation)));
+            }
+            return Ok(previous);
+        }
         if prove(before)? {
             return Ok(previous);
         }

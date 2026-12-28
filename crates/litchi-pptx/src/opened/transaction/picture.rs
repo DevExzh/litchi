@@ -146,14 +146,8 @@ impl Edit {
         let xml = owner.blob();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, shape_limits)?;
-        if scene.is_rewritten() {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "set_picture_image",
-                "picture edits do not select markup-compatibility branches",
-            ));
-        }
-        let picture = scene.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&scene, xml)?;
+        let picture = targets.direct(scene.shape(key)?, "set_picture_image")?;
         if !matches!(picture, crate::shape::Shape::Picture(_)) {
             return Err(invalid("the selected shape is not a picture"));
         }
@@ -230,7 +224,10 @@ impl Edit {
             return Err(invalid("the picture image edit did not round-trip"));
         }
         // The published picture must display the new relationship.
-        let published = staged.shape(key)?.common().span()?.range(next.len())?;
+        let published = crate::opened::mixed::Targets::new(&staged, &next)?
+            .direct(staged.shape(key)?, "set_picture_image")?
+            .span()?
+            .range(next.len())?;
         let (tag, embed) = crate::opened::property_guard::picture_embed(&next, published)?;
         if unqualified_attribute(&next[tag.clone()], &embed).is_none_or(|(value, _, _)| {
             &next[tag.start + value.start..tag.start + value.end] != new_id.as_bytes()
@@ -287,14 +284,8 @@ impl Edit {
         let xml = owner.blob();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, shape_limits)?;
-        if scene.is_rewritten() {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "set_shape_description",
-                "shape edits do not select markup-compatibility branches",
-            ));
-        }
-        let target = scene.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&scene, xml)?;
+        let target = targets.direct(scene.shape(key)?, "set_shape_description")?;
         if target.description()?.as_deref() == description {
             return Ok(false);
         }
@@ -389,14 +380,8 @@ impl Edit {
         let xml = owner.blob();
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(xml, shape_limits)?;
-        if scene.is_rewritten() {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "set_shape_name",
-                "shape edits do not select markup-compatibility branches",
-            ));
-        }
-        let target = scene.shape(key)?;
+        let targets = crate::opened::mixed::Targets::new(&scene, xml)?;
+        let target = targets.direct(scene.shape(key)?, "set_shape_name")?;
         if target.name() == Some(name) {
             return Ok(false);
         }

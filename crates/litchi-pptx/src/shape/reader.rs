@@ -284,6 +284,18 @@ impl<'a> Scene<'a> {
         ))
     }
 
+    /// Index direct drawings on the original bytes after semantic admission.
+    pub(crate) fn physical_shapes<'s>(&self, xml: &'s [u8]) -> Result<Scene<'s>> {
+        let (records, strings, tolerance) = Scanner::new(xml, self.limits).scan(&mut 0)?;
+        Ok(Scene {
+            xml: Cow::Borrowed(xml),
+            records,
+            strings,
+            limits: self.limits,
+            tolerance,
+        })
+    }
+
     /// The finite limits this scene was read under. A successful read proves
     /// the owner XML is within them.
     pub(crate) const fn limits(&self) -> Limits {

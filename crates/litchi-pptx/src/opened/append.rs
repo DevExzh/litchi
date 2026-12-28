@@ -85,12 +85,13 @@ impl TextBoxCache {
             Some(index) => (index, true),
             None => {
                 let (scene, text_usage) = Scene::read_with_text_usage(xml, limits)?;
-                let next_id = super::next_shape_id(&scene, "text box")?;
+                let next_id = super::next_shape_id(&scene, xml, "text box")?;
                 let (conformance, media) =
                     media_parts::slide_conformance_usage(xml, media_parts::Limits::DEFAULT)?;
                 let last = scene
                     .roots()
                     .last()
+                    .filter(|_| !scene.is_rewritten())
                     .map(|shape| shape.span()?.range(xml.len()).map(|range| range.end))
                     .transpose()?;
                 let (offset, depth, decoder) =
