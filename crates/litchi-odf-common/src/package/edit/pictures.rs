@@ -17,6 +17,46 @@ use quick_xml::{NsReader, events::Event, name::ResolveResult};
 use soapberry_zip::RegeneratedEntry;
 use std::collections::HashSet;
 
+// Excel stores spreadsheet images under media/ when saving as ODS.
+fn picture_member(path: &str, mimetype: &str) -> bool {
+    path.starts_with("Pictures/")
+        || (path.starts_with("media/")
+            && matches!(
+                mimetype,
+                crate::constants::ODF_SPREADSHEET | crate::constants::ODF_SPREADSHEET_TEMPLATE
+            ))
+}
+
+impl OwnedPackage {
+    /// Find identical picture bytes or allocate an unused member name.
+    /// The flag is true when the picture is already in the package.
+    ///
+    /// # Errors
+    /// Returns an error if a candidate member cannot be read or the names are exhausted.
+    pub fn picture_path(
+        &self,
+        bytes: &[u8],
+        format: crate::media::authoring::Format,
+    ) -> Result<(String, bool)> {
+        use crate::media::authoring::allocate_picture_path;
+        let archive = self.package()?;
+        let manifest = archive.manifest();
+        for (path, entry) in &manifest.entries {
+            if picture_member(path, archive.mimetype())
+                && entry.media_type == format.media_type()
+                && archive.member_materialized_size(path)? == Some(bytes.len() as u64)
+                && archive.get_file(path)? == bytes
+            {
+                return Ok((path.clone(), true));
+            }
+        }
+        let path = allocate_picture_path(format.extension(), |path| {
+            archive.has_file(path) || manifest.entries.contains_key(path)
+        })?;
+        Ok((path, false))
+    }
+}
+
 /// Append raster images and their manifest entries to an ODF package.
 ///
 /// # Errors
@@ -106,11 +146,11 @@ pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
     }
     let source = OwnedPackage::from_bytes(bytes)?;
     let package = source.package()?;
-    let mut paths: Vec<_> = removed
+    let mut paths: HashSet<_> = removed
         .iter()
         .filter_map(|removed| resolve_package_path(removed).ok())
         .filter(|path| {
-            path.starts_with("Pictures/")
+            picture_member(path, package.mimetype())
                 && package.has_file(path)
                 && package
                     .manifest()
@@ -140,7 +180,7 @@ pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
                         .map_err(|_| malformed())?;
                     let href = value.split(['#', '?']).next().unwrap_or_default();
                     if let Ok(target) = resolve_package_path(&format!("{base}/{href}")) {
-                        paths.retain(|path| *path != target);
+                        paths.remove(&target);
                     }
                 }
                 Ok(false)
@@ -155,7 +195,7 @@ pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
     }
     drop_members(
         &source,
-        &|path| paths.iter().any(|p| p == path),
+        &|path| paths.contains(path),
         "cannot preserve package members while removing pictures",
     )
 }

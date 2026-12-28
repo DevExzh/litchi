@@ -2567,23 +2567,7 @@ impl Edit {
         spec: &crate::advanced::sheet_features::DrawingSpec,
         resource: Option<(Resource, Collision)>,
     ) -> FamilyResult<usize> {
-        let mut candidate = self.clone();
-        match (&spec.image, resource) {
-            (Some(path), Some((resource, collision))) if *path == resource.path => {
-                candidate.put_resource(resource, collision)?;
-            },
-            (None, None) => {},
-            _ => return invalid_family("ODS drawing image and resource disagree"),
-        }
-        let (bytes, position) = crate::advanced::sheet_features::add_drawing(
-            &candidate.candidate,
-            sheet,
-            spec,
-            candidate.before.limits.package_bytes,
-        )?;
-        candidate.stage_spliced("drawing.add", &spec.name, bytes)?;
-        *self = candidate;
-        Ok(position)
+        self.add_sheet_drawing_at(sheet, spec, resource, &Default::default())
     }
 
     /// Change the frame, end cell, name or alternative text of the drawing
@@ -2600,12 +2584,16 @@ impl Edit {
         index: usize,
         change: &crate::advanced::sheet_features::DrawingChange,
     ) -> FamilyResult<()> {
+        if change.end_cell.is_some() && !self.package.standard_drawing_prefixes() {
+            return Err(crate::advanced::sheet_features::drawing::unsupported_prefixes().into());
+        }
         let bytes = crate::advanced::sheet_features::set_drawing(
             &self.candidate,
             sheet,
-            kind,
-            index,
+            (kind, index),
             change,
+            &Default::default(),
+            self.package.standard_drawing_prefixes(),
             self.before.limits.package_bytes,
         )?;
         self.stage_spliced_family("drawing.set", sheet, bytes)
@@ -2623,24 +2611,29 @@ impl Edit {
         kind: crate::advanced::sheet_features::DrawingKind,
         index: usize,
     ) -> FamilyResult<()> {
-        let mut candidate = self.clone();
-        let (bytes, image) = crate::advanced::sheet_features::remove_drawing(
-            &candidate.candidate,
+        let (bytes, images, standard) = crate::advanced::sheet_features::remove_drawing(
+            &self.candidate,
             sheet,
             kind,
             index,
-            candidate.before.limits.package_bytes,
+            self.package.standard_drawing_prefixes(),
+            self.before.limits.package_bytes,
         )?;
-        candidate.stage_spliced("drawing.remove", sheet, bytes)?;
-        if let Some(path) = image
-            && !path.contains("://")
-            && candidate.package.package().has_file(&path)?
-            && refuse_referenced_removal(&candidate.package, &path).is_ok()
-        {
-            candidate.remove_resource(&path)?;
+        if !standard {
+            let mut candidate = self.clone();
+            candidate.stage_spliced("drawing.remove", sheet, bytes)?;
+            if let Some(path) = images.first()
+                && !path.contains("://")
+                && candidate.package.package().has_file(path)?
+                && refuse_referenced_removal(&candidate.package, path).is_ok()
+            {
+                candidate.remove_resource(path)?;
+            }
+            *self = candidate;
+            return Ok(());
         }
-        *self = candidate;
-        Ok(())
+        let bytes = litchi_odf_common::package::edit::prune_pictures(bytes, &images)?;
+        self.stage_structure("drawing.remove", sheet, bytes)
     }
 
     /// Replace or remove the typed sparkline-group catalog of one sheet.
