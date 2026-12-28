@@ -65,7 +65,6 @@ impl Writer<'_, '_, '_> {
             shape.kind,
             ShapeKind::Opaque {
                 what: Opaque::Media,
-                payload: Some(_),
                 ..
             }
         );
@@ -73,7 +72,7 @@ impl Writer<'_, '_, '_> {
             !flattened && matches!(shape.kind, ShapeKind::Group { .. } | ShapeKind::Table(_));
         for (lost, name) in [
             (
-                !has_frame && shape.name.as_ref().is_some_and(|s| !s.is_empty()),
+                !has_frame && !media && shape.name.as_ref().is_some_and(|s| !s.is_empty()),
                 "name",
             ),
             (
@@ -103,7 +102,15 @@ impl Writer<'_, '_, '_> {
                 },
             )?;
         }
-        if shape.click.is_some()
+        if media && let Some(link) = &shape.click {
+            // The PPT frame needs the media action to play on click.
+            let name = shape.name.as_deref().unwrap_or("media");
+            self.recorder.unmapped(
+                Category::Media,
+                location,
+                &format!("{name} (click action {link:?})"),
+            )?;
+        } else if shape.click.is_some()
             && (flattened || matches!(shape.kind, ShapeKind::Chart(_) | ShapeKind::Opaque { .. }))
         {
             self.recorder

@@ -1202,6 +1202,11 @@ impl Writer<'_, '_, '_> {
                         sounds::Frame {
                             slide,
                             rect: frame,
+                            name_location: shape
+                                .name
+                                .as_ref()
+                                .is_some_and(|s| !s.is_empty())
+                                .then_some(location),
                             hidden: shape.hidden,
                             position: self.builder.media_position(slide).map_err(write_error)?,
                             preview,

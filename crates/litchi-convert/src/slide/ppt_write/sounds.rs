@@ -29,6 +29,7 @@ struct Resource<'a> {
 pub(super) struct Frame {
     pub slide: usize,
     pub rect: Xfrm,
+    pub name_location: Option<Location>,
     pub preview: Option<PictureId>,
     pub hidden: bool,
     pub position: litchi_ppt::writer::MediaPosition,
@@ -241,6 +242,10 @@ impl<'a> Sounds<'a> {
                 .place_last_media(frame.slide, frame.position, frame.preview, frame.hidden)
                 .map_err(write_error)?;
             recorder.converted(Category::Media, 1);
+            // A rejected frame already has its own named media finding.
+            if let Some(location) = frame.name_location {
+                recorder.unmapped(Category::Shapes, location, "media frame name")?;
+            }
         }
         Ok(())
     }
