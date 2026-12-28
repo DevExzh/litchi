@@ -15,6 +15,12 @@ pub(super) fn order(assignments: &mut [Assignment<'_>]) {
             0
         } else if a.setter().paragraph_run() {
             1
+        } else if let super::Setter::ParagraphFrame(field) = a.setter()
+            && a.value.is_null()
+        {
+            // Finish additions before clearing the last attribute, and
+            // remove a drop cap before clearing the wrapping it requires.
+            3 + u8::from(field == super::super::setters::frame::Field::Wrap)
         } else {
             2
         }

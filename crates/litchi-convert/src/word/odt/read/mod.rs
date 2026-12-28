@@ -250,6 +250,7 @@ struct Reader<'a, 'r, 'o> {
     budget: Budget,
     spaces: usize,
     grid_columns: usize,
+    mixed_widths: bool,
     story: Story,
     paragraph: usize,
 }
@@ -350,6 +351,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             budget: Budget::new(FileFormat::Odt),
             spaces: 0,
             grid_columns: 0,
+            mixed_widths: false,
             story: Story::Main,
             paragraph: 0,
         }

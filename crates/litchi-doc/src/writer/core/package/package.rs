@@ -4,6 +4,7 @@ use crate::encryption::encrypt_document_streams_for_write;
 use crate::sprm_operations::{SPRM_C_PIC_LOCATION, SPRM_P_HUGE_PAPX};
 use crate::writer::fib::FibBuilder;
 use crate::writer::font_table::FontTableBuilder;
+use crate::writer::footnotes::{Reference, ReferenceId};
 use crate::writer::piece_table::{Piece, PieceTableBuilder};
 use litchi_cfb::writer::OleWriter;
 use litchi_ole_common::property_set::summary_properties::Streams;
@@ -12,9 +13,9 @@ use std::io::Cursor;
 use super::super::{
     codec,
     model::{
-        Builder, CharacterFormatting, FloatingAnchorKind, HeaderFooterBlockData, MainReferenceKind,
-        TextStream, VBA_PROJECT_STORAGE_NAME, WORD_DOCUMENT_CLSID, WriteError, WriterShape,
-        contains_field_character, pack_dttm, utf16_code_unit_len, utf16_units,
+        Builder, FloatingAnchorKind, HeaderFooterBlockData, TextStream, VBA_PROJECT_STORAGE_NAME,
+        WORD_DOCUMENT_CLSID, WriteError, WriterShape, contains_field_character, pack_dttm,
+        utf16_code_unit_len, utf16_units,
     },
 };
 
@@ -254,8 +255,12 @@ impl Builder {
             .footnotes
             .iter()
             .chain(&self.endnotes)
-            .map(|note| note.text.as_str())
-            .chain(self.comments.iter().map(|comment| comment.text.as_str()))
+            .map(|note| note.entry.text.as_str())
+            .chain(
+                self.comments
+                    .iter()
+                    .map(|(comment, _)| comment.text.as_str()),
+            )
             .chain(
                 self.shapes
                     .iter()
@@ -347,25 +352,33 @@ impl Builder {
         let text_fc_start = text_start as u32;
         let fc_min: u32 = text_fc_start;
 
-        // Build one sorted list for all main-story reference characters.
-        let mut main_refs: Vec<(u32, MainReferenceKind, usize)> = Vec::new();
-        for (idx, entry) in self.footnotes.iter().enumerate() {
-            main_refs.push((entry.ref_position, MainReferenceKind::Footnote, idx));
+        // Only legacy builder entries use position-based injection. Converted
+        // paragraphs carry their own references, including inside tables.
+        let mut main_refs = Vec::new();
+        for (index, note) in self.footnotes.iter().enumerate() {
+            if note.reference.is_none() {
+                main_refs.push((
+                    note.entry.ref_position,
+                    Reference(ReferenceId::Footnote(index)),
+                ));
+            }
         }
-        for (idx, entry) in self.endnotes.iter().enumerate() {
-            main_refs.push((entry.ref_position, MainReferenceKind::Endnote, idx));
+        for (index, note) in self.endnotes.iter().enumerate() {
+            if note.reference.is_none() {
+                main_refs.push((
+                    note.entry.ref_position,
+                    Reference(ReferenceId::Endnote(index)),
+                ));
+            }
         }
-        for (idx, entry) in self.comments.iter().enumerate() {
-            main_refs.push((entry.ref_position, MainReferenceKind::Comment, idx));
+        for (index, (comment, end)) in self.comments.iter().enumerate() {
+            if end.is_none() {
+                main_refs.push((comment.ref_position, Reference(ReferenceId::Comment(index))));
+            }
         }
         main_refs.sort_by_key(|reference| reference.0);
-
+        let mut main_refs = main_refs.into_iter().peekable();
         let mut field_char_cps: Vec<(u32, u16)> = Vec::new();
-        let mut footnote_actual_cps: Vec<(usize, u32)> = Vec::new();
-        let mut endnote_actual_cps: Vec<(usize, u32)> = Vec::new();
-        let mut comment_actual_cps: Vec<(usize, u32)> = Vec::new();
-        let mut reference_inject_idx: usize = 0;
-
         let mut next_flow_table = 0usize;
         for (paragraph_index, paragraph) in self.paragraphs.iter().enumerate() {
             while let Some(&(anchor, table)) = self.flow_tables.get(next_flow_table)
@@ -389,7 +402,22 @@ impl Builder {
             let fc_para_start = text_fc_start + text_stream.text_len() as u32;
             let mut para_chars: u32 = 0;
             let mut last_run_index_for_para: Option<usize> = None;
-            for run in &paragraph.runs {
+            let mut note_end = None;
+            for item in paragraph.items() {
+                let run = match item {
+                    super::super::model::Item::Run(run) => run,
+                    super::super::model::Item::Reference(reference) => {
+                        note_end = self.write_reference(
+                            reference,
+                            text_fc_start,
+                            &mut text_stream,
+                            &mut chpx_entries,
+                            &mut font_builder,
+                        )?;
+                        para_chars += 1;
+                        continue;
+                    },
+                };
                 let run_fc_start = text_fc_start + text_stream.text_len() as u32;
                 let run_text = &run.text;
                 let run_len_chars = utf16_code_unit_len(run_text)?;
@@ -470,46 +498,28 @@ impl Builder {
                 last_run_index_for_para = Some(chpx_entries.len() - 1);
             }
 
-            while reference_inject_idx < main_refs.len() {
-                let (ref_cp, kind, entry_idx) = main_refs[reference_inject_idx];
-                if ref_cp <= current_cp + para_chars {
-                    let actual_cp = current_cp + para_chars;
-                    let fc_ref = text_fc_start + text_stream.text_len() as u32;
-                    let marker = match kind {
-                        MainReferenceKind::Footnote | MainReferenceKind::Endnote => 0x0002u16,
-                        MainReferenceKind::Comment => 0x0005u16,
-                    };
-                    text_stream.extend_from_slice(&marker.to_le_bytes());
-                    let fc_ref_end = fc_ref + 2;
-                    let ref_grpprl = codec::build_chpx_grpprl(
-                        &CharacterFormatting {
-                            special: Some(true),
-                            ..Default::default()
-                        },
+            while let Some((_, reference)) =
+                main_refs.next_if(|(cp, _)| *cp <= current_cp + para_chars)
+            {
+                note_end = self
+                    .write_reference(
+                        reference,
+                        text_fc_start,
+                        &mut text_stream,
+                        &mut chpx_entries,
                         &mut font_builder,
-                    )?;
-                    chpx_entries.push((fc_ref, fc_ref_end, ref_grpprl));
-                    para_chars += 1;
-                    last_run_index_for_para = Some(chpx_entries.len() - 1);
-                    match kind {
-                        MainReferenceKind::Footnote => {
-                            footnote_actual_cps.push((entry_idx, actual_cp));
-                        },
-                        MainReferenceKind::Endnote => {
-                            endnote_actual_cps.push((entry_idx, actual_cp));
-                        },
-                        MainReferenceKind::Comment => {
-                            comment_actual_cps.push((entry_idx, actual_cp));
-                        },
-                    }
-                    reference_inject_idx += 1;
-                } else {
-                    break;
-                }
+                    )?
+                    .or(note_end);
+                para_chars += 1;
             }
 
             text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
-            if let Some(last_idx) = last_run_index_for_para {
+            // A citation belongs to the preceding character only. Extending
+            // its CHPX would turn the paragraph mark into a special character.
+            if let Some(end) = note_end {
+                let fc_end = text_fc_start + text_stream.text_len() as u32;
+                chpx_entries.push((fc_end - 2, fc_end, end.encode(false, &mut font_builder)?));
+            } else if let Some(last_idx) = last_run_index_for_para {
                 chpx_entries[last_idx].1 += 2;
             }
             let fc_para_end = text_fc_start + text_stream.text_len() as u32;
@@ -569,16 +579,15 @@ impl Builder {
         let text_length = current_cp;
         let last_body_papx = papx_entries.last().map(|entry| entry.2.clone());
 
-        footnote_actual_cps.sort_by_key(|&(idx, _)| idx);
-        endnote_actual_cps.sort_by_key(|&(idx, _)| idx);
+        let footnotes = std::mem::take(&mut text_stream.footnotes);
+        let endnotes = std::mem::take(&mut text_stream.endnotes);
+        let mut comment_actual_cps = std::mem::take(&mut text_stream.comments);
         comment_actual_cps.sort_by_key(|&(idx, _)| idx);
-        let ftn_ref_cps: Vec<u32> = footnote_actual_cps.iter().map(|&(_, cp)| cp).collect();
-        let edn_ref_cps: Vec<u32> = endnote_actual_cps.iter().map(|&(_, cp)| cp).collect();
         let comment_ref_cps: Vec<u32> = comment_actual_cps.iter().map(|&(_, cp)| cp).collect();
 
         let footnote_plcfs = Self::build_note_story(
             &self.footnotes,
-            &ftn_ref_cps,
+            &footnotes,
             text_length,
             text_fc_start,
             &mut text_stream,
@@ -636,7 +645,7 @@ impl Builder {
 
         let endnote_plcfs = Self::build_note_story(
             &self.endnotes,
-            &edn_ref_cps,
+            &endnotes,
             text_length,
             text_fc_start,
             &mut text_stream,
@@ -1304,6 +1313,18 @@ impl Builder {
             )?;
             fib.set_dgg_info(table_offset, dgg_info.len() as u32);
             table_stream.extend_from_slice(&dgg_info);
+            fib.append_textbox_breaks(
+                &mut table_stream,
+                crate::TextBoxBreakKind::Main,
+                &txbx_start_cps,
+                ccp_txbx,
+            );
+            fib.append_textbox_breaks(
+                &mut table_stream,
+                crate::TextBoxBreakKind::Header,
+                &hdr_txbx_start_cps,
+                ccp_hdr_txbx,
+            );
         }
 
         // Set FibBase fields

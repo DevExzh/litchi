@@ -800,6 +800,14 @@ impl<'f> Inspect<'f> for Nav<'f> {
         props::format(node)
     }
 
+    fn prop<'n>(
+        &'n self,
+        node: &'n Node<'f>,
+        index: usize,
+    ) -> Result<Option<crate::node::Value<'n>>> {
+        props::property(node, index)
+    }
+
     fn write_step(
         &self,
         node: &Node<'f>,

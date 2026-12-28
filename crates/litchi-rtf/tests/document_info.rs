@@ -170,3 +170,166 @@ fn preserves_libreoffice_zero_timestamp_sentinels() {
     assert_eq!(reparsed.info().revision_timestamp, Some(revision));
     assert_eq!(reparsed.info().print_timestamp, Some(printed));
 }
+
+#[test]
+fn unicode_alternatives_cover_every_information_string_and_splice_the_wrapper() {
+    use litchi_rtf::{Package, edit::InfoText};
+    let members = [
+        ("title", InfoText::Title),
+        ("subject", InfoText::Subject),
+        ("author", InfoText::Author),
+        ("manager", InfoText::Manager),
+        ("company", InfoText::Company),
+        ("operator", InfoText::Operator),
+        ("category", InfoText::Category),
+        ("keywords", InfoText::Keywords),
+        ("comment", InfoText::Comment),
+        ("doccomm", InfoText::DocumentComment),
+        ("hlinkbase", InfoText::HyperlinkBase),
+    ];
+    let unknown = r"{\*\extra{\upr{\title hidden}{\*\ud{\title still hidden}}}}";
+    let mut source = format!(r"{{\rtf1\ansi{{\info{unknown}");
+    let mut cleared = source.clone();
+    cleared.push_str(r"}Body\par}");
+    for (key, _) in members {
+        let star = if matches!(key, "manager" | "company" | "category" | "hlinkbase") {
+            r"\*"
+        } else {
+            ""
+        };
+        source.push_str(&format!(r"{{\upr{{{star}\{key} ?}}{{\*\ud\uc0{{{star}\{key} \u945 x{{\uc1\u20013 ?}}\u946 y}}}}}}"));
+    }
+    source.push_str(r"}Body\par}");
+    let file = Package::parse(&source).unwrap();
+    let info = file.info();
+    for member in [
+        &info.title,
+        &info.subject,
+        &info.author,
+        &info.manager,
+        &info.company,
+        &info.operator,
+        &info.category,
+        &info.keywords,
+        &info.comment,
+        &info.document_comment,
+        &info.hyperlink_base,
+    ] {
+        assert_eq!(member.as_deref(), Some("αx中βy"));
+    }
+    let mut edit = file.edit_info();
+    for (_, key) in members {
+        edit.set_text(key, None).unwrap();
+    }
+    assert_eq!(
+        edit.commit().unwrap().package().to_bytes().unwrap(),
+        cleared.as_bytes()
+    );
+}
+
+#[test]
+fn missing_or_broken_unicode_destinations_fall_back_without_leaking_state() {
+    use litchi_rtf::{Package, edit::InfoText};
+    for ud in [
+        "",
+        r"{\*\other{\title wrong}}",
+        r"{\*\ud}",
+        r"{\*\ud{\author wrong}}",
+        r"{\*\ud{\title \u-10179?}}",
+    ] {
+        let source = format!(
+            r"{{\rtf1\ansi{{\info{{\upr{{\title Fallback}}{ud}}}{{\author \u321?}}}}Body\par}}"
+        );
+        let file = Package::parse(&source).unwrap();
+        assert_eq!(file.info().title.as_deref(), Some("Fallback"), "{ud}");
+        assert_eq!(file.info().author.as_deref(), Some("Ł"));
+        let mut edit = file.edit_info();
+        edit.set_text(InfoText::Title, Some("New")).unwrap();
+        assert_eq!(
+            edit.commit().unwrap().package().to_bytes().unwrap(),
+            br"{\rtf1\ansi{\info{\title New}{\author \u321?}}Body\par}"
+        );
+    }
+}
+
+#[test]
+fn a_newer_plain_value_can_follow_a_wrapped_property() {
+    use litchi_rtf::{Package, edit::InfoText};
+    let file=Package::parse(r"{\rtf1{\info{\upr{\title ?}{\*\ud{\title \u321?}}}{\title New}{\*\other{\title keep}}}Body}").unwrap();
+    assert_eq!(file.info().title.as_deref(), Some("New"));
+    let mut edit = file.edit_info();
+    edit.set_text(InfoText::Title, None).unwrap();
+    assert_eq!(
+        edit.commit().unwrap().package().to_bytes().unwrap(),
+        br"{\rtf1{\info{\*\other{\title keep}}}Body}"
+    );
+}
+
+#[test]
+fn nested_alternates_keep_fallback_counts_local_and_skip_unknown_destinations() {
+    use litchi_rtf::{Package, edit::InfoText};
+    let source = concat!(
+        r"{\rtf1\ansi{\info{\title Before {\upr{?}{\*\ud\uc0\u945}} after}",
+        r"{\*\upr{\*\company ?}{\*\ud\uc0{\*\company \u321 x{\*\unknown ignored}}}}",
+        r"{\upr{\author ?}{\*\ud{\author \u945?}}}{\upr{\author ?}{\*\ud{\author \u946?}}}",
+        r"{\*\hidden{\upr{\author ignored}{\*\ud{\author hidden}}}}}\pard \u947?\par}"
+    );
+    let file = Package::parse(source).unwrap();
+    assert_eq!(file.info().title.as_deref(), Some("Before α after"));
+    assert_eq!(file.info().company.as_deref(), Some("Łx"));
+    assert_eq!(file.info().author.as_deref(), Some("β"));
+    assert_eq!(file.text(), "γ\n");
+    let mut edit = file.edit_info();
+    edit.set_text(InfoText::Author, Some("Z")).unwrap();
+    assert_eq!(
+        edit.commit().unwrap().package().to_bytes().unwrap(),
+        source
+            .replace(
+                r"{\upr{\author ?}{\*\ud{\author \u945?}}}{\upr{\author ?}{\*\ud{\author \u946?}}}",
+                r"{\author Z}"
+            )
+            .as_bytes()
+    );
+}
+
+#[test]
+fn producer_line_breaks_between_alternatives() {
+    let word = include_bytes!("../../../test-data/rtf/document-info/word.rtf");
+    let file = litchi_rtf::Package::from_bytes(word).unwrap();
+    assert_eq!(file.info().title.as_deref(), Some("aα中😀"));
+}
+
+#[test]
+fn extra_groups_around_destinations_do_not_hide_the_member_or_its_source_span() {
+    use litchi_rtf::{Package, edit::InfoText};
+    for (branches, expected) in [
+        (
+            r"{\title fallback}{\*\ud{\*\extra{\title hidden}}{\title \u945?}}",
+            "α",
+        ),
+        (r"{{\title fallback}}{\*\ud{{\title \u945?}}}", "α"),
+        (
+            r"{{\*\extra{\author hidden}}{\title fallback}}{\*\ud\uc0{{\*\extra ignore}{\title \u945 x}}}",
+            "αx",
+        ),
+        (
+            r"{{\*\extra{\title hidden}}{\title fallback}}{\*\ud{\subject wrong}}",
+            "fallback",
+        ),
+    ] {
+        let source =
+            format!(r"{{\rtf1{{\info{{\upr{branches}}}{{\*\extra{{\title keep}}}}}}Body}}");
+        let file = Package::parse(&source).unwrap();
+        assert_eq!(file.info().title.as_deref(), Some(expected), "{branches}");
+        assert!(file.info().author.is_none());
+        for (value, replacement) in [(None, ""), (Some("New"), r"{\title New}")] {
+            let mut edit = file.edit_info();
+            edit.set_text(InfoText::Title, value).unwrap();
+            let expected = source.replace(&format!(r"{{\upr{branches}}}"), replacement);
+            assert_eq!(
+                edit.commit().unwrap().package().to_bytes().unwrap(),
+                expected.as_bytes()
+            );
+        }
+    }
+}
