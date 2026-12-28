@@ -546,6 +546,10 @@ the master page of the selected style. Dumps warn when the page style or
 page number restart cannot be preserved. ODT cannot put a hard break in
 the middle of a run.
 
+When an element rebinds a namespace prefix or introduces a local alias
+for a break or comment namespace, use the existing `pageBreakBefore` flag.
+The extended break commands are unavailable in these documents.
+
 ### Comments
 
 Add a `comment` under a paragraph and edit it at a path such as

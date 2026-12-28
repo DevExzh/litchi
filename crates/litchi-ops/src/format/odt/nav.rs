@@ -359,7 +359,7 @@ impl<'f> Nav<'f> {
                 let Some(p) = body.node(id) else {
                     return Ok(Lookup::Missing);
                 };
-                let positions = super::write::breaks::positions(p);
+                let positions = super::write::breaks::positions(p, self.writing);
                 let Some(index) = pick(select, positions.iter().flatten().count()) else {
                     return Ok(Lookup::NotApplicable);
                 };

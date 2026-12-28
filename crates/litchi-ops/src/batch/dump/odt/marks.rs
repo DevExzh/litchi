@@ -200,8 +200,12 @@ pub(in crate::batch::dump) fn defer_break(
     if edge.is_none() && !page {
         return;
     }
+    let leaf = node.as_odt().and_then(|n| n.leaf());
+    if leaf.is_some_and(|p| p.body().has_rebound_prefixes()) {
+        return;
+    }
     let mut inferred = false;
-    let explicit = node.as_odt().and_then(|n| n.leaf()).and_then(|p| {
+    let explicit = leaf.and_then(|p| {
         let style = p.formatting_style(&p.style_name()?)?;
         let paragraph = style.resolved_properties().0;
         if paragraph.has_page_transition() {

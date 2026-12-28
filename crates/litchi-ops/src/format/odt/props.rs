@@ -514,7 +514,17 @@ fn styled_value<'a>(
             let paragraph = groups
                 .paragraph
                 .get_or_insert_with(|| read_paragraph(style));
-            return paragraph_value(paragraph, index);
+            if index == 10
+                && paragraph.page_break_before() != paragraph.explicit_page_break_before()
+                && leaf.node.body().has_rebound_prefixes()
+            {
+                return paragraph.explicit_page_break_before().map(Value::Bool);
+            }
+            let value = paragraph_value(paragraph, index)?;
+            if matches!(index, 47 | 48) && leaf.node.body().has_rebound_prefixes() {
+                return None;
+            }
+            return Some(value);
         },
         _ => return None,
     };

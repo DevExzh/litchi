@@ -14,7 +14,7 @@ static TYPES: Tokens = Tokens::new(
 pub(in crate::format::odt) static HARD: Tokens =
     Tokens::new("paragraph break", &["page", "column"], &[]);
 
-pub(in crate::format::odt) fn positions(parent: LeafNode<'_>) -> [Option<Part>; 2] {
+pub(in crate::format::odt) fn positions(parent: LeafNode<'_>, writing: bool) -> [Option<Part>; 2] {
     let mut result = [None; 2];
     if let Some(style) = parent
         .style_name()
@@ -23,11 +23,25 @@ pub(in crate::format::odt) fn positions(parent: LeafNode<'_>) -> [Option<Part>; 
         let paragraph = style.resolved_properties().0;
         for (slot, after) in result.iter_mut().zip([false, true]) {
             if let Some(column) = paragraph.column_break(after) {
+                if !writing && parent.body().has_rebound_prefixes() {
+                    return [None; 2];
+                }
                 *slot = Some(Part::Break(parent.id(), after, column));
             }
         }
     }
     result
+}
+
+pub(super) fn check(body: litchi_odt::body::Body<'_>, props: &Props<'_>) -> Result<()> {
+    if body.has_rebound_prefixes() {
+        let name = props
+            .iter()
+            .next()
+            .map_or("pagebreak", |(key, _)| key.as_str());
+        return Err(super::comment::rebound(name));
+    }
+    Ok(())
 }
 
 fn parse(props: &Props<'_>, add: bool) -> Result<bool> {
@@ -91,6 +105,7 @@ pub(super) fn add(
     node: &super::NewNode<'_>,
     limits: &super::SemanticLimits,
 ) -> Result<(super::Commit, super::Path<'static>)> {
+    check(file.body()?, node.props())?;
     let column = parse(node.props(), true)?;
     let after = match node.placement() {
         None | Some(super::Placement::End | super::Placement::Into(_, None)) => true,

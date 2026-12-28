@@ -165,6 +165,9 @@ impl<'a> Assignments<'a> {
         body: litchi_odt::body::Body<'_>,
     ) -> Result<bool> {
         let (supplied, value) = assignment;
+        if matches!(index, 47 | 48) && body.has_rebound_prefixes() {
+            return Err(super::comment::rebound(supplied));
+        }
         let before = self.seen;
         check(&mut self.seen, index, value, supplied)?;
         if matches!(index, 42..=44 | 46) {
@@ -180,7 +183,9 @@ impl<'a> Assignments<'a> {
             }
             return Ok(true);
         }
-        if !matches!(index, 1 | 10 | 11 | 26..=41 | 47 | 48) {
+        if !matches!(index, 1 | 10 | 11 | 26..=41 | 47 | 48)
+            || index == 10 && body.has_rebound_prefixes()
+        {
             return Ok(false);
         }
         staged.reads_paragraph = true;

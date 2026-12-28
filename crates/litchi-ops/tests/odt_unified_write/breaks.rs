@@ -239,3 +239,55 @@ fn extra_breaks_give_way_to_existing_settings_at_the_item_limit() {
     assert_eq!(copy.query("break").unwrap().count(), 0);
     check(&copy, "/", &[("docDefaults.fontSize", "14pt")]);
 }
+
+#[test]
+fn break_changes_require_stable_namespace_prefixes() {
+    use super::comment_namespaces::refused;
+    use litchi_ops::{
+        ItemResult,
+        batch::{Options, Unsupported},
+    };
+    let source = document(
+        r#"<style:style style:name="A" style:family="paragraph" style:master-page-name="M"><style:paragraph-properties fo:break-after="page"/></style:style>"#,
+        r#"<text:p xmlns:office="urn:foreign">a</text:p><text:p text:style-name="A">b</text:p>"#,
+    );
+    for key in ["BreakBefore", "bReAkAfter"] {
+        let props = [("text", "changed"), (key, "column")];
+        for item in [set(P, &props), add("/body", "p", &props)] {
+            refused(&source, item.clone(), key);
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                let commit = source
+                    .batch_with(std::slice::from_ref(&item), &opts)
+                    .unwrap();
+                let ItemResult::Applied(result) = &commit.value()[0] else {
+                    panic!("{key}")
+                };
+                assert_eq!(result.warnings[0].property_wire(), Some(key));
+                let target = if item.command == "set" {
+                    P
+                } else {
+                    "/body/p[3]"
+                };
+                check(commit.file(), target, &[("text", "changed")]);
+            }
+        }
+    }
+    refused(&source, add(P, "pagebreak", &[]), "pagebreak");
+    refused(&source, add(P, "pagebreak", &[("TyPe", "page")]), "TyPe");
+    refused(
+        &source,
+        set(SECOND, &[("BreakType", "column")]),
+        "BreakType",
+    );
+    assert_eq!(source.query("break").unwrap().count(), 0);
+    assert!(prop(&source, "/body/p[2]", "breakAfter").is_none());
+    let changed = apply(&source, &[set(P, &[("pageBreakBefore", "true")])]);
+    check(&changed, P, &[("pageBreakBefore", "true")]);
+    let replayed = apply(
+        &create(FileFormat::Odt).unwrap(),
+        changed.dump().unwrap().items(),
+    );
+    check(&replayed, P, &[("pageBreakBefore", "true")]);
+    assert!(prop(&replayed, "/body/p[2]", "breakAfter").is_none());
+}

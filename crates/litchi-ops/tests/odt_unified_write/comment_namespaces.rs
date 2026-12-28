@@ -23,7 +23,7 @@ fn source(body: &str) -> File {
     open_bytes(xml.replace("<office:document ", &format!(r#"<office:document xmlns:loext="{EXT}" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:x="urn:one" "#)).into_bytes()).unwrap()
 }
 
-fn refused(file: &File, item: BatchItem<'_>, name: &str) {
+pub(super) fn refused(file: &File, item: BatchItem<'_>, name: &str) {
     let original = file.to_bytes().unwrap();
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let error = match file.batch(std::slice::from_ref(&item), mode) {

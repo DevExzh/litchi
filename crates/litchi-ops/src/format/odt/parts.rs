@@ -333,7 +333,7 @@ pub(super) fn children<'f>(parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Ve
             if wants(Kind::Break)
                 && let Some(p) = body.node(id)
             {
-                for (i, part) in super::write::breaks::positions(p)
+                for (i, part) in super::write::breaks::positions(p, false)
                     .into_iter()
                     .flatten()
                     .enumerate()
