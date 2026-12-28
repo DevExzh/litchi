@@ -15,6 +15,8 @@ struct Group {
 pub(super) struct Charts {
     groups: Vec<Group>,
     markup: usize,
+    #[cfg(feature = "xlsx")]
+    pub(super) modes: Option<super::trial::Modes>,
 }
 
 #[cfg(any(feature = "xlsb", feature = "xlsx"))]
@@ -56,7 +58,7 @@ impl Charts {
         }
         #[cfg(feature = "xlsx")]
         if out.format == super::FileFormat::Xlsx {
-            Self::extend(out, base);
+            self.extend(out, base);
         }
         let mut room = out.items.len() - base;
         for Group {
@@ -82,7 +84,7 @@ impl Charts {
     }
 
     #[cfg(feature = "xlsx")]
-    fn extend(out: &mut Out, base: usize) {
+    fn extend(&self, out: &mut Out, base: usize) {
         let keep = out.items.len() - base;
         if keep == 0
             || out.items.len() <= crate::transaction::SemanticLimits::default().max_operations()
@@ -90,8 +92,9 @@ impl Charts {
         {
             return;
         }
+        let modes = self.modes.unwrap_or(super::trial::Modes::Both);
         Self::try_prefix(out, base, &mut |plan| {
-            super::trial::accepts(plan.format, &plan.items)
+            modes.accepts(plan.format, &plan.items)
         });
     }
 
