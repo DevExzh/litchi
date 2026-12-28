@@ -316,12 +316,12 @@ fn fresh_doc_writer_text_paths_match_the_pinned_goldens() {
         (
             "notes_and_comments",
             notes_and_comments,
-            "b9130cef43e9eddd311214782e2a2e19ab3c6271f246cdc0b9f0396621aa4b0b",
+            "4ce8230539f8b42b9ead8a494e3aab9dea1de992d4ca1ea9dc5f3ecb171894a9",
         ),
         (
             "text_boxes",
             text_boxes,
-            "7f679bacf98a8c8800fe258170eccc7516595045dfe026fb527cf90ddc8ed9d8",
+            "dcdfa581bca36c08fdfe39d11ceca400f35a6a823c8b3ebfd67b2ea5f580bbde",
         ),
         (
             "glossary_document",

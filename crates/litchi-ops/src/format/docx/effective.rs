@@ -45,7 +45,7 @@ impl Node<'_> {
     fn read_format(&self, resolve: bool) -> Result<Format<'_>> {
         let owner = self.docx.owner();
         owner.check_source()?;
-        owner.finish(props::entries(self, true, resolve))
+        owner.finish(props::entries(self, None, true, resolve))
     }
 }
 

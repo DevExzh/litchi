@@ -1,7 +1,8 @@
+mod text;
+
 use super::ceiling;
 use super::{
-    ControlWord, Cow, Destination, DrawingStoryCapture, InfoTextField, InfoTimeField, Parser,
-    State, Token, control_symbol_text,
+    ControlWord, Cow, Destination, DrawingStoryCapture, InfoTimeField, Parser, State, Token,
 };
 use std::mem::size_of;
 
@@ -17,89 +18,6 @@ impl<'a> Parser<'a> {
             });
         }
         self.unknown_syntax_markers += 1;
-        Ok(())
-    }
-
-    pub(super) fn parse_info_text(&mut self, field: InfoTextField) -> crate::Result<()> {
-        let duplicate = match field {
-            InfoTextField::Title => self.info.title.is_some(),
-            InfoTextField::Subject => self.info.subject.is_some(),
-            InfoTextField::Author => self.info.author.is_some(),
-            InfoTextField::Manager => self.info.manager.is_some(),
-            InfoTextField::Company => self.info.company.is_some(),
-            InfoTextField::Operator => self.info.operator.is_some(),
-            InfoTextField::Category => self.info.category.is_some(),
-            InfoTextField::Keywords => self.info.keywords.is_some(),
-            InfoTextField::Comment => self.info.comment.is_some(),
-            InfoTextField::DocumentComment => self.info.document_comment.is_some(),
-            InfoTextField::HyperlinkBase => self.info.hyperlink_base.is_some(),
-        };
-        if duplicate {
-            return Err(crate::Error::MalformedDocument(
-                "RTF info text destination occurs more than once".to_string(),
-            ));
-        }
-        self.pos += 1; // destination control word
-        let mut value = String::new();
-        let mut depth = 1usize;
-        let mut fallback_skip = 0usize;
-        while self.pos < self.tokens.len() && depth > 0 {
-            match self.tokens.get(self.pos) {
-                Some(Token::OpenBrace) => {
-                    ceiling::GROUP_NESTING_DEPTH.check(depth + 1)?;
-                    depth += 1;
-                    self.pos += 1;
-                },
-                Some(Token::CloseBrace) => {
-                    depth -= 1;
-                    self.pos += 1;
-                },
-                Some(Token::Text(text)) => {
-                    let skipped = fallback_skip.min(text.chars().count());
-                    fallback_skip -= skipped;
-                    let remainder: String = text.chars().skip(skipped).collect();
-                    value.push_str(&self.decode_transport_text(&remainder)?);
-                    self.pos += 1;
-                },
-                Some(Token::Control(ControlWord::Unicode(first))) => {
-                    let mut utf16 = super::unicode::UnicodeRun::default();
-                    let skip = self.current_state()?.unicode_skip.max(0).cast_unsigned() as usize;
-                    let awaiting_fallback =
-                        self.collect_unicode_run(*first, skip, &mut utf16, false)?;
-                    self.decode_unicode_run(&utf16, &mut value);
-                    fallback_skip = skip * awaiting_fallback;
-                },
-                Some(Token::Control(ControlWord::UnicodeSkip(count))) => {
-                    self.current_state_mut()?.unicode_skip = *count;
-                    self.pos += 1;
-                },
-                Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
-                    value.push_str(control_symbol_text(control).unwrap_or_default());
-                    self.pos += 1;
-                },
-                Some(_) => self.pos += 1,
-                None => break,
-            }
-            ceiling::INFO_TEXT.check(value.len())?;
-        }
-        if depth != 0 {
-            return Err(crate::Error::UnexpectedEof);
-        }
-        let allocated = self.arena.alloc_str(value.trim_end_matches(['\r', '\n']));
-        let text_value = Some(Cow::Borrowed(&*allocated));
-        match field {
-            InfoTextField::Title => self.info.title = text_value,
-            InfoTextField::Subject => self.info.subject = text_value,
-            InfoTextField::Author => self.info.author = text_value,
-            InfoTextField::Manager => self.info.manager = text_value,
-            InfoTextField::Company => self.info.company = text_value,
-            InfoTextField::Operator => self.info.operator = text_value,
-            InfoTextField::Category => self.info.category = text_value,
-            InfoTextField::Keywords => self.info.keywords = text_value,
-            InfoTextField::Comment => self.info.comment = text_value,
-            InfoTextField::DocumentComment => self.info.document_comment = text_value,
-            InfoTextField::HyperlinkBase => self.info.hyperlink_base = text_value,
-        }
         Ok(())
     }
 

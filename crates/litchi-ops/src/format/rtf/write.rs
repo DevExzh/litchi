@@ -37,7 +37,7 @@ use formatting::{
 pub(super) mod lists;
 mod marks;
 pub(crate) use marks::section::section_values;
-mod metadata;
+pub(crate) mod metadata;
 mod objects;
 mod picture;
 pub(crate) mod removal;
@@ -523,8 +523,11 @@ fn set_properties(
     props: Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    if metadata::is_target(&target) {
-        return metadata::set(file, &props, limits);
+    let root = target
+        .path()
+        .is_some_and(|path| path.path().is_absolute() && path.path().steps().is_empty());
+    if root || metadata::is_target(&target) {
+        return metadata::set(file, &props, limits, root);
     }
     if story::sets(&target, &props)
         && let Some(path) = target.path()

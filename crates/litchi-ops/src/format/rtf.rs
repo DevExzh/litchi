@@ -5,6 +5,7 @@
 
 pub(crate) mod breaks;
 pub(crate) mod children;
+mod document;
 mod nav;
 mod node;
 mod paragraph;

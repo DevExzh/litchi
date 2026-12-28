@@ -805,8 +805,7 @@ impl<'f> Inspect<'f> for Nav<'f> {
         node: &'n Node<'f>,
         index: usize,
     ) -> Result<Option<crate::node::Value<'n>>> {
-        let inherited = super::effective::start(node.kind).is_some_and(|start| index >= start);
-        Ok(props::entries(node, true, inherited)?.get(index))
+        props::property(node, index)
     }
 
     fn cached_prop<'n>(

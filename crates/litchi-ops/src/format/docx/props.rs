@@ -182,22 +182,36 @@ fn listed_blocks(blocks: &litchi_docx::Blocks) -> usize {
 
 /// The node's `format` entries.
 pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
-    entries(node, true, false)
+    entries(node, None, true, false)
+}
+
+pub(super) fn property<'n>(node: &'n Node<'_>, index: usize) -> Result<Option<NodeValue<'n>>> {
+    let inherited = super::effective::start(node.kind).is_some_and(|start| index >= start);
+    Ok(entries(node, None, (P_FRAME..P_TEXT).contains(&index), inherited)?.get(index))
 }
 
 impl Node<'_> {
     /// The entries a dump reads: the runs of a paragraph are written with
     /// their own formatting, so what they have in common is not looked for.
-    pub(crate) fn dump_format(&self) -> Result<Format<'_>> {
+    pub(crate) fn dump_format(
+        &self,
+        frames: &mut super::setters::frame::Dump,
+    ) -> Result<Format<'_>> {
         let owner = self.document().owner();
         owner.check_source()?;
-        owner.finish(entries(self, false, false))
+        owner.finish(entries(self, Some(frames), true, false))
     }
 }
 
 /// The node's `format` entries, with what the runs of a paragraph have in
-/// common only when `runs` asks for it.
-pub(super) fn entries<'n>(node: &'n Node<'_>, runs: bool, resolve: bool) -> Result<Format<'n>> {
+/// common only outside a dump.
+pub(super) fn entries<'n>(
+    node: &'n Node<'_>,
+    dump: Option<&mut super::setters::frame::Dump>,
+    include_frame: bool,
+    resolve: bool,
+) -> Result<Format<'n>> {
+    let runs = dump.is_none();
     let props = match &node.value {
         Value::Document => Props::Document(Box::new(DocumentProps {
             docx: node.docx,
@@ -209,7 +223,11 @@ pub(super) fn entries<'n>(node: &'n Node<'_>, runs: bool, resolve: bool) -> Resu
         })),
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,
-            props: Box::new(paragraph.direct_properties()?),
+            props: Box::new(if include_frame {
+                paragraph.direct_properties()?
+            } else {
+                paragraph.direct_properties_without_frame()?
+            }),
             text: super::paragraph_text::Text::new(runs.then_some(paragraph)),
             id: litchi_docx::document::raw::paragraph_ids(paragraph)?
                 .para_id()
@@ -337,6 +355,12 @@ pub(super) fn entries<'n>(node: &'n Node<'_>, runs: bool, resolve: bool) -> Resu
     };
     let invalid = match &props {
         Props::Paragraph { props, .. } => {
+            if let Some(frames) = dump {
+                frames.present = props.frame.is_some();
+                if let Some(frame) = &props.frame {
+                    frames.omitted |= frame.is_empty() || frame.has_unmodeled_attributes();
+                }
+            }
             props.invalid_properties().next().is_some()
                 || props
                     .mark
@@ -383,11 +407,17 @@ pub(super) fn entries<'n>(node: &'n Node<'_>, runs: bool, resolve: bool) -> Resu
     let table = match &props {
         Props::Run(_) if !runs => &RUN_PROPS[..R_PATTERN],
         Props::Run(_) => RUN_PROPS,
-        Props::Paragraph { props, .. } if props.mark.is_none() => &table[..P_MARK],
         Props::Paragraph { props, .. }
             if runs && props.mark.as_ref().is_some_and(|m| m.kerning.is_some()) =>
         {
             PARAGRAPH_PROPS
+        },
+        Props::Paragraph { props, .. } if props.frame.is_none() => {
+            &table[..if props.mark.is_none() {
+                P_MARK
+            } else {
+                P_FRAME
+            }]
         },
         Props::Paragraph { .. } => &table[..P_TEXT],
         _ => table,
@@ -891,6 +921,7 @@ const P_FIRST_LINE_CHARS: usize = index_of(PARAGRAPH_PROPS, "firstLineChars");
 const P_HANGING_CHARS: usize = index_of(PARAGRAPH_PROPS, "hangingChars");
 const P_LEFT_CHARS: usize = index_of(PARAGRAPH_PROPS, "leftChars");
 const P_RIGHT_CHARS: usize = index_of(PARAGRAPH_PROPS, "rightChars");
+const P_FRAME: usize = index_of(PARAGRAPH_PROPS, "framePr.w");
 const P_TEXT: usize = index_of(PARAGRAPH_PROPS, "text");
 const P_RUNS: usize = index_of(PARAGRAPH_PROPS, "font.latin");
 const P_KERN: usize = index_of(PARAGRAPH_PROPS, "kern");
@@ -999,6 +1030,7 @@ pub(super) fn paragraph_value<'a>(
                 S::ParagraphTextboxTightWrap => {
                     Some(NodeValue::Token(props.textbox_tight_wrap?.as_str()))
                 },
+                S::ParagraphFrame(field) => field.read(props.frame.as_deref()?),
                 S::ParagraphMark(i) => run(props.mark.as_ref()?, usize::from(i)),
                 S::ParagraphMarkRtl => flag(props.mark.as_ref()?.right_to_left),
                 S::ParagraphMarkKern => Some(NodeValue::Int(props.mark.as_ref()?.kerning?.0)),
