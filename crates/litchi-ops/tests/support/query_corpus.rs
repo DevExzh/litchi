@@ -417,30 +417,35 @@ fn early_stop_digests(
     out: &mut BTreeMap<String, String>,
 ) {
     let wanted = |file: &File| file.format() == Some(format) && !matches!(file, File::Locked(_));
-    let paths = corpus(root, extension);
-    for selector in selectors {
-        let (mut limited, mut first) = (Fnv::new(), Fnv::new());
-        let (mut limited_count, mut first_count) = (0_usize, 0_usize);
-        for path in &paths {
-            let name = path
-                .strip_prefix(root)
-                .unwrap_or(path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let Ok(bytes) = std::fs::read(path) else {
-                continue;
-            };
-            if let Ok(file) = litchi_ops::open(path)
+    let mut results: Vec<_> = selectors
+        .iter()
+        .map(|_| (Fnv::new(), Fnv::new(), 0_usize, 0_usize))
+        .collect();
+    // Share only the source bytes. Each query still opens a cold handle,
+    // and each digest still receives the files in path order.
+    for path in corpus(root, extension) {
+        let name = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        for (selector, (limited, first, limited_count, first_count)) in
+            selectors.iter().zip(&mut results)
+        {
+            if let Ok(file) = litchi_ops::open(&path)
                 && wanted(&file)
             {
                 let mut record = format!("{name}\n");
-                limited_count += record_matches(
+                *limited_count += record_matches(
                     &mut record,
                     file.query(*selector).map(|matches| matches.limit(3)),
                 );
                 limited.update(record.as_bytes());
             }
-            if let Ok(file) = litchi_ops::open_bytes(bytes)
+            if let Ok(file) = litchi_ops::open_bytes(bytes.as_slice())
                 && wanted(&file)
             {
                 let mut record = format!("{name}\n");
@@ -453,7 +458,7 @@ fn early_stop_digests(
                     },
                     Ok(None) => record.push_str("none\n"),
                     Ok(Some(node)) => {
-                        first_count += 1;
+                        *first_count += 1;
                         let text = node.view().text().ok().flatten();
                         let _ = writeln!(
                             record,
@@ -468,6 +473,8 @@ fn early_stop_digests(
                 first.update(record.as_bytes());
             }
         }
+    }
+    for (selector, (limited, first, limited_count, first_count)) in selectors.iter().zip(results) {
         out.insert(
             format!("{extension} limit3 {selector}"),
             format!("{limited_count} {}", limited.hex()),
