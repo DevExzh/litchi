@@ -47,6 +47,10 @@ pub(super) static CELL: &[(Setter, PropSpec)] = &[
     property(Attr::BorderBottom, "border.bottom", ValueType::Text),
     property(Attr::DownDiagonal, "border.tl2br", ValueType::Text),
     property(Attr::UpDiagonal, "border.tr2bl", ValueType::Text),
+    super::text::CELL_LAYOUT[0],
+    super::text::CELL_LAYOUT[1],
+    super::text::CELL_LAYOUT[2],
+    super::text::CELL_LAYOUT[3],
     (
         Setter::Strike,
         PropSpec::new("strike", ValueType::Token(&STRIKE)),
@@ -55,6 +59,11 @@ pub(super) static CELL: &[(Setter, PropSpec)] = &[
         Setter::Align,
         PropSpec::new("align", ValueType::Token(&ALIGN)),
     ),
+    (
+        Setter::Span(2),
+        PropSpec::new("merge.right", ValueType::Int),
+    ),
+    (Setter::Span(3), PropSpec::new("merge.down", ValueType::Int)),
 ];
 
 pub(super) static TABLE: &[(Setter, PropSpec)] = &[
@@ -194,6 +203,44 @@ pub(super) fn stage(changes: &mut Vec<(Attr, String)>, key: Attr, v: Scalar<'_>)
         }
     } else {
         put(key, value)?;
+    }
+    Ok(())
+}
+
+pub(super) fn merge(
+    node: &super::Node<'_>,
+    request: &[Option<(u16, String)>; 2],
+    targets: usize,
+    plan: &mut super::write::Plan,
+) -> Result<()> {
+    let super::node::Item::Cell(_, row, col) = node.item() else {
+        unreachable!("cell span target")
+    };
+    let table = node
+        .object()
+        .and_then(litchi_odp::scene::Object::table)
+        .expect("resolved cell has table");
+    let cell = &table.rows()[*row].cells()[*col];
+    let mut span = [cell.column_span(), cell.row_span()].map(|n| u16::try_from(n).unwrap_or(0));
+    let mut changed = false;
+    for (i, part) in request.iter().enumerate() {
+        let Some((n, key)) = part else { continue };
+        span[i] = *n;
+        let refused = |reason: &'static str| {
+            Error::new(Code::UnsupportedProperty, reason)
+                .with_format(litchi_core::FileFormat::Odp)
+                .with_property_wire(key.as_str())
+        };
+        changed = table.check_span(*row, *col, span).map_err(refused)?;
+        if changed && targets != 1 {
+            return Err(refused("a merge needs a single anchor cell"));
+        }
+    }
+    if changed {
+        plan.changes.push(litchi_odp::scene::Change::MergeCells {
+            target: node.own_story().expect("cell has an address"),
+            span,
+        });
     }
     Ok(())
 }
