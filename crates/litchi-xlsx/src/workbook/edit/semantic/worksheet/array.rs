@@ -1,0 +1,113 @@
+//! A classic array owns its entire result rectangle, including empty cells.
+
+use super::{Action, Address, Cell, Content, Error, Payload, Rect, Result, Sheet, invalid};
+use crate::Value;
+use crate::formula::{Cache, Formula, Kind};
+use litchi_core::edit::RefusalKind;
+use std::collections::btree_map::Entry;
+
+impl Sheet<'_> {
+    /// Stage one classic array or clear its entire output. Results are in
+    /// row-major order, or empty when calculation is deferred to Excel.
+    /// The caller supplies a bounded rectangle in an isolated edit.
+    #[doc(hidden)]
+    pub fn edit_array(
+        &mut self,
+        area: Rect,
+        expression: Option<&str>,
+        results: &[Value],
+        remove: bool,
+    ) -> Result<()> {
+        let sheet = self
+            .edit
+            .base
+            .sheet(self.position)?
+            .ok_or_else(|| invalid("missing worksheet"))?;
+        let store = sheet.store()?;
+        let start = area.start();
+        if let Some(Cell::Formula(old)) = store.entry(start).map(|s| &s.cell)
+            && matches!(old.kind(), Kind::Array { .. })
+            && old.kind().result_range() == Some(area)
+            && expression == Some(old.text())
+        {
+            return Ok(());
+        }
+        let count = u64::from(area.rows()) * u64::from(area.columns());
+        if (!results.is_empty() && results.len() as u64 != count)
+            || (remove && expression.is_some())
+        {
+            return Err(invalid("array formula and results disagree"));
+        }
+        if expression.is_some() && count > 1 {
+            for table in sheet.tables()? {
+                if crate::merge::overlaps(table.table().range()?, area) {
+                    return Err(Error::refused(
+                        RefusalKind::UnsupportedProperty,
+                        "arrayformula",
+                        "a multi-cell array cannot overlap a table",
+                    ));
+                }
+            }
+        }
+        let mut anchor = if let Some(text) = expression {
+            let formula = Formula::new(text)?;
+            Some(Formula::parsed(
+                formula.text().to_owned(),
+                Kind::Array {
+                    range: Some(area.a1().into()),
+                },
+                results.first().cloned().map(Cache::stored),
+            ))
+        } else {
+            None
+        };
+        let mut values = results.iter();
+        for row in start.row().get()..area.end().0 {
+            for col in start.column().get()..area.end().1 {
+                let at = Address::at(row, col)?;
+                if store
+                    .entry(at)
+                    .is_some_and(|s| s.cell_metadata.is_some() || s.value_metadata.is_some())
+                {
+                    return Err(Error::refused(
+                        RefusalKind::UnsupportedProperty,
+                        "arrayformula",
+                        "cannot replace a dynamic array or cell metadata",
+                    ));
+                }
+                let value = values.next();
+                if let Some(value) = value {
+                    value.validate_for_write()?;
+                }
+                if let Some(formula) = anchor.take() {
+                    let content = Content::Formula(formula);
+                    self.edit.preflight_cell_capture(
+                        self.position,
+                        at,
+                        content.retained_bytes().saturating_add(area.a1().len()),
+                    )?;
+                    match self.edit.actions(self.position).entry(at) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(Action::set(content));
+                        },
+                        Entry::Occupied(mut entry) => {
+                            entry.get_mut().set_payload(Payload::Set(content))
+                        },
+                    }
+                } else if let Some(value) = value {
+                    self.set(at, value.clone())?;
+                } else if remove {
+                    self.remove(at)?;
+                } else {
+                    self.clear(at)?;
+                }
+            }
+        }
+        self.edit
+            .sheets
+            .entry(self.position)
+            .or_default()
+            .array_edit = Some(area);
+        Ok(())
+    }
+}

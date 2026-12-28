@@ -602,7 +602,7 @@ impl MergePlan {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SelectionRange {
     pub(super) first_row: u32,
     pub(super) first_column: u32,

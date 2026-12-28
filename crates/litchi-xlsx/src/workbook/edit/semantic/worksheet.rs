@@ -50,6 +50,7 @@ use super::transaction::{
     border_staged_entry_bytes, enforce_style_staged_memory, hyperlink_action_retained_bytes,
 };
 
+mod array;
 mod removal;
 
 /// Transaction-scoped state editor for any workbook sheet tab.

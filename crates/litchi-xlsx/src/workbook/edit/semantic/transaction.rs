@@ -4438,6 +4438,7 @@ impl Edit {
                 continue;
             }
             let SheetActions {
+                array_edit,
                 rename: _,
                 visibility: _,
                 defaults,
@@ -4830,7 +4831,7 @@ impl Edit {
                 && drawing.is_none();
             let changed_cells = ordinary.cells.len();
             let mut omitted: Box<[raw::worksheet::edit::OmittedCells]> = Box::new([]);
-            if value_only {
+            if value_only && array_edit.is_none() {
                 let rewrite = raw::worksheet::edit::rewrite_value_only_with_provenance(
                     &before,
                     &data.name,
@@ -4841,7 +4842,9 @@ impl Edit {
                 after = Some(rewrite.bytes);
             } else if !ordinary.is_empty() {
                 let input = after.as_deref().unwrap_or(&before);
-                after = Some(raw::worksheet::edit::rewrite(input, &data.name, ordinary)?);
+                after = Some(raw::worksheet::edit::rewrite_range(
+                    input, &data.name, ordinary, array_edit,
+                )?);
             }
             if !add.is_empty() {
                 let input = after.as_deref().unwrap_or(&before);
