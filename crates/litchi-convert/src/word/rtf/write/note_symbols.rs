@@ -1,6 +1,12 @@
 //! The note text check handles word boundaries. A symbol also needs its font.
 use super::{Block, Inline, Note};
 
+// The reader puts tabs and line breaks in separate inlines or paragraphs.
+// Only the remaining characters occupy slots in the glyph comparison.
+fn text_glyphs(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().filter(|c| !matches!(c, '\t' | '\r' | '\n'))
+}
+
 pub(super) fn retained(source: &Note, target: &Note) -> bool {
     let mut glyphs = target
         .blocks
@@ -14,7 +20,7 @@ pub(super) fn retained(source: &Note, target: &Note) -> bool {
             _ => None,
         })
         .flat_map(|(text, fonts)| {
-            text.chars().map(move |c| {
+            text_glyphs(text).map(move |c| {
                 (
                     c,
                     if c.is_ascii() {
@@ -55,7 +61,7 @@ fn check(
         };
         for item in &p.inlines {
             match item {
-                Inline::Text { text, .. } => *skip += text.chars().count(),
+                Inline::Text { text, .. } => *skip += text_glyphs(text).count(),
                 Inline::SoftHyphen(_) | Inline::NoBreakHyphen(_) => *skip += 1,
                 Inline::Symbol {
                     font, character, ..

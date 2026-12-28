@@ -3,6 +3,8 @@
 
 #[path = "word_note_stories/anchors.rs"]
 mod anchors;
+#[path = "word_note_stories/losses.rs"]
+mod losses;
 
 use litchi_convert::{FileFormat, OnLoss, Options, convert};
 use litchi_docx::compose::{self, Alignment, Block, Document, Inline, Note, NoteKind, Paragraph};

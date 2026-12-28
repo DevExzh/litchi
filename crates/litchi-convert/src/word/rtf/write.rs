@@ -72,7 +72,14 @@ pub(in crate::word) fn write(
                 if matches!(s, Story::Header | Story::Footer) {
                     crate::word::compose_header_footer_content_as(d, s, crate::word::Form::Written)
                 } else if matches!(s, Story::Footnote | Story::Endnote) {
-                    crate::word::compose_story_content(d, s)
+                    // RTF emits both literal CR and LF as a line break. The
+                    // reopened story uses one CR per break, even in a pair.
+                    let text = crate::word::compose_story_content(d, s);
+                    if text.contains('\n') {
+                        text.replace('\n', "\r")
+                    } else {
+                        text
+                    }
                 } else {
                     crate::word::compose_story_content_as(d, s, crate::word::Form::Written)
                 }
