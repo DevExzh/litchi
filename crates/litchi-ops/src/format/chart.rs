@@ -33,6 +33,7 @@ pub(crate) mod axis;
 #[cfg(all(test, feature = "xlsx"))]
 mod compatibility_tests;
 pub(crate) mod defaults;
+mod extended;
 pub(super) mod formatting;
 mod plot;
 mod preset;
@@ -56,9 +57,9 @@ use litchi_drawingml::line::PresetDash;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) use series::RangeCache;
 #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
-pub(crate) use series::SERIES_PROPS;
-#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 pub(crate) use series::series_kind;
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
+pub(crate) use {formatting::NOTE, series::SERIES_PROPS};
 
 use crate::error::{Code, Error, Result};
 use crate::node::spec::PropSpec;
@@ -1232,7 +1233,12 @@ impl AddProps {
         match key {
             FormatKey::Preset => return self.preset(value),
             FormatKey::Formatting(field) => {
-                return formatting::assign(self.formatting.get_or_insert_default(), field, value);
+                return formatting::assign(
+                    self.formatting.get_or_insert_default(),
+                    field,
+                    value,
+                    self.variant.is_some_and(|v| v.kind.is_extended()),
+                );
             },
             FormatKey::Axis(i) => axis::chart_changes(&mut self.axis_changes, None, i, value)?,
             FormatKey::Series(i) => self
@@ -1913,7 +1919,7 @@ impl Summary {
             use crate::node::Value;
             use formatting::Field;
             if self.extended {
-                return formatting::title(&self.spec()?.extended_text()?.title, index);
+                return extended::value(self.spec()?, index);
             }
             let chart = self.chart.as_ref()?;
             if index.is_plot() {
@@ -2342,14 +2348,19 @@ impl ChartEdit {
             return Ok(());
         }
         self.requested.push(key);
-        if self.rebuild.is_none() && summary.extended {
-            self.rebuild_format = Some(key);
+        if summary.extended && !matches!(key, FormatKey::Formatting(_)) {
+            self.rebuild_format.get_or_insert(key);
         }
         if let FormatKey::Formatting(index) = key {
             if summary.extended {
                 self.rebuild(summary, property)?;
             }
-            return formatting::assign(self.formatting.get_or_insert_default(), index, value);
+            return formatting::assign(
+                self.formatting.get_or_insert_default(),
+                index,
+                value,
+                summary.extended,
+            );
         }
         if let FormatKey::Axis(i) = key {
             if summary.extended {
@@ -2829,10 +2840,10 @@ impl ChartEdit {
                 return Err(admission::invalid_spec(error, &self.requested));
             }
             admission::check(&spec, &self.requested)?;
-            admission::extended(&mut spec, &mut self.axis_changes, &mut self.formatting)?;
+            admission::extended(&mut spec, &mut self.axis_changes, &mut None)?;
             admission::resolve_palette(&mut spec);
             return if spec == *original {
-                Ok(None)
+                extended::patch(xml, original, self.formatting)
             } else {
                 Err(admission::cannot_rebuild(key))
             };
