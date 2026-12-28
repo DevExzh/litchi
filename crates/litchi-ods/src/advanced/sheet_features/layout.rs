@@ -392,6 +392,20 @@ pub(crate) fn set(
         let tag = retag(xml[span.start..span.tag_end].to_owned())?;
         if run.repeat == 1 {
             (span.start..span.tag_end, tag.into_bytes())
+        } else if matches!(target, Target::Row(_))
+            && super::drawing::anchor::objects(&spans, run.span)
+                .next()
+                .is_some()
+            && super::drawing::standard_prefixes(&xml)
+        {
+            super::drawing::anchor::within(
+                &xml,
+                &spans,
+                run,
+                at,
+                true,
+                (span.start..span.tag_end, tag.into_bytes()),
+            )?
         } else {
             let group = Group {
                 first: at,
