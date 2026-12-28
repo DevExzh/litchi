@@ -179,11 +179,17 @@ pub(super) fn extend(
     let mut rules = Vec::new();
     let mut cells = Vec::new();
     let mut empty = Vec::new();
-    let mut kept = HashSet::new();
+    let mut kept = HashMap::new();
     let mut other = HashMap::new();
     for item in &core.items {
         if let Some(at) = cell(item) {
-            kept.insert(at);
+            // A formatting assignment alone leaves ISBLANK true.
+            let content = item.props.as_ref().is_some_and(|props| {
+                props
+                    .iter()
+                    .any(|(k, _)| matches!(k.as_str(), "value" | "formula" | "runs"))
+            });
+            kept.insert(at, content);
         } else if let Some(target) = key(item) {
             other.insert(target, (item, std::cell::Cell::new(false)));
         }
@@ -218,7 +224,7 @@ pub(super) fn extend(
             let mut fields = crate::Props::new();
             let mut blank = false;
             let mut previous = None;
-            let mut include = false;
+            let mut stored = None;
             for (k, v) in std::mem::take(props) {
                 let at = k
                     .as_str()
@@ -226,10 +232,15 @@ pub(super) fn extend(
                     .and_then(|(at, _)| Cell::from_a1(at).ok());
                 if previous != at {
                     previous = at;
-                    include = at.is_none_or(|at| !kept.contains(&(sheet, at)));
+                    stored = at.and_then(|at| kept.get(&(sheet, at))).copied();
                     blank = k.as_str().ends_with(".value") && v.as_text() == Some("");
                 }
-                if include {
+                if stored == Some(false)
+                    && k.as_str().ends_with(".value")
+                    && v.as_text() == Some("")
+                {
+                    blanks.push(k, v);
+                } else if stored.is_none() {
                     if blank {
                         blanks.push(k, v);
                     } else {
@@ -250,10 +261,14 @@ pub(super) fn extend(
             }
             &mut cells
         } else if let Some(at) = cell(&item) {
-            if kept.contains(&at) {
-                continue;
+            match kept.get(&at) {
+                Some(false) if blocks::empty(&item) => {
+                    item.props = Some(crate::Props::new().with(Key::wire("value"), ""));
+                    &mut empty
+                },
+                Some(_) => continue,
+                None => &mut cells,
             }
-            &mut cells
         } else if matches!(what, Some("pictures" | "shapes")) {
             // These indexed objects are never present in a scalar plan.
             &mut settings
@@ -605,5 +620,45 @@ fn breaks_and_links_are_each_retained_or_counted_once() {
             4
         );
         assert_eq!(out.items.len(), if valid { 6 } else { 3 });
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn retained_format_does_not_hide_the_empty_text_assignment() {
+    use crate::Props;
+    for packed in [false, true] {
+        let mut core = Out::new(litchi_core::FileFormat::Xlsx);
+        core.items.push(super::super::meta());
+        let style = Props::from_wire([("font.bold", "true")]);
+        core.set("/sheet[1]/A1", style.clone());
+        let mut full = Out::new(core.format);
+        full.items.push(super::super::meta());
+        full.set("/sheet[1]/A1", style.with(Key::wire("value"), ""));
+        if packed {
+            blocks::pack(&mut full);
+        }
+        extend(
+            &mut Sheets::default(),
+            &mut full,
+            (core, trial::Modes::Both),
+            &[],
+            &[0, 0],
+            &[],
+            &HashSet::new(),
+        );
+        assert!(full.warnings.is_empty());
+        let mut properties = full
+            .items
+            .iter()
+            .filter_map(|i| i.props.as_ref())
+            .flat_map(|p| p.iter());
+        assert!(
+            properties
+                .clone()
+                .any(|(k, _)| k.as_str().ends_with("font.bold"))
+        );
+        assert!(properties.any(|(k, v)| k.as_str().ends_with("value") && v.as_text() == Some("")));
+        assert!(trial::accepts(full.format, &full.items));
     }
 }
