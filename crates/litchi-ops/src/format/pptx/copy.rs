@@ -185,6 +185,15 @@ impl Pptx {
                 let path = commit.after.copied_drawing(to, tree.kind, id)?;
                 (commit, path, Some((to, tree.kind, id)))
             },
+            (Item::Tree(_) | Item::Equation(_), Item::Slide(_)) => {
+                return Err(crate::Error::new(
+                    Code::UnsupportedType,
+                    format!(
+                        "PPTX cannot copy this {} independently",
+                        selected.type_name()
+                    ),
+                ));
+            },
             _ => {
                 return Err(error(
                     Code::UnsupportedType,

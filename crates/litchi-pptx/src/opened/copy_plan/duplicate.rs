@@ -115,7 +115,16 @@ pub(in crate::opened) fn stage(
             }
         };
         if additions.is_empty() {
-            crate::opened::remove_plan::validate_insertion_owner(main.blob(), &rid)?;
+            crate::opened::remove_plan::validate_insertion_owner(main.blob(), &rid).map_err(
+                |e| match e {
+                    Error::Refused(_) => Error::refused(
+                        litchi_core::edit::RefusalKind::UnsupportedContent,
+                        "copy_slide",
+                        "cannot copy the slide while preserving the presentation's slide list",
+                    ),
+                    other => other,
+                },
+            )?;
         }
         let (parts, edges, layout, _, charge) =
             super::collect_closure(package, slide.part_name(), source.limits, true)?;

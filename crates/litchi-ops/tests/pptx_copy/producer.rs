@@ -202,3 +202,27 @@ fn body_placeholder_has_local_bounds_on_a_blank_slide() {
         assert_eq!(property(&custom, "/slide[2]/shape[1]", k), v);
     }
 }
+
+#[test]
+fn drawing_refusals_identify_the_selected_kind() {
+    for (deck, from, kind) in [
+        (office("media-objects"), "/slide[4]/ole[1]", "ole"),
+        (
+            fixture("ooxml/pptx/SmartArt.pptx"),
+            "/slide[1]/smartart[1]",
+            "smartart",
+        ),
+    ] {
+        let err = deck.add("/slide[1]", NewNode::copy_from(from)).unwrap_err();
+        assert!(err.message().to_ascii_lowercase().contains(kind), "{err}");
+    }
+}
+
+#[test]
+fn copying_with_embedded_fonts_never_reports_removal() {
+    let deck = office("fonts-math-handout");
+    if let Err(err) = deck.add("/", NewNode::copy_from("/slide[1]")) {
+        assert!(!err.message().contains("removal"), "{err}");
+        assert!(err.message().contains("cop"), "{err}");
+    }
+}
