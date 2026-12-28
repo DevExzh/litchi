@@ -40,6 +40,9 @@ use litchi_iwa_core::{
     ArchiveReferenceVisitor, RawMessage, SnappyStream,
 };
 use litchi_iwa_protos::tst;
+use litchi_iwa_table::comments_native::read::{
+    CommentTarget, comment_target, local_reference, storage_options,
+};
 use thiserror::Error as ThisError;
 
 use crate::{SheetSelector, TableSelector, table::At};
@@ -57,7 +60,6 @@ pub use comments_reply::CommentReplyIndex;
 const TILE_MESSAGE_TYPE: u32 = 6_002;
 const TABLE_DATA_LIST_MESSAGE_TYPES: [u32; 2] = [6_005, 6_201];
 const COMMENT_STORAGE_MESSAGE_TYPE: u32 = 3_056;
-const ANNOTATION_AUTHOR_MESSAGE_TYPE: u32 = 212;
 const DEFAULT_TILE_SIZE: usize = 256;
 const COMMENT_MAX_NESTING: u32 = 64;
 const ROOT_PREVIEWS: [&str; 3] = ["preview.jpg", "preview-micro.jpg", "preview-web.jpg"];
@@ -1292,14 +1294,12 @@ impl Package {
                 .resolve_ref_id(&self.state.components, storage.object_id)
                 .map_err(|_| Error::InvalidSource { path })?
                 .ok_or(Error::InvalidSource { path })?;
-            let message_index =
-                unique_message_index(resolved.messages, COMMENT_STORAGE_MESSAGE_TYPE, path)?;
-            if resolved.messages.len() != 1 {
+            if comment_target(resolved.messages) != Some(CommentTarget::Reply) {
                 return Err(Error::InvalidSource { path });
             }
             let details = decode_comment_storage_with_budget(
                 self,
-                resolved.messages[message_index].data.as_slice(),
+                resolved.messages[0].data.as_slice(),
                 path,
                 &mut text_budget,
             )?;
@@ -1567,9 +1567,7 @@ fn validate_comment_authors(
             .resolve_ref_id(&source.state.components, *identifier)
             .map_err(|_| Error::InvalidSource { path })?
             .ok_or(Error::InvalidSource { path })?;
-        if resolved.messages.len() != 1
-            || resolved.messages[0].type_ != ANNOTATION_AUTHOR_MESSAGE_TYPE
-        {
+        if comment_target(resolved.messages) != Some(CommentTarget::Author) {
             return Err(Error::InvalidSource { path });
         }
     }
@@ -2499,11 +2497,7 @@ impl comment_storage_codec::CommentStorageVisitor for ReplyIdCollector {
         reply: comment_storage_codec::ReferenceRecord<'_>,
     ) -> Result<(), comment_storage_codec::DecodeError> {
         let reference = reply.reference();
-        if reference.deprecated_is_external() == Some(true)
-            || reference
-                .deprecated_type()
-                .is_some_and(|deprecated_type| deprecated_type != 0)
-        {
+        if !local_reference(reference) {
             self.unsupported_reference = true;
             return Ok(());
         }
@@ -2584,12 +2578,7 @@ fn comment_author_id(
     reference: comment_storage_codec::ReferenceSnapshot,
     path: Path,
 ) -> Result<u64, Error> {
-    if reference.identifier() == 0
-        || reference
-            .deprecated_type()
-            .is_some_and(|deprecated_type| deprecated_type != 0)
-        || reference.deprecated_is_external() == Some(true)
-    {
+    if reference.identifier() == 0 || !local_reference(reference) {
         return Err(Error::InvalidSource { path });
     }
     Ok(reference.identifier())
@@ -2608,15 +2597,10 @@ fn decode_comment_storage_wire<'data>(
     ),
     Error,
 > {
-    let options = comment_storage_codec::DecodeOptions::new(
-        data.len().clamp(1, WireLimits::MAX_INPUT_BYTES),
-        data.len().clamp(1, WireLimits::MAX_FIELDS),
-        data.len()
-            .saturating_mul(16)
-            .clamp(1, WireLimits::MAX_REWRITE_WORK),
-        COMMENT_MAX_NESTING,
-        source.state.options.semantic().max_references().max(1),
-        max_text.max(1),
+    let options = storage_options(
+        data.len(),
+        source.state.options.semantic().max_references(),
+        max_text,
     );
     let mut replies = ReplyIdCollector::default();
     let (snapshot, report) = comment_storage_codec::decode_comment_storage_archive_with_visitor(
@@ -2654,10 +2638,9 @@ fn decode_comment_author(
         .and_then(|component| component.archive().objects.get(resolved.object_index))
         .ok_or(Error::InvalidSource { path })?;
     if object.archive_info.identifier != Some(identifier)
-        || object.messages.len() != 1
+        || comment_target(&object.messages) != Some(CommentTarget::Author)
         || object.archive_info.message_infos.len() != 1
-        || object.messages[0].type_ != ANNOTATION_AUTHOR_MESSAGE_TYPE
-        || object.archive_info.message_infos[0].type_ != ANNOTATION_AUTHOR_MESSAGE_TYPE
+        || object.archive_info.message_infos[0].type_ != object.messages[0].type_
         || usize::try_from(object.archive_info.message_infos[0].length).ok()
             != Some(object.messages[0].data.len())
     {
