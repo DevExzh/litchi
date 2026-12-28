@@ -296,36 +296,21 @@ impl Worksheet {
         Ok(links)
     }
 
-    /// Visit extended charts in drawing order, with their name and placement.
-    /// Does not load ordinary chart parts or stop at a missing chart.
+    /// Visit extended charts within the remaining workbook dump budget and return
+    /// the total number of chart frames, including those skipped.
     ///
     /// # Errors
-    /// Returns an error if the drawing itself cannot be read.
-    pub fn visit_extended_charts(
+    /// Returns an error when the worksheet drawing cannot be read.
+    pub fn visit_charts_for_dump(
         &self,
-        visit: &mut dyn FnMut(Option<String>, Option<crate::drawing::edit::Placement>, &[u8]),
-    ) -> Result<()> {
-        use litchi_spreadsheet_drawing::objects;
-        let Some(uri) = objects::drawing_of(relationships(self)?)? else {
-            return Ok(());
-        };
-        let part = self.owner.package.get_part(&uri)?;
-        if !part
-            .rels()
-            .iter()
-            .any(|r| r.reltype() == litchi_drawingml::chart::chartex::RELATIONSHIP_TYPE)
-        {
-            return Ok(());
-        }
-        let limits = objects::Limits::from_source_limits(self.owner.package.read_limits());
-        for frame in objects::every_chart_frame(part.blob(), part.rels(), &limits)? {
-            if frame.extended
-                && let Ok(chart) = self.owner.package.get_part(&frame.target)
-            {
-                visit(frame.name, frame.placement, chart.blob());
-            }
-        }
-        Ok(())
+        spent: &mut usize,
+        visit: &mut litchi_spreadsheet_drawing::chart::replay::Visitor<'_>,
+    ) -> Result<usize> {
+        let rels = relationships(self)?;
+        Ok(
+            litchi_spreadsheet_drawing::chart::replay::Package::Eager(&self.owner.package)
+                .visit(rels, true, spent, visit)?,
+        )
     }
 }
 

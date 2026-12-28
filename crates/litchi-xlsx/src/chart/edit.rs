@@ -549,10 +549,7 @@ fn drawing_in(relationships: &litchi_opc::Relationships) -> Result<Option<PackUR
     Ok(found)
 }
 
-pub(crate) fn source_bytes(
-    package: &litchi_opc::SourceBackedPackage,
-    uri: &PackURI,
-) -> Result<Vec<u8>> {
+fn source_bytes(package: &litchi_opc::SourceBackedPackage, uri: &PackURI) -> Result<Vec<u8>> {
     let part = package.part(uri)?;
     let declared = part.declared_uncompressed_size()?;
     if declared > MAX_CHART_BYTES as u64 {

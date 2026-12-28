@@ -1,0 +1,145 @@
+//! Bounded chart collection for workbook dumps.
+use std::borrow::Cow;
+
+use litchi_drawingml::chart::chartex;
+use litchi_opc::{OpcPackage, PackURI, Relationships, SourceBackedPackage};
+use quick_xml::events::Event;
+
+use super::anchor::Anchor;
+use super::frames;
+use crate::{Result, objects};
+
+const MAX_MARKUP: usize = 4 * 1024 * 1024;
+const FRAME: usize = 4 * 1024;
+
+/// A chart's position, name, placement and markup.
+pub type Visitor<'a> = dyn FnMut(usize, String, Anchor, &[u8]) + 'a;
+
+/// The package that owns the worksheet drawing.
+#[derive(Clone, Copy)]
+pub enum Package<'a> {
+    /// An editable workbook.
+    Eager(&'a OpcPackage),
+    /// A workbook backed by a ZIP source.
+    Source(&'a SourceBackedPackage),
+}
+
+struct Payload<'a> {
+    bytes: Cow<'a, [u8]>,
+    rels: &'a Relationships,
+}
+
+// Charge even failed reads and charts that ultimately cannot be replayed.
+fn charge(remaining: &mut usize, bytes: usize) -> bool {
+    let fits = bytes <= *remaining;
+    *remaining = remaining.saturating_sub(bytes);
+    fits
+}
+
+impl<'a> Package<'a> {
+    fn read(self, uri: &PackURI, remaining: &mut usize) -> Result<Option<Payload<'a>>> {
+        Ok(Some(match self {
+            Self::Eager(package) => {
+                let part = package.get_part(uri)?;
+                if !charge(remaining, part.blob().len()) {
+                    return Ok(None);
+                }
+                Payload {
+                    bytes: Cow::Borrowed(part.blob()),
+                    rels: part.rels(),
+                }
+            },
+            Self::Source(package) => {
+                let part = package.part(uri)?;
+                let size =
+                    usize::try_from(part.declared_uncompressed_size()?).unwrap_or(usize::MAX);
+                if !charge(remaining, size) {
+                    return Ok(None);
+                }
+                // A fixed-size sink also bounds an incorrect ZIP length.
+                let mut bytes = vec![0; size];
+                if part.stream_to(&mut bytes.as_mut_slice())? != size as u64 {
+                    return Ok(None);
+                }
+                Payload {
+                    bytes: Cow::Owned(bytes),
+                    rels: part.rels(),
+                }
+            },
+        }))
+    }
+
+    /// Visit charts in drawing order. Returns the total frame count,
+    /// including unavailable parts and charts outside the workbook budget.
+    ///
+    /// # Errors
+    /// Returns an error if the drawing cannot be read.
+    pub fn visit(
+        self,
+        sheet: &Relationships,
+        extended_only: bool,
+        spent: &mut usize,
+        visit: &mut Visitor<'_>,
+    ) -> Result<usize> {
+        let Some(uri) = objects::drawing_of(sheet)? else {
+            return Ok(0);
+        };
+        let limits = objects::Limits::from_source_limits(match self {
+            Self::Eager(p) => p.read_limits(),
+            Self::Source(p) => p.read_limits(),
+        });
+        let mut max = limits.max_drawing_bytes;
+        let Some(drawing) = self.read(&uri, &mut max)? else {
+            return Err(crate::Error::Invalid(
+                "worksheet drawing exceeds the byte limit".into(),
+            ));
+        };
+        let frames = frames::inventory(&drawing.bytes)?.frames;
+        let mut remaining = MAX_MARKUP.saturating_sub(*spent);
+        for (i, frame) in frames.iter().enumerate() {
+            if remaining == 0 {
+                break;
+            }
+            let Some(link) = drawing.rels.get(&frame.relationship_id) else {
+                continue;
+            };
+            if link.is_external() || !frames::is_chart_relationship(link.reltype()) {
+                continue;
+            }
+            let extended = link.reltype() == chartex::RELATIONSHIP_TYPE;
+            if extended_only && !extended {
+                continue;
+            }
+            if !charge(&mut remaining, FRAME) {
+                break;
+            }
+            let Ok(target) = link.target_partname() else {
+                continue;
+            };
+            let Ok(Some(chart)) = self.read(&target, &mut remaining) else {
+                continue;
+            };
+            let Ok(Some(anchor)) = frames::anchor_of(&drawing.bytes, frame) else {
+                continue;
+            };
+            let fragment = &drawing.bytes[frame.anchor.clone()];
+            let Some(name) = name(fragment) else { continue };
+            visit(i + 1, name, anchor, &chart.bytes);
+        }
+        *spent = MAX_MARKUP - remaining;
+        Ok(frames.len())
+    }
+}
+
+fn name(fragment: &[u8]) -> Option<String> {
+    let mut reader = quick_xml::Reader::from_reader(fragment);
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"cNvPr" => {
+                return objects::attribute(&e, b"name");
+            },
+            Event::Eof => return None,
+            _ => {},
+        }
+    }
+}

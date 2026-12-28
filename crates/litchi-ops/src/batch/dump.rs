@@ -2358,7 +2358,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         let recreated = pivots.emit(out, file);
         extras.finish(out, workbook, &recreated);
-        std::mem::take(&mut out.charts).extend(out);
+        std::mem::take(&mut out.charts).emit(out);
     }
     Ok(())
 }

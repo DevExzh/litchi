@@ -6,45 +6,39 @@ use super::{
 use crate::format::chart::{self, Summary, defaults::Notices};
 use crate::format::xlsx::node::SheetHandle;
 use crate::{Key, Props};
-use litchi_xlsx::{builder::chart::Anchor, drawing::edit::Placement};
+use litchi_xlsx::builder::chart::Anchor;
 
 impl Node<'_> {
-    /// Return whether any frame still needs the sheet's omitted-chart warning.
-    pub(crate) fn dump_charts(&self, emit: &mut dyn FnMut(Props<'static>)) -> Result<bool> {
+    /// The count includes charts the visitor could not reproduce.
+    pub(crate) fn dump_charts(
+        &self,
+        spent: &mut usize,
+        emit: &mut dyn FnMut(usize, Props<'static>),
+    ) -> Result<usize> {
         let Item::Sheet(sheet) = self.item() else {
-            return Ok(false);
+            return Ok(0);
         };
-        let count = self.file().sheet_chart_count(sheet.position)?;
         let limits = SemanticLimits::default();
         let host = Book::new(self.file(), sheet.position, &limits);
-        let mut kept = 0;
-        let mut visit = |name, placement, xml: &[u8]| {
-            if let Some(props) = rebuild(&host, &limits, name, placement, xml) {
-                emit(props);
-                kept += 1;
+        let mut visit = |position, name, anchor, xml: &[u8]| {
+            if let Some(props) = rebuild(&host, &limits, name, anchor, xml) {
+                emit(position, props);
             }
         };
-        match &sheet.handle {
-            SheetHandle::Source { sheet } => sheet.visit_extended_charts(&mut visit)?,
-            SheetHandle::Eager { sheet, .. } => sheet.visit_extended_charts(&mut visit)?,
-        }
-        Ok(count != kept)
+        Ok(match &sheet.handle {
+            SheetHandle::Source { sheet } => sheet.visit_charts_for_dump(spent, &mut visit)?,
+            SheetHandle::Eager { sheet, .. } => sheet.visit_charts_for_dump(spent, &mut visit)?,
+        })
     }
 }
 
 fn rebuild(
     host: &Book<'_>,
     limits: &SemanticLimits,
-    name: Option<String>,
-    placement: Option<Placement>,
+    name: String,
+    anchor: Anchor,
     xml: &[u8],
 ) -> Option<Props<'static>> {
-    let Placement::TwoCell { from, to } = placement? else {
-        return None;
-    };
-    let mut anchor = Anchor::new(from.col, from.row, to.col, to.row);
-    (anchor.from_col_offset, anchor.from_row_offset) = (from.col_offset, from.row_offset);
-    (anchor.to_col_offset, anchor.to_row_offset) = (to.col_offset, to.row_offset);
     // Every series the author writes has a deterministic uniqueId. Skip
     // external parts before reading their caches or allocating a summary.
     memchr::memmem::find(xml, b"{4C495443-4849-4000-8000-")?;
@@ -53,7 +47,7 @@ fn rebuild(
     if !summary.extended || spec.series().len() > chart::NUMBERED_SERIES.len() {
         return None;
     }
-    let mut props = Props::new().with(Key::wire("name"), name?);
+    let mut props = Props::new().with(Key::wire("name"), name);
     let cells = Some(anchor_cells(&anchor));
     for (i, key) in CHART_WRITE_TABLE.props.iter().enumerate() {
         if key.access.get

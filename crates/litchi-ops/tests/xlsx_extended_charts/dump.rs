@@ -1,5 +1,7 @@
 //! Chart replay stays within the remaining budget of the workbook.
-use super::source::{alter, example};
+use super::source::{PART, alter, example};
+use super::*;
+const DRAWING: &str = "/xl/drawings/drawing1.xml";
 
 #[test]
 fn charts_cannot_displace_validations() {
@@ -25,4 +27,37 @@ fn charts_cannot_displace_validations() {
             assert!(w.message().contains("/sheet[1]/chart[1]"));
         }
     }
+}
+
+#[test]
+fn rejected_chart_markup_still_consumes_the_workbook_budget() {
+    let two = example()
+        .add(
+            "/Sheet1",
+            NewNode::wire("chart")
+                .prop(Key::wire("chartType"), "funnel")
+                .prop(Key::wire("data"), "B:5,4,3"),
+        )
+        .unwrap()
+        .file;
+    let many = alter(&two, DRAWING, |s| {
+        let start = s.find("<xdr:twoCellAnchor").unwrap();
+        let end = s.find("</xdr:twoCellAnchor>").unwrap() + "</xdr:twoCellAnchor>".len();
+        s.replace(&s[start..end], &s[start..end].repeat(5))
+    });
+    let oversized = alter(&many, PART, |s| {
+        format!("{s}<!--{}-->", "x".repeat(1024 * 1024))
+    });
+    let dump = oversized.dump().unwrap();
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("chart"))
+    );
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("/sheet[1]") && w.message().contains("6"))
+    );
 }
