@@ -34,6 +34,7 @@ struct Key {
     run: usize,
     piece: usize,
     literal: bool,
+    edges: (bool, bool),
     paragraph_start: usize,
     link: bool,
 }
@@ -76,12 +77,24 @@ fn edits(runs: &[Run<'_>], keys: &[Key], changes: Vec<surface::Change>) -> Vec<C
             let mut adjacent_edit = false;
             for i in first..end {
                 let key = &keys[i];
+                // A mixed CDATA section is replaced as one source range.
+                // Remove a folded prefix when the gap it shared was consumed,
+                // and protect an edge space that would disappear after the edit.
+                let (left, right) = key.edges;
+                let original = &runs[i].text;
+                if changed[i].is_none()
+                    && ((left
+                        && (consumed || ((leading || after_literal) && original.starts_with(' '))))
+                        || (right && Some(i) == last && original.ends_with(' ')))
+                {
+                    changed[i] = Some(original.to_string());
+                }
                 if let Some(text) = changed[i].take() {
                     if !text.is_empty() {
                         leading = false;
                         after_literal = false;
                     }
-                    consumed = key.literal;
+                    consumed = key.literal || right;
                     adjacent_edit = true;
                     out.push(key.change(text));
                 } else if key.literal && runs[i].text.is_empty() {
@@ -99,7 +112,8 @@ fn edits(runs: &[Run<'_>], keys: &[Key], changes: Vec<surface::Change>) -> Vec<C
                         out.push(key.change(" ".into()));
                     }
                     adjacent_edit &= key.literal;
-                    after_literal = key.literal && !consumed;
+                    after_literal =
+                        (key.literal && !consumed) || (right && original.ends_with(' '));
                     leading = false;
                 }
             }
@@ -330,10 +344,7 @@ impl<'s> Surface<'s, '_, '_> {
                 let own = run.range();
                 let (editable, alone) = match run.kind() {
                     RunKind::Text => (true, false),
-                    RunKind::Span => (
-                        inner(self.content, &own).is_some_and(surface::odf_text_only),
-                        false,
-                    ),
+                    RunKind::Span => (inner(self.content, &own).is_some_and(text_only), false),
                     // A link can span several pieces separated by ODF whitespace.
                     // The scanner checked their children and common target.
                     RunKind::Link => (run.accepts_link_edit(), true),
@@ -362,7 +373,9 @@ impl<'s> Surface<'s, '_, '_> {
                             .iter()
                             .any(|scope| scope.start <= own.start && own.end <= scope.end)
                     });
-                for (piece, (range, literal)) in self.scene.inline_pieces(run).enumerate() {
+                for (piece, (range, literal, edges)) in
+                    self.scene.inline_boundaries(run).enumerate()
+                {
                     let text = &paragraph.text()[range];
                     self.runs
                         .push(Run::new(text, self.group).scoped(scoped).editable(editable));
@@ -372,6 +385,7 @@ impl<'s> Surface<'s, '_, '_> {
                         run: position,
                         piece,
                         literal: literal && editable,
+                        edges: if editable { edges } else { (false, false) },
                         paragraph_start: paragraph.range().start,
                         link: alone,
                     });
@@ -386,6 +400,20 @@ impl<'s> Surface<'s, '_, '_> {
             }
         }
     }
+}
+
+// CDATA is character data even when its payload looks like an element.
+fn text_only(mut content: &str) -> bool {
+    while let Some((before, section)) = content.split_once("<![CDATA[") {
+        let Some((_, tail)) = section.split_once("]]>") else {
+            return false;
+        };
+        if !surface::odf_text_only(before) {
+            return false;
+        }
+        content = tail;
+    }
+    surface::odf_text_only(content)
 }
 
 /// The markup between an element's start and end tags.

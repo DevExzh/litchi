@@ -205,14 +205,12 @@ impl Scanner<'_> {
             return Ok(());
         };
         if let Some(index) = &mut self.inline {
-            if count > 0 {
-                index.flush(&mut paragraph.text);
-            }
-            let from = paragraph.text.value.len();
+            let from = index.start(&paragraph.text, count > 0);
             index.pieces.push(super::Piece {
                 source: start..end,
                 display: from..from + count,
                 literal: false,
+                edges: (false, false),
             });
         }
         paragraph.text.push_explicit(character, count);

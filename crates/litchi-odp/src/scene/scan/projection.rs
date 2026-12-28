@@ -10,6 +10,7 @@ pub(in crate::scene) struct Piece {
     pub(in crate::scene) source: Range<usize>,
     pub(in crate::scene) display: Range<usize>,
     pub(in crate::scene) literal: bool,
+    pub(super) edges: (bool, bool),
 }
 
 #[derive(Default)]
@@ -21,11 +22,13 @@ pub(super) struct Index {
 impl Index {
     // Only the next visible token commits a pending space to paragraph
     // text. Its source still belongs to the earlier piece.
-    pub(super) fn flush(&mut self, text: &mut Projection) {
-        if let Some(i) = self.pending.take() {
-            text.flush();
-            self.pieces[i].display.end = text.value.len();
+    pub(super) fn start(&mut self, text: &Projection, visible: bool) -> usize {
+        let at = text.value.len();
+        if visible && let Some(i) = self.pending.take() {
+            self.pieces[i].display.end = at + 1;
+            return at + 1;
         }
+        at
     }
 }
 
@@ -48,10 +51,7 @@ impl Projection {
             last.source.end = source.end;
             return;
         }
-        if !literal {
-            index.flush(self);
-        }
-        let start = self.value.len();
+        let start = index.start(self, !literal);
         self.push_pair(run, raw);
         if self.trailing_collapsible_space && index.pending.is_none() {
             index.pending = Some(index.pieces.len());
@@ -60,6 +60,10 @@ impl Projection {
             source,
             display: start..self.value.len(),
             literal,
+            edges: (
+                !literal && raw.starts_with(xml_space),
+                !literal && raw.ends_with(xml_space),
+            ),
         });
     }
 }
@@ -99,7 +103,12 @@ impl Scene {
     /// # Errors
     /// Returns the same XML and resource errors as [Self::parse].
     pub fn parse_for_find(xml: &str) -> Result<Self> {
-        super::read(xml, Some(Index::default()))
+        let indexed = super::read(xml, Some(Index::default()))?;
+        debug_assert!(
+            indexed.pages == Self::parse(xml)?.pages,
+            "indexed and ordinary ODP scans disagree"
+        );
+        Ok(indexed)
     }
     pub(in crate::scene) fn sources(&self, run: &Run) -> &[Piece] {
         let pieces = &self.inline;
@@ -107,11 +116,23 @@ impl Scene {
         let end = pieces.partition_point(|p| p.source.start < run.content.end);
         &pieces[start..end]
     }
+    /// Source pieces with collapsible leading and trailing whitespace.
+    /// A mixed CDATA section owns its entire source range, even when a
+    /// neighbouring piece owns the visible space.
+    #[doc(hidden)]
+    pub fn inline_boundaries(
+        &self,
+        run: &Run,
+    ) -> impl Iterator<Item = (Range<usize>, bool, (bool, bool))> {
+        self.sources(run)
+            .iter()
+            .map(|p| (p.display.clone(), p.literal, p.edges))
+    }
+
     /// Ranges in paragraph text, in source order. The flag distinguishes
     /// literal XML whitespace from explicit controls.
     pub fn inline_pieces(&self, run: &Run) -> impl Iterator<Item = (Range<usize>, bool)> {
-        self.sources(run)
-            .iter()
-            .map(|piece| (piece.display.clone(), piece.literal))
+        self.inline_boundaries(run)
+            .map(|(range, literal, _)| (range, literal))
     }
 }

@@ -153,6 +153,8 @@ fn random_replacements_follow_the_visible_text_model() {
         (" ", " "),
         (" \r\n ", " "),
         ("&#32;", " "),
+        ("<![CDATA[ ]]>&#32;", " "),
+        ("&#32;<![CDATA[ ]]>", " "),
         ("<text:s/> ", "  "),
         ("<text:s text:c='2'/>", "  "),
         ("<text:tab/> ", "\t "),
@@ -171,9 +173,14 @@ fn random_replacements_follow_the_visible_text_model() {
         let (prefix, shown) = prefixes[choose(prefixes.len())];
         let (raw, gap) = gaps[choose(gaps.len())];
         let shape = choose(3);
-        let left = &forms("Alpha")[shape];
-        let right = &forms("Beta")[shape];
-        let body = format!("{prefix}{left}{raw}{right}!");
+        let left = &forms(["Alpha", "Al<![CDATA[pha]]>", "Al&#112;ha"][choose(3)])[shape];
+        let right = &forms(["Beta", "<![CDATA[Bet]]>a", "B&#101;ta"][choose(3)])[shape];
+        let body = if gap == " " && choose(2) == 0 {
+            let mixed = format!("<![CDATA[Alpha  ]]>{raw}<![CDATA[ Beta]]>");
+            format!("{prefix}{}!", forms(&mixed)[shape])
+        } else {
+            format!("{prefix}{left}{raw}{right}!")
+        };
         let mut f = deck(&body);
         let mut text = format!("{shown}Alpha{gap}Beta!");
         assert_eq!(displayed(&f), text, "{body}");
@@ -274,6 +281,42 @@ fn a_splice_cannot_form_a_cdata_end_in_character_data() {
             };
             assert_eq!(displayed(&saved), displayed(&original).replace(old, new));
             assert!(markup(&saved).contains(escaped), "{body}");
+        }
+    }
+}
+
+#[test]
+fn cdata_edges_share_the_pending_space_with_adjacent_text() {
+    for content in [
+        "Read <![CDATA[ docs]]>",
+        "Read<![CDATA[ docs]]>",
+        "<![CDATA[Read ]]> docs",
+        "<![CDATA[Read ]]><![CDATA[ docs]]>",
+        "Read&#32;<![CDATA[ docs]]>",
+        "Read <![CDATA[  ]]><![CDATA[ docs]]>",
+    ] {
+        for body in forms(content) {
+            let file = deck(&body);
+            assert_eq!(displayed(&file), "Read docs");
+            for old in ["Read", "docs", "Read docs", "Read ", " docs", "Read  docs"] {
+                let changed = if old == "Read  docs" {
+                    file.set(
+                        "/",
+                        litchi_ops::props! {
+                            litchi_ops::Key::wire("find") => old,
+                            litchi_ops::Key::wire("replace") => "Go"
+                        },
+                    )
+                    .unwrap()
+                } else {
+                    replace(&file, old, "Go")
+                };
+                assert_eq!(
+                    displayed(&changed),
+                    "Read docs".replace(old, "Go"),
+                    "{body} {old:?}"
+                );
+            }
         }
     }
 }
