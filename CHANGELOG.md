@@ -925,6 +925,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Adding shapes to older PPT files preserves document record order. PPT conversions keep WAV files with trailing data or streaming headers, retain intact sounds beside damaged ones and report inconsistent G.711 headers.
 - Saved ODS patches for conditional formatting, validation, sheet and drawing edits can be loaded, applied and undone.
 - `VLOOKUP` and `HLOOKUP` evaluate to `#N/A`, as in Excel, when the value is missing and the column or row number is too large. An error as the value to look for is then returned itself.
 - `LCM` counts a blank cell of an area of several cells as 0, and `LOOKUP` returns an error given in place of its lookup vector, as in Excel.
