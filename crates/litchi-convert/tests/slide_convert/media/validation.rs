@@ -258,3 +258,30 @@ fn g711_requires_eight_bits_per_channel_and_consistent_rates() {
         }
     }
 }
+
+#[test]
+fn valid_riff_boundaries_preserve_the_entire_media_blob() {
+    for (size, trailer) in [(38, 1), (38, 2), (38, 1000), (0, 0), (u32::MAX, 0)] {
+        let mut data = WAV.to_vec();
+        data[4..8].copy_from_slice(&size.to_le_bytes());
+        data.resize(data.len() + trailer, 0xab);
+        round_trip(&authored(vec![audio(2, &data, None)]), 1);
+    }
+}
+
+#[test]
+fn invalid_riff_bounds_are_losses_in_both_directions() {
+    for size in [1, 2, 3, 39] {
+        let mut data = WAV.to_vec();
+        data[4] = size;
+        for (src, to) in [
+            (binary_wave(&data), FileFormat::Pptx),
+            (authored(vec![audio(2, &data, None)]), FileFormat::Ppt),
+        ] {
+            let strict = convert(&src, to, &Options::new().on_loss(OnLoss::Fail));
+            assert!(
+                matches!(strict, Err(Error::LossRefused { finding }) if finding.category == Category::Media)
+            );
+        }
+    }
+}

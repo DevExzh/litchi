@@ -32,13 +32,7 @@ impl Wave {
 /// chunks can occur before the format, between chunks and after the audio.
 pub(super) fn inspect(bytes: &[u8]) -> Option<Wave> {
     let word = |b: &[u8]| Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?));
-    if bytes.get(..4)? != b"RIFF"
-        || bytes.get(8..12)? != b"WAVE"
-        || word(&bytes[4..])? as usize != bytes.len() - 8
-    {
-        return None;
-    }
-    let mut chunks = &bytes[12..];
+    let mut chunks = litchi_ppt::sound_collection::wave_chunks(bytes)?;
     let mut format = None;
     let mut samples = None;
     while !chunks.is_empty() {
