@@ -212,7 +212,15 @@ impl Appends {
             coalesce::direct_target(parent.path())
         {
             if position.get() >= self.paragraphs.len() {
-                super::resolve_exact(&self.base, parent)?;
+                super::resolve_exact(&self.base, parent).map_err(|error| {
+                    let mut available = crate::path::navigate::Available::default();
+                    available.kind("p", self.paragraphs.len());
+                    available.kind("tbl", self.grids.len());
+                    error.with_suggestion(format!(
+                        "available at the parent element: {}",
+                        available.render()
+                    ))
+                })?;
             } else if matches!(node.placement(), None | Some(super::Placement::End)) {
                 match node.kind() {
                     Some(ElementKind::Run) => {

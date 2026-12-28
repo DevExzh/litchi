@@ -513,3 +513,23 @@ fn missing_inline_parents_use_the_single_command_error() {
         assert_eq!(grouped.suggestion(), separate.suggestion());
     }
 }
+
+#[test]
+fn replay_path_suggestions_include_the_pending_paragraphs() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let json = br#"[
+        {"command":"meta","dumpVersion":2},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"right"}},
+        {"command":"add","parent":"/body/p[99]","type":"run","props":{"text":"x"}}
+    ]"#;
+    let ops = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
+    let body = blank.batch(&ops[..3], BatchMode::Atomic).unwrap();
+    let separate = body.file().apply(&ops[3]).unwrap_err();
+    let batch = blank.batch(&ops, BatchMode::BestEffort).unwrap();
+    let litchi_ops::ItemResult::Failed(grouped) = &batch.value()[3] else {
+        panic!("missing paragraph accepted")
+    };
+    assert_eq!(grouped.message(), separate.message());
+    assert_eq!(grouped.suggestion(), separate.suggestion());
+}
