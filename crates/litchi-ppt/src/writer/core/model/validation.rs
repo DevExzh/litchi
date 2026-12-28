@@ -163,9 +163,10 @@ impl Builder {
         link: crate::writer::Hyperlink,
         tip: Option<String>,
     ) -> u32 {
+        let named = matches!(link.target, crate::writer::HyperlinkTarget::CustomShow(_));
         let id = self.add_hyperlink(link);
-        if let Some(tip) = tip {
-            self.hyperlinks.tips.push((id, tip));
+        if tip.is_some() || named {
+            self.hyperlinks.tips.push((id, tip, named));
         }
         id
     }

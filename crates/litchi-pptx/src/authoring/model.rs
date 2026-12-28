@@ -451,6 +451,8 @@ pub enum Link {
     LastSlide,
     /// Return to the previous slide in viewing history.
     LastSlideViewed,
+    /// The zero-based entry in the presentation's custom show list.
+    CustomShow(usize),
     EndShow,
 }
 

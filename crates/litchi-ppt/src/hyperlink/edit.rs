@@ -1081,36 +1081,42 @@ fn append_to_list(
     Ok((wire::rebuild(list, &data)?, id.cast_unsigned()))
 }
 
-pub(crate) fn screen_tip_record(id: u32, tip: &str, limits: &SourceLimits) -> Result<Vec<u8>> {
+pub(crate) fn screen_tip_record(
+    id: u32,
+    tip: Option<&str>,
+    named: bool,
+    limits: &SourceLimits,
+) -> Result<Vec<u8>> {
+    let mut children = vec![bounded_encode(
+        RecordType::ExternalHyperlinkAtom as u16,
+        0,
+        0,
+        &id.to_le_bytes(),
+        limits,
+        "ExHyperlinkAtom",
+    )?];
+    if let Some(tip) = tip {
+        children.push(bounded_encode(
+            CSTRING,
+            0,
+            0,
+            &bounded_utf16(tip, limits, "hyperlink screen tip")?,
+            limits,
+            "hyperlink screen tip",
+        )?);
+    }
+    children.push(bounded_encode(
+        RecordType::ExternalHyperlinkFlagsAtom as u16,
+        0,
+        0,
+        &(u32::from(named) << 1).to_le_bytes(),
+        limits,
+        "ExHyperlinkFlagsAtom",
+    )?);
     bounded_container(
         RecordType::ExternalHyperlink9 as u16,
         0,
-        &[
-            bounded_encode(
-                RecordType::ExternalHyperlinkAtom as u16,
-                0,
-                0,
-                &id.to_le_bytes(),
-                limits,
-                "ExHyperlinkAtom",
-            )?,
-            bounded_encode(
-                CSTRING,
-                0,
-                0,
-                &bounded_utf16(tip, limits, "hyperlink screen tip")?,
-                limits,
-                "hyperlink screen tip",
-            )?,
-            bounded_encode(
-                RecordType::ExternalHyperlinkFlagsAtom as u16,
-                0,
-                0,
-                &0_u32.to_le_bytes(),
-                limits,
-                "ExHyperlinkFlagsAtom",
-            )?,
-        ],
+        &children,
         limits,
         "ExHyperlink9Container",
     )
@@ -1131,7 +1137,7 @@ fn add_screen_tip(info: &[u8], id: u32, tip: &str, limits: &SourceLimits) -> Res
         limits,
         "DocumentInfoList hyperlink edit",
     )?;
-    let extension = screen_tip_record(id, tip, limits)?;
+    let extension = screen_tip_record(id, Some(tip), false, limits)?;
     let mut records = blob
         .records()
         .iter()

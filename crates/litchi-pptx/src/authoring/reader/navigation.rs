@@ -1,6 +1,9 @@
 //! Resolve slide ordinals after the reader has identified unreadable parts.
 
-use super::{Container, Deck, Effect, Link, Location, Reader, Shape, ShapeKind, Subject};
+use super::{
+    Container, CustomShow, Deck, Effect, Element, Link, Location, PackURI, Reader, Shape,
+    ShapeKind, Subject,
+};
 
 /// Additional slide information used when converting to binary PowerPoint.
 #[derive(Debug, Default)]
@@ -12,6 +15,47 @@ pub struct DrawingActions {
 }
 
 impl Reader<'_> {
+    pub(super) fn slide_part(&self, owner: &PackURI, slide: &Element) -> Option<PackURI> {
+        let (target, external, kind) = self.target(owner, slide.attr("r:id")?)?;
+        if external || crate::hyperlinks::external_mode(&kind) != Some(false) {
+            return None;
+        }
+        PackURI::new(target).ok()
+    }
+
+    pub(super) fn read_shows(&mut self, root: &Element, main: &PackURI, deck: &mut Deck) {
+        let Some(list) = root.child("custShowLst") else {
+            return;
+        };
+        let mut names = std::collections::HashMap::new();
+        for show in list.children_named("custShow") {
+            let name = show.attr("name").unwrap_or_default();
+            let slides = show
+                .child("sldLst")
+                .into_iter()
+                .flat_map(|list| list.children_named("sld"))
+                .filter_map(|slide| self.slide_part(main, slide))
+                .filter_map(|target| self.slide_parts.iter().position(|p| p == target.as_str()))
+                .collect();
+            let index = deck.custom_shows.len();
+            if let Some(id) = show.attr("id").and_then(|id| id.parse::<u32>().ok()) {
+                let mut valid = !name.is_empty();
+                if let Some(previous) = names.insert(name.to_ascii_lowercase(), id) {
+                    self.show_ids.insert(previous, None);
+                    valid = false;
+                }
+                self.show_ids
+                    .entry(id)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(valid.then_some(index));
+            }
+            deck.custom_shows.push(CustomShow {
+                name: name.to_owned(),
+                slides,
+            });
+        }
+    }
+
     pub(super) fn lost_action(&mut self, location: Location, name: String) {
         if let Some(actions) = self.actions.as_deref_mut() {
             actions.losses.push((location, name));

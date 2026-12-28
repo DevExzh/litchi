@@ -299,6 +299,7 @@ struct Reader<'p, 'r, 'o> {
     images: HashMap<u32, Option<ImageRef>>,
     deck_images: Vec<Image>,
     slide_ids: Vec<u32>,
+    show_indices: HashMap<String, usize>,
     objects: HashMap<u32, litchi_ppt::embedded::object::Definition>,
     media: super::model::MediaAssets,
     objects_by_id: Option<litchi_ppt::external_media::Collection>,
@@ -355,6 +356,7 @@ pub(crate) fn read(
         images: HashMap::new(),
         deck_images: Vec::new(),
         slide_ids,
+        show_indices: HashMap::new(),
         objects: HashMap::new(),
         media: Default::default(),
         objects_by_id: None,
@@ -735,6 +737,9 @@ impl Reader<'_, '_, '_> {
         }
         let custom_shows = presentation.custom_shows().unwrap_or_default();
 
+        for (i, show) in custom_shows.iter().enumerate() {
+            self.show_indices.insert(show.name.clone(), i);
+        }
         let slides = presentation.slides().map_err(read_error)?;
         // An equation shape must reference an embedded equation definition in
         // the document object list. Most presentations have none.
@@ -1808,6 +1813,18 @@ impl Reader<'_, '_, '_> {
             .iter()
             .find(|interaction| interaction.trigger == litchi_ppt::InteractionTrigger::Click)?;
         let hyperlinks = self.hyperlinks.as_ref()?;
+        if interaction.action == litchi_ppt::InteractionAction::CustomShow
+            || interaction.link_target == litchi_ppt::InteractionLinkTarget::CustomShow
+        {
+            let def = interaction.hyperlink(hyperlinks)?;
+            let name = def.location.as_ref().or(def.target.as_ref())?;
+            let show = *self.show_indices.get(name)?;
+            self.recorder.converted(Category::Hyperlinks, 1);
+            return Some((
+                Link::CustomShow(show),
+                def.extension.as_ref().and_then(|e| e.screen_tip.clone()),
+            ));
+        }
         let click =
             litchi_ppt::hyperlink::Click::resolve(interaction, hyperlinks, &self.slide_ids)?;
         let link = match click.target {
@@ -2695,7 +2712,7 @@ fn lost_link(action: &litchi_ppt::Interaction, resolved: bool) -> bool {
     use litchi_ppt::{InteractionAction, InteractionTrigger};
     matches!(
         action.action,
-        InteractionAction::Hyperlink | InteractionAction::Jump
+        InteractionAction::Hyperlink | InteractionAction::Jump | InteractionAction::CustomShow
     ) && (!resolved || action.trigger == InteractionTrigger::MouseOver)
 }
 

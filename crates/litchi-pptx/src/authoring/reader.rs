@@ -96,6 +96,7 @@ fn read_deck(
         deck_images: Vec::new(),
         theme: Theme::default(),
         slide_parts: Vec::new(),
+        show_ids: HashMap::new(),
         table_styles: None,
     };
     let mut deck = reader.deck(used_layouts_only)?;
@@ -168,6 +169,7 @@ struct Reader<'p> {
     deck_images: Vec<Image>,
     theme: Theme,
     slide_parts: Vec<String>,
+    show_ids: HashMap<u32, Option<usize>>,
     table_styles: Option<table_style::Styles>,
 }
 
@@ -268,26 +270,25 @@ impl Reader<'_> {
             ..Deck::default()
         };
 
-        // Slides in order.
-        let slide_names: Vec<PackURI> = root
+        // Keep a slot even for an unresolved presentation relationship:
+        // numeric slide actions address the original list.
+        let slide_names: Vec<_> = root
             .child("sldIdLst")
-            .map(|list| {
-                list.children_named("sldId")
-                    .filter_map(|id| id.attr("r:id"))
-                    .filter_map(|id| self.target(&main_name, id))
-                    .filter(|(_, external, _)| !external)
-                    .filter_map(|(target, ..)| PackURI::new(target).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
+            .into_iter()
+            .flat_map(|list| list.children_named("sldId"))
+            .map(|slide| self.slide_part(&main_name, slide))
+            .collect();
         self.slide_parts = slide_names
             .iter()
-            .map(|name| name.as_str().to_owned())
+            .map(|name| name.as_ref().map_or("", PackURI::as_str).to_owned())
             .collect();
-
+        self.read_shows(root, &main_name, &mut deck);
         let slide_layouts: Vec<_> = slide_names
             .iter()
-            .map(|slide| self.related(slide, REL_LAYOUT).into_iter().next())
+            .map(|name| {
+                name.as_ref()
+                    .and_then(|slide| self.related(slide, REL_LAYOUT).into_iter().next())
+            })
             .collect();
         let used_layouts =
             used_layouts_only.then(|| slide_layouts.iter().flatten().collect::<HashSet<_>>());
@@ -445,7 +446,7 @@ impl Reader<'_> {
         let authors = self.comment_authors(&main_name);
         let mut retained = Vec::with_capacity(slide_names.len());
         for (index, name) in slide_names.iter().enumerate() {
-            let Some(slide) = self.load(name) else {
+            let Some(slide) = name.as_ref().and_then(|name| self.load(name)) else {
                 self.issue(
                     Subject::Text,
                     Effect::Unreadable,
@@ -453,6 +454,7 @@ impl Reader<'_> {
                 );
                 continue;
             };
+            let name = &slide.name;
             retained.push(index);
             let output = deck.slides.len();
             self.media.read_slide(self.opc, name, output, &slide.root);
@@ -565,26 +567,6 @@ impl Reader<'_> {
             });
         }
 
-        if let Some(list) = root.child("custShowLst") {
-            for show in list.children_named("custShow") {
-                let slides = show
-                    .child("sldLst")
-                    .map(|list| {
-                        list.children_named("sld")
-                            .filter_map(|sld| sld.attr("r:id"))
-                            .filter_map(|id| self.target(&main_name, id))
-                            .filter_map(|(target, ..)| {
-                                self.slide_parts.iter().position(|name| *name == target)
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                deck.custom_shows.push(CustomShow {
-                    name: show.attr("name").unwrap_or_default().to_owned(),
-                    slides,
-                });
-            }
-        }
         self.remap_slides(&mut deck, retained);
         if !self.related(&main_name, "/handoutMaster").is_empty() {
             self.issue(

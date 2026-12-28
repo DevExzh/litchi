@@ -404,7 +404,7 @@ pub struct HyperlinkCollection {
     hyperlinks: Vec<Hyperlink>,
     next_id: u32,
     pub(super) slide_ids: bool,
-    pub(super) tips: Vec<(u32, String)>,
+    pub(super) tips: Vec<(u32, Option<String>, bool)>,
 }
 
 impl HyperlinkCollection {
@@ -433,9 +433,9 @@ impl HyperlinkCollection {
         }
         let limits = crate::SourceLimits::default();
         let mut records = Vec::with_capacity(self.tips.len());
-        for (id, tip) in &self.tips {
+        for (id, tip, named) in &self.tips {
             records.push(
-                crate::hyperlink::edit::screen_tip_record(*id, tip, &limits)
+                crate::hyperlink::edit::screen_tip_record(*id, tip.as_deref(), *named, &limits)
                     .map_err(|e| super::WriteError::InvalidData(e.to_string()))?,
             );
         }
@@ -572,7 +572,7 @@ impl HyperlinkCollection {
             HyperlinkTarget::EndShow => {
                 ("End Show".to_string(), "1,-1,End Show".to_string(), 0x10u16)
             },
-            HyperlinkTarget::CustomShow(name) => (name.clone(), name.clone(), 0x10u16),
+            HyperlinkTarget::CustomShow(name) => (name.clone(), name.clone(), 0x30u16),
         };
 
         // CString records per POI ExHyperlink structure:

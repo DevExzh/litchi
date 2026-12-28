@@ -70,3 +70,27 @@ fn last_viewed_is_distinct_from_last() {
     let xml = std::str::from_utf8(package.opc().unwrap().get_part(&uri).unwrap().blob()).unwrap();
     assert_eq!(xml.matches("jump=lastslideviewed").count(), 2);
 }
+
+#[test]
+fn numeric_jumps_and_custom_shows_keep_their_destinations() {
+    let (deck, _) = reopen(&binary("number").output);
+    let shape = &deck.slides[0].shapes[0];
+    assert_eq!(shape.click, Some(Link::Slide(2)));
+    assert_eq!(
+        shape.text.as_ref().unwrap().paragraphs[0].runs[0]
+            .props
+            .link,
+        shape.click
+    );
+    let (deck, _) = reopen(&binary("no-meta-custom").output);
+    assert_eq!(deck.custom_shows[0].name, "Demo");
+    assert_eq!(deck.custom_shows[0].slides, [2, 3]);
+    let shape = &deck.slides[0].shapes[0];
+    assert_eq!(shape.click, Some(Link::CustomShow(0)));
+    assert_eq!(
+        shape.text.as_ref().unwrap().paragraphs[0].runs[0]
+            .props
+            .link,
+        shape.click
+    );
+}

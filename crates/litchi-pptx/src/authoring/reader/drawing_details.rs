@@ -98,6 +98,13 @@ impl Reader<'_> {
                 Jump::LastSlideViewed => Link::LastSlideViewed,
                 Jump::EndShow => Link::EndShow,
             }),
+            Kind::CustomShow { id: show } if id.is_none() => {
+                self.show_ids.get(&show)?.map(Link::CustomShow)
+            },
+            Kind::Unknown if id.is_none() => {
+                let at = crate::hyperlinks::slide_number(action?)?.checked_sub(1)?;
+                self.slide_parts.get(at).map(|_| Link::Slide(at))
+            },
             Kind::Hyperlink | Kind::File | Kind::SlideJump => {
                 let (target, external, rel) = self.target(owner, id?)?;
                 if crate::hyperlinks::external_mode(&rel)? != external {

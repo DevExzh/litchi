@@ -6,6 +6,7 @@
 //! click actions of shapes and text runs.
 
 mod codec;
+pub(crate) use codec::slide_number;
 pub(crate) mod link;
 mod model;
 

@@ -1781,6 +1781,9 @@ impl Writer<'_, '_, '_> {
             Link::Slide(index) => HyperlinkTarget::Slide(
                 u32::try_from(index + 1).expect("slide ordinal fits the PPT slide limit"),
             ),
+            Link::CustomShow(index) => {
+                HyperlinkTarget::CustomShow(self.deck.custom_shows[*index].name.clone())
+            },
             Link::NextSlide => HyperlinkTarget::NextSlide,
             Link::PreviousSlide => HyperlinkTarget::PrevSlide,
             Link::FirstSlide => HyperlinkTarget::FirstSlide,
