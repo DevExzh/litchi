@@ -41,7 +41,7 @@ pub(crate) fn cache_name(rels: &Relationships) -> Option<PackURI> {
 
 // Probe only the definition. Plain pivots and sheets with multiple
 // reports keep their saved cells without opening the cache.
-pub(crate) fn candidate(xml: &[u8]) -> bool {
+pub(crate) fn candidate(xml: &[u8], sheet: &Relationships) -> bool {
     static MARKERS: &[&[u8]] = &[
         b"sortType",
         b"showDataAs",
@@ -54,9 +54,12 @@ pub(crate) fn candidate(xml: &[u8]) -> bool {
         b"mergeItem='true",
     ];
     xml.len() <= 1024 * 1024
-        && MARKERS
+        && (sheet
             .iter()
-            .any(|needle| memchr::memmem::find(xml, needle).is_some())
+            .any(|r| r.reltype() == crate::slicer_cache::views::SLICERS_RELATIONSHIP_TYPE)
+            || MARKERS
+                .iter()
+                .any(|needle| memchr::memmem::find(xml, needle).is_some()))
         && crate::pivot::edit::replayable(xml)
 }
 
@@ -86,7 +89,7 @@ pub(crate) fn source(
     name: &str,
     labels: &LabelBudget,
 ) -> Result<Report> {
-    source_report(package, uri, name, labels, false)?.ok_or_else(|| invalid("missing pivot table"))
+    source_report(package, uri, name, labels, None)?.ok_or_else(|| invalid("missing pivot table"))
 }
 
 pub(crate) fn source_report(
@@ -94,11 +97,11 @@ pub(crate) fn source_report(
     uri: &PackURI,
     name: &str,
     labels: &LabelBudget,
-    replay: bool,
+    replay: Option<&Relationships>,
 ) -> Result<Option<Report>> {
     let part = package.part(uri)?;
     let data = part.data()?;
-    if replay && !candidate(data.as_bytes()) {
+    if replay.is_some_and(|sheet| !candidate(data.as_bytes(), sheet)) {
         return Ok(None);
     }
     let cache = cache_name(part.rels())

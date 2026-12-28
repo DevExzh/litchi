@@ -8,6 +8,7 @@ use litchi_xlsx::{Address, Rect};
 #[derive(Default)]
 pub(super) struct Pivots {
     sheets: Vec<usize>,
+    controls: Vec<usize>,
 }
 
 fn skipped(out: &mut Out, index: usize) {
@@ -19,6 +20,9 @@ fn skipped(out: &mut Out, index: usize) {
 
 impl Pivots {
     pub(super) fn collect(&mut self, sheet: &Node<'_>, index: usize) {
+        if sheet.as_xlsx().is_some_and(|node| node.has_slicers()) {
+            self.controls.push(index);
+        }
         if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
             self.sheets.push(index);
         }
@@ -27,14 +31,56 @@ impl Pivots {
     /// Returns the sheets and areas of the pivots that the commands recreate
     /// together with their merged labels.
     pub(super) fn emit(self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
-        if self.sheets.is_empty() {
-            return Vec::new();
+        let recreated = if self.sheets.is_empty() {
+            Vec::new()
+        } else {
+            self.replay(out, file)
+        };
+        if !self.controls.is_empty() {
+            self.slicers(out, file, &recreated);
         }
-        self.replay(out, file)
+        recreated
     }
 
     #[cold]
-    fn replay(self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
+    fn slicers(&self, out: &mut Out, file: &crate::File, recreated: &[(usize, Rect)]) {
+        // Each control is a package edit. Keep the same bounded trial replay
+        // as the source reports, including their saved grids.
+        let trial_start = out.items.len();
+        let mut remaining = 16;
+        let mut included = Vec::new();
+        for &index in &self.controls {
+            let path = format!("/sheet[{index}]");
+
+            if recreated.iter().any(|(n, _)| *n == index)
+                && remaining > 0
+                && let Ok(sheet) = file.get(&path)
+                && let Some(requests) = sheet.as_xlsx().and_then(|n| n.dump_slicers(remaining))
+            {
+                included.push(index);
+                remaining -= requests.len();
+                for props in requests {
+                    out.add(&path, ElementKind::Slicer, props);
+                }
+                continue;
+            }
+
+            skipped_slicers(out, index);
+        }
+        if trial_start != out.items.len()
+            && crate::create(FileFormat::Xlsx)
+                .and_then(|f| f.batch(&out.items, BatchMode::Atomic))
+                .is_err()
+        {
+            out.items.truncate(trial_start);
+            for index in included {
+                skipped_slicers(out, index);
+            }
+        }
+    }
+
+    #[cold]
+    fn replay(&self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
         // A report add owns a workbook history entry. Limit the number of
         // entries and their input, including all escaped worksheet text.
         let bounded = self.sheets.len() <= 8
@@ -49,16 +95,17 @@ impl Pivots {
                 .sum::<usize>()
                 < 1024 * 1024;
         if !bounded {
-            for index in self.sheets {
+            for &index in &self.sheets {
                 skipped(out, index);
             }
             return Vec::new();
         }
         let mut plans = Vec::new();
-        for index in self.sheets {
+        for &index in &self.sheets {
             if let Ok(sheet) = file.get(&format!("/sheet[{index}]"))
-                && let Some((area, pages, props, fields)) =
-                    sheet.as_xlsx().and_then(|n| n.dump_pivot())
+                && let Some((area, pages, props, fields)) = sheet
+                    .as_xlsx()
+                    .and_then(|n| n.dump_pivot(self.controls.contains(&index)))
             {
                 plans.push((index, area, pages, props, fields));
             } else {
@@ -114,4 +161,11 @@ impl Pivots {
         }
         Vec::new()
     }
+}
+
+fn skipped_slicers(out: &mut Out, index: usize) {
+    out.warnings.push(Error::new(
+        Code::UnsupportedElement,
+        format!("dump skipped XLSX slicers on /sheet[{index}]"),
+    ));
 }

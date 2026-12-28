@@ -253,7 +253,7 @@ impl Worksheet {
         let [uri] = names.as_slice() else {
             return Ok(None);
         };
-        if !reports::candidate(pkg.get_part(uri)?.blob()) {
+        if !reports::candidate(pkg.get_part(uri)?.blob(), relationships(self)?) {
             return Ok(None);
         }
         reports::eager(pkg, uri, self.name(), &Default::default()).map(Some)

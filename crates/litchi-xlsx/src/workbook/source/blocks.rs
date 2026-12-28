@@ -523,11 +523,18 @@ impl SourceWorksheet {
         self.owner.execution_check()?;
         self.finish_result((|| {
             let pkg = &self.owner.package;
-            let names = reports::table_names(pkg.part(&self.data.part_uri)?.rels())?;
+            let sheet = pkg.part(&self.data.part_uri)?;
+            let names = reports::table_names(sheet.rels())?;
             let [uri] = names.as_slice() else {
                 return Ok(None);
             };
-            reports::source_report(pkg, uri, self.name(), &Default::default(), true)
+            reports::source_report(
+                pkg,
+                uri,
+                self.name(),
+                &Default::default(),
+                Some(sheet.rels()),
+            )
         })())
     }
 
