@@ -409,11 +409,10 @@ impl ChartEdit {
                 .map(|s| s.values.len())
                 .max()
                 .unwrap_or(0);
-            for (i, color) in colors.into_iter().take(count).enumerate() {
-                self.formats
-                    .push((None, "preset", SeriesFormat::SliceColor(i as u32, color)));
-                for &(id, override_color) in &self.series_colors {
-                    if let Some(rgb) = override_color {
+            colors.truncate(count);
+            for (id, override_color) in self.series_colors.drain(..) {
+                if let Some(rgb) = override_color {
+                    for i in 0..colors.len() {
                         self.formats.push((
                             Some(id),
                             "preset",
@@ -422,7 +421,7 @@ impl ChartEdit {
                     }
                 }
             }
-            self.series_colors.clear();
+            self.formatting.get_or_insert_default().slices = colors;
         } else {
             for (series, color) in summary.series.iter().zip(colors) {
                 if !self.series_colors.iter().any(|(i, _)| *i == series.index) {

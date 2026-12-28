@@ -296,3 +296,25 @@ fn visible_paint_preserves_explicit_outline_widths() {
         }
     }
 }
+
+#[test]
+fn pie_palette_edits_only_the_chart_on_a_mixed_drawing() {
+    let source = open("poi/test-data/spreadsheet/LIBRE_OFFICE-128382-0-small-media.xlsx");
+    let path = "/sheet[1]/chart[1]";
+    let fields = Props::from_wire([("preset", "dark")]);
+    let changed = ok(source.set(path, &fields));
+    let chart = xml(&changed, CHART);
+    let counts: Vec<_> = chart
+        .split("<c:ser>")
+        .skip(1)
+        .map(|s| {
+            assert!(s.contains("5B9BD5"));
+            s.matches("<c:dPt>").count()
+        })
+        .collect();
+    assert_eq!(counts, [4, 1, 1, 1]);
+    for part in ["/xl/drawings/drawing1.xml", "/xl/charts/chart2.xml"] {
+        assert_eq!(xml(&source, part), xml(&changed, part));
+    }
+    assert!(ok(changed.set(path, &fields)).to_bytes().unwrap() == changed.to_bytes().unwrap());
+}

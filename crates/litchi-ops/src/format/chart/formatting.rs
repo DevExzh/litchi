@@ -208,6 +208,8 @@ pub(super) fn border(text: &str, field: Field) -> Option<Border> {
 #[derive(Debug, Default)]
 pub(crate) struct Changes {
     pub(crate) format: Formatting,
+    /// A chart-wide palette does not select an individual worksheet series.
+    pub(super) slices: Vec<super::Argb>,
     pub(super) gap: Option<u32>,
     pub(super) labels: Option<super::Labels>,
     pub(super) vary: Option<bool>,

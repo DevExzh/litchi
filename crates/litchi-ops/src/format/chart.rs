@@ -2720,6 +2720,12 @@ impl ChartEdit {
             }
             .map_err(|e| (source.key, e))?;
         }
+        if let Some(style) = &self.formatting {
+            for (i, &color) in style.slices.iter().enumerate() {
+                edit.format_series(None, SeriesFormat::SliceColor(i as u32, color))
+                    .map_err(|e| ("preset", e))?;
+            }
+        }
         for &(index, key, change) in &self.formats {
             edit.format_series(index, change).map_err(|e| (key, e))?;
         }
