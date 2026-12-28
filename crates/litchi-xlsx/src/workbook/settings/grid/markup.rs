@@ -50,6 +50,17 @@ pub(super) fn check_parts(
 ) -> crate::Result<()> {
     let name = sheets.get(sheet).map_or("", |sheet| sheet.name.as_str());
     let moves = |area| shift.moves(area);
+    let mut local = std::collections::HashSet::new();
+    if shift.band.is_some() {
+        for rel in opc.get_part(&sheets[sheet].part_uri)?.rels().iter() {
+            if matches!(
+                rel.reltype().rsplit('/').next(),
+                Some("drawing" | "vmlDrawing" | "ctrlProp")
+            ) {
+                local.insert(rel.target_partname()?.as_str().to_ascii_lowercase());
+            }
+        }
+    }
     for part in opc.iter_parts() {
         let ty = part.content_type();
         if shift.band.is_some() {
@@ -63,6 +74,14 @@ pub(super) fn check_parts(
                 _ => {},
             }
         }
+        let drawing = grid::is_drawing(ty, part.partname().as_str());
+        let checked = shift.band.is_some()
+            && (drawing
+                || matches!(
+                    ty,
+                    "application/vnd.ms-office.chartex+xml"
+                        | crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE
+                ));
         if shift.band.is_some()
             && matches!(
                 ty,
@@ -73,6 +92,37 @@ pub(super) fn check_parts(
         {
             continue;
         }
+        if checked {
+            let bytes = opc.get_part(part.partname())?.blob();
+            // Some VML contains HTML line breaks. A part without link
+            // fields has no formula dependency to decode.
+            let vml = ty == litchi_opc::constants::content_type::OFC_VML_DRAWING
+                || part.partname().as_str().ends_with(".vml");
+            static LINKS: &[&[u8]] = &[
+                b"Fmla",
+                b"fmla",
+                b"linkedCell",
+                b"listFillRange",
+                b"textlink",
+                b"macro",
+                b"href",
+            ];
+            if !vml
+                || LINKS
+                    .iter()
+                    .any(|key| memchr::memmem::find(bytes, key).is_some())
+            {
+                let owner = (!ty.contains("chart"))
+                    .then(|| local.contains(&part.partname().as_str().to_ascii_lowercase()));
+                shift.links(bytes, name, owner).map_err(|_| {
+                    unsupported(if ty.contains("chart") {
+                        "chart reference"
+                    } else {
+                        "drawing or control formula"
+                    })
+                })?;
+            }
+        }
         static BLOCKED: [(&str, &str); 6] = [
             ("pivot", "pivot source"),
             ("chart", "chart reference"),
@@ -82,7 +132,7 @@ pub(super) fn check_parts(
             ("controlproperties", "control property"),
         ];
         for (kind, reason) in &BLOCKED {
-            if ty.contains(kind) {
+            if !checked && ty.contains(kind) {
                 return Err(unsupported(reason));
             }
         }
@@ -91,7 +141,7 @@ pub(super) fn check_parts(
         }
         // Inspect linked drawings on unedited sheets too. A shape or form
         // control can refer to cells on any worksheet.
-        if grid::is_drawing(ty, part.partname().as_str()) {
+        if drawing && !checked {
             grid::drawing(opc.get_part(part.partname())?.blob(), false, name, &moves)
                 .map_err(unsupported)?;
         }

@@ -174,7 +174,7 @@ impl Shift<'_> {
         let context = steps[0].0.context;
         // An unqualified expression on a different sheet cannot address
         // the edit. For unsupported syntax, also check quoted and 3-D names.
-        let remote = local == Some(false) && context.is_some();
+        let remote = local == Some(false) && context.is_some() && !steps[0].1.strict;
         if remote && !input.contains('!') {
             return Ok(None);
         }

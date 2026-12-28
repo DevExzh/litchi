@@ -130,3 +130,41 @@ fn unrelated_views_and_watch_coordinates_do_not_block_cell_shifts() {
             .is_none()
     );
 }
+
+#[test]
+fn check_only_the_source_and_display_cells_of_sparklines() {
+    let group = r#"<extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}"><x14:sparklineGroups><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>Other!B4:B6</xm:f><xm:sqref>D4</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst>"#;
+    assert!(edit(group, "B3", true).unwrap().contains(group));
+    assert!(edit(group, "D3", true).is_err());
+    assert!(edit(&group.replace("Other!", "Sheet1!"), "B3", true).is_err());
+    assert!(edit(&group.replace("Other!B4:B6", "SUM("), "B3", true).is_err());
+    let sheet = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/>{group}</worksheet>"#
+    );
+    assert!(
+        xml::rewrite(sheet.as_bytes(), cut("D3", true), None, "Data", 0, false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(xml::rewrite(sheet.as_bytes(), cut("B3", true), None, "Other", 0, false).is_err());
+}
+
+#[test]
+fn drawing_and_control_dependencies_are_sheet_and_band_specific() {
+    let shift = cut("B3", true);
+    for xml in [
+        r#"<shape textlink="Other!B4"/>"#,
+        r#"<formControlPr fmlaLink="Other!B4"/>"#,
+        r#"<xml><FmlaRange>Other!B4</FmlaRange></xml>"#,
+        r#"<cx:chart><cx:f>Other!B4</cx:f></cx:chart>"#,
+    ] {
+        let check = |s: &str| shift.links(s.as_bytes(), "Data", Some(false));
+        assert!(check(xml).is_ok());
+        assert!(check(&xml.replace("Other!B4", "Data!B4")).is_err());
+        assert!(check(&xml.replace("Other!B4", "SUM(")).is_err());
+        assert!(check(&xml.replace("Other!B4", "Data!A4")).is_ok());
+        let local = xml.replace("Other!", "");
+        assert!(check(&local).is_ok());
+        assert!(shift.links(local.as_bytes(), "Data", Some(true)).is_err());
+    }
+}

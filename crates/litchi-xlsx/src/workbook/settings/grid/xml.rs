@@ -141,6 +141,22 @@ fn scan(
                         continue;
                     }
                     if shift.band.is_some()
+                        && !selected
+                        && !workbook
+                        && ns == guard::MC
+                        && local.as_ref() == b"AlternateContent"
+                        && !empty
+                    {
+                        let reason = "cannot check controls in alternate content";
+                        reader.read_to_end(tag.name()).map_err(|_| reason)?;
+                        let body = &bytes[start..bytes.len() - reader.get_ref().len()];
+                        if memchr::memmem::find(body, b"controls").is_none() {
+                            return Err(reason);
+                        }
+                        shift.links(body, sheet, Some(false)).map_err(|_| reason)?;
+                        continue;
+                    }
+                    if shift.band.is_some()
                         && ns == guard::X14
                         && local.as_ref() == b"dxf"
                         && !empty
@@ -284,10 +300,41 @@ fn scan(
         }
 
         if name == "ext" && extended {
-            markup::uri(attr.value(b"uri")?, workbook)?;
+            let uri = attr.value(b"uri")?;
+            if !workbook
+                && shift.band.is_some()
+                && uri.eq_ignore_ascii_case(crate::sheet::sparklines::SPARKLINE_EXT_URI)
+            {
+                let reason = "cannot shift a sparkline source or location";
+                if empty {
+                    return Err(reason);
+                }
+                reader.read_to_end(tag.name()).map_err(|_| reason)?;
+                shift
+                    .links(
+                        &bytes[start..bytes.len() - reader.get_ref().len()],
+                        sheet,
+                        Some(selected),
+                    )
+                    .map_err(|_| reason)?;
+                continue;
+            }
+            markup::uri(uri, workbook)?;
         }
         if !foreign && name == "ext" && !extended {
             return Err("unsupported extension");
+        }
+        if name == "controls" && !empty && !selected && shift.band.is_some() {
+            let reason = "cannot check worksheet control links";
+            reader.read_to_end(tag.name()).map_err(|_| reason)?;
+            shift
+                .links(
+                    &bytes[start..bytes.len() - reader.get_ref().len()],
+                    sheet,
+                    Some(false),
+                )
+                .map_err(|_| reason)?;
+            continue;
         }
         // Views and watches use coordinates local to their owning sheet.
         const BLOCKED: &str = "oleSize oleObjects oleObject controls controlPr objectPr \

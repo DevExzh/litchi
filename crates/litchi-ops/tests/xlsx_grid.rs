@@ -618,7 +618,7 @@ fn distant_shift(path: &str, sheet: usize) {
         let path = format!("{root}/{at}");
         let moved = book
             .apply(shift(&path, dir))
-            .unwrap_or_else(|err| panic!("{path}: {err}"));
+            .unwrap_or_else(|err| panic!("{path} failed with {}", err.message()));
         assert_eq!(text(moved.file(), &path).as_deref(), Some("5"));
     }
 }
@@ -650,4 +650,10 @@ fn unrelated_formula_syntax_and_rule_styles_are_inert() {
     ] {
         distant_shift(path, sheet);
     }
+}
+
+#[test]
+fn unrelated_chart_shapes_and_controls_allow_both_shifts() {
+    distant_shift("ooxml/defined-names/chart-usershape.xlsx", 2);
+    distant_shift("ooxml/defined-names/vml-br.xlsx", 2);
 }

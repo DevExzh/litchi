@@ -9,6 +9,7 @@ mod band;
 mod body;
 mod deletions;
 mod groups;
+mod links;
 mod markup;
 mod pivots;
 mod references;
@@ -206,6 +207,7 @@ impl Package {
         for rel in self.opc().get_part(owner)?.rels().iter() {
             match rel.reltype().rsplit('/').next().unwrap_or_default() {
                 "hyperlink" | "printerSettings" => {},
+                "ctrlProp" if band.is_some() => {},
                 "pivotTable" if band.is_some() => {
                     let part = self.opc().get_part(&rel.target_partname()?)?;
                     shift.pivot_location(part.blob())?;

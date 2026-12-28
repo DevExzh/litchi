@@ -59,6 +59,7 @@ pub(super) struct Offsets<'a> {
     pub corner: Cell,
     pub first: Cell,
     pub defined: bool,
+    pub strict: bool,
 }
 
 pub(super) struct Coverage {
