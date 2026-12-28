@@ -106,7 +106,7 @@ pub struct Table {
     /// Cell texts in row-major order (`rows * columns` entries).
     cells: Vec<String>,
     paragraphs: BTreeMap<usize, (Vec<Paragraph>, Vec<crate::TextInteraction>)>,
-    click: Option<crate::Interaction>,
+    frame: Option<Box<crate::writer::shape_options::GroupFrame>>,
     spans: Vec<(usize, usize)>,
     /// Cell fills and borders in row-major order.
     styles: Vec<CellStyle>,
@@ -137,7 +137,7 @@ impl Table {
             row_heights: vec![pt_to_emu_i32(DEFAULT_ROW_HEIGHT_PT); rows],
             cells: vec![String::new(); rows * columns],
             paragraphs: BTreeMap::new(),
-            click: None,
+            frame: None,
             spans: vec![(1, 1); rows * columns],
             styles: vec![CellStyle::default(); rows * columns],
         })
@@ -227,9 +227,9 @@ impl Table {
         Ok(())
     }
 
-    /// Attach a click to the table frame independently of the cell text.
-    pub fn set_click(&mut self, click: crate::Interaction) {
-        self.click = Some(click);
+    /// Set the properties and action owned by the table frame.
+    pub fn set_frame(&mut self, frame: super::shape_options::GroupFrame) {
+        self.frame = Some(Box::new(frame));
     }
 
     /// Merge a rectangle of previously unmerged cells at its upper-left cell.
@@ -483,6 +483,9 @@ pub(crate) fn build_table_spgr_container(
     );
     header.add_data(&sp.build()?);
 
+    if let Some(frame) = &table.frame {
+        header.add_data(&super::escher::frame_properties(frame)?);
+    }
     header.add_data(&build_table_properties(&table.row_heights)?);
 
     let left = emu_to_master_i32(placed.x);
@@ -531,7 +534,7 @@ pub(crate) fn build_table_spgr_container(
     anchor.add_data(&bottom_short.to_le_bytes());
     header.add_data(&anchor.build()?);
 
-    if let Some(click) = &table.click {
+    if let Some(click) = table.frame.as_ref().and_then(|f| f.click.as_ref()) {
         header.add_data(&super::escher::interaction_data(click)?);
     }
     group.add_data(&header.build()?);

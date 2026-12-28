@@ -45,4 +45,4 @@ pub(crate) use text::{build_client_textbox, build_client_textbox_formatted_with_
 pub(crate) use text::{build_client_textbox_formatted, build_client_textbox_with_interactions};
 pub(crate) use wire::EscherBuilder;
 
-pub(crate) use shapes::append_user_shape_container;
+pub(crate) use shapes::{append_user_shape_container, frame_properties};

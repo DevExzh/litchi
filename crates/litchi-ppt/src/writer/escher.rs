@@ -58,4 +58,4 @@ pub(crate) use codec::{
 /// Error type for PPT operations.
 pub(crate) type Error = std::io::Error;
 
-pub(crate) use codec::append_user_shape_container;
+pub(crate) use codec::{append_user_shape_container, frame_properties};

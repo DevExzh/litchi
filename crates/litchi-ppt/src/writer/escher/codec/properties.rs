@@ -116,6 +116,10 @@ pub(crate) fn build_shape_properties(shape: &UserShapeData) -> Vec<Property> {
         props.push(Property::new(prop_id::LINE_STYLE_BOOL, 0x0008_0000));
     }
 
+    if shape.picture_index.is_some() {
+        return props;
+    }
+
     // Shadow properties.
     if shape.has_shadow {
         props.push(Property::new(

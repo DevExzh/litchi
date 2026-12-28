@@ -69,13 +69,18 @@ impl Writer<'_, '_, '_> {
                 ..
             }
         );
+        let has_frame =
+            !flattened && matches!(shape.kind, ShapeKind::Group { .. } | ShapeKind::Table(_));
         for (lost, name) in [
-            (shape.name.as_ref().is_some_and(|s| !s.is_empty()), "name"),
             (
-                shape.description.as_ref().is_some_and(|s| !s.is_empty()),
+                !has_frame && shape.name.as_ref().is_some_and(|s| !s.is_empty()),
+                "name",
+            ),
+            (
+                !has_frame && shape.description.as_ref().is_some_and(|s| !s.is_empty()),
                 "alternative text",
             ),
-            (shape.hidden && !media, "hidden"),
+            (!has_frame && shape.hidden && !media, "hidden"),
             (xfrm.rotation != 0, "rotation"),
             (xfrm.flip_h, "horizontal flip"),
             (xfrm.flip_v, "vertical flip"),
@@ -86,6 +91,17 @@ impl Writer<'_, '_, '_> {
                 self.recorder
                     .unmapped(Category::Shapes, location, &format!("{kind} {name}"))?;
             }
+        }
+        if shape.click.is_some() && has_frame {
+            // PowerPoint may discard the frame action on import even when
+            // the ClientData is present, while keeping all child actions.
+            self.recorder.degraded(
+                Category::Hyperlinks,
+                location,
+                crate::Reason::UnmappedSourceItem {
+                    name: format!("PowerPoint may discard the {kind} hyperlink on save"),
+                },
+            )?;
         }
         if shape.click.is_some()
             && (flattened || matches!(shape.kind, ShapeKind::Chart(_) | ShapeKind::Opaque { .. }))

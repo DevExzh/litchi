@@ -32,7 +32,7 @@ impl ChildShape {
 /// A nested `OfficeArt` group shape.
 #[derive(Debug, Clone)]
 pub(crate) struct GroupShape {
-    pub(crate) click: Option<crate::Interaction>,
+    pub(crate) frame: Option<Box<crate::writer::shape_options::GroupFrame>>,
     pub(crate) id: u32,
     pub(crate) anchor: Option<ChildAnchor>,
     pub(crate) coordinate_space: EscherSpgrData,
@@ -45,7 +45,7 @@ impl GroupShape {
         Self {
             id,
             anchor: None,
-            click: None,
+            frame: None,
             coordinate_space,
             children: Vec::new(),
         }
@@ -56,7 +56,7 @@ impl GroupShape {
         Self {
             id,
             anchor: Some(anchor),
-            click: None,
+            frame: None,
             coordinate_space,
             children: Vec::new(),
         }

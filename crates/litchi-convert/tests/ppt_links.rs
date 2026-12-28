@@ -85,7 +85,7 @@ fn grouped_text_and_table_cell_actions_stay_on_their_owners() {
     let file = Link::Url("file:///C:/test.pdf".into());
     let mut child = shape(3, ShapeKind::Shape { text_box: true }, Link::Slide(2));
     child.text = Some(linked("PDF", file.clone()));
-    let group = shape(
+    let mut group = shape(
         2,
         ShapeKind::Group {
             children: vec![child],
@@ -99,7 +99,7 @@ fn grouped_text_and_table_cell_actions_stay_on_their_owners() {
         text: linked("Open", Link::NextSlide),
         ..Cell::default()
     };
-    let table = shape(
+    let mut table = shape(
         4,
         ShapeKind::Table(Table {
             columns: vec![2_540_000],
@@ -107,16 +107,20 @@ fn grouped_text_and_table_cell_actions_stay_on_their_owners() {
         }),
         Link::PreviousSlide,
     );
+    group.description = Some("Grouped links".into());
+    table.name = Some("Destinations".into());
     let shapes = round_trip(&source(vec![group, table]));
     let mut seen = 0;
     for shape in shapes {
         match shape.kind {
             ShapeKind::Table(table) => {
+                assert_eq!(shape.name.as_deref(), Some("Destinations"));
                 assert_eq!(shape.click, Some(Link::PreviousSlide));
                 check_text(&table.rows[0].1[0].text, "Open", Link::NextSlide);
                 seen |= 1;
             },
             ShapeKind::Group { children, .. } => {
+                assert_eq!(shape.description.as_deref(), Some("Grouped links"));
                 assert_eq!(shape.click, Some(Link::FirstSlide));
                 assert_eq!(children[0].click, Some(Link::Slide(2)));
                 check_text(children[0].text.as_ref().unwrap(), "PDF", file.clone());
@@ -136,6 +140,9 @@ fn screen_tips_are_bound_to_the_specific_drawing_and_text_run() {
     drawing.name = Some("Reference".into());
     drawing.description = Some("Notes & links".into());
     drawing.hidden = true;
+    let xfrm = drawing.xfrm.as_mut().unwrap();
+    xfrm.rotation = 90 * 60_000;
+    xfrm.flip_h = true;
     drawing.text = Some(linked("First\nSecond", link));
     let mut assets = MediaAssets::default();
     let site = ClickSite::shape(0, drawing.id);
@@ -166,6 +173,9 @@ fn screen_tips_are_bound_to_the_specific_drawing_and_text_run() {
     assert_eq!(drawing.name.as_deref(), Some("Reference"));
     assert_eq!(drawing.description.as_deref(), Some("Notes & links"));
     assert!(drawing.hidden);
+    let xfrm = drawing.xfrm.unwrap();
+    assert_eq!(xfrm.rotation, 90 * 60_000);
+    assert!(xfrm.flip_h);
     let site = ClickSite::shape(0, drawing.id);
     assert_eq!(shared.screen_tips.len(), 2);
     assert_eq!(shared.screen_tips[&site], "Box & more");
@@ -197,7 +207,10 @@ fn a_lost_group_property_has_a_name_and_strict_mode_refuses() {
     group.xfrm.as_mut().unwrap().flip_h = true;
     let bytes = source(vec![group]);
     let result = convert(&bytes, FileFormat::Ppt, &Options::new()).unwrap();
-    for expected in ["group alternative text", "group horizontal flip"] {
+    for expected in [
+        "PowerPoint may discard the group hyperlink on save",
+        "group horizontal flip",
+    ] {
         assert!(
             result.report.findings().iter().any(
                 |f| matches!(&f.reason, Reason::UnmappedSourceItem {name} if name == expected)

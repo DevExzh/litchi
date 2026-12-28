@@ -1019,10 +1019,8 @@ impl Writer<'_, '_, '_> {
                         i32::try_from(child.3.max(1)).unwrap_or(i32::MAX),
                     )
                     .map_err(write_error)?;
-                if let Some(link) = &shape.click {
-                    let id = self.hyperlink(link, site);
-                    self.builder.set_group_hyperlink(id).map_err(write_error)?;
-                }
+                let frame = self.group_frame(shape, site);
+                self.builder.set_group_frame(frame).map_err(write_error)?;
                 for child_shape in children {
                     self.shape(slide, child_shape, Space::IDENTITY, location)?;
                 }
@@ -1050,13 +1048,7 @@ impl Writer<'_, '_, '_> {
                     )?;
                     return Ok(());
                 };
-                if let Some(click) = shape
-                    .click
-                    .as_ref()
-                    .and_then(|link| self.interaction(link, site))
-                {
-                    converted.set_click(click);
-                }
+                converted.set_frame(self.group_frame(shape, site));
                 for (column, width) in table.columns.iter().enumerate() {
                     let _ = converted.set_column_width(column, emu_to_points(*width).max(1));
                 }
@@ -1755,6 +1747,22 @@ impl Writer<'_, '_, '_> {
             interactions.clear();
         }
         Ok(interactions)
+    }
+
+    fn group_frame(
+        &mut self,
+        shape: &Shape,
+        site: ClickSite,
+    ) -> litchi_ppt::writer::shape_options::GroupFrame {
+        let mut frame = litchi_ppt::writer::shape_options::GroupFrame::default();
+        frame.name.clone_from(&shape.name);
+        frame.description.clone_from(&shape.description);
+        frame.hidden = shape.hidden;
+        frame.click = shape
+            .click
+            .as_ref()
+            .and_then(|link| self.interaction(link, site));
+        frame
     }
 
     fn interaction(&mut self, link: &Link, site: ClickSite) -> Option<litchi_ppt::Interaction> {

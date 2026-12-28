@@ -165,37 +165,11 @@ fn append_shape_container_children(
             ),
         ]);
     }
-    for (id, text) in [
-        (crate::odraw::prop::Id::GroupName, &shape.name),
-        (crate::odraw::prop::Id::GroupDescription, &shape.description),
-    ] {
-        if let Some(text) = text.as_deref().filter(|s| !s.is_empty()) {
-            let bytes: Vec<_> = text
-                .encode_utf16()
-                .chain([0])
-                .flat_map(u16::to_le_bytes)
-                .collect();
-            properties.push((
-                Property::new(id.raw() | COMPLEX, bytes.len() as u32),
-                Some(bytes),
-            ));
-        }
-    }
-    properties.sort_by_key(|(property, _)| property.raw_id() & 0x3FFF);
-    let mut opt = EscherBuilder::new(
-        header_version::OPT,
-        properties.len() as u16,
-        record_type::OPT,
-    );
-    for (property, _) in &properties {
-        opt.add_data(property.as_bytes());
-    }
-    for (_, complex_data) in &properties {
-        if let Some(data) = complex_data {
-            opt.add_data(data);
-        }
-    }
-    output.extend_from_slice(&opt.build()?);
+    output.extend_from_slice(&encode_properties(
+        properties,
+        shape.name.as_deref(),
+        shape.description.as_deref(),
+    )?);
 
     match anchor_kind {
         ShapeAnchor::Child(anchor_data) => {
@@ -313,4 +287,54 @@ fn append_shape_container_children(
         ));
     }
     Ok(())
+}
+
+pub(crate) fn frame_properties(
+    frame: &crate::writer::shape_options::GroupFrame,
+) -> Result<Vec<u8>, Error> {
+    // PowerPoint writes an explicit fHidden use flag on group headers.
+    let flags = 0x0002_0000 | (u32::from(frame.hidden) << 1);
+    encode_properties(
+        vec![(Property::new(0x03bf, flags), None)],
+        frame.name.as_deref(),
+        frame.description.as_deref(),
+    )
+}
+
+fn encode_properties(
+    mut properties: Vec<(Property, Option<Vec<u8>>)>,
+    name: Option<&str>,
+    description: Option<&str>,
+) -> Result<Vec<u8>, Error> {
+    for (id, text) in [
+        (crate::odraw::prop::Id::GroupName, name),
+        (crate::odraw::prop::Id::GroupDescription, description),
+    ] {
+        if let Some(text) = text.filter(|s| !s.is_empty()) {
+            let bytes: Vec<_> = text
+                .encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            properties.push((
+                Property::new(id.raw() | COMPLEX, bytes.len() as u32),
+                Some(bytes),
+            ));
+        }
+    }
+    properties.sort_by_key(|(property, _)| property.raw_id() & 0x3FFF);
+    let mut opt = EscherBuilder::new(
+        header_version::OPT,
+        properties.len() as u16,
+        record_type::OPT,
+    );
+    for (property, _) in &properties {
+        opt.add_data(property.as_bytes());
+    }
+    for (_, complex_data) in &properties {
+        if let Some(data) = complex_data {
+            opt.add_data(data);
+        }
+    }
+    opt.build()
 }

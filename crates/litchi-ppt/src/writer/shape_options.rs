@@ -96,6 +96,20 @@ impl PlaceholderRole {
     }
 }
 
+/// Nonvisual properties of a group or table, independent of its children.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct GroupFrame {
+    /// Name in the selection pane.
+    pub name: Option<String>,
+    /// Alternative text.
+    pub description: Option<String>,
+    /// Hide the group on the slide.
+    pub hidden: bool,
+    /// Action attached to the whole group.
+    pub click: Option<crate::Interaction>,
+}
+
 /// Settings of one shape beyond its [`ShapeProperties`](super::ShapeProperties).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
