@@ -229,6 +229,27 @@ impl Writer<'_, '_, '_> {
         Ok(Some(citation))
     }
 
+    /// A skipped cell cannot donate its note references to another host.
+    pub(super) fn skipped_notes(&mut self, blocks: &[Block]) -> Result<()> {
+        for block in blocks {
+            match block {
+                Block::Table(table) => {
+                    for cell in table.rows.iter().flat_map(|row| &row.cells) {
+                        self.skipped_notes(&cell.blocks)?;
+                    }
+                },
+                Block::Paragraph(p) => {
+                    for inline in &p.inlines {
+                        if let Inline::NoteReference { kind, index, .. } = inline {
+                            self.missing_note(*kind, *index)?;
+                        }
+                    }
+                },
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn missing_note(&mut self, kind: NoteKind, index: usize) -> Result<()> {
         let story = match kind {
             NoteKind::Footnote => Story::Footnote,

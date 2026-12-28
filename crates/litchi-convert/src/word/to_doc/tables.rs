@@ -492,6 +492,9 @@ impl Writer<'_, '_, '_> {
         depth: usize,
     ) -> Result<()> {
         if depth > 8 {
+            for cell in table.rows.iter().flat_map(|row| &row.cells) {
+                self.skipped_notes(&cell.blocks)?;
+            }
             self.loss_once(Category::Tables, location, Reason::FlattenedToText)?;
             return Ok(());
         }
@@ -508,7 +511,8 @@ impl Writer<'_, '_, '_> {
             for cell in &row.cells {
                 let span = span(cell);
                 if column >= columns {
-                    break;
+                    self.skipped_notes(&cell.blocks)?;
+                    continue;
                 }
                 let paragraphs = cell
                     .blocks
@@ -636,7 +640,8 @@ impl Writer<'_, '_, '_> {
             let mut cells = Vec::with_capacity(grid.columns());
             for cell in &row.cells {
                 if cells.len() >= grid.columns() {
-                    break;
+                    self.skipped_notes(&cell.blocks)?;
+                    continue;
                 }
                 cells.push(HeaderFooterTableCell {
                     blocks: self.header_blocks(&cell.blocks, story, location)?,

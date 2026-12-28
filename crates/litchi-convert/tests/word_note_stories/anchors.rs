@@ -172,3 +172,35 @@ fn generated_hosts_keep_each_inline_reference_through_four_table_levels() {
         }
     }
 }
+
+#[test]
+fn truncated_nested_row_names_the_note_it_cannot_place() {
+    use litchi_convert::{Category, Location, Story};
+    let mut doc = Document::default();
+    let missing = paragraph(vec![
+        text("Overflow"),
+        reference(&mut doc, Footnote, "missing"),
+    ]);
+    let mut cells = vec![vec![paragraph(vec![])]; 63];
+    cells.push(vec![missing]);
+    let kept = paragraph(vec![text("Later"), reference(&mut doc, Footnote, "kept")]);
+    let mut wide = table(cells);
+    if let Block::Table(t) = &mut wide {
+        t.grid.fill(120);
+    }
+    doc.body = vec![table(vec![vec![wide]]), kept];
+    let result = convert(&docx(&doc), FileFormat::Doc, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings_in(Category::FootnotesEndnotes)
+            .any(|f| f.location
+                == Location::Note {
+                    story: Story::Footnote,
+                    index: 0
+                })
+    );
+    let actual = anchors(&readback(&result.output));
+    assert_eq!(actual.len(), 1);
+    assert_eq!(actual["kept"], (Footnote, "Later".into()));
+}
