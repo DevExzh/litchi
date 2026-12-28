@@ -21,7 +21,7 @@ impl Edit {
     pub fn duplicate_slides(&mut self, position: usize, copies: &[usize]) -> Result<()> {
         let source = self.copy_source()?;
         let mut candidate = self.working.clone();
-        copy_plan::duplicate::stage(&source, &mut candidate, position, copies)?;
+        copy_plan::duplicate::stage(&source, &mut candidate, position, copies, None)?;
         let result = model::capture_with_parent_snapshot(&candidate, &source)?;
         if result.slides.len() != self.slides.len() + copies.len() {
             return Err(invalid(

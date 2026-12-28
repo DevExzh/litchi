@@ -305,3 +305,21 @@ fn private_graph_is_not_limited_to_recognized_types() {
         2
     );
 }
+
+#[test]
+fn insertion_and_duplication_share_id_reservation() {
+    let file = rewrite(&super::deck(), "ppt/presentation.xml", |s| {
+        s.replacen("id=\"256\"", "id=\"2147483647\"", 1)
+    });
+    let copied = file.add("/", NewNode::copy_from("/slide[1]")).unwrap();
+    let inserted = file
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap();
+    assert_eq!(
+        member(&copied, "ppt/presentation.xml"),
+        member(&inserted, "ppt/presentation.xml")
+    );
+}

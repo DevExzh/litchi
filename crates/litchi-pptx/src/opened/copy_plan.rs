@@ -283,17 +283,29 @@ impl Snapshot {
                 relationships: part.rels().len(),
             });
         }
-        let slide_id = next_slide_id(&self.slides)?;
-        let presentation_relationship_id = next_relationship_id(presentation.rels())?;
         preflight_copy_candidate(self, &parts, presentation, planned_bytes)?;
-        let candidate = build_copy_candidate(
-            self,
-            &source,
-            position,
-            slide_id,
-            &presentation_relationship_id,
-            &parts,
-        )?;
+        let index = self
+            .slides
+            .iter()
+            .position(|s| s.id == source.id)
+            .ok_or(Error::PatchConflict)?;
+        let mut candidate = self.package.as_ref().clone();
+        let (slide_id, presentation_relationship_id) =
+            duplicate::stage(self, &mut candidate, position, &[index], Some(&parts))?;
+        let captured = super::model::capture_with_parent_snapshot(&candidate, self)?;
+        let target = parts
+            .iter()
+            .find(|p| p.source == source.part_name)
+            .ok_or(Error::PatchConflict)?;
+        if !captured
+            .slides
+            .get(position)
+            .is_some_and(|s| s.id == slide_id && s.part_name == target.target)
+        {
+            return Err(invalid(
+                "slide-copy candidate did not publish the reserved slide identity",
+            ));
+        }
         let patch = OpenedPatch::capture(
             self.package.as_ref(),
             &candidate,
@@ -380,86 +392,6 @@ fn preflight_copy_candidate(
         }
     }
     Ok(())
-}
-
-fn build_copy_candidate(
-    snapshot: &Snapshot,
-    source_slide: &Slide,
-    position: usize,
-    slide_id: u32,
-    presentation_relationship_id: &str,
-    parts: &[Part],
-) -> Result<OpcPackage> {
-    let mut mapping = HashMap::new();
-    mapping
-        .try_reserve(parts.len())
-        .map_err(|source| Error::Allocation {
-            resource: "slide-copy part-name mapping",
-            source,
-        })?;
-    for part in parts {
-        if mapping
-            .insert(part.source.clone(), part.target.clone())
-            .is_some()
-        {
-            return refusal(
-                SlideCopyRefusal::AmbiguousTopology,
-                "the copied closure repeats a source part",
-            );
-        }
-    }
-    let copied_slide = mapping
-        .get(&source_slide.part_name)
-        .cloned()
-        .ok_or_else(|| invalid("slide-copy candidate omitted the selected slide"))?;
-
-    // All topology, byte, part-count, name, and ID checks have completed before
-    // this bounded graph clone. Blob allocations remain shared through Arc.
-    let mut candidate = snapshot.package.as_ref().clone();
-    for planned in parts {
-        let source = snapshot.package.get_part(&planned.source)?;
-        let copied = graph::part(source, &planned.target, &mapping)?;
-        candidate.try_add_part(Box::new(copied))?;
-    }
-
-    let presentation = snapshot.package.get_part(&snapshot.presentation_name)?;
-    let source_relationship = presentation
-        .rels()
-        .get(&source_slide.relationship_id)
-        .ok_or_else(|| invalid("slide-copy source presentation relationship disappeared"))?;
-    let xml = super::xml::insert_slide(
-        presentation.blob(),
-        &snapshot.slides,
-        position,
-        slide_id,
-        presentation_relationship_id,
-    )?;
-    {
-        let staged = candidate.get_part_mut(&snapshot.presentation_name)?;
-        staged.rels_mut().try_add_relationship(
-            source_relationship.reltype().to_owned(),
-            copied_slide.relative_ref(snapshot.presentation_name.base_uri()),
-            presentation_relationship_id.to_owned(),
-            TargetMode::Internal,
-        )?;
-        staged.set_blob(xml);
-    }
-    let captured = super::model::capture_with_provenance_and_semantic_limits(
-        &candidate,
-        snapshot.limits,
-        snapshot.physical_source_provenance,
-        snapshot.owner_state.semantic_limits.clone(),
-    )?;
-    let published = captured
-        .slides
-        .get(position)
-        .ok_or_else(|| invalid("slide-copy candidate lost its insertion position"))?;
-    if published.id != slide_id || published.part_name != copied_slide {
-        return Err(invalid(
-            "slide-copy candidate did not publish the reserved slide identity",
-        ));
-    }
-    Ok(candidate)
 }
 
 pub(super) type Closure = (
@@ -1252,7 +1184,7 @@ pub(super) fn validate_registered_layout(
     }
 }
 
-fn validate_slide_ids(slides: &[Slide]) -> Result<()> {
+pub(super) fn validate_slide_ids(slides: &[Slide]) -> Result<()> {
     if slides
         .iter()
         .any(|slide| !(MIN_SLIDE_ID..=MAX_SLIDE_ID).contains(&slide.id))
@@ -1266,65 +1198,51 @@ fn validate_slide_ids(slides: &[Slide]) -> Result<()> {
 }
 
 pub(super) fn next_slide_id(slides: &[Slide]) -> Result<u32> {
-    let maximum = slides.iter().map(|slide| slide.id).max().unwrap_or(255);
+    let maximum = slides
+        .iter()
+        .map(Slide::id)
+        .max()
+        .unwrap_or(MIN_SLIDE_ID - 1);
     if maximum < MAX_SLIDE_ID {
-        return maximum
-            .checked_add(1)
-            .ok_or_else(|| invalid("slide-copy slide ID overflow"));
+        return Ok(maximum + 1);
     }
-    let mut used = Vec::new();
-    used.try_reserve_exact(slides.len())
-        .map_err(|source| Error::Allocation {
-            resource: "slide-copy used slide IDs",
-            source,
-        })?;
-    used.extend(slides.iter().map(|slide| slide.id));
-    used.sort_unstable();
-    let mut candidate = MIN_SLIDE_ID;
-    for value in used {
-        if value == candidate {
-            candidate = candidate
-                .checked_add(1)
-                .ok_or_else(|| invalid("slide-copy slide ID overflow"))?;
-        } else if value > candidate {
-            return Ok(candidate);
-        }
+    reserve_id(&mut slides.iter().map(Slide::id).collect(), MIN_SLIDE_ID)
+}
+
+/// Insertions first reserve the IDs of every physical and staged slide.
+pub(crate) fn reserve_id(used: &mut HashSet<u32>, mut candidate: u32) -> Result<u32> {
+    if used.len() >= (MAX_SLIDE_ID - MIN_SLIDE_ID + 1) as usize {
+        return Err(Error::slide_copy_refused(
+            SlideCopyRefusal::AmbiguousTopology,
+        ));
     }
-    if candidate <= MAX_SLIDE_ID {
-        return Ok(candidate);
+    while !used.insert(candidate) {
+        candidate = if candidate == MAX_SLIDE_ID {
+            MIN_SLIDE_ID
+        } else {
+            candidate + 1
+        };
     }
-    refusal(
-        SlideCopyRefusal::AmbiguousTopology,
-        "the PresentationML slide-ID space is exhausted",
-    )
+    Ok(candidate)
 }
 
 pub(super) fn next_relationship_id(relationships: &litchi_opc::Relationships) -> Result<String> {
-    let mut used = Vec::new();
-    used.try_reserve_exact(relationships.len())
-        .map_err(|source| Error::Allocation {
-            resource: "slide-copy used presentation relationship IDs",
-            source,
-        })?;
-    used.extend(relationships.iter().filter_map(|relationship| {
-        relationship
-            .r_id()
-            .strip_prefix("rId")
-            .and_then(|value| value.parse::<u32>().ok())
-    }));
-    used.sort_unstable();
-    used.dedup();
-    let mut candidate = 1u32;
-    for value in used {
-        if value == candidate {
-            candidate = candidate
-                .checked_add(1)
-                .ok_or_else(|| Error::slide_copy_refused(SlideCopyRefusal::AmbiguousTopology))?;
-        } else if value > candidate {
-            break;
+    reserve_relationship(&mut 0, &|rid| relationships.get(rid).is_some())
+}
+
+pub(crate) fn reserve_relationship(
+    number: &mut u32,
+    used: &dyn Fn(&str) -> bool,
+) -> Result<String> {
+    loop {
+        *number = number
+            .checked_add(1)
+            .ok_or_else(|| invalid("the presentation relationship-ID space is exhausted"))?;
+        let id = format!("rId{number}");
+        if !used(&id) {
+            return Ok(id);
         }
     }
-    Ok(format!("rId{candidate}"))
 }
 
 pub(super) fn resolve_slide(snapshot: &Snapshot, key: crate::slide::Selector<'_>) -> Result<Slide> {
