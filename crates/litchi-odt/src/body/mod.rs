@@ -214,7 +214,7 @@ pub struct Tree {
     comment_runs: edit::comment::RunIndex,
     comment_ends: Vec<(u32, Range<u32>)>,
     links: std::sync::OnceLock<links::Bindings>,
-    annotation_bindings: [std::sync::OnceLock<links::Bindings>; 2],
+    annotation_bindings: std::sync::OnceLock<links::Bindings>,
     numbered: Vec<numbering::Wrapper>,
     list_ids: Vec<(Box<str>, u32)>,
     native_ids: Vec<(Box<str>, u32)>,

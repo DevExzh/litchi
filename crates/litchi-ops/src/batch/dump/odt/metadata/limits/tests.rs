@@ -202,3 +202,81 @@ fn only_a_large_comment_needs_both_trial_modes() {
         );
     }
 }
+
+fn check_charge(blank: &crate::File, items: &[crate::BatchItem<'static>], name: &str) {
+    let bound = retained(&mut items.iter());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(items, mode).unwrap();
+        assert!(
+            replay
+                .value()
+                .iter()
+                .all(|r| !matches!(r, ItemResult::Failed(_))),
+            "{name}"
+        );
+        let actual = replay.diagnostics().snapshot_bytes();
+        assert!(actual <= bound, "{name} {mode:?}: {actual} > {bound}");
+    }
+}
+
+#[test]
+fn repeated_short_runs_are_certain_without_trial() {
+    use crate::batch::dump::trial::REPLAYS;
+    let blank = create(FileFormat::Odt).unwrap();
+    let spans =
+        "<text:span>start</text:span><text:span>middle</text:span><text:span>end</text:span>";
+    for (name, style, mark) in [
+        (
+            "comment",
+            "",
+            r#"<office:annotation office:name="1"><text:p>Single</text:p></office:annotation><office:annotation-end office:name="1"/>"#,
+        ),
+        ("page break", r#" text:style-name="Break""#, ""),
+    ] {
+        let mut body = format!("<text:p>{spans}</text:p>").repeat(699);
+        body.push_str(&format!("<text:p{style}>{spans}{mark}</text:p>"));
+        let xml = format!(
+            r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:styles/><office:automatic-styles><style:style style:family="paragraph" style:name="Break"><style:paragraph-properties fo:break-after="page"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+        );
+        let source = crate::open_bytes(xml.into_bytes()).unwrap();
+        REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        let items = dump.items();
+        assert_eq!(REPLAYS.get(), 0, "{name}");
+        assert!(certainly_fits(items), "{name}");
+        assert!(items.len() >= 2801);
+        check_charge(&blank, items, name);
+    }
+}
+
+#[test]
+fn fixture_replays_never_exceed_the_history_bound() {
+    let blank = create(FileFormat::Odt).unwrap();
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data")];
+    let mut checked = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if !matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("odt" | "fodt")
+            ) {
+                continue;
+            }
+            // Some malformed corpus inputs have no dump.
+            let Ok(dump) =
+                crate::open_bytes(std::fs::read(&path).unwrap()).and_then(|file| file.dump())
+            else {
+                continue;
+            };
+            check_charge(&blank, dump.items(), &path.to_string_lossy());
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}

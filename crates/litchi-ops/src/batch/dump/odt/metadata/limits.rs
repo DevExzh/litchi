@@ -117,8 +117,18 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
         let overhead = match kind {
             // Consecutive empty paragraphs repeat the same short XML tag.
             Some("paragraph") if empty && blank => 1,
-            Some("paragraph") if empty => 24,
+            // The blank ODT uses the fixed text prefix. An unstyled
+            // paragraph and a literal run need only their enclosing tags.
+            // Charge even repeated tags in full, plus one byte for packing.
+            // This covers publishing every run separately as well as groups.
+            Some("paragraph") if empty => "<text:p></text:p>".len() + 1,
             Some("paragraph") => 96 + 64 * count,
+            Some("run")
+                if matches!(props, [(key, PropValue::Text(text))]
+                if key.as_str() == "text" && !text.ends_with(' ') && super::super::literal(text)) =>
+            {
+                "<text:span></text:span>".len() + 1
+            },
             // A run carries its text and may name a shared automatic style.
             Some("run") => 32 + 48 * count.saturating_sub(1),
             // Both markers and their name, metadata and paragraph. A large

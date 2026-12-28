@@ -1155,7 +1155,7 @@ impl BodyEdits {
                 self.render_note(&mut out, body, *endnote, text, Some(properties))?;
             },
             NewNode::Annotation { text, author } => {
-                comment::render(&mut out, prefixes, text, author.as_deref())?;
+                comment::render(&mut out, parent, text, author.as_deref())?;
             },
             NewNode::Comment(_) => {
                 return Err(invalid("an ODT comment is placed by its own insertion"));
@@ -2409,13 +2409,17 @@ fn node_splices(
             return comment::splices(target, update, out);
         }
         comment::tag(target, update.done)
+    } else if kind == Kind::Annotation
+        && let [(Ns::Office, "name", Some(name))] = changes.as_slice()
+    {
+        comment::named_tag(target, name)
     } else if changes.is_empty() {
         normalize_tag(original)
     } else if kind == Kind::Hyperlink
         && let Some(prefix) = target.href_prefix()
         && prefix != prefixes.prefix(Ns::Xlink)
     {
-        rewrite_tag(original, &prefixes.with_xlink(prefix), &changes)
+        rewrite_tag(original, &prefixes.with_prefix(Ns::Xlink, prefix), &changes)
     } else {
         rewrite_tag(original, prefixes, &changes)
     };
@@ -2505,7 +2509,7 @@ fn whole_content(
         },
         Kind::Annotation => {
             comment::whole_header(target, comment, out)?;
-            render_kept_paragraph(out, prefixes, None, content, text, kept);
+            comment::paragraph(out, target, text, kept);
         },
         other => {
             return Err(invalid(format!(
