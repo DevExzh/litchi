@@ -192,3 +192,33 @@ fn cell_font_size_color_and_bold_survive_replay() {
         }
     }
 }
+#[test]
+fn word_recomputed_grid_keeps_the_percent_and_the_inline_tables() {
+    let file = open_bytes(
+        include_bytes!("../../../../test-data/word/tables/position-and-width.doc").to_vec(),
+    )
+    .unwrap();
+    assert!(warnings(&file).contains("position"));
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("table"))
+            .count(),
+        2
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let back = create(FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(
+            read(back.file(), "/body/tbl[2]", "width").as_deref(),
+            Some("50%")
+        );
+        assert_eq!(
+            read(back.file(), "/body/tbl[1]/tr[1]/tc[1]", "bold").as_deref(),
+            Some("true")
+        );
+    }
+}

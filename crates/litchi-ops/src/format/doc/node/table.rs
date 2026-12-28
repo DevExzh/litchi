@@ -61,8 +61,12 @@ fn grid(table: &litchi_doc::Table, replay: bool) -> Option<String> {
         {
             return None;
         }
-        // When cells have spacing Word redistributes the grid on save.
-        // Replay the original preferences if they still fill the same span.
+        // With spacing Word redistributes the same span. A percentage can
+        // also resize the span itself. Replay the preferred widths in both
+        // cases, but keep get strict about inconsistent physical grids.
+        let relative = replay
+            && p.preferred_width
+                .is_some_and(|w| w.width_type == WidthType::Percentage);
         let spaced = replay && p.cell_spacing.is_some_and(|s| s.width != 0);
         let mut total = 0;
         for (i, edges) in p.cell_boundaries.windows(2).enumerate() {
@@ -72,13 +76,21 @@ fn grid(table: &litchi_doc::Table, replay: bool) -> Option<String> {
                 Some(_) => return None,
                 None => actual,
             };
-            if (!spaced && w != actual) || (r != 0 && w != widths[i]) {
+            if (!spaced && !relative && w != actual) || (r != 0 && w != widths[i]) {
                 return None;
             }
             widths[i] = w;
             total += w;
         }
-        if total != i32::from(p.cell_boundaries[cols]) - i32::from(p.cell_boundaries[0]) {
+        if relative {
+            let indent = p
+                .preferred_indent
+                .filter(|w| w.width_type == WidthType::Twips)
+                .map_or(0, |w| i32::from(w.value));
+            if total > 31680 || total + indent > 31680 {
+                return None;
+            }
+        } else if total != i32::from(p.cell_boundaries[cols]) - i32::from(p.cell_boundaries[0]) {
             return None;
         }
     }
