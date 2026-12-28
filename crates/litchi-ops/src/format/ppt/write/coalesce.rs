@@ -54,6 +54,7 @@ pub(crate) struct SceneCache {
     pictures: Box<[Option<usize>]>,
     fills: Option<Arc<[Fill]>>,
     images: Option<Arc<litchi_ppt::presentation::PictureIndex>>,
+    effects: Arc<litchi_ppt::text_edit::TextEffects>,
 }
 
 /// One direct shape or placeholder assignment admitted for a coalesced run.
@@ -71,6 +72,7 @@ pub(crate) struct Plan {
     staged_bytes: usize,
     /// Original shape text retained for a signed cancellation proof.
     original_text: Option<String>,
+    warnings: Box<[String]>,
 }
 
 impl Plan {
@@ -187,6 +189,13 @@ impl Run {
     /// native failure.
     pub(crate) fn first_index(&self) -> Option<usize> {
         self.items.first().map(|item| item.index)
+    }
+
+    pub(crate) fn animation_warnings(&self, index: usize) -> &[String] {
+        self.items
+            .last()
+            .filter(|item| item.index == index)
+            .map_or(&[], |item| &item.plan.warnings)
     }
 
     /// Close the run before a repeated native target or any aggregate limit.
@@ -448,6 +457,7 @@ pub(crate) fn shape_plan(
             placeholders: placeholders.into_boxed_slice(),
             pictures: pictures.into_boxed_slice(),
             fills: None,
+            effects: Arc::new(litchi_ppt::text_edit::TextEffects::read(&selected)),
         });
     }
     let Some(cached) = scene.as_mut() else {
@@ -615,11 +625,9 @@ pub(crate) fn shape_plan(
 
     let has_geometry = values.has_geometry();
     let geometry = values.geometry;
-    // Geometry-only and empty payloads follow the one-shot writer's admission
-    // path without decoding a text body. A requested text value reads the
-    // native body once. Unsigned plans borrow the body for comparison, while
-    // signed plans retain the same read as their cancellation proof.
-    let current_text = if values.text.is_some() {
+    // Compare with the same projection as get before consulting the
+    // native ranges. A display value can omit blank paragraphs and tabs.
+    let displayed = if values.text.is_some() {
         Some(match shape {
             ShapeEnum::TextBox(textbox) => Cow::Borrowed(textbox.text()),
             ShapeEnum::AutoShape(autoshape) => Cow::Borrowed(autoshape.text()),
@@ -628,14 +636,45 @@ pub(crate) fn shape_plan(
     } else {
         None
     };
-    let text_changed = values
-        .text
-        .as_deref()
-        .is_some_and(|text| current_text.as_deref() != Some(text));
+    let timed = values.text.is_some() && cached.effects.targets(shape.id());
+    let body = if timed {
+        let Some(body) = file
+            .reader()?
+            .shared_shape_text_runs(slide, shape.id())
+            .map_err(|e| super::text_edit_error(e.into()))?
+        else {
+            return Ok(None);
+        };
+        Some(body)
+    } else {
+        None
+    };
+    let native = body.as_ref().map(|body| body.text());
+    let text_changed =
+        values.text.as_deref() != displayed.as_deref() && values.text.as_deref() != native;
+    // Coalesced commands report their results before the shared native
+    // publication. Use the writer's projection on the same source text.
+    let warnings = if text_changed && let Some((before, after)) = native.zip(values.text.as_deref())
+    {
+        cached
+            .effects
+            .warnings_for_text(litchi_core::Position::new(slide), shape.id(), before, after)
+            .ok_or_else(|| super::text::authored_key(super::text::lost_effect(), props))?
+            .into_boxed_slice()
+    } else {
+        Box::default()
+    };
     let original_text = (file.signature() == crate::format::signature::Signature::Signed)
-        .then(|| current_text.map(|text| text.into_owned()))
+        .then(|| native.or(displayed.as_deref()).map(str::to_owned))
         .flatten();
-    let text = values.text;
+    // An unchanged item can join a run containing other changes. Drop
+    // its text assignment there too. A signed run can cancel an earlier
+    // assignment to this shape and needs its exact original text.
+    let text = if text_changed {
+        values.text
+    } else {
+        original_text.clone()
+    };
     let anchor = if has_geometry {
         let source = Arc::clone(&cached.source);
         let path = Arc::from(vec![position].into_boxed_slice());
@@ -656,12 +695,14 @@ pub(crate) fn shape_plan(
         picture,
         fill,
         target,
-        text_owner: (text_changed && super::super::node::has_text_body(shape)).then(|| shape.id()),
+        text_owner: (text_changed && !timed && super::super::node::has_text_body(shape))
+            .then(|| shape.id()),
         text,
         anchor,
         changed,
         staged_bytes,
         original_text,
+        warnings,
     }))
 }
 

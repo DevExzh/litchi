@@ -5,7 +5,105 @@ use crate::chart::series::{ErrorBarValueType as Bars, TrendlineType as Trend};
 use NamespaceKind::{Chart, Drawing};
 
 use super::order::Update;
+pub(super) enum ColorTarget {
+    Area,
+    Line,
+    Marker,
+}
+
 impl Update<'_> {
+    // A scatter group can contain both connected and marker-only series.
+    // A 3D line paints the band itself, independently of its outline.
+    pub(super) fn color_target(&self, ser: usize) -> Result<ColorTarget> {
+        let group = self.doc.node(ser).parent.ok_or_else(invalid)?;
+        let line = match self.doc.node(group).local.as_slice() {
+            b"lineChart" | b"stockChart" => true,
+            b"scatterChart" => {
+                let hidden = self
+                    .find(ser, "spPr", Chart)
+                    .and_then(|sp| self.find(sp, "ln", Drawing))
+                    .and_then(|ln| self.find(ln, "noFill", Drawing))
+                    .is_some();
+                return Ok(if hidden {
+                    ColorTarget::Marker
+                } else {
+                    ColorTarget::Line
+                });
+            },
+            b"radarChart" => match self.doc.child(group, b"radarStyle", Chart)? {
+                Some(i) => {
+                    self.doc.attribute_from(self.xml, i, b"val")?.as_deref() != Some(b"filled")
+                },
+                None => true,
+            },
+            _ => false,
+        };
+        Ok(if line {
+            ColorTarget::Line
+        } else {
+            ColorTarget::Area
+        })
+    }
+
+    fn marker_fill(
+        &self,
+        group: usize,
+        series: usize,
+        change: SeriesFormat,
+    ) -> Result<Option<String>> {
+        let attr = |id| self.doc.attribute_from(self.xml, id, b"val");
+        let symbol = self
+            .find(series, "marker", Chart)
+            .and_then(|m| self.find(m, "symbol", Chart))
+            .map(attr)
+            .transpose()?
+            .flatten();
+        let visible = if let Some(v) = symbol {
+            v != b"none"
+        } else {
+            let (key, hidden): (&str, &[&[u8]]) = match self.doc.node(group).local.as_slice() {
+                b"lineChart" => ("marker", &[b"0", b"false"]),
+                b"scatterChart" => ("scatterStyle", &[b"line", b"smooth", b"none"]),
+                b"radarChart" => ("radarStyle", &[b"standard", b"filled"]),
+                _ => return Ok(None),
+            };
+            let style = self
+                .find(group, key, Chart)
+                .map(attr)
+                .transpose()?
+                .flatten();
+            !style.is_some_and(|v| hidden.contains(&v.as_slice()))
+        };
+        if !visible {
+            return Ok(None);
+        }
+        let source = if change == SeriesFormat::MatchMarkerOutline {
+            let shape = self
+                .find(series, "marker", Chart)
+                .and_then(|m| self.find(m, "spPr", Chart));
+            if shape
+                .and_then(|sp| self.find(sp, "ln", Drawing))
+                .and_then(|ln| self.find(ln, "noFill", Drawing))
+                .is_some()
+            {
+                return Ok(None);
+            }
+            shape
+        } else {
+            self.find(series, "spPr", Chart)
+                .and_then(|sp| self.find(sp, "ln", Drawing))
+        };
+        let Some(fill) = source.and_then(|i| self.find(i, "solidFill", Drawing)) else {
+            return Ok(None);
+        };
+        let node = self.doc.node(fill);
+        Ok(Some(
+            std::str::from_utf8(&self.xml[node.start..node.end])
+                .map_err(|_| invalid())?
+                .to_owned(),
+        ))
+    }
+
     // Only the type and its parameters belong to the assignment. Preserve
     // the producer's spelling of every other child, including extensions.
     fn parameters(
@@ -65,6 +163,7 @@ impl Update<'_> {
         let family = self.doc.node(group).local.as_slice();
         let line = matches!(family, b"lineChart" | b"scatterChart");
         let supported = match change {
+            F::SliceColor(..) => matches!(family, b"pieChart" | b"pie3DChart" | b"doughnutChart"),
             F::Marker(_) | F::MarkerSize(_) | F::MarkerColor(_) => {
                 line || matches!(family, b"radarChart" | b"line3DChart")
             },
@@ -86,6 +185,7 @@ impl Update<'_> {
         let mut value = String::new();
         let mut clear = false;
         let mut parameters = None;
+        let mut parent = ser;
         let path = match change {
             F::Marker(v) => {
                 value = v.xml_value().into();
@@ -95,9 +195,67 @@ impl Update<'_> {
                 value = v.to_string();
                 "marker size"
             },
+            F::MatchMarkerColor | F::MatchMarkerOutline => {
+                let Some(fill) = self.marker_fill(group, ser, change)? else {
+                    return Ok(Some((0..0, String::new())));
+                };
+                body = fill;
+                if change == F::MatchMarkerOutline {
+                    "marker spPr ln solidFill"
+                } else {
+                    "marker spPr solidFill"
+                }
+            },
             F::MarkerColor(v) => {
                 body = color(v);
                 "marker spPr solidFill"
+            },
+            F::SliceColor(index, value) => {
+                body = Self {
+                    worksheet: false,
+                    ..*self
+                }
+                .solid_fill(drawing, value);
+                for point in self.children(ser) {
+                    let node = self.doc.node(point);
+                    if node.local != b"dPt" || !self.doc.matches_namespace(node, Chart) {
+                        continue;
+                    }
+                    let id = self.find(point, "idx", Chart).ok_or_else(invalid)?;
+                    let val = self
+                        .doc
+                        .attribute_from(self.xml, id, b"val")?
+                        .ok_or_else(invalid)?;
+                    if parse_u32(&val)? == index {
+                        if parent != ser {
+                            return Err(invalid());
+                        }
+                        parent = point;
+                    }
+                }
+                if parent == ser {
+                    // Rings can have different numbers of slices.
+                    if let Some(values) = self.find(ser, "val", Chart)
+                        && let Some(cache) = self.find(values, "numLit", Chart).or_else(|| {
+                            self.find(values, "numRef", Chart)
+                                .and_then(|r| self.find(r, "numCache", Chart))
+                        })
+                        && let Some(count) = self.find(cache, "ptCount", Chart)
+                        && let Some(n) = self.doc.attribute_from(self.xml, count, b"val")?
+                        && index >= parse_u32(&n)?
+                    {
+                        return Ok(Some((0..0, String::new())));
+                    }
+                    let point = c("idx", &index.to_string()) + &element(chart, "spPr", "", &body);
+                    let fragment = element(chart, "dPt", "", &point);
+                    return self.insert_ordered(ser, "dPt", Chart, fragment).map(Some);
+                }
+                if let Some(shape) = self.find(parent, "spPr", Chart)
+                    && self.shows(shape, value)?
+                {
+                    return Ok(Some((0..0, String::new())));
+                }
+                "spPr solidFill"
             },
             F::Width(v @ 1..=20_116_800) => {
                 attr = "w";
@@ -238,12 +396,11 @@ impl Update<'_> {
             },
             _ => return Err(invalid()),
         };
-        let mut parent = ser;
         let mut parts = path.split_ascii_whitespace().peekable();
         while let Some(name) = parts.next() {
             let last = parts.peek().is_none();
             let p = self.doc.node(parent);
-            let ns = if matches!(p.local.as_slice(), b"ser" | b"marker") {
+            let ns = if matches!(p.local.as_slice(), b"ser" | b"marker" | b"dPt") {
                 Chart
             } else {
                 Drawing

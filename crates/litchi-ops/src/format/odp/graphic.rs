@@ -1,6 +1,8 @@
 //! Direct graphic properties of ODP shapes and text frames.
 
+pub(super) mod fill;
 pub(super) mod outline;
+pub(super) mod rect;
 use super::super::odf_units::odf_length;
 use super::super::outline::{LINE_DASH, LINE_END};
 use crate::node::{Value, spec::PropSpec};
@@ -62,6 +64,18 @@ pub(super) static SHAPE: &[(Attr, PropSpec)] = &[
         Attr::MarkerEnd,
         PropSpec::new("tailEnd", ValueType::Token(&LINE_END)),
     ),
+    (
+        Attr::MarkerStartWidth,
+        PropSpec::new("headEndWidth", ValueType::Length(LengthSpec::LINE_WIDTH)),
+    ),
+    (
+        Attr::MarkerEndWidth,
+        PropSpec::new("tailEndWidth", ValueType::Length(LengthSpec::LINE_WIDTH)),
+    ),
+    (
+        Attr::StrokeDash,
+        PropSpec::new("lineDashPattern", ValueType::Text),
+    ),
     (Attr::Shadow, PropSpec::new("shadow", ValueType::Text)),
     (
         Attr::TextareaVerticalAlign,
@@ -77,10 +91,21 @@ pub(super) static SHAPE: &[(Attr, PropSpec)] = &[
     ),
     (Attr::WrapOption, PropSpec::new("wrap", ValueType::Bool)),
     (Attr::Padding, PropSpec::new("margin", ValueType::Text)),
+    (
+        Attr::FillGradientName,
+        PropSpec::new("gradient", ValueType::Text),
+    ),
+    (
+        Attr::FillHatchName,
+        PropSpec::new("pattern", ValueType::Text),
+    ),
+    (Attr::FillImageName, PropSpec::new("image", ValueType::Text)),
+    (Attr::Repeat, PropSpec::new("fillRect", ValueType::Text)),
 ];
 
 pub(super) const LINE_START: usize = 2;
-pub(super) static OUTLINE: &[(Attr, PropSpec)] = SHAPE.split_at(LINE_START).1.split_at(8).0;
+pub(super) static PEN: &[(Attr, PropSpec)] = SHAPE.split_at(LINE_START).1.split_at(11).0;
+pub(super) static OUTLINE: &[(Attr, PropSpec)] = PEN.split_at(8).0;
 
 // ODF 1.3 Part 3 §§17.21, 20.158, 20.167. The paint mode is separate
 // from its colour. A disabled paint may retain a dormant colour.
@@ -128,7 +153,9 @@ pub(super) fn read(style: &GraphicProperties<'_>, key: Attr) -> Option<Value<'st
                 .contains(&number)
                 .then_some(Value::Number(number))
         },
-        Attr::StrokeWidth => Length::parse(raw?).ok().map(Value::Length),
+        Attr::StrokeWidth | Attr::MarkerStartWidth | Attr::MarkerEndWidth => {
+            Length::parse(raw?).ok().map(Value::Length)
+        },
         Attr::StrokeLineCap => CAP.get(raw?).map(Value::Token),
         Attr::StrokeLineJoin => value.map(|s| Value::Text(Cow::Owned(s))),
         Attr::TextareaVerticalAlign => VALIGN.get(raw?).map(Value::Token),
@@ -187,6 +214,11 @@ fn percent(n: f64) -> String {
     format!("{percent}%")
 }
 
+#[inline(never)]
+pub(in crate::format::odp) fn assign(out: &mut Vec<(Attr, String)>, attr: Attr, value: &str) {
+    out.push((attr, value.to_owned()));
+}
+
 pub(super) fn stage(
     changes: &mut Vec<(Attr, String)>,
     target: Option<&super::Node<'_>>,
@@ -195,10 +227,6 @@ pub(super) fn stage(
     outline: bool,
 ) -> Result<()> {
     let invalid = || Error::new(Code::InvalidValue, "invalid ODP graphic property value");
-    #[inline(never)]
-    fn assign(out: &mut Vec<(Attr, String)>, attr: Attr, value: &str) {
-        out.push((attr, value.to_owned()));
-    }
     let mut put = |attr, value: &str| assign(changes, attr, value);
     match (key, value) {
         (Attr::Fill | Attr::Stroke | Attr::Shadow, Scalar::Text(s)) => {
@@ -220,7 +248,7 @@ pub(super) fn stage(
                     } else if key == Attr::Fill {
                         Error::new(
                             Code::UnsupportedProperty,
-                            "ODP shape fill requires an opaque colour or none",
+                            "ODP shape fill requires an RGB colour or none",
                         )
                     } else {
                         invalid()
@@ -236,7 +264,9 @@ pub(super) fn stage(
                 let Base::Rgb(rgb) = parsed.base() else {
                     return Err(unsupported());
                 };
-                if !outline && !rgb.is_opaque() || !parsed.transforms().is_empty() {
+                if !outline && key != Attr::Fill && !rgb.is_opaque()
+                    || !parsed.transforms().is_empty()
+                {
                     return Err(unsupported());
                 }
                 if key != Attr::Stroke || !already_painted(target)? {
@@ -247,18 +277,43 @@ pub(super) fn stage(
                         color,
                         &format!("#{:02X}{:02X}{:02X}", rgb.red(), rgb.green(), rgb.blue()),
                     );
-                    put(Attr::StrokeOpacity, &percent(f64::from(rgb.alpha()) / 255.));
+                    put(
+                        if key == Attr::Fill {
+                            Attr::Opacity
+                        } else {
+                            Attr::StrokeOpacity
+                        },
+                        &percent(f64::from(rgb.alpha()) / 255.),
+                    );
                 } else {
                     put(color, &rgb.to_string());
                 }
             }
         },
-        (Attr::StrokeWidth, Scalar::Length(length)) => put(key, &odf_length(length)),
+        (
+            Attr::StrokeWidth | Attr::MarkerStartWidth | Attr::MarkerEndWidth,
+            Scalar::Length(length),
+        ) => put(key, &odf_length(length)),
         (Attr::Opacity | Attr::ImageOpacity | Attr::StrokeOpacity, Scalar::Number(n)) => {
             changes.push((key, percent(n)))
         },
         (Attr::StrokeLineCap, Scalar::Token(s)) => put(key, if s == "flat" { "butt" } else { s }),
-        (Attr::StrokeLineJoin, Scalar::Text(s @ ("round" | "bevel" | "miter"))) => put(key, s),
+        (Attr::StrokeLineJoin, Scalar::Text(s)) => {
+            if let Some((join, limit)) = s.split_once(':')
+                && join.trim().eq_ignore_ascii_case("miter")
+                && limit.parse::<u32>().is_ok()
+            {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "ODP cannot set a miter limit",
+                ));
+            }
+            let join = ["round", "bevel", "miter"]
+                .into_iter()
+                .find(|j| s.trim().eq_ignore_ascii_case(j))
+                .ok_or_else(invalid)?;
+            put(key, join);
+        },
         (Attr::TextareaVerticalAlign, Scalar::Token(s)) => {
             put(key, if s == "center" { "middle" } else { s })
         },

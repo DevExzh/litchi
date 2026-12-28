@@ -185,7 +185,8 @@ pub(super) fn encode(
     if mask > 8 || (clear && !tabs.is_empty()) {
         return Err(INVALID);
     }
-    if mask & 7 != 0 && shade != properties.shading.unwrap_or_default() {
+    // Even a clear automatic shade pins the paragraph against a later style change.
+    if mask & 7 != 0 && Some(shade) != properties.shading {
         shading_pair(out, op::SPRM_P_SHD80, op::SPRM_P_SHD, shade);
         remove.extend([op::SPRM_P_SHD80, op::SPRM_P_SHD]);
     }

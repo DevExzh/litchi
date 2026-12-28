@@ -17,5 +17,23 @@ fn a_header_for_reading_borrows_the_tables_of_its_document() {
         assert!(!std::ptr::eq(whole.styles(), package.styles()));
         assert_eq!(view.fonts().len(), package.fonts().len());
         assert_eq!(view.colors().len(), package.colors().len());
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), b"unchanged").unwrap();
+        assert!(view.save(file.path()).is_err());
+        assert_eq!(std::fs::read(file.path()).unwrap(), b"unchanged");
+        assert_eq!(
+            view.to_bytes().unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        let mut output = Vec::new();
+        let error = view.write_to(&mut output).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(output.is_empty());
+        whole.write_to(&mut output).unwrap();
+        assert_eq!(output, whole.to_bytes().unwrap());
+        whole.save(file.path()).unwrap();
+        let saved = Package::open(file.path()).unwrap();
+        assert_eq!(saved.text(), whole.text());
+        assert_eq!(saved.styles().len(), package.styles().len());
     }
 }

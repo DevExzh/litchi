@@ -323,3 +323,31 @@ fn a_group_of_shapes_uses_the_defaults_and_fonts_of_the_file() {
             .any(|(_, format)| format.get("font").is_some_and(|v| v == "Arial"))
     );
 }
+
+#[test]
+fn hyperlink_arguments_stay_with_the_inserted_drawing() {
+    let mut link = box_at("Linked", "0cm", "1cm");
+    link.extend([("tooltip", "Click here"), ("link", "https://example.org/")]);
+    for _ in 0..2 {
+        link.reverse();
+        let file = built(&[
+            add("/", "slide", &[]),
+            add("/slide[1]", "shape", &link),
+            add("/slide[1]", "shape", &box_at("Next", "3cm", "2cm")),
+        ]);
+        let reopened = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+        let items = drawings(&reopened);
+        assert_eq!(items[0].1["tooltip"], "Click here");
+        assert_eq!(items[0].1["link"], "https://example.org/");
+        assert!(!items[1].1.contains_key("link"));
+        assert_eq!(drawings(&replayed(&file)), items);
+        let props = Props::from_wire([("link", "https://example.org/"), ("tooltip", "Click here")]);
+        assert!(
+            file.set("/slide[1]/shape[1]", props)
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+    }
+}

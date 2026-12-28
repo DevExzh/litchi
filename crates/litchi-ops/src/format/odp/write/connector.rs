@@ -1,9 +1,6 @@
 //! Resolve endpoint references against the original slide before moving either end.
 use super::super::connector::{IDS, SITES, bounds, glue_points, points, rectangle, reverse, route};
-use super::{
-    Item, Kind, Nav, Node, Odp, Plan, SemanticLimits, Values, WriteCommit, admit, commit_changes,
-    drawing_path, object_kind,
-};
+use super::{Item, Kind, Nav, Node, Odp, Plan, SemanticLimits, Values, WriteCommit, admit};
 use crate::{
     Code, Error, Placement, Props, Result,
     format::odf_units::odf_length,
@@ -17,7 +14,7 @@ pub(super) struct Request {
     targets: [Option<String>; 2],
     axes: [Option<i64>; 4],
     sites: [Option<u32>; 2],
-    replay: bool,
+    sides: [Option<u32>; 2],
     route: Option<&'static str>,
 }
 
@@ -29,6 +26,18 @@ impl Request {
             (0 | 1, Some(Scalar::Text(s))) => self.targets[i] = Some(s.to_owned()),
             (2 | 3, Some(Scalar::Int(n))) => {
                 self.sites[i - 2] = Some(reverse(u32::try_from(n).map_err(|_| invalid())?))
+            },
+            (9 | 10, Some(Scalar::Token(s))) => {
+                let site = super::super::connector::SIDES
+                    .index(s)
+                    .expect("canonical side");
+                if site == 4 {
+                    return Err(Error::new(
+                        Code::UnsupportedProperty,
+                        "the target has no usable connection site for this side",
+                    ));
+                }
+                self.sides[i - 9] = Some(reverse(site as u32));
             },
             (5..=8, Some(Scalar::Length(n))) => self.axes[i - 5] = Some(n.emu()),
             (4, Some(Scalar::Token(s))) => {
@@ -58,6 +67,8 @@ fn error(props: &Props<'_>, key: &str, code: Code, reason: &'static str) -> Erro
                 || key == "lineWidth" && k.eq_ignore_ascii_case("line.width")
                 || key == SITE[0] && k.eq_ignore_ascii_case("startIdx")
                 || key == SITE[1] && k.eq_ignore_ascii_case("endIdx")
+                || key == SITE[0] && k.eq_ignore_ascii_case("fromSide")
+                || key == SITE[1] && k.eq_ignore_ascii_case("toSide")
         })
         .map_or(key, |(k, _)| k.as_str());
     Error::new(code, reason)
@@ -66,7 +77,7 @@ fn error(props: &Props<'_>, key: &str, code: Code, reason: &'static str) -> Erro
 }
 
 #[inline(never)]
-fn resolve(file: &Odp, objects: &[Object], page: usize, value: &str) -> Option<usize> {
+pub(super) fn resolve(file: &Odp, objects: &[Object], page: usize, value: &str) -> Option<usize> {
     if value.starts_with('/') {
         let path = crate::path::raw::path(value).ok()?;
         let node = crate::path::resolve::get(&Nav::new(file), &path).ok()?;
@@ -151,6 +162,47 @@ fn single_end(
     n as u32
 }
 
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    object: &'a Object,
+    position: Option<usize>,
+    transformed: bool,
+}
+
+// Existing connector IDs can point into a group. Such a site edit
+// reuses the reference instead of assigning the enclosing group's ID.
+fn member<'a>(drawings: &'a [Object], id: &str, transformed: bool) -> Option<Target<'a>> {
+    for drawing in drawings {
+        let turned = transformed || drawing.transform().is_some();
+        for child in drawing.children() {
+            if child.id() == Some(id) {
+                return Some(Target {
+                    object: child,
+                    position: None,
+                    transformed: turned || child.transform().is_some(),
+                });
+            }
+        }
+        if !drawing.children().is_empty()
+            && let Some(child) = member(drawing.children(), id, turned)
+        {
+            return Some(child);
+        }
+    }
+    None
+}
+
+fn count_ids(objects: &[Object], ids: &mut std::collections::HashMap<String, usize>) {
+    for target in objects {
+        if let Some(id) = target.id() {
+            *ids.entry(id.to_owned()).or_default() += 1;
+        }
+        if !target.children().is_empty() {
+            count_ids(target.children(), ids);
+        }
+    }
+}
+
 #[inline(never)]
 fn attachments(
     file: &Odp,
@@ -159,6 +211,7 @@ fn attachments(
     request: &Request,
     props: &Props<'_>,
     edit: &mut Connector,
+    grouped: &mut [Option<u32>; 2],
     coords: &mut [i64; 4],
 ) -> Result<&'static str> {
     let invalid = |key, msg| error(props, key, Code::InvalidValue, msg);
@@ -177,6 +230,14 @@ fn attachments(
         let old = attr(IDS[i]);
         let site = attr(SITES[i]).and_then(|v| v.parse().ok());
         let target = request.targets[i].as_deref();
+        if let Some(side) = request.sides[i]
+            && sites[i].replace(side).is_some()
+        {
+            return Err(refuse(
+                ["fromSide", "toSide"][i],
+                "a named side needs an attached end without an explicit site index",
+            ));
+        }
         if target.is_some_and(|v| {
             v.is_empty() || v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("clear")
         }) {
@@ -197,7 +258,15 @@ fn attachments(
         };
         let same = old.as_deref() == Some(value);
         let pos = resolve(file, objects, page, value);
-        positions[i] = pos;
+        positions[i] = match pos {
+            Some(n) => Some(Target {
+                object: &objects[n],
+                position: Some(n),
+                transformed: false,
+            }),
+            None if same => member(objects, value, false),
+            None => None,
+        };
         let existing =
             same || pos.is_some_and(|n| old.is_some() && objects[n].id() == old.as_deref());
         if existing && (sites[i].is_none() || sites[i] == site) {
@@ -205,23 +274,33 @@ fn attachments(
             continue;
         }
         key = if existing { SITE[i] } else { END[i] };
-        let Some(n) = pos else {
+        let Some(resolved) = positions[i] else {
+            if existing {
+                return Err(refuse(
+                    key,
+                    "the existing connector target cannot be resolved",
+                ));
+            }
             return Err(invalid(
                 key,
                 "expected a top-level drawing on the connector's slide",
             ));
         };
-        let shape = &objects[n];
+        let shape = resolved.object;
+        if resolved.transformed || resolved.position.is_none() && rectangle(shape).is_none() {
+            return Err(refuse(
+                key,
+                "cannot locate a safe glue point inside this group",
+            ));
+        }
         if object.is_some_and(|o| std::ptr::eq(o, shape)) {
             return Err(invalid(key, "a connector cannot attach to itself"));
         }
         if let Some(id) = shape.id() {
             let ids = file.0.connector_ids.get_or_init(|| {
                 let mut ids = std::collections::HashMap::new();
-                for target in scene.pages().iter().flat_map(|p| p.objects()) {
-                    if let Some(id) = target.id() {
-                        *ids.entry(id.to_owned()).or_default() += 1;
-                    }
+                for slide in scene.pages() {
+                    count_ids(slide.objects(), &mut ids);
                 }
                 ids
             });
@@ -241,30 +320,34 @@ fn attachments(
 
         changed[i] = true;
     }
-    if changed.contains(&true) && positions[0] == positions[1] {
+    if changed.contains(&true)
+        && matches!(positions, [Some(a), Some(b)] if std::ptr::eq(a.object,b.object))
+    {
         return Err(invalid(key, "a connector requires distinct targets"));
     }
     let single = positions.iter().flatten().count() == 1;
-    // A replay with one fixed end must orient both axes from that point.
-    // The automatic end's stored corner can differ from its facing side.
-    let one_fixed = request.replay && explicit && sites.iter().flatten().count() == 1;
+    // With explicit bounds, a missing site stays automatic. A single
+    // fixed end orients both axes even if the other corner is not facing it.
+    let bounded_add = object.is_none() && explicit;
+    let one_fixed = bounded_add && sites.iter().flatten().count() == 1;
     if object.is_none() && !explicit && single {
         return Err(invalid(key, "a single attachment needs all four bounds"));
     }
     for i in 0..2 {
-        let Some(n) = positions[i]
+        let Some(resolved) = positions[i]
             .filter(|_| changed[i] || (single && explicit && sites[i].is_some_and(|v| v < 4)))
         else {
             continue;
         };
         if one_fixed && sites[i].is_none() {
-            edit.ends[i] = Some((n, None));
+            edit.ends[i] = resolved.position.map(|n| (n, None));
             continue;
         }
         let other = positions[1 - i]
-            .and_then(|p| rectangle(&objects[p]))
+            .filter(|p| !p.transformed)
+            .and_then(|p| rectangle(p.object))
             .map(center);
-        let site = match rectangle(&objects[n]) {
+        let site = match rectangle(resolved.object) {
             Some(rect) => {
                 let pairs = glue_points(rect);
                 if single || one_fixed {
@@ -296,9 +379,11 @@ fn attachments(
             },
         };
         if changed[i] {
-            // An ordinary add chooses a fixed side. On replay that choice
-            // only orients the cached path: an omitted site stays automatic.
-            edit.ends[i] = Some((n, if request.replay { sites[i] } else { Some(site) }));
+            if let Some(n) = resolved.position {
+                edit.ends[i] = Some((n, if bounded_add { sites[i] } else { Some(site) }));
+            } else {
+                grouped[i] = Some(site);
+            }
         }
     }
     Ok(key)
@@ -310,24 +395,12 @@ fn prepare(
     object: Option<&Object>,
     values: &mut Values,
     props: &Props<'_>,
+    grouped: &mut [Option<u32>; 2],
 ) -> Result<Connector> {
     let scene = file.scene()?;
     let xml = file.content_xml()?;
     let invalid = |key, msg| error(props, key, Code::InvalidValue, msg);
     let refuse = |key, msg| error(props, key, Code::UnsupportedProperty, msg);
-    if let Some((attr, _)) = values.graphic.first()
-        && !scene.can_style_connector(file.is_flat())
-    {
-        let key = if *attr == litchi_odf_common::drawing::GraphicAttribute::StrokeWidth {
-            "lineWidth"
-        } else {
-            "color"
-        };
-        return Err(refuse(
-            key,
-            "this document cannot store an automatic connector style",
-        ));
-    }
     let empty = Request::default();
     let request = values.connector.as_deref().unwrap_or(&empty);
     let mut edit = Connector::default();
@@ -354,6 +427,7 @@ fn prepare(
         && axes.iter().all(Option::is_none)
         && request.targets == [None, None]
         && request.sites == [None, None]
+        && request.sides == [None, None]
         && edit.route.is_none()
     {
         return Ok(edit);
@@ -361,8 +435,17 @@ fn prepare(
     let old = object.and_then(|o| points(scene, xml, o));
     // A free line starts one inch wide, as in the PPTX adapter.
     let mut coords = old.unwrap_or([0, 0, 914_400, 0]);
-    let mut key = attachments(file, page, object, request, props, &mut edit, &mut coords)?;
-    let reroute = edit.ends != [None, None] || edit.route.is_some();
+    let mut key = attachments(
+        file,
+        page,
+        object,
+        request,
+        props,
+        &mut edit,
+        grouped,
+        &mut coords,
+    )?;
+    let reroute = *grouped != [None; 2] || edit.ends != [None, None] || edit.route.is_some();
     if object.is_some() && old.is_none() && !explicit && edit.ends.contains(&None) {
         if !reroute && axes.iter().all(Option::is_none) {
             return Ok(edit);
@@ -416,16 +499,31 @@ pub(super) fn set(
     // strokes use the same per-object barrier as graphic style edits.
     plan.separate |= values.connector.is_some() || values.name.is_some();
     values.reads_style = true;
-    let connector = prepare(node.file(), at.page, node.object(), values, props)?;
+    let mut sites = [None; 2];
+    let connector = prepare(
+        node.file(),
+        at.page,
+        node.object(),
+        values,
+        props,
+        &mut sites,
+    )?;
     if connector.points.is_some() || connector.text.is_some() || connector.clear.contains(&true) {
         plan.staged = plan
             .staged
             .saturating_add(connector.text.as_ref().map_or(0, String::len));
-        let change = Change::SetConnector {
-            object: at.clone(),
-            connector: Box::new(connector),
+        let connector = Box::new(connector);
+        let object = at.clone();
+        let change = if sites == [None; 2] {
+            Change::SetConnector { object, connector }
+        } else {
+            Change::SetMemberSites {
+                object,
+                connector,
+                sites,
+            }
         };
-        if values.graphic.is_empty() && values.name.is_none() {
+        if values.graphic.is_empty() && values.name.is_none() && values.z_index.is_none() {
             plan.changes.push(change);
         } else {
             plan.cell_text.push(change);
@@ -444,7 +542,6 @@ pub(super) fn add(
     page: usize,
     node: &crate::NewNode<'_>,
     limits: &SemanticLimits,
-    replay: bool,
 ) -> Result<(WriteCommit, crate::path::Path<'static>)> {
     if !matches!(node.placement(), None | Some(Placement::End)) {
         return Err(Error::new(
@@ -452,14 +549,8 @@ pub(super) fn add(
             "connectors require end placement",
         ));
     }
-    let change = insertion(file, page, node, limits, replay)?;
-    let ordinal = file.scene()?.pages()[page]
-        .objects()
-        .iter()
-        .filter(|o| object_kind(o) == Kind::Connector)
-        .count();
-    let commit = commit_changes(file, &[change], limits)?;
-    Ok((commit, drawing_path(parent, Kind::Connector, ordinal)))
+    let (change, z) = insertion(file, page, node, limits)?;
+    super::stack::add(parent, page, Kind::Connector, &[change], z, None, limits)
 }
 
 #[inline(never)]
@@ -468,18 +559,17 @@ pub(super) fn insertion(
     page: usize,
     node: &crate::NewNode<'_>,
     limits: &SemanticLimits,
-    replay: bool,
-) -> Result<Change> {
+) -> Result<(Change, Option<u32>)> {
     let mut values = admit(file, None, Kind::Connector, node.props(), limits)?;
-    if let Some(request) = &mut values.connector {
-        request.replay = replay;
-    }
-    let mut connector = prepare(file, page, None, &mut values, node.props())?;
+    let mut connector = prepare(file, page, None, &mut values, node.props(), &mut [None; 2])?;
     connector.route.get_or_insert("line");
     connector.name = values.name;
-    Ok(Change::InsertConnector {
-        page,
-        connector: Box::new(connector),
-        properties: values.graphic,
-    })
+    Ok((
+        Change::InsertConnector {
+            page,
+            connector: Box::new(connector),
+            properties: values.graphic,
+        },
+        values.z_index,
+    ))
 }

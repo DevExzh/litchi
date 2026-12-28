@@ -526,3 +526,30 @@ fn conversion_and_writer_agree_on_underline_codes() {
         assert_eq!(properties.underline, style);
     }
 }
+
+#[test]
+fn automatic_shading_is_an_operand_in_both_word_encodings() {
+    use crate::parts::pap::ParagraphProperties;
+
+    let chp = |bytes: &[u8]| CharacterProperties::from_sprm(bytes).unwrap().shading;
+    let pap = |bytes: &[u8]| ParagraphProperties::from_sprm(bytes).unwrap().shading;
+    assert!(chp(&[]).is_none() && pap(&[]).is_none());
+    for (character, paragraph) in [(0x4866_u16, 0x442d_u16), (0xca71, 0xc64d)] {
+        let (auto, nil): (&[u8], &[u8]) = if character == 0x4866 {
+            (&[0, 0], &[255, 255])
+        } else {
+            (
+                &[10, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0],
+                &[10, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0],
+            )
+        };
+        let bytes = |code: u16, value: &[u8]| [code.to_le_bytes().as_slice(), value].concat();
+        assert!(chp(&bytes(character, nil)).is_none());
+        assert!(pap(&bytes(paragraph, nil)).is_none());
+        assert_eq!(
+            chp(&bytes(character, auto)).unwrap().shading(),
+            Some(Default::default())
+        );
+        assert_eq!(pap(&bytes(paragraph, auto)), Some(Default::default()));
+    }
+}

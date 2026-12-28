@@ -49,6 +49,8 @@ pub use page::{PageChange, PrintSettings};
 mod pivot;
 mod priority;
 mod settings;
+mod shift;
+pub use shift::CellShift;
 mod workbook;
 pub use workbook::WorkbookSettings;
 pub(crate) use workbook::inherit_calculation;
