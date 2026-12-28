@@ -31,56 +31,27 @@ impl Pivots {
     /// Returns the sheets and areas of the pivots that the commands recreate
     /// together with their merged labels.
     pub(super) fn emit(self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
+        let mut added = Vec::new();
         let recreated = if self.sheets.is_empty() {
             Vec::new()
         } else {
-            self.replay(out, file)
+            self.replay(out, file, &mut added)
         };
-        if !self.controls.is_empty() {
-            self.slicers(out, file, &recreated);
+        for index in self.controls {
+            if !added.contains(&index) {
+                skipped_slicers(out, index);
+            }
         }
         recreated
     }
 
     #[cold]
-    fn slicers(&self, out: &mut Out, file: &crate::File, recreated: &[(usize, Rect)]) {
-        // Each control is a package edit. Keep the same bounded trial replay
-        // as the source reports, including their saved grids.
-        let trial_start = out.items.len();
-        let mut remaining = 16;
-        let mut included = Vec::new();
-        for &index in &self.controls {
-            let path = format!("/sheet[{index}]");
-
-            if recreated.iter().any(|(n, _)| *n == index)
-                && remaining > 0
-                && let Ok(sheet) = file.get(&path)
-                && let Some(requests) = sheet.as_xlsx().and_then(|n| n.dump_slicers(remaining))
-            {
-                included.push(index);
-                remaining -= requests.len();
-                for props in requests {
-                    out.add(&path, ElementKind::Slicer, props);
-                }
-                continue;
-            }
-
-            skipped_slicers(out, index);
-        }
-        if trial_start != out.items.len()
-            && crate::create(FileFormat::Xlsx)
-                .and_then(|f| f.batch(&out.items, BatchMode::Atomic))
-                .is_err()
-        {
-            out.items.truncate(trial_start);
-            for index in included {
-                skipped_slicers(out, index);
-            }
-        }
-    }
-
-    #[cold]
-    fn replay(&self, out: &mut Out, file: &crate::File) -> Vec<(usize, Rect)> {
+    fn replay(
+        &self,
+        out: &mut Out,
+        file: &crate::File,
+        added: &mut Vec<usize>,
+    ) -> Vec<(usize, Rect)> {
         // A report add owns a workbook history entry. Limit the number of
         // entries and their input, including all escaped worksheet text.
         let bounded = self.sheets.len() <= 8
@@ -139,8 +110,35 @@ impl Pivots {
                     props.clone(),
                 );
             }
-            if let Ok(replay) =
+            // Trial the bounded set of controls in the same history as
+            // their reports. A damaged control can still leave a valid pivot.
+            let start = out.items.len();
+            let mut remaining = 16;
+            for (index, ..) in &plans {
+                if remaining > 0 && self.controls.contains(index) {
+                    let path = format!("/sheet[{index}]");
+                    if let Ok(sheet) = file.get(&path)
+                        && let Some(requests) =
+                            sheet.as_xlsx().and_then(|n| n.dump_slicers(remaining))
+                    {
+                        remaining -= requests.len();
+                        added.push(*index);
+                        for props in requests {
+                            out.add(&path, ElementKind::Slicer, props);
+                        }
+                    }
+                }
+            }
+            let trial = |out: &Out| {
                 crate::create(FileFormat::Xlsx).and_then(|f| f.batch(&out.items, BatchMode::Atomic))
+            };
+            let mut replay = trial(out);
+            if replay.is_err() && !added.is_empty() {
+                added.clear();
+                out.items.truncate(start);
+                replay = trial(out);
+            }
+            if let Ok(replay) = replay
                 && plans
                     .iter()
                     .try_for_each(|(index, area, pages, _, fields)| {
@@ -154,6 +152,7 @@ impl Pivots {
             {
                 return plans.into_iter().map(|plan| (plan.0, plan.1)).collect();
             }
+            added.clear();
             out.items = original;
         }
         for (index, _, _, _, _) in plans {
