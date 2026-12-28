@@ -94,4 +94,4 @@ test-data/poi/test-data/hpsf/TestGermanWord90.doc	eb17edc94d1c369a090de71e850d44
 test-data/poi/test-data/hpsf/TestMickey.doc	c241bb163e5f6704b809d6a1ce561fdf89486f7765e26cf52a20ed315fcc249f
 test-data/poi/test-data/hpsf/TestNon4ByteBoundary.doc	7aaa35a5a1f909af9071a30e320a4257ffc9f59ccf36b8fec6873b624ae94c65
 test-data/unified-ops/acceptance-fixtures/edits.doc	0a933414c914a5cb27b394656b522c8a130b85ba0da9a45a134079cc7fac2160
-test-data/unified-ops/acceptance-fixtures/marks.doc	a6b93c0b13e65221b3840d212cec9119e08c58a9f42349731e00dca3490cc277
+test-data/unified-ops/acceptance-fixtures/marks.doc	c949fde9b9a921e96b9db3b996f0ad1cbb06cd02681aab6b20e81b275935d9ec

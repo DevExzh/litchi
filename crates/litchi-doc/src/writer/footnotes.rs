@@ -16,6 +16,40 @@ fn add_cp(current: u32, text_units: usize, suffix: u32) -> Result<u32, WriteErro
         })
 }
 
+/// An inline marker bound to one entry of the builder that created it.
+#[derive(Clone, Copy, Debug)]
+pub struct Reference(pub(super) ReferenceId);
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ReferenceId {
+    Footnote(usize),
+    Endnote(usize),
+    Comment(usize),
+}
+
+/// Formatting carried to the DOC writer by a citation or paragraph mark.
+/// A style can be shared by every mark that uses it. Common overrides
+/// are applied to that style when the character run is emitted.
+#[derive(Debug, Default)]
+pub struct MarkFormat {
+    pub base: Option<std::sync::Arc<crate::writer::CharacterFormatting>>,
+    pub size: Option<u16>,
+    /// An explicit RGB colour or an override back to automatic.
+    pub color: Option<Option<(u8, u8, u8)>>,
+    pub vertical: Option<litchi_core::VerticalPosition>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+}
+
+impl From<crate::writer::CharacterFormatting> for MarkFormat {
+    fn from(value: crate::writer::CharacterFormatting) -> Self {
+        Self {
+            base: Some(value.into()),
+            ..Default::default()
+        }
+    }
+}
+
 /// A footnote entry
 #[derive(Debug, Clone)]
 pub struct FootnoteEntry {

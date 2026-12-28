@@ -293,6 +293,40 @@ impl Document {
             .get_or_init(|| spans.into_boxed_slice()))
     }
 
+    /// Character formatting of a paragraph terminator for transfer, before
+    /// any table style. The exposed text runs exclude this character. There
+    /// is no separate value for an unterminated paragraph or missing CHPX.
+    #[must_use]
+    pub fn paragraph_mark_for_conversion(
+        &self,
+        paragraph: &Paragraph,
+    ) -> Option<crate::parts::chp::CharacterProperties> {
+        let end = paragraph.cp_range()?.end();
+        let mark = paragraph.content_cp_range()?.end();
+        if mark == end {
+            return None;
+        }
+        let run = self
+            .0
+            .chp_bin_table
+            .as_ref()?
+            .stored_runs_in_range(mark, end)
+            .first()?;
+        let sheet = self.stylesheet();
+        let baseline = match sheet.zip(paragraph.properties().style_index) {
+            Some((sheet, id)) => sheet.resolve_paragraph_style_sprms(id).ok()?.2,
+            None => Vec::new(),
+        };
+        crate::parts::paragraph_extractor::cascade_character_properties_with_table(
+            sheet,
+            &[],
+            &baseline,
+            &run.properties,
+            &run.direct_grpprl,
+        )
+        .ok()
+    }
+
     /// Identify supplied flags only when a paragraph formatting view needs
     /// to distinguish implicit defaults from explicit false values.
     #[must_use]

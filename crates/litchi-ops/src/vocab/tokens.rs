@@ -271,6 +271,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `framePr.dropCap`.
+    DropCap {
+        /// `none`
+        None => "none",
+        /// `drop`
+        Drop => "drop",
+        /// `margin`
+        Margin => "margin",
+    }
+}
+token_enum! {
     /// The values of `edGrp`.
     EdGrp {
         /// `none`
@@ -387,6 +398,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `framePr.hAnchor`, `framePr.vAnchor`.
+    FrameAnchor {
+        /// `page`
+        Page => "page",
+        /// `margin`
+        Margin => "margin",
+        /// `text`
+        Text => "text",
+    }
+}
+token_enum! {
     /// The values of `photoAlbum.frameShape`.
     FrameShape {
         /// `rectangle`
@@ -403,6 +425,23 @@ token_enum! {
         Cross => "cross",
         /// `plaque`
         Plaque => "plaque",
+    }
+}
+token_enum! {
+    /// The values of `framePr.wrap`.
+    FrameWrap {
+        /// `auto`
+        Auto => "auto",
+        /// `none`
+        None => "none",
+        /// `notBeside`
+        NotBeside => "notBeside",
+        /// `around`
+        Around => "around",
+        /// `through`
+        Through => "through",
+        /// `tight`
+        Tight => "tight",
     }
 }
 token_enum! {
@@ -1961,6 +2000,9 @@ pub mod ole {
 pub mod paragraph {
     pub use super::Align;
     pub use super::Direction;
+    pub use super::DropCap;
+    pub use super::FrameAnchor;
+    pub use super::FrameWrap;
     pub use super::Highlight;
     pub use super::Hint;
     pub use super::LineRule;
