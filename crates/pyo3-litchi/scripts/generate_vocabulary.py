@@ -78,7 +78,7 @@ class PropertyType:
             else:
                 self.atoms.add("str")
             return
-        if kind not in SCALAR_TYPES:
+        if not isinstance(kind, str) or kind not in SCALAR_TYPES:
             raise SystemExit(f"generate_vocabulary: unknown registry value type {kind!r}")
         self.atoms.update(SCALAR_TYPES[kind])
 
