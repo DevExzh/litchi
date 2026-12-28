@@ -376,3 +376,46 @@ fn an_initial_function_preserves_the_index_of_a_shadowed_workbook_name() {
         },
     );
 }
+
+#[test]
+fn missing_operands_go_through_the_replay_encoder() {
+    use litchi_sheet::formula::Expr;
+
+    let mut sheet = Sheet::new("Data");
+    for (row, formula) in [(0, "NORMSDIST(4)+1"), (1, "1/4")] {
+        let mut stored = cell(row, 0, 7.0, Some(formula));
+        stored.formula.as_mut().unwrap().expr.walk_mut(&mut |expr| {
+            if matches!(expr, Expr::Number(4.0)) {
+                *expr = Expr::Missing;
+            }
+        });
+        sheet.cells.push(stored);
+    }
+    sheet.cells.push(cell(2, 0, 1.0, Some("IF(TRUE,1,)")));
+    let written = book::write(&Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    })
+    .unwrap();
+    assert!(written.findings.is_empty(), "{:?}", written.findings);
+    let source = open_bytes(written.package.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        property(&source, "/Data/A1", "formula").as_deref(),
+        Some("NORMSDIST()+1")
+    );
+    let dump = source.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = create(FileFormat::Xls)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        for path in ["/Data/A1", "/Data/A2"] {
+            assert_eq!(text(result.file(), path), "7");
+            assert_eq!(property(result.file(), path, "formula"), None);
+        }
+        assert_eq!(
+            property(result.file(), "/Data/A3", "formula").as_deref(),
+            Some("IF(TRUE,1,)")
+        );
+    }
+}

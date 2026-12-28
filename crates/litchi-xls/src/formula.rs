@@ -942,7 +942,12 @@ impl<'a> FormulaDecoder<'a> {
             0x13 => self.wrap_top("-", ""),
             0x14 => self.wrap_top("", "%"),
             0x15 => self.wrap_top("(", ")"),
-            0x16 => self.push_text(""),
+            0x16 => {
+                // A missing operand can render as an empty argument list
+                // or leave an operator without an operand. Check on replay.
+                self.local = false;
+                self.push_text("")
+            },
             0x17 => self.formula_string(),
             0x19 => self.attribute(),
             0x1c => {
