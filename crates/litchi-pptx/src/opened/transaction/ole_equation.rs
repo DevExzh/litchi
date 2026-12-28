@@ -41,7 +41,7 @@ use super::{
     Edit, conformance_image_relationship, conformance_namespaces, ensure_shape_id, free_part_name,
     invalid, max_shape_reference_id, remove_unreferenced_dependencies, shape_relationship_ids,
 };
-use crate::shape::math::ole::{self, Branch, FrameSite, OLE_URI, STRICT_OLE_URI};
+use crate::shape::math::ole::{self, Branch, FrameSite};
 use crate::shape::math::{EquationWrite, OleEquationSource as EquationSource};
 use crate::{Error, Result};
 
@@ -383,16 +383,13 @@ impl Edit {
             self.semantic_limits().media_parts(),
             self.working.read_limits(),
         )?;
-        let (pml, dml, rel) = conformance_namespaces(conformance);
-        let (uri, object_relationship) = match conformance {
-            crate::media_parts::Conformance::Transitional => (
-                OLE_URI,
-                litchi_opc::constants::relationship_type::OLE_OBJECT,
-            ),
-            crate::media_parts::Conformance::Strict => (
-                STRICT_OLE_URI,
-                litchi_opc::constants::relationship_type::STRICT_OLE_OBJECT,
-            ),
+        let object_relationship = match conformance {
+            crate::media_parts::Conformance::Transitional => {
+                litchi_opc::constants::relationship_type::OLE_OBJECT
+            },
+            crate::media_parts::Conformance::Strict => {
+                litchi_opc::constants::relationship_type::STRICT_OLE_OBJECT
+            },
         };
         let (native, target, losses) = equation_native(source, None, max_patch_bytes)?;
         let object = litchi_equation::equation_object(&target, &native)?;
@@ -434,32 +431,14 @@ impl Edit {
         );
         let name = format!("Object {}", shape_id - 1);
         let (cx, cy) = extent;
-        let fragment = format!(
-            concat!(
-                r#"<p:graphicFrame xmlns:p="{pml}" xmlns:a="{dml}" xmlns:r="{rel}">"#,
-                r#"<p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>"#,
-                r#"<p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm>"#,
-                r#"<a:graphic><a:graphicData uri="{uri}">"#,
-                r#"<p:oleObj name="Equation" r:id="{object_id}" imgW="{cx}" imgH="{cy}" progId="{prog_id}"><p:embed/>"#,
-                r#"<p:pic><p:nvPicPr><p:cNvPr id="0" name="{name}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
-                r#"<p:blipFill><a:blip r:embed="{image_id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
-                r#"<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
-                "</p:oleObj></a:graphicData></a:graphic></p:graphicFrame>",
-            ),
-            pml = pml,
-            dml = dml,
-            rel = rel,
-            id = shape_id,
-            name = name,
-            x = x,
-            y = y,
-            cx = cx,
-            cy = cy,
-            uri = uri,
-            object_id = object_id,
-            image_id = image_id,
-            prog_id = target.prog_id(),
-        );
+        let fragment = super::ole::Frame {
+            name: &name,
+            alt: None,
+            label: "Equation",
+            bounds: (x, y, cx, cy),
+            prog_id: target.prog_id(),
+        }
+        .xml(shape_id, &object_id, &image_id, conformance);
         let next = crate::opened::xml::append_shape_with_limit(
             &xml,
             fragment.as_bytes(),

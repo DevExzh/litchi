@@ -12,7 +12,7 @@ mod model;
 #[cfg(test)]
 mod tests;
 
-pub use codec::{scan, scan_source};
+pub use codec::{scan, scan_source, target};
 pub use model::{
     Entry, Kind, Limits, Payload, SourceEntry, SourcePayload, SourcePayloadData, SourceTarget,
     Target,

@@ -13,7 +13,7 @@ mod masters;
 mod media;
 mod modern_comments;
 mod notes;
-#[cfg(feature = "equation")]
+mod ole;
 mod ole_cleanup;
 #[cfg(feature = "equation")]
 mod ole_equation;
@@ -23,7 +23,6 @@ mod placeholders;
 mod settings;
 pub(super) mod shape_batch;
 mod smartart;
-#[cfg(feature = "equation")]
 mod splice;
 mod table;
 mod text;

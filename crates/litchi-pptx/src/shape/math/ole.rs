@@ -248,6 +248,11 @@ fn integer(reader: &NsReader<&[u8]>, element: &BytesStart<'_>, name: &[u8]) -> O
 ///
 /// Returns an error for malformed XML or exceeded bounds.
 pub(crate) fn scan(xml: &[u8]) -> Result<Vec<FrameSite>> {
+    frames(xml, true)
+}
+
+/// All embedded and linked frames, or just the equation objects.
+pub(crate) fn frames(xml: &[u8], equations_only: bool) -> Result<Vec<FrameSite>> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().check_end_names = true;
     let position = |reader: &NsReader<&[u8]>| {
@@ -430,7 +435,7 @@ pub(crate) fn scan(xml: &[u8]) -> Result<Vec<FrameSite>> {
                             && site.range.start == opened
                         {
                             site.range.end = end;
-                            if site.is_equation() {
+                            if !site.objects.is_empty() && (!equations_only || site.is_equation()) {
                                 if out.len() >= MAX_EQUATIONS {
                                     return Err(Error::Limit {
                                         kind: crate::opened::LimitKind::Codec(
