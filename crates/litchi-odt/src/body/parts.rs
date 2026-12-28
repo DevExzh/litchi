@@ -120,6 +120,7 @@ struct TocData {
     index_body: Option<Span>,
     links: bool,
     page_numbers: bool,
+    tab: Option<Range<u32>>,
 }
 
 #[derive(Clone, Debug)]
@@ -203,7 +204,7 @@ impl Parts {
     /// well-formed, or holds more entries than the index admits.
     pub fn build(body: Body<'_>) -> Result<Self> {
         let mut parts = Self::master_pages(body)?;
-        scan_content(body.content, body.prefixes(), &mut parts)?;
+        scan_content(body.content, body.prefixes(), &mut parts, 0)?;
         // Generated body lists are appended to content.xml. Keep the
         // master-page definitions at their original public positions.
         if !parts.master_lists.is_empty() {
@@ -236,6 +237,26 @@ impl Parts {
     #[doc(hidden)]
     pub fn shared_automatic_styles(&mut self) {
         self.master_lists.clear()
+    }
+
+    /// Read only the index ranges recorded by the structural pass.
+    #[doc(hidden)]
+    pub fn contents(body: Body<'_>) -> Result<Self> {
+        let mut parts = Self::default();
+        let mut last = 0;
+        for range in body.contents_ranges() {
+            if range.start < last {
+                continue;
+            }
+            scan_content(
+                &body.content[..range.end],
+                body.prefixes(),
+                &mut parts,
+                range.start,
+            )?;
+            last = range.end;
+        }
+        Ok(parts)
     }
 
     /// Index the master pages without scanning any body content.
@@ -533,21 +554,21 @@ enum Open {
     Skipped,
 }
 
-fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()> {
-    let offsets = crate::core::private::XmlOffsets::new(xml);
-    let mut reader = Reader::from_str(xml);
+fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts, base: usize) -> Result<()> {
+    let offsets = crate::core::private::XmlOffsets::new(&xml[base..]);
+    let mut reader = Reader::from_str(&xml[base..]);
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = false;
     let mut stack: Vec<Open> = Vec::new();
     let mut list: Option<ListData> = None;
     let mut level: Option<LevelData> = None;
-    let mut in_body = false;
+    let mut in_body = base != 0;
     loop {
-        let start = offsets.position_u32(reader.buffer_position())?;
+        let start = base as u32 + offsets.position_u32(reader.buffer_position())?;
         let event = reader
             .read_event()
             .map_err(|error| Error::InvalidFormat(format!("ODT content.xml: {error}")))?;
-        let end = offsets.position_u32(reader.buffer_position())?;
+        let end = base as u32 + offsets.position_u32(reader.buffer_position())?;
         let (tag, empty) = match event {
             Event::Start(tag) => (tag, false),
             Event::Empty(tag) => (tag, true),
@@ -615,6 +636,7 @@ fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()>
                         index_body: None,
                         links: false,
                         page_numbers: false,
+                        tab: None,
                     });
                     Open::Toc((parts.tocs.len() - 1) as u32)
                 },
@@ -633,6 +655,10 @@ fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()>
                         b"index-body" => {
                             toc.index_body = Some(span);
                             Open::TocBody
+                        },
+                        b"index-entry-tab-stop" if !stack.contains(&Open::TocBody) => {
+                            toc.tab.get_or_insert(start..end);
+                            Open::Plain
                         },
                         b"index-entry-link-start" if !stack.contains(&Open::TocBody) => {
                             toc.links = true;
@@ -1478,6 +1504,20 @@ impl<'a> TableOfContents<'a> {
     #[must_use]
     pub fn page_numbers(self) -> bool {
         self.data().page_numbers
+    }
+
+    /// Leader character of the first entry tab, or an empty string for no leader.
+    #[must_use]
+    pub fn leader(self) -> Option<Cow<'a, str>> {
+        let tab = self.data().tab.as_ref()?;
+        Some(
+            self.tag_attribute(
+                Some(tab.start as usize..tab.end as usize),
+                Ns::Style,
+                "leader-char",
+            )
+            .unwrap_or_default(),
+        )
     }
 
     /// The title template's text.

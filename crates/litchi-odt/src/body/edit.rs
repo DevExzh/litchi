@@ -30,6 +30,7 @@ pub(super) mod regions;
 pub(super) mod ruby;
 pub(super) mod table;
 mod tabs;
+pub(super) mod toc;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -1379,6 +1380,16 @@ fn first_offset(parent: Node<'_>) -> Option<usize> {
     if parent.kind().holds_runs() {
         return Some(parent.content_range().start);
     }
+    if parent.kind() == Kind::Body
+        && let Some(first) = parent.body().contents_ranges().next()
+    {
+        return Some(
+            parent
+                .children()
+                .next()
+                .map_or(first.start, |n| first.start.min(n.block_range().start)),
+        );
+    }
     match parent.children().next() {
         Some(child) => Some(child.block_range().start),
         None => last_offset(parent),
@@ -1394,7 +1405,13 @@ fn last_offset(parent: Node<'_>) -> Option<usize> {
         return Some(parent.content_range().end);
     }
     if let Some(last) = parent.children().last() {
-        return Some(last.block_range().end);
+        let mut end = last.block_range().end;
+        if parent.kind() == Kind::Body
+            && let Some(index) = parent.body().tree().contents.last()
+        {
+            end = end.max(index.end as usize);
+        }
+        return Some(end);
     }
     if matches!(parent.kind(), Kind::Footnote | Kind::Endnote) {
         let prefixes = parent.body().prefixes();
