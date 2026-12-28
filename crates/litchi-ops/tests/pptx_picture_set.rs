@@ -256,3 +256,25 @@ fn a_restored_slide_resolves_its_restored_image() {
     let restored = removed.patch().inverse().apply(&reopened).unwrap();
     assert_eq!(prop(&restored, PICTURE, "fileSize").as_deref(), Some("13"));
 }
+
+#[test]
+fn the_same_relationship_name_on_two_slides_is_local_to_each_slide() {
+    let file = with_picture(false)
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .add(
+            "/slide[2]",
+            NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), png(b"second")),
+        )
+        .unwrap()
+        .file;
+    let file = reopen(&file, false);
+    for (path, expected) in [
+        (PICTURE, "13"),
+        ("/slide[2]/picture[1]", "14"),
+        (PICTURE, "13"),
+    ] {
+        assert_eq!(prop(&file, path, "fileSize").as_deref(), Some(expected));
+    }
+}

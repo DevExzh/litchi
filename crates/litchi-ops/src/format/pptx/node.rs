@@ -347,7 +347,7 @@ fn missing_layout(master: u32, position: u32) -> Error {
 }
 
 /// The scene container owning a shape-tree element.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TreeContainer {
     Slide(u32),
     Master(u32),

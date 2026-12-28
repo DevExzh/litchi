@@ -15,7 +15,7 @@ pub(in crate::format::pptx) struct Details {
 impl Details {
     pub(in crate::format::pptx) fn picture(file: &Pptx, tree: &TreeItem) -> Self {
         let shape = tree.handle.view();
-        let part = Reference::picture(shape).and_then(|image| info(file, tree, &image));
+        let part = Reference::picture(shape).and_then(|image| info(file, tree, image));
         // The common case is a still picture. Only media need a trim reader.
         let kind = shape
             .xml()
@@ -36,7 +36,7 @@ impl Details {
         let (summary, clip) = media_parts::summary_with_reference(tree.handle.view())?;
         let details = Self {
             kind: summary.as_ref().map(|summary| summary.kind),
-            part: clip.and_then(|clip| info(file, tree, &clip)),
+            part: clip.and_then(|clip| info(file, tree, clip)),
         };
         Ok((
             details,
@@ -67,7 +67,38 @@ impl Details {
     }
 }
 
-fn info(file: &Pptx, tree: &TreeItem, media: &Reference<'_>) -> Option<(String, u64)> {
+/// Consecutive pictures can share an image. Remember one successful
+/// directory lookup per immutable handle, without retaining the scene.
+pub(in crate::format::pptx) struct Recent {
+    owner: super::TreeContainer,
+    media: Reference<'static>,
+    info: (String, u64),
+}
+
+fn info(file: &Pptx, tree: &TreeItem, media: Reference<'_>) -> Option<(String, u64)> {
+    if matches!(file.0.owner, PptxOwner::Eager(_)) {
+        return lookup(file, tree, &media);
+    }
+    let cache = &file.0.related.media;
+    if let Ok(last) = cache.lock()
+        && let Some(last) = last.as_ref()
+        && last.owner == tree.container
+        && last.media == media
+    {
+        return Some(last.info.clone());
+    }
+    let info = lookup(file, tree, &media)?;
+    if let Ok(mut last) = cache.lock() {
+        *last = Some(Box::new(Recent {
+            owner: tree.container,
+            media: media.into_owned(),
+            info: info.clone(),
+        }));
+    }
+    Some(info)
+}
+
+fn lookup(file: &Pptx, tree: &TreeItem, media: &Reference<'_>) -> Option<(String, u64)> {
     use litchi_ooxml_common::embedded;
     if let (Some(revision), Some(slide)) = (&file.0.revision, tree.container.slide()) {
         return revision

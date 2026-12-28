@@ -427,3 +427,16 @@ fn external_media_does_not_borrow_the_posters_type_or_size() {
     assert_eq!(value(&file, VIDEO, "contentType"), None);
     assert_eq!(value(&file, VIDEO, "fileSize"), None);
 }
+
+#[test]
+fn a_read_only_picture_detail_warns_under_its_original_spelling() {
+    let file = with_video(&[]);
+    let path = "/slide[1]/picture[1]";
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(Props::from_wire([("FiLeSize", "100"), ("alt", "Poster")]));
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let saved = file.apply_with(&item, &options).unwrap();
+    assert_eq!(saved.value().warnings[0].property_wire(), Some("FiLeSize"));
+    assert_eq!(value(saved.file(), path, "alt").as_deref(), Some("Poster"));
+}

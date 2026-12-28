@@ -30,6 +30,7 @@ type RelatedScene = (Scene, litchi_opc::PackURI);
 pub(super) struct Related {
     animations: std::sync::Mutex<Option<(usize, std::sync::Arc<Vec<pptx::animations::Playback>>)>>,
     pub(super) effective: super::effective::Cache,
+    pub(super) media: std::sync::Mutex<Option<Box<super::media::Recent>>>,
     layout_counts: std::sync::Mutex<Vec<(usize, usize)>>,
     masters: std::sync::Mutex<Vec<(usize, RelatedScene)>>,
     layouts: std::sync::Mutex<Vec<((usize, usize), RelatedScene)>>,

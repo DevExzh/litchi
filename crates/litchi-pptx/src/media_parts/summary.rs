@@ -32,7 +32,7 @@ pub fn summary(shape: crate::shape::Shape<'_>) -> Result<Option<Summary>> {
 }
 
 /// A picture or media reference scoped to the part holding its shape.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Reference<'a> {
     id: std::borrow::Cow<'a, str>,
     clip: Option<Kind>,
@@ -51,6 +51,15 @@ impl<'a> Reference<'a> {
             id: payload.relationship_id().ok()?,
             clip: None,
         })
+    }
+
+    /// Detach this reference from the picture fragment.
+    #[must_use]
+    pub fn into_owned(self) -> Reference<'static> {
+        Reference {
+            id: self.id.into_owned().into(),
+            clip: self.clip,
+        }
     }
 
     /// Resolve only internal targets of the expected relationship type.

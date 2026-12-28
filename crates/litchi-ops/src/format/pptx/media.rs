@@ -16,7 +16,7 @@
 //! - `remove` deletes the picture (the ordinary shape removal).
 
 mod details;
-pub(super) use details::Details;
+pub(super) use details::{Details, Recent};
 
 use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
@@ -260,7 +260,7 @@ impl Pptx {
                 .with_property_wire(entry.spec.name));
             }
             assigned |= bit;
-            entry.prepare(Operation::Add, value, |setter, scalar| {
+            let prepared = entry.prepare(Operation::Add, value, |setter, scalar| {
                 match (setter, scalar) {
                     (MediaSetter::Playback(key), value) => {
                         // As OfficeCLI's `add`: a volume of at most 1 is a
@@ -293,7 +293,8 @@ impl Pptx {
                     _ => {},
                 }
                 Ok(())
-            })?;
+            });
+            prepared.map_err(|e| super::write::property_error(e, key.as_str()))?;
         }
         let src = src.ok_or_else(|| {
             error(Code::MissingProperty, "media requires a src").with_property_wire("src")
