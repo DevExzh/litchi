@@ -270,3 +270,90 @@ fn deleting_a_sheet_respects_the_other_view_of_a_shared_automatic_style() {
     assert!(xml(&shared.remove("/S").must()).contains(&styles));
     assert!(!xml(&file.remove("/S").must()).contains(&rule));
 }
+
+#[test]
+fn generated_references_protect_shared_styles_in_both_parts() {
+    let [add, mut change, _, remove] = commands();
+    change.props = Some(Props::from_props(props! {Key::wire("fill")=>"#0000FF"}).must());
+    let seed = apply(
+        &source(
+            "",
+            r#"<table:table-row><table:table-cell/><table:table-cell office:value-type="float" office:value="5"/></table:table-row>"#,
+        ),
+        &add,
+        None,
+    );
+    let common = part(&seed, "styles.xml");
+    let content = xml(&seed);
+    for quote in ['\'', '"'] {
+        for sep in ["=", " = ", "\t=\n"] {
+            for name in ["Litchi_CF_1", "Litchi_CF_&#49;", "&#x4c;itchi_CF_1"] {
+                let value = format!("{sep}{quote}{name}{quote}");
+                let parent = format!(
+                    r#"<style:style style:name="Child" style:family="table-cell" style:parent-style-name{value}/>"#
+                );
+                let map = mapped(
+                    "other",
+                    &MAP.replace(r#"="Good""#, &value).replace("of:", ""),
+                );
+                let second = super::EXT
+                    .replace(r#"="Good""#, &value)
+                    .replace("S.A", "Other.A");
+                for (place,(before,after)) in [
+                    (" office:value-type=",format!(" table:style-name{value} office:value-type=")),
+                    ("<table:table-row>",format!("<table:table-row table:default-cell-style-name{value}>")),
+                    ("<table:table-column ",format!("<table:table-column table:default-cell-style-name{value} ")),
+                    ("<table:table-row/>",format!("<table:table-row><table:table-cell table:style-name{value}/></table:table-row>")),
+                    ("</office:automatic-styles>",format!("{parent}</office:automatic-styles>")),
+                    ("</office:automatic-styles>",format!("{map}</office:automatic-styles>")),
+                    ("<table:table-row/>",format!("<table:table-row/>{second}")),
+                    ("</office:styles>",format!("{parent}</office:styles>")),
+                    ("</office:styles>",format!("{map}</office:styles>")),
+                ].into_iter().enumerate(){
+                    let f=raw_parts(&content.replacen(before,&after,1),&common.replacen(before,&after,1));
+                    for item in [&remove,&change] {
+                        let out=apply(&f,item,MODES[place%3]);
+                        assert!(part(&out,"styles.xml").contains(r#"style:name="Litchi_CF_1""#),"{place} {value}");
+                        if place==0{assert_eq!(prop(&out,"/S/B1","fill").as_deref(),Some("#FF0000"));}
+                        if place==6{assert_eq!(prop(&out,"/Other/cf[1]","fill").as_deref(),Some("#FF0000"));}
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn generated_references_reserve_derived_names_outside_the_grid() {
+    let [add, _, _, remove] = commands();
+    let seed = apply(
+        &source(
+            "",
+            r#"<table:table-row><table:table-cell/></table:table-row>"#,
+        ),
+        &add,
+        None,
+    );
+    for number in ["1", "&#49;"] {
+        for (part_name, end) in [
+            ("content.xml", "</office:automatic-styles>"),
+            ("styles.xml", "</office:styles>"),
+        ] {
+            let user = format!(
+                r#"<style:style style:name="Child" style:family="table-cell" style:parent-style-name = 'LitchiMap{number}'/>"#
+            );
+            let build = |name| {
+                if name == part_name {
+                    part(&seed, name).replace(end, &format!("{user}{end}"))
+                } else {
+                    part(&seed, name)
+                }
+            };
+            let f = raw_parts(&build("content.xml"), &build("styles.xml"));
+            let removed = apply(&f, &remove, None);
+            assert!(xml(&removed).contains(r#"style:name="LitchiMap1""#));
+            assert!(part(&removed, "styles.xml").contains(r#"style:name="Litchi_CF_1""#));
+            assert_eq!(removed.query("cf").must().count(), 0);
+        }
+    }
+}

@@ -206,6 +206,33 @@ impl Styles {
         Ok(styles)
     }
 
+    // Grid assignments are tracked by the run walk. Other references
+    // (e.g. a parent style or an applied style in a separate part)
+    // also reserve the name before numbering private replacements.
+    pub(super) fn reserve_users(&mut self, package: &super::Archive) -> Result<()> {
+        if self.mapped.is_empty() {
+            return Ok(());
+        }
+        let content = package.content_xml();
+        for (xml, grid) in [(content, true), (package.styles_xml().unwrap_or(""), false)] {
+            super::references(xml, &mut |_, tag, key, value| {
+                let assignment = match tag {
+                    b"table:table-cell" | b"table:covered-table-cell" => key == "table:style-name",
+                    b"table:table-row" | b"table:table-column" => {
+                        key == "table:default-cell-style-name"
+                    },
+                    _ => false,
+                };
+                if !(tag == b"style:style" && key == "style:name" || grid && assignment)
+                    && let Some(&i) = lookup(&self.mapped, value)
+                {
+                    self.bindings[i].used = true;
+                }
+            })?;
+        }
+        Ok(())
+    }
+
     // A flat workbook exposes the same automatic styles in both parts.
     // Removing a sheet cannot remove just one view of a shared style.
     pub(super) fn retain_shared(

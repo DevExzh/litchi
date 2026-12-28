@@ -1596,8 +1596,8 @@ pub(crate) fn set_format(
         vec![(span.start..span.end, markup.into_bytes())],
         max_output,
     )?;
-    let bytes = if notice.skipped {
-        bytes
+    if notice.skipped {
+        drop_unused_styles(&bytes, &previous, max_output)
     } else {
         maps::edited(
             bytes,
@@ -1608,11 +1608,11 @@ pub(crate) fn set_format(
                 xml: &xml,
                 spans: &spans,
                 formats: &formats,
+                retired: &previous,
             },
             notice,
-        )?
-    };
-    drop_unused_styles(&bytes, &previous, max_output)
+        )
+    }
 }
 
 /// Remove the conditional format at `index` (its container with the last
@@ -1636,8 +1636,8 @@ pub(crate) fn remove_format(
     };
     let styles_used: Vec<String> = editor_styles(&xml, &spans, formats[index]);
     let bytes = splice_part(source, "content.xml", vec![(range, Vec::new())], max_output)?;
-    let bytes = if notice.skipped {
-        bytes
+    if notice.skipped {
+        drop_unused_styles(&bytes, &styles_used, max_output)
     } else {
         maps::edited(
             bytes,
@@ -1648,11 +1648,11 @@ pub(crate) fn remove_format(
                 xml: &xml,
                 spans: &spans,
                 formats: &formats,
+                retired: &styles_used,
             },
             notice,
-        )?
-    };
-    drop_unused_styles(&bytes, &styles_used, max_output)
+        )
+    }
 }
 
 fn editor_styles(xml: &str, spans: &[Span], format: usize) -> Vec<String> {
@@ -1680,26 +1680,43 @@ fn drop_unused_styles(source: &[u8], names: &[String], max_output: usize) -> Res
     if names.is_empty() {
         return Ok(source.to_vec());
     }
-    let (xml, _) = content(source)?;
-    let Some(styles) = part_xml(source, "styles.xml")? else {
-        return Ok(source.to_vec());
+    let archive = Archive::from_bytes(source.to_vec())?;
+    let Some(styles) = archive.styles_xml() else {
+        return Ok(archive.into_bytes());
     };
-    let spans = scan(&styles)?;
-    let mut edits = Vec::new();
-    for name in names {
-        if xml.contains(&format!("=\"{}\"", escape_xml(name))) {
-            continue;
-        }
-        for (index, span) in spans.iter().enumerate() {
-            if is_element(span, STYLE, "style")
-                && attribute(&styles, span, b"style:name")?.as_deref() == Some(name.as_str())
-            {
-                let _ = index;
-                edits.push((span.start..span.end, Vec::new()));
-            }
+    let spans = scan(styles)?;
+    let mut candidates = BTreeMap::new();
+    for (i, s) in spans.iter().enumerate() {
+        if s.parent
+            .is_some_and(|p| is_element(&spans[p], OFFICE, "styles"))
+            && let Some(name) = maps::cell_style(styles, &spans, i)?
+            && names.contains(&name)
+            && attribute(styles, s, b"style:display-name")?.is_none()
+        {
+            candidates.insert(name, i);
         }
     }
-    edits.dedup_by_key(|(range, _)| range.start);
+    if candidates.is_empty() {
+        return Ok(archive.into_bytes());
+    }
+    // Only the exact defining attribute is exempt. An alias, duplicate,
+    // unknown reference or parent in either part keeps the definition.
+    for (xml, part) in [(archive.content_xml(), false), (styles, true)] {
+        maps::references(xml, &mut |at, _, key, value| {
+            if let Some(&i) = candidates.get(value)
+                && !(part && key == "style:name" && spans[i].start == at)
+            {
+                candidates.remove(value);
+            }
+        })?;
+    }
+    let mut edits = Vec::new();
+    for i in candidates.into_values() {
+        edits.push((spans[i].start..spans[i].end, Vec::new()));
+    }
+    if edits.is_empty() {
+        return Ok(archive.into_bytes());
+    }
     splice_part(source, "styles.xml", edits, max_output)
 }
 

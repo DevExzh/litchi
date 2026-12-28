@@ -26,13 +26,46 @@ fn lookup<'a, T>(entries: &'a BTreeMap<String, T>, key: &str) -> Option<&'a T> {
 }
 
 #[inline(never)]
-fn cell_style(xml: &str, spans: &[Span], i: usize) -> Result<Option<String>> {
+pub(super) fn cell_style(xml: &str, spans: &[Span], i: usize) -> Result<Option<String>> {
     if is_element(&spans[i], STYLE, "style")
         && attribute(xml, &spans[i], b"style:family")?.as_deref() == Some("table-cell")
     {
         attribute(xml, &spans[i], b"style:name")
     } else {
         Ok(None)
+    }
+}
+
+// Decode each value once. Keep even unfamiliar attributes conservative
+// when deciding whether a style definition can be released.
+pub(super) fn references(xml: &str, visit: &mut dyn FnMut(usize, &[u8], &str, &str)) -> Result<()> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(xml);
+    loop {
+        let at = usize::try_from(reader.buffer_position())
+            .map_err(|_| super::invalid_error("invalid ODS reference offset"))?;
+        match reader
+            .read_event()
+            .map_err(|_| super::invalid_error("invalid ODS style reference"))?
+        {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for attr in tag.attributes().with_checks(false) {
+                    let attr =
+                        attr.map_err(|_| super::invalid_error("invalid ODS style attribute"))?;
+                    let value = attr
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Explicit1_0,
+                            reader.decoder(),
+                        )
+                        .map_err(|_| super::invalid_error("invalid ODS style reference"))?;
+                    let key = std::str::from_utf8(attr.key.as_ref())
+                        .map_err(|_| super::invalid_error("invalid ODS attribute name"))?;
+                    visit(at, tag.name().as_ref(), key, &value);
+                }
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
     }
 }
 
@@ -469,6 +502,7 @@ pub(crate) struct Original<'a> {
     pub(super) xml: &'a str,
     pub(super) spans: &'a [Span],
     pub(super) formats: &'a [usize],
+    pub(super) retired: &'a [String],
 }
 
 // Clear the map before checking whether its named style can go. This also
@@ -553,24 +587,10 @@ fn verify(
     Ok(())
 }
 
-#[cold]
-pub(crate) fn refresh(
-    package: &Archive,
-    before: &Archive,
-    max: usize,
-    update: Update<'_>,
-    notice: &mut Projection,
-) -> Result<Option<Vec<u8>>> {
-    let xml = package.content_xml();
-    let old = before.content_xml();
-    if !xml.contains(":conditional-format")
-        && !old.contains(":conditional-format")
-        && !old.contains(":map")
-    {
-        return Ok(None);
-    }
-    let spans = scan(xml)?;
-    let mut names = BTreeMap::new();
+fn common_styles<'a>(
+    package: &'a Archive,
+    names: &mut BTreeMap<String, String>,
+) -> Result<Option<(&'a str, Vec<Span>)>> {
     let mut shared = None;
     if let Some(styles) = package.styles_xml() {
         let common = scan(styles)?;
@@ -586,7 +606,31 @@ pub(crate) fn refresh(
             shared = Some((styles, common));
         }
     }
+    Ok(shared)
+}
+
+#[cold]
+pub(crate) fn refresh(
+    package: &Archive,
+    before: &Archive,
+    max: usize,
+    update: Update<'_>,
+    notice: &mut Projection,
+) -> Result<Option<Vec<u8>>> {
+    let xml = package.content_xml();
+    let old = before.content_xml();
+    if !xml.contains(":conditional-format")
+        && !old.contains(":conditional-format")
+        && !old.contains(":map")
+        && !matches!(update, Update::Sheet(_, _, Some(_)))
+    {
+        return Ok(None);
+    }
+    let spans = scan(xml)?;
+    let mut names = BTreeMap::new();
+    let shared = common_styles(package, &mut names)?;
     let mut styles = styles::Styles::read(xml, &spans, &names)?;
+    styles.reserve_users(package)?;
     if let Some((part, common)) = shared {
         styles.retain_shared(part, &common, &names)?;
     }
@@ -720,11 +764,26 @@ pub(crate) fn refresh(
         return Ok(None);
     }
     styles.finish(package, old, &spans, &mut edits)?;
-    let result = edits.publish(package, max)?;
+    let mut result = edits.publish(package, max)?;
+    if let Update::Sheet(_, _, Some(original)) = &update
+        && !original.retired.is_empty()
+    {
+        let source = package.shared_bytes_owner();
+        result = Some(super::drop_unused_styles(
+            result.as_deref().unwrap_or(&source),
+            original.retired,
+            max,
+        )?);
+    }
     if requests.is_empty() {
         return Ok(result);
     }
     let candidate = result.map(Archive::from_bytes).transpose()?;
-    verify(candidate.as_ref().unwrap_or(package), &requests, &names)?;
+    let final_package = candidate.as_ref().unwrap_or(package);
+    if final_package.styles_xml() != package.styles_xml() {
+        names.clear();
+        common_styles(final_package, &mut names)?;
+    }
+    verify(final_package, &requests, &names)?;
     Ok(candidate.map(Archive::into_bytes))
 }
