@@ -682,8 +682,8 @@ fn moved_position_functions_and_their_dependents_lose_stale_caches() {
     let moved_only = source.apply(shift("/Data/F5:H5", "down")).unwrap();
     caches(
         &reopen(moved_only.file()),
-        &["/Data/F6", "/Data/G6", "/Data/H6"],
-        &[("/Refs/A8", "17")],
+        &["/Data/F6", "/Data/G6", "/Data/H6", "/Refs/A8"],
+        &[("/Refs/A10", "17")],
     );
     for (dir, moved) in [("right", "/Data/D5"), ("left", "/Data/B5")] {
         let commit = source.apply(shift("/Data/B5", dir)).unwrap();

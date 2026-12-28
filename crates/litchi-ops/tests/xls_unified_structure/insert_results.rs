@@ -267,3 +267,112 @@ fn long_formula_results_allow_undo_beyond_the_json_export_limit() {
     let restored = commit.package().apply_semantic(inverse.semantic()).unwrap();
     assert!(restored.package().to_bytes().unwrap() == bytes);
 }
+
+// Values after each edit were recalculated in LibreOffice Calc. A writer
+// that cannot calculate them must leave an empty, flagged Formula instead.
+fn check_results(file: &File, sheet: usize, expected: &[(u32, u32, f64)]) {
+    use litchi_core::sheet::{Cell as _, CellValue};
+    let book =
+        litchi_xls::raw::Reader::new(std::io::Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let sheet = book.xls_worksheet(sheet).unwrap();
+    for &(row, col, value) in expected {
+        let cell = sheet.get_cell(row, col).unwrap();
+        if let CellValue::Float(actual) = cell.value() {
+            assert_eq!(*actual, value, "{:?}", cell.formula());
+        } else {
+            assert_eq!(cell.value(), &CellValue::String(String::new()));
+            assert!(cell.formula_metadata().unwrap().always_calculate());
+        }
+    }
+}
+
+fn series() -> Sheet {
+    let mut data = Sheet::new("Data");
+    for row in 0..12 {
+        for (column, factor) in [(1, 10.), (2, 100.)] {
+            data.cells.push(Cell {
+                row,
+                column,
+                xf: 0,
+                value: Value::Number(f64::from(row + 1) * factor),
+                formula: None,
+            });
+        }
+    }
+    data
+}
+
+#[test]
+fn indirect_and_offset_follow_changes_outside_their_explicit_references() {
+    let mut refs = Sheet::new("Refs");
+    refs.cells = vec![
+        formula(0, 0, "INDEX(Data!B1:B9,6)", 60.),
+        formula(11, 0, "OFFSET(Data!A1,5,1)", 60.),
+        formula(12, 0, "A12+1", 61.),
+        formula(13, 0, r#"INDIRECT("Refs!A1")+1"#, 61.),
+        formula(14, 0, r#"INDIRECT("Data!B6")"#, 60.),
+        formula(15, 0, "A15+1", 61.),
+        formula(19, 0, "SUM(NOff)", 60.),
+        formula(20, 0, "A20+1", 61.),
+    ];
+    let bytes = source(series(), refs, &[("NOff", "OFFSET(Data!$B$1,5,0)")]);
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3", "down")] {
+        let edit = file.apply(item).unwrap();
+        check_results(
+            edit.file(),
+            1,
+            &[
+                (11, 0, 50.),
+                (12, 0, 51.),
+                (13, 0, 51.),
+                (14, 0, 50.),
+                (15, 0, 51.),
+                (19, 0, 50.),
+                (20, 0, 51.),
+            ],
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+    // Inserting after all cells does not disturb the dynamic references.
+    let after = file.apply(insert("row", 49)).unwrap();
+    cell_moves::caches(
+        after.file(),
+        &[],
+        &[
+            ("/Refs/A12", "60"),
+            ("/Refs/A15", "60"),
+            ("/Refs/A20", "60"),
+        ],
+    );
+}
+
+#[test]
+fn indirect_reads_a_cleared_result_even_when_no_input_cell_moves() {
+    let mut refs = Sheet::new("Refs");
+    refs.cells = vec![
+        formula(0, 0, "ROWS(Data!B1:B9)", 9.),
+        formula(1, 0, r#"INDIRECT("A1")"#, 9.),
+        formula(2, 0, "A2+1", 10.),
+    ];
+    let mut data = Sheet::new("Data");
+    data.cells.push(formula(0, 0, "1+1", 2.));
+    let bytes = source(data, refs, &[]);
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3", "down")] {
+        let edit = file.apply(item).unwrap();
+        cell_moves::caches(
+            edit.file(),
+            &["/Refs/A1", "/Refs/A2", "/Refs/A3"],
+            &[("/Data/A1", "2")],
+        );
+    }
+}

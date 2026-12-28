@@ -190,7 +190,7 @@ impl Caches {
     pub(in crate::cell_values::structural) fn prepare(
         source: &Snapshot,
         scan: Scan,
-        tab: usize,
+        sheet: usize,
         restore: Option<&PatchOperation>,
         records: &[RawRecord],
         bounds: &[BoundSheet],
@@ -199,7 +199,16 @@ impl Caches {
         if let Some(field) = restore.and_then(|op| op.preconditions.get("formula_results")) {
             plan.forward = record_group::decode_patch(field)?;
         }
-        let Scan { results, band, .. } = scan;
+        let Scan {
+            mut results, band, ..
+        } = scan;
+        let target = &source.inner.sheets[sheet];
+        let tab = target.workbook_index;
+        results.cells_moved = if band.vertical {
+            target.any_rows(band.area.first_row, u16::MAX)
+        } else {
+            target.any_columns(band.area.first_column as u8, u8::MAX)
+        };
         let invalid = results.affected(band);
         if plan.forward.is_empty() && invalid.is_empty() {
             return Ok(plan);

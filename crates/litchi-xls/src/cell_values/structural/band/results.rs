@@ -38,6 +38,8 @@ pub(super) struct Results {
     owner: Option<Source>,
     cells: Vec<(usize, Source)>,
     pending: Vec<Source>,
+    dynamic: Vec<Source>,
+    pub(super) cells_moved: bool,
     links: Vec<(Source, Source)>,
     ranges: Vec<(usize, Area, Source)>,
     templates: HashMap<Source, Vec<([u16; 4], Usage)>>,
@@ -115,6 +117,9 @@ impl Results {
                 Source::Cell(_, r, c) | Source::Group(_, r, c) => band.whole(Area::cell(r, c)),
                 _ => false,
             };
+        if formula.dynamic {
+            self.dynamic.push(owner);
+        }
         if formula.origin {
             if let Source::Name(n) = owner {
                 self.pending.push(Source::Origin(n));
@@ -274,6 +279,9 @@ impl Results {
     }
 
     pub(super) fn affected(mut self, band: Band) -> Vec<usize> {
+        if self.cells_moved {
+            self.pending.append(&mut self.dynamic);
+        }
         // A translated name only matters to readers of its address. Avoid
         // indexing the whole workbook when there is no such reader.
         if self
@@ -318,6 +326,11 @@ impl Results {
                 pending.extend(next);
             }
             if let Source::Cell(sheet, row, col) = key {
+                // An edit can clear a result without moving a stored cell,
+                // e.g. ROWS of an empty range read by INDIRECT.
+                if !self.dynamic.is_empty() {
+                    pending.append(&mut self.dynamic);
+                }
                 ranges.visit(sheet, row, col, &mut pending);
             }
         }
