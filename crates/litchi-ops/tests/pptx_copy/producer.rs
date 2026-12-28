@@ -420,3 +420,13 @@ fn dangling_private_reference_names_its_part_and_type() {
         e.message()
     );
 }
+
+#[test]
+fn unrelated_preview_and_repeated_ids_do_not_block_a_copy() {
+    let deck = fixture("libreoffice-core/sd/qa/unit/data/pptx/tdf103477.pptx");
+    deck.add("/slide[1]", NewNode::copy_from("/slide[1]/shape[1]"))
+        .unwrap();
+    let deck = fixture("unified-ops/acceptance-fixtures/modern-comments.pptx");
+    deck.add("/slide[3]", NewNode::copy_from("/slide[2]/shape[3]"))
+        .unwrap();
+}

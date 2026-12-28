@@ -79,6 +79,11 @@ impl Transfer<'_> {
         };
         let mut root_by_shape_id = HashMap::new();
         for (root_index, root) in source_roots.iter().copied().enumerate() {
+            // Same-file copies never import another top-level owner. Its
+            // identifiers cannot be endpoints inside the selected drawing.
+            if duplicate && root_index != selected_root {
+                continue;
+            }
             let mut root_ids = BTreeSet::new();
             collect_routable_shape_ids(root, &mut root_ids)?;
             for shape_id in root_ids {
