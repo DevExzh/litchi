@@ -47,14 +47,11 @@ pub(super) fn group(
                 .is_some_and(|(i, n)| *i < limits.max_operations() && feature(n) == Some(key))
             && let Some((_, next)) = items.next()
         {
-            staged = staged.saturating_add(size_of::<BatchItem<'_>>());
-            if key.1
-                && let Some(props) = &next.props
-            {
-                for (_, value) in props.iter() {
-                    staged = staged.saturating_add(value.as_text().map_or(0, str::len));
-                }
-            }
+            staged = staged.saturating_add(if key.1 {
+                picture_bytes(next.props.as_ref())
+            } else {
+                size_of::<BatchItem<'_>>()
+            });
             group.push(next);
         }
         results
@@ -132,6 +129,18 @@ fn apply(
     Ok(())
 }
 
+// The leading item is already held by the caller. Only subsequent
+// items count against the extra storage retained for a retry.
+pub(in crate::batch) fn picture_bytes(props: Option<&crate::Props<'_>>) -> usize {
+    let mut staged = size_of::<BatchItem<'_>>();
+    if let Some(props) = props {
+        for (_, value) in props.iter() {
+            staged = staged.saturating_add(value.as_text().map_or(0, str::len));
+        }
+    }
+    staged
+}
+
 fn feature<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, bool)> {
     let kind = item.kind.as_deref()?;
     let picture = kind.eq_ignore_ascii_case("picture");
@@ -178,6 +187,8 @@ fn features(
             }));
             return Ok(());
         }
+        // Retry two nonempty disjoint ranges only after an actual refusal.
+        // At most n single writes and n - 1 group attempts for n pictures.
         let (left, right) = items.split_at(items.len() / 2);
         features(edit, parent, left, options, results)?;
         return features(edit, parent, right, options, results);

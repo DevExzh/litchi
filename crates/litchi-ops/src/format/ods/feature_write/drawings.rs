@@ -85,6 +85,8 @@ pub(super) fn add_drawing(
     let name = sheet_name(file, parent.sheet)?;
     let mut index = 0;
     let commit = publish(file, limits, |edit| {
+        #[cfg(test)]
+        tests::WRITES.set(tests::WRITES.get() + 1);
         index = edit
             .add_sheet_drawing_at(&name, &spec, resource, &placement)
             .map_err(|err| placement::refusal(err, position_key))?;
@@ -308,6 +310,8 @@ impl Ods {
         }
         let mut edit = self.leaf_edit()?;
         let name = sheet_name(self, sheet)?;
+        #[cfg(test)]
+        tests::WRITES.set(tests::WRITES.get() + 1);
         let positions = edit.add_sheet_pictures(&name, batch).map_err(native)?;
         let mut paths = Vec::with_capacity(items.len());
         let mut changes = Vec::new();
@@ -573,4 +577,57 @@ pub(super) fn set_drawing(
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{BatchItem, BatchMode, Key, Props};
+    use std::cell::Cell;
+
+    thread_local! { pub(super) static WRITES: Cell<usize> = const { Cell::new(0) }; }
+
+    #[test]
+    fn repeated_anchors_only_retry_real_refusals() {
+        const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+        let file = crate::create(litchi_core::FileFormat::Ods)
+            .unwrap()
+            .set("/Sheet1/Z2000", Props::new().with(Key::wire("value"), 1))
+            .unwrap();
+        let mut items = Vec::new();
+        for row in 1..=32 {
+            let mut item = BatchItem::new("add");
+            item.parent = Some("/Sheet1".into());
+            item.kind = Some("picture".into());
+            item.props = Some(
+                Props::new()
+                    .with(Key::wire("src"), PNG)
+                    .with(Key::wire("anchor"), format!("B{row}")),
+            );
+            items.push(item);
+        }
+        // Count calls into the native writer, including rejected groups.
+        for conflicts in [0, 1, 31] {
+            let mut items = items.clone();
+            for item in items.iter_mut().take(conflicts + 1) {
+                item.props
+                    .as_mut()
+                    .unwrap()
+                    .push(Key::wire("name"), "Duplicate");
+            }
+            WRITES.set(0);
+            let result = file.batch(&items, BatchMode::BestEffort).unwrap();
+            let successes = items.len() - conflicts;
+            assert_eq!(result.file().query("picture").unwrap().count(), successes);
+            let bound = match conflicts {
+                0 => 1,
+                1 => 11,
+                _ => 2 * items.len() - 1,
+            };
+            assert!(
+                WRITES.get() <= bound,
+                "{} writes with {conflicts} conflicts",
+                WRITES.get()
+            );
+        }
+    }
 }

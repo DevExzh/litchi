@@ -119,6 +119,33 @@ impl Work {
     }
 }
 
+// Mirror the executor's staging boundary. A new group charges the full
+// workbook. Within it, only the additional image and markup contribute.
+#[derive(Default)]
+struct PictureWork {
+    staged: usize,
+}
+
+impl PictureWork {
+    fn charge(
+        &mut self,
+        same_sheet: bool,
+        props: Option<&Props<'_>>,
+        before: usize,
+        after: usize,
+    ) -> usize {
+        if same_sheet && self.staged < SemanticLimits::default().max_staged_bytes() {
+            self.staged = self
+                .staged
+                .saturating_add(crate::batch::execute::ods::picture_bytes(props));
+            after - before
+        } else {
+            self.staged = 0;
+            after
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct Omitted {
     count: usize,
@@ -145,6 +172,7 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
     let mut work = Work::grid(&out.items);
     let mut skipped = vec![Omitted::default(); sheets + 1];
     let mut owners = Vec::new();
+    let mut group = PictureWork::default();
     pictures.emit(&mut |sheet, item| {
         match item {
             PictureItem::Add(index, props) => {
@@ -158,7 +186,7 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
                 let before = work.bytes;
                 work.grow(&props, if styled { 3072 } else { 1024 });
                 let shared = owners.last().is_some_and(|&(owner, _)| owner == sheet);
-                let cost = if shared { work.bytes - before } else { work.bytes };
+                let cost = group.charge(shared, Some(&props), before, work.bytes);
                 work.left = work.left.saturating_sub(cost);
                 if out.items.len() >= limits.max_operations() || work.left == 0 {
                     return false;
@@ -192,7 +220,12 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
         true
     });
     let count = owners.len();
-    if count != 0 && history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4 {
+    // Large groups can also approach the XML or resource limits even
+    // though the two compressed snapshots still fit comfortably.
+    if count != 0
+        && (work.bytes >= litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES / 4
+            || history(&mut out.items.iter()) > limits.max_snapshot_bytes() / 4)
+    {
         let mut ranks = vec![0; required];
         ranks.extend((1u32..).take(count));
         trial::settle(
@@ -237,18 +270,30 @@ fn emit_pictures(out: &mut Out, pictures: crate::format::ods::Pictures, sheets: 
 fn history(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
     let mut bytes = 4096usize;
     let mut total = 0usize;
+    let mut group = PictureWork::default();
+    let mut previous = None;
     for item in items {
-        bytes = bytes.saturating_add(if item.kind.as_deref() == Some("picture") {
-            4096
+        let before = bytes;
+        let picture = item.kind.as_deref() == Some("picture");
+        let sheet = if picture {
+            item.parent.as_deref()
         } else {
-            128
-        });
+            None
+        };
+        bytes = bytes.saturating_add(if picture { 4096 } else { 128 });
         if let Some(props) = &item.props {
             for (_, value) in props.iter() {
                 bytes = bytes.saturating_add(32 + value.as_text().map_or(0, str::len));
             }
         }
-        total = total.saturating_add(bytes.saturating_mul(2));
+        let cost = group.charge(
+            sheet.is_some() && sheet == previous,
+            item.props.as_ref(),
+            before,
+            bytes,
+        );
+        total = total.saturating_add(cost.saturating_mul(2));
+        previous = sheet;
     }
     total
 }
@@ -271,5 +316,23 @@ mod tests {
             }
         }
         assert_eq!(Work::grid(&items).left, 0);
+    }
+
+    #[test]
+    fn picture_history_counts_one_snapshot_pair_per_group() {
+        let mut picture = BatchItem::new("add");
+        picture.kind = Some("picture".into());
+        picture.parent = Some("/sheet[1]".into());
+        picture.props = Some(Props::new().with(Key::wire("src"), "cid:Pictures/image1.png"));
+        let mut items = vec![picture; 3000];
+        let shared = history(&mut items.iter());
+        assert!(shared < SemanticLimits::default().max_snapshot_bytes() / 4);
+        items[2999].parent = Some("/sheet[2]".into());
+        assert!(history(&mut items.iter()) > shared);
+        let mut group = PictureWork {
+            staged: SemanticLimits::default().max_staged_bytes(),
+        };
+        assert_eq!(group.charge(true, None, 200, 300), 300);
+        assert_eq!(group.charge(true, None, 300, 400), 100);
     }
 }

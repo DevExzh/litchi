@@ -2,7 +2,7 @@
 #[cfg(feature = "odp")]
 mod odp;
 #[cfg(feature = "ods")]
-mod ods;
+pub(super) mod ods;
 
 #[cfg(feature = "doc")]
 mod doc;

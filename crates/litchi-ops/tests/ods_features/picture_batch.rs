@@ -260,3 +260,46 @@ fn objects_only_belong_to_the_first_copy_of_nested_runs() {
     assert_eq!(xml.matches("Stamp").count(), 1);
     assert_eq!(xml, part(&serial, "content.xml"));
 }
+#[test]
+fn dump_replays_pictures_across_blank_row_gaps_in_one_commit() {
+    for (n, step, rows) in [(10, 1, 0), (3000, 1, 0), (1000, 3, 340)] {
+        let blank = litchi_ops::create(litchi_core::FileFormat::Ods).must();
+        let mut grid = vec![];
+        for i in 0..rows.max(1) {
+            let mut item = BatchItem::new("set");
+            item.path = Some(if rows == 0 {
+                "/Sheet1/Z2000".into()
+            } else {
+                format!("/Sheet1/A{}", 10 * i + 1).into()
+            });
+            item.props = Some(Props::new().with(Key::wire("value"), "1"));
+            grid.push(item);
+        }
+        let base = blank.batch(&grid, BatchMode::Atomic).must().into_file();
+        let mut items = vec![add(CID); n];
+        items[0] = add(PNG);
+        for (i, item) in items.iter_mut().enumerate() {
+            item.props
+                .as_mut()
+                .unwrap()
+                .push(Key::wire("anchor"), format!("B{}", i * step + 1));
+        }
+        let book = base.batch(items, BatchMode::Atomic).must();
+        assert_eq!(book.diagnostics().commits(), 1);
+        let dump = book.file().dump().must();
+        let split = dump.items().len() - n;
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|item| item.kind.as_deref() == Some("picture"))
+                .count(),
+            n
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let grid = blank.batch(&dump.items()[..split], mode).must().into_file();
+            let replay = grid.batch(&dump.items()[split..], mode).must();
+            assert_eq!(replay.diagnostics().commits(), 1);
+            assert_eq!(replay.file().query("picture").must().count(), n);
+        }
+    }
+}
