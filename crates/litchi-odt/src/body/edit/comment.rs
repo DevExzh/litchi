@@ -5,6 +5,7 @@ use super::{
     open_form, push_attribute, render_paragraph, start_tag_range, xml,
 };
 mod anchors;
+mod scope;
 pub(super) mod structure;
 pub(in crate::body) use anchors::{Index, RunIndex};
 use std::ops::Range;
@@ -127,10 +128,9 @@ impl<'a> Node<'a> {
     }
 
     fn bound(self, ns: Ns, prefix: &str) -> bool {
-        let xml = self.body().content();
-        self.body().tree().annotation_bindings[usize::from(ns == Ns::Loext)]
-            .get_or_init(|| crate::body::links::Bindings::read(xml, ns))
-            .bound(xml, self.range().start as u32, prefix)
+        self.body()
+            .binding(self.range().start + 1, prefix)
+            .is_some_and(|(_, uri)| uri == ns.uri())
     }
 
     fn field(self, ns: Ns, local: &str) -> Option<(&'a str, &'a str)> {

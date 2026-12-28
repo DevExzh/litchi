@@ -7,6 +7,8 @@
 mod character_assignments;
 #[path = "odt_unified_write/comment_fields.rs"]
 mod comment_fields;
+#[path = "odt_unified_write/comment_namespaces.rs"]
+mod comment_namespaces;
 #[path = "odt_unified_write/comment_structure.rs"]
 mod comment_structure;
 #[path = "odt_unified_write/definitions.rs"]

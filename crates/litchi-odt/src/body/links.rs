@@ -1,4 +1,4 @@
-//! XLink bindings for href reads and writes. Text-only reads never need them.
+//! Lazy namespace scopes for links and annotation edits.
 
 use super::{Kind, Node, Ns, xml};
 use quick_xml::Reader;
@@ -12,16 +12,17 @@ struct Scope {
     end: u32,
     prefix: Range<u32>,
     bound: bool,
+    value: Range<u32>,
     parent: Option<usize>,
 }
 
-/// The common root-only case needs no per-link storage. Keep only declarations
-/// of XLink and declarations that shadow a previous XLink prefix.
+/// Links only need XLink and its shadows. Moving annotation XML can
+/// require arbitrary bindings inherited by extension elements.
 #[derive(Debug, Default)]
 pub(super) struct Bindings(Vec<Scope>);
 
 impl Bindings {
-    pub(super) fn read(xml: &str, namespace: Ns) -> Self {
+    pub(super) fn read(xml: &str, namespace: Option<Ns>) -> Self {
         let mut reader = Reader::from_str(xml);
         let offsets = crate::core::private::XmlOffsets::new(xml);
         let mut scopes = Vec::<Scope>::new();
@@ -37,29 +38,36 @@ impl Bindings {
                     let start = tag.as_ptr() as usize - xml.as_ptr() as usize - 1;
                     let previous = active;
                     let raw = &xml[start..end as usize];
-                    if raw.contains("xmlns:") {
+                    if raw.contains("xmlns") {
                         for (key, value) in xml::attributes(raw) {
-                            let Some(prefix) = key.strip_prefix("xmlns:") else {
+                            let Some(prefix) = xml::declaration(key) else {
                                 continue;
                             };
-                            let bound = xml::unescape(value) == namespace.uri();
-                            if !bound && !visible(xml, &scopes, active, prefix) {
+                            let bound =
+                                namespace.is_some_and(|ns| xml::unescape(value) == ns.uri());
+                            if namespace.is_some()
+                                && (prefix.is_empty()
+                                    || !bound && !visible(xml, &scopes, active, prefix))
+                            {
                                 continue;
                             }
-                            let offset = (prefix.as_ptr() as usize - xml.as_ptr() as usize) as u32;
+                            // Default declarations have an empty prefix.
+                            let offset = (key.as_ptr() as usize - xml.as_ptr() as usize + key.len()
+                                - prefix.len()) as u32;
+                            let uri = (value.as_ptr() as usize - xml.as_ptr() as usize) as u32;
                             scopes.push(Scope {
                                 start: start as u32,
                                 end: if empty { end } else { u32::MAX },
                                 prefix: offset..offset + prefix.len() as u32,
                                 bound,
+                                value: uri..uri + value.len() as u32,
                                 parent: active,
                             });
                             active = Some(scopes.len() - 1);
                         }
                     }
                     if stack.is_empty()
-                        && memchr::memmem::find(&xml.as_bytes()[end as usize..], b"xmlns:")
-                            .is_none()
+                        && memchr::memmem::find(&xml.as_bytes()[end as usize..], b"xmlns").is_none()
                     {
                         break;
                     }
@@ -85,8 +93,25 @@ impl Bindings {
         Self(scopes)
     }
 
-    pub(super) fn bound(&self, xml: &str, start: u32, prefix: &str) -> bool {
-        visible(xml, &self.0, self.at(start), prefix)
+    /// Binding inherited by an element inserted at this byte. A declaration
+    /// on a tag starting here belongs to that tag, not to its new sibling.
+    pub(super) fn binding<'a>(
+        &self,
+        xml: &'a str,
+        at: usize,
+        prefix: &str,
+    ) -> Option<(usize, Cow<'a, str>)> {
+        let mut index = self.at((at.checked_sub(1)?) as u32);
+        while let Some(i) = index {
+            let s = &self.0[i];
+            if s.end as usize > at && &xml[s.prefix.start as usize..s.prefix.end as usize] == prefix
+            {
+                let raw = &xml[s.value.start as usize..s.value.end as usize];
+                return Some((s.start as usize, xml::unescape(raw)));
+            }
+            index = s.parent;
+        }
+        None
     }
 
     fn at(&self, start: u32) -> Option<usize> {
@@ -118,7 +143,7 @@ impl<'a> Node<'a> {
             .body
             .tree
             .links
-            .get_or_init(|| Bindings::read(self.body.content, Ns::Xlink));
+            .get_or_init(|| Bindings::read(self.body.content, Some(Ns::Xlink)));
         (&bindings.0, bindings.at(self.body.data(self.id).start))
     }
 
