@@ -82,12 +82,24 @@ impl Positions {
         if !a.is_empty() && !b.is_empty() {
             let (x, y) = (&old[a.clone()], &new[b.clone()]);
             let space = |u: u16| char::from_u32(u.into()).is_some_and(char::is_whitespace);
-            if x.len() == y.len()
-                && x.iter()
-                    .zip(y)
-                    .all(|(&l, &r)| l == r || space(l) && space(r))
-            {
-                map.copy(a.clone(), b.start);
+            let visible = |u: &&u16| !space(**u);
+            myers::work(x.len() + y.len());
+            if x.iter().filter(visible).eq(y.iter().filter(visible)) {
+                // Equal numbers of identical text characters, with only
+                // separator changes. An extra blank line shifts the next
+                // word but cannot exchange two identical occurrences.
+                let (mut i, mut j) = (0, 0);
+                while i < x.len() && j < y.len() {
+                    if x[i] == y[j] || space(x[i]) && space(y[j]) {
+                        map.copy(a.start + i..a.start + i + 1, b.start + j);
+                        i += 1;
+                        j += 1;
+                    } else if space(x[i]) {
+                        i += 1;
+                    } else {
+                        j += 1;
+                    }
+                }
             } else {
                 let changes = myers::characters(x, y)?;
                 if changes.len() > 4 {

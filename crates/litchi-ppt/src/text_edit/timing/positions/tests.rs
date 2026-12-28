@@ -808,3 +808,24 @@ fn matching_uses_word_multiplicity_and_skips_dense_postings() {
         (0..5).map(Some).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn reordered_white_space_preserves_unmoved_word_ranges() {
+    for (old, new, spans) in [
+        (
+            "𐐷\r\rred red\rred\r𐐷\rred",
+            "𐐷\rred\r\rred\tred 𐐷 red",
+            [(0, 2), (8, 11), (16, 18)],
+        ),
+        (
+            "🌵\r\r蓝\t蓝 🌵\tred\r\r🌵",
+            "🌵\r\r蓝 蓝\r🌵\rred\r🌵",
+            [(6, 7), (11, 14), (0, 2)],
+        ),
+    ] {
+        assert_eq!(
+            follow(&units(&[old]), &units(&[new]), &spans),
+            spans.map(Some)
+        );
+    }
+}
