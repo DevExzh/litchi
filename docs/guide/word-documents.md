@@ -217,16 +217,23 @@ marks, the last paragraph supplies the formatting. A section break on a
 removed mark disappears. Immediately before a table, the text joins the
 first paragraph of the first cell. Bookmarks and other range boundaries
 between the paragraphs stay between their runs. A single-paragraph content
-control can become an inline control around its own runs. If joining would
-discard a custom XML block or split a control, review fails without changing
-the document.
+control can become an inline control around its own runs.
+
+At the end of the document, a cell or a text box, reviewing the final
+mark keeps the paragraph in place. Rejecting an inserted final paragraph
+in a cell leaves an empty paragraph. Accepting its full deletion removes
+it if the cell still has a preceding paragraph. A fully removed paragraph
+before a table of contents leaves the contents unchanged. If joining text
+would discard a custom XML block or split a control, review fails without
+changing the document.
 
 Review also handles row and cell insertions and deletions, vertical cell
 merges, list revisions and saved formatting. Selecting either side of a
 complete named inline move or a whole-paragraph move reviews both sides,
-including the moved paragraph marks. If the outgoing paragraph would
-leave text behind, review names the affected move and leaves the document
-unchanged. An ambiguous historical list definition also returns
+including the moved paragraph marks. Text before the move range stays
+at its original location and joins the following paragraph when the mark
+goes. If text inside the outgoing range would spill into another paragraph,
+review names the affected move and leaves the document unchanged. An ambiguous historical list definition also returns
 `unsupported_capability` and preserves the document. Review works while
 Word's Track Changes setting is on. Ordinary untracked content writes are
 refused while tracking is on. Document and write protection still apply to
