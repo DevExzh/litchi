@@ -246,3 +246,34 @@ fn equal_replacements_keep_references_and_controls_in_place() {
         assert_eq!(markup(&next), markup(&f));
     }
 }
+
+#[test]
+fn a_splice_cannot_form_a_cdata_end_in_character_data() {
+    for (raw, old, new, escaped) in [
+        ("v[i[j]] >= 0", " ", "", "v[i[j]]&gt;=0"),
+        ("xxRead>zz", "Read", "]]", "xx]]&gt;zz"),
+        ("xx]Read>zz", "Read", "]", "xx]]&gt;zz"),
+        ("xx]]Re&#97;d>zz", "Read", "", "xx]]&gt;zz"),
+        ("xxRead&gt;zz", "Read", "]]", "xx]]&gt;zz"),
+        ("xx]]<text:s/>>zz", " ", "", "xx]]&gt;zz"),
+    ] {
+        for body in forms(raw) {
+            let original = deck(&body);
+            let saved = if raw == "v[i[j]] >= 0" {
+                original
+                    .set(
+                        "/",
+                        litchi_ops::props! {
+                            litchi_ops::Key::wire("find") => old,
+                            litchi_ops::Key::wire("replace") => new
+                        },
+                    )
+                    .unwrap()
+            } else {
+                replace(&original, old, new)
+            };
+            assert_eq!(displayed(&saved), displayed(&original).replace(old, new));
+            assert!(markup(&saved).contains(escaped), "{body}");
+        }
+    }
+}

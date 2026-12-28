@@ -89,11 +89,17 @@ impl Layout {
         check(raw.as_bytes().to_vec())
     }
 
-    pub(super) fn finish(self, bytes: Vec<u8>, expected: &str) -> Result<Vec<u8>> {
+    pub(super) fn finish(
+        self,
+        bytes: Vec<u8>,
+        expected: &str,
+        joins: &crate::core::xml_splice::TextJoins,
+    ) -> Result<Vec<u8>> {
         let stage = OwnedPackage::from_bytes(bytes)?;
         let part = XmlSourcePart::load(&stage, "content.xml")?;
         let mut publication = XmlSplicePublication::new(part.clone());
         for (at, source) in self.restore {
+            let at = joins.offset(at.start)..joins.offset(at.end);
             let proof = part.checked_range(at.clone(), &part.bytes()[at])?;
             publication.replace(proof, source)?;
         }

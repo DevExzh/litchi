@@ -116,11 +116,37 @@ fn indexes_pages_objects_and_stories() {
 
 fn apply(xml: &str, changes: &[Change]) -> String {
     let scene = Scene::parse(xml).unwrap();
-    plan(xml, &scene, changes).unwrap().assemble(xml)
+    plan(xml, &scene, changes)
+        .unwrap()
+        .assemble(xml, &mut Default::default())
+        .unwrap()
 }
 
 fn title(object: usize) -> StoryRef {
     StoryRef::object(ObjectRef::new(0, object))
+}
+
+#[test]
+fn removing_a_span_escapes_only_a_new_character_data_delimiter() {
+    let xml = sample()
+        .replace("Hello ", "<![CDATA[Hello]]>]]")
+        .replace(" world", "> world<!-- ]]> -->");
+    let saved = apply(
+        &xml,
+        &[Change::RemoveRun {
+            story: title(0),
+            paragraph: 0,
+            run: 1,
+        }],
+    );
+    assert_eq!(
+        saved,
+        xml.replace(
+            r#"<text:span text:style-name="T1">big</text:span>>"#,
+            "&gt;"
+        )
+    );
+    let _ = xml_minifier::audit::verify_source(saved.as_bytes(), Default::default()).unwrap();
 }
 
 #[test]
