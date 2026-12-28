@@ -41,6 +41,8 @@ mod lookup;
 mod math;
 mod origin;
 mod registry;
+#[cfg(test)]
+mod results;
 mod statistical;
 mod text;
 mod web;
@@ -63,6 +65,7 @@ pub(crate) mod test_helpers {
         current_pos: Arc<RwLock<Option<(String, u32, u32)>>>,
         sheet_count: usize,
         date1904: bool,
+        pub(crate) country: Option<u16>,
         #[cfg(feature = "web_functions")]
         fetch: Option<Arc<dyn Fetch>>,
     }
@@ -74,6 +77,7 @@ pub(crate) mod test_helpers {
                 current_pos: Arc::new(RwLock::new(None)),
                 sheet_count: 1,
                 date1904: false,
+                country: None,
                 #[cfg(feature = "web_functions")]
                 fetch: None,
             }
@@ -152,6 +156,10 @@ pub(crate) mod test_helpers {
             self.get_cell_value(sheet_name, row, col)
         }
 
+        fn current_country_code(&self) -> Option<u16> {
+            self.country
+        }
+
         fn is_1904_date_system(&self) -> bool {
             self.date1904
         }
@@ -221,6 +229,31 @@ fn intersect(ctx: EvalCtx<'_>, range: &RangeRef) -> Result<CellValue> {
     Ok(CellValue::Error("#VALUE!".into()))
 }
 
+/// Fill the supplied slots in order. Some Excel functions convert
+/// numbers stored as text but reject logical arguments.
+fn fill_numeric_inputs(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    args: &[Expr],
+    values: &mut [f64],
+    allow_logical: bool,
+) -> Result<Option<CellValue>> {
+    for (arg, slot) in args.iter().zip(values) {
+        let value = evaluate_intersection(ctx, current_sheet, arg)?;
+        if matches!(value, CellValue::Error(_)) {
+            return Ok(Some(value));
+        }
+        if !allow_logical && matches!(value, CellValue::Bool(_)) {
+            return Ok(Some(CellValue::Error("#VALUE!".into())));
+        }
+        let Some(n) = bin_op::arithmetic(&value, ctx.into())? else {
+            return Ok(Some(CellValue::Error("#VALUE!".into())));
+        };
+        *slot = n;
+    }
+    Ok(None)
+}
+
 /// Evaluate the scalar arguments of a numeric function once, in order.
 /// Callers check arity and supply any nonzero defaults. Omitted trailing
 /// arguments default to zero. Errors propagate before computation.
@@ -231,15 +264,8 @@ pub(crate) fn numeric_inputs<const N: usize>(
     compute: impl FnOnce([f64; N]) -> CellValue,
 ) -> Result<CellValue> {
     let mut values = [0.0; N];
-    for (arg, slot) in args.iter().zip(&mut values) {
-        let value = evaluate_intersection(ctx, current_sheet, arg)?;
-        if matches!(value, CellValue::Error(_)) {
-            return Ok(value);
-        }
-        let Some(n) = bin_op::arithmetic(&value, ctx.is_1904_date_system()) else {
-            return Ok(CellValue::Error("#VALUE!".into()));
-        };
-        *slot = n;
+    if let Some(error) = fill_numeric_inputs(ctx, current_sheet, args, &mut values, true)? {
+        return Ok(error);
     }
     let result = compute(values);
     if matches!(result, CellValue::Float(n) if !n.is_finite()) {
@@ -300,10 +326,13 @@ pub(crate) fn evaluate_expression(
     for operator in innermost.into_iter().chain(operators.into_iter().rev()) {
         if let Expr::Binary { op, right, .. } = operator {
             let right = evaluate_expression(ctx, current_sheet, right)?;
-            let date1904 = (matches!(value, CellValue::String(_))
-                || matches!(right, CellValue::String(_)))
-                && ctx.is_1904_date_system();
-            value = bin_op::eval_binary_op(*op, value, right, date1904);
+            let numbers =
+                if matches!(value, CellValue::String(_)) || matches!(right, CellValue::String(_)) {
+                    ctx.into()
+                } else {
+                    Default::default()
+                };
+            value = bin_op::eval_binary_op(*op, value, right, numbers)?;
         } else {
             value = match value {
                 CellValue::Int(i) => CellValue::Int(-i),
