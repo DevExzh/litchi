@@ -326,8 +326,8 @@ impl Edit {
     }
 
     /// Set (`Some`) or clear (`None`) the color of a series selected by its
-    /// stable index: its area fill, or for a line, scatter, stock or
-    /// unfilled radar series its line color. The color is `RRGGBB` or
+    /// stable index. A 3D line uses the band fill and a scatter series
+    /// with a hidden line uses the marker fill. The color is `RRGGBB` or
     /// `AARRGGBB`; the rest of the series' shape properties are kept.
     ///
     /// ```

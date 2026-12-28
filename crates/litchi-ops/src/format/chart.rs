@@ -1675,7 +1675,7 @@ fn title_text(title: Option<&TitleText>) -> Option<String> {
 
 /// The fill color of a series' shape properties.
 fn series_color(series: &litchi_drawingml::chart::Series) -> Option<String> {
-    let bytes = series.shape_properties.as_ref()?.as_xml();
+    let bytes = series.color_properties()?.as_xml();
     let xml = String::from_utf8_lossy(bytes);
     if xml.contains("alpha") {
         use super::chart_attr::get;

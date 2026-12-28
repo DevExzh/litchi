@@ -285,7 +285,7 @@ fn of_chart(chart: &Chart, header: &Header) -> Result<Spec> {
             title_text(series.title.as_ref()).unwrap_or_default(),
             values,
         );
-        if let Some(color) = shape_color(series.shape_properties.as_ref()) {
+        if let Some(color) = shape_color(series.color_properties()) {
             built = built.with_color(color);
         }
         if single_pie && !series.data_points.is_empty() {

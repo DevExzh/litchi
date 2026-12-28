@@ -5,7 +5,46 @@ use crate::chart::series::{ErrorBarValueType as Bars, TrendlineType as Trend};
 use NamespaceKind::{Chart, Drawing};
 
 use super::order::Update;
+pub(super) enum ColorTarget {
+    Area,
+    Line,
+    Marker,
+}
+
 impl Update<'_> {
+    // A scatter group can contain both connected and marker-only series.
+    // A 3D line paints the band itself, independently of its outline.
+    pub(super) fn color_target(&self, ser: usize) -> Result<ColorTarget> {
+        let group = self.doc.node(ser).parent.ok_or_else(invalid)?;
+        let line = match self.doc.node(group).local.as_slice() {
+            b"lineChart" | b"stockChart" => true,
+            b"scatterChart" => {
+                let hidden = self
+                    .find(ser, "spPr", Chart)
+                    .and_then(|sp| self.find(sp, "ln", Drawing))
+                    .and_then(|ln| self.find(ln, "noFill", Drawing))
+                    .is_some();
+                return Ok(if hidden {
+                    ColorTarget::Marker
+                } else {
+                    ColorTarget::Line
+                });
+            },
+            b"radarChart" => match self.doc.child(group, b"radarStyle", Chart)? {
+                Some(i) => {
+                    self.doc.attribute_from(self.xml, i, b"val")?.as_deref() != Some(b"filled")
+                },
+                None => true,
+            },
+            _ => false,
+        };
+        Ok(if line {
+            ColorTarget::Line
+        } else {
+            ColorTarget::Area
+        })
+    }
+
     // Only the type and its parameters belong to the assignment. Preserve
     // the producer's spelling of every other child, including extensions.
     fn parameters(

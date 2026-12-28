@@ -239,3 +239,6 @@ fn stock_presets_leave_series_paint_alone() {
     assert_eq!(prop(&dark, &path, "chartFill").as_deref(), Some("#1F2937"));
     assert_eq!(prop(&dark, &path, "colors"), None);
 }
+
+#[path = "preset/colors.rs"]
+mod colors;

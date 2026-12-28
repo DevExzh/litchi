@@ -1387,7 +1387,9 @@ impl Spec {
                     } else {
                         self.variant.kind
                     };
-                    let lined = matches!(family, Kind::Line | Kind::Scatter)
+                    let marker_only = family == Kind::Scatter
+                        && appearance.scatter_style == Some(ScatterStyle::Marker);
+                    let lined = (matches!(family, Kind::Line | Kind::Scatter) && !self.variant.three_d)
                         || (family == Kind::Radar
                             && appearance.radar_style != Some(RadarStyle::Filled));
                     let color = series
@@ -1399,6 +1401,7 @@ impl Spec {
                         .line_width
                         .map_or(28_575, |points| (points * 12_700.0).round() as i64);
                     let body = match (&color, lined) {
+                        _ if marker_only => Some("<a:ln><a:noFill/></a:ln>".to_owned()),
                         (Some(color), true) => Some(format!(
                             r#"<a:ln w="{width}" cap="rnd"><a:solidFill>{color}</a:solidFill><a:round/></a:ln>"#
                         )),
@@ -1412,22 +1415,19 @@ impl Spec {
                         built.shape_properties = shape_properties(&body).ok();
                     }
                     if matches!(family, Kind::Line | Kind::Scatter | Kind::Radar)
-                        && (appearance.marker.is_some()
+                        && (marker_only && color.is_some()
+                            || appearance.marker.is_some()
                             || appearance.marker_size.is_some()
                             || appearance.marker_color.is_some())
                     {
                         built.marker_present = true;
                         built.marker_symbol = appearance.marker;
                         built.marker_size = appearance.marker_size;
-                        built.marker_shape_properties = appearance
-                            .marker_color
-                            .as_ref()
-                            .and_then(|color| {
-                                shape_properties(&format!(
-                                    r#"<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>"#
-                                ))
-                                .ok()
-                            });
+                        let marker_fill = appearance.marker_color.map(|c| srgb(&c.into()))
+                            .or(if marker_only { color } else { None });
+                        built.marker_shape_properties = marker_fill.and_then(|fill| {
+                            shape_properties(&format!("<a:solidFill>{fill}</a:solidFill>")).ok()
+                        });
                     }
                 }
                 let family = if self.variant.kind == Kind::Combo {

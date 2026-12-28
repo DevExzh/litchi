@@ -921,6 +921,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
 - Resizing or hiding a repeated ODS row with standard prefixes keeps its drawings and comments together. Picture edits preserve crops with long image headers. ODS dumps keep cell formatting when pictures exceed the replay limit.
 - Spreadsheet recalculation keeps space-separated numbers and numbers pasted with nonbreaking spaces as text. It also matches Excel on mixed values in conditional aggregates, blank lookup keys, error cells in statistical tests, array `TYPE` and decimal halves in `MROUND`.
 - PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports name each affected frame or control when a sound is omitted and list playback settings such as trim and volume that cannot be preserved.
