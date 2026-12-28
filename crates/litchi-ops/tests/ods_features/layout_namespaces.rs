@@ -48,8 +48,8 @@ fn missing_columns_inherit_the_sheet_prefix() {
 #[test]
 fn split_runs_keep_local_bindings_and_foreign_attributes() {
     let xml = format!(
-        r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:table="{TABLENS}" xmlns:s="{STYLENS}" office:version="1.3"><office:automatic-styles>
-<s:style s:name="C" s:family="table-column"><s:table-column-properties xmlns:style="urn:other" style:column-width='old' s:column-width="1cm"/></s:style>
+        r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:table="{TABLENS}" office:version="1.3"><office:automatic-styles>
+<s:style xmlns:s="{STYLENS}" s:name="C" s:family="table-column"><s:table-column-properties xmlns:style="urn:other" style:column-width='old' s:column-width="1cm"/></s:style>
 </office:automatic-styles><office:body><office:spreadsheet>
 <t:table xmlns:t="{TABLENS}" xmlns:table="urn:other" t:name="S" table:protected='other' t:protected="false">
 <t:table-column t:number-columns-repeated="5" t:style-name="C"/>
