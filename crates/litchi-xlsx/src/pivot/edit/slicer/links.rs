@@ -317,13 +317,9 @@ pub(super) fn activate(
     enable(
         stage,
         pivot,
-        &[
-            ("createdVersion", 8),
-            ("updatedVersion", 8),
-            ("minRefreshableVersion", 5),
-        ],
-        "{962EF5D1-5CA2-4c93-8EF4-DBF5C05439D2}",
-        r#"<x14:pivotTableDefinition hideValuesRow="1"/>"#,
+        &[("updatedVersion", 8), ("minRefreshableVersion", 5)],
+        "",
+        "",
     )?;
     enable(
         stage,

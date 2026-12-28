@@ -483,3 +483,12 @@ fn host_removal_keeps_views_and_caches_on_other_sheets() {
     assert!(f.remove(PATH).is_err());
     f.remove("/Report").unwrap();
 }
+
+#[test]
+fn activation_does_not_rewrite_creation_version_or_layout() {
+    let xml = part(&sample(), "/xl/pivotTables/pivotTable1.xml");
+    assert!(
+        xml.contains("createdVersion=\"3\"") && !xml.contains("hideValuesRow"),
+        "{xml}"
+    );
+}
