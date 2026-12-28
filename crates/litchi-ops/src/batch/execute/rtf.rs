@@ -177,14 +177,19 @@ fn stage(
     }
     loop {
         let current = reduced.as_ref().unwrap_or(item);
-        let super::BatchOp::Add { parent, node } = super::admit(Verb::Add, current, format)? else {
-            unreachable!("add admission returned a different command");
+        let command = super::admit(Verb::Add, current, format);
+        let refusal = match &command {
+            Err(error) => Some(error.clone()),
+            Ok(super::BatchOp::Add { parent, node })
+                if options.mode == super::BatchMode::BestEffort
+                    || options.unsupported == Unsupported::Warn =>
+            {
+                edit.rtf_appends()
+                    .and_then(|run| run.check_body_add(parent, node).err())
+            },
+            _ => None,
         };
-        if (options.mode == super::BatchMode::BestEffort
-            || options.unsupported == Unsupported::Warn)
-            && let Some(run) = edit.rtf_appends()
-            && let Err(error) = run.check_body_add(&parent, &node)
-        {
+        if let Some(error) = refusal {
             if options.unsupported == Unsupported::Warn
                 && let Some(props) = current.props.as_ref()
                 && let Some(rest) = super::warnings::without_refused(format, props, &error)
@@ -201,6 +206,9 @@ fn stage(
             }
             return Err(error);
         }
+        let Ok(super::BatchOp::Add { parent, node }) = command else {
+            unreachable!("add admission returned a different command");
+        };
         let mut applied = if let Some(path) = edit.coalesce_add(parent, node, index)? {
             Applied {
                 path: Some(Box::new(path)),
@@ -294,4 +302,28 @@ pub(super) fn publish(
         known.retain(|(i, _)| *i >= results.len());
     }
     Ok(())
+}
+
+#[test]
+fn known_argument_errors_do_not_restart_the_attempt() {
+    use crate::batch::{Options, SourceLimits, from_bytes};
+
+    let blank = crate::create(FileFormat::Rtf).unwrap();
+    let items = from_bytes(br#"[
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left","listStyle":"bullet"}},
+        {"command":"add","parent":"/body"},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left","NuMiD":999}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"align":"left","numId":1}}
+    ]"#, &SourceLimits::default()).unwrap();
+    let options = Options::new().mode(super::BatchMode::BestEffort);
+    let mut results = Vec::new();
+    blank
+        .edit(|edit| {
+            edit.rtf_replay = true;
+            attempt(edit, &items, &options, &mut results, &[])
+        })
+        .unwrap();
+    assert!(matches!(&results[1], ItemResult::Failed(e) if e.item() == Some(1)));
+    assert!(matches!(&results[2], ItemResult::Failed(e) if e.property_wire() == Some("NuMiD")));
+    assert!(matches!(&results[3], ItemResult::Applied(_)));
 }

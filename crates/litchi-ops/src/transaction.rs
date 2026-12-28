@@ -1464,8 +1464,10 @@ impl Edit {
     }
 
     #[cfg(feature = "rtf")]
-    pub(crate) fn rtf_appends(&self) -> Option<&crate::format::rtf::write::append::Appends> {
-        match &self.pending {
+    pub(crate) fn rtf_appends(
+        &mut self,
+    ) -> Option<&mut crate::format::rtf::write::append::Appends> {
+        match &mut self.pending {
             RunState::RtfAppends(run) => Some(run),
             _ => None,
         }

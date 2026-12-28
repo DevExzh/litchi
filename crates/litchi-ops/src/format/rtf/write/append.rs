@@ -200,14 +200,31 @@ impl Appends {
 
     /// Validate arguments that do not need a published paragraph. Only a
     /// new body knows the complete paragraph axis from its queued additions.
-    pub(crate) fn check_body_add(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> Result<()> {
+    pub(crate) fn check_body_add(
+        &mut self,
+        parent: &PathArg<'_>,
+        node: &NewNode<'_>,
+    ) -> Result<()> {
         if self.paragraphs.is_empty() || parent.raw || !parent.is_absolute() {
             return Ok(());
         }
-        if paragraph(parent, node) {
+        if paragraph(parent, node) || numbered(parent, node) {
             let mut tables = RunTables::new(self.base.package());
             let mut format = litchi_rtf::edit::RunFormatPatch::new();
-            super::paragraph_fields(node.props(), Some((&self.base, &mut format, &mut tables)))?;
+            let fields = super::paragraph_fields(
+                node.props(),
+                Some((&self.base, &mut format, &mut tables)),
+            )?;
+            // An explicit ID without a style can only refer to an existing
+            // list. Resolve it against the staged catalog, without allocating
+            // an override or changing any of the draft's formatting tables.
+            if fields.appearance.iter().any(|f| f.0 == 11)
+                && !fields.appearance.iter().any(|f| f.0 == 31)
+            {
+                let mut patch = super::appearance::parse(&self.base, &fields, &mut tables)?;
+                self.lists
+                    .plan(&self.base, &mut tables, &fields, None, None, &mut patch)?;
+            }
         } else if let Some(coalesce::Target::Paragraph(position)) =
             coalesce::direct_target(parent.path())
         {
