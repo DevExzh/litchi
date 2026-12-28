@@ -10,6 +10,7 @@ use litchi_xlsx::data_validation::{Source, Validation, ValidationType};
 impl Node<'_> {
     pub(crate) fn dump_validations(
         &self,
+        core: bool,
         other: &mut dyn FnMut(&'static str),
         add: &mut dyn FnMut(Props<'static>),
     ) -> Option<()> {
@@ -41,11 +42,13 @@ impl Node<'_> {
         for collection in sheet.handle.validations().ok()? {
             // Add creates a core rule. Collection-wide switches and window
             // placement have no independent batch assignments.
-            if collection.source() != Source::Core || collection.disable_prompts() {
-                skipped = true;
+            if core && (collection.source() != Source::Core || collection.disable_prompts()) {
                 continue;
             }
-            skipped |= collection.x_window().is_some() || collection.y_window().is_some();
+            skipped |= collection.disable_prompts()
+                || collection.x_window().is_some()
+                || collection.y_window().is_some();
+
             for v in collection.validations() {
                 let ranges = rects(v.sqref());
                 // Bound intersection checks before parsing a second long list.
@@ -94,7 +97,8 @@ impl Node<'_> {
                     skipped = true;
                     continue;
                 }
-                skipped |= v.uid().is_some() || new.ime_mode() != v.ime_mode();
+                skipped |=
+                    v.uid().is_some() || new.ime_mode() != v.ime_mode() || new.sqref() != v.sqref();
                 prior.extend(ranges);
                 add(props);
             }

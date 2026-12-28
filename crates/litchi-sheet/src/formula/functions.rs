@@ -464,7 +464,7 @@ pub const BIFF12_ONLY: &[Biff12Function] = &[
     E { index: 458, name: "DURATION", min: 5, max: 6 },
     E { index: 459, name: "MDURATION", min: 5, max: 6 },
     E { index: 460, name: "ODDLPRICE", min: 7, max: 8 },
-    E { index: 461, name: "ODDLYIELD", min: 8, max: 9 },
+    E { index: 461, name: "ODDLYIELD", min: 7, max: 8 },
     E { index: 462, name: "ODDFPRICE", min: 8, max: 9 },
     E { index: 463, name: "ODDFYIELD", min: 8, max: 9 },
     E { index: 464, name: "RANDBETWEEN", min: 2, max: 2 },

@@ -28,12 +28,16 @@ impl Tables {
                     // Each new part, relationship and header stays in both endpoints
                     // of every following table edit. Bound the plan before comparing
                     // more ranges, even for a sheet with thousands of declarations.
-                    self.table_bytes = self.table_bytes.saturating_add(6 * 1024);
-                    for col in &table.columns {
-                        self.table_bytes =
-                            self.table_bytes.saturating_add(1024 + 24 * col.name.len());
+                    if out.xlsx_core {
+                        self.table_bytes = self.table_bytes.saturating_add(6 * 1024);
+                        for col in &table.columns {
+                            self.table_bytes =
+                                self.table_bytes.saturating_add(1024 + 24 * col.name.len());
+                        }
+                        self.history = self.history.saturating_add(self.table_bytes);
+                    } else if self.items.len() >= SemanticLimits::default().max_operations() {
+                        self.history = usize::MAX;
                     }
-                    self.history = self.history.saturating_add(self.table_bytes);
                     if self.history > SemanticLimits::default().max_snapshot_bytes() {
                         break;
                     }
@@ -64,7 +68,24 @@ impl Tables {
         }
     }
 
-    pub(super) fn emit(self, out: &mut Out) {
+    pub(super) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub(super) fn emit(self, out: &mut Out, label: &mut dyn FnMut(usize)) {
+        for (index, props, _) in self.items {
+            label(index);
+            out.add(&format!("/sheet[{index}]"), ElementKind::Table, props);
+        }
+        if self.history > SemanticLimits::default().max_snapshot_bytes() {
+            out.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                "dump omitted XLSX tables at the replay limit",
+            ));
+        }
+    }
+
+    pub(super) fn emit_core(self, out: &mut Out) {
         let mut truncated = self.history > SemanticLimits::default().max_snapshot_bytes();
         if self.items.is_empty() && !truncated {
             return;

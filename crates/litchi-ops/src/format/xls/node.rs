@@ -12,7 +12,9 @@ use litchi_xls::worksheet::StoredCellView;
 use super::Xls;
 use super::children::Children;
 use super::feature_write::workbook;
-use super::owner::{CellData, ColumnLayout, Grid, LayoutLookup as _, RowLayout, SheetHandle};
+use super::owner::{
+    CellData, ColumnLayout, FormulaUse, Grid, LayoutLookup as _, RowLayout, SheetHandle,
+};
 use super::spec::{
     CELL_PROPS, COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey,
     ROW_PROPS, RowKey, SHEET_PROPS, WORKBOOK_PROPS, WorkbookKey,
@@ -399,7 +401,7 @@ impl<'f> Node<'f> {
             CellItem::Eager(c) => Ok(CellState::Stored(CellFields {
                 value: c.value(),
                 formula: c.is_formula(),
-                array: c.is_array_formula(),
+                usage: FormulaUse::stored(c, true),
                 formula_text: c.display_formula(),
                 xf: c.xf_index(),
                 sst: c.shared_string_index().unwrap_or(u32::MAX),
@@ -407,7 +409,7 @@ impl<'f> Node<'f> {
             CellItem::Packed(blank) | CellItem::Blank(blank) => Ok(CellState::Stored(CellFields {
                 value: CellValue::EMPTY,
                 formula: false,
-                array: false,
+                usage: FormulaUse::Other,
                 formula_text: None,
                 xf: blank.xf,
                 sst: u32::MAX,
@@ -583,7 +585,7 @@ pub(super) enum CellState<'a> {
 pub(super) struct CellFields<'a> {
     pub(super) value: &'a CellValue,
     pub(super) formula: bool,
-    pub(super) array: bool,
+    pub(super) usage: FormulaUse,
     pub(super) formula_text: Option<&'a str>,
     pub(super) xf: u16,
     pub(super) sst: u32,
@@ -594,7 +596,7 @@ impl<'a> CellState<'a> {
         Self::Stored(CellFields {
             value: &cell.value,
             formula: cell.formula,
-            array: cell.array,
+            usage: cell.usage,
             formula_text: cell.formula_text.as_deref(),
             xf: cell.xf,
             sst: cell.sst,

@@ -39,6 +39,9 @@ pub use appearance::{CellAppearance, ColumnFormat, FontChange, RichCell, RunEdit
 mod choices;
 mod filter;
 pub use filter::FilterColumn;
+mod formula_links;
+pub(crate) use formula_links::CellLinks;
+pub use formula_links::FormulaReplay;
 mod links;
 mod merges;
 pub use merges::{MergeChange, MergeIndex};
