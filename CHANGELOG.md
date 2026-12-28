@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Copy slides and top-level drawings within a PPTX presentation with `add --from`, the JSON batch field `from` or Python’s `from_` argument.
+- Copy slides and top-level drawings within a PPTX presentation with `add --from`, JSON `from` or Python’s `from_` argument. Slide copies keep SmartArt, editable charts and anchored comments.
 - XLSX workbooks gain an Office theme on the first colour or font edit. Sheets accept paper size and fit-to-page dimensions alongside margins, print titles and view settings. Dumps replay theme colours, fonts and page setup.
 - PPTX tables support resizing and splitting merged cells, inserting and deleting rows and columns through merges, proportional table resizing, and setting cell text together with borders and paragraph formatting.
 - Excel now displays ODS comparison and formula rules, including overlapping and disjoint ranges. Rule edits preserve shared formatting and the original formula text, even in repeated conditions. Moving or removing a rule restores the original cell style. Litchi warns when an edit removes another rule’s Excel formatting.
