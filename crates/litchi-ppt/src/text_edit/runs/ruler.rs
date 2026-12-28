@@ -10,7 +10,7 @@ pub(crate) fn rewrite_ruler(
     shape_id: u32,
     body: &TextRuns,
     defaults: &crate::slide_order::effective::Defaults<'_>,
-    paragraph: Option<usize>,
+    paragraph: Option<&std::ops::Range<usize>>,
     offsets: (Option<i16>, Option<i16>),
     tabs: Option<&[crate::TextTabStop]>,
 ) -> Result<Option<Vec<u8>>> {
@@ -34,7 +34,7 @@ pub(crate) fn rewrite_ruler(
         if level > 4 {
             return Err(Error::Refused(Refusal::DependencyClosure));
         }
-        if paragraph.is_none_or(|n| n == index) {
+        if paragraph.is_none_or(|r| r.contains(&index)) {
             // Some producers place master-only offsets in a TextPFRun.
             // A ruler must not compete with those local overrides.
             if para.is_some_and(|(_, pf)| {

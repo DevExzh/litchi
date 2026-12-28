@@ -7220,7 +7220,7 @@ pub mod notes {
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `direction` (enum), scoped to the `notes` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const DIRECTION: PropKey<tokens::notes::Direction> = PropKey::new("direction");
 
     /// `font` (string), scoped to the `notes` element.
@@ -7232,7 +7232,7 @@ pub mod notes {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `lang` (string), scoped to the `notes` element.
-    /// Declared by odp, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const LANG: PropKey<Text> = PropKey::new("lang");
 
     /// `size` (font-size), scoped to the `notes` element.
