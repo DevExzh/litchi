@@ -168,3 +168,46 @@ fn default_paragraph_sizes_yield_only_to_stated_table_sizes() {
         );
     }
 }
+
+fn color(
+    xml: &[u8],
+    mapping: &str,
+    slot: litchi_docx::color::Theme,
+    shade: Option<u8>,
+    tint: Option<u8>,
+) -> HexColor {
+    let settings =
+        format!(r#"<w:settings xmlns:w="{W}"><w:clrSchemeMapping {mapping}/></w:settings>"#);
+    let r = Resolver::new(None, Some(xml), Some(settings.as_bytes()));
+    let mut run = Run::default();
+    run.color = Some(litchi_docx::properties::Color {
+        value: HexColor::Auto,
+        theme: Some(slot),
+        theme_shade: shade,
+        theme_tint: tint,
+    });
+    r.resolve(&Paragraph::default(), Some(&run), None, None)
+        .color
+        .unwrap()
+        .0
+}
+const THEME: &str = include_str!("../src/resources/theme/theme1.xml");
+
+#[test]
+fn logical_colors_follow_the_settings_map() {
+    use litchi_docx::color::Theme::{Background1, Background2, Dark1, Light1, Text1, Text2};
+    let mapping = r#"w:t1="light1" w:bg1="dark1" w:t2="light2" w:bg2="dark2""#;
+    for (slot, want) in [
+        (Text1, [255; 3]),
+        (Background1, [0; 3]),
+        (Text2, [0xee, 0xec, 0xe1]),
+        (Background2, [0x1f, 0x49, 0x7d]),
+        (Dark1, [0; 3]),
+        (Light1, [255; 3]),
+    ] {
+        assert_eq!(
+            color(THEME.as_bytes(), mapping, slot, None, None),
+            HexColor::Rgb(want)
+        );
+    }
+}

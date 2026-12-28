@@ -2,33 +2,68 @@
 use crate::color::Theme as Key;
 use crate::compose::read::theme::ThemeFonts;
 use crate::properties::{Color, HexColor};
+use crate::settings::ColorSchemeSlot;
 use litchi_drawingml::theme::{Palette, Slot, codec};
 
 pub(super) struct Theme {
     pub(super) fonts: ThemeFonts,
     palette: Option<Palette>,
+    logical: [Slot; 4],
+}
+
+fn physical(key: Key) -> Option<Slot> {
+    Some(match key {
+        Key::Dark1 => Slot::Dark1,
+        Key::Dark2 => Slot::Dark2,
+        Key::Light1 => Slot::Light1,
+        Key::Light2 => Slot::Light2,
+        Key::Hyperlink => Slot::Hyperlink,
+        Key::FollowedHyperlink => Slot::FollowedHyperlink,
+        other => Slot::from_token(other.as_str())?,
+    })
 }
 
 impl Theme {
-    pub(super) fn new(xml: Option<&[u8]>, settings: Option<&[u8]>) -> Self {
+    pub(super) fn new(
+        xml: Option<&[u8]>,
+        settings: Option<&[u8]>,
+        preferences: Option<&crate::part_scan::Tree>,
+    ) -> Self {
         let fonts = xml
             .map(|x| ThemeFonts::read(x, settings))
             .unwrap_or_default();
         let palette = xml
             .and_then(|x| codec::read(x, codec::Limits::DEFAULT).ok())
             .map(|t| t.colors);
-        Self { fonts, palette }
+        let mut logical = [Slot::Light1, Slot::Dark1, Slot::Light2, Slot::Dark2];
+        if let Some(tree) = preferences
+            && let Some(i) = tree.child(0, b"clrSchemeMapping")
+        {
+            for (slot, key) in logical.iter_mut().zip(ColorSchemeSlot::ALL) {
+                if let Some((_, name)) = crate::document::settings_xml::attribute(
+                    tree,
+                    i,
+                    key.attribute_name().as_bytes(),
+                ) && let Some(value) = Key::parse(name).and_then(physical)
+                {
+                    *slot = value;
+                }
+            }
+        }
+        Self {
+            fonts,
+            palette,
+            logical,
+        }
     }
 
     pub(super) fn color(&self, color: Color) -> HexColor {
         let slot = match color.theme {
-            Some(Key::Text1 | Key::Dark1) => Slot::Dark1,
-            Some(Key::Text2 | Key::Dark2) => Slot::Dark2,
-            Some(Key::Background1 | Key::Light1) => Slot::Light1,
-            Some(Key::Background2 | Key::Light2) => Slot::Light2,
-            Some(Key::Hyperlink) => Slot::Hyperlink,
-            Some(Key::FollowedHyperlink) => Slot::FollowedHyperlink,
-            Some(key) => match Slot::from_token(key.as_str()) {
+            Some(Key::Background1) => self.logical[0],
+            Some(Key::Text1) => self.logical[1],
+            Some(Key::Background2) => self.logical[2],
+            Some(Key::Text2) => self.logical[3],
+            Some(key) => match physical(key) {
                 Some(slot) => slot,
                 None => return color.value,
             },
