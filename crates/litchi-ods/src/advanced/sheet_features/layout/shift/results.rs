@@ -83,6 +83,7 @@ pub(super) struct Results {
     next_column: u32,
     target: usize,
     moved: bool,
+    inserted_data: bool,
     matrices: Vec<usize>,
     removed: Vec<(u32, u32)>,
 }
@@ -436,7 +437,8 @@ impl Results {
                         )
                         .is_some_and(|&(start, _)| start <= area.hi[1 - d]);
                 if (translated && position)
-                    || (resized || reorder) && (!aggregate || lost || reorder && resized)
+                    || (resized || reorder)
+                        && (!aggregate || self.inserted_data || lost || reorder && resized)
                     || (lo != hi
                         && !aggregate
                         && !f.matrix
@@ -456,14 +458,18 @@ impl Results {
     }
 
     pub(super) fn finish(
-        self,
+        mut self,
         grid: &Grid<'_>,
         change: Change<'_>,
         edits: &mut Vec<Splice>,
+        added: &[crate::Row],
     ) -> Result<()> {
         if self.formulas.is_empty() {
             return Ok(());
         }
+        self.inserted_data = added.iter().any(|row| !row.cells.is_empty());
+        self.moved |= self.inserted_data;
+        let multiple = !added.is_empty() && !matches!(added,[r] if r.repeat()==1);
         let mut inputs = Vec::new();
         let mut links = HashMap::new();
         let mut pending = Vec::new();
@@ -530,6 +536,8 @@ impl Results {
                         cells
                     })
                     .visit(f.at, &mut followers);
+                None
+            } else if multiple || self.inserted_data {
                 None
             } else {
                 self.number(grid, f, change)
