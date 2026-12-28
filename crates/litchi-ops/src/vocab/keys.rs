@@ -345,7 +345,7 @@ pub const CATEGORIES: PropKey<Text> = PropKey::new("categories");
 /// `categoriesRef` (string, read only): series in docx, pptx, xls, xlsb, xlsx.
 pub const CATEGORIES_REF: PropKey<Text> = PropKey::new("categoriesRef");
 
-/// `category` (string): document, presentation, workbook in doc, docx, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `category` (string): document, presentation, workbook in doc, docx, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CATEGORY: PropKey<Text> = PropKey::new("category");
 
 /// `categoryCount` (int, read only): series in ppt.
@@ -483,7 +483,7 @@ pub const COUNT: PropKey<i64> = PropKey::new("count");
 /// `covered` (bool, read only): cell in odm, odt, oth.
 pub const COVERED: PropKey<bool> = PropKey::new("covered");
 
-/// `created` (string): document, metadata, modernComment, presentation, reply, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `created` (string): document, metadata, modernComment, presentation, reply, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CREATED: PropKey<Text> = PropKey::new("created");
 
 /// `criteria0` (string): autofilter in ods, xls, xlsb, xlsx.
@@ -579,7 +579,7 @@ pub const DELAY: PropKey<i64> = PropKey::new("delay");
 /// `depth` (string): placeholder, shape in pptx.
 pub const DEPTH: PropKey<Text> = PropKey::new("depth");
 
-/// `description` (string): document, drawing, frame, metadata, presentation, shape, table, workbook in doc, docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `description` (string): document, drawing, frame, metadata, presentation, shape, table, workbook in doc, docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
 /// `dimension` (string): axis in odc, odp.
@@ -1011,7 +1011,7 @@ pub const KERN: PropKey<i64> = PropKey::new("kern");
 /// `kerning` (bool): placeholder, run, shape in odp.
 pub const KERNING: PropKey<bool> = PropKey::new("kerning");
 
-/// `keywords` (list | string): document, metadata, presentation, workbook in doc, docx, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `keywords` (list | string): document, metadata, presentation, workbook in doc, docx, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
 /// `kinsoku` (bool): document, paragraph, style in doc, docx, odm, odt, oth.
@@ -1047,7 +1047,7 @@ pub const LAST_COL: PropKey<bool> = PropKey::new("lastCol");
 /// `lastMarkerColor` (color): sparkline in xlsb, xlsx.
 pub const LAST_MARKER_COLOR: PropKey<Color> = PropKey::new("lastMarkerColor");
 
-/// `lastModifiedBy` (string): document, metadata, presentation, workbook in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `lastModifiedBy` (string): document, metadata, presentation, workbook in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
 
 /// `lastPoint` (bool): sparkline in xlsb, xlsx.
@@ -1293,7 +1293,7 @@ pub const MIRROR_MARGINS: PropKey<bool> = PropKey::new("mirrorMargins");
 /// `miterLimit` (int | number): connector, placeholder, shape in ppt, pptx.
 pub const MITER_LIMIT: PropKey<f64> = PropKey::new("miterLimit");
 
-/// `modified` (string): document, metadata, presentation, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `modified` (string): document, metadata, presentation, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
 
 /// `morphMode` (string, read only): slide in pptx.
@@ -1641,7 +1641,7 @@ pub const RESULT: PropKey<i64> = PropKey::new("result");
 /// `reverse` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const REVERSE: PropKey<bool> = PropKey::new("reverse");
 
-/// `revisionNumber` (string): document, metadata, presentation, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `revisionNumber` (string): document, metadata, presentation, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
 
 /// `richtext` (bool, read only): cell in xlsb, xlsx.
@@ -2010,7 +2010,7 @@ pub const STYLE_LINK: PropKey<Text> = PropKey::new("styleLink");
 /// `styleName` (string): abstractNum, paragraph in doc, docx, odm, odt, oth.
 pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 
-/// `subject` (string): document, drawing, metadata, presentation, workbook in doc, docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `subject` (string): document, drawing, metadata, presentation, workbook in doc, docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
 
 /// `subscript` (bool): cell, field, heading, paragraph, placeholder, range, run, shape, style, tc in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
@@ -2082,7 +2082,7 @@ pub const TICK_LABEL_POS: PropKey<Text> = PropKey::new("tickLabelPos");
 /// `tickLabelSkip` (number): axis, chart in docx, pptx, xls, xlsb, xlsx.
 pub const TICK_LABEL_SKIP: PropKey<f64> = PropKey::new("tickLabelSkip");
 
-/// `title` (string): axis, chart, database, document, drawing, frame, metadata, modernComment, picture, presentation, slide, toc, workbook in doc, docx, keynote, odb, odc, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
+/// `title` (string): axis, chart, database, document, drawing, frame, metadata, modernComment, picture, presentation, slide, toc, workbook in doc, docx, keynote, odb, odc, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const TITLE: PropKey<Text> = PropKey::new("title");
 
 /// `titlePage` (bool): section in doc, docx, rtf.
@@ -4637,7 +4637,7 @@ pub mod document {
     use super::*;
 
     /// `author` (string), scoped to the `document` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
     /// `autoHyphenation` (bool), scoped to the `document` element.
@@ -4665,7 +4665,7 @@ pub mod document {
     pub const BOOK_FOLD_REVERSE_PRINTING: PropKey<bool> = PropKey::new("bookFoldReversePrinting");
 
     /// `category` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const CATEGORY: PropKey<Text> = PropKey::new("category");
 
     /// `charSpacingControl` (enum), scoped to the `document` element.
@@ -4681,7 +4681,7 @@ pub mod document {
     pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
     /// `created` (string), scoped to the `document` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const CREATED: PropKey<Text> = PropKey::new("created");
 
     /// `defaultTabStop` (string), scoped to the `document` element.
@@ -4689,7 +4689,7 @@ pub mod document {
     pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
     /// `description` (string), scoped to the `document` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
     /// `direction` (enum), scoped to the `document` element.
@@ -4721,7 +4721,7 @@ pub mod document {
     pub const GUTTER_AT_TOP: PropKey<bool> = PropKey::new("gutterAtTop");
 
     /// `keywords` (list), scoped to the `document` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
     /// `kinsoku` (bool), scoped to the `document` element.
@@ -4729,7 +4729,7 @@ pub mod document {
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
     /// `lastModifiedBy` (string), scoped to the `document` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const LAST_MODIFIED_BY: PropKey<Text> = PropKey::new("lastModifiedBy");
 
     /// `marginBottom` (length), scoped to the `document` element.
@@ -4765,7 +4765,7 @@ pub mod document {
     pub const MIRROR_MARGINS: PropKey<bool> = PropKey::new("mirrorMargins");
 
     /// `modified` (string), scoped to the `document` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
 
     /// `orientation` (enum), scoped to the `document` element.
@@ -4817,7 +4817,7 @@ pub mod document {
     pub const REMOVE_PERSONAL_INFORMATION: PropKey<bool> = PropKey::new("removePersonalInformation");
 
     /// `revisionNumber` (string), scoped to the `document` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const REVISION_NUMBER: PropKey<Text> = PropKey::new("revisionNumber");
 
     /// `saveSubsetFonts` (bool), scoped to the `document` element.
@@ -4833,7 +4833,7 @@ pub mod document {
     pub const SECTION_COUNT: PropKey<i64> = PropKey::new("sectionCount");
 
     /// `subject` (string), scoped to the `document` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
 
     /// `tableCount` (int, read only), scoped to the `document` element.
@@ -4841,7 +4841,7 @@ pub mod document {
     pub const TABLE_COUNT: PropKey<i64> = PropKey::new("tableCount");
 
     /// `title` (string), scoped to the `document` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `trackRevisions` (bool), scoped to the `document` element.
@@ -4941,7 +4941,7 @@ pub mod document {
     pub const CHARACTERS: PropKey<i64> = PropKey::new("extended.characters");
 
     /// `extended.company` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const COMPANY: PropKey<Text> = PropKey::new("extended.company");
 
     /// `extended.lines` (int, read only), scoped to the `document` element.
@@ -4949,7 +4949,7 @@ pub mod document {
     pub const LINES: PropKey<i64> = PropKey::new("extended.lines");
 
     /// `extended.manager` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const MANAGER: PropKey<Text> = PropKey::new("extended.manager");
 
     /// `extended.pages` (int, read only), scoped to the `document` element.
@@ -5465,13 +5465,13 @@ pub mod extended {
     /// `extended.characters` (int): document, presentation, workbook in doc, docx, pptx, xlsb, xlsx.
     pub const CHARACTERS: PropKey<i64> = PropKey::new("extended.characters");
 
-    /// `extended.company` (string): document, presentation, workbook in doc, docx, ppt, pptx, xls, xlsb, xlsx.
+    /// `extended.company` (string): document, presentation, workbook in doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const COMPANY: PropKey<Text> = PropKey::new("extended.company");
 
     /// `extended.lines` (int, read only): document, presentation in docx, pptx.
     pub const LINES: PropKey<i64> = PropKey::new("extended.lines");
 
-    /// `extended.manager` (string): document, presentation, workbook in doc, docx, ppt, pptx, xls, xlsb, xlsx.
+    /// `extended.manager` (string): document, presentation, workbook in doc, docx, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const MANAGER: PropKey<Text> = PropKey::new("extended.manager");
 
     /// `extended.pages` (int): document, presentation, workbook in doc, docx, pptx, xlsb, xlsx.
@@ -5914,6 +5914,32 @@ pub mod frame {
     /// `zIndex` (int), scoped to the `frame` element.
     /// Declared by odi.
     pub const Z_INDEX: PropKey<i64> = PropKey::new("zIndex");
+}
+
+/// The `framePr.*` properties.
+pub mod frame_pr {
+    use super::*;
+
+    /// `framePr.h` (int): paragraph in docx.
+    pub const H: PropKey<i64> = PropKey::new("framePr.h");
+
+    /// `framePr.hSpace` (int): paragraph in docx.
+    pub const H_SPACE: PropKey<i64> = PropKey::new("framePr.hSpace");
+
+    /// `framePr.lines` (int): paragraph in docx.
+    pub const LINES: PropKey<i64> = PropKey::new("framePr.lines");
+
+    /// `framePr.vSpace` (int): paragraph in docx.
+    pub const V_SPACE: PropKey<i64> = PropKey::new("framePr.vSpace");
+
+    /// `framePr.w` (int): paragraph in docx.
+    pub const W: PropKey<i64> = PropKey::new("framePr.w");
+
+    /// `framePr.x` (int): paragraph in docx.
+    pub const X: PropKey<i64> = PropKey::new("framePr.x");
+
+    /// `framePr.y` (int): paragraph in docx.
+    pub const Y: PropKey<i64> = PropKey::new("framePr.y");
 }
 
 /// The `group.*` properties.
@@ -8075,6 +8101,50 @@ pub mod paragraph {
     /// `font.name` (string), scoped to the `paragraph` element.
     /// Declared by pages.
     pub const NAME: PropKey<Text> = PropKey::new("font.name");
+
+    /// `framePr.dropCap` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const DROP_CAP: PropKey<tokens::paragraph::DropCap> = PropKey::new("framePr.dropCap");
+
+    /// `framePr.h` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H: PropKey<i64> = PropKey::new("framePr.h");
+
+    /// `framePr.hAnchor` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H_ANCHOR: PropKey<tokens::paragraph::FrameAnchor> = PropKey::new("framePr.hAnchor");
+
+    /// `framePr.hSpace` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const H_SPACE: PropKey<i64> = PropKey::new("framePr.hSpace");
+
+    /// `framePr.lines` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const LINES: PropKey<i64> = PropKey::new("framePr.lines");
+
+    /// `framePr.vAnchor` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const V_ANCHOR: PropKey<tokens::paragraph::FrameAnchor> = PropKey::new("framePr.vAnchor");
+
+    /// `framePr.vSpace` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const V_SPACE: PropKey<i64> = PropKey::new("framePr.vSpace");
+
+    /// `framePr.w` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const W: PropKey<i64> = PropKey::new("framePr.w");
+
+    /// `framePr.wrap` (enum), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const WRAP: PropKey<tokens::paragraph::FrameWrap> = PropKey::new("framePr.wrap");
+
+    /// `framePr.x` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const X: PropKey<i64> = PropKey::new("framePr.x");
+
+    /// `framePr.y` (int), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const Y: PropKey<i64> = PropKey::new("framePr.y");
 
     /// `markRPr.kern` (int), scoped to the `paragraph` element.
     /// Declared by doc, docx.

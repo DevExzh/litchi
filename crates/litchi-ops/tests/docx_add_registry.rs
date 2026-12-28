@@ -8,6 +8,9 @@ use litchi_ops::capabilities::Capabilities;
 use litchi_ops::value::{Color, Length};
 use litchi_ops::{File, NewNode, OpenOptions, Props, SourceMode};
 
+#[path = "support/paragraph_frame.rs"]
+mod paragraph_frame;
+
 const WORD_MAIN: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 
@@ -184,6 +187,7 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
             "textAlignment" => Props::new().with(litchi_ops::Key::wire(key), "center"),
             "textDirection" => Props::new().with(litchi_ops::Key::wire(key), "tbRl"),
             "textboxTightWrap" => Props::new().with(litchi_ops::Key::wire(key), "allLines"),
+            _ if key.starts_with("framePr.") => paragraph_frame::sample(key),
             "markRPr.kern" => Props::new().with(litchi_ops::Key::wire(key), 22),
             "markRPr.rtl"
             | "suppressLineNumbers"

@@ -286,6 +286,8 @@ fn token_variant(token: &str) -> String {
 /// little, keyed by a property that uses the enum.
 const ENUM_NAMES: &[(&str, &str)] = &[
     ("font.asciiTheme", "ThemeFont"),
+    ("framePr.hAnchor", "FrameAnchor"),
+    ("framePr.wrap", "FrameWrap"),
     ("border.left", "BorderStyle"),
     ("lineRule", "LineRule"),
     ("hmerge", "MergeState"),
