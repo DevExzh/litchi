@@ -1257,7 +1257,7 @@ pub const MAX_LENGTH: PropKey<i64> = PropKey::new("maxLength");
 /// `mediaType` (string, read only): audio, frame, media, picture, video in odi, odp, pptx.
 pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
 
-/// `mergeAnchor` (bool, read only): cell, picture in numbers, ods, xls, xlsb, xlsx.
+/// `mergeAnchor` (bool, read only): cell in numbers, ods, xls, xlsb, xlsx.
 pub const MERGE_ANCHOR: PropKey<bool> = PropKey::new("mergeAnchor");
 
 /// `mergeCount` (int, read only): table in numbers.
@@ -8486,10 +8486,6 @@ pub mod picture {
     /// `mediaType` (string, read only), scoped to the `picture` element.
     /// Declared by pptx.
     pub const MEDIA_TYPE: PropKey<Text> = PropKey::new("mediaType");
-
-    /// `mergeAnchor` (bool, read only), scoped to the `picture` element.
-    /// Declared by xlsx.
-    pub const MERGE_ANCHOR: PropKey<bool> = PropKey::new("mergeAnchor");
 
     /// `name` (string), scoped to the `picture` element.
     /// Declared by docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
