@@ -3,6 +3,13 @@
 use super::Merge;
 
 impl Merge {
+    pub(crate) const PLAIN: Self = Self {
+        grid_span: 1,
+        row_span: 1,
+        h_merge: false,
+        v_merge: false,
+    };
+
     /// PowerPoint repeats the spans along the leading edges. Outside the
     /// rectangle a released cell has no merge attributes.
     pub(crate) fn marker(self, x: u32, y: u32) -> Self {

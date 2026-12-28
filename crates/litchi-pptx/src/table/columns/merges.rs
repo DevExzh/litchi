@@ -1,84 +1,59 @@
-//! Grow each crossing span and repeat its perpendicular markers on the new line.
+//! Rebuild only merges intersected by a row or column insertion or deletion.
+use super::{Change, Grid, Merge, Range, Result, set_attributes, span_value};
+use crate::Error;
+use litchi_core::edit::RefusalKind;
 
-use super::{Grid, Range, Result, invalid, set_attributes, span_value};
+impl Merge {
+    pub(crate) fn write_tag(self, tag: &[u8]) -> Vec<u8> {
+        set_attributes(
+            tag,
+            &[
+                (b"gridSpan", span_value(self.grid_span)),
+                (b"rowSpan", span_value(self.row_span)),
+                (b"hMerge", self.h_merge.then(|| "1".into())),
+                (b"vMerge", self.v_merge.then(|| "1".into())),
+            ],
+        )
+    }
+}
 
 impl Grid {
-    pub(super) fn inserted_markers(
+    /// Return the new line's coverage and stage only changed surviving tags.
+    pub(super) fn reshape_merges(
         &self,
         xml: &[u8],
-        (r, c): (usize, usize),
-        vertical: bool,
+        change: Change<'_>,
         edits: &mut Vec<(Range<usize>, Vec<u8>)>,
-    ) -> Result<String> {
-        let Some(next) = self.rows.get(r).and_then(|row| row.cells.get(c)) else {
-            return Ok(String::new());
+    ) -> Result<Vec<Merge>> {
+        let (position, rows, insert, operation) = match change {
+            Change::Insert { position, .. } => (position, false, true, "insert_table_column"),
+            Change::InsertRow { position, .. } => (position, true, true, "insert_table_row"),
+            Change::Remove { column } => (column, false, false, "remove_table_column"),
+            Change::RemoveRow { row } => (row, true, false, "remove_table_row"),
+            _ => return Ok(Vec::new()),
         };
-        let (at, span_name, direction) = if vertical {
-            (r, b"rowSpan".as_slice(), r#" vMerge="1""#)
-        } else {
-            (c, b"gridSpan".as_slice(), r#" hMerge="1""#)
-        };
-        let covered = |v: &super::CellInfo| if vertical { v.v_merge } else { v.h_merge };
-        if !covered(next) {
-            return Ok(String::new());
+        let mut added = Vec::new();
+        if self
+            .rows
+            .iter()
+            .all(|row| row.cells.iter().all(|cell| cell.merge == Merge::PLAIN))
+        {
+            return Ok(added);
         }
-        let mut start = at;
-        let mut first = next;
-        while covered(first) {
-            start = start
-                .checked_sub(1)
-                .ok_or_else(|| invalid("a continuation has no merge anchor"))?;
-            first = if vertical {
-                &self.rows[start].cells[c]
-            } else {
-                &self.rows[r].cells[start]
-            };
+        if self
+            .rows
+            .iter()
+            .any(|row| row.cells.len() != self.columns.len())
+        {
+            return Err(Error::refused(
+                RefusalKind::UnsupportedContent,
+                operation,
+                "a merged table's rows do not hold one cell per grid column",
+            ));
         }
-        let n = if vertical {
-            first.row_span
-        } else {
-            first.grid_span
-        };
-        if n as usize <= at - start || n == u32::MAX {
-            return Err(invalid("the merge does not reach its continuation"));
-        }
-        edits.push((
-            first.tag.clone(),
-            set_attributes(&xml[first.tag.clone()], &[(span_name, span_value(n + 1))]),
-        ));
-        let mut attrs = direction.to_owned();
-        if vertical && next.grid_span > 1 {
-            attrs.push_str(&format!(" gridSpan=\"{}\"", next.grid_span));
-        } else if !vertical && next.row_span > 1 {
-            attrs.push_str(&format!(" rowSpan=\"{}\"", next.row_span));
-        }
-        if vertical && next.h_merge {
-            attrs.push_str(" hMerge=\"1\"");
-        } else if !vertical && next.v_merge {
-            attrs.push_str(" vMerge=\"1\"");
-        }
-        Ok(attrs)
-    }
-}
-
-use crate::table::Merge;
-
-impl super::CellInfo {
-    fn markers(&self) -> Merge {
-        Merge {
-            grid_span: self.grid_span,
-            row_span: self.row_span,
-            h_merge: self.h_merge,
-            v_merge: self.v_merge,
-        }
-    }
-}
-
-impl Grid {
-    pub(super) fn validate_merges(&self, operation: &'static str) -> Result<()> {
         let damaged = || {
-            crate::Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedTarget,
+            Error::refused(
+                RefusalKind::UnsupportedTarget,
                 operation,
                 "the table's merge spans and covered cells disagree",
             )
@@ -88,16 +63,13 @@ impl Grid {
         let mut until = vec![0; self.columns.len()];
         for (r, row) in self.rows.iter().enumerate() {
             for (c, cell) in row.cells.iter().enumerate() {
-                if until[c] > r {
+                let anchor = cell.merge;
+                if until[c] > r || anchor == Merge::PLAIN {
                     continue;
                 }
-                let anchor = cell.markers();
                 if anchor.h_merge || anchor.v_merge || anchor.grid_span == 0 || anchor.row_span == 0
                 {
                     return Err(damaged());
-                }
-                if anchor.grid_span == 1 && anchor.row_span == 1 {
-                    continue;
                 }
                 let width = anchor.grid_span as usize;
                 let height = anchor.row_span as usize;
@@ -108,16 +80,60 @@ impl Grid {
                     return Err(damaged());
                 }
                 until[c..c + width].fill(r + height);
+
+                // Insertion at the leading edge shifts the whole rectangle.
+                // Deleting the edge promotes its neighbour, including its text.
+                let (start, len) = if rows { (r, height) } else { (c, width) };
+                let hit = (start + usize::from(insert)..start + len).contains(&position);
+                let mut resized = anchor;
+                if hit {
+                    let span = if rows {
+                        &mut resized.row_span
+                    } else {
+                        &mut resized.grid_span
+                    };
+                    *span = if insert {
+                        span.checked_add(1).ok_or_else(damaged)?
+                    } else {
+                        *span - 1
+                    };
+                }
                 for y in 0..anchor.row_span {
                     for x in 0..anchor.grid_span {
-                        let actual = self.rows[r + y as usize].cells[c + x as usize].markers();
-                        if !anchor.accepts(x, y, actual) {
+                        let (i, j) = (r + y as usize, c + x as usize);
+                        let cell = &self.rows[i].cells[j];
+                        if !anchor.accepts(x, y, cell.merge) {
                             return Err(damaged());
+                        }
+                        let at = if rows { i } else { j };
+                        if !hit || (!insert && at == position) {
+                            continue;
+                        }
+                        let shift = !insert && at > position;
+                        let next = resized
+                            .marker(x - u32::from(shift && !rows), y - u32::from(shift && rows));
+                        if insert && at == position {
+                            // Both the inserted line and the one it precedes
+                            // are continuations in the direction of insertion.
+                            if added.is_empty() {
+                                added.resize(
+                                    if rows {
+                                        self.columns.len()
+                                    } else {
+                                        self.rows.len()
+                                    },
+                                    Merge::PLAIN,
+                                );
+                            }
+                            added[if rows { j } else { i }] = next;
+                        }
+                        if next != cell.merge {
+                            edits.push((cell.tag.clone(), next.write_tag(&xml[cell.tag.clone()])));
                         }
                     }
                 }
             }
         }
-        Ok(())
+        Ok(added)
     }
 }

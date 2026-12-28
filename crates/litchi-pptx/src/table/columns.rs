@@ -26,7 +26,7 @@ use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
 
-use super::GridNode;
+use super::{GridNode, Merge};
 use crate::{Error, Result};
 
 const DML: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -99,22 +99,7 @@ fn invalid(message: &str) -> Error {
 struct CellInfo {
     span: Range<usize>,
     tag: Range<usize>,
-    grid_span: u32,
-    row_span: u32,
-    h_merge: bool,
-    v_merge: bool,
-}
-
-impl CellInfo {
-    /// Whether the cell is a horizontal merge's first or covered cell.
-    const fn horizontal(&self) -> bool {
-        self.grid_span != 1 || self.h_merge
-    }
-
-    /// Whether the cell is a vertical merge's first or covered cell.
-    const fn vertical(&self) -> bool {
-        self.row_span != 1 || self.v_merge
-    }
+    merge: Merge,
 }
 
 /// Keep the source byte range for splicing and the decoded EMU value for
@@ -230,41 +215,6 @@ impl RowInfo {
             },
         }
         Ok(())
-    }
-}
-
-impl Grid {
-    /// Whether any cell spans or continues a horizontal merge.
-    fn merged(&self) -> bool {
-        self.rows
-            .iter()
-            .any(|row| row.cells.iter().any(CellInfo::horizontal))
-    }
-
-    /// Whether any cell spans or continues a vertical merge.
-    fn vertically_merged(&self) -> bool {
-        self.rows
-            .iter()
-            .any(|row| row.cells.iter().any(CellInfo::vertical))
-    }
-
-    /// Refuse a merged table whose rows do not hold one cell per column.
-    fn require_regular(&self, operation: &'static str) -> Result<()> {
-        if !self.merged() && !self.vertically_merged() {
-            return Ok(());
-        }
-        if self
-            .rows
-            .iter()
-            .any(|row| row.cells.len() != self.columns.len())
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                operation,
-                "a merged table's rows do not hold one cell per grid column",
-            ));
-        }
-        self.validate_merges(operation)
     }
 }
 
@@ -719,14 +669,11 @@ fn read_physical_grid(
                         });
                     },
                     GridNode::Cell => {
-                        let merge = super::Merge::read(element)?;
+                        let merge = Merge::read(element)?;
                         let cell = CellInfo {
                             span: tag.clone(),
                             tag: tag.clone(),
-                            grid_span: merge.grid_span,
-                            row_span: merge.row_span,
-                            h_merge: merge.h_merge,
-                            v_merge: merge.v_merge,
+                            merge,
                         };
                         if let Some(row) = grid.rows.last_mut() {
                             row.cells.push(cell);
@@ -852,8 +799,14 @@ fn expanded(tag: &[u8], child: &str) -> Result<Vec<u8>> {
     .concat())
 }
 
-fn new_cell(prefix: &str, text: &str, attrs: &str, row_seed: Option<usize>) -> Result<String> {
-    if !attrs.is_empty() && !text.is_empty() {
+fn new_cell(
+    prefix: &str,
+    text: &str,
+    marker: Option<&Merge>,
+    row_seed: Option<usize>,
+) -> Result<String> {
+    let covered = marker.filter(|m| m.h_merge || m.v_merge);
+    if covered.is_some() && !text.is_empty() {
         let property = row_seed
             .and_then(|col| super::ROW_CELL_KEYS.get(col))
             .copied()
@@ -877,8 +830,13 @@ fn new_cell(prefix: &str, text: &str, attrs: &str, row_seed: Option<usize>) -> R
             escape(text)
         )
     };
+    let mut tag = format!("<{p}tc>");
+    if let Some(marker) = covered {
+        tag = String::from_utf8(marker.write_tag(tag.as_bytes()))
+            .map_err(|_| invalid("invalid cell start tag"))?;
+    }
     Ok(format!(
-        "<{p}tc{attrs}><{p}txBody><{p}bodyPr/><{p}lstStyle/><{p}p>{paragraph}</{p}p></{p}txBody><{p}tcPr/></{p}tc>"
+        "{tag}<{p}txBody><{p}bodyPr/><{p}lstStyle/><{p}p>{paragraph}</{p}p></{p}txBody><{p}tcPr/></{p}tc>"
     ))
 }
 
@@ -956,6 +914,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
     };
     // (range, replacement) edits, applied in ascending order.
     let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
+    let inserted_cells = grid.reshape_merges(xml, change, &mut edits)?;
     let mut measures = Vec::new();
     let mut insertion = None;
     let mut next_widths = widths.clone();
@@ -1011,7 +970,6 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             width,
             text,
         } => {
-            grid.require_regular("insert_table_column")?;
             if position > widths.len() {
                 return Err(invalid("the column position is past the column count"));
             }
@@ -1059,8 +1017,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                 let tag = &xml[row.tag.clone()];
                 let row_name = tag_name(tag)?;
                 let row_prefix = row_name.rsplit_once(':').map_or("", |(p, _)| p);
-                let attrs = grid.inserted_markers(xml, (r, position), false, &mut edits)?;
-                let cell = new_cell(row_prefix, text, &attrs, None)?;
+                let cell = new_cell(row_prefix, text, inserted_cells.get(r), None)?;
                 if tag.ends_with(b"/>") {
                     edits.push((row.tag.clone(), expanded(tag, &cell)?));
                     continue;
@@ -1074,7 +1031,6 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             next_widths.insert(position, width);
         },
         Change::Remove { column } => {
-            grid.require_regular("remove_table_column")?;
             let Some((span, _)) = grid.columns.get(column) else {
                 return Err(invalid("the column position is past the last column"));
             };
@@ -1091,46 +1047,6 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                     .cells
                     .get(column)
                     .ok_or_else(|| invalid("a row has no cell at the column position"))?;
-                if cell.h_merge {
-                    // A covered cell: its merge's first cell spans one
-                    // column less.
-                    let (anchor, first) = row.cells[..column]
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(_, cell)| !cell.h_merge)
-                        .ok_or_else(|| invalid("a covered cell has no merge to its left"))?;
-                    if first.grid_span as usize + anchor > column {
-                        edits.push((
-                            first.tag.clone(),
-                            set_attributes(
-                                &xml[first.tag.clone()],
-                                &[(b"gridSpan", span_value(first.grid_span - 1))],
-                            ),
-                        ));
-                    }
-                } else if cell.grid_span > 1 {
-                    // A merge's first cell: the next cell becomes it.
-                    let next = row
-                        .cells
-                        .get(column + 1)
-                        .filter(|next| next.h_merge && next.v_merge == cell.v_merge)
-                        .ok_or(Error::refused(
-                            litchi_core::edit::RefusalKind::UnsupportedTarget,
-                            "remove_table_column",
-                            "a merged cell's covered cells are not in its row",
-                        ))?;
-                    edits.push((
-                        next.tag.clone(),
-                        set_attributes(
-                            &xml[next.tag.clone()],
-                            &[
-                                (b"hMerge", None),
-                                (b"gridSpan", span_value(cell.grid_span - 1)),
-                            ],
-                        ),
-                    ));
-                }
                 edits.push((cell.span.clone(), Vec::new()));
             }
             next_widths.remove(column);
@@ -1140,7 +1056,6 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             height,
             texts,
         } => {
-            grid.require_regular("insert_table_row")?;
             if position > grid.rows.len() {
                 return Err(invalid("the row position is past the row count"));
             }
@@ -1164,11 +1079,10 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             }
             let mut row = format!("<{} h=\"{height}\">", qualified("tr"));
             for column in 0..widths.len() {
-                let attrs = grid.inserted_markers(xml, (position, column), true, &mut edits)?;
                 row.push_str(&new_cell(
                     &prefix,
                     texts.get(column).copied().unwrap_or(""),
-                    &attrs,
+                    inserted_cells.get(column),
                     Some(column),
                 )?);
             }
@@ -1255,7 +1169,6 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
             next_heights = Some(heights);
         },
         Change::RemoveRow { row } => {
-            grid.require_regular("remove_table_row")?;
             let Some(removed) = grid.rows.get(row) else {
                 return Err(invalid("the row position is past the last row"));
             };
@@ -1267,70 +1180,6 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                 ));
             }
             let mut heights = row_heights(grid)?;
-            for (column, cell) in removed.cells.iter().enumerate() {
-                if cell.v_merge {
-                    // A covered cell: its merge's first cell spans one row
-                    // less.
-                    let first = grid.rows[..row]
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .filter_map(|(at, above)| Some((at, above.cells.get(column)?)))
-                        .find(|(_, above)| !above.v_merge);
-                    let first = match first {
-                        // A merge can mark the covered cells of its top row
-                        // with vMerge too. Then only its first column counts
-                        // the rows, and a cell further up is another merge's.
-                        _ if cell.h_merge
-                            && first
-                                .is_none_or(|(at, above)| row - at >= above.row_span as usize) =>
-                        {
-                            continue;
-                        },
-                        Some((_, first)) => first,
-                        None => return Err(invalid("a covered cell has no merge above it")),
-                    };
-                    if first.row_span > 1 {
-                        edits.push((
-                            first.tag.clone(),
-                            set_attributes(
-                                &xml[first.tag.clone()],
-                                &[(b"rowSpan", span_value(first.row_span - 1))],
-                            ),
-                        ));
-                    }
-                } else if cell.row_span > 1 && !cell.h_merge {
-                    // A merge's first cell: the cells below become it.
-                    let below = grid
-                        .rows
-                        .get(row + 1)
-                        .ok_or_else(|| invalid("a merged cell's covered cells are missing"))?;
-                    let columns = (cell.grid_span.max(1)) as usize;
-                    for offset in 0..columns {
-                        let next = below
-                            .cells
-                            .get(column + offset)
-                            .filter(|next| next.v_merge)
-                            .ok_or(Error::refused(
-                                litchi_core::edit::RefusalKind::UnsupportedTarget,
-                                "remove_table_row",
-                                "a merged cell's covered cells are not below it",
-                            ))?;
-                        // PowerPoint repeats rowSpan across the entire top edge.
-                        let mut changes: Vec<(&[u8], Option<String>)> = vec![
-                            (b"vMerge", None),
-                            (b"rowSpan", span_value(cell.row_span - 1)),
-                        ];
-                        if offset == 0 {
-                            changes.push((b"gridSpan", span_value(cell.grid_span)));
-                        }
-                        edits.push((
-                            next.tag.clone(),
-                            set_attributes(&xml[next.tag.clone()], &changes),
-                        ));
-                    }
-                }
-            }
             edits.push((removed.span.clone(), Vec::new()));
             heights.remove(row);
             next_heights = Some(heights);

@@ -1,8 +1,6 @@
 //! Resize the rectangle rooted at one physical DrawingML table cell.
 
-use super::{
-    Error, Result, TableCells, cell_merge, invalid_property_value, rewrite_properties, tcpr_rank,
-};
+use super::{Error, Result, TableCells, cell_merge, expanded, invalid_property_value};
 use crate::table::Merge;
 use litchi_core::edit::RefusalKind;
 
@@ -16,17 +14,6 @@ fn refused(kind: RefusalKind, vertical: bool, reason: &'static str) -> Error {
         },
         reason,
     )
-}
-
-// PowerPoint repeats each span on its whole leading edge.
-fn marker(x: u32, y: u32, width: u32, height: u32) -> Merge {
-    let inside = x < width && y < height;
-    Merge {
-        grid_span: if inside && x == 0 { width } else { 1 },
-        row_span: if inside && y == 0 { height } else { 1 },
-        h_merge: inside && x != 0,
-        v_merge: inside && y != 0,
-    }
 }
 
 impl TableCells {
@@ -56,6 +43,11 @@ impl TableCells {
             return Err(conflict(anchor.v_merge));
         }
         let (w, h) = (anchor.grid_span, anchor.row_span);
+        let resized = Merge {
+            grid_span: width,
+            row_span: height,
+            ..anchor
+        };
         // Visit just the union, including cells released by a shrinking merge.
         let area = u64::from(w) * u64::from(h) + u64::from(width) * u64::from(height)
             - u64::from(w.min(width)) * u64::from(h.min(height));
@@ -98,29 +90,16 @@ impl TableCells {
                     .get(span)
                     .map_or(&frame[span.clone()], Vec::as_slice);
                 let old = cell_merge(cell, true).map_err(|_| conflict(y >= h))?;
-                let next = marker(x, y, width, height);
-                if old != marker(x, y, w, h) {
+                if !anchor.accepts(x, y, old) {
                     return Err(conflict(y >= h));
                 }
-                if old == next {
+                let next = resized.marker(x, y);
+                if anchor == resized || old == next {
                     continue;
                 }
-                let width = next.grid_span.to_string();
-                let height = next.row_span.to_string();
-                let replacement = rewrite_properties(
-                    cell,
-                    &[
-                        (
-                            b"gridSpan",
-                            (next.grid_span > 1).then_some(width.as_bytes()),
-                        ),
-                        (b"rowSpan", (next.row_span > 1).then_some(height.as_bytes())),
-                        (b"hMerge", next.h_merge.then_some(b"1")),
-                        (b"vMerge", next.v_merge.then_some(b"1")),
-                    ],
-                    &[],
-                    tcpr_rank,
-                )?;
+                let end = expanded::start_tag_end(cell)?;
+                let mut replacement = next.write_tag(&cell[..end]);
+                replacement.extend_from_slice(&cell[end..]);
                 self.rewritten.insert(span.clone(), replacement);
                 changed = true;
             }
