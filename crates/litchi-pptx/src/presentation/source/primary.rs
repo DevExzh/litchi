@@ -467,7 +467,7 @@ impl Package {
                 },
                 PatchData::Topology(data) => {
                     return data
-                        .apply(self, patch.shape_removals)
+                        .apply(self, patch.shape_removals, patch.local_only.is_some())
                         .map(|package| commit_of(package, patch.clone()));
                 },
             };
