@@ -27,6 +27,7 @@ pub enum Package<'a> {
 struct Payload<'a> {
     bytes: Cow<'a, [u8]>,
     rels: &'a Relationships,
+    content_type: &'a str,
 }
 
 // Charge even failed reads and charts that ultimately cannot be replayed.
@@ -47,6 +48,7 @@ impl<'a> Package<'a> {
                 Payload {
                     bytes: Cow::Borrowed(part.blob()),
                     rels: part.rels(),
+                    content_type: part.content_type(),
                 }
             },
             Self::Source(package) => {
@@ -64,6 +66,7 @@ impl<'a> Package<'a> {
                 Payload {
                     bytes: Cow::Owned(bytes),
                     rels: part.rels(),
+                    content_type: part.content_type(),
                 }
             },
         }))
@@ -116,27 +119,94 @@ impl<'a> Package<'a> {
             let Ok(target) = link.target_partname() else {
                 continue;
             };
-            let Ok(Some(chart)) = self.read(&target, &mut remaining) else {
-                continue;
-            };
             let Ok(Some(anchor)) = frames::anchor_of(&drawing.bytes, frame) else {
                 continue;
             };
             let fragment = &drawing.bytes[frame.anchor.clone()];
-            let Some(name) = name(fragment) else { continue };
+            let Some((id, name)) = identity(fragment) else {
+                continue;
+            };
+            let expected = frames::anchor_xml(&anchor, id, &name, &frame.relationship_id, extended);
+            if expected.as_bytes() != fragment {
+                continue;
+            }
+            let Ok(Some(chart)) = self.read(&target, &mut remaining) else {
+                continue;
+            };
+            if chart.content_type != frames::chart_content_type(link.reltype())
+                || !self.standard_companions(chart.rels, extended, &mut remaining)
+            {
+                continue;
+            }
             visit(i + 1, name, anchor, &chart.bytes);
         }
         *spent = MAX_MARKUP - remaining;
         Ok(frames.len())
     }
+
+    // A dump has no assignment for a custom style, colour scheme or
+    // extra relationships. Compare the actual parts that add would write.
+    fn standard_companions(
+        self,
+        rels: &Relationships,
+        extended: bool,
+        remaining: &mut usize,
+    ) -> bool {
+        if !extended {
+            return rels.is_empty();
+        }
+        if rels.len() != 2 {
+            return false;
+        }
+        static STANDARD: std::sync::OnceLock<[Vec<u8>; 2]> = std::sync::OnceLock::new();
+        let [style, colors] =
+            STANDARD.get_or_init(|| [chartex::style_xml(), chartex::colors_xml()]);
+        for (kind, content_type, expected) in [
+            (
+                chartex::STYLE_RELATIONSHIP_TYPE,
+                chartex::STYLE_CONTENT_TYPE,
+                style,
+            ),
+            (
+                chartex::COLORS_RELATIONSHIP_TYPE,
+                chartex::COLORS_CONTENT_TYPE,
+                colors,
+            ),
+        ] {
+            let target = rels
+                .iter()
+                .find(|r| r.reltype() == kind && !r.is_external())
+                .and_then(|r| r.target_partname().ok());
+            let Some(uri) = target else { return false };
+            // A custom companion larger than the standard one cannot
+            // match and need not consume the remaining chart budget.
+            let cap = expected.len().min(*remaining);
+            let mut left = cap;
+            let part = self.read(&uri, &mut left);
+            *remaining -= cap - left;
+            let Ok(Some(part)) = part else {
+                return false;
+            };
+            if part.content_type != content_type
+                || !part.rels.is_empty()
+                || part.bytes.as_ref() != expected.as_slice()
+            {
+                return false;
+            }
+        }
+        true
+    }
 }
 
-fn name(fragment: &[u8]) -> Option<String> {
+fn identity(fragment: &[u8]) -> Option<(u32, String)> {
     let mut reader = quick_xml::Reader::from_reader(fragment);
     loop {
         match reader.read_event().ok()? {
             Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"cNvPr" => {
-                return objects::attribute(&e, b"name");
+                return Some((
+                    objects::attribute(&e, b"id")?.parse().ok()?,
+                    objects::attribute(&e, b"name")?,
+                ));
             },
             Event::Eof => return None,
             _ => {},

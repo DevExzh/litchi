@@ -61,3 +61,62 @@ fn rejected_chart_markup_still_consumes_the_workbook_budget() {
             .any(|w| w.message().contains("/sheet[1]") && w.message().contains("6"))
     );
 }
+
+#[test]
+fn unrepresentable_frame_and_companion_changes_warn() {
+    for format in [
+        FileFormat::Xlsx,
+        #[cfg(feature = "xlsb")]
+        FileFormat::Xlsb,
+    ] {
+        let file = create(format)
+            .unwrap()
+            .add(
+                "/Sheet1",
+                NewNode::wire("chart")
+                    .prop(Key::wire("chartType"), "funnel")
+                    .prop(Key::wire("data"), "A:3,2,1")
+                    .prop(Key::wire("title"), "Sales"),
+            )
+            .unwrap()
+            .file;
+        assert!(
+            file.dump()
+                .unwrap()
+                .items()
+                .iter()
+                .any(|i| i.kind.as_deref() == Some("chart"))
+        );
+        for (name, from, to) in [
+            (DRAWING, r#"name="Sales""#, r#"name="Sales" hidden="1""#),
+            (
+                DRAWING,
+                r#"name="Sales""#,
+                r#"name="Sales" descr="alternative""#,
+            ),
+            (DRAWING, r#"name="Sales""#, r#"name="Sales" title="other""#),
+            (
+                DRAWING,
+                "<xdr:twoCellAnchor ",
+                r#"<xdr:twoCellAnchor editAs="absolute" "#,
+            ),
+            ("/xl/charts/style1.xml", "id=\"410", "id=\"411"),
+            ("/xl/charts/colors1.xml", "id=\"10", "id=\"11"),
+        ] {
+            let changed = alter(&file, name, |s| s.replacen(from, to, 1));
+            let dump = changed.dump().unwrap();
+            assert!(
+                !dump
+                    .items()
+                    .iter()
+                    .any(|i| i.kind.as_deref() == Some("chart")),
+                "{name} {to}"
+            );
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.message().contains("/sheet[1]"))
+            );
+        }
+    }
+}
