@@ -472,3 +472,85 @@ fn shared_area_far_from_the_shift_does_not_block_it() {
         );
     }
 }
+#[test]
+fn unchanged_formula_inputs_keep_numeric_and_string_results() {
+    use litchi_xls::writer::book::{self, Book, Cell, Formula, RichText, Sheet, Value};
+    let mut data = Sheet::new("Data");
+    let mut other = Sheet::new("Other");
+    let mut refs = Sheet::new("Refs");
+    let string = || Value::Text(RichText::plain("kept"));
+    let cell = |row, column, value, expr: &str| Cell {
+        row,
+        column,
+        xf: 0,
+        value,
+        formula: (!expr.is_empty()).then(|| Box::new(Formula::parse(expr).unwrap())),
+    };
+    data.cells = vec![
+        cell(1, 1, Value::Number(1.), ""),
+        cell(2, 1, Value::Number(2.), ""),
+        cell(3, 1, Value::Number(3.), ""),
+        cell(4, 1, string(), "\"kept\""),
+        cell(5, 1, Value::Number(4.), "B4+1"),
+    ];
+    other.cells = vec![cell(0, 0, Value::Number(7.), "")];
+    refs.cells = vec![
+        cell(0, 0, Value::Number(7.), "Other!A1"),
+        cell(1, 0, string(), "\"kept\""),
+        cell(2, 0, Value::Number(3.), "Data!B4"),
+        cell(3, 0, Value::Number(6.), "SUM(Data!B2:B4)"),
+        cell(4, 0, Value::Number(7.), "A4+1"),
+        cell(5, 0, Value::Number(13.), "SUM(A4:A5)"),
+        cell(6, 0, Value::Text(RichText::plain("6x")), "A4&\"x\""),
+    ];
+    let mut untouched = Sheet::new("Untouched");
+    for n in 0..96 {
+        untouched
+            .cells
+            .push(cell(n, 0, Value::Number(7.), "Other!A1"));
+    }
+    let written = book::write(&Book {
+        sheets: vec![data, other, refs, untouched],
+        ..Book::default()
+    })
+    .unwrap();
+    assert!(written.findings.is_empty());
+    let bytes = written.package.to_bytes().unwrap();
+    let source = open_owner(&bytes, true);
+    let shifted = source.apply(shift("/Data/B3", "up")).unwrap();
+    let file = reopen(shifted.file());
+    for (path, value) in [
+        ("/Refs/A1", "7"),
+        ("/Refs/A2", "kept"),
+        ("/Refs/A3", "3"),
+        ("/Data/B4", "kept"),
+        ("/Data/B5", "4"),
+    ] {
+        assert_eq!(
+            property(&file, path, "cachedValue").as_deref(),
+            Some(value),
+            "{path}"
+        );
+    }
+    for n in 1..=96 {
+        let path = format!("/Untouched/A{n}");
+        assert_eq!(
+            property(&file, &path, "cachedValue").as_deref(),
+            Some("7"),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        shifted
+            .patch()
+            .inverse()
+            .apply(shifted.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    for path in ["/Refs/A4", "/Refs/A5", "/Refs/A6", "/Refs/A7"] {
+        assert_eq!(property(&file, path, "cachedValue"), None, "{path}");
+    }
+}

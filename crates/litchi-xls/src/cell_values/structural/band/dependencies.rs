@@ -87,6 +87,7 @@ impl Band {
         local: bool,
         kind: u16,
         group: Option<Area>,
+        results: &mut results::Results,
     ) -> Result<()> {
         if tokens.is_empty() {
             return Ok(());
@@ -99,11 +100,16 @@ impl Band {
             ));
         }
         let relative = matches!(kind, LBL | SHARED_FORMULA);
-        if local {
-            for span in same {
+        results.names(tokens, kind, xti);
+        for span in same {
+            results.input(self, tab, xti, None, values(tokens, span));
+            if local {
                 self.reference(tokens, span, false, relative)?;
             }
-            for span in offsets {
+        }
+        for span in offsets {
+            results.template(tokens, span);
+            if local {
                 if let Some(owner) = group {
                     self.shared(tokens, span, owner)?;
                 } else {
@@ -112,13 +118,20 @@ impl Band {
             }
         }
         for reference in three {
-            if let Some(span) = reference.reference
-                && matches!(
+            if let Some(span) = reference.reference {
+                results.input(
+                    self,
+                    tab,
+                    xti,
+                    Some(reference.extern_sheet),
+                    values(tokens, span),
+                );
+                if matches!(
                     target_3d(xti, reference.extern_sheet, tab)?,
                     Target3d::Shifted
-                )
-            {
-                self.reference(tokens, span, true, relative)?;
+                ) {
+                    self.reference(tokens, span, true, relative)?;
+                }
             }
         }
         Ok(())
@@ -171,13 +184,13 @@ impl Band {
         tab: usize,
         target: std::ops::Range<usize>,
         limits: &SourceLimits,
-    ) -> Result<(bool, Vec<usize>)> {
-        let mut dependent = Vec::new();
+    ) -> Result<(bool, results::Results)> {
         let xti = extern_sheets(workbook, records)?;
         let bounds = bound_sheets_in(workbook, records)?;
         let name = decode_bound_name(record_payload(workbook, &bounds[tab].record, "BoundSheet")?)?;
         let mut changed = false;
         let mut depth = 0usize;
+        let mut results = results::Results::new(&bounds);
         let mut ruleset = rule::Rules::default();
         for (i, rec) in records.iter().enumerate() {
             match rec.kind {
@@ -193,6 +206,9 @@ impl Band {
             let local = depth == 1 && target.contains(&rec.start);
             let p = &mut workbook[rec.start + 4..rec.end];
             let k = rec.kind;
+            if depth == 1 {
+                results.begin(i, rec, p)?;
+            }
             if local && is_cell_record(k) {
                 let row = binary::read_u16_le_at(p, 0)?;
                 let col = binary::read_u16_le_at(p, 2)?;
@@ -277,26 +293,20 @@ impl Band {
                     } else {
                         None
                     };
-                    let patch = |tokens: &mut [u8]| self.tokens(tokens, &xti, tab, local, k, group);
+                    let mut patch = |tokens: &mut [u8]| {
+                        self.tokens(tokens, &xti, tab, local, k, group, &mut results)
+                    };
                     if k == FORMULA {
                         let len = formula_tokens(p)?.len();
                         let tokens = &mut p[22..22 + len];
                         if let Some((row, col)) = formula_anchor(tokens) {
+                            results.anchor(row, col);
                             if local && let Some(to) = self.moved(Area::cell(row, col))? {
                                 write_formula_u16(tokens, 1, to.first_row)?;
                                 write_formula_u16(tokens, 3, to.first_column)?;
                             }
                         } else {
-                            if !local
-                                && crate::formula::formula_reference_spans(tokens)
-                                    .is_some_and(|refs| !refs.indirect && refs.three_d.is_empty())
-                            {
-                                continue;
-                            }
                             patch(tokens)?;
-                        }
-                        if !local {
-                            dependent.push(rec.start);
                         }
                     } else if matches!(k, CF | DV | rules::CF12) {
                         ruleset.patch(self, k, p, local, &xti, tab)?;
@@ -325,6 +335,6 @@ impl Band {
                 _ => {},
             }
         }
-        Ok((changed, dependent))
+        Ok((changed, results))
     }
 }

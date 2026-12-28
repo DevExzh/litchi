@@ -6,6 +6,7 @@ use crate::sheet_features::{Area, edit::CellShift};
 
 mod dependencies;
 mod features;
+mod results;
 mod rule;
 
 fn refused(reason: &'static str) -> Error {
@@ -182,17 +183,21 @@ pub(super) fn move_rows(rows: &mut BTreeMap<u16, RowData>, band: Option<Band>) -
         }
         let mut dest = Some(row);
         let mut moved = Vec::new();
+        let mut cleared = false;
         let mut drop_string = false;
         for mut record in parts {
             let kind = record_kind(&record)?;
-            if kind == STRING {
-                drop_string = true;
+            if kind == FORMULA {
+                // A cleared FormulaValue can no longer own a String. Its
+                // group, if any, stands between those two records.
+                cleared = record.get(10..18) == Some(&results::empty()[..]);
+            }
+            if kind != CONTINUE {
+                drop_string = kind == STRING && cleared;
+            }
+            if drop_string {
                 continue;
             }
-            if kind == CONTINUE && drop_string {
-                continue;
-            }
-            drop_string = false;
             if is_cell_record(kind)
                 && let Some(band) = band
             {
@@ -261,13 +266,11 @@ pub(crate) fn shift_cells(
     if target.is_empty() || target.end > workbook.len() {
         return Err(refused("missing XLS worksheet"));
     }
-    let (changed, dependent) =
-        band.dependencies(workbook, &records, tab, target.clone(), limits)?;
+    let (changed, results) = band.dependencies(workbook, &records, tab, target.clone(), limits)?;
     if !changed && band.features(&workbook[target.clone()])? == workbook[target.clone()] {
         return Ok(());
     }
-    // Cached results may depend transitively on the edited cells. Request
-    // calculation and clear the old values, including String companions.
+    let strings = results.invalidate(workbook, &records);
     let mut positions: Vec<_> = bounds.iter().map(|b| b.position as usize).collect();
     positions.sort_unstable();
     positions.push(workbook.len());
@@ -278,25 +281,10 @@ pub(crate) fn shift_cells(
         let range = pair[0]..pair[1];
         let current = range == target;
         if !current
-            && !dependent
-                .get(dependent.partition_point(|&n| n < range.start))
+            && !strings
+                .get(strings.partition_point(|&n| n < range.start))
                 .is_some_and(|pos| range.contains(pos))
         {
-            continue;
-        }
-        let mut strings = false;
-        for rec in records[records.partition_point(|r| r.start < range.start)..]
-            .iter()
-            .take_while(|r| r.start < range.end)
-        {
-            if rec.kind == FORMULA {
-                let p = &mut workbook[rec.start + 4..rec.end];
-                p[6..14].copy_from_slice(&[3, 0, 0, 0, 0, 0, 255, 255]);
-                p[14] |= 1;
-            }
-            strings |= rec.kind == STRING;
-        }
-        if !current && !strings {
             continue;
         }
         let bytes = workbook
