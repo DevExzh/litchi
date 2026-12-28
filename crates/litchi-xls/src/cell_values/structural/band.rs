@@ -270,7 +270,7 @@ pub(crate) fn shift_cells(
     if !changed && band.features(&workbook[target.clone()])? == workbook[target.clone()] {
         return Ok(());
     }
-    let strings = results.invalidate(workbook, &records);
+    let strings = results.invalidate(band, workbook, &records);
     let mut positions: Vec<_> = bounds.iter().map(|b| b.position as usize).collect();
     positions.sort_unstable();
     positions.push(workbook.len());

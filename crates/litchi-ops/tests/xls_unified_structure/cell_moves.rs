@@ -593,3 +593,117 @@ fn excel_keeps_a_single_anchor_for_backward_references_at_the_cut() {
         }
     }
 }
+
+fn position_book() -> Vec<u8> {
+    use litchi_xls::writer::book::{self, Book, Cell, Formula, RichText, Sheet, Value};
+    let mut data = Sheet::new("Data");
+    let mut refs = Sheet::new("Refs");
+    let number = Value::Number;
+    let string = |s| Value::Text(RichText::plain(s));
+    let cell = |row, column, value, expr: &str| Cell {
+        row,
+        column,
+        xf: 0,
+        value,
+        formula: (!expr.is_empty()).then(|| Box::new(Formula::parse(expr).unwrap())),
+    };
+    for row in 1..=5 {
+        data.cells
+            .push(cell(row, 0, number(f64::from(row)), "ROW()-1"));
+    }
+    data.cells.extend([
+        cell(4, 1, number(17.), ""),
+        cell(4, 2, number(3.), "COLUMN()"),
+        cell(4, 3, number(17.), "B5"),
+        cell(4, 4, number(1.), "ROW(A1)"),
+        cell(4, 5, number(17.), "OFFSET(B5,0,0)"),
+        cell(4, 6, number(17.), "INDIRECT(\"B5\")"),
+        cell(4, 7, string("$B$5"), "CELL(\"address\",B5)"),
+    ]);
+    refs.cells = vec![
+        cell(0, 0, number(5.), "ROW(Data!B5)"),
+        cell(1, 0, number(6.), "A1+1"),
+        cell(2, 0, string("$B$5"), "ADDRESS(ROW(Data!B5),2)"),
+        cell(3, 0, number(18.), "ROW(Data!A1)+Data!B5"),
+        cell(4, 0, number(2.), "COLUMN(Data!B5)"),
+        cell(5, 0, number(2.), "ROWS(Data!B5:B6)"),
+        cell(6, 0, number(2.), "COLUMNS(Data!B5:C5)"),
+        cell(7, 0, number(17.), "OFFSET(Data!B5,0,0)"),
+        cell(8, 0, number(4.), "Data!A5"),
+        cell(9, 0, number(17.), "Data!B5"),
+    ];
+    let written = book::write(&Book {
+        sheets: vec![data, refs],
+        ..Book::default()
+    })
+    .unwrap();
+    assert!(written.findings.is_empty(), "{:?}", written.findings);
+    written.package.to_bytes().unwrap()
+}
+
+fn caches(file: &File, cleared: &[&str], kept: &[(&str, &str)]) {
+    for path in cleared {
+        assert_eq!(property(file, path, "cachedValue"), None, "{path}");
+    }
+    for &(path, expected) in kept {
+        assert_eq!(
+            property(file, path, "cachedValue").as_deref(),
+            Some(expected),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn moved_position_functions_and_their_dependents_lose_stale_caches() {
+    let bytes = position_book();
+    let source = open_owner(&bytes, true);
+    caches(&source, &[], &[("/Data/A4", "3"), ("/Refs/A3", "$B$5")]);
+    let up = source.apply(shift("/Data/A3", "up")).unwrap();
+    caches(
+        &reopen(up.file()),
+        &["/Data/A3", "/Data/A4", "/Data/A5", "/Refs/A9"],
+        &[("/Data/A2", "1"), ("/Refs/A1", "5")],
+    );
+    let down = source.apply(shift("/Data/B3:B4", "down")).unwrap();
+    caches(
+        &reopen(down.file()),
+        &[
+            "/Refs/A1", "/Refs/A2", "/Refs/A3", "/Refs/A6", "/Refs/A8", "/Data/F5", "/Data/H5",
+        ],
+        &[
+            ("/Refs/A4", "18"),
+            ("/Refs/A10", "17"),
+            ("/Data/D5", "17"),
+            ("/Data/E5", "1"),
+        ],
+    );
+    let moved_only = source.apply(shift("/Data/F5:H5", "down")).unwrap();
+    caches(
+        &reopen(moved_only.file()),
+        &["/Data/F6", "/Data/G6", "/Data/H6"],
+        &[("/Refs/A8", "17")],
+    );
+    for (dir, moved) in [("right", "/Data/D5"), ("left", "/Data/B5")] {
+        let commit = source.apply(shift("/Data/B5", dir)).unwrap();
+        let file = reopen(commit.file());
+        caches(&file, &[moved, "/Refs/A5", "/Refs/A7"], &[]);
+        if dir == "right" {
+            caches(
+                &file,
+                &["/Data/G5", "/Data/H5", "/Data/I5"],
+                &[("/Data/E5", "17"), ("/Data/F5", "1")],
+            );
+        }
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

@@ -6,6 +6,8 @@
 //! returns `None`, so malformed or unsupported expressions remain lossless.
 
 mod grouping;
+mod position;
+pub(crate) use position::ShiftFormula;
 mod stream;
 use grouping::Operand;
 pub(crate) use grouping::Rendered;
@@ -775,18 +777,22 @@ impl<'a> FormulaDecoder<'a> {
 
         let mut previous_number = NumberSpelling::default();
         while self.pos < self.data.len() {
-            let opcode = self.byte()?;
-            if opcode < 0x20 {
-                self.decode_base(opcode, &mut previous_number)?;
-            } else {
-                self.decode_classified(opcode)?;
-            }
+            self.decode_next(&mut previous_number)?;
         }
 
         if self.operands.len() != 1 {
             return Err(());
         }
         Ok(())
+    }
+
+    fn decode_next(&mut self, previous: &mut NumberSpelling) -> Result<(), ()> {
+        let opcode = self.byte()?;
+        if opcode < 0x20 {
+            self.decode_base(opcode, previous)
+        } else {
+            self.decode_classified(opcode)
+        }
     }
 
     fn render_cell(&mut self) -> Option<Rendered> {

@@ -1,6 +1,6 @@
 //! Follow BIFF reference tokens without rendering or recompiling a formula.
 use super::*;
-use crate::formula::{FormulaReferenceSpan as Span, shared_formula_reference_spans};
+use crate::formula::FormulaReferenceSpan as Span;
 
 fn fields(span: Span) -> [usize; 4] {
     match span {
@@ -92,23 +92,21 @@ impl Band {
         if tokens.is_empty() {
             return Ok(());
         }
-        let (same, offsets, three) = shared_formula_reference_spans(tokens)
+        let formula = results
+            .scan(tokens, kind, xti, self, tab)
             .ok_or_else(|| refused("shift cannot read the references of this XLS formula"))?;
-        if !same.is_empty() && matches!(kind, LBL | BRAI) {
+        if !formula.same.is_empty() && matches!(kind, LBL | BRAI) {
             return Err(refused(
                 "shift cannot resolve an unqualified name or chart series",
             ));
         }
         let relative = matches!(kind, LBL | SHARED_FORMULA);
-        results.names(tokens, kind, xti);
-        for span in same {
-            results.input(self, tab, xti, None, values(tokens, span));
+        for span in formula.same {
             if local {
                 self.reference(tokens, span, false, relative)?;
             }
         }
-        for span in offsets {
-            results.template(tokens, span);
+        for span in formula.offsets {
             if local {
                 if let Some(owner) = group {
                     self.shared(tokens, span, owner)?;
@@ -117,21 +115,14 @@ impl Band {
                 }
             }
         }
-        for reference in three {
-            if let Some(span) = reference.reference {
-                results.input(
-                    self,
-                    tab,
-                    xti,
-                    Some(reference.extern_sheet),
-                    values(tokens, span),
-                );
-                if matches!(
+        for reference in formula.three {
+            if let Some(span) = reference.reference
+                && matches!(
                     target_3d(xti, reference.extern_sheet, tab)?,
                     Target3d::Shifted
-                ) {
-                    self.reference(tokens, span, true, relative)?;
-                }
+                )
+            {
+                self.reference(tokens, span, true, relative)?;
             }
         }
         Ok(())

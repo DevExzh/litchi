@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::cell_values::{FormulaCache, encode_formula_cache};
-use crate::formula::{FormulaReferenceSpan, resolve_shared_reference};
+use crate::formula::{ShiftFormula, resolve_shared_reference};
 use crate::formula_metadata::visit_formula_names;
 use std::collections::{HashMap, HashSet};
 pub(super) fn empty() -> [u8; 8] {
@@ -15,6 +15,7 @@ pub(super) fn empty() -> [u8; 8] {
 enum Source {
     Cell(usize, u16, u16),
     Name(u32),
+    Address(u32),
     Group(usize, u16, u16),
 }
 
@@ -28,7 +29,7 @@ pub(super) struct Results {
     pending: Vec<Source>,
     links: Vec<(Source, Source)>,
     ranges: Vec<(usize, Area, Source)>,
-    templates: HashMap<Source, Vec<[u16; 4]>>,
+    templates: HashMap<Source, Vec<([u16; 4], bool)>>,
     participants: Vec<(Source, Source)>,
 }
 
@@ -76,59 +77,115 @@ impl Results {
         }
     }
 
-    pub(super) fn names(&mut self, tokens: &[u8], kind: u16, xti: &ExternSheets) {
+    pub(super) fn scan(
+        &mut self,
+        tokens: &[u8],
+        kind: u16,
+        xti: &ExternSheets,
+        band: Band,
+        tab: usize,
+    ) -> Option<ShiftFormula> {
+        let formula = ShiftFormula::scan(tokens, band.vertical)?;
         let Some(owner) = self.owner else {
-            return;
+            return Some(formula);
         };
-        // INDIRECT and OFFSET retain the same calculation policy as whole
-        // rows. Follow names with static references, including nested names.
-        let _ = visit_formula_names(tokens, kind, &mut |index, n| {
-            if index.is_none_or(|i| {
+        let local = self.sheet == self.positions[tab];
+        if formula.origin
+            && local
+            && let Source::Cell(_, row, col) | Source::Group(_, row, col) = owner
+            && band.whole(Area::cell(row, col))
+        {
+            self.pending.push(owner);
+        }
+        // A translated name still supplies the same value. Only a reader
+        // of its address (possibly through another name) needs to recalculate.
+        let internal = |index: Option<u16>| {
+            index.is_none_or(|i| {
                 xti.entries
                     .get(usize::from(i))
                     .is_some_and(|e| Some(e.0) == xti.self_book)
-            }) {
+            })
+        };
+        let _ = visit_formula_names(tokens, kind, &mut |index, n| {
+            if internal(index) {
                 self.links.push((Source::Name(n), owner));
+                if let Source::Name(m) = owner {
+                    self.links.push((Source::Address(n), Source::Address(m)));
+                }
             }
         });
+        for range in &formula.addresses {
+            let _ = visit_formula_names(&tokens[range.clone()], kind, &mut |index, n| {
+                if internal(index) {
+                    self.links.push((Source::Address(n), owner));
+                }
+            });
+        }
+        for &span in &formula.same {
+            self.input(
+                band,
+                tab,
+                owner,
+                self.sheet,
+                dependencies::values(tokens, span),
+                formula.positional(span),
+            );
+        }
+        for reference in &formula.three {
+            let Some(span) = reference.reference else {
+                continue;
+            };
+            let i = reference.extern_sheet;
+            if let Some(&(book, first, last)) = xti.entries.get(usize::from(i))
+                && Some(book) == xti.self_book
+                && first >= 0
+                && first == last
+                && let Some(&pos) = self.positions.get(first as usize)
+            {
+                self.input(
+                    band,
+                    tab,
+                    owner,
+                    pos,
+                    dependencies::values(tokens, span),
+                    formula.positional(span),
+                );
+            }
+        }
+        for &span in &formula.offsets {
+            self.templates.entry(owner).or_default().push((
+                dependencies::values(tokens, span),
+                local && formula.positional(span),
+            ));
+        }
+        Some(formula)
     }
 
-    pub(super) fn input(
+    fn input(
         &mut self,
         band: Band,
         tab: usize,
-        xti: &ExternSheets,
-        external: Option<u16>,
+        owner: Source,
+        sheet: usize,
         values: [u16; 4],
+        positional: bool,
     ) {
-        let Some(owner) = self.owner else {
-            return;
-        };
-        let sheet = if let Some(i) = external {
-            let Some(&(book, first, last)) = xti.entries.get(usize::from(i)) else {
-                return;
-            };
-            if Some(book) != xti.self_book || first < 0 || first != last {
-                return;
-            }
-            let Some(&pos) = self.positions.get(first as usize) else {
-                return;
-            };
-            pos
-        } else {
-            self.sheet
-        };
         let [a, b, x, y] = values;
         let area = Area::new(a, x & 255, b, y & 255);
-        let [first, last, _, _] = band.axes(area);
-        // A complete translation keeps the inputs in the same order. A
-        // far edge pinned by Excel shortens or extends the input instead.
-        let pinned = first != last && last == if band.vertical { u16::MAX } else { 255 };
-        if sheet == self.positions[tab] && band.touches(area) && (!band.whole(area) || pinned) {
-            self.pending.push(owner);
-        } else {
-            self.link(sheet, area, owner);
+        if sheet == self.positions[tab] && band.touches(area) {
+            let [first, last, _, _] = band.axes(area);
+            // Translation keeps values in the same order, unless an
+            // edge is pinned or the address itself is an input.
+            let pinned = first != last && last == if band.vertical { u16::MAX } else { 255 };
+            if !band.whole(area) || pinned || positional {
+                self.pending.push(owner);
+                return;
+            }
+            if let Source::Name(n) = owner {
+                self.pending.push(Source::Address(n));
+            }
         }
+        self.link(sheet, area, owner);
     }
 
     fn link(&mut self, sheet: usize, area: Area, owner: Source) {
@@ -142,16 +199,7 @@ impl Results {
         }
     }
 
-    pub(super) fn template(&mut self, tokens: &[u8], span: FormulaReferenceSpan) {
-        if let Some(owner) = self.owner {
-            self.templates
-                .entry(owner)
-                .or_default()
-                .push(dependencies::values(tokens, span));
-        }
-    }
-
-    fn follow_groups(&mut self) {
+    fn follow_groups(&mut self, band: Band) {
         let templates = std::mem::take(&mut self.templates);
         for (anchor, member) in std::mem::take(&mut self.participants) {
             self.links.push((anchor, member));
@@ -161,22 +209,27 @@ impl Results {
             let Source::Cell(sheet, row, col) = member else {
                 continue;
             };
-            for &[a, b, x, y] in offsets {
+            for &([a, b, x, y], positional) in offsets {
                 if let (Ok((r, c)), Ok((s, d))) = (
                     resolve_shared_reference(a, x, Some((row, col))),
                     resolve_shared_reference(b, y, Some((row, col))),
                 ) {
-                    self.link(sheet, Area::new(r, c & 255, s, d & 255), member);
+                    let area = Area::new(r, c & 255, s, d & 255);
+                    if positional && band.touches(area) {
+                        self.pending.push(member);
+                    } else {
+                        self.link(sheet, area, member);
+                    }
                 }
             }
         }
     }
 
-    pub(super) fn invalidate(mut self, workbook: &mut [u8], records: &[RawRecord]) -> Vec<usize> {
+    pub(super) fn affected(mut self, band: Band) -> Vec<usize> {
+        self.follow_groups(band);
         if self.pending.is_empty() {
             return Vec::new();
         }
-        self.follow_groups();
         let mut readers: HashMap<Source, Vec<Source>> = HashMap::new();
         for (input, reader) in self.links {
             readers.entry(input).or_default().push(reader);
@@ -199,11 +252,20 @@ impl Results {
                 ranges.visit(sheet, row, col, &mut pending);
             }
         }
+        self.cells
+            .into_iter()
+            .filter_map(|(i, cell)| affected.contains(&cell).then_some(i))
+            .collect()
+    }
+
+    pub(super) fn invalidate(
+        self,
+        band: Band,
+        workbook: &mut [u8],
+        records: &[RawRecord],
+    ) -> Vec<usize> {
         let mut strings = Vec::new();
-        for (i, cell) in self.cells {
-            if !affected.contains(&cell) {
-                continue;
-            }
+        for i in self.affected(band) {
             let rec = &records[i];
             let p = &mut workbook[rec.start + 4..rec.end];
             p[6..14].copy_from_slice(&empty());
