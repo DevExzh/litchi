@@ -42,7 +42,8 @@ impl<'a> Targets<'a> {
 
     fn index(scene: &Scene<'_>, xml: &'a [u8]) -> Result<Self> {
         require_direct_tree(xml)?;
-        let physical = scene.physical_shapes(xml)?;
+        let mut alternates = Vec::new();
+        let physical = scene.physical_shapes(xml, &mut alternates)?;
         let mut positions = HashMap::new();
         positions
             .try_reserve(physical.len())
@@ -72,7 +73,7 @@ impl<'a> Targets<'a> {
         )?;
         Ok(Self(Some(Box::new(Physical {
             scene: physical,
-            alternates: super::xml::alternate_offsets(xml)?,
+            alternates,
             positions,
         }))))
     }

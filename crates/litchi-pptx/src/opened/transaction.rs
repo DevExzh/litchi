@@ -3480,7 +3480,8 @@ pub(super) fn shape_id_attribute(namespace: &[u8], local: &[u8]) -> Option<&'sta
     Some(match (namespace, local) {
         (
             crate::namespace::PRESENTATIONML_NAMESPACE
-            | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE,
+            | crate::namespace::STRICT_PRESENTATIONML_NAMESPACE
+            | P14,
             b"cNvPr",
         ) => b"id".as_slice(),
         (

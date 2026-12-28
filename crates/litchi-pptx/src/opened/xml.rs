@@ -1,7 +1,6 @@
 //! Namespace-aware, range-preserving XML edits for the transaction root.
 
 mod alternate;
-pub(super) use alternate::alternate_offsets;
 mod empty_slides;
 mod single_text;
 use super::text_format::paragraphs;
@@ -2577,6 +2576,14 @@ pub(super) fn shape_removal_plan_in(
         let span = shape.common().span()?.range(xml.len())?;
         let inside_root = root_span.start <= span.start && span.end <= root_span.end;
         let Some(id) = shape.id() else {
+            // An ink content part can carry its identity on p14:cNvPr.
+            // It is retained, and the physical ID scan accounts for it.
+            if scene.is_rewritten()
+                && !inside_root
+                && matches!(shape, crate::shape::Shape::Content(_))
+            {
+                continue;
+            }
             return Err(invalid(
                 "opened-presentation shape removal requires identifiable shapes",
             ));

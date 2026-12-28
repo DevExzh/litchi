@@ -3145,7 +3145,6 @@ impl SourceBackedSlideEdit {
         replacements: &[crate::opened::ShapeTextReplacement<'_>],
     ) -> Result<usize> {
         self.check_execution()?;
-        self.refuse_enclosed("set_shape_texts")?;
         if replacements.is_empty() {
             return Ok(0);
         }
@@ -3191,7 +3190,6 @@ impl SourceBackedSlideEdit {
         chunks: &[&[crate::opened::ShapeTextReplacement<'_>]],
     ) -> Result<usize> {
         self.check_execution()?;
-        self.refuse_enclosed("set_shape_text_chunks")?;
         let shape_limits =
             crate::open_options::selected(self.source.semantic_limits.as_ref()).shape();
         if chunks.len() > shape_limits.shapes() {
@@ -3557,17 +3555,6 @@ impl SourceBackedSlideEdit {
 
     fn check_execution(&self) -> Result<()> {
         check_execution_context(self.context.as_ref())
-    }
-
-    /// The indexed text writer needs an unmodified semantic scene.
-    fn refuse_enclosed(&self, operation: &'static str) -> Result<()> {
-        if self.source.mce == crate::presentation::transition::SlideMce::Plain {
-            Ok(())
-        } else {
-            Err(crate::presentation::transition::enclosed_edit_refusal(
-                operation,
-            ))
-        }
     }
 
     fn into_commit(self) -> SourceBackedSlideCommit {

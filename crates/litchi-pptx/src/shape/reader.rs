@@ -270,7 +270,7 @@ impl<'a> Scene<'a> {
         };
         let mut retained_text = 0;
         let (records, strings, tolerance) =
-            Scanner::new(output.as_ref(), limits).scan(&mut retained_text)?;
+            Scanner::new(output.as_ref(), limits).scan(&mut retained_text, None)?;
         let text_usage = strings.len().max(retained_text);
         Ok((
             Self {
@@ -285,8 +285,13 @@ impl<'a> Scene<'a> {
     }
 
     /// Index direct drawings on the original bytes after semantic admission.
-    pub(crate) fn physical_shapes<'s>(&self, xml: &'s [u8]) -> Result<Scene<'s>> {
-        let (records, strings, tolerance) = Scanner::new(xml, self.limits).scan(&mut 0)?;
+    pub(crate) fn physical_shapes<'s>(
+        &self,
+        xml: &'s [u8],
+        alternates: &mut Vec<usize>,
+    ) -> Result<Scene<'s>> {
+        let (records, strings, tolerance) =
+            Scanner::new(xml, self.limits).scan(&mut 0, Some(alternates))?;
         Ok(Scene {
             xml: Cow::Borrowed(xml),
             records,
@@ -633,7 +638,11 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    fn scan(mut self, text_usage: &mut usize) -> Result<(Vec<Record>, String, ToleranceReport)> {
+    fn scan(
+        mut self,
+        text_usage: &mut usize,
+        mut alternates: Option<&mut Vec<usize>>,
+    ) -> Result<(Vec<Record>, String, ToleranceReport)> {
         let mut reader = NsReader::from_reader(self.xml);
         // Spans are byte offsets into the owner XML, whose leading
         // byte-order mark precedes reader position zero.
@@ -649,6 +658,28 @@ impl<'a> Scanner<'a> {
             let end = position(&reader, origin)?;
             let resolver = reader.resolver();
             let (namespace, event) = resolver.resolve_event(event);
+            // Only the physical edit index skips wrappers. Semantic
+            // admission has already processed and bounded this owner.
+            if let Some(starts) = alternates.as_deref_mut()
+                && let Event::Start(tag) | Event::Empty(tag) = &event
+                && tag.local_name().as_ref() == b"AlternateContent"
+                && matches!(
+                    namespace,
+                    ResolveResult::Bound(Namespace(
+                        b"http://schemas.openxmlformats.org/markup-compatibility/2006"
+                    ))
+                )
+            {
+                starts.try_reserve(1).map_err(|source| Error::Allocation {
+                    resource: "alternate drawing offsets",
+                    source,
+                })?;
+                starts.push(start);
+                if matches!(event, Event::Start(_)) {
+                    reader.read_to_end(tag.name())?;
+                }
+                continue;
+            }
             match event {
                 Event::Start(element) => {
                     self.count_node()?;
