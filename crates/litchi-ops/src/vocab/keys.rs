@@ -66,7 +66,7 @@ pub const ANCHOR_MODE: PropKey<Text> = PropKey::new("anchorMode");
 /// `anchorType` (string): frame in odi.
 pub const ANCHOR_TYPE: PropKey<Text> = PropKey::new("anchorType");
 
-/// `anchoredTo` (string): comment in doc, docx, ods, xls, xlsb, xlsx.
+/// `anchoredTo` (string): comment in doc, docx, odm, ods, odt, oth, xls, xlsb, xlsx.
 pub const ANCHORED_TO: PropKey<Text> = PropKey::new("anchoredTo");
 
 /// `animation` (string): shape in pptx.
@@ -615,7 +615,7 @@ pub const DO_NOT_DISPLAY_PAGE_BOUNDARIES: PropKey<bool> = PropKey::new("doNotDis
 /// `docLocation` (string): hyperlink in docx, rtf.
 pub const DOC_LOCATION: PropKey<Text> = PropKey::new("docLocation");
 
-/// `done` (bool): comment in docx.
+/// `done` (bool): comment in docx, odm, odt, oth.
 pub const DONE: PropKey<bool> = PropKey::new("done");
 
 /// `droplines` (string): chart in docx, pptx, xlsb, xlsx.
@@ -686,6 +686,9 @@ pub const END: PropKey<i64> = PropKey::new("end");
 
 /// `endIdx` (int, read only): connector in odp, ppt, pptx.
 pub const END_IDX: PropKey<i64> = PropKey::new("endIdx");
+
+/// `endParagraph` (int): comment in odm, odt, oth.
+pub const END_PARAGRAPH: PropKey<i64> = PropKey::new("endParagraph");
 
 /// `endShape` (int | string, read only): connector in odp, ppt, pptx.
 pub const END_SHAPE: PropKey<i64> = PropKey::new("endShape");
@@ -966,7 +969,7 @@ pub const INDEX: PropKey<i64> = PropKey::new("index");
 /// `inheritedFrom` (string, read only): placeholder in pptx.
 pub const INHERITED_FROM: PropKey<Text> = PropKey::new("inheritedFrom");
 
-/// `initials` (string): comment, modernComment, reply in doc, docx, odp, ppt, pptx, rtf.
+/// `initials` (string): comment, modernComment, reply in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
 pub const INITIALS: PropKey<Text> = PropKey::new("initials");
 
 /// `innerShadow` (string): placeholder, shape in pptx.
@@ -1449,7 +1452,7 @@ pub const PARAGRAPH_COUNT: PropKey<i64> = PropKey::new("paragraphCount");
 /// `parent` (string): modernComment, reply, style in odm, odt, oth, pptx.
 pub const PARENT: PropKey<Text> = PropKey::new("parent");
 
-/// `parentId` (int): comment in docx.
+/// `parentId` (int): comment in docx, odm, odt, oth.
 pub const PARENT_ID: PropKey<i64> = PropKey::new("parentId");
 
 /// `parentLabelLayout` (string): chart in docx, pptx, xlsb, xlsx.
@@ -1581,7 +1584,7 @@ pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
 /// `radarStyle` (string): chart in docx, pptx, xlsb, xlsx.
 pub const RADAR_STYLE: PropKey<Text> = PropKey::new("radarStyle");
 
-/// `range` (bool | string): autofilter, comment in docx, ods, xls, xlsb, xlsx.
+/// `range` (bool | string): autofilter, comment in docx, odm, ods, odt, oth, xls, xlsb, xlsx.
 pub const RANGE: PropKey<bool> = PropKey::new("range");
 
 /// `rank` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
@@ -1698,7 +1701,10 @@ pub const RTL: PropKey<bool> = PropKey::new("rtl");
 /// `rtlGutter` (bool): section in doc, docx.
 pub const RTL_GUTTER: PropKey<bool> = PropKey::new("rtlGutter");
 
-/// `runStart` (int): comment in docx.
+/// `runEnd` (int): comment in odm, odt, oth.
+pub const RUN_END: PropKey<i64> = PropKey::new("runEnd");
+
+/// `runStart` (int): comment in docx, odm, odt, oth.
 pub const RUN_START: PropKey<i64> = PropKey::new("runStart");
 
 /// `runs` (string): cell, comment, range in xls, xlsb, xlsx.
@@ -3983,7 +3989,7 @@ pub mod comment {
     use super::*;
 
     /// `anchoredTo` (string), scoped to the `comment` element.
-    /// Declared by doc, docx, ods, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, ods, odt, oth, xls, xlsb, xlsx.
     pub const ANCHORED_TO: PropKey<Text> = PropKey::new("anchoredTo");
 
     /// `author` (string), scoped to the `comment` element.
@@ -3999,11 +4005,15 @@ pub mod comment {
     pub const DIRECTION: PropKey<tokens::comment::Direction> = PropKey::new("direction");
 
     /// `done` (bool), scoped to the `comment` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const DONE: PropKey<bool> = PropKey::new("done");
 
+    /// `endParagraph` (int), scoped to the `comment` element.
+    /// Declared by odm, odt, oth.
+    pub const END_PARAGRAPH: PropKey<i64> = PropKey::new("endParagraph");
+
     /// `id` (int, read only), scoped to the `comment` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `index` (int, read only), scoped to the `comment` element.
@@ -4011,23 +4021,27 @@ pub mod comment {
     pub const INDEX: PropKey<i64> = PropKey::new("index");
 
     /// `initials` (string), scoped to the `comment` element.
-    /// Declared by doc, docx, odp, ppt, pptx, rtf.
+    /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const INITIALS: PropKey<Text> = PropKey::new("initials");
 
     /// `parentId` (int), scoped to the `comment` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const PARENT_ID: PropKey<i64> = PropKey::new("parentId");
 
     /// `range` (bool), scoped to the `comment` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const RANGE: PropKey<bool> = PropKey::new("range");
 
     /// `ref` (string), scoped to the `comment` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
+    /// `runEnd` (int), scoped to the `comment` element.
+    /// Declared by odm, odt, oth.
+    pub const RUN_END: PropKey<i64> = PropKey::new("runEnd");
+
     /// `runStart` (int), scoped to the `comment` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const RUN_START: PropKey<i64> = PropKey::new("runStart");
 
     /// `runs` (string), scoped to the `comment` element.

@@ -18,6 +18,11 @@ const PRESENTATION: usize = 17_300;
 const LISTED: usize = 1120;
 /// What the patch of an edit holds beside the slide.
 const PATCH: usize = 520;
+/// An entry in the relationships of a slide, with a short target.
+const RELATIONSHIP: usize = 170;
+/// The content types of a deck without slides, and what each slide adds.
+const CONTENT_TYPES: usize = 3300;
+const CONTENT_TYPE: usize = 140;
 /// The time nodes of a usual effect.
 const EFFECT: usize = 1500;
 
@@ -77,6 +82,10 @@ fn growth(item: &BatchItem<'_>) -> usize {
     let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
     let mut bytes = if item.kind.is_some() { 180 } else { 0 };
     for (key, value) in props {
+        // A picture is a part of its own.
+        if key.as_str() == "src" {
+            continue;
+        }
         let text = value.as_text().unwrap_or_default();
         bytes += 33 + text.len();
         if key.as_str() == "text" {
@@ -100,14 +109,27 @@ pub(super) struct Size {
     pub(super) strings: usize,
 }
 
-/// About what an item adds to its slide. `copied` counts the properties of
-/// the last box, which each line of a later text repeats.
-pub(super) fn size(item: &BatchItem<'_>, copied: &mut usize) -> Size {
+/// What later items repeat of earlier ones.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Before {
+    /// The properties of the last box, for each line of a later text.
+    copied: usize,
+    /// The cells of the last table, for an edit of all of them.
+    cells: usize,
+}
+
+/// About what an item adds to its slide.
+pub(super) fn size(item: &BatchItem<'_>, before: &mut Before) -> Size {
     let props = item.props.iter().flat_map(Props::iter);
     let (mut text, mut once, mut lines, mut cells, mut rows) = (0, 0, 0, 0, 0);
     let mut formats = 0;
     let table = item.kind.as_deref() == Some("table");
     for (key, value) in props {
+        if key.as_str() == "src" {
+            // The slide has a relationship to the picture.
+            once += 10;
+            continue;
+        }
         let value = value.as_text().unwrap_or_default();
         let count = |set: &[u8]| value.bytes().filter(|b| set.contains(b)).count();
         text += value.len() + 5 * count(b"&<>\"'\t");
@@ -138,13 +160,23 @@ pub(super) fn size(item: &BatchItem<'_>, copied: &mut usize) -> Size {
         }
     }
     if item.kind.as_deref() == Some("shape") {
-        *copied = formats;
-    } else if formats == 0 && !table {
-        formats = *copied;
+        before.copied = formats;
+    } else if formats == 0 && !table && !in_cells(item) {
+        formats = before.copied;
     }
     let drawing = usize::from(item.kind.is_some());
     let runs = formats * (1 + lines);
-    Size {
+    if table {
+        before.cells = cells;
+    }
+    // One item can format all cells.
+    let path = item.path.as_deref();
+    let targets = if path.is_some_and(|path| path.ends_with(" > tc")) {
+        before.cells
+    } else {
+        1
+    };
+    let one = Size {
         xml: text + 400 * drawing + 20 * once + 50 * lines + 20 * runs + 30 * rows + 100 * cells,
         strings: text
             + 1500 * drawing
@@ -153,19 +185,39 @@ pub(super) fn size(item: &BatchItem<'_>, copied: &mut usize) -> Size {
             + 48 * runs
             + 90 * rows
             + 480 * cells,
+    };
+    Size {
+        xml: one.xml.saturating_mul(targets),
+        strings: one.strings.saturating_mul(targets),
     }
 }
 
+fn in_cells(item: &BatchItem<'_>) -> bool {
+    let part = item.path.as_deref().or(item.parent.as_deref());
+    part.is_some_and(|path| path.contains("]/tr[") || path.contains("] > tr"))
+}
+
+/// Which consecutive items a replay joins to one edit: shapes, texts
+/// of cells, or formats of cells.
+fn group(item: &BatchItem<'_>) -> Option<u8> {
+    if item.kind.is_some() {
+        return joins(item).then_some(0);
+    }
+    let step = item.path.as_deref()?.rsplit_once('/')?.1;
+    (step.starts_with("tc[") && property(item, "colspan").is_none())
+        .then(|| 1 + u8::from(property(item, "text").is_none()))
+}
+
 fn joins(item: &BatchItem<'_>) -> bool {
-    let link = crate::Key::wire("link");
-    let linked = item.props.as_ref().is_some_and(|p| p.get(link).is_some());
-    item.kind.as_deref() == Some("shape") && !linked
+    let alone = property(item, "link").is_some() || property(item, "zorder").is_some();
+    item.kind.as_deref() == Some("shape") && !alone
 }
 
 /// How full a replay of `items` makes the history or the fullest slide, in
-/// bytes of the history limit. In best effort each item is an edit of its
-/// own. An atomic replay joins consecutive shapes, and the animations of a
-/// slide.
+/// bytes of the history limit. In best effort each item counts as an edit of
+/// its own, though a replay joins some of them: the trials correct this
+/// measure. An atomic replay joins consecutive shapes, and the animations of
+/// a slide.
 ///
 /// Only the next drawing reads the strings of a slide. A replay that
 /// `stopped` was at such a drawing.
@@ -173,52 +225,184 @@ pub(super) fn weigh(
     items: &mut dyn Iterator<Item = &BatchItem<'static>>,
     Replay { mode, stopped }: Replay,
 ) -> usize {
-    let atomic = mode == BatchMode::Atomic;
-    let (mut history, mut fullest, mut copied) = (0usize, 0, 0);
-    let mut slides: Vec<Size> = Vec::new();
-    let mut joined = false;
-    let mut animated = 0;
-    for item in items {
-        let join = atomic && joins(item);
-        let before = if joined && join { 0 } else { 2 };
-        joined = join;
-        let added = size(item, &mut copied);
-        match item.kind.as_deref() {
-            Some("slide") => {
-                slides.push(Size {
-                    xml: SLIDE,
-                    strings: 2 * SLIDE,
-                });
-                history = history.saturating_add(PRESENTATION + LISTED * slides.len());
-            },
-            // The animations follow all slides.
-            Some("animation") => {
-                let number = item.parent.as_deref().and_then(slide_number).unwrap_or(0);
-                if let Some(slide) = slides.get_mut(number.wrapping_sub(1)) {
-                    slide.xml += EFFECT;
-                    if !atomic || number != animated {
-                        history = history.saturating_add(2 * slide.xml + PATCH);
-                    }
-                    history = history.saturating_add(EFFECT);
-                    animated = number;
-                }
-            },
-            _ => {
-                if let Some(slide) = slides.last_mut() {
-                    history = history.saturating_add(before * slide.xml + added.xml + PATCH);
-                    slide.xml += added.xml;
-                    if item.kind.is_some() {
-                        fullest = fullest.max(slide.strings);
-                    }
-                    slide.strings += added.strings;
-                }
-            },
-        }
+    let slides = shares(items, mode, mode == BatchMode::Atomic);
+    let (mut history, mut fullest) = (0usize, 0);
+    for slide in &slides {
+        history = history.saturating_add(slide.history);
+        fullest = fullest.max(slide.read);
     }
     if stopped && let Some(slide) = slides.last() {
-        fullest = fullest.max(slide.strings);
+        fullest = fullest.max(slide.size.strings);
     }
     history.max(fullest.saturating_mul(SHARE))
+}
+
+/// What a replay retains for one slide.
+#[derive(Default)]
+struct Share {
+    size: Size,
+    /// The strings that the last drawing reads.
+    read: usize,
+    history: usize,
+    /// The second patches of tables that came with a place, which `weigh`
+    /// leaves to its tolerance.
+    placed: usize,
+    /// The parts beside the slide that change with it, which `weigh` leaves
+    /// to its tolerance as well.
+    beside: usize,
+    /// The relationships of the slide, as part of `beside`.
+    relationships: usize,
+    parts: usize,
+    items: usize,
+}
+
+/// What a slide takes at most in either mode. That is best effort: both join
+/// the same shapes and cells, but there each animation is an edit of its own.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Bound {
+    pub(super) history: usize,
+    /// Whether it can have too many strings for its last drawing.
+    pub(super) crowded: bool,
+    pub(super) items: usize,
+    /// How many parts the replay changes for it.
+    pub(super) parts: usize,
+}
+
+/// Bounds for each slide that a replay of `items` adds. In contrast to
+/// `weigh`, they are never below what the replay retains, so a dump within
+/// them needs no trial.
+pub(super) fn bounds(items: &[BatchItem<'static>]) -> Vec<Bound> {
+    // Large decks retain at most what the measure says. The rest is a reserve.
+    let above = |bytes: usize| bytes.saturating_add(bytes / 10);
+    let slides = shares(&mut items.iter(), BatchMode::BestEffort, true).into_iter();
+    slides
+        .map(|slide| Bound {
+            history: above(
+                slide
+                    .history
+                    .saturating_add(slide.beside)
+                    .saturating_add(slide.placed),
+            ),
+            crowded: over(above(slide.read.saturating_mul(SHARE))),
+            items: slide.items,
+            parts: slide.parts,
+        })
+        .collect()
+}
+
+/// `joins` tells whether consecutive items of a `group` share an edit.
+fn shares(
+    items: &mut dyn Iterator<Item = &BatchItem<'static>>,
+    mode: BatchMode,
+    joins: bool,
+) -> Vec<Share> {
+    let atomic = mode == BatchMode::Atomic;
+    let mut repeated = Before::default();
+    let mut slides: Vec<Share> = Vec::new();
+    let mut joined = None;
+    let mut animated = 0;
+    for item in items {
+        let join = group(item).filter(|_| joins);
+        let before = if join.is_some() && joined == join {
+            0
+        } else {
+            2
+        };
+        joined = join;
+        let added = size(item, &mut repeated);
+        let kind = item.kind.as_deref();
+        if kind == Some("slide") {
+            slides.push(Share {
+                size: Size {
+                    xml: SLIDE,
+                    strings: 2 * SLIDE,
+                },
+                history: PRESENTATION + LISTED * (slides.len() + 1),
+                relationships: 2 * RELATIONSHIP,
+                parts: 1,
+                items: 1,
+                ..Share::default()
+            });
+            continue;
+        }
+        // The links follow the drawings of all slides, and the animations
+        // follow the links.
+        let path = item.path.as_deref().or(item.parent.as_deref());
+        let number = path.and_then(slide_number).unwrap_or(0);
+        let count = slides.len();
+        let Some(slide) = slides.get_mut(number.wrapping_sub(1)) else {
+            continue;
+        };
+        slide.items += 1;
+        slide.beside = slide
+            .beside
+            .saturating_add(beside(slide, item, before, count));
+        let mut retained = 0usize;
+        if kind == Some("animation") {
+            slide.size.xml += EFFECT;
+            if !atomic || number != animated {
+                retained = 2 * slide.size.xml + PATCH;
+            }
+            retained += EFFECT;
+            animated = number;
+        } else {
+            retained = retained
+                .saturating_add(before * slide.size.xml)
+                .saturating_add(added.xml + PATCH);
+            slide.size.xml = slide.size.xml.saturating_add(added.xml);
+            if kind == Some("table") && property(item, "zorder").is_some() {
+                slide.placed = slide.placed.saturating_add(2 * slide.size.xml + PATCH);
+            }
+            let moved = kind == Some("group")
+                || matches!(kind, Some("shape" | "picture" | "connector"))
+                    && property(item, "zorder").is_some();
+            if moved {
+                retained = retained.saturating_add(2 * slide.size.xml + PATCH);
+            }
+            if let Some(source) = property(item, "src").and_then(|value| value.as_text()) {
+                retained = retained.saturating_add(source.len());
+            }
+            if kind.is_some_and(|kind| !matches!(kind, "run" | "paragraph")) {
+                slide.read = slide.read.max(slide.size.strings);
+            }
+            slide.size.strings = slide.size.strings.saturating_add(added.strings);
+        }
+        slide.history = slide.history.saturating_add(retained);
+    }
+    slides
+}
+
+/// What the replay of `item` retains of the parts beside the slide, while
+/// the deck has `slides` slides.
+fn beside(slide: &mut Share, item: &BatchItem<'_>, before: usize, slides: usize) -> usize {
+    // Each patch has the relationships of the slide before and after it.
+    let mut bytes = before * slide.relationships;
+    let source = property(item, "src").and_then(|value| value.as_text());
+    let link = property(item, "link").and_then(|value| value.as_text());
+    let mut added = 0;
+    if source.is_some() {
+        added += RELATIONSHIP;
+    }
+    if let Some(link) = link {
+        added += RELATIONSHIP + link.len() + 4 * link.matches('&').count();
+    }
+    if added != 0 {
+        // The source of a changed list is retained in addition.
+        bytes += 2 * slide.relationships + 3 * added;
+        slide.relationships += added;
+    }
+    if property(item, "zorder").is_some() {
+        bytes += 2 * slide.relationships;
+    }
+    if source.is_some_and(|source| !source.starts_with("cid:")) {
+        bytes += 2 * (CONTENT_TYPES + CONTENT_TYPE * slides) + PATCH;
+        slide.parts += 1;
+    }
+    bytes
+}
+
+fn property<'a>(item: &'a BatchItem<'_>, name: &'static str) -> Option<&'a crate::PropValue<'a>> {
+    item.props.as_ref()?.get(crate::Key::wire(name))
 }
 
 /// Whether `weight` can come near a limit. The rest leaves room for what the

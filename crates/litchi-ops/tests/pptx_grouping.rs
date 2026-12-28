@@ -529,3 +529,98 @@ fn edit_slide(bytes: &[u8], edit: impl FnOnce(&str) -> String) -> Vec<u8> {
     package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
     bytes
 }
+
+#[test]
+fn dump_keeps_nested_groups_in_place_and_connects_to_reallocated_ids() {
+    let slide = "/slide[1]";
+    let connector = "/slide[1]/connector[1]";
+    for file in owners(&deck()) {
+        let file = file
+            .add(
+                slide,
+                node("group", &[("shapes", "2,3"), ("name", "Inner")]),
+            )
+            .unwrap()
+            .file
+            .add(
+                slide,
+                node("group", &[("shapes", "2,3"), ("name", "Outer")]),
+            )
+            .unwrap()
+            .file
+            .add(
+                slide,
+                node(
+                    "connector",
+                    &[
+                        ("from", "/slide[1]/shape[1]"),
+                        ("fromIdx", "3"),
+                        ("to", "/slide[1]/shape[2]"),
+                        ("toIdx", "1"),
+                        ("tailEnd", "triangle"),
+                    ],
+                ),
+            )
+            .unwrap()
+            .file
+            .set(connector, props(&[("zorder", "back")]))
+            .unwrap();
+        let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
+        let dump = file.dump().unwrap();
+        let replay = blank
+            .batch(dump.items().iter().cloned(), BatchMode::Atomic)
+            .unwrap_or_else(|e| panic!("{e}: {}", serde_json::to_string(&dump).unwrap()));
+        let target = replay.file();
+        for path in [
+            "/slide[1]/shape[1]",
+            "/slide[1]/shape[2]",
+            "/slide[1]/group[1]",
+            "/slide[1]/group[1]/group[1]",
+            "/slide[1]/group[1]/group[1]/shape[1]",
+        ] {
+            assert_eq!(
+                read(target, path, "name x y width height zorder"),
+                read(&file, path, "name x y width height zorder"),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            read(target, connector, "startShape"),
+            read(target, "/slide[1]/shape[1]", "id")
+        );
+        assert_eq!(
+            read(target, connector, "endShape"),
+            read(target, "/slide[1]/shape[2]", "id")
+        );
+        assert_eq!(
+            read(target, connector, "zorder startIdx endIdx tailEnd"),
+            "1 3 1 triangle"
+        );
+    }
+}
+
+#[test]
+fn localized_layout_names_replay_by_type() {
+    for source in owners(SCALED) {
+        let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
+        let replay = blank
+            .batch(source.dump().unwrap().into_items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(read(replay.file(), "/slide[1]", "layoutType"), "blank");
+        assert_eq!(
+            read(replay.file(), "/slide[1]/group[1]/group[1]", "name"),
+            read(&source, "/slide[1]/group[1]/group[1]", "name")
+        );
+    }
+}
+
+#[test]
+fn a_freeform_has_its_own_dump_warning() {
+    let source = litchi_ops::open_bytes(SHAPES.to_vec()).unwrap();
+    let dump = source.dump().unwrap();
+    let mut geometry = dump.warnings().iter().filter(|warning| {
+        warning.property_wire() == Some("geometry") && warning.message().contains("/slide[1]")
+    });
+    assert!(geometry.next().is_some());
+    assert!(geometry.next().is_none());
+}

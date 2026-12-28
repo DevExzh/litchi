@@ -54,12 +54,30 @@ fn compressed_history_bounds_both_replay_modes() {
         }
         rows.push(json!({"command":"add","parent":"/body","type":"table","props":{"rows":1+pick(6),"cols":1+pick(4)}}));
         rows.push(json!({"command":"set","path":"/","props":{"title":"Guide","docDefaults.fontSize":"14pt","marginGutter":"12pt","pageWidth":"21cm"}}));
+        for n in 0..=pick(6) {
+            let mut props = json!({"text": "A & B's <note> ".repeat(pick(20)), "author":"Ed",
+                                   "initials":"EA", "date":"2026-01-01", "done":pick(2) == 1});
+            if n == 0 {
+                props["range"] = json!(true);
+                props["endParagraph"] = json!(count);
+            } else {
+                props["parentId"] = json!(1 + pick(n));
+            }
+            rows.push(
+                json!({"command":"add", "parent":"/body/p[1]", "type":"comment","props":props}),
+            );
+        }
         let wire = serde_json::to_vec(&rows).unwrap();
         let source = from_bytes(&wire, &SourceLimits::default()).unwrap();
         let file = blank.batch(&source, BatchMode::Atomic).unwrap().into_file();
         let dump = file.dump().unwrap();
         let items = dump.items();
         commands += items.len();
+        assert!(
+            items
+                .iter()
+                .any(|item| item.kind.as_deref() == Some("comment"))
+        );
         assert!(certainly_fits(items));
         for end in [items.len() / 2, items.len()] {
             let items = &items[..end];
@@ -119,6 +137,10 @@ fn ordinary_guides_fit_without_a_trial() {
             }
             push("run", props);
         }
+        push(
+            "comment",
+            Props::from_wire([("text", "check"), ("author", "Ed")]),
+        );
         let mut set = BatchItem::new("set");
         set.props = Some(Props::from_wire([
             ("title", "Guide"),
@@ -127,4 +149,117 @@ fn ordinary_guides_fit_without_a_trial() {
         items.push(set);
         assert!(certainly_fits(&items));
     }
+}
+
+#[test]
+fn a_comment_with_many_xml_events_needs_a_trial() {
+    use crate::{BatchItem, Props};
+    for field in ["text", "author", "initials"] {
+        let mut item = BatchItem::new("add");
+        item.kind = Some("comment".into());
+        item.props = Some(Props::from_wire([(field, "&".repeat(1_000_000))]));
+        assert!(!certainly_fits(&[item]), "{field}");
+    }
+}
+
+#[test]
+fn only_a_large_comment_needs_both_trial_modes() {
+    use crate::batch::dump::trial::REPLAYS;
+
+    let blank = create(FileFormat::Odt).unwrap();
+    for (length, expected) in [(20, 0), (80_000, 2)] {
+        let commands = json!([
+            {"command": "add", "parent": "/body", "type": "paragraph"},
+            {"command": "add", "parent": "/body/p[1]", "type": "comment",
+             "props": {"text": "&".repeat(length)}}
+        ]);
+        let wire = serde_json::to_vec(&commands).unwrap();
+        let source = from_bytes(&wire, &SourceLimits::default()).unwrap();
+        let file = blank.batch(&source, BatchMode::Atomic).unwrap().into_file();
+        REPLAYS.set(0);
+        let dump = file.dump().unwrap();
+        assert_eq!(REPLAYS.get(), expected);
+        assert_eq!(
+            dump.items().last().unwrap().kind.as_deref(),
+            Some("comment")
+        );
+    }
+}
+
+fn check_charge(blank: &crate::File, items: &[crate::BatchItem<'static>], name: &str) {
+    let bound = retained(&mut items.iter());
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank.batch(items, mode).unwrap();
+        assert!(
+            replay
+                .value()
+                .iter()
+                .all(|r| !matches!(r, ItemResult::Failed(_))),
+            "{name}"
+        );
+        let actual = replay.diagnostics().snapshot_bytes();
+        assert!(actual <= bound, "{name} {mode:?}: {actual} > {bound}");
+    }
+}
+
+#[test]
+fn repeated_short_runs_are_certain_without_trial() {
+    use crate::batch::dump::trial::REPLAYS;
+    let blank = create(FileFormat::Odt).unwrap();
+    let spans =
+        "<text:span>start</text:span><text:span>middle</text:span><text:span>end</text:span>";
+    for (name, style, mark) in [
+        (
+            "comment",
+            "",
+            r#"<office:annotation office:name="1"><text:p>Single</text:p></office:annotation><office:annotation-end office:name="1"/>"#,
+        ),
+        ("page break", r#" text:style-name="Break""#, ""),
+    ] {
+        let mut body = format!("<text:p>{spans}</text:p>").repeat(699);
+        body.push_str(&format!("<text:p{style}>{spans}{mark}</text:p>"));
+        let xml = format!(
+            r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:styles/><office:automatic-styles><style:style style:family="paragraph" style:name="Break"><style:paragraph-properties fo:break-after="page"/></style:style></office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document>"#
+        );
+        let source = crate::open_bytes(xml.into_bytes()).unwrap();
+        REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        let items = dump.items();
+        assert_eq!(REPLAYS.get(), 0, "{name}");
+        assert!(certainly_fits(items), "{name}");
+        assert!(items.len() >= 2801);
+        check_charge(&blank, items, name);
+    }
+}
+
+#[test]
+fn fixture_replays_never_exceed_the_history_bound() {
+    let blank = create(FileFormat::Odt).unwrap();
+    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data")];
+    let mut checked = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if !matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("odt" | "fodt")
+            ) {
+                continue;
+            }
+            // Some malformed corpus inputs have no dump.
+            let Ok(dump) =
+                crate::open_bytes(std::fs::read(&path).unwrap()).and_then(|file| file.dump())
+            else {
+                continue;
+            };
+            check_charge(&blank, dump.items(), &path.to_string_lossy());
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
 }

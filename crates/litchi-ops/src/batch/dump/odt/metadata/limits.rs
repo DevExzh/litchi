@@ -1,4 +1,4 @@
-//! Only the new document settings may be omitted to make replay fit.
+//! Settle optional ODT commands after reserving the existing replay.
 use super::{BatchItem, Out, PropValue, Props, SemanticLimits, warn};
 use crate::batch::dump::trial;
 
@@ -54,6 +54,25 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
     }
 }
 
+/// Earlier commands, including any document settings that fit, are required.
+/// The new suffix is in dependency order. Keep a replayable prefix
+/// under the same trial policy as other optional dump content.
+pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
+    if certainly_fits(&out.items) {
+        return;
+    }
+    let mut ranks = vec![0; required];
+    ranks.extend(1..=(out.items.len() - required) as u32);
+    trial::settle(
+        out.format,
+        &mut out.items,
+        &mut ranks,
+        true,
+        &|items, _| retained(items),
+        &mut |_, _, _| {},
+    );
+}
+
 /// The wire item limit counts the declaration. Staging applies within an
 /// edit, so charging all the payloads together also covers grouped appends.
 fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
@@ -98,10 +117,25 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
         let overhead = match kind {
             // Consecutive empty paragraphs repeat the same short XML tag.
             Some("paragraph") if empty && blank => 1,
-            Some("paragraph") if empty => 24,
+            // The blank ODT uses the fixed text prefix. An unstyled
+            // paragraph and a literal run need only their enclosing tags.
+            // Charge even repeated tags in full, plus one byte for packing.
+            // This covers publishing every run separately as well as groups.
+            Some("paragraph") if empty => "<text:p></text:p>".len() + 1,
             Some("paragraph") => 96 + 64 * count,
+            Some("run")
+                if matches!(props, [(key, PropValue::Text(text))]
+                if key.as_str() == "text" && !text.ends_with(' ') && super::super::literal(text)) =>
+            {
+                "<text:span></text:span>".len() + 1
+            },
             // A run carries its text and may name a shared automatic style.
             Some("run") => 32 + 48 * count.saturating_sub(1),
+            // Both markers and their name, metadata and paragraph. A large
+            // field may also hit the XML event or patch limit after escaping.
+            // Only a trial can clear it, even in an otherwise tiny document.
+            Some("comment") if payload > 64 * 1024 => return usize::MAX,
+            Some("comment") => 160 + 48 * count,
             // The wire payload already includes the base64 expansion.
             Some("picture") => 1024 + 96 * count,
             Some("table") => rows
