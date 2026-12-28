@@ -15,7 +15,7 @@ pub(super) fn add_text_props<'a>(
     if matches!(
         format,
         Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
-    ) && kind.eq_ignore_ascii_case("comment")
+    ) && crate::format::odt::write::add_kind(kind) == Some(crate::format::odt::Kind::Comment)
     {
         if let Some(edit) = _edit
             && edit.legacy_odt_comments()?

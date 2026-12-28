@@ -11,6 +11,8 @@ mod character_assignments;
 mod comment_fields;
 #[path = "odt_unified_write/comment_namespaces.rs"]
 mod comment_namespaces;
+#[path = "odt_unified_write/expanded_names.rs"]
+mod expanded_names;
 #[path = "odt_unified_write/comment_structure.rs"]
 mod comment_structure;
 #[path = "odt_unified_write/definitions.rs"]

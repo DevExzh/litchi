@@ -935,7 +935,7 @@ fn required(attributes: &mut Attributes, local: &str) -> Result<String> {
         .ok_or_else(|| make_error(format!("content validation requires table:{local}")))
 }
 fn reject_remaining(attributes: Attributes, context: &str) -> Result<()> {
-    if let Some(((namespace, local), _)) = attributes.into_iter().next() {
+    if let Some((namespace, local)) = attributes.keys().min_by_key(|(ns, name)| (name, *ns as u8)) {
         return invalid(format!(
             "unsupported {namespace:?} {context} attribute '{local}'"
         ));

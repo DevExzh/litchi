@@ -585,7 +585,8 @@ impl Table {
         if let Some((index, _)) = self
             .rich_text
             .iter()
-            .find(|(_, existing)| existing.as_slice() == runs.as_slice())
+            .filter(|(_, existing)| existing.as_slice() == runs.as_slice())
+            .min_by_key(|(index, _)| *index)
         {
             return Ok(*index);
         }

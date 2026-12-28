@@ -200,12 +200,6 @@ fn unresolved_names_and_unavailable_functions_cannot_supply_cache_values() {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
     for (fixture, location, expected) in [
         ("ooxml/xlsx/named-ranges-global.xlsx", "Sheet1!C1", "10"),
-        #[cfg(feature = "xls")]
-        (
-            "poi/test-data/spreadsheet/ConditionalFormattingSamples.xls",
-            "Customers2!H4",
-            "FALSE",
-        ),
         #[cfg(feature = "xlsb")]
         (
             "libreoffice-core/sc/qa/unit/data/xlsb/tdf94627.xlsb",
@@ -260,6 +254,16 @@ fn assert_legacy_cache_values(fixture: &str, sheet: &str, cells: &[(&str, &str)]
             "{location}"
         );
     }
+}
+
+#[test]
+#[cfg(feature = "xls")]
+fn countifs_and_its_dependent_cell_match_their_excel_caches() {
+    assert_legacy_cache_values(
+        "poi/test-data/spreadsheet/ConditionalFormattingSamples.xls",
+        "Customers2",
+        &[("G4", "2"), ("H4", "FALSE")],
+    );
 }
 
 #[test]

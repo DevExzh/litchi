@@ -1087,7 +1087,10 @@ fn validate_source_xml_with_policy(
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     reader.config_mut().check_comments = true;
-    reader.config_mut().trim_markup_names_in_closing_tags = false;
+    // Match manifest ingress: XML allows whitespace between the end name
+    // and '>'. The reader still checks the complete qualified name.
+    reader.config_mut().trim_markup_names_in_closing_tags =
+        partname.as_str() == crate::packuri::CONTENT_TYPES_URI;
     reader
         .resolver_mut()
         .set_max_declarations_per_element(MAX_SOURCE_XML_NAMESPACE_DECLARATIONS_PER_ELEMENT);

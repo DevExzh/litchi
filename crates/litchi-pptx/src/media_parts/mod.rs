@@ -20,7 +20,7 @@ pub use package::load;
 #[cfg(test)]
 pub(crate) use package::store_with;
 pub(crate) use package::{store_with_limits, validate_replay_part, validate_replay_references};
-pub use summary::{Summary, summary};
+pub use summary::{Reference, Summary, summary, summary_with_reference};
 
 // These are crate-private seams shared by the XML and package layers and by
 // the in-module regression tests; they do not expand the external API.
