@@ -125,7 +125,7 @@ fn paragraph_prefix_combinations_never_publish_an_extended_comment() {
 fn unusual_parts_use_the_original_unnamed_comment() {
     for declaration in [
         r#"xmlns:loext="urn:foreign""#,
-        r#"xmlns:x="urn:two""#,
+        r#"xmlns:officeooo="urn:two""#,
         &format!(r#"xmlns:j="{EXT}""#),
     ] {
         let file = source(&format!("<text:p {declaration}>a</text:p>"));
@@ -206,7 +206,7 @@ fn local_state_must_not_travel_to_the_other_endpoint() {
 #[test]
 fn legacy_removals_outside_a_range_or_including_both_ends_still_work() {
     let file = source(&format!(
-        r#"<text:p xmlns:x="urn:foreign">a{NOTE}b{END}</text:p><text:p>other</text:p>"#
+        r#"<text:p xmlns:officeooo="urn:foreign">a{NOTE}b{END}</text:p><text:p>other</text:p>"#
     ));
     check(&file.remove(P).unwrap(), P, &[("text", "other")]);
     check(&file.remove(Q).unwrap(), C, &[("text", "Old")]);
@@ -227,7 +227,7 @@ fn original_header_read_and_text_replacement_are_preserved() {
     let header = r#"<dc:creator xml:lang = "en"><![CDATA[Ann]]></dc:creator>"#;
     let file = |extra: &str| {
         source(&format!(
-            r#"<text:p xmlns:x="urn:other"><office:annotation>{header}{extra}<text:p>Old</text:p></office:annotation></text:p>"#
+            r#"<text:p xmlns:officeooo="urn:other"><office:annotation>{header}{extra}<text:p>Old</text:p></office:annotation></text:p>"#
         ))
     };
     let initials = file("<meta:creator-initials>AB</meta:creator-initials>");
@@ -246,7 +246,7 @@ fn original_header_read_and_text_replacement_are_preserved() {
     assert!(error.message().contains("AttributeSeparation"));
     let header = r#"<dc:creator xml:lang="en"><![CDATA[Ann]]></dc:creator>"#;
     let plain = source(&format!(
-        r#"<text:p xmlns:x="urn:other"><office:annotation>{header}<text:p>Old</text:p></office:annotation></text:p>"#
+        r#"<text:p xmlns:officeooo="urn:other"><office:annotation>{header}<text:p>Old</text:p></office:annotation></text:p>"#
     ));
     let changed = plain
         .batch(&[set(C, &[("text", "new")])], BatchMode::Atomic)
@@ -302,7 +302,7 @@ fn local_marker_declarations_and_nested_rebindings_are_unusual() {
     for body in [
         format!(r#"<text:p>{}</text:p>"#,NOTE.replace("office:name=",r#"xmlns:y="urn:one" office:name="#)),
         format!(r#"<text:p>{NOTE}{}</text:p>"#, END.replace("office:name=",r#"xmlns:y="urn:one" office:name="#)),
-        format!(r#"<text:p xmlns:y="urn:one"><text:span xmlns:y="urn:two">word</text:span>{NOTE}</text:p>"#),
+        format!(r#"<text:p xmlns:y="urn:one"><text:span xmlns:y="urn:two">word</text:span>{}</text:p>"#,NOTE.replace("office:name=",r#"y:flag="yes" office:name="#)),
         r#"<text:p xmlns:y="urn:one"><office:annotation><text:p><y:extra/></text:p></office:annotation></text:p>"#.into(),
     ] {
         let file=source(&body);
@@ -437,7 +437,7 @@ fn unusual_documents_keep_original_commands_and_errors() {
         ),
     ];
     for mask in 0..64 {
-        let mut suffix = format!(r#"<text:p xmlns:x="urn:local-{mask}""#);
+        let mut suffix = format!(r#"<text:p xmlns:officeooo="urn:local-{mask}""#);
         for (i, key) in ["office", "loext", "dc", "meta", "style", "fo"]
             .iter()
             .enumerate()
@@ -485,7 +485,7 @@ fn unusual_documents_keep_original_commands_and_errors() {
 
 #[test]
 fn unavailable_fields_precede_the_legacy_control_check() {
-    let file = source(r#"<text:p xmlns:x="urn:other">a</text:p>"#);
+    let file = source(r#"<text:p xmlns:officeooo="urn:other">a</text:p>"#);
     for values in [
         [("text", "a\rb"), ("DoNE", "true")],
         [("DoNE", "true"), ("text", "a\rb")],

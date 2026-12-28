@@ -22,27 +22,27 @@ pub(super) fn check(body: Body<'_>) -> Result<()> {
     Ok(())
 }
 
-// A local declaration can stay with its own element. It cannot supply
-// names to a marker that may be moved out of that element.
+// A marker can move between paragraphs. Only prefixes used by the
+// writer or by names in the moved fragment need a stable meaning.
+// A default namespace applies to elements, never to attributes.
+#[derive(Default)]
+struct Binding<'a> {
+    global: Option<std::borrow::Cow<'a, str>>,
+    local: bool,
+    used: bool,
+}
+
 fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
-    let mut reader = quick_xml::Reader::from_str(xml);
-    #[derive(Clone, Copy)]
-    enum Site {
-        Root,
-        Body,
-        Fragment,
-        Local,
-    }
-    let mut bindings = std::collections::HashMap::new();
-    let mut depth = 0usize;
+    use quick_xml::name::ResolveResult;
+    let mut reader = quick_xml::NsReader::from_str(xml);
+    let mut bindings = std::collections::HashMap::<&str, Binding<'_>>::new();
     let mut marker = None;
     loop {
         let event = reader.read_event();
         let tag = match &event {
             Ok(Event::Start(t) | Event::Empty(t)) => t,
             Ok(Event::End(_)) => {
-                depth -= 1;
-                if marker == Some(depth) {
+                if marker == Some(reader.resolver().level()) {
                     marker = None;
                 }
                 continue;
@@ -51,33 +51,29 @@ fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
             Err(_) => return true,
             _ => continue,
         };
-        let level = depth;
-        depth += usize::from(matches!(event, Ok(Event::Start(_))));
+        let scope = reader.resolver();
+        let level = scope.level();
+        let (ns, local) = scope.resolve_element(tag.name());
+        let office =
+            matches!(ns, ResolveResult::Bound(uri) if uri.0 == Ns::Office.uri().as_bytes());
+        let body = office && local.as_ref() == b"text";
+        let endpoint = office && matches!(local.as_ref(), b"annotation" | b"annotation-end");
+        if endpoint && marker.is_none() && matches!(event, Ok(Event::Start(_))) {
+            marker = Some(level);
+        }
+        let fragment = endpoint || marker.is_some();
+        let declarations = memchr::memmem::find(tag, b"xmlns").is_some();
+        if !fragment && !declarations {
+            continue;
+        }
         let start = tag.as_ptr() as usize - xml.as_ptr() as usize - 1;
         let Some(end) = xml::tag_end(xml.as_bytes(), start) else {
             return true;
         };
         let raw = &xml[start..end];
-        let only_root =
-            level == 0 && memchr::memmem::find(&xml.as_bytes()[end..], b"xmlns").is_none();
-        let name = xml::tag_name(raw);
-        let local = xml::tag_name_local(name.as_bytes());
-        let endpoint = matches!(local, b"annotation" | b"annotation-end");
-        if endpoint && marker.is_none() && level < depth {
-            marker = Some(level);
-        }
-        if raw.contains("xmlns") {
-            let layout = matches!(local, b"style" | b"paragraph-properties")
-                || xml::attributes(raw).any(|(key, _)| {
-                    matches!(
-                        xml::tag_name_local(key.as_bytes()),
-                        b"style-name"
-                            | b"break-before"
-                            | b"break-after"
-                            | b"master-page-name"
-                            | b"page-number"
-                    )
-                });
+        if declarations {
+            let root_only =
+                level == 1 && memchr::memmem::find(&xml.as_bytes()[end..], b"xmlns").is_none();
             for (key, value) in xml::attributes(raw) {
                 let Some(prefix) = xml::declaration(key) else {
                     continue;
@@ -86,45 +82,39 @@ fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
                 if occupied(prefixes, prefix, &uri) {
                     return true;
                 }
-                if only_root {
+                if root_only {
                     continue;
                 }
-                if let Some((original, site)) = bindings.get(prefix) {
-                    if *original != uri {
-                        return true;
-                    }
-                    if matches!(site, Site::Root) {
-                        continue;
-                    }
-                    if matches!(site, Site::Local) && marker.is_some() {
+                let binding = bindings.entry(prefix).or_default();
+                if binding.global.as_deref() == Some(&*uri) {
+                    continue;
+                }
+                if level == 1 || body {
+                    binding.global = Some(uri);
+                } else if endpoint || changed(prefixes, prefix, &uri) {
+                    return true;
+                } else if !fragment {
+                    binding.local = true;
+                    if binding.used {
                         return true;
                     }
                 }
-                let site = if level == 0 {
-                    Site::Root
-                } else if endpoint || layout || changed(prefixes, prefix, &uri) {
-                    return true;
-                } else if prefixes.is(name.as_bytes(), Ns::Office, "text") {
-                    Site::Body
-                } else if marker.is_some() {
-                    Site::Fragment
-                } else {
-                    Site::Local
-                };
-                bindings.insert(prefix, (uri, site));
+            }
+            if root_only {
+                return false;
             }
         }
-        if only_root {
-            return false;
-        }
-        if endpoint || marker.is_some() {
-            let inherited = |prefix: &str| matches!(bindings.get(prefix), Some((_, Site::Local)));
-            let uses_local = |key: &str| key.split_once(':').is_some_and(|(p, _)| inherited(p));
-            if uses_local(name)
-                || !name.contains(':') && inherited("")
-                || xml::attributes(raw).any(|(key, _)| uses_local(key))
-            {
-                return true;
+        if fragment {
+            let element = xml::tag_name(raw).split_once(':').map_or("", |pair| pair.0);
+            let attrs = xml::attributes(raw)
+                .filter_map(|(key, _)| key.split_once(':').map(|q| q.0))
+                .filter(|&p| p != "xmlns");
+            for prefix in std::iter::once(element).chain(attrs) {
+                let binding = bindings.entry(prefix).or_default();
+                if binding.local {
+                    return true;
+                }
+                binding.used = true;
             }
         }
     }
