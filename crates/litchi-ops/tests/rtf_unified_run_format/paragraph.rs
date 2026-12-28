@@ -41,3 +41,15 @@ fn document_widow_control_is_inherited_and_can_be_overridden() {
         .unwrap();
     assert_eq!(property(&added.file, "/body/p[4]", "widowControl"), "false");
 }
+
+#[test]
+fn a_named_style_stays_on_the_edited_paragraph() {
+    let input = br"{\rtf1\ansi{\stylesheet{\s1 Styled;}}\s1 Text}".as_slice();
+    let file = open_bytes(input).unwrap();
+    let changed = file
+        .set("/body/p[1]/r[1]", props! {Key::wire("bold")=>true})
+        .unwrap();
+    assert_eq!(property(&changed, "/body/p[1]/r[1]", "bold"), "true");
+    assert_eq!(property(&changed, "/body/p[1]", "style"), "Styled");
+    assert_eq!(file.to_bytes().unwrap(), input);
+}

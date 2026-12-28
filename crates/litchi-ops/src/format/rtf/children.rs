@@ -123,7 +123,9 @@ impl<'f> Children<'f> {
                 Kind::Numbering,
             ],
             Kind::Body if self.view => &[Kind::Paragraph, Kind::Table],
-            Kind::Paragraph if self.view => &[Kind::Run, Kind::Hyperlink, Kind::Picture],
+            Kind::Paragraph if self.view => {
+                &[Kind::Run, Kind::Hyperlink, Kind::Picture, Kind::Break]
+            },
             kind => SPEC.elements[kind as usize].children,
         }
     }
@@ -208,6 +210,24 @@ impl<'f> Children<'f> {
                     },
                     position,
                 ));
+            },
+            (
+                State::Paragraph {
+                    doc,
+                    steps,
+                    anchors,
+                    ..
+                },
+                Kind::Break,
+            ) => {
+                let all = doc.breaks();
+                if self.ordinal == 0 {
+                    self.raw = all.partition_point(|b| b.0 < anchors.start);
+                }
+                let &(at, value) = all.get(self.raw)?;
+                self.raw += 1;
+                return (at < anchors.end)
+                    .then(|| Node::under(doc, steps, kind, Item::Break(value), position));
             },
             (State::Body { doc, .. }, Kind::TextBox) => {
                 let doc = *doc;

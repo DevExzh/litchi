@@ -270,6 +270,8 @@ impl File {
     /// A second failure or a group limit resumes ordinary execution.
     /// PPTX batches group distinct direct shape text and geometry sets.
     /// Repeated shapes and selectors close the group.
+    /// RTF dump replay groups consecutive additions. Best effort keeps
+    /// confirmed refusals at their original positions when retrying the group.
     /// XLSX row and drawing commands can share
     /// a worksheet edit. A failed group is divided in order until the
     /// individual failing command is isolated, including in best-effort mode.
@@ -555,6 +557,22 @@ impl File {
                         group.push(next);
                     }
                     docx::apply(edit, verb, &group, options, results)?;
+                    continue;
+                }
+                #[cfg(feature = "rtf")]
+                if verb == Verb::Add
+                    && (edit.rtf_replay
+                        || coalesce && matches!(self, File::Rtf(_)) && rtf::paragraph_add(&item))
+                {
+                    let mut group = vec![item];
+                    while let Some((_, next)) = items.next_if(|(n, next)| {
+                        *n < limits.max_operations()
+                            && Verb::of(next) == Verb::Add
+                            && (edit.rtf_replay || rtf::paragraph_add(next))
+                    }) {
+                        group.push(next);
+                    }
+                    rtf::publish(edit, &group, options, results)?;
                     continue;
                 }
                 #[cfg(feature = "rtf")]
