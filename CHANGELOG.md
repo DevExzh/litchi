@@ -944,7 +944,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
-- ODS layout and validation edits preserve custom XML namespace bindings. Batches add pictures together across repeated rows and cells, so dumps can retain more pictures for replay.
+- ODS layout edits respect custom XML prefixes, and Calc keeps validation conditions when saving the file. Picture batches now handle repeated rows and cells together, so dumps can retain more pictures for replay.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
