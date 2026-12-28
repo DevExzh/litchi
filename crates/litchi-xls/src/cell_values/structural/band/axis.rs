@@ -248,18 +248,22 @@ impl Caches {
             }) else {
                 continue;
             };
-            affected.push((sheet, cell, index, point, to, i));
+            // A preceding edit in a batch may already have invalidated
+            // this result. No cache needs saving or ordering in that case.
+            let empty = p[6..14] == results::empty() && p[14] & 1 != 0;
+            if !plan.forward.is_empty() || !empty {
+                affected.push((sheet, cell, index, point, to, i, empty));
+            }
         }
         affected.sort_unstable_by_key(|&(sheet, cell, ..)| (sheet, cell));
         let mut input = plan.forward.as_slice();
-        for (sheet, cell, index, point, to, i) in affected {
+        for (sheet, cell, index, point, to, i, empty) in affected {
             let rec = &records[i];
             let p = &bytes[rec.start + 4..rec.end];
             let key = |a: Area| {
                 ((index as u64) << 24) | (u64::from(a.first_row) << 8) | u64::from(a.first_column)
             };
             let saved = input.starts_with(&key(point).to_le_bytes()[..7]);
-            let empty = p[6..14] == results::empty() && p[14] & 1 != 0;
             if !saved && (empty || restoring_edges) {
                 continue;
             }
