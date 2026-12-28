@@ -3089,6 +3089,14 @@ fn add_fragment_prefix(prefixes: &mut Vec<String>, qname: &[u8]) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn escape_attribute(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    litchi_core::xml::AttributeEscapes::ALL
+        .decimal()
+        .write_string(&mut out, value);
+    out
+}
+
 fn escape_sheet_name_attribute(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
     litchi_core::xml::AttributeEscapes::ALL.write_string(&mut output, value);
@@ -5641,14 +5649,14 @@ fn write_style_open(
     write!(
         output,
         "<style:style xmlns:style=\"{STYLE}\" xmlns:fo=\"{FO}\" style:name=\"{}\" style:family=\"{family}\"",
-        escape_xml(name)
+        escape_attribute(name)
     )
     .map_err(|_error| invalid_error("ODS style formatting failed"))?;
     if let Some(parent) = parent {
         write!(
             output,
             " style:parent-style-name=\"{}\"",
-            escape_xml(parent)
+            escape_attribute(parent)
         )
         .map_err(|_error| invalid_error("ODS style formatting failed"))?;
     }
@@ -5656,7 +5664,7 @@ fn write_style_open(
         write!(
             output,
             " style:data-style-name=\"{}\"",
-            escape_xml(data_style)
+            escape_attribute(data_style)
         )
         .map_err(|_error| invalid_error("ODS style formatting failed"))?;
     }
@@ -5775,7 +5783,7 @@ fn push_optional_attribute(output: &mut String, name: &str, value: Option<&str>)
         output.push(' ');
         output.push_str(name);
         output.push_str("=\"");
-        output.push_str(&escape_xml(value));
+        output.push_str(&escape_attribute(value));
         output.push('"');
     }
 }

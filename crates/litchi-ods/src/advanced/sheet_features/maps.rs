@@ -4,6 +4,7 @@
 
 mod grid;
 mod namespaces;
+pub(super) mod predicates;
 pub use namespaces::map_namespaces;
 mod splice;
 mod styles;
@@ -136,6 +137,7 @@ pub(super) fn imported(
     spans: &[Span],
     table: usize,
     sheet: &str,
+    mut originals: Option<&mut Vec<Option<String>>>,
 ) -> Result<Vec<Format>> {
     let mut by_name = BTreeMap::new();
     let mut assignments = Vec::new();
@@ -168,7 +170,12 @@ pub(super) fn imported(
                 index
             } else {
                 let index = rules.len();
-                rules.push(rule);
+                let spelling = if originals.is_some() {
+                    predicates::promoted(xml, &spans[child])?
+                } else {
+                    None
+                };
+                rules.push((rule, spelling));
                 keys.insert(key, index);
                 index
             };
@@ -262,7 +269,10 @@ pub(super) fn imported(
         pos += 1;
     }
     let mut emit = |i: usize, rects: &mut Vec<Rect>| {
-        let condition = &rules[i];
+        let (condition, spelling) = &rules[i];
+        if let Some(out) = originals.as_deref_mut() {
+            out.push(spelling.clone());
+        }
         // Sort in column order to join a disjoint rule's vertical strips.
         for r in rects.iter_mut() {
             *r = (r.1, r.3, r.0, r.2);
@@ -300,13 +310,15 @@ fn promote(
     table: usize,
     container: Option<usize>,
     formats: &[Format],
+    copies: &[Option<String>],
     max: usize,
 ) -> Result<Splice> {
     let mut markup = String::new();
     cf::validate_conditional_formats(formats)?;
-    for format in formats {
-        cf::write_format(&mut markup, format, None);
+    for (format, original) in formats.iter().zip(copies) {
+        cf::write_format(&mut markup, format, None, std::slice::from_ref(original));
     }
+    predicates::check(&markup, formats)?;
     super::insert_formats(xml, spans, table, container, markup, true, max)
 }
 
@@ -343,9 +355,10 @@ pub(crate) fn source<'a>(
             }
         }
         if catalog.is_empty() {
-            let formats = imported(xml, &spans, table, sheet)?;
+            let mut copies = Vec::new();
+            let formats = imported(xml, &spans, table, sheet, Some(&mut copies))?;
             if !formats.is_empty() {
-                let edit = promote(xml, &spans, table, container, &formats, max)?;
+                let edit = promote(xml, &spans, table, container, &formats, &copies, max)?;
                 return Ok(Cow::Owned(splice_sheet(bytes, vec![edit], max)?));
             }
         }
@@ -374,7 +387,7 @@ fn map_key(rule: &cf::Condition, names: &BTreeMap<String, String>) -> Option<Str
     Some(format!("\x01{test}\0{name}\0{base}\x01"))
 }
 
-fn write_maps(keys: &str, bind: bool) -> String {
+fn write_maps(keys: &str, bind: bool, copies: &predicates::Copies) -> String {
     let mut out = String::new();
     for key in keys.split('\x01').filter(|k| !k.is_empty()) {
         let mut fields = key.split('\0');
@@ -385,7 +398,12 @@ fn write_maps(keys: &str, bind: bool) -> String {
         if bind {
             cf::write_attribute(&mut out, "xmlns:of", litchi_odf_common::namespace::OFNS);
         }
-        cf::write_attribute(&mut out, "style:condition", &format!("of:{test}"));
+        if let Some(quoted) = lookup(copies, &format!("{test}\0{base}")) {
+            out.push_str(" style:condition=");
+            out.push_str(quoted);
+        } else {
+            cf::write_attribute(&mut out, "style:condition", &format!("of:{test}"));
+        }
         cf::write_attribute(&mut out, "style:apply-style-name", style);
         if !base.is_empty() {
             cf::write_attribute(&mut out, "style:base-cell-address", base);
@@ -707,7 +725,8 @@ pub(crate) fn refresh(
                 .iter()
                 .all(|&c| super::drawing::direct(prev, c, CALCEXT, "conditional-format").is_empty())
             {
-                let formats = imported(old, prev, index, &sheet)?;
+                let mut copies = Vec::new();
+                let formats = imported(old, prev, index, &sheet, Some(&mut copies))?;
                 if formats.is_empty() {
                     styles.sheet_references(xml, &spans, table, true)?;
                     continue;
@@ -718,6 +737,7 @@ pub(crate) fn refresh(
                     table,
                     containers.first().copied(),
                     &formats,
+                    &copies,
                     max,
                 )?;
                 edits.edits.push((range, Fragment::markup(markup)?));

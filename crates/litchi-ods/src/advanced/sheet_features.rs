@@ -605,7 +605,7 @@ fn read_spans(
         }
     }
     if out.formats.is_empty() && import_maps {
-        out.formats = maps::imported(xml, spans, table, sheet)?;
+        out.formats = maps::imported(xml, spans, table, sheet, None)?;
     }
     // Validations bound in this sheet.
     let mut bound: BTreeMap<String, Vec<(u32, u32, u32)>> = BTreeMap::new();
@@ -1161,7 +1161,7 @@ fn tag_parts(tag: &str) -> Result<(String, Vec<(String, String)>, bool)> {
 fn render_tag(name: &str, attributes: &[(String, String)], empty: bool) -> String {
     let mut out = format!("<{name}");
     for (key, value) in attributes {
-        out.push_str(&format!(" {key}=\"{}\"", escape_xml(value)));
+        cf::write_attribute(&mut out, key, value);
     }
     out.push_str(if empty { "/>" } else { ">" });
     out
@@ -1451,7 +1451,7 @@ pub(crate) fn add_format(
     let (table, container, formats) = format_spans(&xml, &spans, sheet)?;
     let mut markup = String::new();
     for format in added {
-        let mut rule = cf::styled_markup(format, &style_name)?;
+        let mut rule = cf::styled_markup(format, &style_name, &[])?;
         if !project && container.is_some() {
             // The normal extension writer binds each inserted rule
             // independently when the root has no calcext declaration.
@@ -1584,12 +1584,14 @@ pub(crate) fn set_format(
         .into_iter()
         .filter(|name| *name != style_name)
         .collect();
+    let copies = maps::predicates::unchanged(&xml, &spans, at, format)?;
     let markup = bind(
-        cf::styled_markup(format, &style_name)?,
+        cf::styled_markup(format, &style_name, &copies)?,
         &xml,
         "calcext",
         CALCEXT,
     );
+    maps::predicates::check(&markup, std::slice::from_ref(format))?;
     let bytes = splice_part(
         &source,
         "content.xml",

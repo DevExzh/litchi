@@ -357,3 +357,65 @@ fn generated_references_reserve_derived_names_outside_the_grid() {
         }
     }
 }
+
+#[test]
+fn generated_predicates_retain_source_characters_across_representations() {
+    let [mut add, mut set, _, _] = commands();
+    add.props = Some(
+        Props::from_props(
+            props! {Key::wire("ref")=>"C2",Key::wire("value")=>"4",Key::wire("fill")=>"#00AA11"},
+        )
+        .must(),
+    );
+    set.props = Some(Props::from_props(props! {Key::wire("fill")=>"#112233"}).must());
+    for entity in [
+        "&#10;", "&#9;", "&#xD;", "&#x0A;", "&#009;", "&#65;", "&amp;",
+    ] {
+        let payload = format!("[.B1]=&quot;X{entity}Y&quot;");
+        let test = format!("is-true-formula({payload})");
+        let rule = MAP.replace("cell-content()&gt;1", &test);
+        let ext = super::EXT.replace("&gt;1", &format!("formula-is({payload})"));
+        let row = format!(
+            r#"<table:table-row><table:table-cell table:style-name="ce"/><table:table-cell office:value-type="string" office:string-value="X{entity}Y"/></table:table-row>"#
+        );
+        for catalog in ["", ext.as_str()] {
+            let f = source(&mapped("ce", &rule), &format!("{row}{catalog}"));
+            let expected = prop(&f, "/S/cf[1]", "formula").unwrap();
+            for mode in MODES {
+                for op in [&add, &set] {
+                    let out = apply(&f, op, mode);
+                    assert_eq!(prop(&out, "/S/cf[1]", "formula").unwrap(), expected);
+                    assert_eq!(prop(&out, "/S/B1", "value"), prop(&f, "/S/B1", "value"));
+                    let text = xml(&out);
+                    assert!(text.contains(&format!("formula-is({payload})")), "{text}");
+                    assert!(text.contains(&test), "{text}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn generated_equal_conditions_keep_each_anchors_source_spelling() {
+    let mut add = commands()[0].clone();
+    add.props =
+        Some(Props::from_props(props! {Key::wire("ref")=>"C2",Key::wire("value")=>"77"}).must());
+    let row = r#"<table:table-row><table:table-cell table:style-name="first"/><table:table-cell table:style-name="second"/></table:table-row>"#;
+    for (first, second) in [("&#10;", "&#xA;"), ("&#xD;", "&#13;"), ("&#9;", "&#x9;")] {
+        let map = |name, cell, spelling| {
+            mapped(
+                name,
+                &MAP.replace("S.A1", cell).replace(
+                    "cell-content()&gt;1",
+                    &format!("is-true-formula([.B1]=&quot;X{spelling}Y&quot;)"),
+                ),
+            )
+        };
+        let styles = map("first", "S.A1", first) + &map("second", "S.B1", second);
+        let file = source(&styles, row);
+        let out = apply(&file, &add, None);
+        for spelling in [first, second] {
+            assert_eq!(xml(&out).matches(&format!("X{spelling}Y")).count(), 2);
+        }
+    }
+}

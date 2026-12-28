@@ -473,6 +473,7 @@ impl Styles {
         if self.added.is_empty() {
             return Ok(());
         }
+        let copies = super::predicates::copies(xml, spans)?;
         let mut added = Fragment::empty();
         for (parent, name, keys) in self.added {
             let origin = lookup(&self.positions, &parent).copied();
@@ -480,7 +481,7 @@ impl Styles {
                 && !origin.is_some_and(|i| {
                     root_namespace_declared(&xml[spans[i].start..spans[i].tag_end], "of")
                 });
-            let maps = super::write_maps(&keys, bind);
+            let maps = super::write_maps(&keys, bind, &copies);
             if let Some(i) = origin {
                 let s = &spans[i];
                 let Some(name) = name else {

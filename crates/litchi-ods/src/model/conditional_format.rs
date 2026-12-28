@@ -13,7 +13,7 @@
 //! applied, and colors and thresholds are never rendered.
 
 use super::structure::validate_cell_range_addresses;
-use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_core::{Error, Result};
 use litchi_odf_common::datatype::lexical;
 
 /// Namespace URI of the `LibreOffice` `calcext` extension.
@@ -894,7 +894,7 @@ pub fn write_conditional_formats(out: &mut String, formats: &[Format]) -> Result
     }
     out.push_str("<calcext:conditional-formats>");
     for format in formats {
-        write_format(out, format, None);
+        write_format(out, format, None, &[]);
     }
     out.push_str("</calcext:conditional-formats>");
     Ok(())
@@ -903,15 +903,24 @@ pub fn write_conditional_formats(out: &mut String, formats: &[Format]) -> Result
 /// Emit one rule group with the selected named style. Validation and
 /// serialization use the same style without duplicating the rule catalog.
 #[cold]
-pub(crate) fn styled_markup(format: &Format, style: &str) -> Result<String> {
+pub(crate) fn styled_markup(
+    format: &Format,
+    style: &str,
+    originals: &[Option<String>],
+) -> Result<String> {
     validate_conditional_format(format, Some(style))?;
     let mut out = String::new();
-    write_format(&mut out, format, Some(style));
+    write_format(&mut out, format, Some(style), originals);
     Ok(out)
 }
 
 #[inline(never)]
-pub(crate) fn write_format(out: &mut String, format: &Format, style: Option<&str>) {
+pub(crate) fn write_format(
+    out: &mut String,
+    format: &Format,
+    style: Option<&str>,
+    originals: &[Option<String>],
+) {
     out.push_str("<calcext:conditional-format");
     write_attribute(
         out,
@@ -919,17 +928,25 @@ pub(crate) fn write_format(out: &mut String, format: &Format, style: Option<&str
         &format.target_range_addresses.join(" "),
     );
     out.push('>');
-    for rule in &format.rules {
-        write_rule(out, rule, style);
+    for (i, rule) in format.rules.iter().enumerate() {
+        write_rule(
+            out,
+            rule,
+            style,
+            originals.get(i).and_then(Option::as_deref),
+        );
     }
     out.push_str("</calcext:conditional-format>");
 }
 
-fn write_rule(out: &mut String, rule: &Rule, style: Option<&str>) {
+fn write_rule(out: &mut String, rule: &Rule, style: Option<&str>, original: Option<&str>) {
     match rule {
-        Rule::Condition(condition) => {
-            write_condition(out, condition, style.unwrap_or(&condition.apply_style_name))
-        },
+        Rule::Condition(condition) => write_condition(
+            out,
+            condition,
+            style.unwrap_or(&condition.apply_style_name),
+            original,
+        ),
         Rule::ColorScale(color_scale) => write_color_scale(out, color_scale),
         Rule::DataBar(data_bar) => write_data_bar(out, data_bar),
         Rule::IconSet(icon_set) => write_icon_set(out, icon_set),
@@ -937,10 +954,15 @@ fn write_rule(out: &mut String, rule: &Rule, style: Option<&str>) {
     }
 }
 
-fn write_condition(out: &mut String, condition: &Condition, style: &str) {
+fn write_condition(out: &mut String, condition: &Condition, style: &str, original: Option<&str>) {
     out.push_str("<calcext:condition");
     write_attribute(out, "calcext:apply-style-name", style);
-    write_attribute(out, "calcext:value", &condition.condition);
+    if let Some(quoted) = original {
+        out.push_str(" calcext:value=");
+        out.push_str(quoted);
+    } else {
+        write_attribute(out, "calcext:value", &condition.condition);
+    }
     if let Some(address) = &condition.base_cell_address {
         write_attribute(out, "calcext:base-cell-address", address);
     }
@@ -1035,7 +1057,9 @@ pub(crate) fn write_attribute(out: &mut String, name: &str, value: &str) {
     out.push(' ');
     out.push_str(name);
     out.push_str("=\"");
-    out.push_str(&escape_xml(value));
+    litchi_core::xml::AttributeEscapes::ALL
+        .decimal()
+        .write_string(out, value);
     out.push('"');
 }
 

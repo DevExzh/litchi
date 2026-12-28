@@ -93,10 +93,7 @@ pub(super) fn assignment(
     present: bool,
     name: &str,
 ) -> Result<Change> {
-    let encoded = super::super::escape_xml(name)
-        .replace('\n', "&#10;")
-        .replace('\t', "&#9;")
-        .replace('\r', "&#13;");
+    let encoded = crate::advanced::escape_attribute(name);
     if present {
         let value = lexical_attribute_value_range(xml, s.start..s.tag_end, key.as_bytes())?;
         if name.is_empty() {
