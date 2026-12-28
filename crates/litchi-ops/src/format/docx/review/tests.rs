@@ -712,3 +712,22 @@ fn a_bookmark_before_the_move_range_end_keeps_its_text_position() {
         assert_eq!(reviewed.query("revision").unwrap().count(), 0);
     }
 }
+
+#[test]
+fn a_move_ending_a_cell_must_not_restructure_the_adjacent_cell() {
+    let first = moved_paragraph("moveFrom", 1, "");
+    let last = moved_paragraph("moveTo", 4, "");
+    let body = format!(
+        "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>before</w:t></w:r></w:p>{first}</w:tc><w:tc><w:p><w:r><w:t>other</w:t></w:r></w:p></w:tc></w:tr></w:tbl>{last}<w:p/>"
+    );
+    let file = open(&body, false);
+    let original = file.to_bytes().unwrap();
+    let error = file
+        .set("/revision", Props::from_wire([("action", "accept")]))
+        .unwrap_err();
+    assert!(
+        error.message().contains("Paragraph Mark Move From"),
+        "{error}"
+    );
+    assert_eq!(file.to_bytes().unwrap(), original);
+}

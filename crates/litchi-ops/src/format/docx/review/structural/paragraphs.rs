@@ -207,7 +207,14 @@ impl Index<'_> {
                     && self.blank(e.end..owner.tail)
             })
             .map_or(owner.tail, |e| e.start);
-        if !matches!(owner.kind, "tc" | "body")
+        // Moving the final paragraph of a cell may also move the cell
+        // boundary. A paragraph-only splice cannot reproduce that operation.
+        if (owner.kind == "tc"
+            && matches!(
+                merge.get(&para.start),
+                Some(R::ParagraphMarkMoveFrom | R::ParagraphMarkMoveTo)
+            ))
+            || !matches!(owner.kind, "tc" | "body")
             || !self.blank(self.paragraph_content(p))
             || !self.blank(para.end..end)
         {
