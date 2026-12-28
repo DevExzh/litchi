@@ -168,10 +168,15 @@ pub(super) fn extend(
     tables: &HashSet<String>,
 ) {
     let (mut core, modes) = base;
+    // A full trial has already failed. When the scalar projection
+    // itself was expensive, spend one more trial on the highest-value
+    // remaining group. Lower groups still receive omission diagnostics.
+    let expensive = core.xlsx_verified || order::core_near(&core.items);
     let mut additions = Additions {
         sheets,
         labels,
         modes,
+        remaining: if expensive { 1 } else { 8 },
     };
     let mut dependencies = Vec::new();
     let mut settings = Vec::new();
@@ -359,6 +364,7 @@ struct Additions<'a> {
     sheets: &'a mut Sheets,
     labels: &'a [Label],
     modes: trial::Modes,
+    remaining: u8,
 }
 
 impl Additions<'_> {
@@ -408,10 +414,13 @@ impl Additions<'_> {
         if group.is_empty() {
             return true;
         }
-        if core.items.len() + group.len() > SemanticLimits::default().max_operations() {
+        if self.remaining == 0
+            || core.items.len() + group.len() > SemanticLimits::default().max_operations()
+        {
             self.omit(group);
             return false;
         }
+        self.remaining -= 1;
         let at = if names {
             // Put global definitions before their first possible use.
             // Scoped definitions also need their owning sheet.

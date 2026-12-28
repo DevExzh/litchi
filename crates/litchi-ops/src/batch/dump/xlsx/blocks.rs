@@ -15,7 +15,9 @@ fn cell(path: Option<&str>) -> Option<(&str, &str)> {
 /// any change of order before publication.
 pub(super) fn prepare(out: &mut Out, extra: usize) -> bool {
     if out.items.len() + extra <= SemanticLimits::default().max_operations()
-        && (!order::near_limit(&out.items, true) || trial::accepts(out.format, &out.items))
+        && (extra != 0
+            || !order::near_limit(&out.items, true)
+            || trial::accepts(out.format, &out.items))
     {
         return false;
     }
@@ -118,14 +120,27 @@ pub(super) fn empty(item: &BatchItem<'_>) -> bool {
 // one cell across blocks or move it past a non-row command.
 #[cold]
 pub(super) fn pack(out: &mut Out) {
+    pack_tagged(out, &mut Vec::new());
+}
+
+/// The complete plan can already have been ordered. Preserve the labels
+/// of the non-cell commands when packing that plan for a retry.
+pub(super) fn pack_tagged(out: &mut Out, tags: &mut Vec<u32>) {
+    let tracked = !tags.is_empty();
+    let mut old = std::mem::take(tags).into_iter();
     let mut blocks: Vec<BatchItem<'static>> = Vec::new();
     let limits = SemanticLimits::default();
     let mut remaining = 0;
     let mut targets = 0;
     for item in std::mem::take(&mut out.items) {
+        let tag = old.next().unwrap_or_default();
         let Some((sheet, at)) = cell(item.path.as_deref()) else {
             if item.path.as_deref().and_then(row_sheet).is_none() {
                 out.items.append(&mut blocks);
+            }
+            if tracked {
+                tags.resize(out.items.len(), 0);
+                tags.push(tag);
             }
             out.items.push(item);
             continue;
@@ -157,6 +172,9 @@ pub(super) fn pack(out: &mut Out) {
         remaining = remaining.saturating_sub(cost);
     }
     out.items.append(&mut blocks);
+    if tracked {
+        tags.resize(out.items.len(), 0);
+    }
 }
 
 #[cfg(test)]
@@ -190,7 +208,6 @@ fn dependency_ranks_precede_unreferenced_items_and_rule_updates() {
         &mut labels,
         &[false, true, true],
         &["SALES".to_owned()].into(),
-        false,
     );
     assert!(ranks[1] < ranks[2] && ranks[2] < ranks[0]);
     assert!(ranks[4] < ranks[3] && ranks[3] < ranks[5] && ranks[5] < ranks[6]);
@@ -300,4 +317,28 @@ fn a_replayable_scalar_run_keeps_its_command_boundaries() {
     assert!(order::near_limit(&out.items, true));
     assert!(!prepare(&mut out, 0));
     assert_eq!(out.items.len(), 80);
+}
+
+#[cfg(test)]
+#[test]
+fn a_plan_with_additions_only_needs_the_combined_trial() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    for row in 1..=80 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new()
+                .with(Key::wire("font.bold"), true)
+                .with(Key::wire("value"), "X".repeat(6_000)),
+        );
+    }
+    assert!(order::near_limit(&out.items, true));
+    trial::REPLAYS.set(0);
+    assert!(!prepare(&mut out, 1));
+    assert_eq!(trial::REPLAYS.get(), 0);
+    out.set("/sheet[1]", Props::new().with(Key::wire("zoom"), 125));
+    let mut tags = vec![0; out.items.len()];
+    *tags.last_mut().unwrap() = 1;
+    pack_tagged(&mut out, &mut tags);
+    assert_eq!(tags, [0, 1]);
+    assert_eq!(count(&out.items[0]), 80);
 }

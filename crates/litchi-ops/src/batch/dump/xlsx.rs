@@ -654,17 +654,17 @@ impl Sheets {
                     &referenced_tables,
                 );
             } else {
-                if compact {
-                    blocks::separate_styles(out, &mut tags, &mut labels);
+                if !compact {
+                    blocks::pack_tagged(out, &mut tags);
+                    if trial::accepts(out.format, &out.items) {
+                        self.skipped.emit(out);
+                        book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
+                        return;
+                    }
                 }
-                let (ranks, by_rank) = rank(
-                    &out.items,
-                    tags,
-                    &mut labels,
-                    &used,
-                    &referenced_tables,
-                    compact,
-                );
+                blocks::separate_styles(out, &mut tags, &mut labels);
+                let (ranks, by_rank) =
+                    rank(&out.items, tags, &mut labels, &used, &referenced_tables);
                 plan::Plan {
                     labels: &labels,
                     by_rank: &by_rank,
@@ -766,7 +766,6 @@ fn rank(
     labels: &mut Vec<Label>,
     used: &[bool],
     tables: &std::collections::HashSet<String>,
-    compact: bool,
 ) -> (Vec<u32>, Vec<usize>) {
     for (item, tag) in items.iter().zip(&mut tags) {
         if *tag != 0 {
@@ -779,10 +778,10 @@ fn rank(
             .unwrap_or_default();
         let what = match item.kind.as_deref() {
             Some("cells") => CELLS,
-            Some("sheet") if compact => "sheets",
+            Some("sheet") => "sheets",
             Some("hyperlink") => "hyperlinks",
             None if blocks::empty(item) => CACHES,
-            _ if compact && sheet_number(path).is_some_and(|n| n > 1) => unlabelled(item),
+            _ if sheet_number(path).is_some_and(|n| n > 1) => unlabelled(item),
             _ => continue,
         };
         labels.push(Label {
