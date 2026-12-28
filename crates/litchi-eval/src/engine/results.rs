@@ -5,6 +5,8 @@ use litchi_core::sheet::CellValue::{self, Bool, Empty, Float, Int};
 use super::{evaluate_expression, test_helpers::TestEngine};
 use crate::parser::parse_expression;
 
+mod numeric_text;
+
 fn text(s: &str) -> CellValue {
     CellValue::String(s.into())
 }

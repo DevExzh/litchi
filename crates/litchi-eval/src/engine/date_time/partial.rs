@@ -17,10 +17,11 @@ impl MonthDay {
                 .then(|| s.parse::<i8>().ok())
                 .flatten()
         };
-        let (month, day) = if let Some(n) = day(second) {
-            (day(first).or_else(|| month(first))?, n)
-        } else {
-            (month(second)?, day(first)?)
+        let (month, day) = match (day(first), day(second)) {
+            (Some(m), Some(d)) if !text.contains(' ') => (m, d),
+            (None, Some(d)) => (month(first)?, d),
+            (Some(d), None) => (month(second)?, d),
+            _ => return None,
         };
         Date::new(2000, month, day)?;
         Some(Self(month, day))
