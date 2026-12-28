@@ -683,6 +683,10 @@ struct FormulaDecoder<'a> {
     /// Each operand starts in `text`, bottom of the stack first.
     operands: Vec<Operand>,
     project: bool,
+    // Only ordinary worksheet expressions can be replayed without consulting
+    // the new workbook. Classify tokens as they are already decoded.
+    local: bool,
+    first_name: Option<std::num::NonZeroU32>,
     /// Scratch space an operator assembles its result in.
     scratch: String,
     name_x_operands: Vec<usize>,
@@ -748,6 +752,8 @@ impl<'a> FormulaDecoder<'a> {
             base: 0,
             operands: Vec::new(),
             project: false,
+            local: true,
+            first_name: None,
             scratch: String::new(),
             name_x_operands: Vec::new(),
             context,
@@ -801,7 +807,14 @@ impl<'a> FormulaDecoder<'a> {
         if self.text.len() > MAX_RENDERED_FORMULA_BYTES {
             return None;
         }
-        Some(self.operands.pop()?.finish(&self.text))
+        // Below the text parser's recursion limit even a stream made
+        // entirely of single-byte operators fits. Check longer inputs.
+        let local = self.local && self.data.len() < 256 && self.text.len() <= 8192;
+        Some(
+            self.operands
+                .pop()?
+                .finish(&self.text, local, self.first_name),
+        )
     }
 
     /// The native spelling of a cell formula alone.
@@ -999,6 +1012,7 @@ impl<'a> FormulaDecoder<'a> {
 
     fn decode_classified(&mut self, opcode: u8) -> Result<(), ()> {
         let base = (opcode & 0x1f) | 0x20;
+        self.local &= matches!(base, 0x21..=0x25 | 0x2c | 0x2d);
         match base {
             // Operands without an address: an array constant, whose values
             // follow the tokens, and `#REF!` for a deleted cell or area.
@@ -1021,22 +1035,26 @@ impl<'a> FormulaDecoder<'a> {
             0x21 => {
                 let index = self.u16()?;
                 let metadata = function_metadata(index).ok_or(())?;
+                self.local &= !metadata.macro_only;
                 self.function(metadata.name, metadata.fixed_arity().ok_or(())?)
             },
             0x22 => {
                 let args = self.byte()? as usize;
                 let raw_index = self.u16()?;
                 if raw_index == 255 {
+                    self.local = false;
                     return self.external_function(args);
                 }
                 const COMMAND_EQUIVALENT_BIT: u16 = 0x8000;
                 let index = raw_index & !COMMAND_EQUIVALENT_BIT;
                 if raw_index & COMMAND_EQUIVALENT_BIT != 0 {
+                    self.local = false;
                     let name = command_function_name(index).ok_or(())?;
                     return self.function(name, args);
                 }
                 self.indirect |= index == 148;
                 let metadata = function_metadata(index).ok_or(())?;
+                self.local &= !metadata.macro_only;
                 if !metadata.accepts_arity(args) {
                     return Err(());
                 }
@@ -1055,6 +1073,10 @@ impl<'a> FormulaDecoder<'a> {
                     .context
                     .and_then(|context| context.defined_name(index))
                     .ok_or(())?;
+                if self.local && !name.kind.function {
+                    self.first_name = std::num::NonZeroU32::new(index);
+                }
+                self.local = false;
                 if name.kind.function {
                     self.name_x_operands.try_reserve(1).map_err(|_| ())?;
                     self.name_x_operands.push(self.operands.len());
@@ -1269,6 +1291,10 @@ impl<'a> FormulaDecoder<'a> {
 
     /// `(left operator right)` from the top two operands.
     fn binary(&mut self, op: BinaryOp) -> Result<(), ()> {
+        // These operators need the writer to verify both operands are references.
+        if matches!(op, BinaryOp::Range | BinaryOp::Union | BinaryOp::Intersect) {
+            self.local = false;
+        }
         let operator = op.text();
         // The result occupies the left operand's slot. Neither input
         // remains a callable external name after the operation.

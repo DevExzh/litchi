@@ -34,11 +34,17 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
     };
     let names = reader.defined_names();
     let tabs = reader.sheets();
-    let mut declared = vec![None; names.len()];
-    if out.xls_runs.formulas {
-        let mut replay = FormulaReplay::new(tabs, names);
+    let mut plan = out
+        .xls_runs
+        .formulas
+        .then(|| FormulaReplay::new(tabs, names));
+    if let Some(replay) = &mut plan {
         let start = out.items.len();
-        let mut remaining = None;
+        // Once there is no room for a declaration, estimating the history
+        // of every cell cannot change the decision.
+        let mut remaining = (start
+            >= crate::transaction::SemanticLimits::default().max_operations())
+        .then_some((0, 0, 0));
         let mut fallback = Vec::new();
         for (i, item) in out.items.iter().enumerate() {
             let Some(formula) = item
@@ -61,22 +67,19 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
                 continue;
             };
             let accepted = replay.accepts(sheet, formula, cell, &mut |n| {
-                *declared[n].get_or_insert_with(|| {
-                    let (slots, budget, size) = remaining.get_or_insert_with(|| {
-                        replay_cost::remaining(&out.items, source, 0, &mut out.xls_runs.estimate)
-                    });
-                    let name = &names[n];
-                    let growth = 512
-                        + 8 * name.formula.as_ref().map_or(0, String::len)
-                        + 2 * name.name.len();
-                    let cost = 2 * *size + 2 * start * growth;
-                    if *slots == 0 || *budget < cost || name.hidden || !name.can_recreate(tabs) {
-                        return false;
-                    }
-                    *slots -= 1;
-                    *budget -= cost;
-                    true
-                })
+                let (slots, budget, size) = remaining.get_or_insert_with(|| {
+                    replay_cost::remaining(&out.items, source, 0, &mut out.xls_runs.estimate)
+                });
+                let name = &names[n];
+                let growth =
+                    512 + 8 * name.formula.as_ref().map_or(0, String::len) + 2 * name.name.len();
+                let cost = 2 * *size + 2 * start * growth;
+                if *slots == 0 || *budget < cost || name.hidden || !name.can_recreate(tabs) {
+                    return false;
+                }
+                *slots -= 1;
+                *budget -= cost;
+                true
             });
             if !accepted {
                 fallback.push((i, cache(cell.value())));
@@ -89,7 +92,7 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
             }
         }
         for (i, name) in names.iter().enumerate() {
-            if declared[i] != Some(true) {
+            if !replay.declared(i) {
                 continue;
             }
             let formula = name
@@ -135,7 +138,8 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, book: &Xls, source: usize) {
             .iter()
             .enumerate()
             .filter(|(i, n)| {
-                matches!(n.kind, litchi_xls::DefinedNameKind::User) && declared[*i] != Some(true)
+                matches!(n.kind, litchi_xls::DefinedNameKind::User)
+                    && plan.as_ref().is_none_or(|replay| !replay.declared(*i))
             })
             .map(|(_, n)| n.name.as_str()),
     );

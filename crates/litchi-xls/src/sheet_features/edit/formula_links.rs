@@ -520,7 +520,10 @@ fn parse_cell(expression: &str) -> Result<CellFormula> {
 
 /// Checks formulas against a fresh workbook's sheet and name directories.
 /// Only declarations accepted by the caller can be used in a cell.
-pub struct FormulaReplay(CellLinks);
+pub struct FormulaReplay {
+    links: CellLinks,
+    declared: Vec<Option<bool>>,
+}
 
 impl FormulaReplay {
     /// The original order determines the indices passed to the name check.
@@ -534,10 +537,19 @@ impl FormulaReplay {
         }
         let mut links = CellLinks::new(source);
         links.required = Some(Vec::new());
-        Self(links)
+        Self {
+            links,
+            declared: vec![None; names.len()],
+        }
+    }
+
+    /// Whether this replay has reserved the declaration at this ordinal.
+    pub fn declared(&self, ordinal: usize) -> bool {
+        self.declared.get(ordinal) == Some(&Some(true))
     }
 
     /// Check whether a formula can be set independently at the given tab.
+    /// The callback reserves each declaration at most once for this replay.
     /// On failure, the caller can retain the cached result instead.
     pub fn accepts(
         &mut self,
@@ -546,12 +558,27 @@ impl FormulaReplay {
         cell: &crate::Cell,
         available: &mut dyn FnMut(usize) -> bool,
     ) -> bool {
+        if !cell.is_array_formula()
+            && let Some(r) = cell.rendered_formula()
+            && r.display() == formula
+        {
+            if r.local {
+                return true;
+            }
+            // A shared template can use the same omitted name in thousands
+            // of cells. Only the first operand is safe to test ahead of time.
+            if let Some(n) = r.first_name
+                && self.declared.get(n.get() as usize - 1) == Some(&Some(false))
+            {
+                return false;
+            }
+        }
         let expr = match parse_cell(formula) {
             Ok(CellFormula::Standalone(_)) => return true,
             Ok(CellFormula::Linked(expr)) if !cell.is_array_formula() => expr,
             _ => return false,
         };
-        let links = &mut self.0;
+        let links = &mut self.links;
         let lengths = (
             links.future.len(),
             links.add_ins.len(),
@@ -563,7 +590,11 @@ impl FormulaReplay {
         }
         if links.encode(sheet, expr).is_ok()
             && original_names_match(links, cell)
-            && links.required.iter().flatten().copied().all(available)
+            && links
+                .required
+                .iter()
+                .flatten()
+                .all(|&n| *self.declared[n].get_or_insert_with(|| available(n)))
         {
             return true;
         }
@@ -576,7 +607,7 @@ impl FormulaReplay {
 
     /// Whether a reference needs the sheet catalog before the cells.
     pub fn references_sheets(&self) -> bool {
-        self.0.xti.iter().any(|entry| entry[1] != 0xfffe)
+        self.links.xti.iter().any(|entry| entry[1] != 0xfffe)
     }
 }
 

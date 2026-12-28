@@ -371,6 +371,13 @@ impl Cell {
         self.formula_metadata()?.array_owner()
     }
 
+    /// Whether the stored tokens describe a standalone worksheet formula
+    /// that can be replayed without consulting the workbook tables.
+    #[must_use]
+    pub fn is_standalone_formula(&self) -> bool {
+        !self.is_array_formula() && self.rendered_formula().is_some_and(|r| r.local)
+    }
+
     /// Formula with native literal spelling and written grouping, without the leading equals sign.
     #[must_use]
     pub fn display_formula(&self) -> Option<&str> {

@@ -2556,6 +2556,9 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
         } else {
             let warnings = out.warnings.len();
             let (kind, formula, builtin) = source.dump_content();
+            if formula.is_some() && !source.standalone_formula() {
+                out.xls_runs.formulas = true;
+            }
             let format = source.dump_format(&mut out.omitted_cell_styles);
             let mut props =
                 out.props_from(cell, ElementKind::Cell, Command::Set, EXCLUDE, Some(format))?;
@@ -2682,10 +2685,6 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         false
     });
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
-        #[cfg(feature = "xls")]
-        if separate {
-            out.xls_runs.formulas = true;
-        }
         content.push(crate::Key::wire("formula"), formula);
     } else if let Some(runs) = xlsb_runs {
         content.push(crate::Key::wire("runs"), runs);
