@@ -144,26 +144,16 @@ pub(crate) fn eval_geomean(
     }
 
     let mut numbers = Vec::new();
-    for arg in args {
-        let res = for_each_value_in_expr(ctx, current_sheet, arg, |val| {
-            if let Some(n) = to_number(val) {
-                if n <= 0.0 {
-                    return Err(SheetError::refused(
-                        RefusalKind::InvalidValue,
-                        "evaluate",
-                        "the function requires positive numbers",
-                    ));
-                }
-                numbers.push(n);
-            }
-            Ok(())
-        });
-
-        if res.is_err() {
-            return Ok(CellValue::Error("#NUM!".to_string()));
-        }
+    if let Some(error) =
+        crate::engine::aggregate::sum::for_each_number(ctx, current_sheet, args, |n| {
+            numbers.push(n)
+        })?
+    {
+        return Ok(error);
     }
-
+    if numbers.iter().any(|n| *n <= 0.0) {
+        return Ok(CellValue::Error("#NUM!".into()));
+    }
     if numbers.is_empty() {
         return Ok(CellValue::Error("#NUM!".to_string()));
     }
@@ -189,28 +179,18 @@ pub(crate) fn eval_harmean(
     }
 
     let mut numbers = Vec::new();
-    for arg in args {
-        let res = for_each_value_in_expr(ctx, current_sheet, arg, |val| {
-            if let Some(n) = to_number(val) {
-                if n <= 0.0 {
-                    return Err(SheetError::refused(
-                        RefusalKind::InvalidValue,
-                        "evaluate",
-                        "the function requires positive numbers",
-                    ));
-                }
-                numbers.push(n);
-            }
-            Ok(())
-        });
-
-        if res.is_err() {
-            return Ok(CellValue::Error("#NUM!".to_string()));
-        }
+    if let Some(error) =
+        crate::engine::aggregate::sum::for_each_number(ctx, current_sheet, args, |n| {
+            numbers.push(n)
+        })?
+    {
+        return Ok(error);
     }
-
+    if numbers.iter().any(|n| *n <= 0.0) {
+        return Ok(CellValue::Error("#NUM!".into()));
+    }
     if numbers.is_empty() {
-        return Ok(CellValue::Error("#NUM!".to_string()));
+        return Ok(CellValue::Error("#N/A".to_string()));
     }
 
     let mut sum_inv = 0.0;

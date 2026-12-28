@@ -83,12 +83,7 @@ pub(crate) fn eval_dollar(
 
     let rounded = round_to_decimal_places(number, decimals);
     let display_decimals = decimals.max(0) as usize;
-    // DOLLAR follows the workbook's regional currency. Both UK and
-    // US English use the same decimal and thousands separators.
-    let symbol = match ctx.current_country_code() {
-        Some(44) => "£",
-        _ => "$",
-    };
+    let symbol = crate::engine::bin_op::NumberContext::from(ctx).currency();
     let text = format_currency_text(rounded, display_decimals, symbol);
     Ok(CellValue::String(text))
 }
@@ -178,12 +173,21 @@ pub(crate) fn eval_text(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     let value = match value {
         CellValue::Empty => CellValue::Int(0),
         CellValue::Error(_) => return Ok(value),
-        CellValue::String(ref text) if !format_text.contains('@') => {
-            crate::engine::date_time::serial_from_text(text, ctx.is_1904_date_system())
-                .map(CellValue::DateTime)
+        CellValue::String(ref text) if format_text == "@" || !format_text.contains('@') => {
+            crate::engine::bin_op::numeric_text(text, ctx.into())?
+                .map(|n| {
+                    // Under @, a fraction below one has nine decimal
+                    // places available after the leading "0.".
+                    if format_text == "@" && (1e-9..1.0).contains(&n) {
+                        CellValue::Float(round_to_decimal_places(n, 9))
+                    } else {
+                        CellValue::DateTime(n)
+                    }
+                })
                 .unwrap_or(value)
         },
-        CellValue::Bool(_) | CellValue::Formula { .. } => {
+        CellValue::Bool(_) => return Ok(CellValue::String(to_text(&value))),
+        CellValue::Formula { .. } => {
             return Ok(CellValue::Error("#VALUE!".into()));
         },
         value => value,

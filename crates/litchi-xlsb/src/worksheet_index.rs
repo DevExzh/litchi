@@ -74,6 +74,20 @@ pub(crate) fn maintain(
     Ok(())
 }
 
+/// Check that the binary index of a worksheet, if there is one, fits its cells.
+pub(crate) fn verify(package: &OpcPackage, worksheet: &PackURI) -> Result<()> {
+    let Some(index) = find_index_target(package, worksheet)? else {
+        return Ok(());
+    };
+    let index = package.get_part(&index)?;
+    require_index_part(index)?;
+    binary_index::verify(
+        index.blob(),
+        package.get_part(worksheet)?.blob(),
+        Limits::publication_default(),
+    )
+}
+
 pub(crate) fn find_index_target(
     package: &OpcPackage,
     worksheet: &PackURI,

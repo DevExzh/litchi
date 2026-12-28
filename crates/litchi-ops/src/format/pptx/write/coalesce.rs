@@ -734,6 +734,15 @@ fn shape_plan(
     if let Ok(Some(plan)) = &mut ordinary
         && let Some(format) = &mut plan.format
     {
+        // A merged border may be refused. Keep the caller's key available
+        // for warning mode, which retries the other cell properties.
+        if !format.values.borders.is_empty()
+            && let Some(node) = cached_cell(file, path, scene_cache)
+            && let super::super::node::Item::Cell(cell) = node.item()
+            && cell.merge_markers()?[..2].iter().any(Option::is_some)
+        {
+            return Ok(None);
+        }
         format.values.include_paragraph_mark = request.include_paragraph_mark;
     }
     if !super::reapply::candidate(target, props) {

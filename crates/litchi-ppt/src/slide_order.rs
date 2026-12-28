@@ -7500,8 +7500,8 @@ fn sound_remaps(
         unique_record_owner(donor.document.record(), crate::RecordType::SoundCollection)?;
     let target_owner =
         unique_record_owner(target.document.record(), crate::RecordType::SoundCollection)?;
-    let donor_sounds = crate::sound_collection::Collection::parse(donor_owner)?;
-    let target_sounds = crate::sound_collection::Collection::parse(target_owner)?;
+    let donor_sounds = crate::sound_collection::Collection::inventory(donor_owner)?;
+    let target_sounds = crate::sound_collection::Collection::inventory(target_owner)?;
     references
         .iter()
         .map(|source_id| {
@@ -7510,6 +7510,7 @@ fn sound_remaps(
                     "PPT slide references missing donor sound {source_id}"
                 ))
             })?;
+            source.check_signature()?;
             let target_id = target_sounds
                 .sounds
                 .iter()

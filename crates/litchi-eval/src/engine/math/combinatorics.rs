@@ -59,60 +59,57 @@ pub(crate) fn eval_lcm(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> 
             "LCM expects at least 1 argument".to_string(),
         ));
     }
-    let mut result: Option<u128> = None;
-    let mut invalid: Option<CellValue> = None;
+    let mut result = None;
+    let mut invalid = None;
+    let mut domain_error = false;
+    let numbers = ctx.into();
+    const LIMIT: u128 = 1 << 53;
     for arg in args {
+        let mut cells = 0;
+        let mut blank = false;
         for_each_value_in_expr(ctx, current_sheet, arg, |value| {
+            cells += 1;
             if invalid.is_some() {
                 return Ok(());
             }
-            let number = match to_number(value) {
-                Some(n) => n,
-                None => return Ok(()),
-            };
-            if number < 0.0 {
-                invalid = Some(CellValue::Error("#NUM!".to_string()));
-                return Ok(());
-            }
-            let int_value = match to_int_if_whole(number) {
-                Some(v) => v as u128,
-                None => {
-                    invalid = Some(CellValue::Error(
-                        "LCM arguments must be integers".to_string(),
-                    ));
+            let n = match value {
+                CellValue::Empty => {
+                    blank = true;
                     return Ok(());
                 },
+                CellValue::String(s) => crate::engine::bin_op::numeric_text(s, numbers)?,
+                _ => to_number(value),
             };
-            if int_value == 0 {
-                result = Some(0);
+            let Some(n) = n else {
+                invalid = Some(match value {
+                    CellValue::Error(_) => value.clone(),
+                    _ => CellValue::Error("#VALUE!".into()),
+                });
                 return Ok(());
+            };
+            // Excel validates all arguments before reporting a numeric error.
+            if !(0.0..=LIMIT as f64).contains(&n) {
+                domain_error = true;
+            } else if !domain_error {
+                let multiple = lcm_u128(result.unwrap_or(1), n as u128);
+                domain_error = multiple > LIMIT;
+                result = Some(multiple);
             }
-            result = Some(match result {
-                Some(0) => 0,
-                Some(current) => lcm_u128(current, int_value),
-                None => int_value,
-            });
             Ok(())
         })?;
-        if invalid.is_some() {
-            break;
+        if let Some(error) = invalid {
+            return Ok(error);
+        }
+        // A single blank argument is omitted. A blank inside a range is zero.
+        if cells > 1 && blank {
+            result = Some(0);
         }
     }
-    if let Some(err) = invalid {
-        return Ok(err);
-    }
-    match result {
-        Some(value) => {
-            if value > i64::MAX as u128 {
-                Ok(CellValue::Float(value as f64))
-            } else {
-                Ok(CellValue::Int(value as i64))
-            }
-        },
-        None => Ok(CellValue::Error(
-            "LCM received no numeric arguments".to_string(),
-        )),
-    }
+    Ok(match result {
+        _ if domain_error => CellValue::Error("#NUM!".into()),
+        Some(n) => CellValue::Int(n as i64),
+        None => CellValue::Error("#VALUE!".into()),
+    })
 }
 
 pub(crate) fn eval_fact(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
@@ -514,6 +511,19 @@ mod tests {
         let args = vec![num_expr(4.0), num_expr(6.0)];
         let result = eval_lcm(ctx, "Sheet1", &args).unwrap();
         assert_eq!(result, CellValue::Int(12));
+        // A blank cell counts as 0 only in an area of several cells.
+        engine.set_cell("Sheet1", 1, 1, CellValue::Int(6));
+        for (first, last, want) in [(1, 1, 12), (1, 2, 0), (2, 2, 4)] {
+            let area = Expr::Range(crate::parser::ast::RangeRef {
+                sheet: "Sheet1".to_string(),
+                start_row: first,
+                start_col: 1,
+                end_row: last,
+                end_col: 1,
+            });
+            let result = eval_lcm(ctx, "Sheet1", &[num_expr(4.0), area]).unwrap();
+            assert_eq!(result, CellValue::Int(want));
+        }
     }
 
     #[test]

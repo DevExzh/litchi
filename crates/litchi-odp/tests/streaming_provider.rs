@@ -243,18 +243,18 @@ fn assert_geometry(xml: &str, specs: &[Spec]) {
             usize::from(title.is_some())
         );
         assert_eq!(
-            page.matches("presentation:class=\"object\"").count(),
+            page.matches("presentation:class=\"outline\"").count(),
             usize::from(!body.is_empty())
         );
         if title.is_some() {
             assert!(page.contains(
-                "draw:style-name=\"gr1\" draw:text-style-name=\"P1\" draw:layer=\"layout\" presentation:class=\"title\" svg:width=\"25.199cm\" svg:height=\"3.506cm\" svg:x=\"1.4cm\" svg:y=\"0.962cm\""
+                "presentation:style-name=\"Default-title\" draw:text-style-name=\"P1\" draw:layer=\"layout\" presentation:class=\"title\" svg:width=\"25.199cm\" svg:height=\"3.506cm\" svg:x=\"1.4cm\" svg:y=\"0.962cm\""
             ));
         }
         if !body.is_empty() {
             let y = if title.is_some() { "5.0cm" } else { "2.0cm" };
             assert!(page.contains(&format!(
-                "draw:style-name=\"gr2\" draw:text-style-name=\"P2\" draw:layer=\"layout\" presentation:class=\"object\" svg:width=\"25.199cm\" svg:height=\"10cm\" svg:x=\"1.4cm\" svg:y=\"{y}\""
+                "presentation:style-name=\"Default-outline1\" draw:text-style-name=\"P2\" draw:layer=\"layout\" presentation:class=\"outline\" svg:width=\"25.199cm\" svg:height=\"10cm\" svg:x=\"1.4cm\" svg:y=\"{y}\""
             )));
         }
         assert!(!page.contains("draw:rect"));

@@ -8,6 +8,7 @@
 pub mod chart;
 #[doc(hidden)]
 pub mod edit;
+pub mod grid;
 pub mod objects;
 pub mod shape;
 pub mod vml;
