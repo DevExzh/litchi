@@ -13,7 +13,7 @@ fn spellings_share_bytes_on_add_set_and_replay() {
         {"command":"add","parent":"/body","type":"table","props":{"rows":2,"cols":2,"style":"TableGrid","border.horizontal":"single;8;224488"}},
         {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"text":"Cell","align":"center","font":"Arial","size":"14pt"}},
         {"command":"add","parent":"/numbering","type":"abstractNum","props":{"id":42,"level0.format":"decimal","level0.text":"%1.","level0.justification":"left"}},
-        {"command":"set","path":"/numbering/abstractNum[@id=42]/level[1]","props":{"lvlText":"%1)","format":"lowerLetter"}},
+        {"command":"set","path":"/numbering/abstractNum[@id=42]/level[1]","props":{"lvlText":"Step %2)","format":"lowerLetter"}},
         {"command":"set","path":"/section[1]","props":{"columns":2,"columnSpace":"12pt"}}
     ]"#;
     let mut aliases = canonical.to_string();
@@ -78,11 +78,20 @@ fn spellings_share_bytes_on_add_set_and_replay() {
         ] {
             assert_eq!(saved.query(filter).unwrap().count(), 1, "{filter}");
         }
-        let matches = saved.query("level[numFmt=lowerLetter]").unwrap().count();
-        assert!(matches > 0);
+        // Native level indices under [@id] start at zero.
+        for (index, label) in [(0, "%1."), (1, "Step %2)")] {
+            let path = format!("/numbering/abstractNum[@id=42]/level[{index}]");
+            assert_eq!(
+                layout_value(&saved, &path, "lvlText").as_deref(),
+                Some(label)
+            );
+        }
         assert_eq!(
-            matches,
-            saved.query("level[format=lowerLetter]").unwrap().count()
+            saved
+                .query(r#"level[numFmt=lowerLetter][text="Step %2)"]"#)
+                .unwrap()
+                .count(),
+            1
         );
         let dump = saved.dump().unwrap();
         let blank = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
