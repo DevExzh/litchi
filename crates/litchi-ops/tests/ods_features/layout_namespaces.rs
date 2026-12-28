@@ -172,3 +172,22 @@ fn removing_a_validation_keeps_another_sheets_aliased_binding() {
 
 #[path = "layout_namespaces/validations.rs"]
 mod validations;
+
+#[test]
+fn an_existing_filter_keeps_its_range_and_name_under_a_rebinding() {
+    let xml = format!(
+        r#"<o:document-content xmlns:o="{OFFICENS}" xmlns:t="{TABLENS}" xmlns:table="urn:other" o:version="1.3"><o:body><o:spreadsheet>
+<t:table t:name="S"><t:table-row><t:table-cell/></t:table-row></t:table>
+<t:database-ranges><t:database-range t:name="Sales" t:display-filter-buttons="true" t:target-range-address="S.A1:S.D6" table:target-range-address='keep'/></t:database-ranges>
+</o:spreadsheet></o:body></o:document-content>"#
+    );
+    let file = packed(&xml).must();
+    let path = "/S/autofilter";
+    assert_eq!(super::prop(&file, path, "range").as_deref(), Some("A1:D6"));
+    let file = file.set(path, props! {Key::wire("range")=>"A1:B3"}).must();
+    let xml = part(&file, "content.xml");
+    check(&xml);
+    assert_eq!(xml.matches(":database-range ").count(), 1);
+    assert!(xml.contains(r#"t:name="Sales""#) && xml.contains("table:target-range-address='keep'"));
+    assert_eq!(super::prop(&file, path, "range").as_deref(), Some("A1:B3"));
+}

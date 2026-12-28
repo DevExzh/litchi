@@ -658,14 +658,14 @@ fn read_spans(
     // The auto-filter: a database range with filter buttons on this sheet.
     for container in descendants_of(spans, OFFICE, "spreadsheet", TABLE, "database-ranges") {
         for range in children(spans, container, TABLE, "database-range") {
-            let span = &spans[range];
             if !matches!(
-                attribute(xml, span, b"table:display-filter-buttons")?.as_deref(),
+                attributes::field(xml, spans, range, "table:display-filter-buttons")?.as_deref(),
                 Some("true" | "1")
             ) {
                 continue;
             }
-            let Some(target) = attribute(xml, span, b"table:target-range-address")? else {
+            let Some(target) = attributes::field(xml, spans, range, "table:target-range-address")?
+            else {
                 continue;
             };
             let Some((Some(owner), rect)) = parse_address(&target) else {
@@ -673,7 +673,7 @@ fn read_spans(
             };
             if owner == sheet {
                 out.auto_filter = Some(AutoFilter {
-                    name: attribute(xml, span, b"table:name")?.unwrap_or_default(),
+                    name: attributes::field(xml, spans, range, "table:name")?.unwrap_or_default(),
                     range: rect,
                 });
             }
@@ -2372,8 +2372,7 @@ fn auto_filter_span(
     if let Some(container) = container {
         for index in children(spans, container, TABLE, "database-range") {
             count += 1;
-            let span = &spans[index];
-            let name = attribute(xml, span, b"table:name")?;
+            let name = attributes::field(xml, spans, index, "table:name")?;
             if let Some(n) = name
                 .as_deref()
                 .and_then(|s| s.strip_prefix("__Anonymous_Sheet_DB__"))
@@ -2382,14 +2381,14 @@ fn auto_filter_span(
                 largest = largest.max(n);
                 collision |= name.as_deref() == Some(anonymous.as_str());
             }
-            let owner = attribute(xml, span, b"table:target-range-address")?
+            let owner = attributes::field(xml, spans, index, "table:target-range-address")?
                 .and_then(|address| parse_address(&address))
                 .and_then(|(owner, _)| owner);
             if owner.as_deref() != Some(sheet) {
                 continue;
             }
             let buttons = matches!(
-                attribute(xml, span, b"table:display-filter-buttons")?.as_deref(),
+                attributes::field(xml, spans, index, "table:display-filter-buttons")?.as_deref(),
                 Some("true" | "1")
             );
             if buttons || name.as_deref() == Some(anonymous.as_str()) {
@@ -2446,12 +2445,14 @@ pub(crate) fn set_auto_filter(
             let tag = xml
                 .get(span.start..span.tag_end)
                 .ok_or_else(|| invalid_error("ODS database range tag is invalid"))?;
-            let tag = set_attr(
+            let mut scope = attributes::scope(&xml, &spans, index)?;
+            let tag = scope.set(
                 tag,
+                TABLE,
                 "table:target-range-address",
                 Some(&address(sheet, rect)),
             )?;
-            let tag = set_attr(&tag, "table:display-filter-buttons", Some("true"))?;
+            let tag = scope.set(&tag, TABLE, "table:display-filter-buttons", Some("true"))?;
             (span.start..span.tag_end, tag.into_bytes())
         },
         (Some(rect), None) => {
