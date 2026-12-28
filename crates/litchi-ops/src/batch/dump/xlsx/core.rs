@@ -132,6 +132,14 @@ fn interleave(items: &mut [Item], accept: impl FnOnce(&[Item]) -> bool) -> bool 
         {
             moved |= owner < sheet;
             owner
+        } else if item.kind.as_deref() == Some("hyperlink")
+            && let Some(owner) = item.parent.as_deref().and_then(sheet_number)
+        {
+            // Links follow the grid in the scalar projection. Moving
+            // them beside their own cells keeps later tabs out of each
+            // link snapshot. Preserve the order within each sheet.
+            moved |= owner < sheet;
+            owner
         } else if i < end {
             sheet
         } else {
@@ -725,4 +733,30 @@ fn a_failed_validation_tail_is_named_without_an_identical_trial() {
     assert_eq!(trial::REPLAYS.get(), 0);
     sheets.skipped.emit(&mut full);
     assert!(full.warnings[0].message().contains("first at /sheet[9]/B2"));
+}
+
+#[cfg(test)]
+#[test]
+fn a_link_can_share_its_owners_earlier_slot() {
+    use super::super::ElementKind;
+    use crate::Props;
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    out.set("/sheet[1]/A1", Props::new().with(Key::wire("value"), 1));
+    out.add(
+        "/",
+        ElementKind::Sheet,
+        Props::from_wire([("name", "Second")]),
+    );
+    out.add(
+        "/sheet[1]",
+        ElementKind::Hyperlink,
+        Props::from_wire([("ref", "A1"), ("location", "Sheet1!B2")]),
+    );
+    let original = out.items.clone();
+    assert!(!interleave(&mut out.items, |_| false));
+    assert_eq!(out.items, original);
+    assert!(interleave(&mut out.items, |items| trial::accepts(
+        out.format, items
+    )));
+    assert_eq!(out.items[1], original[2]);
 }
