@@ -1,6 +1,7 @@
 //! RTF control-word vocabulary and specification dispatch.
 
 mod dispatch;
+mod formatting;
 mod model;
 mod repair;
 

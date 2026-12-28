@@ -10,11 +10,19 @@
 mod admission;
 mod comments;
 mod connector;
+mod fill;
+mod group;
+mod plan;
+pub(crate) use plan::plan_set;
+mod add;
+pub(crate) use add::add_with_limits;
 mod picture;
 use admission::admit;
 pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(crate) mod refresh;
+mod stack;
+pub(crate) use stack::{effective, move_to_with_limits};
 mod text;
 use text::format_story;
 
@@ -87,6 +95,8 @@ pub(crate) struct Plan {
 #[derive(Debug, Default)]
 struct Values {
     connector: Option<Box<connector::Request>>,
+    members: Option<String>,
+    ungroup: bool,
     comment: [Option<String>; 3],
     text: Option<String>,
     name: Option<String>,
@@ -100,6 +110,7 @@ struct Values {
     /// Character formatting (paragraphs and runs).
     format: TextPropertyUpdate,
     reads_style: bool,
+    area: Option<Box<Change>>,
     graphic: Vec<(litchi_odf_common::drawing::GraphicAttribute, String)>,
     z_index: Option<u32>,
     placement: Option<Box<super::placement::Request>>,
@@ -401,346 +412,6 @@ fn plan_links(file: &Odp, nodes: &[Node<'_>], props: &Props<'_>) -> Result<Vec<C
     Ok(changes)
 }
 
-/// Plan a set on resolved nodes.
-pub(crate) fn plan_set(
-    nodes: &[Node<'_>],
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<Plan> {
-    let mut plan = Plan::default();
-    for node in nodes {
-        let mut values = admit(node.file(), Some(node), node.element(), props, limits)?;
-        if values.span.iter().any(Option::is_some) {
-            plan.separate = true;
-            super::table::merge(node, &values.span, nodes.len(), &mut plan)?;
-        }
-        if let Item::Object(object, Kind::Connector) = node.item() {
-            connector::set(node, object, &mut values, props, &mut plan)?;
-        }
-        if let Item::Object(object, kind) = node.item()
-            && (values.placement.is_some() || values.geometry.iter().any(Option::is_some))
-        {
-            plan.placement_read = Some(object.clone());
-            // The mirror of a picture belongs to its style.
-            values.reads_style |= values.placement.is_some() && *kind == Kind::Picture;
-        }
-        // Only direct positional sets join a pending run. A suppressed
-        // equal-value set still depends on the original style.
-        if values.reads_style && nodes.len() == 1 {
-            plan.style_read = match node.item() {
-                Item::Run(story, paragraph, _) | Item::Paragraph(story, paragraph) => {
-                    Some((story.clone(), Some(*paragraph)))
-                },
-                Item::Object(object, _) => Some((StoryRef::object(object.clone()), None)),
-                _ => node.own_story().map(|story| (story, None)),
-            };
-        }
-        plan_node(node, values, &mut plan, limits, props).map_err(|error| {
-            if error.property_wire() == Some("link")
-                && let Some((key, _)) = props
-                    .iter()
-                    .find(|(key, _)| key.as_str().eq_ignore_ascii_case("link"))
-            {
-                error.with_property_wire(key.as_str())
-            } else {
-                error
-            }
-        })?;
-        bound(
-            LimitKind::StagedBytes,
-            plan.staged,
-            limits.max_staged_bytes(),
-        )?;
-    }
-    Ok(plan)
-}
-
-/// Admit cell-only overrides before dropping any redundant ones. Legacy
-/// character writes keep their original repeated and covered cell semantics.
-fn prepare_cell(node: &Node<'_>, values: &mut Values, plan: &mut Plan) -> Result<()> {
-    let current = super::node::Props::new(node)?;
-    let (cell, style) = current
-        .cell()
-        .ok_or_else(|| unsupported_target("missing ODP cell"))?;
-    if cell.is_covered() || cell.is_repeated() {
-        return Err(unsupported_target(
-            "a covered or repeated ODP cell cannot be styled separately",
-        ));
-    }
-    if !values.format.is_empty()
-        && cell.story().paragraphs().is_empty()
-        && values.text.as_ref().is_none_or(String::is_empty)
-    {
-        return Err(unsupported_target(
-            "the ODP cell has no paragraph to format",
-        ));
-    }
-    if let Some(style) = style {
-        let count = values.table.len();
-        values
-            .table
-            .retain(|(k, v)| super::table::normalized(style, *k).as_ref() != Some(v));
-        plan.separate |= count != values.table.len();
-    }
-    if values.text.is_none() && (values.format.strike.is_some() || values.format.align.is_some()) {
-        plan.separate = true;
-        let same = |key, value| {
-            matches!(current.shared(node.file(), cell.story().paragraphs(), key),
-                    Some(crate::node::Value::Token(token)) if token == value)
-        };
-        if values
-            .format
-            .strike
-            .is_some_and(|v| same("strike", v.as_str()))
-        {
-            values.format.strike = None;
-        }
-        if values
-            .format
-            .align
-            .is_some_and(|v| same("align", v.as_str()))
-        {
-            values.format.align = None;
-        }
-    }
-    Ok(())
-}
-
-/// The scene changes one node's values make.
-fn plan_node(
-    node: &Node<'_>,
-    mut values: Values,
-    plan: &mut Plan,
-    limits: &SemanticLimits,
-    props: &Props<'_>,
-) -> Result<()> {
-    let text_len = values.text.as_ref().map_or(0, String::len);
-    plan.staged = plan.staged.saturating_add(text_len);
-    let style_cell = matches!(node.item(), Item::Cell(..))
-        && (!values.table.is_empty() || !values.format.is_empty());
-    if matches!(node.item(), Item::Cell(..))
-        && (!values.table.is_empty()
-            || values.format.align.is_some()
-            || values.format.strike.is_some())
-    {
-        prepare_cell(node, &mut values, plan)?;
-    }
-    if !values.table.is_empty() {
-        let target = match node.item() {
-            Item::Object(object, Kind::Table) => StoryRef::object(object.clone()),
-            _ => node
-                .own_story()
-                .ok_or_else(|| unsupported_target("missing ODP cell"))?,
-        };
-        for (attr, value) in &values.table {
-            use litchi_odp::scene::TableAttribute::{ColumnWidth, RowHeight};
-            plan.separate |= matches!(attr, ColumnWidth | RowHeight);
-            plan.staged = plan.staged.saturating_add(value.len());
-        }
-        plan.changes.push(Change::SetTableProperties {
-            target,
-            properties: values.table,
-        });
-    }
-    match node.item() {
-        Item::Slide(page) => {
-            if values.page != Default::default() {
-                plan.changes.push(Change::SetPageSettings {
-                    page: *page,
-                    settings: values.page,
-                });
-            }
-            if let Some(name) = values.name {
-                if super::parts::page_named(node.file(), &name).is_some_and(|owner| owner != *page)
-                    && node.scene().page(*page).and_then(|p| p.name()) != Some(name.as_str())
-                {
-                    return Err(Error::new(
-                        Code::InvalidArgument,
-                        "another ODP page already has this name",
-                    )
-                    .with_format(FileFormat::Odp)
-                    .with_property_wire("name"));
-                }
-                plan.changes.push(Change::SetPageName { page: *page, name });
-            }
-        },
-        Item::Object(object, kind) => {
-            super::placement::plan(
-                node,
-                object,
-                values.placement.as_deref(),
-                &mut values.geometry,
-                &mut values.graphic,
-                &mut plan.changes,
-            )?;
-            if let Some(link) = values.link {
-                plan.staged = plan.staged.saturating_add(link.len());
-                plan.changes
-                    .push(shape_click_change(node.file(), object, &link)?);
-            }
-            if let Some(alt) = values.alt {
-                plan.staged = plan.staged.saturating_add(alt.len());
-                plan.changes.push(Change::SetPictureAlt {
-                    object: object.clone(),
-                    alt,
-                });
-            }
-            if let Some(text) = values.text {
-                if *kind != Kind::Shape || node.own_story().is_none() {
-                    return Err(unsupported_target(
-                        "this ODP shape has no text story to replace",
-                    ));
-                }
-                plan.changes.push(Change::SetStoryText {
-                    story: StoryRef::object(object.clone()),
-                    text,
-                });
-            }
-            if !values.format.is_empty() {
-                let story = node
-                    .own_story()
-                    .filter(|_| *kind == Kind::Shape)
-                    .ok_or_else(|| {
-                        unsupported_target("this ODP shape has no text story to format")
-                    })?;
-                format_story(node, &story, None, &values.format, plan, props, limits)?;
-            }
-            if !values.graphic.is_empty() {
-                plan.changes.push(Change::SetGraphicProperties {
-                    object: object.clone(),
-                    properties: values.graphic,
-                });
-            }
-            if let Some(z) = values.z_index {
-                plan.changes.push(Change::SetAttribute {
-                    object: object.clone(),
-                    attribute: Attribute::ZIndex,
-                    value: Some(z.to_string()),
-                });
-            }
-            if let Some(name) = values.name {
-                plan.changes.push(Change::SetAttribute {
-                    object: object.clone(),
-                    attribute: Attribute::Name,
-                    value: Some(name),
-                });
-            }
-            for (attribute, value) in [
-                Attribute::X,
-                Attribute::Y,
-                Attribute::Width,
-                Attribute::Height,
-            ]
-            .into_iter()
-            .zip(values.geometry)
-            {
-                if let Some(value) = value {
-                    plan.changes.push(Change::SetAttribute {
-                        object: object.clone(),
-                        attribute,
-                        value: Some(value),
-                    });
-                }
-            }
-        },
-        Item::Paragraph(story, paragraph) => {
-            if let Some(text) = values.text {
-                plan.changes.push(Change::SetParagraphText {
-                    story: story.clone(),
-                    paragraph: *paragraph,
-                    text,
-                });
-            }
-            if !values.format.is_empty() {
-                format_story(
-                    node,
-                    story,
-                    Some(*paragraph),
-                    &values.format,
-                    plan,
-                    props,
-                    limits,
-                )?;
-            }
-        },
-        Item::Run(story, paragraph, run) => {
-            if let Some(text) = values.text {
-                plan.changes.push(Change::SetRunText {
-                    story: story.clone(),
-                    paragraph: *paragraph,
-                    run: *run,
-                    text,
-                });
-            }
-            if !values.format.is_empty() {
-                if let Some(item) = node
-                    .scene()
-                    .story(story)
-                    .and_then(|s| s.paragraphs().get(*paragraph))
-                    .and_then(|p| p.runs().get(*run))
-                    && item.kind() != litchi_odp::scene::RunKind::Link
-                    && item.has_nested_styles()
-                    && node.file().automatic_styles()?.nested_override(
-                        node.file().common_styles()?,
-                        item,
-                        &values.format,
-                    )
-                {
-                    return Err(text::nested_error(node, item, props, limits)?);
-                }
-                plan.changes.push(Change::SetTextProperties {
-                    story: story.clone(),
-                    paragraph: *paragraph,
-                    run: Some(*run),
-                    properties: values.format,
-                });
-            }
-        },
-        Item::Cell(..) | Item::Notes(_) => {
-            let story = || {
-                node.own_story()
-                    .ok_or_else(|| unsupported_target("this ODP element has no text story"))
-            };
-            if let Some(text) = values.text {
-                if style_cell && node.text_member()?.as_deref() != Some(text.as_str()) {
-                    let story = story()?;
-                    if !values.format.is_empty() {
-                        let count = text.split('\n').count();
-                        bound(
-                            LimitKind::ExpandedTargets,
-                            plan.changes.len().saturating_add(count),
-                            limits.max_expanded_targets(),
-                        )?;
-                        for paragraph in 0..count {
-                            plan.changes.push(Change::SetTextProperties {
-                                story: story.clone(),
-                                paragraph,
-                                run: None,
-                                properties: values.format.clone(),
-                            });
-                        }
-                    }
-                    plan.cell_text.push(Change::SetStoryText { story, text });
-                    return Ok(());
-                }
-                plan.changes.push(Change::SetStoryText {
-                    story: story()?,
-                    text,
-                });
-            }
-            if !values.format.is_empty() {
-                format_story(node, &story()?, None, &values.format, plan, props, limits)?;
-            }
-        },
-        _ => {
-            return Err(unsupported_target(
-                "this ODP element has no writable properties",
-            ));
-        },
-    }
-    Ok(())
-}
-
 /// Set `/metadata` through the leaf metadata family.
 fn set_metadata(
     file: &Odp,
@@ -802,13 +473,14 @@ fn commit_scene(
         .iter()
         .any(|c| matches!(c, Change::SetTextProperties { .. }));
     for group in changes.split_inclusive(|c| {
-        formatting
-            && matches!(
-                c,
-                Change::InsertParagraph { .. }
-                    | Change::SetStoryText { .. }
-                    | Change::SetParagraphText { .. }
-            )
+        matches!(c, Change::Reorder { .. } | Change::ReorderLists(_))
+            || formatting
+                && matches!(
+                    c,
+                    Change::InsertParagraph { .. }
+                        | Change::SetStoryText { .. }
+                        | Change::SetParagraphText { .. }
+                )
     }) {
         edit.splice_scene(group).map_err(leaf_error)?;
     }
@@ -890,198 +562,6 @@ fn leaf_error(error: litchi_odf_common::Error) -> Error {
 // ---------------------------------------------------------------------------
 // add, remove, move, swap
 // ---------------------------------------------------------------------------
-
-/// Add a slide under `/`, a frame under a slide, or a paragraph under a
-/// text story (shape, notes, table cell).
-pub(crate) fn add_with_limits(
-    file: &Odp,
-    parent: PathArg<'_>,
-    node: crate::NewNode<'_>,
-    limits: &SemanticLimits,
-    replay: bool,
-) -> Result<(WriteCommit, crate::path::Path<'static>)> {
-    file.package()?;
-    let nav = Nav::new(file);
-    let parent = crate::path::resolve::get(&nav, &parent)?;
-    let kind = node.kind_name().to_ascii_lowercase();
-    let scene = file.scene()?;
-    match (parent.item(), kind.as_str()) {
-        (Item::Presentation, "slide") => {
-            let values = admit(file,None, Kind::Slide, node.props(), limits)?;
-            let mut new_page = NewPage { name: values.name, ..Default::default() };
-            if scene.pages().is_empty() {
-                new_page.master = file.masters()?.first().map(|master| master.name.clone());
-            }
-            let count = scene.pages().len();
-            let index = insertion_index(file, count, node.placement(), Kind::Slide)?;
-            let insert = [match values.slide {
-                Some(content)=>Change::InsertSlide{index,page:new_page,content},
-                None=>Change::InsertPage { index, page: new_page },
-            }];
-            let commit = if values.page == Default::default() {
-                commit_changes(file, &insert, limits)?
-            } else {
-                let settings = Change::SetPageSettings { page: index, settings: values.page };
-                commit_scene(file, &insert, &[settings], limits)?
-            };
-            let path = crate::path::Path::from_steps([crate::path::Step::new("slide")
-                .with(crate::path::Predicate::Index(Position::new(index)))]);
-            Ok((commit, path))
-        },
-        (Item::Slide(page), "comment") => {
-            if !matches!(node.placement(),None|Some(Placement::End)){
-                return Err(unsupported_target("comment insertion supports end placement"));
-            }
-            let ordinal=super::node::page_comments(file,*page)?.count();
-            let commit=comments::write(&parent,node.props(),limits)?;
-            Ok((commit,drawing_path(&parent,Kind::Comment,ordinal)))
-        },
-        (Item::Slide(page), "notes") => text::add_notes(&parent, *page, &node, limits),
-        (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
-        (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits, replay),
-        (Item::Slide(page), "shape" | "textbox") => {
-            if !matches!(node.placement(), None | Some(Placement::End)) {
-                return Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "ODP text boxes are appended at the end of the slide's objects",
-                )
-                .with_format(FileFormat::Odp)
-                .with_suggestion("add without a placement, then move the shape"));
-            }
-            let values = admit(file,None, Kind::Shape, node.props(), limits)?;
-            let text_box = new_text_box(values.geometry, values.name, values.text.unwrap_or_default())?;
-            let transform = values.placement.map_or(Ok(None), |p| p.of_new(&text_box.geometry))?;
-            let change = if values.graphic.is_empty() && values.format.is_empty() && values.z_index.is_none() && transform.is_none() {
-                Change::InsertTextBox { page: *page, text_box }
-            } else {
-                Change::InsertStyledTextBox {
-                    page: *page,
-                    text_box: Box::new(text_box),
-                    properties: values.graphic,
-                    format: values.format,
-                    z_index: values.z_index,
-                    transform,
-                }
-            };
-            let ordinal = scene
-                .page(*page)
-                .map_or(0, |slide| {
-                    slide
-                        .objects()
-                        .iter()
-                        .filter(|object| object_kind(object) == Kind::Shape)
-                        .count()
-                });
-            let commit = if let Some(link) = values.link {
-                let count = scene.page(*page).ok_or_else(|| unsupported_target("missing ODP slide"))?.objects().len();
-                let object = litchi_odp::scene::ObjectRef::new(*page, count);
-                let click = shape_click_change(file, &object, &link)?;
-                commit_scene(file, &[change], &[click], limits)?
-            } else {
-                commit_changes(file, &[change], limits)?
-            };
-            Ok((commit, drawing_path(&parent, Kind::Shape, ordinal)))
-        },
-        (Item::Object(_, Kind::Shape) | Item::Notes(_) | Item::Cell(..), "paragraph" | "p") => {
-            let story = parent.own_story().ok_or_else(|| {
-                unsupported_target("this ODP element has no text story to add a paragraph to")
-            })?;
-            let values = admit(file,None, Kind::Paragraph, node.props(), limits)?;
-            let text = values.text.unwrap_or_default();
-            let count = scene
-                .story(&story)
-                .map_or(0, |story| story.paragraphs().len());
-            let index = insertion_index(file, count, node.placement(), Kind::Paragraph)?;
-            let mut changes = vec![Change::InsertParagraph { story: story.clone(), index, text }];
-            if !values.format.is_empty() {
-                changes.push(Change::SetTextProperties {
-                    story,
-                    paragraph: index,
-                    run: None,
-                    properties: values.format,
-                });
-            }
-            let commit = commit_changes(file, &changes, limits)?;
-            let mut steps = parent.steps().to_vec();
-            steps.push(crate::node::PathStep::at("paragraph", Position::new(index)));
-            Ok((commit, owned_path(&steps)))
-        },
-        (Item::Object(object, Kind::Shape), "hyperlink" | "hlink") => {
-            let values = link_values(node.props())?;
-            if values.tooltip.is_some() {
-                return Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "an ODP shape's click action has no tooltip; add the link to a run instead",
-                )
-                .with_format(FileFormat::Odp)
-                .with_property_wire("tooltip"));
-            }
-            let Some(link) = values.link.filter(|link| !link.eq_ignore_ascii_case("none")) else {
-                return Err(missing_link());
-            };
-            let shape = scene.object(object).ok_or_else(|| {
-                Error::new(Code::InternalError, "the ODP shape vanished").with_format(FileFormat::Odp)
-            })?;
-            if litchi_odp::scene::parts::shape_click(file.content_xml()?, shape).is_some() {
-                return Err(Error::new(
-                    Code::InvalidArgument,
-                    "the ODP shape already has a click action; set its hyperlink instead",
-                )
-                .with_format(FileFormat::Odp));
-            }
-            let change = shape_click_change(file, object, &link)?;
-            let commit = commit_changes(file, &[change], limits)?;
-            let mut steps = parent.steps().to_vec();
-            steps.push(crate::node::PathStep::new("hyperlink"));
-            Ok((commit, owned_path(&steps)))
-        },
-        (Item::Run(story, paragraph, run), "hyperlink" | "hlink") => {
-            let values = link_values(node.props())?;
-            let Some(link) = values.link.filter(|link| !link.eq_ignore_ascii_case("none")) else {
-                return Err(missing_link());
-            };
-            super::parts::check_url(&link).map_err(link_refusal)?;
-            check_link_run(&parent,node.props())?;
-            let commit = commit_changes(
-                file,
-                &[Change::LinkRun {
-                    story: story.clone(),
-                    paragraph: *paragraph,
-                    run: *run,
-                    href: link,
-                    title: values.tooltip.filter(|tooltip| !tooltip.is_empty()),
-                }],
-                limits,
-            )?;
-            let mut steps = parent.steps().to_vec();
-            steps.push(crate::node::PathStep::new("hyperlink"));
-            Ok((commit, owned_path(&steps)))
-        },
-        (_, "run" | "r") => text::add_run(&parent, &node, limits),
-        (Item::Paragraph(story, paragraph), "linebreak" | "br") => {
-            if let Some((key, _)) = node.props().iter().next() {
-                return Err(add_property(key.as_str(), "a new ODP line break takes no properties"));
-            }
-            let count = super::parts::line_break_count(file, scene, story, *paragraph)?;
-            let commit = commit_changes(
-                file,
-                &[Change::InsertLineBreak {
-                    story: story.clone(),
-                    paragraph: *paragraph,
-                }],
-                limits,
-            )?;
-            let mut steps = parent.steps().to_vec();
-            steps.push(crate::node::PathStep::at("linebreak", Position::new(count)));
-            Ok((commit, owned_path(&steps)))
-        },
-        _ => Err(Error::new(
-            Code::UnsupportedElement,
-            "ODP add supports slides under /, text boxes, pictures and connectors under slides, paragraphs in text stories, hyperlinks on shapes or runs and runs or line breaks in paragraphs",
-        )
-        .with_format(FileFormat::Odp)),
-    }
-}
 
 fn missing_link() -> Error {
     Error::new(Code::MissingProperty, "an ODP hyperlink needs a `link`")
@@ -1221,6 +701,17 @@ pub(crate) fn remove_with_limits(
         .with_format(FileFormat::Odp));
     }
     let changes: Vec<Change> = changes.into_iter().map(|(_, change)| change).collect();
+    if changes
+        .iter()
+        .all(|c| matches!(c, Change::RemoveObject { .. }))
+    {
+        let mut plan = Plan {
+            cell_text: changes,
+            ..Default::default()
+        };
+        stack::normalize(scene, file.content_xml()?, &mut plan);
+        return commit_scene(file, &plan.cell_text, &plan.changes, limits);
+    }
     commit_changes(file, &changes, limits)
 }
 
@@ -1327,83 +818,6 @@ fn removal(scene: &Scene, node: &Node<'_>) -> Result<(Change, std::ops::Range<us
     })
 }
 
-/// Move a slide, or a top-level object within its slide's z-order.
-pub(crate) fn move_to_with_limits<'p, 'q>(
-    file: &Odp,
-    path: PathArg<'p>,
-    placement: Placement<'q>,
-    limits: &SemanticLimits,
-) -> Result<WriteCommit> {
-    file.package()?;
-    let nav = Nav::new(file);
-    let node = crate::path::resolve::get(&nav, &path)?;
-    let scene = file.scene()?;
-    let change = match node.item() {
-        Item::Slide(page) => {
-            let count = scene.pages().len();
-            let to = destination(file, *page, count, &placement, Kind::Slide)?;
-            Change::MovePage { page: *page, to }
-        },
-        Item::Object(object, _) if object.scope == Scope::Page && object.path.len() == 1 => {
-            let count = scene
-                .page(object.page)
-                .map_or(0, |page| page.objects().len());
-            let from = object.path[0];
-            let to = destination(file, from, count, &placement, Kind::Shape)?;
-            Change::MoveObject {
-                object: object.clone(),
-                to,
-            }
-        },
-        _ => {
-            return Err(unsupported_target(
-                "ODP move supports slides and top-level slide objects",
-            ));
-        },
-    };
-    commit_changes(file, &[change], limits)
-}
-
-fn destination(
-    file: &Odp,
-    from: usize,
-    count: usize,
-    placement: &Placement<'_>,
-    kind: Kind,
-) -> Result<usize> {
-    let last = count.saturating_sub(1);
-    let anchor = |path: &PathArg<'_>| -> Result<usize> {
-        let node = crate::path::resolve::get(&Nav::new(file), path)?;
-        match (node.item(), kind) {
-            (Item::Slide(page), Kind::Slide) => Ok(*page),
-            (Item::Object(object, _), Kind::Shape) if object.path.len() == 1 => Ok(object.path[0]),
-            _ => Err(Error::new(
-                Code::UnsupportedType,
-                "the ODP move anchor is not a sibling of the moved element",
-            )
-            .with_format(FileFormat::Odp)),
-        }
-    };
-    let to = match placement {
-        Placement::Start => 0,
-        Placement::End => last,
-        Placement::Position(position) => position.get(),
-        Placement::Before(path) => {
-            let anchor = anchor(path)?;
-            if from < anchor { anchor - 1 } else { anchor }
-        },
-        Placement::After(path) => {
-            let anchor = anchor(path)?;
-            if from < anchor { anchor } else { anchor + 1 }
-        },
-        Placement::Into(_, position) => position.map_or(last, Position::get),
-    };
-    if to >= count {
-        return Err(out_of_range("the ODP move position is outside its parent"));
-    }
-    Ok(to)
-}
-
 /// Exchange two slides, or two top-level objects of one slide.
 pub(crate) fn swap_with_limits<'p, 'q>(
     file: &Odp,
@@ -1426,10 +840,7 @@ pub(crate) fn swap_with_limits<'p, 'q>(
                 && first.page == second.page
                 && first.path.len() == second.path.len() =>
         {
-            Change::SwapObjects {
-                first: first.clone(),
-                second: second.clone(),
-            }
+            return stack::swap(file, first, second, limits);
         },
         _ => {
             return Err(unsupported_target(

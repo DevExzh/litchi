@@ -182,7 +182,11 @@ impl Parser {
         builder.layer = attributes.get(reader, DRAW_NAMESPACE, b"layer")?;
         builder.z_index = attributes.get(reader, DRAW_NAMESPACE, b"z-index")?;
         if let Some(z_index) = &builder.z_index {
-            crate::model::slide::validate_z_index(z_index)?;
+            // Impress imports a negative index as an unindexed drawing.
+            // Preserve the spelling on input, but never author a negative index.
+            if !z_index.trim_ascii().parse::<i64>().is_ok_and(|i| i < 0) {
+                crate::model::slide::validate_z_index(z_index)?;
+            }
         }
         builder.transform = attributes.get(reader, DRAW_NAMESPACE, b"transform")?;
         builder.presentation_class = presentation_class;

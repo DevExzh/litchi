@@ -264,7 +264,13 @@ fn pptx_chart_noops_and_refusals_leave_the_input_unchanged() {
         ),
         (
             NewNode::wire("chart")
-                .prop(litchi_ops::Key::wire("preset"), "minimal")
+                .prop(litchi_ops::Key::wire("preset"), "unknown")
+                .prop(litchi_ops::Key::wire("data"), "A:1"),
+            Code::InvalidValue,
+        ),
+        (
+            NewNode::wire("chart")
+                .prop(litchi_ops::Key::wire("unknownChartProperty"), "minimal")
                 .prop(litchi_ops::Key::wire("data"), "A:1"),
             Code::UnsupportedProperty,
         ),

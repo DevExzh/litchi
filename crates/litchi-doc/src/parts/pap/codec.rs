@@ -700,6 +700,9 @@ impl ParagraphProperties {
         if shd == u16::MAX {
             return Ok(None);
         }
+        if shd == 0 {
+            return Ok(Some(Shading::default()));
+        }
         let ico_fore = (shd & 0x1F) as u8;
         let ico_back = ((shd >> 5) & 0x1F) as u8;
         let ipat = ((shd >> 10) & 0x3F) as u8;
@@ -749,8 +752,10 @@ impl ParagraphProperties {
                 PackageError::Corrupted(format!("sprmPShd has invalid pattern {pattern_code:#06x}"))
             })?;
         if pattern == ShadingPattern::Auto {
-            // ShdAuto and ShdNil both use an automatic background. An
-            // explicit COLORREF under a clear pattern is a solid fill.
+            if data == crate::parts::tap::SHD_AUTO {
+                return Ok(Some(Shading::default()));
+            }
+            // An explicit COLORREF under a clear pattern is a solid fill.
             return Ok((data[7] == 0 || data[3] == 0).then(|| Shading {
                 foreground_color: (data[3] == 0).then_some((data[0], data[1], data[2])),
                 background_color: (data[7] == 0).then_some((data[4], data[5], data[6])),

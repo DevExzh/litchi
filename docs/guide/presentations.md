@@ -239,7 +239,51 @@ Moving or resizing a target updates the attached end. Set `from=none` or
 `x`, `y`, `width` and `height`. Removing a joined shape drops the connection
 rule and leaves the line in place.
 
-## Shape and picture outlines in ODP and FODP
+## Shape fills in ODP and FODP
+
+Choose one paint for a shape such as `/slide[1]/shape[2]`. Use `fill=none`
+to remove the paint or `fill=#4472C4` for a solid color. Set `opacity` to a
+fraction or a percentage. The alpha in `fill=#FF000080` or `fill=80FF0000`
+also sets the opacity.
+
+- `gradient=linear;FF0000;0000FF;45` uses two opaque colors and a clockwise
+  angle in degrees. The short form `fill=red-blue-45` also works.
+  The other geometries are `axial`, `radial`, `ellipsoid`, `square` and
+  `rectangular`. Append `;border=10` for a ten percent border.
+  For centered gradients, use `;cx=25;cy=75` to move the center.
+  For example, `gradient=radial;FFFFFF;4472C4;0;cx=25;cy=75` places it a
+  quarter of the way across the shape. Radial gradients have no rotation.
+  For `radial`, `ellipsoid`, `square` and `rectangular`, the semicolon form
+  gives the edge color first and the center color second. The short forms
+  `radial:FF0000-0000FF` and `path:FF0000-0000FF` start at the focus instead,
+  with red at the center and blue at the edge. Add `-tl`, `-tr`, `-bl` or `-br`
+  to place the focus at a corner.
+  New ODP and FODP files use degrees. PowerPoint interprets the number as
+  tenths of a degree, so it can draw the gradient at a different angle.
+  Litchi reads unitless angles and writes new angles in tenths of a degree
+  for PowerPoint files and for files with no ODF version or one before 1.2.
+  For ODF 1.2, the same rule applies when the generator identifies an
+  OpenOffice or StarOffice build or a LibreOffice version before 7.0.
+  Otherwise, unitless angles mean degrees. Explicit units take precedence.
+  Impress displays the gradient border and opacity. PowerPoint can discard
+  both, display ellipsoids as circles and squares as rectangles.
+- `pattern=diagCross:4472C4:FFFFFF` draws a hatch over a white background.
+  Use `none` for a transparent background. Supported patterns are `horz`,
+  `vert`, `cross`, `upDiag`, `dnDiag`, `diagCross`, `narHorz`, `narVert`,
+  `wdUpDiag` and `wdDnDiag`. Impress displays these hatches. PowerPoint
+  can drop them when saving. A dump warns about custom hatches.
+- In a packaged ODP file, `image` accepts a PNG, JPEG or GIF path or data URI.
+  Reading an image fill returns `true`. Setting `image=true` keeps that image.
+  `fillRect=10000,0,10000,30000` insets the left and right edges by ten
+  percent and the bottom by thirty percent. Impress accepts whole percentage
+  sizes with either equal insets or one zero inset on each axis.
+  `fillRect=0,0,0,0` stretches the image across the shape. PowerPoint
+  can tile the image instead of preserving insets.
+
+Named paints need an `office:styles` section. A dump includes solid
+colors, two-color gradients and hatches. It warns about omitted picture fills.
+
+## Outlines and connectors in ODP and FODP
 
 Use `line` (also accepted as `lineColor`) for an RGB color or `none`.
 For example, add a shape with `width=6cm`, `height=2cm`, `line=#2468AC`,
@@ -255,12 +299,47 @@ and `sysDashDotDot`. Use `headEnd` and `tailEnd` for `triangle`,
 on open paths. It stores the settings on closed shapes and picture
 frames without drawing arrowheads.
 
-As in PPTX, a new line color is opaque unless you also set `lineOpacity` or
-give the color an alpha. Arrowheads are three times as wide as the line and
-follow a new `lineWidth`. An arrowhead size chosen in Impress stays.
+A new shape or picture line color is opaque unless you also set
+`lineOpacity` or give the color an alpha. Connectors use `color` for the
+stroke and retain its opacity when recolored. Shapes and connectors accept
+a combined color, width and dash, for example `color=#2468AC:2pt:dash`
+on a connector.
+
+On a shape or connector, set `headEndWidth` and `tailEndWidth` to lengths
+such as `8pt` to size the markers. The default width is three times the
+line width. For a custom dash use `lineDashPattern=600%,150%,100%,150%`.
+Each pair specifies a dash and a gap as whole percentages of the line
+width. To keep the lengths fixed as the line gets wider, specify all
+lengths in inches, as in `lineDashPattern=0.25in,0.1in`.
+Use up to 32 pairs with a common gap and up to two consecutive
+runs of equal dashes. Set `lineDash=solid` to clear the pattern.
+
+To join shapes, set `from` and `to` to their paths on the same slide.
+Use `shape=straight`, `elbow` or `curve`. Choose an edge with `fromSide`
+or `toSide` using `top`, `left`, `bottom` or `right`, or supply its index
+with `fromIdx` or `toIdx` (0 through 3 in that order).
+
+PowerPoint can replace different marker shapes with the same arrowhead
+and drop the marker widths when saving as ODP. It converts relative dashes
+to fixed lengths.
 
 Named dashes and markers need an `office:styles` section. A document
 without it can still use `lineDash=solid` or clear a marker with `none`.
+
+## Grouping and stacking in ODP and FODP
+
+Add a `group` under a slide with `shapes=1,3` to group the first and third
+drawings. You can also give a comma-separated list of drawing paths.
+The group replaces the last member in drawing order. Address a member
+with a path such as `/slide[1]/group[1]/shape[1]`. Set `ungroup=true`
+on its own to dissolve a plain group. Grouping refuses drawings wrapped
+in hyperlinks because PowerPoint drops those members. A group with its
+own title, description, listener or glue point cannot be dissolved safely.
+A dump can recreate plain groups
+of text boxes.
+
+Use `zorder` on shapes and connectors or move a drawing before or after
+another drawing on the slide. The first position is at the back.
 
 ## Rotation and mirroring in ODP and FODP
 
@@ -504,6 +583,19 @@ Use `name` to rename main or title masters. Without an embedded theme,
 `/theme` reports the heading and body fonts shared by the main masters.
 For a paragraph alone in its text box, set `tabs=720:center,1in:right`.
 Bare numbers are twips. Tab stops share one ruler across the text box.
+
+In a PPT text edit, an animation follows the span between the first and
+last surviving characters of its target. A whole-paragraph effect stays
+with its paired paragraph, even when all its words change. Emptying the
+paragraph removes its effect.
+
+For a few changes, Litchi matches characters in order. Moving a block
+can therefore count as deleting it and inserting new text. For larger
+edits, Litchi matches identical paragraphs first, then compares the words
+of the other paragraphs. Use `find` and `replace` when you know which
+occurrences to replace. If an effect loses its target, the edit reports a
+warning with the slide number, the shape ID and a short excerpt of the
+old text.
 
 ## Photo albums in binary PowerPoint files
 

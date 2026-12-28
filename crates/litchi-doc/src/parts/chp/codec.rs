@@ -480,6 +480,7 @@ impl CharacterProperties {
             // Operation 0x48: sprmCIss - Superscript/subscript
             0x48 => {
                 if let Some(iss) = sprm.operand_byte() {
+                    modifiers.vertical_position_specified = iss <= 2;
                     chp.vertical_position = match iss {
                         0 => VerticalPosition::Normal,
                         1 => VerticalPosition::Superscript,
@@ -933,7 +934,8 @@ impl CharacterProperties {
         if matches!(pattern, CharacterShadingPattern::Nil)
             || (matches!(pattern, CharacterShadingPattern::Clear)
                 && foreground_color == CharacterColor::Automatic
-                && background_color == CharacterColor::Automatic)
+                && background_color == CharacterColor::Automatic
+                && data != crate::parts::tap::SHD_AUTO)
         {
             return None;
         }
@@ -954,9 +956,7 @@ impl CharacterProperties {
         let background_index = ((value >> 5) & 0x1F) as u8;
         let pattern_value = (value >> 10) & 0x3F;
 
-        if (foreground_index == 0x1F && background_index == 0x1F && pattern_value == 0x3F)
-            || (foreground_index == 0 && background_index == 0 && pattern_value == 0)
-        {
+        if value == u16::MAX {
             return None;
         }
 

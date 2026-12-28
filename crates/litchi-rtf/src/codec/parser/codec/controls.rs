@@ -11,8 +11,8 @@ use super::{
     nonnegative_author_index, paragraph_style_reference, parser_classification_error,
     pending_cell_revision, require_parameterless, required_list_spacing, required_paragraph_bool,
     required_paragraph_indent, resolve_preferred_width, resolve_row_geometry,
-    strict_paragraph_selector, strict_paragraph_toggle, table_geometry_twips, table_indent_unit,
-    table_row_height, table_style_reference, table_width_unit,
+    strict_paragraph_selector, strict_paragraph_toggle, table_geometry_twips, table_row_height,
+    table_style_reference, table_width_unit,
 };
 
 fn paragraph_frame(state: &mut State) -> &mut ParagraphFrame {
@@ -2405,8 +2405,8 @@ impl Parser<'_> {
             },
 
             // Paragraph additional properties
-            ControlWord::KeepTogether => state.paragraph.keep_together = true,
-            ControlWord::KeepNext => state.paragraph.keep_next = true,
+            ControlWord::KeepTogether(value) => state.paragraph.keep_together = *value,
+            ControlWord::KeepNext(value) => state.paragraph.keep_next = *value,
             ControlWord::SideBySide(value) => state.paragraph.side_by_side = *value,
             ControlWord::PageBreakBefore(value) => state.paragraph.page_break_before = *value,
             ControlWord::WidowControl => state.paragraph.widow_control = true,
@@ -3050,7 +3050,11 @@ impl Parser<'_> {
                 }
             },
             ControlWord::TableIndentUnit(param) => {
-                let unit = table_indent_unit(*param)?;
+                let unit = param.ok_or_else(|| {
+                    crate::Error::MalformedDocument(
+                        "RTF tblindtype requires a parameter".to_string(),
+                    )
+                })?;
                 if state.table_indent_unit.replace(unit).is_some() {
                     return Err(crate::Error::MalformedDocument(
                         "RTF tblindtype is duplicated".to_string(),
