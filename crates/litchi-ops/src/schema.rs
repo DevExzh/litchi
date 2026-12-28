@@ -285,6 +285,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Ods {
         return match canonical {
             "cell" | "range" => ODS_CELL_ALIASES,
+            "picture" => ODS_PICTURE_ALIASES,
             "run" => SHEET_RUN_ALIASES,
             _ => &[],
         };
@@ -329,6 +330,8 @@ const XLSX_ROW_ALIASES: &[PropAlias] = &crate::format::xlsx::ROW_WRITE_TABLE.pro
 #[cfg(any(feature = "xlsx", feature = "ods"))]
 static SHEET_RUN_ALIASES: &[PropAlias] =
     &crate::format::workbook::runs::RUN_WRITE_TABLE.prop_aliases();
+#[cfg(feature = "ods")]
+static ODS_PICTURE_ALIASES: &[PropAlias] = &crate::format::ods::PICTURE_TABLE.prop_aliases();
 #[cfg(any(feature = "xlsb", feature = "xlsx"))]
 static SHEET_PICTURE_ALIASES: &[PropAlias] =
     &crate::format::workbook::drawing::PICTURE_TABLE.prop_aliases();

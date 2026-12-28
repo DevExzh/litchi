@@ -49,6 +49,8 @@ pub(crate) mod views;
 pub(crate) mod write;
 
 pub(crate) use children::Children;
+pub(crate) use drawing::{PictureItem, Pictures};
+pub(crate) use features::PICTURE_TABLE;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
