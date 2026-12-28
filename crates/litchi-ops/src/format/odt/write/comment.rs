@@ -32,7 +32,7 @@ pub(super) fn rebound(name: &str) -> crate::Error {
 }
 
 /// Keep the original annotation operations on documents with local aliases.
-pub(super) fn original(props: &Props<'_>, adding: bool) -> Result<()> {
+pub(crate) fn original(props: &Props<'_>, adding: bool) -> Result<()> {
     for (key, _) in props {
         let name = key.as_str();
         if name.eq_ignore_ascii_case("text") || adding && name.eq_ignore_ascii_case("author") {

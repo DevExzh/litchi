@@ -379,3 +379,124 @@ fn moving_a_fragment_cannot_drop_a_marker_binding() {
     item.index = Some(0);
     refused(&file, item, "range");
 }
+
+// These small substitutions are the complete changes made by the original
+// CLI on the flat document. Compare the entire output, including the part
+// around the edit and the locally declared prefixes.
+#[test]
+fn unusual_documents_keep_original_commands_and_errors() {
+    let point = "<office:annotation><text:p>Old</text:p></office:annotation>";
+    let first = format!("<text:p>A{point}</text:p>");
+    let second = "<text:p>B</text:p>";
+    let mut move_note = BatchItem::new("move");
+    move_note.path = Some(C.into());
+    move_note.to = Some(Q.into());
+    let mut move_p = BatchItem::new("move");
+    move_p.path = Some(Q.into());
+    move_p.index = Some(0);
+    let mut swap = BatchItem::new("swap");
+    swap.path = Some(P.into());
+    swap.path2 = Some(Q.into());
+    let added =
+        "<office:annotation><dc:creator>Ed</dc:creator><text:p>C</text:p></office:annotation>";
+    let original = format!("{first}{second}");
+    let replace = "<office:annotation><text:p>C</text:p></office:annotation>";
+    let cases = [
+        (
+            add(P, "comment", &[("text", "C"), ("author", "Ed")]),
+            original.replace(point, &format!("{point}{added}")),
+        ),
+        (set(C, &[("text", "C")]), original.replace(point, replace)),
+        (remove(C), original.replace(point, "")),
+        (
+            move_note,
+            format!("<text:p>A</text:p><text:p>B{point}</text:p>"),
+        ),
+        (remove(Q), first.clone()),
+        (move_p, format!("{second}{first}")),
+        (swap, format!("{second}{first}")),
+        (set(P, &[("text", "C")]), original.replace(">A<", ">C<")),
+        (
+            set(C, &[("text", "first\nsecond")]),
+            original.replace("Old", "first<text:line-break/>second"),
+        ),
+    ];
+    let controls = "OfficeCLI text controls are not integrated for this command target";
+    let errors = [
+        (add(P, "comment", &[("text", "first\nsecond")]), controls),
+        (add(P, "comment", &[("text", "first\rsecond")]), controls),
+        (add(P, "comment", &[("text", "first\u{b}second")]), controls),
+        (
+            add("/body", "toc", &[("title", "X")]),
+            "this ODT element cannot be added",
+        ),
+        (remove("/toc[1]"), "requested toc was not found at byte 1"),
+        (
+            set("/toc[1]", &[("title", "X")]),
+            "requested toc was not found at byte 1",
+        ),
+    ];
+    for mask in 0..64 {
+        let mut suffix = format!(r#"<text:p xmlns:x="urn:local-{mask}""#);
+        for (i, key) in ["office", "loext", "dc", "meta", "style", "fo"]
+            .iter()
+            .enumerate()
+        {
+            if mask & (1 << i) != 0 {
+                suffix.push_str(&format!(r#" xmlns:{key}="urn:other-{key}""#));
+            }
+        }
+        suffix.push_str(">E</text:p>");
+        let file = source(&format!("{original}{suffix}"));
+        let bytes = file.to_bytes().unwrap();
+        let xml = std::str::from_utf8(&bytes).unwrap();
+        for (item, changed) in &cases {
+            let commit = file.apply(item).unwrap();
+            assert!(commit.value().warnings.is_empty());
+            assert_eq!(
+                commit.file().to_bytes().unwrap(),
+                xml.replace(&original, changed).as_bytes(),
+                "{mask} {item:?}"
+            );
+        }
+        let append = add("/body", "paragraph", &[("text", "C")]);
+        let copy = file.apply(&append).unwrap();
+        assert_eq!(
+            copy.file().to_bytes().unwrap(),
+            xml.replace("</office:text>", "<text:p>C</text:p></office:text>")
+                .as_bytes()
+        );
+        let page = set(Q, &[("pageBreakBefore", "true")]);
+        let style = r#"<office:automatic-styles><style:style style:name="litchi_P1" style:family="paragraph"><style:paragraph-properties fo:break-before="page"/></style:style></office:automatic-styles>"#;
+        let expected = xml
+            .replace("<office:automatic-styles/>", style)
+            .replace(second, r#"<text:p text:style-name="litchi_P1">B</text:p>"#);
+        assert_eq!(
+            file.apply(&page).unwrap().file().to_bytes().unwrap(),
+            expected.as_bytes()
+        );
+        for (item, expected) in &errors {
+            let error = file.apply(item).unwrap_err();
+            assert_eq!(error.message(), *expected);
+            assert_eq!(file.to_bytes().unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn unavailable_fields_precede_the_legacy_control_check() {
+    let file = source(r#"<text:p xmlns:x="urn:other">a</text:p>"#);
+    for values in [
+        [("text", "a\rb"), ("DoNE", "true")],
+        [("DoNE", "true"), ("text", "a\rb")],
+    ] {
+        refused(&file, add(P, "comment", &values), "DoNE");
+    }
+    let ordinary = source("<text:p>test</text:p>");
+    for text in ["a\nb", "a\rb", "a\u{b}b"] {
+        let result = ordinary
+            .apply(add(P, "comment", &[("text", text)]))
+            .unwrap();
+        check(result.file(), C, &[("text", "a\nb")]);
+    }
+}

@@ -9,11 +9,26 @@ pub(super) fn add_text_props<'a>(
     format: Option<FileFormat>,
     kind: &str,
     props: &'a Props<'a>,
+    _edit: Option<&super::Edit>,
 ) -> Result<std::borrow::Cow<'a, Props<'a>>> {
+    #[cfg(feature = "odt")]
     if matches!(
         format,
         Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
-    ) && ["textbox", "footnote", "endnote", "hyperlink", "comment"]
+    ) && kind.eq_ignore_ascii_case("comment")
+    {
+        if let Some(edit) = _edit
+            && edit.legacy_odt_comments()?
+        {
+            crate::format::odt::write::comment::original(props, true)?;
+        } else {
+            return Ok(inline_text_props(props));
+        }
+    }
+    if matches!(
+        format,
+        Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
+    ) && ["textbox", "footnote", "endnote", "hyperlink"]
         .iter()
         .any(|name| kind.eq_ignore_ascii_case(name))
     {

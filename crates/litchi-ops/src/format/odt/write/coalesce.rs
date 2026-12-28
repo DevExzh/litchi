@@ -194,7 +194,9 @@ impl Run {
             return Ok(None);
         };
         if kind == Kind::Comment {
-            if self.operations != 0 && self.comments.is_empty() {
+            if self.operations != 0 && self.comments.is_empty()
+                || self.base.body()?.has_rebound_prefixes()
+            {
                 return Ok(None);
             }
         } else if !self.comments.is_empty() {
