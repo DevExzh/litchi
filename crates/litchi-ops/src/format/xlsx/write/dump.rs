@@ -7,6 +7,62 @@ use litchi_sheet::Cell;
 use std::ops::Range;
 
 mod budget;
+mod cells;
+
+/// Use the block writer's native staging charge plus the wire fields
+/// qualified by their address. An unadmitted cell gets a block of its own.
+pub(crate) fn block_charge(at: &str, props: &Props<'_>, limits: &SemanticLimits) -> usize {
+    let Ok(charge) =
+        admit_properties_with_limits(props, limits).and_then(|op| per_target_charge(&op, limits))
+    else {
+        return usize::MAX;
+    };
+    props.iter().fold(charge, |size, (key, v)| {
+        size.saturating_add(
+            at.len()
+                + 1
+                + key.as_str().len()
+                + size_of_val(&(key, v))
+                + v.as_text().map_or(0, str::len),
+        )
+    })
+}
+
+pub(crate) fn unknown_cell_key(key: &str) -> Option<Error> {
+    let (at, field) = key.split_once('.')?;
+    Cell::from_a1(at).ok()?;
+    super::CELL_WRITE_TABLE
+        .resolve(field)
+        .err()
+        .map(|e| e.with_property_wire(key))
+}
+
+/// Ignore quoted text and structured references when checking for a
+/// workbook prefix that has no corresponding external relationship.
+fn external_reference(text: &str) -> bool {
+    if !text.contains('[') || !text.contains('!') {
+        return false;
+    }
+    for part in text.split('"').step_by(2) {
+        let mut quoted = false;
+        let mut book = false;
+        for ch in part.chars() {
+            match ch {
+                '\'' => quoted = !quoted,
+                ']' => book = true,
+                '!' if book && !quoted => return true,
+                ',' | ';' | '(' | ')' | '+' | '-' | '*' | '/' | '&' | '=' | ' ' | '<' | '>'
+                | '^'
+                    if !quoted =>
+                {
+                    book = false
+                },
+                _ => {},
+            }
+        }
+    }
+    false
+}
 
 type Item = BatchItem<'static>;
 
@@ -188,6 +244,11 @@ pub(crate) fn external(formula: &str) -> bool {
     use litchi_sheet::formula::{Expr, Function, SheetScope, text};
     if !formula.contains('[') {
         return false;
+    }
+    // Some producers retain a quoted file name instead of a numeric
+    // external index. The formula parser treats those as local sheets.
+    if formula.contains('\'') && external_reference(formula) {
+        return true;
     }
     let Ok(expr) = text::parse(formula) else {
         // Even malformed formulas can contain link indexes. Ignore
