@@ -6,6 +6,7 @@ use crate::sheet_features::{Area, edit::CellShift};
 
 mod dependencies;
 mod features;
+mod rule;
 
 fn refused(reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedOperation, "shift cells", reason)

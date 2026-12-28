@@ -15,7 +15,7 @@ pub(super) fn read(p: &[u8]) -> Result<Area> {
 }
 
 impl Band {
-    fn ranges(self, p: &[u8], merge: bool) -> Result<Vec<Area>> {
+    fn ranges(self, p: &[u8], kind: u16) -> Result<Vec<Area>> {
         let count = usize::from(binary::read_u16_le_at(p, 0)?);
         if count == 0 || p.len() != 2 + count * 8 {
             return Err(refused("invalid XLS range list"));
@@ -23,7 +23,7 @@ impl Band {
         let mut out = Vec::with_capacity(count);
         for bytes in p[2..].chunks_exact(8) {
             let a = read(bytes)?;
-            if merge {
+            if kind == MERGED_CELLS {
                 let [start, end, lo, hi] = self.axes(self.area);
                 let [first, last, x, y] = self.axes(a);
                 if self.touches(a) && (x < lo || y > hi) {
@@ -44,7 +44,15 @@ impl Band {
                     out.push(to);
                 }
             } else {
+                let start = out.len();
                 self.pieces(a, &mut out)?;
+                if out.len() > start + 1 {
+                    return Err(refused(if kind == DV {
+                        "shift would split a data validation"
+                    } else {
+                        "shift would split a conditional format"
+                    }));
+                }
             }
         }
         Ok(out)
@@ -115,7 +123,7 @@ impl Band {
                     } else {
                         0
                     };
-                    let areas = self.ranges(&p[at..], k == MERGED_CELLS)?;
+                    let areas = self.ranges(&p[at..], k)?;
                     if areas.is_empty() {
                         continue;
                     }
@@ -133,7 +141,7 @@ impl Band {
                     let areas = self.ranges(
                         p.get(at + 12..)
                             .ok_or_else(|| refused("invalid conditional format"))?,
-                        false,
+                        k,
                     )?;
                     let count = binary::read_u16_le_at(p, at)?;
                     let flags = binary::read_u16_le_at(p, at + 2)?;

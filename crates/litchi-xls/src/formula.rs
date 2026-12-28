@@ -640,6 +640,9 @@ pub(crate) fn render_shared_with_numbers(
         return None;
     }
     let mut decoder = FormulaDecoder::new(tokens, context, Some((row, column))).with_equals_sign();
+    // Rules can contain a deleted cell or area after a shift. Unlike
+    // worksheet cells they have no cached error to show in its place.
+    decoder.pending = true;
     decoder.numbers = numbers;
     decoder.render()
 }

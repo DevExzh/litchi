@@ -356,3 +356,91 @@ fn intact_shared_formulas_rebase_the_mixed_reference() {
     let error = source.apply(shift("/Data/B3", "down")).unwrap_err();
     assert!(error.message().contains("shared formula"));
 }
+
+fn with_rule(kind: &'static str, target: &str, expression: &str) -> File {
+    let node = if kind == "cf" {
+        NewNode::wire("cf")
+            .prop(Key::wire("type"), "expression")
+            .prop(Key::wire("formula"), expression)
+            .prop(Key::wire("fill"), "FF0000")
+    } else {
+        NewNode::wire("validation")
+            .prop(Key::wire("type"), "custom")
+            .prop(Key::wire("formula1"), expression)
+    };
+    open_owner(&fixture(), true)
+        .set("/Data/B6", props! {Key::wire("value")=>3})
+        .unwrap()
+        .set("/Data/F2", props! {Key::wire("value")=>6})
+        .unwrap()
+        .add("/Data", node.prop(Key::wire("ref"), target))
+        .unwrap()
+        .file
+}
+
+#[test]
+fn shifts_rebase_rule_inputs_on_the_first_cell() {
+    for (kind, key) in [("cf", "formula"), ("validation", "formula1")] {
+        for (range, expr, selection, direction, expected) in [
+            ("B3:B8", "A3>0", "/Data/B3:B4", "up", "A5>0"),
+            ("B6:B9", "B7>0", "/Data/B3:B4", "down", "B9>0"),
+            ("B2:B10", "B2>1", "/Data/B3:B4", "down", "B2>1"),
+            ("A20:A21", "B3>1", "/Data/B3:B4", "up", "#REF!>1"),
+            ("T1:X1", "$C$2>1", "/Data/C2:D2", "left", "#REF!>1"),
+            ("A20:A24", "B3>1", "/Data/B3:B4", "down", "B5>1"),
+            ("B6:B9", "A6>5", "/Data/B3:B4", "down", "A6>5"),
+            ("A20:A24", "$B6>1", "/Data/B3:B4", "up", "$B4>1"),
+            ("T1:X1", "C$2>1", "/Data/C2:D2", "right", "E$2>1"),
+            ("T1:X1", "F2>1", "/Data/C2:D2", "left", "D2>1"),
+            ("A20", "SUM(B2:B7)>1", "/Data/B3:B4", "down", "SUM(B2:B9)>1"),
+        ] {
+            let source = with_rule(kind, range, expr);
+            let commit = source.apply(shift(selection, direction)).unwrap();
+            let path = format!("/Data/{kind}[1]");
+            let actual = property(&reopen(commit.file()), &path, key).unwrap();
+            assert_eq!(
+                actual,
+                format!("({expected})"),
+                "{kind} {range} {direction}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unrelated_mixed_rule_is_preserved() {
+    for (kind, key) in [("cf", "formula"), ("validation", "formula1")] {
+        let source = with_rule(kind, "B1:D4", "$A1>5")
+            .set("/Data/X50", props! {Key::wire("value")=>9})
+            .unwrap();
+        let commit = source.apply(shift("/Data/X50", "right")).unwrap();
+        assert_eq!(
+            property(&reopen(commit.file()), &format!("/Data/{kind}[1]"), key).as_deref(),
+            Some("($A1>5)")
+        );
+    }
+}
+
+#[test]
+fn split_rule_is_refused_without_publishing_a_shift() {
+    for (kind, name) in [("cf", "conditional format"), ("validation", "validation")] {
+        for (range, expr, selection, direction) in [
+            ("B2:B10", "A2>5", "/Data/B3:B4", "down"),
+            ("A2:A10", "B2>0", "/Data/B3:B4", "down"),
+            ("B2:B10", "A2>5", "/Data/B3:B4", "up"),
+            ("A20:A24", "B3>1", "/Data/B3:B4", "up"),
+            ("B6:B9 D6:D7", "A6>1", "/Data/B3:B4", "down"),
+            ("F1:I3", "F2>1", "/Data/C2:D2", "right"),
+            ("B1:J1", "B2>0", "/Data/C2:D2", "left"),
+            ("A6:C9", "$D$1>1", "/Data/B3:B4", "up"),
+        ] {
+            let source = with_rule(kind, range, expr);
+            let before = source.to_bytes().unwrap();
+            let err = source.apply(shift(selection, direction)).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert!(err.message().contains(name), "{err}");
+            assert_eq!(err.property_wire(), Some("Shift"));
+            assert_eq!(source.to_bytes().unwrap(), before);
+        }
+    }
+}

@@ -1,0 +1,219 @@
+//! Excel shifts a rule as a formula evaluated at each surviving cell. The
+//! first cell supplies its displayed formula: move the cells it names, then
+//! encode the offsets from its new position. For example, inserting B3:B4
+//! down changes B3>1 on A20:A24 to B5>1. If only some cells need a different
+//! offset, Excel splits the rule. A single BIFF operand cannot express that.
+
+use super::*;
+use crate::formula::{
+    FormulaReferenceSpan as Span, resolve_shared_reference, shared_formula_reference_spans,
+};
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub(super) struct Rules {
+    // A CF12 can follow a CFEx referring back to a classic header by id.
+    headers: HashMap<u16, Vec<Area>>,
+    current: u16,
+}
+
+fn areas(p: &[u8]) -> Result<Vec<Area>> {
+    let n = usize::from(binary::read_u16_le_at(p, 0)?);
+    if n == 0 || p.len() != 2 + 8 * n {
+        return Err(refused("invalid XLS rule range list"));
+    }
+    p[2..].chunks_exact(8).map(features::read).collect()
+}
+
+impl Rules {
+    pub(super) fn header(&mut self, kind: u16, p: &[u8]) -> Result<()> {
+        if kind == rules::CFEX {
+            self.current = binary::read_u16_le_at(p, 16)?;
+        } else {
+            let at = if kind == CONDFMT { 0 } else { 12 };
+            self.current = binary::read_u16_le_at(p, at + 2)? >> 1;
+            self.headers.insert(
+                self.current,
+                areas(
+                    p.get(at + 12..)
+                        .ok_or_else(|| refused("invalid conditional format"))?,
+                )?,
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn patch(
+        &self,
+        band: Band,
+        kind: u16,
+        p: &mut [u8],
+        local: bool,
+        xti: &ExternSheets,
+        tab: usize,
+    ) -> Result<()> {
+        let validation;
+        let targets = if kind == DV {
+            validation = areas(&p[crate::data_validation::operand_layout(p)?.1..])?;
+            &validation
+        } else {
+            self.headers
+                .get(&self.current)
+                .ok_or_else(|| refused("conditional format has no range"))?
+        };
+        let split = || {
+            refused(if kind == DV {
+                "shift would split a data validation"
+            } else {
+                "shift would split a conditional format"
+            })
+        };
+        for range in rules::rule_formula_ranges(kind, p)? {
+            let tokens = &mut p[range];
+            if tokens.is_empty() {
+                continue;
+            }
+            let (ordinary, offsets, three) =
+                shared_formula_reference_spans(tokens).ok_or_else(|| {
+                    refused(if kind == DV {
+                        "unreadable data validation formula"
+                    } else {
+                        "unreadable conditional format formula"
+                    })
+                })?;
+            if local {
+                for span in ordinary.into_iter().chain(offsets) {
+                    band.rule_reference(tokens, span, targets, true, true, false)
+                        .map_err(|_| split())?;
+                }
+            }
+            for reference in three {
+                let input = matches!(
+                    target_3d(xti, reference.extern_sheet, tab)?,
+                    Target3d::Shifted
+                );
+                if (input || local)
+                    && let Some(span) = reference.reference
+                {
+                    band.rule_reference(tokens, span, targets, local, input, true)
+                        .map_err(|_| split())?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Band {
+    fn rule_reference(
+        self,
+        tokens: &mut [u8],
+        span: Span,
+        targets: &[Area],
+        local: bool,
+        input: bool,
+        external: bool,
+    ) -> Result<()> {
+        let [a, b, x, y] = dependencies::values(tokens, span);
+        let mut encoded = None;
+        let invalid = || refused("inconsistent rule offsets");
+        let mut rows = Vec::new();
+        let mut cols = Vec::new();
+        for &area in targets {
+            // Offsets are affine between the shift boundaries. Test both
+            // ends of each interval, including wrapping and pinned edges,
+            // instead of walking every cell in a whole column.
+            self.samples(&mut rows, area, true, [a, b], x, y);
+            self.samples(&mut cols, area, false, [x & 255, y & 255], x, y);
+            for &row in &rows {
+                for &col in &cols {
+                    let point = Area::cell(row, col);
+                    let Some(to) = (if local {
+                        self.moved(point)?
+                    } else {
+                        Some(point)
+                    }) else {
+                        continue;
+                    };
+                    let resolve = |r, c| {
+                        resolve_shared_reference(r, c, Some((row, col))).map_err(|_| invalid())
+                    };
+                    let (first, left) = resolve(a, x)?;
+                    let (last, right) = resolve(b, y)?;
+                    let source = Area::new(first, left & 255, last, right & 255);
+                    let target = if input {
+                        self.moved(source)?
+                    } else {
+                        Some(source)
+                    };
+                    let next = target.map(|dest| {
+                        let [u, v, w, z] =
+                            dependencies::ordered(dest, first > last, left & 255 > right & 255);
+                        let rebase =
+                            |n: u16, base, mask| if mask { n.wrapping_sub(base) } else { n };
+                        [
+                            rebase(u, to.first_row, x & 0x8000 != 0),
+                            rebase(v, to.first_row, y & 0x8000 != 0),
+                            rebase(w, to.first_column, x & 0x4000 != 0) & 255,
+                            rebase(z, to.first_column, y & 0x4000 != 0) & 255,
+                        ]
+                    });
+                    if encoded.replace(next).is_some_and(|old| old != next) {
+                        return Err(invalid());
+                    }
+                }
+            }
+        }
+        if let Some(next) = encoded {
+            dependencies::write_reference(tokens, span, external, next)?;
+        }
+        Ok(())
+    }
+
+    fn samples(self, out: &mut Vec<u16>, a: Area, row: bool, values: [u16; 2], x: u16, y: u16) {
+        let (first, last, lo, hi, flag, max) = if row {
+            (
+                a.first_row,
+                a.last_row,
+                self.area.first_row,
+                self.area.last_row,
+                0x8000,
+                u16::MAX,
+            )
+        } else {
+            (
+                a.first_column,
+                a.last_column,
+                self.area.first_column,
+                self.area.last_column,
+                0x4000,
+                255,
+            )
+        };
+        out.clear();
+        out.push(first);
+        if first == last {
+            return;
+        }
+        out.push(last);
+        let mut boundary = |n: u16| {
+            for v in [n.saturating_sub(1), n, n.saturating_add(1)] {
+                if v > first && v < last {
+                    out.push(v);
+                }
+            }
+        };
+        boundary(lo);
+        boundary(hi);
+        for (i, flags) in [x, y].into_iter().enumerate() {
+            if flags & flag == 0 {
+                continue;
+            }
+            for edge in [0, max, lo, hi, values[1 - i]] {
+                boundary(edge.wrapping_sub(values[i]) & max);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+    }
+}

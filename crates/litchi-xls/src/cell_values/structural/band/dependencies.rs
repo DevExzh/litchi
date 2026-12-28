@@ -2,70 +2,81 @@
 use super::*;
 use crate::formula::{FormulaReferenceSpan as Span, shared_formula_reference_spans};
 
+fn fields(span: Span) -> [usize; 4] {
+    match span {
+        Span::Cell { row, column } => [row, row, column, column],
+        Span::Area {
+            first_row,
+            last_row,
+            first_column,
+            last_column,
+        } => [first_row, last_row, first_column, last_column],
+    }
+}
+
+// The formula scanner has validated the complete span in this token slice.
+pub(super) fn values(bytes: &[u8], span: Span) -> [u16; 4] {
+    fields(span).map(|at| u16::from_le_bytes([bytes[at], bytes[at + 1]]))
+}
+
+pub(super) fn ordered(to: Area, reverse_rows: bool, reverse_cols: bool) -> [u16; 4] {
+    let mut rows = [to.first_row, to.last_row];
+    let mut cols = [to.first_column, to.last_column];
+    if reverse_rows {
+        rows.reverse();
+    }
+    if reverse_cols {
+        cols.reverse();
+    }
+    [rows[0], rows[1], cols[0], cols[1]]
+}
+
+pub(super) fn write_reference(
+    bytes: &mut [u8],
+    span: Span,
+    external: bool,
+    values: Option<[u16; 4]>,
+) -> Result<()> {
+    let [r, s, c, d] = fields(span);
+    let Some([a, b, x, y]) = values else {
+        // The error token keeps the original class, width and XTI.
+        let at = r - if external { 3 } else { 1 };
+        bytes[at] = (bytes[at] & 0x60)
+            | match (external, r == s) {
+                (true, true) => 0x1c,
+                (true, false) => 0x1d,
+                (false, true) => 0xa,
+                (false, false) => 0xb,
+            };
+        bytes[r..d + 2].fill(0);
+        return Ok(());
+    };
+    for (pos, n) in [
+        (r, a),
+        (s, b),
+        (c, binary::read_u16_le_at(bytes, c)? & 0xff00 | x),
+        (d, binary::read_u16_le_at(bytes, d)? & 0xff00 | y),
+    ] {
+        write_formula_u16(bytes, pos, n)?;
+    }
+    Ok(())
+}
+
 impl Band {
     fn reference(self, bytes: &mut [u8], span: Span, external: bool, relative: bool) -> Result<()> {
-        let (r, s, c, d) = match span {
-            Span::Cell { row, column } => (row, row, column, column),
-            Span::Area {
-                first_row,
-                last_row,
-                first_column,
-                last_column,
-            } => (first_row, last_row, first_column, last_column),
-        };
-        let (a, b) = (
-            binary::read_u16_le_at(bytes, r)?,
-            binary::read_u16_le_at(bytes, s)?,
-        );
-        let (x, y) = (
-            binary::read_u16_le_at(bytes, c)?,
-            binary::read_u16_le_at(bytes, d)?,
-        );
+        let [a, b, x, y] = values(bytes, span);
         if relative && (x | y) & 0xc000 != 0 {
-            // Offsets on the moving axis follow the base of each rule
-            // range, including a new base after a deletion. The other
-            // axis does not move. A mixed reference on an absolute
-            // moving axis may name a different band for each origin.
-            let axis = if self.vertical { 0x8000 } else { 0x4000 };
-            if !external && x & y & axis != 0 {
-                return Ok(());
-            }
             return Err(refused(
-                "shift cannot preserve this relative name or rule reference",
+                "shift cannot preserve this relative name or shared formula reference",
             ));
         }
-        let area = Area::new(a, x & 255, b, y & 255);
-        let Some(to) = self.moved(area)? else {
-            // PtgRefErr and PtgAreaErr have exactly the same width as their
-            // live counterparts. Preserve the operand class and XTI.
-            let at = r - if external { 3 } else { 1 };
-            bytes[at] = (bytes[at] & 0x60)
-                | match (external, r == s) {
-                    (true, true) => 0x1c,
-                    (true, false) => 0x1d,
-                    (false, true) => 0xa,
-                    (false, false) => 0xb,
-                };
-            bytes[r..d + 2].fill(0);
-            return Ok(());
-        };
-        let mut rows = [to.first_row, to.last_row];
-        let mut cols = [to.first_column, to.last_column];
-        if a > b {
-            rows.reverse();
-        }
-        if x & 255 > y & 255 {
-            cols.reverse();
-        }
-        for (pos, value) in [
-            (r, rows[0]),
-            (s, rows[1]),
-            (c, x & 0xff00 | cols[0]),
-            (d, y & 0xff00 | cols[1]),
-        ] {
-            write_formula_u16(bytes, pos, value)?;
-        }
-        Ok(())
+        let dest = self.moved(Area::new(a, x & 255, b, y & 255))?;
+        write_reference(
+            bytes,
+            span,
+            external,
+            dest.map(|to| ordered(to, a > b, x & 255 > y & 255)),
+        )
     }
 
     fn tokens(
@@ -87,7 +98,7 @@ impl Band {
                 "shift cannot resolve an unqualified name or chart series",
             ));
         }
-        let relative = matches!(kind, LBL | CF | rules::CF12 | DV | SHARED_FORMULA);
+        let relative = matches!(kind, LBL | SHARED_FORMULA);
         if local {
             for span in same {
                 self.reference(tokens, span, false, relative)?;
@@ -196,9 +207,15 @@ impl Band {
         let name = decode_bound_name(record_payload(workbook, &bounds[tab].record, "BoundSheet")?)?;
         let mut changed = false;
         let mut depth = 0usize;
+        let mut ruleset = rule::Rules::default();
         for (i, rec) in records.iter().enumerate() {
             match rec.kind {
-                0x0809 => depth += 1,
+                0x0809 => {
+                    depth += 1;
+                    if depth == 1 {
+                        ruleset = rule::Rules::default();
+                    }
+                },
                 0x000a => depth = depth.saturating_sub(1),
                 _ => {},
             }
@@ -216,6 +233,7 @@ impl Band {
                 changed |= self.touches(Area::new(row, col, row, last));
             }
             match k {
+                CONDFMT | rules::CONDFMT12 | rules::CFEX => ruleset.header(k, p)?,
                 SX_VIEW if local => {
                     return Err(refused(
                         "shift cannot preserve a pivot table on this worksheet",
@@ -310,9 +328,7 @@ impl Band {
                             dependent.push(rec.start);
                         }
                     } else if matches!(k, CF | DV | rules::CF12) {
-                        for range in rules::rule_formula_ranges(k, p)? {
-                            patch(&mut p[range])?;
-                        }
+                        ruleset.patch(self, k, p, local, &xti, tab)?;
                     } else {
                         let (at, len) = match k {
                             LBL => {
