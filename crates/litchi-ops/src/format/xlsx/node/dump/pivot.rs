@@ -1,11 +1,11 @@
-//! Recalculate a report from just the scalar commands in its source rectangle.
+//! Check the saved grid against the same worksheet source as pivot creation.
 //! Never batch unrelated worksheet edits to compare saved results.
 use super::super::{Item, Node, SheetHandle};
 use crate::format::workbook::objects::pivot::request;
 use crate::{BatchItem, Key, PropValue, Props};
 use litchi_core::FileFormat;
 use litchi_ooxml_common::excel_key;
-use litchi_sheet::pivot::{self, Grid, Input, Reference, cache::Item as Member};
+use litchi_sheet::pivot::{self, Grid, Reference};
 use litchi_xlsx::{Address, Cell, Rect, cell::Value};
 
 impl Node<'_> {
@@ -51,8 +51,7 @@ impl Node<'_> {
         let prefix = format!("/sheet[{}]/", reference.sheet + 1);
         let source_sheet = prefix.trim_end_matches('/');
         let target = format!("/sheet[{}]", sheet.position + 1);
-        let mut input = Input::new(reference.sheet, range, None, None, false, excel_key).ok()?;
-        let mut cells = vec![Member::Missing; count];
+
         let mut text = 0;
         for item in items {
             let Some(p) = &item.props else { continue };
@@ -70,47 +69,34 @@ impl Node<'_> {
             {
                 return None;
             }
-            let Some(at) = item
-                .path
-                .as_deref()
-                .and_then(|s| s.strip_prefix(&prefix))
-                .and_then(|s| Address::from_a1(s).ok())
-                .filter(|at| range.contains(*at))
-            else {
-                continue;
-            };
-            // A formula, rich string or formatted date may not have the
-            // same value after projection. Keep the saved cells in that case.
-            if p.get(Key::wire("formula")).is_some()
-                || p.get(Key::wire("runs")).is_some()
-                || p.get(Key::wire("numberformat")).is_some()
+            // Formula caches and rich text may not survive the projection.
+            // Ordinary cell values and their number formats go through
+            // the worksheet pivot reader, including date-formatted numbers.
+            if (p.get(Key::wire("formula")).is_some() || p.get(Key::wire("runs")).is_some())
+                && item
+                    .path
+                    .as_deref()
+                    .and_then(|s| s.strip_prefix(&prefix))
+                    .and_then(|s| Address::from_a1(s).ok())
+                    .is_some_and(|at| range.contains(at))
             {
                 return None;
             }
-            let offset = (at.row().get() - range.start().row().get()) as usize * width
-                + (at.column().get() - range.start().column().get()) as usize;
-            cells[offset] = match p.get(Key::wire("value")) {
-                Some(PropValue::Text(t)) if !t.is_empty() => {
-                    text += t.len();
-                    match p.get(Key::wire("type")).and_then(PropValue::as_text) {
-                        Some("date") if !t.contains('T') => {
-                            Member::DateTime(format!("{t}T00:00:00"))
-                        },
-                        Some("date") => Member::DateTime(t.to_string()),
-                        Some("error") => Member::Error(t.to_string()),
-                        _ => Member::String(t.to_string()),
-                    }
-                },
-                Some(PropValue::Number(n)) => Member::Number(*n),
-                Some(PropValue::Bool(b)) => Member::Boolean(*b),
-                None | Some(PropValue::Text(_)) => Member::Missing,
-                _ => return None,
-            };
         }
-        for cell in cells {
-            input.item(cell).ok()?;
+        let source = self
+            .file()
+            .editor_for_write()
+            .ok()?
+            .pivot_source(sheet.position, &request)
+            .ok()?;
+        for field in &source.definition().cache_fields {
+            text += field.name.len();
+            for value in &field.shared_items {
+                if let pivot::cache::Item::String(s) = value {
+                    text += s.len();
+                }
+            }
         }
-        let source = input.finish().ok()?;
         if !views.iter().all(|(_, v)| {
             let Some(field) = v.get(Key::wire("field")).and_then(PropValue::as_text) else {
                 return false;
