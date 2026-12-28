@@ -4,10 +4,12 @@ use super::*;
 use litchi_convert::Category;
 
 fn deck(name: &str) -> Vec<u8> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test-data/ooxml/pptx/clicks")
-        .join(format!("{name}.pptx"));
-    std::fs::read(path).unwrap()
+    // The conversion corpus includes intentionally unreadable slide parts.
+    let inputs = include_bytes!("../../../../test-data/ooxml/pptx/clicks/navigation.zip");
+    litchi_opc::phys_pkg::PhysPkgReader::new(inputs, Default::default())
+        .unwrap()
+        .read_member(&format!("{name}.pptx"))
+        .unwrap()
 }
 
 fn binary(name: &str) -> litchi_convert::Converted<Vec<u8>> {
