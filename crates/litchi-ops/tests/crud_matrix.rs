@@ -708,6 +708,14 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     Recipe {
+        format: "xlsx",
+        element: "slicer",
+        fixture: "microsoft-office/excel/excel-pivot-controls.xlsx",
+        parent: "/sheet[2]",
+        props: &[("pivotTable", "PivotTable1"), ("field", "Status")],
+        start: false,
+    },
+    Recipe {
         format: "xlsb",
         element: "pivottable",
         fixture: "microsoft-office/excel/excel-pivot-controls.xlsb",
