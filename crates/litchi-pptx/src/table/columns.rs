@@ -850,7 +850,18 @@ fn expanded(tag: &[u8], child: &str) -> Result<Vec<u8>> {
     .concat())
 }
 
-fn new_cell(prefix: &str, text: &str, attrs: &str) -> String {
+fn new_cell(prefix: &str, text: &str, attrs: &str, row_seed: Option<usize>) -> Result<String> {
+    if !attrs.is_empty() && !text.is_empty() {
+        let property = row_seed
+            .and_then(|col| super::ROW_CELL_KEYS.get(col))
+            .copied()
+            .unwrap_or("text");
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedProperty,
+            property,
+            "seed text would be hidden in a covered table cell",
+        ));
+    }
     let p = if prefix.is_empty() {
         String::new()
     } else {
@@ -864,9 +875,9 @@ fn new_cell(prefix: &str, text: &str, attrs: &str) -> String {
             escape(text)
         )
     };
-    format!(
+    Ok(format!(
         "<{p}tc{attrs}><{p}txBody><{p}bodyPr/><{p}lstStyle/><{p}p>{paragraph}</{p}p></{p}txBody><{p}tcPr/></{p}tc>"
-    )
+    ))
 }
 
 /// Apply `change` to the table of the graphic frame at `frame` in `xml`.
@@ -1047,7 +1058,7 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                 let row_name = tag_name(tag)?;
                 let row_prefix = row_name.rsplit_once(':').map_or("", |(p, _)| p);
                 let attrs = grid.inserted_markers(xml, (r, position), false, &mut edits)?;
-                let cell = new_cell(row_prefix, text, &attrs);
+                let cell = new_cell(row_prefix, text, &attrs, None)?;
                 if tag.ends_with(b"/>") {
                     edits.push((row.tag.clone(), expanded(tag, &cell)?));
                     continue;
@@ -1156,7 +1167,8 @@ fn change_at(xml: &[u8], grid: &Grid, change: Change<'_>) -> Result<Option<Splic
                     &prefix,
                     texts.get(column).copied().unwrap_or(""),
                     &attrs,
-                ));
+                    Some(column),
+                )?);
             }
             row.push_str(&format!("</{}>", qualified("tr")));
             let at = match (grid.rows.get(position), grid.rows.last(), grid.table_end) {

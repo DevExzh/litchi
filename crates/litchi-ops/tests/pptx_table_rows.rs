@@ -869,3 +869,6 @@ fn table_extents_scale_unequal_rows_and_columns() {
         }
     }
 }
+
+#[path = "pptx_table_rows/merges.rs"]
+mod merges;

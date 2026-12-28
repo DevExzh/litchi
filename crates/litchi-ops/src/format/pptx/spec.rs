@@ -3916,11 +3916,7 @@ pub(super) enum RowSetter {
     /// `c{N}`, by its zero-based column.
     Cell(u8),
 }
-/// The seed-text keys of a new row.
-const ROW_CELL_KEYS: [&str; 20] = [
-    "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15",
-    "c16", "c17", "c18", "c19", "c20",
-];
+use litchi_pptx::table::ROW_CELL_KEYS;
 const ROW_WRITE_COUNT: usize = ROW_PROPS.len() + 1 + ROW_CELL_KEYS.len();
 const fn row_write_entries() -> [crate::registry::Entry<RowSetter>; ROW_WRITE_COUNT] {
     use crate::registry::{Access, Constraint, Entry};

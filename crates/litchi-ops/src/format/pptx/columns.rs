@@ -223,15 +223,17 @@ impl Pptx {
             })?;
         }
         let slide = slide_table(&table)?;
-        let (commit, inserted) = self.change_columns(
-            &table,
-            Change::Insert {
-                position,
-                width,
-                text,
-            },
-            limits,
-        )?;
+        let (commit, inserted) = self
+            .change_columns(
+                &table,
+                Change::Insert {
+                    position,
+                    width,
+                    text,
+                },
+                limits,
+            )
+            .map_err(|err| super::rows::insertion_error(err, node.props()))?;
         let inserted = inserted
             .ok_or_else(|| error(Code::InternalError, "missing grid insertion position"))?;
         let path = Path::from_steps([

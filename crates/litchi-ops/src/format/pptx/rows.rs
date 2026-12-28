@@ -149,6 +149,18 @@ fn style_id(name: &str) -> Result<String> {
     ))
 }
 
+pub(super) fn insertion_error(err: crate::Error, props: &Props<'_>) -> crate::Error {
+    if err.code() == Code::UnsupportedProperty
+        && let crate::error::Source::Pptx(litchi_pptx::Error::Refused(refusal)) = err.leaf()
+        && let Some((key, _)) = props
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(refusal.operation()))
+    {
+        return err.with_property_wire(key.as_str());
+    }
+    err
+}
+
 pub(super) fn dimension_error(error: litchi_pptx::Error, property: &'static str) -> crate::Error {
     let error = super::write::native_error(error);
     if error.code() == Code::InvalidValue {
@@ -595,15 +607,17 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        let (commit, inserted) = self.change_rows(
-            &table,
-            Change::Insert {
-                position,
-                height,
-                texts,
-            },
-            limits,
-        )?;
+        let (commit, inserted) = self
+            .change_rows(
+                &table,
+                Change::Insert {
+                    position,
+                    height,
+                    texts,
+                },
+                limits,
+            )
+            .map_err(|err| insertion_error(err, node.props()))?;
         let inserted = inserted
             .ok_or_else(|| error(Code::InternalError, "missing grid insertion position"))?;
         let text = format!("{parent_path}/tr[{}]", inserted.get() + 1);
