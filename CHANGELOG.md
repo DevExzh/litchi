@@ -949,7 +949,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Excel now displays the tiles and rings of treemap and sunburst charts. Editing or replaying these charts in XLSX and XLSB repairs the numeric dimension used by earlier versions.
 - ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
-- Converting PPTX to PPT preserves links and screen tips on text boxes, placeholders, grouped shapes and text in table cells. The converter warns about lost drawing properties and clicks on whole groups or tables.
+- PPTX and PPT conversions keep links, screen tips and slide actions on text boxes, placeholders, grouped shapes and table cell text. The converter warns about missing destinations, lost drawing properties and clicks PowerPoint may discard on whole groups or tables.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
