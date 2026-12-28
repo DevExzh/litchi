@@ -56,9 +56,9 @@ use litchi_drawingml::line::PresetDash;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) use series::RangeCache;
 #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
-pub(crate) use series::SERIES_PROPS;
-#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 pub(crate) use series::series_kind;
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
+pub(crate) use {formatting::NOTE, series::SERIES_PROPS};
 
 use crate::error::{Code, Error, Result};
 use crate::node::spec::PropSpec;
