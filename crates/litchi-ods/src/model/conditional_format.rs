@@ -13,7 +13,7 @@
 //! applied, and colors and thresholds are never rendered.
 
 use super::structure::validate_cell_range_addresses;
-use litchi_core::{Error, Result, xml::escape_xml};
+use litchi_core::{Error, Result};
 use litchi_odf_common::datatype::lexical;
 
 /// Namespace URI of the `LibreOffice` `calcext` extension.
@@ -131,20 +131,23 @@ impl EntryType {
     /// # Errors
     ///
     /// Returns an error when the input is malformed or exceeds the parser's resource limits.
+    #[inline(never)]
     pub fn parse(value: &str) -> Result<Self> {
-        match value {
-            "minimum" => Ok(Self::Minimum),
-            "maximum" => Ok(Self::Maximum),
-            "percent" => Ok(Self::Percent),
-            "percentile" => Ok(Self::Percentile),
-            "formula" => Ok(Self::Formula),
-            "number" => Ok(Self::Number),
-            "auto-minimum" => Ok(Self::AutomaticMinimum),
-            "auto-maximum" => Ok(Self::AutomaticMaximum),
-            _ => Err(Error::InvalidFormat(format!(
-                "invalid calcext entry type '{value}'"
-            ))),
-        }
+        static VALUES: &[EntryType] = &[
+            EntryType::Minimum,
+            EntryType::Maximum,
+            EntryType::Percent,
+            EntryType::Percentile,
+            EntryType::Formula,
+            EntryType::Number,
+            EntryType::AutomaticMinimum,
+            EntryType::AutomaticMaximum,
+        ];
+        VALUES
+            .iter()
+            .copied()
+            .find(|item| item.as_str() == value)
+            .ok_or_else(|| Error::InvalidFormat(format!("invalid calcext entry type '{value}'")))
     }
 
     #[must_use]
@@ -301,36 +304,39 @@ impl IconSetType {
     /// # Errors
     ///
     /// Returns an error when the input is malformed or exceeds the parser's resource limits.
+    #[inline(never)]
     pub fn parse(value: &str) -> Result<Self> {
-        Ok(match value {
-            "3Arrows" => Self::ThreeArrows,
-            "3ArrowsGray" => Self::ThreeArrowsGray,
-            "3Flags" => Self::ThreeFlags,
-            "3TrafficLights1" => Self::ThreeTrafficLights1,
-            "3TrafficLights2" => Self::ThreeTrafficLights2,
-            "3Signs" => Self::ThreeSigns,
-            "3Symbols" => Self::ThreeSymbols,
-            "3Symbols2" => Self::ThreeSymbols2,
-            "3Smilies" => Self::ThreeSmilies,
-            "3ColorSmilies" => Self::ThreeColorSmilies,
-            "3Stars" => Self::ThreeStars,
-            "3Triangles" => Self::ThreeTriangles,
-            "4Arrows" => Self::FourArrows,
-            "4ArrowsGray" => Self::FourArrowsGray,
-            "4RedToBlack" => Self::FourRedToBlack,
-            "4Rating" => Self::FourRating,
-            "4TrafficLights" => Self::FourTrafficLights,
-            "5Arrows" => Self::FiveArrows,
-            "5ArrowsGray" => Self::FiveArrowsGray,
-            "5Rating" => Self::FiveRating,
-            "5Quarters" => Self::FiveQuarters,
-            "5Boxes" => Self::FiveBoxes,
-            _ => {
-                return Err(Error::InvalidFormat(format!(
-                    "invalid calcext:icon-set-type value '{value}'"
-                )));
-            },
-        })
+        static VALUES: &[IconSetType] = &[
+            IconSetType::ThreeArrows,
+            IconSetType::ThreeArrowsGray,
+            IconSetType::ThreeFlags,
+            IconSetType::ThreeTrafficLights1,
+            IconSetType::ThreeTrafficLights2,
+            IconSetType::ThreeSigns,
+            IconSetType::ThreeSymbols,
+            IconSetType::ThreeSymbols2,
+            IconSetType::ThreeSmilies,
+            IconSetType::ThreeColorSmilies,
+            IconSetType::ThreeStars,
+            IconSetType::ThreeTriangles,
+            IconSetType::FourArrows,
+            IconSetType::FourArrowsGray,
+            IconSetType::FourRedToBlack,
+            IconSetType::FourRating,
+            IconSetType::FourTrafficLights,
+            IconSetType::FiveArrows,
+            IconSetType::FiveArrowsGray,
+            IconSetType::FiveRating,
+            IconSetType::FiveQuarters,
+            IconSetType::FiveBoxes,
+        ];
+        VALUES
+            .iter()
+            .copied()
+            .find(|item| item.as_str() == value)
+            .ok_or_else(|| {
+                Error::InvalidFormat(format!("invalid calcext:icon-set-type value '{value}'"))
+            })
     }
 
     #[must_use]
@@ -425,27 +431,28 @@ impl DateType {
     /// # Errors
     ///
     /// Returns an error when the input is malformed or exceeds the parser's resource limits.
+    #[inline(never)]
     pub fn parse(value: &str) -> Result<Self> {
-        Ok(match value {
-            "today" => Self::Today,
-            "yesterday" => Self::Yesterday,
-            "tomorrow" => Self::Tomorrow,
-            "last-7-days" => Self::Last7Days,
-            "this-week" => Self::ThisWeek,
-            "last-week" => Self::LastWeek,
-            "next-week" => Self::NextWeek,
-            "this-month" => Self::ThisMonth,
-            "last-month" => Self::LastMonth,
-            "next-month" => Self::NextMonth,
-            "this-year" => Self::ThisYear,
-            "last-year" => Self::LastYear,
-            "next-year" => Self::NextYear,
-            _ => {
-                return Err(Error::InvalidFormat(format!(
-                    "invalid calcext:date value '{value}'"
-                )));
-            },
-        })
+        static VALUES: &[DateType] = &[
+            DateType::Today,
+            DateType::Yesterday,
+            DateType::Tomorrow,
+            DateType::Last7Days,
+            DateType::ThisWeek,
+            DateType::LastWeek,
+            DateType::NextWeek,
+            DateType::ThisMonth,
+            DateType::LastMonth,
+            DateType::NextMonth,
+            DateType::ThisYear,
+            DateType::LastYear,
+            DateType::NextYear,
+        ];
+        VALUES
+            .iter()
+            .copied()
+            .find(|item| item.as_str() == value)
+            .ok_or_else(|| Error::InvalidFormat(format!("invalid calcext:date value '{value}'")))
     }
 
     #[must_use]
@@ -488,7 +495,7 @@ impl Format {
             target_range_addresses,
             rules,
         };
-        validate_conditional_format(&format)?;
+        validate_conditional_format(&format, None)?;
         Ok(format)
     }
 
@@ -669,7 +676,8 @@ impl DateIs {
     }
 }
 
-pub(crate) fn validate_conditional_format(format: &Format) -> Result<()> {
+#[cold]
+fn validate_conditional_format(format: &Format, style: Option<&str>) -> Result<()> {
     if format.target_range_addresses.is_empty() {
         return Err(Error::InvalidFormat(
             "conditional formats require at least one target range".to_string(),
@@ -694,7 +702,7 @@ pub(crate) fn validate_conditional_format(format: &Format) -> Result<()> {
         )));
     }
     for rule in &format.rules {
-        validate_rule(rule)?;
+        validate_rule(rule, style)?;
     }
     Ok(())
 }
@@ -709,22 +717,26 @@ pub fn validate_conditional_formats(formats: &[Format]) -> Result<()> {
         )));
     }
     for format in formats {
-        validate_conditional_format(format)?;
+        validate_conditional_format(format, None)?;
     }
     Ok(())
 }
 
-pub(crate) fn validate_rule(rule: &Rule) -> Result<()> {
+#[cold]
+fn validate_rule(rule: &Rule, style: Option<&str>) -> Result<()> {
     match rule {
-        Rule::Condition(condition) => validate_condition(condition),
+        Rule::Condition(condition) => {
+            validate_condition(condition, style.unwrap_or(&condition.apply_style_name))
+        },
         Rule::ColorScale(color_scale) => validate_color_scale(color_scale),
         Rule::DataBar(data_bar) => validate_data_bar(data_bar),
         Rule::IconSet(icon_set) => validate_icon_set(icon_set),
-        Rule::DateIs(date_is) => validate_date_is(date_is),
+        Rule::DateIs(date_is) => validate_date_is(style.unwrap_or(&date_is.style)),
     }
 }
 
-pub(crate) fn validate_condition(condition: &Condition) -> Result<()> {
+#[cold]
+fn validate_condition(condition: &Condition, style: &str) -> Result<()> {
     if condition.condition.is_empty() {
         return Err(Error::InvalidFormat(
             "calcext:condition requires a non-empty calcext:value".to_string(),
@@ -735,14 +747,14 @@ pub(crate) fn validate_condition(condition: &Condition) -> Result<()> {
         &condition.condition,
         MAX_CONDITIONAL_ATTRIBUTE_BYTES,
     )?;
-    if condition.apply_style_name.is_empty() {
+    if style.is_empty() {
         return Err(Error::InvalidFormat(
             "calcext:condition requires a non-empty calcext:apply-style-name".to_string(),
         ));
     }
     lexical::validate_byte_limit(
         "calcext:apply-style-name",
-        &condition.apply_style_name,
+        style,
         MAX_CONDITIONAL_ATTRIBUTE_BYTES,
     )?;
     if let Some(address) = &condition.base_cell_address {
@@ -791,6 +803,7 @@ pub(crate) fn validate_data_bar(data_bar: &DataBar) -> Result<()> {
 }
 
 /// Validate only the element attributes of a data bar, not its entries.
+#[cold]
 pub(crate) fn validate_data_bar_attributes(data_bar: &DataBar) -> Result<()> {
     if let Some(color) = &data_bar.positive_color {
         lexical::validate_rgb_color("calcext:positive-color", color)?;
@@ -836,17 +849,13 @@ pub(crate) fn validate_icon_set_entry(entry: &IconSetEntry) -> Result<()> {
     validate_entry_value(entry.entry_type, &entry.value)
 }
 
-pub(crate) fn validate_date_is(date_is: &DateIs) -> Result<()> {
-    if date_is.style.is_empty() {
+fn validate_date_is(style: &str) -> Result<()> {
+    if style.is_empty() {
         return Err(Error::InvalidFormat(
             "calcext:date-is requires a non-empty calcext:style".to_string(),
         ));
     }
-    lexical::validate_byte_limit(
-        "calcext:style",
-        &date_is.style,
-        MAX_CONDITIONAL_ATTRIBUTE_BYTES,
-    )?;
+    lexical::validate_byte_limit("calcext:style", style, MAX_CONDITIONAL_ATTRIBUTE_BYTES)?;
     Ok(())
 }
 
@@ -877,6 +886,7 @@ fn validate_entry_value(entry_type: EntryType, value: &str) -> Result<()> {
 /// # Errors
 ///
 /// Returns an error when the value cannot be serialized.
+#[cold]
 pub fn write_conditional_formats(out: &mut String, formats: &[Format]) -> Result<()> {
     validate_conditional_formats(formats)?;
     if formats.is_empty() {
@@ -884,38 +894,77 @@ pub fn write_conditional_formats(out: &mut String, formats: &[Format]) -> Result
     }
     out.push_str("<calcext:conditional-formats>");
     for format in formats {
-        out.push_str("<calcext:conditional-format calcext:target-range-address=\"");
-        out.push_str(&escape_xml(&format.target_range_addresses.join(" ")));
-        out.push_str("\">");
-        for rule in &format.rules {
-            write_rule(out, rule);
-        }
-        out.push_str("</calcext:conditional-format>");
+        write_format(out, format, None, &[]);
     }
     out.push_str("</calcext:conditional-formats>");
     Ok(())
 }
 
-fn write_rule(out: &mut String, rule: &Rule) {
+/// Emit one rule group with the selected named style. Validation and
+/// serialization use the same style without duplicating the rule catalog.
+#[cold]
+pub(crate) fn styled_markup(
+    format: &Format,
+    style: &str,
+    originals: &[Option<String>],
+) -> Result<String> {
+    validate_conditional_format(format, Some(style))?;
+    let mut out = String::new();
+    write_format(&mut out, format, Some(style), originals);
+    Ok(out)
+}
+
+#[inline(never)]
+pub(crate) fn write_format(
+    out: &mut String,
+    format: &Format,
+    style: Option<&str>,
+    originals: &[Option<String>],
+) {
+    out.push_str("<calcext:conditional-format");
+    write_attribute(
+        out,
+        "calcext:target-range-address",
+        &format.target_range_addresses.join(" "),
+    );
+    out.push('>');
+    for (i, rule) in format.rules.iter().enumerate() {
+        write_rule(
+            out,
+            rule,
+            style,
+            originals.get(i).and_then(Option::as_deref),
+        );
+    }
+    out.push_str("</calcext:conditional-format>");
+}
+
+fn write_rule(out: &mut String, rule: &Rule, style: Option<&str>, original: Option<&str>) {
     match rule {
-        Rule::Condition(condition) => write_condition(out, condition),
+        Rule::Condition(condition) => write_condition(
+            out,
+            condition,
+            style.unwrap_or(&condition.apply_style_name),
+            original,
+        ),
         Rule::ColorScale(color_scale) => write_color_scale(out, color_scale),
         Rule::DataBar(data_bar) => write_data_bar(out, data_bar),
         Rule::IconSet(icon_set) => write_icon_set(out, icon_set),
-        Rule::DateIs(date_is) => write_date_is(out, date_is),
+        Rule::DateIs(date_is) => write_date_is(out, date_is, style.unwrap_or(&date_is.style)),
     }
 }
 
-fn write_condition(out: &mut String, condition: &Condition) {
-    out.push_str("<calcext:condition calcext:apply-style-name=\"");
-    out.push_str(&escape_xml(&condition.apply_style_name));
-    out.push_str("\" calcext:value=\"");
-    out.push_str(&escape_xml(&condition.condition));
-    out.push('"');
+fn write_condition(out: &mut String, condition: &Condition, style: &str, original: Option<&str>) {
+    out.push_str("<calcext:condition");
+    write_attribute(out, "calcext:apply-style-name", style);
+    if let Some(quoted) = original {
+        out.push_str(" calcext:value=");
+        out.push_str(quoted);
+    } else {
+        write_attribute(out, "calcext:value", &condition.condition);
+    }
     if let Some(address) = &condition.base_cell_address {
-        out.push_str(" calcext:base-cell-address=\"");
-        out.push_str(&escape_xml(address));
-        out.push('"');
+        write_attribute(out, "calcext:base-cell-address", address);
     }
     out.push_str("/>");
 }
@@ -923,15 +972,22 @@ fn write_condition(out: &mut String, condition: &Condition) {
 fn write_color_scale(out: &mut String, color_scale: &ColorScale) {
     out.push_str("<calcext:color-scale>");
     for entry in &color_scale.entries {
-        out.push_str("<calcext:color-scale-entry calcext:value=\"");
-        out.push_str(&escape_xml(&entry.value));
-        out.push_str("\" calcext:type=\"");
-        out.push_str(entry.entry_type.as_str());
-        out.push_str("\" calcext:color=\"");
-        out.push_str(&entry.color);
-        out.push_str("\"/>");
+        out.push_str("<calcext:color-scale-entry");
+        write_attribute(out, "calcext:value", &entry.value);
+        write_attribute(out, "calcext:type", entry.entry_type.as_str());
+        write_attribute(out, "calcext:color", &entry.color);
+        out.push_str("/>");
     }
     out.push_str("</calcext:color-scale>");
+}
+
+#[inline(never)]
+fn write_threshold(out: &mut String, value: &str, kind: EntryType, greater_equal: Option<bool>) {
+    out.push_str("<calcext:formatting-entry");
+    write_attribute(out, "calcext:value", value);
+    write_optional_bool_attribute(out, "calcext:greater-equal", greater_equal);
+    write_attribute(out, "calcext:type", kind.as_str());
+    out.push_str("/>");
 }
 
 fn write_data_bar(out: &mut String, data_bar: &DataBar) {
@@ -958,68 +1014,59 @@ fn write_data_bar(out: &mut String, data_bar: &DataBar) {
     }
     out.push('>');
     for entry in &data_bar.entries {
-        out.push_str("<calcext:formatting-entry calcext:value=\"");
-        out.push_str(&escape_xml(&entry.value));
-        out.push_str("\" calcext:type=\"");
-        out.push_str(entry.entry_type.as_str());
-        out.push_str("\"/>");
+        write_threshold(out, &entry.value, entry.entry_type, None);
     }
     out.push_str("</calcext:data-bar>");
 }
 
 fn write_icon_set(out: &mut String, icon_set: &IconSet) {
-    out.push_str("<calcext:icon-set calcext:icon-set-type=\"");
-    out.push_str(icon_set.icon_set_type.as_str());
-    out.push('"');
+    out.push_str("<calcext:icon-set");
+    write_attribute(
+        out,
+        "calcext:icon-set-type",
+        icon_set.icon_set_type.as_str(),
+    );
     write_optional_bool_attribute(out, "calcext:custom", icon_set.custom);
     write_optional_bool_attribute(out, "calcext:show-value", icon_set.show_value);
     out.push('>');
-    for custom_icon in &icon_set.custom_icons {
-        out.push_str("<calcext:custom-iconset calcext:custom-iconset-name=\"");
-        out.push_str(custom_icon.icon_set_type.as_str());
-        out.push_str("\" calcext:custom-iconset-index=\"");
-        out.push_str(&custom_icon.index.to_string());
-        out.push_str("\"/>");
+    for icon in &icon_set.custom_icons {
+        out.push_str("<calcext:custom-iconset");
+        write_attribute(
+            out,
+            "calcext:custom-iconset-name",
+            icon.icon_set_type.as_str(),
+        );
+        write_attribute(out, "calcext:custom-iconset-index", &icon.index.to_string());
+        out.push_str("/>");
     }
     for entry in &icon_set.entries {
-        out.push_str("<calcext:formatting-entry calcext:value=\"");
-        out.push_str(&escape_xml(&entry.value));
-        out.push('"');
-        if let Some(greater_equal) = entry.greater_equal {
-            out.push_str(" calcext:greater-equal=\"");
-            out.push_str(bool_str(greater_equal));
-            out.push('"');
-        }
-        out.push_str(" calcext:type=\"");
-        out.push_str(entry.entry_type.as_str());
-        out.push_str("\"/>");
+        write_threshold(out, &entry.value, entry.entry_type, entry.greater_equal);
     }
     out.push_str("</calcext:icon-set>");
 }
 
-fn write_date_is(out: &mut String, date_is: &DateIs) {
-    out.push_str("<calcext:date-is calcext:style=\"");
-    out.push_str(&escape_xml(&date_is.style));
-    out.push_str("\" calcext:date=\"");
-    out.push_str(date_is.date.as_str());
-    out.push_str("\"/>");
+fn write_date_is(out: &mut String, date_is: &DateIs, style: &str) {
+    out.push_str("<calcext:date-is");
+    write_attribute(out, "calcext:style", style);
+    write_attribute(out, "calcext:date", date_is.date.as_str());
+    out.push_str("/>");
 }
 
-fn write_attribute(out: &mut String, name: &str, value: &str) {
+#[inline(never)]
+pub(crate) fn write_attribute(out: &mut String, name: &str, value: &str) {
     out.push(' ');
     out.push_str(name);
     out.push_str("=\"");
-    out.push_str(&escape_xml(value));
+    litchi_core::xml::AttributeEscapes::ALL
+        .decimal()
+        .write_string(out, value);
     out.push('"');
 }
 
+#[inline(never)]
 fn write_optional_bool_attribute(out: &mut String, name: &str, value: Option<bool>) {
     if let Some(value) = value {
-        out.push(' ');
-        out.push_str(name);
-        out.push_str("=\"");
-        out.push_str(bool_str(value));
-        out.push('"');
+        write_attribute(out, name, bool_str(value));
     }
 }
 

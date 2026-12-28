@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPTX tables support resizing and splitting merged cells, inserting and deleting rows and columns through merges, proportional table resizing, and setting cell text together with borders and paragraph formatting.
+- Excel now displays ODS comparison and formula rules, including overlapping and disjoint ranges. Rule edits preserve shared formatting and the original formula text, even in repeated conditions. Moving or removing a rule restores the original cell style. Litchi warns when an edit removes another rule’s Excel formatting.
+- DOCX cells accept `shd` and `shading` as aliases for `fill`. Runs and styles also accept `shd`. Cell text and vertical alignment can change together. Dumps preserve cell shading when it fits alongside the table layout.
 - XLSB users can insert, remove and move worksheet rows and columns. Formulas keep or get their correct stored results. Edits that cannot shift a dependent reference or update a result are refused and name the obstacle.
 - ODS users can anchor pictures and shapes to cells, rotate them, replace or crop images and adjust brightness and contrast. Row and column edits keep drawings with their cells. Pictures inside groups and shapes follow direct pictures and object previews in the numbered list. Dumps preserve picture positions, name omitted grouped pictures and store each shared image once.
 - Pages, Numbers and Keynote report damaged package members through `validate` and `view issues`. Matching assignments preserve package bytes, including Numbers values after type conversion. Cell comments clear independently and JSON views warn once when omitting unreadable chart font sizes.
@@ -922,6 +925,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Saved ODS patches for conditional formatting, validation, sheet and drawing edits can be loaded, applied and undone.
 - `VLOOKUP` and `HLOOKUP` evaluate to `#N/A`, as in Excel, when the value is missing and the column or row number is too large. An error as the value to look for is then returned itself.
 - `LCM` counts a blank cell of an area of several cells as 0, and `LOOKUP` returns an error given in place of its lookup vector, as in Excel.
 - `SUMIF` and `AVERAGEIF` accept an area to add up that has another size than the area with the criteria. As in Excel, only its first cell counts.

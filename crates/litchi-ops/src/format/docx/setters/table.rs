@@ -19,6 +19,13 @@ pub(in super::super) fn input<'a>(
         _ => crate::value::parse_bool(text?).ok(),
     };
     let clear = match setter {
+        // A null fill removes just the background of an existing pattern.
+        // Non-null inputs share the complete shading syntax.
+        Setter::ParagraphShadingFill if !matches!(raw, PropValue::Null) => {
+            entry.spec.ty = crate::value::ValueType::Text;
+            entry.access = Access::SetAndAdd(Setter::ParagraphShading);
+            false
+        },
         Setter::TableLayout(LayoutKey::Direction) => {
             let rtl = match text {
                 Some(s) if s.eq_ignore_ascii_case("right-to-left") => Some(true),
