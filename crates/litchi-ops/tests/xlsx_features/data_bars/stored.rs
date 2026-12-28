@@ -196,6 +196,7 @@ fn dump_keeps_the_winning_bar_and_warns_about_what_it_leaves_out() {
         .map(|n| prop(replay.file(), &format!("/sheet[1]/cf[{n}]"), "ref").unwrap())
         .collect();
     assert_eq!(order, ["B1:B5", "C1:C5", "A1:A5"]);
+    assert_eq!(prop(replay.file(), THIRD, "priority").as_deref(), Some("9"));
 
     let same = r#"<x14:dataBar negativeBarColorSameAsPositive="1""#;
     let flagged = stored(|xml| last_extension(&xml, |s| s.replace("<x14:dataBar", same)));

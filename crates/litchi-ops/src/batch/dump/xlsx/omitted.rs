@@ -67,6 +67,35 @@ impl Omissions {
         }
     }
 
+    /// Count the individual targets of one grouped command.
+    pub(super) fn command(
+        &mut self,
+        rank: u32,
+        sheet: usize,
+        what: &'static str,
+        item: &BatchItem<'_>,
+    ) {
+        if what == "merged ranges"
+            && let Some(list) = item
+                .props
+                .as_ref()
+                .and_then(|p| p.get(Key::wire("merge")))
+                .and_then(crate::PropValue::as_text)
+        {
+            let first = list.split(',').next().unwrap_or_default();
+            self.count_ranked(rank, sheet, what, list.split(',').count(), &|| {
+                format!("/sheet[{sheet}]/{first}")
+            });
+            return;
+        }
+        let count = if item.kind.as_deref() == Some("cells") {
+            super::blocks::count(item)
+        } else {
+            super::extent(item)
+        };
+        self.count_ranked(rank, sheet, what, count, &|| place(item));
+    }
+
     pub(super) fn emit(mut self, out: &mut Out) {
         self.0.sort_by_key(|omission| omission.sheet);
         out.warnings.extend(self.0.iter().map(Omission::warning));
@@ -101,6 +130,15 @@ impl Omission {
 /// The path of what a command sets or adds.
 pub(super) fn place(item: &BatchItem<'_>) -> String {
     if let Some(path) = &item.path {
+        if item.kind.as_deref() == Some("cells")
+            && let Some((key, _)) = item
+                .props
+                .as_ref()
+                .and_then(|props| props.as_slice().first())
+            && let Some((at, _)) = key.as_str().split_once('.')
+        {
+            return format!("{path}/{at}");
+        }
         return path.to_string();
     }
     let parent = item.parent.as_deref().unwrap_or_default();
@@ -210,5 +248,37 @@ fn warnings_give_a_place_beside_uncounted_items_and_the_first_of_later_tries() {
             "dump skipped XLSX notes on /sheet[1] (5, first at /sheet[1]/A30)",
             "dump skipped XLSX panes on /sheet[1]",
         ]
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn omitted_block_starts_at_the_first_qualified_assignment() {
+    for field in ["D12499.formula", "D12499.value", "D12499.font.bold"] {
+        let mut item = BatchItem::new("import");
+        item.kind = Some("cells".into());
+        item.path = Some("/sheet[1]".into());
+        item.props = Some(crate::Props::from_wire([
+            (field, "1"),
+            ("A12500.value", "2"),
+        ]));
+        assert_eq!(place(&item), "/sheet[1]/D12499");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rejected_merge_list_counts_each_area() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    out.set(
+        "/sheet[1]",
+        crate::Props::new().with(Key::wire("merge"), "D1:E1,D2:E2,D3:E3"),
+    );
+    let mut omitted = Omissions::default();
+    omitted.command(1, 1, "merged ranges", &out.items[0]);
+    omitted.emit(&mut out);
+    assert_eq!(
+        out.warnings[0].message(),
+        "dump skipped XLSX merged ranges on /sheet[1] (3, first at /sheet[1]/D1:E1)"
     );
 }

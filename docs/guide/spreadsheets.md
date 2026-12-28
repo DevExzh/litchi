@@ -540,12 +540,26 @@ the final workbook command with settings such as `calc.mode` or `firstSheet`
 after all tabs exist. The dump can also combine repeated font assignments
 into one range command to reduce snapshot size.
 
+Large XLSX dumps can use batch `import` items with `type` set to `cells`
+and a sheet path. Each property starts with a cell address, such as
+`A1.value`, `A1.font.bold` or `B1.formula`. Keep the assignments for each
+cell together. A block replays as one edit. A dump warns when it omits
+cell formatting to fit the worksheet XML attribute limit. Array formulas,
+what-if tables and formulas that need an external workbook replay as
+their cached values when available, with a warning. A cell without a
+cached result loses that formula.
+
 Check `dump.warnings()` before replay. If adding settings would exceed
 the default 10,000-item limit or the estimated snapshot budget, the dump
 can omit some or all iteration and precision settings with a warning.
 It keeps `calc.mode`. The snapshot estimate covers some formatted text
 edits. For other edits, including formulas and fills, replay can reach
 the actual snapshot limit without an advance warning.
+
+When adding an XLSX `namedrange` under `/`, use `scope` for the sheet name
+or omit it for a workbook name. The optional `comment` is text. Set
+`hidden` to true on creation to hide the name. Dumps restore supported
+names before formulas and validations that use them.
 
 ## XLSX worksheet layout
 
@@ -600,7 +614,13 @@ For `glow` and `shadow`, a color alone uses the default dimensions. Use
 `FF0000@0,accent1@30,0000FF@100,angle=90deg`. Use either `fill` or
 `gradientFill` in a command. Each replaces the other. Set `hyperlink` on
 a shape to an external target. Use `none` or null to clear the link or
-gradient. A dump omits these shapes and pictures.
+gradient.
+
+An XLSX dump can replay preset shapes and embedded pictures with their
+position and size. It includes a shared image part only once. Check the
+warnings for omitted objects, extra uses of an image, drawing effects and
+links. Anchors with offsets inside a cell cannot be recreated exactly.
+An XLSB dump omits shapes and pictures.
 
 ## XLSX and XLSB charts
 
@@ -675,8 +695,9 @@ When adding these settings to a classic bar, the defaults are red for
 negative values, a black automatic axis and contextual direction. In XLSX, add
 other conditional formats to a worksheet before its first bar with these
 settings; later classic additions and removals on that sheet are refused. An
-XLSX dump replays supported linked bars in priority order and warns once per
-sheet about skipped bars. An XLSB dump warns that it leaves conditional
+XLSX dump replays classic conditional formats and supported linked bars in
+priority order, including multiple rules on the same range. Warnings identify
+sheets with skipped rule settings or data bars. An XLSB dump warns that it leaves conditional
 formatting out.
 
 ## XLS, XLSX and XLSB pictures

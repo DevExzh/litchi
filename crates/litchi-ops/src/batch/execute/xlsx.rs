@@ -140,6 +140,7 @@ enum Run {
     RemoveCell,
     Shift(bool, u32),
     Drawing,
+    Conditions,
     Cell,
 }
 
@@ -212,6 +213,12 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
             return None;
         }
         if verb == Verb::Set
+            && name == "cf"
+            && item.props.as_ref().is_some_and(|p| matches!(p.as_slice(), [(k,crate::PropValue::Int(_))] if k.as_str()=="priority"))
+        {
+            return Some((Run::Conditions, sheet));
+        }
+        if verb == Verb::Set
             && name.eq_ignore_ascii_case("row")
             && item.props.as_ref().is_some_and(|props| {
                 props
@@ -223,6 +230,16 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
         }
         (sheet, name)
     };
+    if add
+        && name == "conditionalFormatting"
+        && item.parent.is_some()
+        && item
+            .props
+            .as_ref()
+            .is_some_and(|p| p.get(crate::Key::wire("type")).is_some())
+    {
+        return Some((Run::Conditions, sheet));
+    }
     if add && name.eq_ignore_ascii_case("row") {
         return Some((Run::Insert, sheet));
     }
@@ -249,6 +266,7 @@ fn apply(
         Run::RemoveCell | Run::DeleteRow | Run::DeleteColumn => xlsx::remove_batch,
         Run::Shift(..) => xlsx::shift_batch,
         Run::Drawing => xlsx::drawing_batch,
+        Run::Conditions => xlsx::rules_batch,
         Run::Cell => unreachable!("cells only join row runs"),
     };
     // How many items to try at once. After a refusal that names no item, the
