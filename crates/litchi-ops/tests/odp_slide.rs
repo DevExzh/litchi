@@ -9,6 +9,8 @@ mod connectors;
 mod content;
 #[path = "odp_slide/fills.rs"]
 mod fills;
+#[path = "odp_slide/layouts.rs"]
+mod layouts;
 #[path = "odp_slide/links.rs"]
 mod links;
 #[path = "odp_slide/outline.rs"]

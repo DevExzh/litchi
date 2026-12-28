@@ -234,6 +234,7 @@ impl Odp {
         target: &TargetArg<'_>,
         props: &Props<'_>,
         limits: &SemanticLimits,
+        replay: bool,
     ) -> Result<Option<Plan>> {
         if crate::format::odf_metadata::is_target(target) {
             return Ok(None);
@@ -261,7 +262,7 @@ impl Odp {
         }) {
             return Ok(None);
         }
-        let mut plan = plan_set(&nodes, props, limits)?;
+        let mut plan = plan_set(&nodes, props, limits, replay)?;
         plan.placeholder_path = path.path().steps().iter().any(|step| {
             step.name().eq_ignore_ascii_case("ph")
                 || step.name().eq_ignore_ascii_case("placeholder")

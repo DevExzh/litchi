@@ -35,10 +35,46 @@ pub(super) fn role(file: &Odp, node: Option<&Node<'_>>, value: &str) -> Result<&
     } else if let Some(role) = placeholder(value) {
         role
     } else {
-        let code = if matches!(
-            value.to_ascii_lowercase().as_str(),
-            "chart" | "picture" | "graphic" | "table" | "object" | "media" | "notes"
-        ) {
+        // OfficeCLI and PowerPoint also name non-text and specialized roles.
+        static OTHER_ROLES: &[&str] = &[
+            "chart",
+            "picture",
+            "graphic",
+            "table",
+            "object",
+            "media",
+            "notes",
+            "ctrtitle",
+            "date",
+            "slidenum",
+            "obj",
+            "clipart",
+            "diagram",
+            "sldimg",
+            "centeredtitle",
+            "centertitle",
+            "content",
+            "ctitle",
+            "datetime",
+            "dgm",
+            "dt",
+            "ftr",
+            "hdr",
+            "pic",
+            "sldnum",
+            "slideimage",
+            "slidenumber",
+            "sub",
+            "subtitlepres",
+            "tbl",
+            "orgchart",
+            "handout",
+            "page",
+        ];
+        let code = if OTHER_ROLES
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(value))
+        {
             Code::UnsupportedProperty
         } else {
             Code::InvalidValue
@@ -59,34 +95,4 @@ pub(super) fn role(file: &Odp, node: Option<&Node<'_>>, value: &str) -> Result<&
         ));
     }
     Ok(role)
-}
-
-pub(super) fn layout(file: &Odp, text: &str, node: Option<&Node<'_>>) -> Result<String> {
-    check(file)?;
-    if text.eq_ignore_ascii_case("blank") {
-        return Ok(String::new());
-    }
-    let current = node
-        .and_then(Node::slide_position)
-        .and_then(|i| node?.scene().page(i));
-    if current.and_then(|page| page.layout()) == Some(text) {
-        return Ok(text.to_owned());
-    }
-    if litchi_odp::layout::Layout::new(text).is_err() {
-        return Err(Error::new(
-            Code::InvalidValue,
-            "expected a presentation layout identifier",
-        ));
-    }
-    if !file
-        .styles_xml()?
-        .is_some_and(|xml| xml.contains(":styles"))
-        || file.layouts().is_err()
-    {
-        return Err(Error::new(
-            Code::UnsupportedProperty,
-            "the presentation has no editable layout collection",
-        ));
-    }
-    Ok(text.to_owned())
 }

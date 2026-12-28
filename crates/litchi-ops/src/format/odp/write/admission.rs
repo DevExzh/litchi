@@ -286,9 +286,10 @@ pub(super) fn admit(
                         match i {
                             2 => slide.title = Some(text.to_owned()),
                             3 if target.is_some() => {
-                                slide.layout = Some(super::roles::layout(file, text, target)?);
+                                super::roles::check(file)?;
+                                slide.layout = Some(text.to_owned());
                             },
-                            3 => slide.layout = Some(super::super::slide::layout(file, text)?),
+                            3 => slide.layout = Some(super::super::slide::layout(file, text, false)?),
                             5 => slide.text = Some(text.to_owned()),
                             _ => slide.notes = Some(text.to_owned()),
                         }

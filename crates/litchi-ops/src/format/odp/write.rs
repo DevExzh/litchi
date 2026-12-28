@@ -148,6 +148,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     target: TargetArg<'p>,
     props: impl IntoProps<'v>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<WriteCommit> {
     let props = Props::from_props(props)?;
     if crate::format::odf_metadata::is_target(&target) {
@@ -166,7 +167,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         let changes = plan_links(file, &nodes, &props)?;
         return commit_changes(file, &changes, limits);
     }
-    let plan = plan_set(&nodes, &props, limits)?;
+    let plan = plan_set(&nodes, &props, limits, replay)?;
     commit_scene(file, &plan.cell_text, &plan.changes, limits)
 }
 

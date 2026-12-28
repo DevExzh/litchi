@@ -78,7 +78,7 @@ fn role_and_layout_edits_observe_the_staged_value() {
     use litchi_ops::{BatchItem, Props};
     for file in presentations(&FLAT.replace(
         "<office:automatic-styles>",
-        "<office:styles/><office:automatic-styles>",
+        r#"<office:styles><style:presentation-page-layout style:name="Layout"/><style:presentation-page-layout style:name="Other"/></office:styles><office:automatic-styles>"#,
     )) {
         for (path, key, a, b) in [
             (FIRST, "layout", "Layout", "Other"),

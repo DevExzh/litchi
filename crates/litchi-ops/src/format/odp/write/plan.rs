@@ -10,10 +10,22 @@ pub(crate) fn plan_set(
     nodes: &[Node<'_>],
     props: &Props<'_>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<Plan> {
     let mut plan = Plan::default();
     for node in nodes {
         let mut values = admit(node.file(), Some(node), node.element(), props, limits)?;
+        if let Some(slide) = &mut values.slide
+            && let Some(name) = &mut slide.layout
+        {
+            *name = super::super::slide::layout(node.file(), name, replay).map_err(|error| {
+                let wire = props
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case("layout"))
+                    .map_or("layout", |(key, _)| key.as_str());
+                error.with_format(FileFormat::Odp).with_property_wire(wire)
+            })?;
+        }
         if values.span.iter().any(Option::is_some) {
             plan.separate = true;
             super::super::table::merge(node, &values.span, nodes.len(), &mut plan)?;

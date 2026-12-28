@@ -22,7 +22,7 @@ fn warning_mode_preserves_only_supported_assignments() {
     let data=FLAT.replace("<p:notes>", r#"<d:line svg:x1="0cm" svg:y1="0cm" svg:x2="4cm" svg:y2="4cm"/><d:frame d:name="Pic"><d:image xlink:href="Pictures/test.png"/></d:frame><d:rect/><p:notes>"#);
     for file in presentations(&data) {
         for (path, key, value, expected) in [
-            (FIRST, "LayOut", "invalid layout", Invalid),
+            (FIRST, "LayOut", "invalid layout", Skip),
             (FIRST, "LayOut", "Missing", Skip),
             (SHAPE, "PlaceHolderType", "nonsense", Invalid),
             (SHAPE, "PlaceHolderType", "chart", Skip),

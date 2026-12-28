@@ -633,6 +633,8 @@ pub struct Edit {
     /// Document defaults in ODT dumps are independent script declarations.
     #[cfg(feature = "odt")]
     pub(crate) odt_replay: bool,
+    #[cfg(feature = "odp")]
+    pub(crate) odp_replay: bool,
     /// As with a coalesced run, report a final story failure at the
     /// first item in the group requiring readback.
     #[cfg(feature = "docx")]
@@ -772,6 +774,8 @@ impl File {
                 rtf_replay: false,
                 #[cfg(feature = "odt")]
                 odt_replay: false,
+                #[cfg(feature = "odp")]
+                odp_replay: false,
                 steps: Steps::default(),
                 limits,
                 failure: None,
@@ -994,6 +998,8 @@ impl Edit {
             let doc_replay = self.doc_replay;
             #[cfg(feature = "odt")]
             let odt_replay = self.odt_replay;
+            #[cfg(feature = "odp")]
+            let odp_replay = self.odp_replay;
             #[cfg(feature = "ppt")]
             let removals = self.ppt_removals.take();
             let result = self.execute(|file| match file {
@@ -1006,7 +1012,7 @@ impl Edit {
                 #[cfg(feature = "odp")]
                 File::Odp(handle) => wrap_odp(
                     handle,
-                    handle.set_with_limits(target, props, &operation_limits)?,
+                    handle.set_with_limits(target, props, &operation_limits, odp_replay)?,
                     (),
                 ),
                 #[cfg(feature = "docx")]
@@ -3327,8 +3333,11 @@ impl Edit {
             // Sets resolve against the pending run's base: the run holds
             // only sets that do not change any positional address.
             let planned = match &self.pending {
-                RunState::Odp(run) => run.base().set_plan(_target, _props, &self.limits),
-                _ => handle.set_plan(_target, _props, &self.limits),
+                RunState::Odp(run) => {
+                    run.base()
+                        .set_plan(_target, _props, &self.limits, self.odp_replay)
+                },
+                _ => handle.set_plan(_target, _props, &self.limits, self.odp_replay),
             };
             let planned = if planned.is_err() && matches!(&self.pending, RunState::Odp(_)) {
                 // An earlier set of the run may have removed the reason for
@@ -3338,7 +3347,7 @@ impl Edit {
                 let File::Odp(handle) = &self.current else {
                     return Err(pending());
                 };
-                handle.set_plan(_target, _props, &self.limits)
+                handle.set_plan(_target, _props, &self.limits, self.odp_replay)
             } else {
                 planned
             };
@@ -3361,7 +3370,9 @@ impl Edit {
                 let File::Odp(handle) = &self.current else {
                     return Err(pending());
                 };
-                let Some(replanned) = handle.set_plan(_target, _props, &self.limits)? else {
+                let Some(replanned) =
+                    handle.set_plan(_target, _props, &self.limits, self.odp_replay)?
+                else {
                     return Ok(None);
                 };
                 plan = replanned;

@@ -617,6 +617,7 @@ impl Odp {
             target,
             props,
             &crate::transaction::SemanticLimits::default(),
+            false,
         )
     }
 
@@ -626,8 +627,9 @@ impl Odp {
         target: crate::TargetArg<'p>,
         props: impl crate::IntoProps<'v>,
         limits: &crate::transaction::SemanticLimits,
+        replay: bool,
     ) -> Result<write::WriteCommit> {
-        write::set_with_limits(self, target, props, limits)
+        write::set_with_limits(self, target, props, limits, replay)
     }
 
     /// Add a slide, text box, picture or paragraph.

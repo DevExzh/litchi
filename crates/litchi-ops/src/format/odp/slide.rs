@@ -227,7 +227,12 @@ pub(super) fn read(
     }
 }
 
-pub(super) fn layout(file: &Odp, value: &str) -> Result<String> {
+pub(super) fn layout(file: &Odp, value: &str, replay: bool) -> Result<String> {
+    // A versioned dump carries the source's identifier, even if another
+    // layout has that display name. Only replay may declare missing layouts.
+    if replay && litchi_odp::layout::Layout::new(value).is_ok() {
+        return Ok(value.to_owned());
+    }
     if value.eq_ignore_ascii_case("blank") {
         return Ok(String::new());
     }
@@ -235,25 +240,32 @@ pub(super) fn layout(file: &Odp, value: &str) -> Result<String> {
         return Err(Error::new(Code::InvalidValue, "empty slide layout name"));
     }
     let layouts = file.layouts()?;
+    if layouts.iter().any(|l| l.name == value) {
+        return Ok(value.to_owned());
+    }
     if let Ok(position) = value.parse::<usize>()
         && let Some(layout) = position.checked_sub(1).and_then(|i| layouts.get(i))
     {
         return Ok(layout.name.clone());
     }
-    let mut matches = layouts.iter().filter(|l| {
-        l.name.eq_ignore_ascii_case(value)
-            || l.display_name
-                .as_ref()
-                .is_some_and(|s| s.eq_ignore_ascii_case(value))
-    });
-    if let Some(found) = matches.next() {
-        if matches.next().is_some() {
-            return Err(Error::new(
-                Code::InvalidValue,
-                "ambiguous slide layout name",
-            ));
+    for display in [false, true] {
+        let mut matches = layouts.iter().filter(|l| {
+            let candidate = if display {
+                l.display_name.as_deref()
+            } else {
+                Some(l.name.as_str())
+            };
+            candidate.is_some_and(|s| s.eq_ignore_ascii_case(value))
+        });
+        if let Some(found) = matches.next() {
+            if matches.next().is_some() {
+                return Err(Error::new(
+                    Code::InvalidValue,
+                    "ambiguous slide layout name",
+                ));
+            }
+            return Ok(found.name.clone());
         }
-        return Ok(found.name.clone());
     }
     if file
         .scene()?
