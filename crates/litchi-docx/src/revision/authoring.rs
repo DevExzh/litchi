@@ -2620,7 +2620,7 @@ fn parse_metadata(
     if require_move_name_and_date && date.is_none() {
         return Err(invalid("tracked move range start requires w:date"));
     }
-    if require_move_name_and_date && name.is_none() {
+    if require_move_name_and_date && name.as_deref().is_none_or(str::is_empty) {
         return Err(invalid("tracked move range start requires w:name"));
     }
     let key = normalize_integer(&id)?;

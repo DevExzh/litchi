@@ -477,3 +477,24 @@ fn the_first_selected_unpaired_mark_names_its_own_side() {
         assert!(error.message().contains(name), "{error}");
     }
 }
+
+#[test]
+fn matching_empty_move_names_do_not_establish_a_pair() {
+    let half = |side: &str, id: u32| {
+        format!(
+            r#"<w:{side}RangeStart w:id="{id}" w:author="Ada" w:date="{DATE}" w:name=""/>{}<w:{side}RangeEnd w:id="{id}"/>"#,
+            marker(side, id + 1, "<w:r><w:t>X</w:t></w:r>")
+        )
+    };
+    let file = open(
+        &format!("<w:p>{}{}</w:p>", half("moveFrom", 1), half("moveTo", 3)),
+        false,
+    );
+    for action in ["accept", "reject"] {
+        let error = file
+            .set("/revision", Props::from_wire([("action", action)]))
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("w:name"), "{error}");
+    }
+}
