@@ -115,7 +115,17 @@ impl Resolver {
         let t = cell.table;
         let chain = self.chain(t.style.as_deref(), Type::Table)?;
         let base = out.toggles(&self.defaults.run);
+        let prior_size = out.size;
         self.apply(out, chain, None);
+        // Word drops the default table style's run size on import. A
+        // derived table style or a conditional region can still set it.
+        if let Some(i) = self.default[Type::Table as usize - 1]
+            && out
+                .size
+                .is_some_and(|(_, src)| src == Source::Style(c.entries[i].id()))
+        {
+            out.size = prior_size;
+        }
         let regions = |i: usize| {
             self.styles[i]
                 .table

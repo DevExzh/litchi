@@ -128,7 +128,7 @@ fn default_paragraph_sizes_yield_only_to_stated_table_sizes() {
     let t = table("0420");
     for (size, settings, yields) in [
         (20, "", false),
-        (22, "", true),
+        (22, "", false),
         (24, "", true),
         (24, compat, false),
         (20, modern, false),
@@ -175,6 +175,84 @@ fn default_paragraph_sizes_yield_only_to_stated_table_sizes() {
             r.resolve(&Paragraph::default(), None, None, None).size,
             Some((HalfPoints(size), Source::Style("Body")))
         );
+    }
+}
+
+#[test]
+fn word_table_sizes_with_missing_compatibility_settings() {
+    use litchi_docx::properties::HalfPoints;
+    let legacy = r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#;
+    // Change one input at a time, as in the Word range measurements.
+    let size = |points| {
+        if points == 0 {
+            String::new()
+        } else {
+            format!(r#"<w:sz w:val="{}"/>"#, points * 2)
+        }
+    };
+    for (settings, normal, defaults, table_default, use_table) in [
+        (None, 11, 0, 18, false),
+        (Some(""), 11, 0, 18, false),
+        (Some("<w:compat/>"), 11, 0, 18, false),
+        (Some(legacy), 11, 0, 18, false),
+        (Some(""), 12, 0, 18, true),
+        (Some(""), 11, 10, 18, false),
+        (Some(""), 0, 0, 18, true),
+        (Some(""), 11, 0, 0, false),
+    ] {
+        let xml = format!(
+            r#"<w:styles xmlns:w="{W}">
+            <w:docDefaults><w:rPrDefault><w:rPr>{}</w:rPr></w:rPrDefault></w:docDefaults>
+            <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr>{}</w:rPr></w:style>
+            <w:style w:type="paragraph" w:styleId="Child"><w:basedOn w:val="Normal"/></w:style>
+            <w:style w:type="character" w:styleId="C"><w:rPr><w:b/></w:rPr></w:style>
+            <w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:rPr>{}</w:rPr></w:style>
+            <w:style w:type="table" w:styleId="T"><w:rPr><w:sz w:val="40"/></w:rPr>
+            <w:tblStylePr w:type="firstRow"><w:rPr><w:sz w:val="44"/></w:rPr></w:tblStylePr></w:style>
+            </w:styles>"#,
+            size(defaults),
+            size(normal),
+            size(table_default)
+        );
+        let styles = Catalog::from_xml(Arc::new(xml.into_bytes())).unwrap();
+        let settings = settings.map(|s| format!(r#"<w:settings xmlns:w="{W}">{s}</w:settings>"#));
+        let r = Resolver::new(
+            Some(Arc::new(styles)),
+            None,
+            settings.as_deref().map(str::as_bytes),
+        );
+        let mut t = table("0620");
+        let mut p = Paragraph::default();
+        let mut c = Run::default();
+        c.style = Some("C".into());
+        let paragraph = (normal != 0).then_some((HalfPoints(normal * 2), Source::Style("Normal")));
+        for (row, value) in [(0, 44), (1, 40)] {
+            let cell = Cell {
+                table: &t,
+                headers: (false, 0),
+                row: (row, 2),
+                column: (0, 1),
+            };
+            let expected = if use_table {
+                Some((HalfPoints(value), Source::Style("T")))
+            } else {
+                paragraph
+            };
+            for (style, run) in [(None, None), (Some("Child"), None), (None, Some(&c))] {
+                p.style = style.map(str::to_owned);
+                assert_eq!(r.resolve(&p, run, Some(cell), None).size, expected);
+            }
+        }
+        // Word drops the font size on Normal Table. With neither a paragraph
+        // nor a document size, its implicit 10 pt has no explicit source.
+        t.style = Some("TableNormal".into());
+        let cell = Cell {
+            table: &t,
+            headers: (false, 0),
+            row: (0, 2),
+            column: (0, 1),
+        };
+        assert_eq!(r.resolve(&p, None, Some(cell), None).size, paragraph);
     }
 }
 

@@ -284,12 +284,13 @@ impl Resolver {
             let src = Source::Style(c.entries[i].id());
             out.paragraph(&layer.paragraph, src);
             out.run(&layer.run, src, &self.theme, base);
-            // MS-DOCX 2.3.1 preserves a table style's size against 11 or
-            // 12 pt on the default paragraph style, even in a basedOn chain.
+            // Without the modern override Word preserves the table size
+            // against a 12 pt default paragraph style, including in a
+            // basedOn chain. An explicit 11 pt default still wins.
             if !self.override_table_size
                 && self.default[Type::Paragraph as usize - 1] == Some(i)
                 && matches!(prior_size, Some((_, Source::Style(_))))
-                && matches!(layer.run.size, Some(properties::HalfPoints(22 | 24)))
+                && matches!(layer.run.size, Some(properties::HalfPoints(24)))
             {
                 out.size = prior_size;
             }
