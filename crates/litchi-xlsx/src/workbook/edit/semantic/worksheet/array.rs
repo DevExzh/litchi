@@ -117,6 +117,9 @@ impl crate::Worksheet {
     /// Build the index only for an edit of a sheet containing array anchors.
     #[doc(hidden)]
     pub fn array_at(&self, at: Address) -> Result<Option<Rect>> {
+        if matches!(self.data.scalar_rows.get(), Some(Some(_))) {
+            return Ok(None);
+        }
         let store = self.store_for_cell(at)?;
         let Some(index) = &store.arrays else {
             return Ok(None);

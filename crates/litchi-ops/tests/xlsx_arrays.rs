@@ -211,3 +211,74 @@ fn warnings_keep_independent_formatting() {
         Code::InvalidValue
     );
 }
+
+#[test]
+fn partial_payload_after_an_ordinary_cell_is_refused_before_equality() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchItem, Code, ItemResult, Props};
+    let book = inputs()
+        .set("/Sheet1/A2", props! {Key::wire("value")=>6})
+        .unwrap()
+        .set(
+            "/Sheet1/B1:B2",
+            props! {Key::wire("arrayformula")=>"A1:A2*2"},
+        )
+        .unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for value in [12, 13] {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/Sheet1/A2:B2".into());
+        item.props = Some(
+            Props::new()
+                .with(Key::wire("VaLuE"), value)
+                .with(Key::wire("bold"), true),
+        );
+        let err = book.apply(item.clone()).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("VaLuE"));
+        assert!(err.to_string().contains("B1:B2"));
+        assert!(book.batch([item.clone()], BatchMode::Atomic).is_err());
+        let one = book.apply_with(item.clone(), &warn).unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let retry = book.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+            assert!(
+                matches!(&retry.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some("VaLuE"))
+            );
+            assert_eq!(
+                retry.file().to_bytes().unwrap(),
+                one.file().to_bytes().unwrap()
+            );
+            assert_eq!(
+                retry
+                    .file()
+                    .get("/Sheet1/A2")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some("6")
+            );
+            assert_eq!(
+                retry.file().query("cell[font.bold=true]").unwrap().count(),
+                2
+            );
+        }
+    }
+    assert!(
+        book.set("/Sheet1/B1:B2", props! {Key::wire("type")=>"number"})
+            .is_err()
+    );
+    assert!(
+        book.set(
+            "/Sheet1/B2",
+            props! {Key::wire("value")=>12,Key::wire("link")=>"https://example.org"}
+        )
+        .is_err()
+    );
+    assert!(book.remove("/Sheet1/A2:B2").is_err());
+    assert!(
+        book.set("/Sheet1/A2:B2", props! {Key::wire("arrayformula")=>"1"})
+            .is_err()
+    );
+}

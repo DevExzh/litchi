@@ -455,20 +455,7 @@ impl Xlsx {
         };
         let mut cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        if cells.operation.payload.is_some()
-            && let Some(area) =
-                array::existing(&source, &cells.targets).map_err(|e| payload_error(e, &props))?
-        {
-            let sheet = cells.targets[0].sheet;
-            edit.sheet(sheet)?
-                .ok_or_else(|| Error::new(Code::NotFound, "missing worksheet"))?
-                .edit_array(area, None, &[], false)
-                .map_err(|e| payload_error(native_error(e), &props))?;
-            if matches!(cells.operation.payload, Some(CellOperation::Clear)) {
-                cells.operation.payload = None;
-            }
-        }
-        cells.apply(&mut edit)?;
+        cells.apply_checked(&source, &props, &mut edit)?;
         let native = edit
             .commit()
             .map_err(|error| payload_error(native_error(error), &props))?;
@@ -527,8 +514,8 @@ impl Xlsx {
             Some(PreparedCells::new(self, target, props, limits, None)?)
         };
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        if let Some(cells) = &cells {
-            cells.apply(&mut edit)?;
+        if let Some(mut cells) = cells {
+            cells.apply_checked(&source, props, &mut edit)?;
         }
         self.stage_cell_link(&mut edit, sheet, at, link)?;
         let native = edit
@@ -579,7 +566,29 @@ impl PreparedCells {
     pub(super) fn staged_bytes(&self) -> usize {
         self.charge
     }
-    pub(super) fn apply(&self, edit: &mut xlsx::workbook::Edit) -> Result<()> {
+    pub(super) fn apply_checked(
+        &mut self,
+        source: &xlsx::Package,
+        props: &Props<'_>,
+        edit: &mut xlsx::workbook::Edit,
+    ) -> Result<()> {
+        if self.operation.payload.is_some()
+            && let Some(area) =
+                array::existing(source, &self.targets).map_err(|e| payload_error(e, props))?
+        {
+            let sheet = self.targets[0].sheet;
+            edit.sheet(sheet)?
+                .ok_or_else(|| Error::new(Code::NotFound, "missing worksheet"))?
+                .edit_array(area, None, &[], false)
+                .map_err(|e| payload_error(native_error(e), props))?;
+            if matches!(self.operation.payload, Some(CellOperation::Clear)) {
+                self.operation.payload = None;
+            }
+        }
+        self.apply(edit)
+    }
+
+    fn apply(&self, edit: &mut xlsx::workbook::Edit) -> Result<()> {
         apply_operation(
             edit,
             &self.targets,

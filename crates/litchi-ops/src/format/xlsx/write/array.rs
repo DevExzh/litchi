@@ -127,28 +127,30 @@ pub(in crate::format::xlsx) fn existing(
     source: &xlsx::Package,
     cells: &[CellTarget],
 ) -> Result<Option<Rect>> {
-    let Some(first) = cells.first() else {
-        return Ok(None);
-    };
-    let Some(sheet) = source.workbook_ref().sheet(first.sheet)? else {
-        return Ok(None);
-    };
-    let Some(area) = sheet.array_at(first.address)? else {
-        return Ok(None);
-    };
-    if area.start() != first.address
-        || range_cells(area) != cells.len()
-        || !cells
-            .iter()
-            .all(|c| c.sheet == first.sheet && area.contains(c.address))
-    {
-        return Err(Error::new(
-            Code::UnsupportedProperty,
-            format!("edit the entire array {area}"),
-        )
-        .with_format(FileFormat::Xlsx));
+    // Admission deduplicates targets. Check the original rectangle before
+    // an equal value or an empty follower can disappear from the edit.
+    for run in cells.chunk_by(|a, b| a.sheet == b.sheet) {
+        let Some(sheet) = source.workbook_ref().sheet(run[0].sheet)? else {
+            continue;
+        };
+        for cell in run {
+            let Some(area) = sheet.array_at(cell.address)? else {
+                continue;
+            };
+            if run.len() == cells.len()
+                && range_cells(area) == run.len()
+                && run.iter().all(|c| area.contains(c.address))
+            {
+                return Ok(Some(area));
+            }
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                format!("edit the entire array {area}"),
+            )
+            .with_format(FileFormat::Xlsx));
+        }
     }
-    Ok(Some(area))
+    Ok(None)
 }
 
 #[cfg(feature = "eval")]
