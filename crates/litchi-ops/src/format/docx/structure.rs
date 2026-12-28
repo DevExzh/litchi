@@ -832,6 +832,13 @@ fn prepare_paragraph_entry(
     run: &mut NewRun,
     has_run: &mut bool,
 ) -> Result<()> {
+    let converted;
+    let value = if let Access::SetAndAdd(Setter::ParagraphFrame(field)) = entry.access {
+        converted = field.input(value)?;
+        &converted
+    } else {
+        value
+    };
     entry.prepare(Operation::Add, value, |setter, value| {
         if setter.is_text() {
             run_text(run, value)?;

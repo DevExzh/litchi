@@ -890,7 +890,8 @@ pub enum Kind {
 #[must_use]
 pub struct Transition {
     pub(crate) kind: Kind,
-    pub(crate) speed: Speed,
+    pub(crate) speed: Option<Speed>,
+    pub(crate) repaired_duration: bool,
     pub(crate) duration_offset: Option<Arc<Offset>>,
     pub(crate) click: bool,
     // An edit instruction only. This does not change the value serialized
@@ -926,7 +927,8 @@ impl Transition {
     pub fn new(kind: Kind) -> Self {
         Self {
             kind,
-            speed: Speed::Medium,
+            speed: Some(Speed::Medium),
+            repaired_duration: false,
             duration_offset: None,
             click: true,
             share_advance: false,
@@ -969,7 +971,7 @@ impl Transition {
     #[must_use]
     pub fn same_semantics(&self, other: &Self) -> bool {
         self.kind == other.kind
-            && self.speed == other.speed
+            && self.speed() == other.speed()
             && self.duration_offset == other.duration_offset
             && self.click == other.click
             && self.after == other.after
@@ -1007,12 +1009,15 @@ impl Transition {
     /// Returns the speed preset.
     #[must_use]
     pub const fn speed(&self) -> Speed {
-        self.speed
+        match self.speed {
+            Some(speed) => speed,
+            None => Speed::Medium,
+        }
     }
 
     /// Sets the speed preset.
     pub fn set_speed(&mut self, speed: Speed) {
-        self.speed = speed;
+        self.speed = Some(speed);
     }
 
     /// Sets the speed preset in a builder chain.
@@ -1058,6 +1063,7 @@ impl Transition {
     /// through [`Self::duration_offset`] so no precision is discarded.
     pub fn set_duration_offset(&mut self, duration: Option<Offset>) {
         self.duration_offset = duration.map(Arc::new);
+        self.repaired_duration = false;
     }
 
     /// Sets an exact custom duration in a builder chain.
@@ -1114,7 +1120,7 @@ impl Transition {
     pub fn effective_duration(&self) -> Ms {
         match self.duration() {
             Some(duration) => duration,
-            None => self.speed.duration(),
+            None => self.speed().duration(),
         }
     }
 
@@ -1124,7 +1130,7 @@ impl Transition {
         self.duration_offset
             .as_deref()
             .cloned()
-            .unwrap_or_else(|| Offset::ms(u64::from(self.speed.duration().get())))
+            .unwrap_or_else(|| Offset::ms(u64::from(self.speed().duration().get())))
     }
 
     /// Iterates over inert extension children retained around the effect.

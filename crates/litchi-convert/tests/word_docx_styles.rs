@@ -280,3 +280,75 @@ fn a_list_keeps_levels_of_its_own_and_those_of_a_linked_style() {
         }
     }
 }
+
+#[test]
+fn rtf_paragraph_styles_state_the_size_new_text_inherits() {
+    let mut doc = Document::default();
+    doc.defaults.run.size = Some(22);
+    doc.styles = vec![
+        Style {
+            is_default: true,
+            ..style("Normal", StyleKind::Paragraph)
+        },
+        Style {
+            run: RunProps {
+                size: Some(36),
+                ..Default::default()
+            },
+            ..style("Large", StyleKind::Paragraph)
+        },
+        Style {
+            based_on: Some(1),
+            ..style("Child", StyleKind::Paragraph)
+        },
+    ];
+    doc.body.push(text("body", ParaProps::default()));
+    let source = compose::write(&doc).unwrap().package.to_bytes().unwrap();
+    let rtf = String::from_utf8(
+        convert(&source, FileFormat::Rtf, &Options::new())
+            .unwrap()
+            .output,
+    )
+    .unwrap();
+    for (name, size) in [("Normal", 22), ("Large", 36), ("Child", 36)] {
+        let (before, _) = rtf.split_once(&format!(" {name};")).unwrap();
+        let (_, style) = before.rsplit_once('{').unwrap();
+        assert!(style.contains(&format!("\\fs{size}")), "{name}: {style}");
+    }
+}
+
+#[test]
+fn a_custom_note_mark_replaced_by_a_number_is_reported() {
+    use litchi_docx::compose::{Note, NoteKind};
+    let document = Document {
+        body: vec![Block::Paragraph(Paragraph {
+            inlines: vec![Inline::NoteReference {
+                kind: NoteKind::Footnote,
+                index: 0,
+                props: RunProps::default(),
+            }],
+            ..Default::default()
+        })],
+        footnotes: vec![Note {
+            blocks: vec![text("*custom", ParaProps::default())],
+        }],
+        ..Default::default()
+    };
+    let bytes = docx(
+        &document,
+        "/word/document.xml",
+        "<w:footnoteReference ",
+        r#"<w:footnoteReference w:customMarkFollows="1" "#,
+    );
+    for target in TARGETS {
+        let converted = convert(&bytes, target, &Options::new()).unwrap();
+        assert!(
+            converted.report.findings().iter().any(|f| f.reason
+                == Reason::FormattingProperty {
+                    name: "custom note mark",
+                    count: 1
+                }),
+            "{target:?}"
+        );
+    }
+}

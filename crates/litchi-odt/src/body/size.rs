@@ -55,6 +55,18 @@ impl NewNode {
                         .saturating_add(2 * (ITEM + p.prefix(Ns::Text).len())),
                 );
             },
+            Self::Comment(comment) => {
+                let none = Default::default();
+                let fields = &comment.fields;
+                let strings = [&fields.author, &fields.date, &fields.initials];
+                // The element with its attributes and the end of its range.
+                let mut bytes = size(p, &comment.text, &Default::default(), &none)
+                    .saturating_add(8 * (ITEM + 2 * p.prefix(Ns::Office).len()));
+                for value in strings.into_iter().flatten() {
+                    bytes = bytes.saturating_add(size(p, value, &Default::default(), &none));
+                }
+                return Some(bytes);
+            },
             Self::Bookmark { name } => {
                 return Some(size(p, name, &Default::default(), &Default::default()));
             },

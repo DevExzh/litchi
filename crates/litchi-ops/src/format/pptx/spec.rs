@@ -599,6 +599,8 @@ props! {
     }
 }
 
+static TRANSITION_SPEED: Tokens = Tokens::new("transition speed", &["fast", "med", "slow"], &[]);
+
 props! {
     /// A slide (`PowerPointHandler.Query.cs` slide branch).
     SLIDE_PROPS, SlideKey {
@@ -613,6 +615,9 @@ props! {
         Transition = "transition": ValueType::Text,
         AdvanceTime = "advanceTime": ValueType::Int,
         AdvanceClick = "advanceClick": ValueType::Bool,
+        TransitionDuration = "transitionDuration": ValueType::Int,
+        TransitionSpeed = "transitionSpeed": ValueType::Token(&TRANSITION_SPEED),
+        MorphMode = "morphMode": ValueType::Text,
     }
 }
 
