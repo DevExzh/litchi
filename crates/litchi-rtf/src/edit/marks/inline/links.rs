@@ -30,9 +30,9 @@ impl LinkFormat {
 impl Package {
     fn link_spans(&self, index: usize) -> &[LinkSpan] {
         let all = &self.model().text_provenance().links;
-        let from = all.partition_point(|s| s.field < index);
+        let from = all.partition_point(|s| usize::from(s.field) < index);
         let tail = all.get(from..).unwrap_or_default();
-        tail.get(..tail.partition_point(|s| s.field == index))
+        tail.get(..tail.partition_point(|s| usize::from(s.field) == index))
             .unwrap_or_default()
     }
 
@@ -210,6 +210,7 @@ fn instruction(
             }
             continue;
         };
+        let offset = offset.start as usize..offset.end as usize;
         let original = code.get(offset.clone()).ok_or_else(refused)?;
         let mut piece = Cow::Borrowed(original);
         for (r, value) in edits.iter().rev() {

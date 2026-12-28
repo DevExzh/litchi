@@ -34,6 +34,16 @@ pub(crate) enum FieldSafety {
     ExternalAndActiveUnknown,
 }
 
+pub(crate) fn classify_link(link: &crate::HyperlinkCode<'_>) -> FieldSafety {
+    if link.external_target.is_some() {
+        FieldSafety::External
+    } else if link.bookmark.is_some() {
+        FieldSafety::Neutral
+    } else {
+        FieldSafety::ExternalUnknown
+    }
+}
+
 /// Classify one field once at the parser/model boundary.  The typed accessors
 /// are inert and perform no I/O, execution, fetching, or mutation.
 pub(crate) fn classify_field(field: &crate::Field<'_>) -> FieldSafety {
@@ -55,11 +65,7 @@ pub(crate) fn classify_field(field: &crate::Field<'_>) -> FieldSafety {
 
     match field.field_type {
         FieldType::Hyperlink => match field.parsed_code() {
-            ParsedFieldCode::Hyperlink(code) if code.external_target.is_some() => {
-                FieldSafety::External
-            },
-            ParsedFieldCode::Hyperlink(code) if code.bookmark.is_some() => FieldSafety::Neutral,
-            ParsedFieldCode::Hyperlink(_) => FieldSafety::ExternalUnknown,
+            ParsedFieldCode::Hyperlink(code) => classify_link(&code),
             ParsedFieldCode::Reference(_)
             | ParsedFieldCode::PageReference(_)
             | ParsedFieldCode::NoteReference(_)

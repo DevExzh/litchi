@@ -81,7 +81,7 @@ impl Capture {
         let part = if result {
             LinkPart::Text(self.format)
         } else {
-            LinkPart::Instruction(before..after)
+            LinkPart::Instruction(before as u32..after as u32)
         };
         self.spans.push(LinkSpan {
             field: 0,
@@ -163,7 +163,7 @@ impl Capture {
 
     pub(super) fn finish(self, index: usize, spans: &mut Vec<LinkSpan>) {
         spans.extend(self.spans.into_iter().map(|mut span| {
-            span.field = index;
+            span.field = index as u16;
             span
         }));
     }

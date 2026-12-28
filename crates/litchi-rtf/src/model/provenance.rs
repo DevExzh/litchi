@@ -93,14 +93,15 @@ pub(crate) struct TextProvenance {
 /// One contiguous piece of field text. Ranges refer to the parser transport.
 #[derive(Debug, Clone)]
 pub(crate) struct LinkSpan {
-    pub(crate) field: usize,
+    // Both field count and decoded instruction bytes are bounded by 65,536.
+    pub(crate) field: u16,
     pub(crate) bytes: Range<usize>,
     pub(crate) part: LinkPart,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum LinkPart {
-    Instruction(Range<usize>),
+    Instruction(Range<u32>),
     Text(LinkFormat),
     Cache { stale: bool },
 }

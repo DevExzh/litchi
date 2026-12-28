@@ -464,7 +464,8 @@ impl Parser<'_> {
             let inst_alloc = self.arena.alloc_str(inst_str);
 
             // Parse field type from allocated instruction
-            let mut field = super::super::super::field::Field::parse_instruction(inst_alloc);
+            let parsed = crate::field::parse_field_code(inst_alloc);
+            let mut field = crate::Field::from_instruction(inst_alloc, &parsed);
             field.instruction = Cow::Borrowed(inst_alloc);
             field.status = field_status;
 
@@ -487,7 +488,12 @@ impl Parser<'_> {
             field.position = field_position;
             field.range_end = field_position;
             field.validate()?;
-            let field_safety = crate::validation::classify_field(&field);
+            let field_safety = match &parsed {
+                crate::field::ParsedFieldCode::Hyperlink(code) => {
+                    crate::validation::classify_link(code)
+                },
+                _ => crate::validation::classify_field(&field),
+            };
 
             ceiling::GENERIC_FIELD_COUNT.check(self.fields.len() + 1)?;
             let field_index = self.fields.len();

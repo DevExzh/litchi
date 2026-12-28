@@ -117,6 +117,10 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         Package::new().ok()
     };
     let max = SemanticLimits::default().max_operations();
+    if !package.fields().is_empty() {
+        out.items
+            .reserve_exact(objects.len().min(max.saturating_sub(out.items.len())));
+    }
     for (i, paragraph) in package.body().paragraphs().enumerate() {
         let range = paragraph.text_range();
         let first = out.items.len();
@@ -160,7 +164,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 None
             } else {
                 match object {
-                    Object::Field(i) => package.fields().get(i).and_then(|f| field(f, &mut exact)),
+                    Object::Field(i) => field(package, i, &mut exact),
                     Object::Bookmark(i) => raw
                         .bookmarks()
                         .bookmarks()
@@ -310,7 +314,8 @@ fn bookmark(name: &str) -> Option<Item> {
     Some((ElementKind::Bookmark, props))
 }
 
-fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
+fn field(package: &Package, i: usize, exact: &mut bool) -> Option<Item> {
+    let field = package.fields().get(i)?;
     let code = field.instruction.trim();
     let text = &field.result;
     if !field.result_events.is_empty()
@@ -322,11 +327,26 @@ fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
     }
     // The state bits, such as a lock, are lost.
     *exact &= field.status == Default::default();
-    let mut props = Props::new();
     // Only a link that `add` spells the same way is written as one.
     let link = field
         .hyperlink()
         .filter(|link| link.has_canonical_instruction());
+    // Allocate once, including any formatting filled in after budgeting.
+    let capacity = link.as_ref().map_or(2, |link| {
+        let n = usize::from(link.external_target().is_some())
+            + usize::from(link.bookmark().is_some())
+            + usize::from(link.screen_tip().is_some())
+            + usize::from(!text.is_empty());
+        n + package.hyperlink_formats(i).next().map_or(0, |f| {
+            usize::from(f.bold().is_some())
+                + usize::from(f.italic().is_some())
+                + usize::from(f.size().is_some())
+                + usize::from(f.underline().is_some())
+                + usize::from(f.font_name(package).is_some())
+                + usize::from(f.foreground(package).is_some())
+        })
+    });
+    let mut props = Props::with_capacity(capacity);
     let kind = if let Some(link) = link {
         push(&mut props, "url", link.external_target());
         push(

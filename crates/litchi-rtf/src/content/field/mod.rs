@@ -20,7 +20,6 @@ mod tests;
 // itself is crate-private because it consumes an already retained field
 // instruction and uses the fixed, bounded field-code profile below rather
 // than accepting a caller-selected source ingress profile.
-#[cfg(test)]
 pub(crate) use codec::parse_field_code;
 pub(crate) use codec::quoted_field_operand;
 pub use model::*;
