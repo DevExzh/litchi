@@ -243,3 +243,35 @@ fn slide_list_placeholder_links_survive_both_conversions() {
     assert!(links.contains(&&Link::Url("http://jakarta.apache.org/poi/".into())));
     assert!(links.contains(&&Link::Url("http://slashdot.org/".into())));
 }
+
+#[test]
+fn empty_and_covered_cells_report_their_unwritable_links() {
+    use litchi_convert::Reason;
+    let cell = |text: &str, grid_span| Cell {
+        text: linked(text, Link::NextSlide),
+        grid_span,
+        row_span: 1,
+        ..Cell::default()
+    };
+    let table = shape(
+        2,
+        ShapeKind::Table(Table {
+            columns: vec![762_000; 3],
+            rows: vec![(
+                381_000,
+                vec![cell("", 1), cell("One", 2), cell("Covered", 0)],
+            )],
+        }),
+        Link::FirstSlide,
+    );
+    let bytes = source(vec![table]);
+    let result = convert(&bytes, FileFormat::Ppt, &Options::new()).unwrap();
+    for expected in ["empty table cell hyperlink", "omitted table cell hyperlink"] {
+        assert!(
+            result.report.findings().iter().any(
+                |f| matches!(&f.reason, Reason::UnmappedSourceItem {name} if name == expected)
+            ),
+            "{expected}"
+        );
+    }
+}

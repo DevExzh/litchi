@@ -13,6 +13,12 @@ impl Reader<'_> {
         }) {
             self.issue(Subject::Outlines, Effect::Approximated, location);
         }
+        fn alpha(element: &Element, solid: bool) -> bool {
+            element.children.iter().any(|child| {
+                (child.name.starts_with("alpha") && !(solid && child.is("alpha")))
+                    || alpha(child, solid)
+            })
+        }
         if [
             line,
             props.and_then(|p| p.child("gradFill")),
@@ -21,7 +27,10 @@ impl Reader<'_> {
         ]
         .into_iter()
         .flatten()
-        .any(|p| p.descendant("alpha").is_some() || p.descendant("alphaModFix").is_some())
+        .any(|p| alpha(p, false))
+            || props
+                .and_then(|p| p.child("solidFill"))
+                .is_some_and(|p| alpha(p, true))
         {
             self.issue(Subject::Transparency, Effect::NotRead, location);
         }

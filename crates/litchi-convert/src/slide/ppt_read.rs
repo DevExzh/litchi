@@ -1393,6 +1393,14 @@ impl Reader<'_, '_, '_> {
             link
         });
 
+        if actions.iter().any(|a| lost_link(a, click.is_some())) {
+            self.recorder.unmapped(
+                Category::Hyperlinks,
+                location,
+                "unresolved shape hyperlink or hover action",
+            )?;
+        }
+
         // On save PowerPoint can replace a picture without a poster by a
         // rectangle, retaining its play action and external-object reference.
         let kind = if actions
@@ -2683,6 +2691,14 @@ impl Reader<'_, '_, '_> {
     }
 }
 
+fn lost_link(action: &litchi_ppt::Interaction, resolved: bool) -> bool {
+    use litchi_ppt::{InteractionAction, InteractionTrigger};
+    matches!(
+        action.action,
+        InteractionAction::Hyperlink | InteractionAction::Jump
+    ) && (!resolved || action.trigger == InteractionTrigger::MouseOver)
+}
+
 struct TextLink {
     range: std::ops::Range<usize>,
     target: Link,
@@ -2715,6 +2731,13 @@ fn text_links(
     for interaction in interactions {
         let Some((target, tip)) = reader.click(std::slice::from_ref(&interaction.interaction))
         else {
+            if lost_link(&interaction.interaction, false) {
+                reader.recorder.unmapped(
+                    Category::Hyperlinks,
+                    location,
+                    "unresolved text hyperlink or hover action",
+                )?;
+            }
             continue;
         };
         let start = usize::try_from(interaction.range.begin()).unwrap_or(0);

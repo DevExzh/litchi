@@ -174,7 +174,9 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             .findings()
             .iter()
             .filter(|f| {
-                (exported.target == litchi_core::FileFormat::Ppt
+                ((exported.target == litchi_core::FileFormat::Ppt
+                    || (exported.target == litchi_core::FileFormat::Pptx
+                        && f.category == Category::Hyperlinks))
                     && matches!(
                         f.reason,
                         litchi_ops::conversion::Reason::UnmappedSourceItem { .. }
