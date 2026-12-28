@@ -919,7 +919,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Invalid properties and references produce consistent diagnostics, PPTX masters reuse themes deterministically, and undo preserves unused SmartArt declarations.
+- ODG and ODC additions report invalid properties in input order. PPTX theme edits prefer the first master’s theme among competing links, and undoing slide removal after reopening restores unused SmartArt declarations.
 - Spreadsheet recalculation keeps space-separated numbers and numbers pasted with nonbreaking spaces as text. It also matches Excel on mixed values in conditional aggregates, blank lookup keys, error cells in statistical tests, array `TYPE` and decimal halves in `MROUND`.
 - PPT and PPTX conversions preserve shared WAV files, hidden audio frames, click and hover sounds, and looping transition sounds. Conversion reports name each affected frame or control when a sound is omitted and list playback settings such as trim and volume that cannot be preserved.
 - Row and column edits in XLS and XLSX now keep merged cells and references at the last row or column aligned with Excel, and undo restores the original XLS ranges.
