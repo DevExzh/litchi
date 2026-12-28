@@ -44,9 +44,12 @@ impl Docx {
                     )),
                 })
                 .map_err(|e| e.with_property_wire(name))?;
-            if accept.replace(action).is_some() {
+            if accept
+                .replace(action)
+                .is_some_and(|previous| previous != action)
+            {
                 return Err(
-                    Error::new(Code::InvalidValue, "only one revision action is allowed")
+                    Error::new(Code::InvalidValue, "conflicting revision actions")
                         .with_property_wire(name),
                 );
             }

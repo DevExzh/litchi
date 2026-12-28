@@ -257,3 +257,17 @@ fn author_filter_and_review_select_the_same_names() {
     assert_eq!(after.query("revision").unwrap().count(), 2);
     assert!(after.text().unwrap().is_empty());
 }
+
+#[test]
+fn matching_review_actions_can_be_repeated() {
+    let file = open(&format!("<w:p>{REV}</w:p>"), false);
+    for first in ["action", "revision.action"] {
+        for second in ["action", "revision.action"] {
+            for (action, expected) in [("accept", "new"), ("reject", "old")] {
+                let props = Props::from_wire([(first, action), (second, action)]);
+                let result = file.set("/revision", props).unwrap();
+                assert_eq!(result.text().unwrap(), expected);
+            }
+        }
+    }
+}
