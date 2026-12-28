@@ -948,7 +948,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- XLSX formulas, defined names and ranges now follow cells moved by `--shift up` or `--shift left`. The workbook requests recalculation on open.
+- XLSX formulas, defined names and ranges follow cells moved by `--shift up` or `--shift left`. Shifts preserve table headers, totals and at least one data row, and request recalculation on open.
 - Word opens converted DOC files with text boxes. DOCX conversions to DOC and RTF preserve automatic note reference sizes, note paragraphs and symbols. DOC keeps notes attached to their text in and after nested tables, and RTF conversions retain symbol fonts inside notes. Strict conversion checks note symbols across tabs and line breaks and reports each lost reference separately from unused note definitions. DOC conversions keep paragraph mark formatting separate from footnote, endnote and comment references, even when a comment is the only reference. ODT tables share the space left after indentation among columns without widths. Conversion reports flag misplaced comments and replaced custom note marks.
 - Excel now displays the tiles and rings of treemap and sunburst charts. Editing or replaying these charts in XLSX and XLSB repairs the numeric dimension used by earlier versions.
 - ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
