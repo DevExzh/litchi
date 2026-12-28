@@ -239,6 +239,8 @@ pub(crate) fn check(props: &Props<'_>, kind: crate::ElementKind) -> Result<()> {
             }
         }
     }
+    let names = super::super::aliases::character_names(props, kind)?;
+    let props = names.as_ref().unwrap_or(props);
     let has = |name| props.get(crate::Key::wire(name)).is_some();
     let overlaps = |name| match name {
         "vertAlign" => has("superscript") || has("subscript"),

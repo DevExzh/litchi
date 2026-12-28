@@ -7655,6 +7655,10 @@ pub mod paragraph {
     /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
+    /// `border` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const BORDER: PropKey<Text> = PropKey::new("border");
+
     /// `caps` (bool), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const CAPS: PropKey<bool> = PropKey::new("caps");

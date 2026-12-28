@@ -116,6 +116,7 @@ fn admit<'p, 'v, const N: usize, const A: usize>(
     operation: Operation,
     props: &'p Props<'v>,
 ) -> Result<Vec<Assignment<'p, 'v>>> {
+    const { assert!(N <= super::super::aliases::Assigned::CAPACITY) }
     admit_parts(&|key| table.resolve(key), operation, props)
 }
 
@@ -127,12 +128,14 @@ fn admit_parts<'p, 'v, 'r>(
     props: &'p Props<'v>,
 ) -> Result<Vec<Assignment<'p, 'v>>> {
     let mut admitted = Vec::with_capacity(props.len());
+    let mut assigned = super::super::aliases::Assigned::default();
     for (key, value) in props.iter() {
-        let (_, entry) = resolve(key.as_str()).map_err(|error| {
+        let (index, entry) = resolve(key.as_str()).map_err(|error| {
             error
                 .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
         })?;
+        assigned.record(index, entry.spec.name, key.as_str())?;
         // Coerce and check the value now; the staged write repeats it.
         entry
             .prepare(operation, value, |_, _| Ok(()))

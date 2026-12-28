@@ -109,6 +109,7 @@ fn map_text_output_error<E: Into<Error>>(
 #[doc(hidden)]
 #[path = "docx/support.rs"]
 pub mod __unified;
+mod aliases;
 pub(crate) mod append;
 mod chart;
 mod children;
@@ -133,6 +134,11 @@ pub(crate) static TABLE_ALIASES: &[crate::registry::PropAlias] =
     &spec::TABLE_REGISTRY.prop_aliases();
 pub(crate) static PARAGRAPH_ALIASES: &[crate::registry::PropAlias] =
     &spec::PARAGRAPH_REGISTRY.prop_aliases();
+pub(crate) static LEVEL_ALIASES: &[crate::registry::PropAlias] =
+    &parts::LEVEL_REGISTRY.prop_aliases();
+pub(crate) static SEED_ALIASES: &[crate::registry::PropAlias] =
+    &parts::ABSTRACT_NUM_REGISTRY.prop_aliases();
+pub(crate) use section::SPELLINGS as SECTION_ALIASES;
 pub(crate) static FIELD_ALIASES: &[crate::registry::PropAlias] =
     &marks::write::field::FIELD_REGISTRY.prop_aliases();
 pub(crate) const FORM_ALIASES: &[crate::registry::PropAlias] =

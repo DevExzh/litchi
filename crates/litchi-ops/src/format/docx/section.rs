@@ -152,6 +152,23 @@ const fn alias(name: &'static str, target: &str) -> crate::registry::Alias {
     }
 }
 
+pub(crate) static SPELLINGS: &[crate::registry::PropAlias] = &{
+    let mut names = [crate::registry::PropAlias {
+        name: "",
+        alias: "",
+    }; ALIASES.len()];
+    let mut i = 0;
+    while i < names.len() {
+        let alias = ALIASES[i];
+        names[i] = crate::registry::PropAlias {
+            alias: alias.name,
+            name: SECTION_PROPS[alias.entry].name,
+        };
+        i += 1;
+    }
+    names
+};
+
 static ALIASES: [crate::registry::Alias; 18] = [
     alias("break", "type"),
     alias("width", "pageWidth"),
@@ -256,7 +273,7 @@ section_properties! {
 
 // Share the read table with write admission. Only the selected property's
 // setter is needed, and its constraints are already in the schema.
-fn resolve(key: &str) -> Result<Entry<SectionKey>> {
+fn resolve(key: &str) -> Result<(usize, Entry<SectionKey>)> {
     let index = SECTION_PROPS
         .iter()
         .position(|p| p.name.eq_ignore_ascii_case(key))
@@ -277,21 +294,24 @@ fn resolve(key: &str) -> Result<Entry<SectionKey>> {
             }
         })?;
     let spec = SECTION_PROPS[index];
-    Ok(Entry {
-        spec,
-        access: if spec.access.set {
-            Access::SetAndAdd(KEYS[index])
-        } else {
-            Access::ReadOnly
+    Ok((
+        index,
+        Entry {
+            spec,
+            access: if spec.access.set {
+                Access::SetAndAdd(KEYS[index])
+            } else {
+                Access::ReadOnly
+            },
+            clear: spec.admission.clear,
+            constraint: spec.admission.constraint,
         },
-        clear: spec.admission.clear,
-        constraint: spec.admission.constraint,
-    })
+    ))
 }
 
 pub(super) fn valid_input(key: &str, value: &crate::props::PropValue<'_>) -> bool {
     resolve(key)
-        .and_then(|entry| entry.prepare(crate::registry::Operation::Set, value, |_, _| Ok(())))
+        .and_then(|(_, entry)| entry.prepare(crate::registry::Operation::Set, value, |_, _| Ok(())))
         .is_ok()
 }
 

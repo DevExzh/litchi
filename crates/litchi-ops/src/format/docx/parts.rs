@@ -25,6 +25,7 @@ use litchi_docx::properties as direct;
 use litchi_docx::styles::Type as StyleType;
 use litchi_docx::styles::catalog::{Catalog as StyleCatalog, Flag};
 
+use super::aliases;
 use super::node::{Address, Node, Step, Value};
 use super::spec::{Kind, PARAGRAPH_PROPS, RUN_PROPS, index_of};
 use super::{Docx, DocxOwner};
@@ -1219,11 +1220,11 @@ macro_rules! seeded_registry {
         seeded_registry!(@build $vis $name, $table [$($entry),*] [0 1 2 3 4 5 6 7 8]);
     };
     (@build $vis:vis $name:ident, $table:ident [$($entry:expr),*] [$($n:literal)*]) => {
-        $vis const $table: crate::registry::Table<
+        $vis static $table: crate::registry::Table<
             PartSetter,
             { [$(stringify!($entry)),*].len() + 12 * [$(stringify!($n)),*].len() },
-            0,
-        > = crate::registry::Table::new(
+            { aliases::SEEDS.len() },
+        > = aliases::registry(
             [
                 $($entry,)*
                 $(
@@ -1241,7 +1242,7 @@ macro_rules! seeded_registry {
                     seed_run(concat!("level", $n, ".italic"), $n, "italic", S::RunItalic),
                 )*
             ],
-            [],
+            &[], aliases::SEEDS,
         );
         // The shared table of `level<N>.*` keys follows these.
         $vis const $name: &[crate::node::spec::PropSpec] =
@@ -1432,7 +1433,10 @@ crate::registry::registry! {
     run("bold", "bold", S::RunBold),
     run("italic", "italic", S::RunItalic),
     add_only("direction", ValueType::Token(&super::spec::SWITCHED_DIRECTION), PartSetter::Level(LevelKey::Direction), Constraint::None),
-    } aliases { "dir" => "direction", "bidi" => "direction" }
+    } aliases {
+        "dir" => "direction", "bidi" => "direction", "fmt" => "format",
+        "numFmt" => "format", "text" => "lvlText", "jc" => "justification"
+    }
 }
 
 // `/header[N]` and `/footer[N]`, in `GetHeaderNode` order.

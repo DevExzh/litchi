@@ -3684,7 +3684,11 @@ impl Element {
             self.adapter.family(),
             self.data().canonical,
         )
-        .filter(move |(_, key)| element.property(crate::Key::wire(*key)).is_some())
+        .filter(move |(_, key)| {
+            element
+                .property(crate::Key::wire(*key))
+                .is_some_and(|p| element.adapter.format() != FileFormat::Docx || p.get())
+        })
     }
 
     /// Whether a selector's keys that are not properties name table header

@@ -1,0 +1,257 @@
+//! Alternate inputs share the same writers, values and canonical dump.
+use super::{BatchMode, Code, applied, items, layout_value, open};
+use litchi_ops::{Key, NewNode, props};
+
+#[test]
+fn spellings_share_bytes_on_add_set_and_replay() {
+    let canonical = r#"[
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Test","font.ea":"SimSun","lang.latin":"en-US","indent":"12pt","keepLines":true}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"red","color":"FF0000","size":"12pt","strike":true}},
+        {"command":"set","path":"/body/p[1]/r[2]","props":{"size":"16pt","italic.cs":true}},
+        {"command":"set","path":"/body/p[1]/r[2]","props":{"size":"12pt"}},
+        {"command":"set","path":"/body/p[1]","props":{"align":"center","rightIndent":"6pt"}},
+        {"command":"add","parent":"/body","type":"table","props":{"rows":2,"cols":2,"style":"TableGrid","border.horizontal":"single;8;224488"}},
+        {"command":"set","path":"/body/tbl[1]/tr[1]/tc[1]","props":{"text":"Cell","align":"center","font":"Arial","size":"14pt"}},
+        {"command":"add","parent":"/numbering","type":"abstractNum","props":{"id":42,"level0.format":"decimal","level0.text":"%1.","level0.justification":"left"}},
+        {"command":"set","path":"/numbering/abstractNum[@id=42]/level[1]","props":{"lvlText":"%1)","format":"lowerLetter"}},
+        {"command":"set","path":"/section[1]","props":{"columns":2,"columnSpace":"12pt"}}
+    ]"#;
+    let mut aliases = canonical.to_string();
+    for (name, alias) in [
+        ("font.ea", "font.eastAsia"),
+        ("lang.latin", "lang"),
+        ("indent", "leftIndent"),
+        ("keepLines", "keepTogether"),
+        ("color", "font.color"),
+        ("size", "fontSize"),
+        ("strike", "font.strikethrough"),
+        ("italic.cs", "italiccs"),
+        ("align", "alignment"),
+        ("rightIndent", "indentRight"),
+        ("style", "tableStyleId"),
+        ("border.horizontal", "border.insideH"),
+        ("font", "fontFamily"),
+        ("level0.format", "level0.fmt"),
+        ("level0.text", "level0.lvlText"),
+        ("level0.justification", "level0.jc"),
+        ("lvlText", "text"),
+        ("format", "numFmt"),
+        ("columns", "columns.count"),
+        ("columnSpace", "columns.space"),
+    ] {
+        aliases = aliases.replace(&format!(r#""{name}":"#), &format!(r#""{alias}":"#));
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let file = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+        let expected = file.batch(items(canonical), mode).unwrap();
+        let edit = file.batch(items(&aliases), mode).unwrap();
+        for result in edit.value() {
+            assert!(applied(result).changed);
+        }
+        let bytes = edit.file().to_bytes().unwrap();
+        assert_eq!(bytes, expected.file().to_bytes().unwrap());
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        let saved = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let run = "/body/p[1]/r[2]";
+        assert_eq!(layout_value(&saved, run, "size").as_deref(), Some("12pt"));
+        assert_eq!(
+            saved
+                .set(run, props! { Key::wire("font.size")=>"12pt"})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+        for filter in [
+            "r[font.size=12pt]",
+            "p[keepTogether=true]",
+            "tc[fontSize=14pt]",
+            "section[columns.count=2]",
+        ] {
+            assert_eq!(saved.query(filter).unwrap().count(), 1, "{filter}");
+        }
+        let matches = saved.query("level[numFmt=lowerLetter]").unwrap().count();
+        assert!(matches > 0);
+        assert_eq!(
+            matches,
+            saved.query("level[format=lowerLetter]").unwrap().count()
+        );
+        let dump = saved.dump().unwrap();
+        let blank = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        for item in replay.value() {
+            applied(item);
+        }
+        assert_eq!(replay.file().query("r[font.size=12pt]").unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn alternate_names_cannot_overwrite_each_other() {
+    let doc = open(false);
+    for (kind, parent, path, a, b) in [
+        (
+            "run",
+            "/body/p[1]",
+            "/body/p[1]/r[1]",
+            ("font.size", "13pt"),
+            ("size", "16pt"),
+        ),
+        (
+            "run",
+            "/body/p[1]",
+            "/body/p[1]/r[1]",
+            ("fontSize", "13pt"),
+            ("size", "13pt"),
+        ),
+        (
+            "run",
+            "/body/p[1]",
+            "/body/p[1]/r[1]",
+            ("font.name", "Arial"),
+            ("font.eastAsia", "SimSun"),
+        ),
+        (
+            "paragraph",
+            "/body",
+            "/body/p[1]",
+            ("leftIndent", "2pt"),
+            ("indent", "3pt"),
+        ),
+        (
+            "paragraph",
+            "/body",
+            "/body/p[1]",
+            ("border", "double"),
+            ("pbdr.top", "single"),
+        ),
+    ] {
+        for [(first, x), (second, y)] in [[a, b], [b, a]] {
+            let props = props! {Key::wire(first)=>x, Key::wire(second)=>y};
+            assert_eq!(
+                doc.set(path, props.clone()).unwrap_err().code(),
+                Code::InvalidValue
+            );
+            assert_eq!(
+                doc.add(parent, NewNode::wire(kind).with_props(props).unwrap())
+                    .unwrap_err()
+                    .code(),
+                Code::InvalidValue
+            );
+        }
+    }
+}
+
+#[test]
+fn text_box_paragraphs_share_aliases_and_leave_neighbors_alone() {
+    let commands = items(
+        r#"[
+        {"command":"add","parent":"/body","type":"textbox","props":{"text":"First","width":"15cm","height":"4cm"}},
+        {"command":"add","parent":"/body/textbox[1]","type":"paragraph","props":{"text":"Second","halign":"right"}},
+        {"command":"set","path":"/body/textbox[1]/p[1]","props":{"alignment":"center","keepTogether":true}}
+    ]"#,
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let blank = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+        let edit = blank.batch(&commands, mode).unwrap();
+        for result in edit.value() {
+            applied(result);
+        }
+        let saved = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        let first = "/body/textbox[1]/p[1]";
+        let second = "/body/textbox[1]/p[2]";
+        assert_eq!(
+            layout_value(&saved, first, "align").as_deref(),
+            Some("center")
+        );
+        assert_eq!(
+            layout_value(&saved, second, "align").as_deref(),
+            Some("right")
+        );
+        assert_eq!(layout_value(&saved, second, "keepLines"), None);
+        assert!(saved.remove(second).unwrap().get(second).is_err());
+    }
+}
+
+#[test]
+fn add_only_alias_warns_by_its_wire_name_and_bad_values_still_fail() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let file = open(false);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let commands = items(
+            r#"[
+            {"command":"set","path":"/body/p[2]","props":{"keepNext":true}},
+            {"command":"set","path":"/body/p[1]","props":{"LetterSpacing":"1pt","halign":"center"}}
+        ]"#,
+        );
+        let one = file.apply_with(&commands[1], &options).unwrap();
+        let batch = file.batch_with(&commands, &options).unwrap();
+        for (doc, warnings) in [
+            (one.file(), &one.value().warnings),
+            (batch.file(), &applied(&batch.value()[1]).warnings),
+        ] {
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].property_wire(), Some("LetterSpacing"));
+            assert_eq!(
+                layout_value(doc, "/body/p[1]", "align").as_deref(),
+                Some("center")
+            );
+        }
+        let invalid = items(
+            r#"[{"command":"set","path":"/body/p[1]/r[1]","props":{"font.size":"garbage","italic":true}}]"#,
+        );
+        let error = file.apply_with(&invalid[0], &options).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some("font.size"));
+    }
+}
+
+#[test]
+fn gridspan_requires_free_columns_and_warns_without_dropping_other_edits() {
+    use super::{CELL_PATH, SourceMode, bytes_with_xml, layout_file, main_document_xml};
+    use litchi_ops::batch::{Options, Unsupported};
+
+    let full = layout_file(SourceMode::Auto, "");
+    let xml =
+        main_document_xml(&full).replace("</w:tblGrid>", r#"<w:gridCol w:w="1000"/></w:tblGrid>"#);
+    let free = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let expected = free
+        .set(
+            CELL_PATH,
+            props! {Key::wire("colspan")=>2,Key::wire("bold")=>true},
+        )
+        .unwrap();
+    let commands = items(
+        r#"[{"command":"set","path":"/body/tbl[1]/tr[1]/tc[2]","props":{"gridSpan":2,"bold":true}}]"#,
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let edit = free.batch_with(&commands, &options).unwrap();
+        assert_eq!(
+            edit.file().to_bytes().unwrap(),
+            expected.to_bytes().unwrap()
+        );
+        assert_eq!(
+            layout_value(edit.file(), CELL_PATH, "colspan").as_deref(),
+            Some("2")
+        );
+        let blocked = full.batch_with(&commands, &options).unwrap();
+        let result = applied(&blocked.value()[0]);
+        assert_eq!(result.warnings.len(), 1);
+        assert_eq!(result.warnings[0].property_wire(), Some("gridSpan"));
+        assert_eq!(
+            layout_value(blocked.file(), CELL_PATH, "bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(layout_value(blocked.file(), CELL_PATH, "colspan"), None);
+    }
+}

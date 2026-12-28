@@ -155,6 +155,14 @@ pub(crate) fn key_aliases(
 ) -> impl Iterator<Item = (&'static str, &'static str)> + Clone {
     let word: &[crate::registry::PropAlias] = match (format, canonical) {
         #[cfg(feature = "docx")]
+        (FileFormat::Docx, "p") => crate::format::docx::PARAGRAPH_ALIASES,
+        #[cfg(feature = "docx")]
+        (FileFormat::Docx, "tbl") => crate::format::docx::TABLE_ALIASES,
+        #[cfg(feature = "docx")]
+        (FileFormat::Docx, "section") => crate::format::docx::SECTION_ALIASES,
+        #[cfg(feature = "docx")]
+        (FileFormat::Docx, "level") => crate::format::docx::LEVEL_ALIASES,
+        #[cfg(feature = "docx")]
         (FileFormat::Docx, "tc") => crate::format::docx::CELL_ALIASES,
         #[cfg(feature = "docx")]
         (FileFormat::Docx, "r") => crate::format::docx::RUN_ALIASES,

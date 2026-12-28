@@ -80,9 +80,11 @@ impl Layout {
         key: &str,
         input: &crate::props::PropValue<'_>,
         operation: Operation,
+        assigned: &mut super::super::aliases::Assigned,
     ) -> Result<()> {
         use crate::props::PropValue;
-        let mut entry = resolve(key)?;
+        let (index, mut entry) = resolve(key)?;
+        assigned.record(index, entry.spec.name, key)?;
         // Keep direction=rtl/ltr and allow boolean input under its bidi alias.
         if key.eq_ignore_ascii_case("bidi")
             && (matches!(input, PropValue::Bool(_))
@@ -97,6 +99,7 @@ impl Layout {
             && let Some((count, space)) = input.as_text().and_then(|s| s.split_once(','))
         {
             resolve("columnSpace")?
+                .1
                 .prepare(operation, &PropValue::from(space), |k, v| self.apply(k, v))?;
             return entry.prepare(operation, &PropValue::from(count), |k, v| self.apply(k, v));
         }
@@ -392,9 +395,10 @@ pub(in super::super) fn rewrite_sections(
         if adding {
             changed.start = Some(litchi_docx::section::Start::NewPage);
         }
+        let mut assigned = super::super::aliases::Assigned::default();
         for (key, input) in props.iter() {
             changed
-                .prepare(key.as_str(), input, operation)
+                .prepare(key.as_str(), input, operation, &mut assigned)
                 .map_err(|error| {
                     error
                         .with_property_wire(key.as_str().to_owned())

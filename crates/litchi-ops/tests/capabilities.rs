@@ -358,6 +358,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                     assert!(property.add(), "{}", property.name());
                 } else if property.name() == "text"
                     || element.name() == "run" && property.name() == "font"
+                    || element.name() == "paragraph" && property.name() == "border"
                 {
                     assert!(!property.get());
                     assert!(property.set());

@@ -156,7 +156,7 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
             "style" | "styleId" | "styleName" => {
                 Props::new().with(litchi_ops::Key::wire(key), "Title")
             },
-            _ if key.starts_with("border.") || key.starts_with("pbdr.") => {
+            _ if key == "border" || key.starts_with("border.") || key.starts_with("pbdr.") => {
                 Props::new().with(litchi_ops::Key::wire(key), "double;12;226699;3")
             },
             "shading" | "fill" | "shading.fill" | "shading.color" | "shading.foreground" => {
@@ -292,6 +292,10 @@ fn assert_added(file: &File, path: &str, kind: &str, key: &str) {
         };
         for slot in ["font.latin", "font.ea"] {
             assert!(format_contains(file, &path, slot));
+        }
+    } else if key == "border" && kind == "paragraph" {
+        for side in ["top", "right", "bottom", "left"] {
+            assert!(format_contains(file, path, &format!("border.{side}")));
         }
     } else if key == "shading" && kind == "run" {
         assert!(format_contains(file, path, "fill"));

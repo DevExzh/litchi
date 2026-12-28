@@ -22,6 +22,7 @@ use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens,
 
 use litchi_docx::run_effects::EffectKind;
 
+use super::aliases;
 use super::setters::character::{self, Character as C};
 use super::setters::frame::{self, Field as Frame};
 use super::setters::{LayoutKey, ParagraphEdge, Setter};
@@ -747,30 +748,11 @@ macro_rules! mark {
     }};
 }
 
-const fn paragraph_registry<const N: usize>(
-    entries: [crate::registry::Entry<Setter>; N],
-) -> crate::registry::Table<Setter, N, 1> {
-    let mut entry = 0;
-    while !matches!(
-        entries[entry].access,
-        crate::registry::Access::SetAndAdd(Setter::ParagraphTabs)
-    ) {
-        entry += 1;
-    }
-    crate::registry::Table::new(
-        entries,
-        [crate::registry::Alias {
-            name: "tabstops",
-            entry,
-        }],
-    )
-}
-
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
 #[rustfmt::skip]
-pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 154, 1> =
-    paragraph_registry([
+pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 155, { aliases::CHARACTER.len() + aliases::PARAGRAPH.len() }> =
+    aliases::registry([
     crate::registry::Entry::read(PropSpec::new("paraId", ValueType::Text)),
     writable("style", ValueType::Text, Setter::ParagraphStyle, Constraint::NotEmpty, true),
     // `styleId` writes the id; `styleName` reads the style's
@@ -933,13 +915,14 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 154, 1> =
     write_set_add("w14shadow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Shadow)), Constraint::NotEmpty),
     write_set_add("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty),
     write_set_add("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
-    ]);
+    write_set_add("border", ValueType::Text, Setter::StyleBorder(None), Constraint::NotEmpty),
+    ], aliases::CHARACTER, aliases::PARAGRAPH);
 
 pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = &PARAGRAPH_REGISTRY.readable();
 
 // `RunToNode` (with `ReadComplexScriptRunFormatting`), in its order.
-crate::registry::registry! {
-    pub(crate) RUN_PROPS, RUN_REGISTRY: Setter {
+#[rustfmt::skip]
+pub(crate) static RUN_REGISTRY: crate::registry::Table<Setter, 55, { aliases::CHARACTER.len() + aliases::RUN.len() }> = aliases::registry([
     writable("font.latin", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty, true),
     writable("font.ascii", ValueType::Text, Setter::RunFontAscii, Constraint::NotEmpty, true),
     writable("font.hAnsi", ValueType::Text, Setter::RunFontHAnsi, Constraint::NotEmpty, true),
@@ -995,8 +978,8 @@ crate::registry::registry! {
     writable("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty, true),
     writable("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty, true),
     write_only("text", ValueType::Text, Setter::RunText),
-    } aliases { "shd" => "shading" }
-}
+    ], aliases::CHARACTER, aliases::RUN);
+pub(crate) static RUN_PROPS: &[PropSpec] = &RUN_REGISTRY.readable();
 
 // `HyperlinkToNode`, in its order: the link's attributes, then the
 // formatting of its first run that holds text.
@@ -1032,7 +1015,7 @@ crate::registry::registry! {
 // `width` is a string (`"5000"`, `"50%"`, `"auto"`) and `indent` a number
 // of twips or a percentage string.
 #[rustfmt::skip]
-pub(crate) static TABLE_REGISTRY: crate::registry::Table<Setter, 34, 10> = crate::registry::Table::new([
+pub(crate) static TABLE_REGISTRY: crate::registry::Table<Setter, 34, { aliases::TABLE.len() }> = aliases::registry([
     read_add("cols", ValueType::Text, Setter::TableColumns, Constraint::NotEmpty),
     read_add("rows", ValueType::Text, Setter::TableRows, Constraint::NotEmpty),
     // The style is set too.
@@ -1070,18 +1053,7 @@ pub(crate) static TABLE_REGISTRY: crate::registry::Table<Setter, 34, 10> = crate
     write_set_add("border.vertical", ValueType::Text, Setter::TableBorderVertical, Constraint::NotEmpty),
 
     crate::registry::Entry { clear: false, ..write_only("padding", ValueType::Int, Setter::TableLayout(LayoutKey::Padding)) },
-], [
-    crate::registry::Alias { name: "tblLook.firstRow", entry: 16 },
-    crate::registry::Alias { name: "tblLook.lastRow", entry: 17 },
-    crate::registry::Alias { name: "firstColumn", entry: 18 },
-    crate::registry::Alias { name: "tblLook.firstColumn", entry: 18 },
-    crate::registry::Alias { name: "lastColumn", entry: 19 },
-    crate::registry::Alias { name: "tblLook.lastColumn", entry: 19 },
-    crate::registry::Alias { name: "bandRow", entry: 20 },
-    crate::registry::Alias { name: "tblLook.bandRow", entry: 20 },
-    crate::registry::Alias { name: "bandCol", entry: 21 },
-    crate::registry::Alias { name: "tblLook.bandCol", entry: 21 },
-]);
+], &[], aliases::TABLE);
 pub(crate) static TABLE_PROPS: &[PropSpec] = &TABLE_REGISTRY.readable();
 
 // `ReadRowProps`, in its order. Heights and widths are strings with a
@@ -1129,7 +1101,7 @@ const fn cell_set(
 }
 
 #[rustfmt::skip]
-pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 41, 2> = crate::registry::Table::new([
+pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 41, { aliases::CELL.len() }> = aliases::registry([
     read_set_add("width", ValueType::Text, Setter::TableLayout(LayoutKey::CellWidth), Constraint::NotEmpty),
     read_set("valign", ValueType::Token(&VALIGN), Setter::TableLayout(LayoutKey::VerticalAlign), Constraint::None),
     read_set("vmerge", ValueType::Token(&MERGE),Setter::CellVerticalMerge,Constraint::None),
@@ -1171,10 +1143,7 @@ pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 41, 2> = crate::
     write_set("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty),
     write_set("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
     write_only("text", ValueType::Text, Setter::CellText),
-], [
-    crate::registry::Alias { name: "shd", entry: 13 },
-    crate::registry::Alias { name: "shading", entry: 13 },
-]);
+], &[], aliases::CELL);
 
 pub(crate) static CELL_PROPS: &[PropSpec] = &CELL_REGISTRY.readable();
 

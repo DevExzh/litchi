@@ -15,6 +15,8 @@ mod fields;
 mod frames;
 #[path = "docx_batches/sections.rs"]
 mod sections;
+#[path = "docx_batches/spellings.rs"]
+mod spellings;
 #[path = "docx_batches/table_format.rs"]
 mod table_format;
 #[path = "docx_batches/table_merge_replay.rs"]
@@ -4184,8 +4186,14 @@ fn cell_format_refusals_name_the_obstacle_and_remedy() {
         ),
     ] {
         let f = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let span = prop[0].0.as_str() == "colspan";
         let e = f.set(path, prop).unwrap_err();
-        assert_eq!(e.code(), Code::UnsupportedCapability);
+        if span {
+            assert_eq!(e.code(), Code::UnsupportedProperty);
+            assert_eq!(e.property_wire(), Some("colspan"));
+        } else {
+            assert_eq!(e.code(), Code::UnsupportedCapability);
+        }
         let msg = e.message();
         assert!(msg.contains("cell") && msg.contains(reason), "{msg}");
     }
