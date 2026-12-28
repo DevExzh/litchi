@@ -825,10 +825,13 @@ impl Writer<'_, '_, '_> {
                             Location::Document,
                             Reason::FlattenedToText,
                         )?;
-                        for row in &t.rows {
-                            for c in &row.cells {
-                                self.blocks(&c.blocks, cell)?;
+                        let mut cells = t.rows.iter().flat_map(|row| &row.cells).peekable();
+                        while let Some(c) = cells.next() {
+                            self.blocks(&c.blocks, cell)?;
+                            if !matches!(self.story, Story::Footnote | Story::Endnote) {
                                 self.raw("\\tab ")?;
+                            } else if cells.peek().is_some() || i + 1 < blocks.len() {
+                                self.raw("\\par ")?;
                             }
                         }
                     } else {

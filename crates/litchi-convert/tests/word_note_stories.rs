@@ -430,3 +430,32 @@ fn rtf_cell_references_name_the_placement_approximation() {
         .is_err()
     );
 }
+
+#[cfg(feature = "rtf")]
+#[test]
+fn flattening_a_note_table_keeps_each_cell_separate() {
+    use litchi_convert::{Category, Reason};
+    let mut model = notes(NoteKind::Footnote, &[&["start"]]);
+    model.footnotes[0].blocks.extend([
+        table(vec![
+            vec![paragraph(vec![text("first")])],
+            vec![paragraph(vec![text("second")])],
+        ]),
+        paragraph(vec![text("after")]),
+    ]);
+    for target in [FileFormat::Doc, FileFormat::Rtf] {
+        let source = docx(&model);
+        let out = convert(&source, target, &Options::new()).unwrap();
+        assert!(
+            out.report
+                .findings_in(Category::Tables)
+                .any(|f| f.reason == Reason::FlattenedToText)
+        );
+        assert_eq!(
+            bodies(&readback(&out.output)),
+            [["start", "first", "second", "after"]]
+        );
+        assert_eq!(out.report.findings_in(Category::Text).count(), 0);
+        assert!(convert(&source, target, &Options::new().on_loss(OnLoss::Fail)).is_err());
+    }
+}
