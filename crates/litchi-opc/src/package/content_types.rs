@@ -107,6 +107,7 @@ impl<'source> ContentTypesEditPlan<'source> {
             let binding = SharedArc::clone(&source.binding);
             crate::content_type::ContentTypeMap::from_xml(source.bytes(), limits)?;
             return Ok(super::OwnedContentTypes {
+                unused: source.unused.clone(),
                 xml: source.xml.with_limits(limits),
                 binding,
             });
@@ -121,7 +122,11 @@ impl<'source> ContentTypesEditPlan<'source> {
             SharedArc::new(bytes),
             limits,
         )?;
-        Ok(super::OwnedContentTypes { xml, binding })
+        Ok(super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: source.unused.clone(),
+        })
     }
 
     /// The source token used by this plan.  This is useful for exact no-op
@@ -178,6 +183,9 @@ impl super::OwnedContentTypes {
         preflight_content_type_edit_inputs(additions, removals, default_removals, limits)?;
         for addition in additions {
             if self.binding.override_for(addition.part_name).is_some()
+                && !self.unused.as_ref().is_some_and(|names| {
+                    names.contains(&addition.part_name.as_str().to_ascii_lowercase())
+                })
                 && !removals
                     .iter()
                     .any(|removal| removal.is_equivalent_to(addition.part_name))
@@ -212,6 +220,7 @@ impl super::OwnedContentTypes {
         }
         let inner = crate::source_backed::content_types_plan::ContentTypesPlan::plan_public_owned(
             self.xml.bytes(),
+            self.unused.as_ref().map(|_| self.binding.as_ref()),
             owned_additions,
             removals,
             owned_defaults,
@@ -941,7 +950,11 @@ mod tests {
             crate::content_type::ContentTypeMap::from_xml(source_bytes, SourceLimits::default())
                 .unwrap(),
         );
-        let token = super::super::OwnedContentTypes { xml, binding };
+        let token = super::super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: None,
+        };
         let added = PackURI::new("/custom/new.bin").unwrap();
         let dropped = PackURI::new("/custom/drop.bin").unwrap();
         let edits = [ContentTypeEdit {
@@ -992,7 +1005,11 @@ mod tests {
             crate::content_type::ContentTypeMap::from_xml(source_bytes, SourceLimits::default())
                 .unwrap(),
         );
-        let token = super::super::OwnedContentTypes { xml, binding };
+        let token = super::super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: None,
+        };
         let existing = PackURI::new("/custom/existing.bin").unwrap();
         let edit = [ContentTypeEdit {
             part_name: &existing,
@@ -1031,7 +1048,11 @@ mod tests {
             crate::content_type::ContentTypeMap::from_xml(source_bytes, SourceLimits::default())
                 .unwrap(),
         );
-        let token = super::super::OwnedContentTypes { xml, binding };
+        let token = super::super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: None,
+        };
         let spaced = [" \tSVG\r\n"];
         let after = token
             .plan_edit_with_defaults(&[], &[], &spaced, SourceLimits::default())
@@ -1072,7 +1093,11 @@ mod tests {
             crate::content_type::ContentTypeMap::from_xml(source_bytes, SourceLimits::default())
                 .unwrap(),
         );
-        let token = super::super::OwnedContentTypes { xml, binding };
+        let token = super::super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: None,
+        };
         let added = PackURI::new("/new.bin").unwrap();
         let edits = [ContentTypeEdit {
             part_name: &added,
@@ -1177,7 +1202,11 @@ mod tests {
         .unwrap();
         let binding =
             SharedArc::new(crate::content_type::ContentTypeMap::from_xml(bytes, limits).unwrap());
-        let source = super::super::OwnedContentTypes { xml, binding };
+        let source = super::super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: None,
+        };
         let part = PackURI::new("/word/new.xml").unwrap();
         assert!(
             with_part_overrides(&source.xml, &[(&part, "application/xml")], usize::MAX,).is_err()

@@ -9460,21 +9460,11 @@ impl SourceBackedPackage {
                     source,
                 })?;
             for addition in additions {
-                if let Some(existing) = self.catalog.content_types.override_for(&addition.partname)
-                {
-                    if existing.as_str() != addition.content_type.as_str() {
-                        return Err(overlay_unavailable(format!(
-                            "existing content-type override for '{}' conflicts",
-                            addition.partname
-                        )));
-                    }
-                    continue;
-                }
                 if self
                     .catalog
                     .content_types
-                    .get(&addition.partname)
-                    .is_ok_and(|existing| existing == addition.content_type.as_str())
+                    .lookup(&addition.partname)
+                    .is_some_and(|existing| existing.as_str() == addition.content_type.as_str())
                 {
                     continue;
                 }
@@ -9539,6 +9529,7 @@ impl SourceBackedPackage {
                 let (source, _, _) = self.read_content_types_xml()?;
                 let content_plan = content_types_plan::ContentTypesPlan::plan_owned(
                     &source,
+                    &self.catalog.content_types,
                     override_additions,
                     &override_removals,
                     self.limits,
@@ -10134,18 +10125,9 @@ impl SourceBackedPackage {
             let source_content_types = source_content_types.as_ref().ok_or_else(|| {
                 overlay_unavailable("content-types catalog is unavailable for a new Part")
             })?;
-            if let Some(existing) = source_content_types.override_for(&addition.partname) {
-                if existing.as_str() != addition.content_type.as_str() {
-                    return Err(overlay_unavailable(format!(
-                        "existing content-type override for '{}' conflicts",
-                        addition.partname
-                    )));
-                }
-                continue;
-            }
             if source_content_types
-                .get(&addition.partname)
-                .is_ok_and(|existing| existing == addition.content_type.as_str())
+                .lookup(&addition.partname)
+                .is_some_and(|existing| existing.as_str() == addition.content_type.as_str())
             {
                 continue;
             }
@@ -10223,6 +10205,7 @@ impl SourceBackedPackage {
                 content_types_xml.as_deref().ok_or_else(|| {
                     overlay_unavailable("content-types source is unavailable for overrides")
                 })?,
+                &self.catalog.content_types,
                 required_content_type_overrides,
                 &removed_content_type_overrides,
                 self.limits,
@@ -14317,11 +14300,6 @@ impl SourceBackedPackage {
             {
                 continue;
             }
-            if content_types.override_for(&relationships_uri).is_some() {
-                return Err(overlay_unavailable(format!(
-                    "existing content-type override for '{relationships_uri}' conflicts"
-                )));
-            }
             overrides
                 .try_reserve(1)
                 .map_err(|source| OpcError::Allocation {
@@ -16008,9 +15986,13 @@ fn validate_raw_content_types_candidate(
         // An override the source manifest itself carries for a Part the
         // source never had (a producer's stale entry, as LibreOffice leaves
         // for an unwritten SmartArt drawing) stays as the source has it.
-        let stale_in_source = package.part_index(partname).is_none()
-            && package.catalog.content_types.override_for(partname) == Some(content_type);
-        if !active_keys.contains(&folded_part_name(partname)?) && !stale_in_source {
+        // An inverse may also restore an unused override for precisely
+        // the ordinary part it is removing, even after save and reopen.
+        let unused = match package.part_index(partname) {
+            None => package.catalog.content_types.override_for(partname) == Some(content_type),
+            Some(index) => pending_removal_set.contains(&index),
+        };
+        if !active_keys.contains(&folded_part_name(partname)?) && !unused {
             return Err(overlay_unavailable(format!(
                 "raw content-types override '{}' has no effective member",
                 partname

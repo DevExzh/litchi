@@ -92,13 +92,14 @@ impl<'source> ContentTypesPlan<'source> {
     /// staged selectors a second time before the source scan.
     pub(crate) fn plan_public_owned(
         source: &'source [u8],
+        binding: Option<&ContentTypeMap>,
         additions: Vec<ContentTypeOverride>,
         removals: &[PackURI],
         default_removals: Vec<String>,
         limits: SourceLimits,
     ) -> Result<Self> {
         Self::plan_with_defaults_owned(
-            source,
+            (source, binding),
             additions,
             removals,
             default_removals,
@@ -144,6 +145,7 @@ impl<'source> ContentTypesPlan<'source> {
     /// wrapper remains useful to focused tests and legacy callers.
     pub(super) fn plan_owned(
         source: &'source [u8],
+        binding: &ContentTypeMap,
         additions: Vec<ContentTypeOverride>,
         removals: &[PackURI],
         limits: SourceLimits,
@@ -151,7 +153,7 @@ impl<'source> ContentTypesPlan<'source> {
         reservation_failures: Option<&DiagnosticCounter>,
     ) -> Result<Self> {
         Self::plan_with_defaults_owned(
-            source,
+            (source, Some(binding)),
             additions,
             removals,
             Vec::new(),
@@ -185,7 +187,7 @@ impl<'source> ContentTypesPlan<'source> {
             normalized_defaults.push(collapse_xml_token(value)?);
         }
         Self::plan_with_defaults_owned(
-            source,
+            (source, None),
             additions.to_vec(),
             removals,
             normalized_defaults,
@@ -196,8 +198,8 @@ impl<'source> ContentTypesPlan<'source> {
     }
 
     fn plan_with_defaults_owned(
-        source: &'source [u8],
-        additions: Vec<ContentTypeOverride>,
+        (source, binding): (&'source [u8], Option<&ContentTypeMap>),
+        mut additions: Vec<ContentTypeOverride>,
         removals: &[PackURI],
         default_removals: Vec<String>,
         limits: SourceLimits,
@@ -223,8 +225,34 @@ impl<'source> ContentTypesPlan<'source> {
                 maximum: limits.max_content_type_mappings() as u64,
             });
         }
+        // Only absent parts or explicit replacements can reach this point.
+        // Replace conflicting unused declarations using the same removal
+        // spans as an explicit change. Account for them before admission.
+        let mut removal_order = sorted_pack_uri_indexes(removals)?;
+        let mut selectors = std::borrow::Cow::Borrowed(removals);
+        let mut reuse = false;
+        if let Some(binding) = binding {
+            for (name, kind) in &additions {
+                if let Some(old) = binding.override_for(name)
+                    && find_pack_uri(removals, &removal_order, name).is_none()
+                {
+                    if old.as_str() == kind {
+                        reuse = true;
+                    } else {
+                        let names = selectors.to_mut();
+                        names
+                            .try_reserve(1)
+                            .map_err(|source| OpcError::Allocation {
+                                resource: "OPC unused override replacements",
+                                source,
+                            })?;
+                        names.push(name.clone());
+                    }
+                }
+            }
+        }
         let removal_selector_count =
-            removals
+            selectors
                 .len()
                 .checked_add(default_removals.len())
                 .ok_or(OpcError::Limit {
@@ -272,7 +300,21 @@ impl<'source> ContentTypesPlan<'source> {
                 "content-type override selectors contain duplicate part names".into(),
             ));
         }
-        let removal_order = sorted_pack_uri_indexes(removals)?;
+        // Check duplicate additions before dropping matching declarations.
+        if let Some(binding) = binding
+            && reuse
+        {
+            additions.retain(|(name, kind)| {
+                binding
+                    .override_for(name)
+                    .is_none_or(|old| old.as_str() != kind)
+                    || find_pack_uri(removals, &removal_order, name).is_some()
+            });
+        }
+        if selectors.len() != removals.len() {
+            removal_order = sorted_pack_uri_indexes(&selectors)?;
+        }
+        let removals = selectors.as_ref();
         if removal_order
             .windows(2)
             .any(|window| removals[window[0]].is_equivalent_to(&removals[window[1]]))

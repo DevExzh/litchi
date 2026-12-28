@@ -725,10 +725,18 @@ impl PreservedRelationshipsXml {
 /// XML when no compatible source manifest exists, together with its parsed
 /// declarations. A format-level snapshot can carry it across a save/reopen
 /// cycle without retaining the whole source archive.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct OwnedContentTypes {
     xml: crate::OwnedXmlPart,
     binding: Arc<ContentTypeMap>,
+    // Source graph provenance, independent of the manifest's identity.
+    unused: Option<Arc<HashSet<String>>>,
+}
+
+impl PartialEq for OwnedContentTypes {
+    fn eq(&self, other: &Self) -> bool {
+        self.xml == other.xml && self.binding == other.binding
+    }
 }
 
 impl OwnedContentTypes {
@@ -793,7 +801,11 @@ impl OwnedContentTypes {
             return Ok(self.clone());
         }
         let binding = Arc::new(ContentTypeMap::from_xml(&xml.bytes, xml.limits())?);
-        Ok(Self { xml, binding })
+        Ok(Self {
+            xml,
+            binding,
+            unused: self.unused.clone(),
+        })
     }
 
     /// Remove only the explicit part overrides for the supplied names.
@@ -813,31 +825,59 @@ impl OwnedContentTypes {
             return Ok(self.clone());
         }
         let binding = Arc::new(ContentTypeMap::from_xml(&xml.bytes, xml.limits())?);
-        Ok(Self { xml, binding })
+        Ok(Self {
+            xml,
+            binding,
+            unused: self.unused.clone(),
+        })
     }
 
     /// Append source-preserving explicit overrides for newly added parts.
-    /// Existing explicit overrides are rejected so a caller cannot silently
-    /// change the declared type of an unrelated part.
+    /// Reuse or replace declarations for absent parts. An existing part
+    /// still requires an explicit removal before changing its declaration.
     pub fn with_part_overrides(
         &self,
         overrides: &[(&PackURI, &str)],
         max_output_bytes: usize,
     ) -> Result<Self> {
         content_types::preflight_part_overrides(&self.xml, overrides, max_output_bytes)?;
-        for (part, _) in overrides {
-            if self.binding.override_for(part).is_some() {
+        if overrides
+            .iter()
+            .any(|(part, _)| self.has_part_override(part))
+        {
+            let mut edits = Vec::new();
+            edits
+                .try_reserve_exact(overrides.len())
+                .map_err(|source| OpcError::Allocation {
+                    resource: "OPC content-types additions",
+                    source,
+                })?;
+            edits.extend(
+                overrides
+                    .iter()
+                    .map(|&(part_name, content_type)| ContentTypeEdit {
+                        part_name,
+                        content_type,
+                    }),
+            );
+            let plan = self.plan_edit(&edits, &[], self.xml.limits())?;
+            if plan.final_len() > max_output_bytes {
                 return Err(OpcError::InvalidContentTypesManifest(
-                    "content-types override already exists for the part".to_owned(),
+                    "content-types output exceeds the requested output limit".into(),
                 ));
             }
+            return plan.materialize(self.xml.limits());
         }
         let xml = content_types::with_part_overrides(&self.xml, overrides, max_output_bytes)?;
         if std::ptr::eq(xml.bytes(), self.xml.bytes()) {
             return Ok(self.clone());
         }
         let binding = Arc::new(ContentTypeMap::from_xml(&xml.bytes, xml.limits())?);
-        Ok(Self { xml, binding })
+        Ok(Self {
+            xml,
+            binding,
+            unused: self.unused.clone(),
+        })
     }
 }
 
@@ -1519,7 +1559,7 @@ impl OpcPackage {
         if let Some(valid) = self.content_types_source_state.load() {
             return Ok(valid.then_some((bytes, map)));
         }
-        let matches = self.source_content_types_matches_current_parts(map)?;
+        let matches = self.source_content_types_matches_current_parts(map, None)?;
         self.content_types_source_state.store(matches);
         Ok(matches.then_some((bytes, map)))
     }
@@ -1554,7 +1594,11 @@ impl OpcPackage {
             .is_some_and(|current| Arc::ptr_eq(current, allocation))
     }
 
-    fn source_content_types_matches_current_parts(&self, source: &ContentTypeMap) -> Result<bool> {
+    fn source_content_types_matches_current_parts(
+        &self,
+        source: &ContentTypeMap,
+        mut unused: Option<&mut HashSet<String>>,
+    ) -> Result<bool> {
         if self.parts.values().any(|part| {
             source
                 .lookup(part.partname())
@@ -1592,6 +1636,15 @@ impl OpcPackage {
                 .eq_ignore_ascii_case(crate::constants::content_type::OPC_RELATIONSHIPS)
             {
                 if self.allow_unused_overrides {
+                    if let Some(names) = unused.as_deref_mut() {
+                        names
+                            .try_reserve(1)
+                            .map_err(|source| OpcError::Allocation {
+                                resource: "OPC unused content-type overrides",
+                                source,
+                            })?;
+                        names.insert(partname.as_str().to_ascii_lowercase());
+                    }
                     continue;
                 }
                 return Ok(false);
@@ -1643,19 +1696,36 @@ impl OpcPackage {
         Ok(true)
     }
 
-    /// Record the result that is already known when a new part's declared
-    /// type is absent from the retained source binding.  The full coverage
-    /// walk remains necessary for a type that is covered: relationship
-    /// overrides and other existing graph changes can still affect source
-    /// publication.  This fast path only records a definitive invalidation.
-    fn mark_content_types_invalid_if_uncovered(&self, part: &dyn Part) {
-        if self.source_content_types.as_ref().is_some_and(|source| {
-            source
-                .lookup(part.partname())
-                .is_none_or(|content_type| content_type.as_str() != part.content_type())
-        }) {
-            self.content_types_source_state.store(false);
+    // Ordinary additions without a separate manifest plan use the same
+    // override policy. Keep the authored fallback for an uncovered part
+    // or a producer manifest that cannot be safely spliced.
+    fn prepare_part_content_type(&mut self, part: &dyn Part) {
+        let Some(types) = &self.source_content_types else {
+            return;
+        };
+        let name = part.partname();
+        if types
+            .lookup(name)
+            .is_some_and(|ty| ty.as_str() == part.content_type())
+        {
+            return;
         }
+        let limits = self.read_limits;
+        if self.allow_unused_overrides
+            && types.override_for(name).is_some()
+            && let Ok(source) = self.source_content_types(limits)
+            && source.has_part_override(name)
+            && let Ok(next) = source.with_part_overrides(
+                &[(name, part.content_type())],
+                limits.max_content_types_bytes(),
+            )
+            && self
+                .try_replace_content_types(source.bytes(), &next, limits)
+                .is_ok()
+        {
+            return;
+        }
+        self.content_types_source_state.store(false);
     }
 
     /// Capture the current `[Content_Types].xml` publication view.
@@ -1711,13 +1781,14 @@ impl OpcPackage {
         let limits = self.read_limits.min(limits);
         let name = PackURI::new(CONTENT_TYPES_URI).map_err(OpcError::InvalidPackUri)?;
         crate::OwnedXmlPart::check_capture_member_name(&name, limits)?;
+        let mut unused = HashSet::new();
         let retained = match (
             self.source_content_types_xml.as_ref(),
             self.source_content_types.as_ref(),
         ) {
             (Some(bytes), Some(binding)) => {
                 self.check_source_content_types_limits(&name, bytes, binding, limits)?;
-                if self.source_content_types_matches_current_parts(binding)? {
+                if self.source_content_types_matches_current_parts(binding, Some(&mut unused))? {
                     Some((Arc::clone(bytes), Arc::clone(binding)))
                 } else {
                     None
@@ -1728,6 +1799,7 @@ impl OpcPackage {
         let (bytes, binding) = match retained {
             Some(source) => source,
             None => {
+                unused.clear();
                 let bytes = Arc::new(crate::pkgwriter::authored_content_types_xml_with_limits(
                     self, limits,
                 )?);
@@ -1751,7 +1823,11 @@ impl OpcPackage {
             bytes,
             limits,
         )?;
-        Ok(OwnedContentTypes { xml, binding })
+        Ok(OwnedContentTypes {
+            xml,
+            binding,
+            unused: (!unused.is_empty()).then(|| Arc::new(unused)),
+        })
     }
 
     /// Replace manifest XML decoded from a durable format-level patch.
@@ -1796,8 +1872,15 @@ impl OpcPackage {
             replacement,
             limits,
         )?;
-        let changed =
-            self.try_replace_content_types(expected, &OwnedContentTypes { xml, binding }, limits)?;
+        let changed = self.try_replace_content_types(
+            expected,
+            &OwnedContentTypes {
+                xml,
+                binding,
+                unused: None,
+            },
+            limits,
+        )?;
         if changed {
             // An exact patch installs the validated XML after restoring its parts.
             // Its archive may be a reopened version of the edited document.
@@ -1895,7 +1978,7 @@ impl OpcPackage {
         self.content_types_source_state.reset();
         self.source_content_types_xml = Some(Arc::clone(&replacement.xml.bytes));
         self.source_content_types = Some(Arc::clone(&replacement.binding));
-        self.allow_unused_overrides = false;
+        self.allow_unused_overrides = replacement.unused.is_some();
         Ok(true)
     }
 
@@ -3172,7 +3255,7 @@ impl OpcPackage {
     fn insert_blob_part(&mut self, part: Box<dyn Part + Send + Sync>) {
         self.content_types_source_state.reset();
         self.signature = self.signature.graph_edited(false);
-        self.mark_content_types_invalid_if_uncovered(&*part);
+        self.prepare_part_content_type(&*part);
         let partname = part.partname().clone();
         self.source_xml_parts.remove(&partname);
         self.source_relationships_xml.remove(&partname);
@@ -3196,13 +3279,13 @@ impl OpcPackage {
             self.read_limits.max_archive_member_name_bytes(),
         )?;
         self.validate_new_part_name(&partname)?;
-        self.mark_content_types_invalid_if_uncovered(&*part);
         self.parts
             .try_reserve(1)
             .map_err(|source| OpcError::Allocation {
                 resource: "OPC package parts",
                 source,
             })?;
+        self.prepare_part_content_type(&*part);
         self.source_relationships_xml.remove(&partname);
         self.part_bytes = None;
         self.parts.insert(partname, part);
@@ -3442,7 +3525,7 @@ impl OpcPackage {
         }
         self.source_content_types_xml = Some(Arc::clone(&replacement_content_types.xml.bytes));
         self.source_content_types = Some(replacement_content_types_binding);
-        self.allow_unused_overrides = false;
+        self.allow_unused_overrides = replacement_content_types.unused.is_some();
         Ok(())
     }
 
@@ -3595,6 +3678,7 @@ impl OpcPackage {
         self.revoke_exact_source();
         self.signature = self.signature.graph_edited(false);
         self.content_types_source_state.reset();
+        self.prepare_part_content_type(&*part);
         self.source_relationships_xml.remove(&partname);
         self.part_bytes = None;
         self.parts.insert(partname.clone(), part);

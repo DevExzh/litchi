@@ -181,10 +181,11 @@ impl ContentTypesChange {
         target: &mut OpcPackage,
         policy: super::PublicationPolicy,
     ) -> std::result::Result<(), PatchError> {
+        // Removing a part can invalidate a previously shared manifest
+        // even though its admitted bytes have not changed.
         let needs_restore = self.exact
-            || self.after.retained.as_ref().is_some_and(|expected| {
-                target.content_types_source_bytes().as_ref() != Some(expected)
-            });
+            || (self.after.retained.is_some()
+                && self.after.retained != target.retained_content_types_xml()?);
         if needs_restore {
             if self.before.matches_view(source)? {
                 let current = ContentTypesImage::publication_bytes(target)?;
