@@ -103,31 +103,35 @@ fn staged_values_and_exact_undo() {
     );
 }
 
+fn warns(file: &File, key: &str, value: &str) {
+    for props in [
+        format!(r#""{key}":"{value}","caption":"New""#),
+        format!(r#""caption":"New","{key}":"{value}""#),
+    ] {
+        let text = format!(r#"[{{"command":"set","path":"{VIEW}","props":{{{props}}}}}]"#);
+        let items = batch::from_bytes(text.as_bytes(), &Default::default()).unwrap();
+        let err = file.apply(&items[0]).err().unwrap();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(key));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = batch::Options::new()
+                .mode(mode)
+                .unsupported(batch::Unsupported::Warn);
+            let result = file.batch_with(&items, &options).unwrap();
+            let ItemResult::Applied(item) = &result.value()[0] else {
+                panic!("refused {props}")
+            };
+            assert_eq!(item.warnings[0].property_wire(), Some(key));
+            assert_eq!(prop(result.file(), VIEW, "caption").as_deref(), Some("New"));
+        }
+    }
+}
+
 #[test]
 fn warnings_and_invalid_values() {
     let file = sample();
     for key in ["column", "pivotCacheId", "ItemCount", "cache", "unknown"] {
-        for props in [
-            format!(r#""{key}":"value","caption":"New""#),
-            format!(r#""caption":"New","{key}":"value""#),
-        ] {
-            let text = format!(r#"[{{"command":"set","path":"{VIEW}","props":{{{props}}}}}]"#);
-            let items = batch::from_bytes(text.as_bytes(), &Default::default()).unwrap();
-            let err = file.apply(&items[0]).err().unwrap();
-            assert_eq!(err.code(), Code::UnsupportedProperty);
-            assert_eq!(err.property_wire(), Some(key));
-            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-                let options = batch::Options::new()
-                    .mode(mode)
-                    .unsupported(batch::Unsupported::Warn);
-                let result = file.batch_with(&items, &options).unwrap();
-                let ItemResult::Applied(item) = &result.value()[0] else {
-                    panic!("refused {props}")
-                };
-                assert_eq!(item.warnings[0].property_wire(), Some(key));
-                assert_eq!(prop(result.file(), VIEW, "caption").as_deref(), Some("New"));
-            }
-        }
+        warns(&file, key, "value");
     }
     for (key, n) in [("rowHeight", 0), ("columnCount", 20001)] {
         let e = file
@@ -177,8 +181,11 @@ fn damaged_sibling_cache_does_not_hide_a_view() {
     for i in 0..z.len() {
         let part = z.by_index(i).unwrap();
         if part.name().unwrap() == "xl/slicerCaches/slicerCache2.xml" {
-            out.start_file(part.name().unwrap(), zip::write::SimpleFileOptions::default())
-                .unwrap();
+            out.start_file(
+                part.name().unwrap(),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
             out.write_all(b"<broken>").unwrap();
         } else {
             out.raw_copy_file(part).unwrap();
@@ -209,4 +216,21 @@ fn shared_cache_lives_until_the_last_view() {
     let final_file = next.remove(VIEW).unwrap();
     assert!(parts(&final_file, "slicer").is_empty());
     assert!(!part(&final_file, "/xl/workbook.xml").contains("Slicer_Region"));
+}
+
+#[test]
+fn existing_names_and_missing_fields_blame_the_input_key() {
+    let second = PIVOT
+        .replace("A1:E6", "B1:E6")
+        .replace("Region", "Channel")
+        .replace(r#""filters":"Channel""#, r#""name":"Other""#)
+        .replace("B2", "B20");
+    let file = run(&sales(), &format!("[{PIVOT},{second},{ADD}]"));
+    let next = ADD
+        .replace("Regions", "Channels")
+        .replace("region", "Channel");
+    let file = run(&file, &format!("[{next}]"));
+    warns(&file, "NAME", "Channels");
+    warns(&file, "tableName", "Other");
+    warns(&file, "style", "CustomStyle");
 }

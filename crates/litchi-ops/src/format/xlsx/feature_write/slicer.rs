@@ -176,15 +176,23 @@ impl Xlsx {
             let litchi_xlsx::Error::Refused(r) = &e else {
                 return authored(e);
             };
-            let code = if r.kind() == litchi_core::edit::RefusalKind::InvalidValue {
+            // A different pivot may not have the original field. Only the
+            // pivot reference was supplied when retargeting an existing view.
+            let missing_field = existing.is_some() && r.operation() == "field";
+            let code = if !missing_field && r.kind() == litchi_core::edit::RefusalKind::InvalidValue
+            {
                 Code::InvalidValue
             } else {
                 Code::UnsupportedProperty
             };
-            let key = index(r.operation())
-                .and_then(|i| keys[i])
-                .or_else(|| props.iter().next().map(|(k, _)| k.as_str()))
-                .unwrap_or("pivotTable");
+            let key = index(if missing_field {
+                "pivotTable"
+            } else {
+                r.operation()
+            })
+            .and_then(|i| keys[i])
+            .or_else(|| props.iter().next().map(|(k, _)| k.as_str()))
+            .unwrap_or("pivotTable");
             error(code, r.reason()).with_property_wire(key)
         })?;
         let bytes = commit.patch().retained_bytes();

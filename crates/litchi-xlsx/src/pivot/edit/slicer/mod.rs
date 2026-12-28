@@ -56,7 +56,7 @@ fn apply(stage: &Staged, view: &mut Slicer, change: &Change) -> Result<()> {
             return Err(bad("name", "invalid slicer name"));
         }
         if !equivalent(name, &view.name) && in_use(stage, Some(name), None)? {
-            return Err(bad("name", "duplicate slicer name"));
+            return Err(unsupported("name", "duplicate slicer name"));
         }
         view.name.clone_from(name);
     }
