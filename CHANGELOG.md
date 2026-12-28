@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX workbooks gain an Office theme on the first colour or font edit. Sheets accept paper size and fit-to-page dimensions alongside margins, print titles and view settings. Dumps replay theme colours, fonts and page setup.
 - PPTX tables support resizing and splitting merged cells, inserting and deleting rows and columns through merges, proportional table resizing, and setting cell text together with borders and paragraph formatting.
 - Excel now displays ODS comparison and formula rules, including overlapping and disjoint ranges. Rule edits preserve shared formatting and the original formula text, even in repeated conditions. Moving or removing a rule restores the original cell style. Litchi warns when an edit removes another rule’s Excel formatting.
 - DOCX cells accept `shd` and `shading` as aliases for `fill`. Runs and styles also accept `shd`. Cell text and vertical alignment can change together. Dumps preserve cell shading when it fits alongside the table layout.
@@ -119,6 +120,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPT users can read and set the proofing language (`lang`) of text runs, paragraphs, shapes, placeholders and new text boxes. Text formats that PPT cannot store are refused with the reason.
 - Binary PowerPoint users can name slides, edit solid master backgrounds, add unattached connectors and read connector endpoints, picture IDs and embedded theme fonts. The `/theme` read now reports values shared across slide masters and overriding slides. Corrected colors and scheme names come from the active palette, ignoring alternate palettes. Legacy scheme colors are editable in decks without embedded themes or color maps.
 - Binary PowerPoint now reports row heights and column widths in slide units for offset and scaled tables. Users can resize rows and columns, edit existing borders and set table alt text. Slides with unique drawing IDs and unshared shape IDs support adding, positioning and styling shapes and text boxes even when a new ID cluster is needed.
+- ODP users can insert slides with a layout, title, body and speaker notes. They can add and edit notes and comments. Adding or moving a comment respects the namespace prefixes in the file. Editing a comment, including an empty one, preserves unrelated attributes, their spacing and extension data.
 - ODP and FODP users can add PNG, JPEG and GIF pictures at their natural size and crop them by length. LibreOffice Impress now displays changes to shape fills and opacity.
 - ODP and FODP users can read slide text and notes, hide slides, set solid backgrounds, directional transitions and advance timing, edit picture alt text and opacity, and add or remove shape and picture links.
 - ODP users can set fonts, highlights, capitalization, strikeout and letter spacing on shapes, text boxes and runs, adjust paragraph alignment, margins, indentation and line spacing, and raise or lower individual runs.
@@ -926,6 +928,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
 - Adding shapes to older PPT files preserves document record order. PPT conversions keep WAV files with trailing data or streaming headers, retain intact sounds beside damaged ones and report inconsistent G.711 headers.
 - Saved ODS patches for conditional formatting, validation, sheet and drawing edits can be loaded, applied and undone.
 - `VLOOKUP` and `HLOOKUP` evaluate to `#N/A`, as in Excel, when the value is missing and the column or row number is too large. An error as the value to look for is then returned itself.

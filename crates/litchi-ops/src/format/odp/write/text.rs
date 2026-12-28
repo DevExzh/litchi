@@ -199,6 +199,60 @@ pub(super) fn add_run(
     Ok((commit, super::owned_path(&steps)))
 }
 
+pub(super) fn add_notes(
+    parent: &Node<'_>,
+    page: usize,
+    node: &crate::NewNode<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<(super::WriteCommit, crate::path::Path<'static>)> {
+    use super::{Item, Kind, Placement};
+    use litchi_odp::scene::{ObjectRef, Scope};
+    if !matches!(node.placement(), None | Some(Placement::End)) {
+        return Err(unsupported_target("notes take no placement"));
+    }
+    let child = parent.child(Item::Notes(page), "notes", None);
+    let file = parent.file();
+    let commit = if child.own_story().is_some() {
+        let plan = super::plan_set(std::slice::from_ref(&child), node.props(), limits)?;
+        super::commit_scene(file, &plan.cell_text, &plan.changes, limits)?
+    } else {
+        let values = super::admit(file, None, Kind::Notes, node.props(), limits)?;
+        let text = values.text.filter(|t| !t.is_empty()).ok_or_else(|| {
+            crate::Error::new(
+                crate::Code::PathNotFound,
+                "the slide has no notes, and empty ones are not added; give their `text`",
+            )
+            .with_format(litchi_core::FileFormat::Odp)
+        })?;
+        let mut format = Vec::new();
+        if !values.format.is_empty() {
+            let position = parent
+                .scene()
+                .page(page)
+                .and_then(|p| p.notes())
+                .map_or(0, |n| n.objects().len());
+            let mut object = ObjectRef::new(page, position);
+            object.scope = Scope::Notes;
+            let count = text.split('\n').count();
+            super::bound(
+                super::LimitKind::ExpandedTargets,
+                count,
+                limits.max_expanded_targets(),
+            )?;
+            for paragraph in 0..count {
+                format.push(Change::SetTextProperties {
+                    story: StoryRef::object(object.clone()),
+                    paragraph,
+                    run: None,
+                    properties: values.format.clone(),
+                });
+            }
+        }
+        super::commit_scene(file, &[Change::InsertNotes { page, text }], &format, limits)?
+    };
+    Ok((commit, super::owned_path(child.steps())))
+}
+
 // Only on a conflict, isolate the original assignment against the same
 // nested run. Whole-story setters can reach the same conflict as run sets.
 #[cold]

@@ -3627,9 +3627,15 @@ NoteSlideProps = TypedDict("NoteSlideProps", {}, total=False)
 NotesProps = TypedDict(
     "NotesProps",
     {
+        "bold": bool,
+        "color": Union[str, RGBColor],
         "direction": Literal["ltr", "rtl"],
+        "font": str,
+        "italic": bool,
         "lang": str,
+        "size": Union[int, float, str, Length],
         "text": str,
+        "underline": bool,
     },
     total=False,
 )
@@ -4516,8 +4522,10 @@ SheetProps = TypedDict(
     "SheetProps",
     {
         "autoFilter": str,
+        "fitToPage": str,
         "hidden": bool,
         "name": str,
+        "paperSize": int,
         "tabColor": Union[str, RGBColor],
         "visibility": Literal["hidden", "veryHidden", "visible"],
     },
@@ -4539,6 +4547,7 @@ SlideProps = TypedDict(
         "hidden": bool,
         "layout": str,
         "name": str,
+        "notes": str,
         "text": str,
         "title": str,
         "transition": str,

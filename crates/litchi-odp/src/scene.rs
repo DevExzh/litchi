@@ -54,11 +54,11 @@ use std::ops::Range;
 
 use litchi_core::Result;
 
-use change::Fragment;
+pub(crate) use change::Fragment;
 pub(crate) use change::frame::audited_parts;
 pub use change::{
     Attribute, Change, Connector, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource,
-    Scope, ShapeAction, StoryRef,
+    Scope, ShapeAction, SlideContent, StoryRef,
 };
 pub use styles::{
     AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,
@@ -86,7 +86,7 @@ pub(crate) fn apply_changes(
     } else {
         Scene::parse(content)?
     };
-    let mut plan = change::plan(content, &scene, changes)?;
+    let mut plan = change::plan_in(content, &scene, changes, Some(source))?;
     if plan.is_empty() {
         return Ok(None);
     }
