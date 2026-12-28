@@ -314,9 +314,8 @@ impl Shift<'_> {
             } else {
                 (low, high + 1)
             };
-            let mut positions = [
-                start, end, start, end, start, end, start, end, start, end, start, end, start, end,
-            ];
+            let mut positions = [start; 14];
+            positions[1] = end;
             for (i, delta) in if vertical {
                 [0, a.row as i32 - r0, b.row as i32 - r0]
             } else {

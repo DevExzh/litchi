@@ -46,7 +46,14 @@ pub(super) fn check_parts(
     let moves = |area| shift.moves(area);
     for part in opc.iter_parts() {
         let ty = part.content_type();
-        if shift.band.is_some() && ty == litchi_opc::constants::content_type::DML_CHART {
+        if shift.band.is_some()
+            && matches!(
+                ty,
+                litchi_opc::constants::content_type::DML_CHART
+                    | "application/vnd.ms-office.chartstyle+xml"
+                    | "application/vnd.ms-office.chartcolorstyle+xml"
+            )
+        {
             continue;
         }
         static BLOCKED: [(&str, &str); 6] = [

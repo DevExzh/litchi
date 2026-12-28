@@ -171,9 +171,8 @@ impl Shift<'_> {
         let mut edits = Edits::default();
         for anchor in WorksheetLayout::scan(bytes)?.children {
             let body = &bytes[anchor.span.clone()];
-            if anchor.name == b"absoluteAnchor"
-                || &body[super::super::sort::attribute(body, b"editAs")?] == b"absolute"
-            {
+            let mode = &body[super::super::sort::attribute(body, b"editAs")?];
+            if anchor.name == b"absoluteAnchor" || mode == b"absolute" {
                 continue;
             }
             let layout = WorksheetLayout::scan(body)?;
@@ -207,19 +206,32 @@ impl Shift<'_> {
                 ))
             };
             let (inside, (old, span)) = marker("from").map_err(unsupported)?;
-            if !inside || old < self.at {
-                continue;
+            let project = |n, inside| {
+                if inside {
+                    self.point(n)
+                        .ok_or_else(|| unsupported("deleted drawing anchor"))
+                } else {
+                    Ok(n)
+                }
+            };
+            let new = project(old, inside)?;
+            if old != new {
+                edits.push((span, new.to_string()));
             }
-            let new = self
-                .point(old)
-                .ok_or_else(|| unsupported("deleted drawing anchor"))?;
-            edits.push((span, new.to_string()));
             if anchor.name == b"twoCellAnchor" {
-                let (_, (edge, tail)) = marker("to").map_err(unsupported)?;
-                let end = edge
-                    .checked_sub(old - new)
-                    .ok_or_else(|| unsupported("invalid drawing anchor"))?;
-                edits.push((tail, end.to_string()));
+                let (last, (edge, tail)) = marker("to").map_err(unsupported)?;
+                let end = if mode == b"oneCell" {
+                    edge.checked_sub(old - new)
+                        .ok_or_else(|| unsupported("invalid drawing anchor"))?
+                } else {
+                    project(edge, last)?
+                };
+                if end < new {
+                    return Err(unsupported("reversed drawing anchor"));
+                }
+                if edge != end {
+                    edits.push((tail, end.to_string()));
+                }
             }
         }
         splice(bytes, edits.0)

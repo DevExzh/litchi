@@ -498,3 +498,17 @@ fn a_refused_shift_warns_without_falling_back_to_erasing_the_cell() {
         assert_eq!(text(run.file(), "/Sheet1/A2").as_deref(), Some("1"));
     }
 }
+
+#[test]
+fn full_width_shift_is_a_row_deletion() {
+    let seed = new()
+        .set("/Sheet1/B2", props! {Key::wire("value")=>5})
+        .unwrap()
+        .set("/Sheet1/D4", props! {Key::wire("formula")=>"B2+C4"})
+        .unwrap();
+    let cut = seed.apply(shift("/Sheet1/A2:XFD2", "up")).unwrap();
+    assert_eq!(
+        cut.file().to_bytes().unwrap(),
+        seed.remove("/Sheet1/row[2]").unwrap().to_bytes().unwrap()
+    );
+}
