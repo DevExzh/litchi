@@ -16,6 +16,7 @@ enum Place {
 /// One table and which of its columns formulas name.
 struct Table {
     uri: String,
+    id: u32,
     sheet: usize,
     area: Rect,
     columns: HashMap<String, usize>,
@@ -46,6 +47,7 @@ impl ColumnUse {
     pub(crate) fn push(
         &mut self,
         uri: &str,
+        id: u32,
         sheet: usize,
         name: &str,
         area: Rect,
@@ -54,6 +56,7 @@ impl ColumnUse {
         self.names.insert(key(name).into(), self.tables.len());
         self.tables.push(Table {
             uri: uri.to_ascii_lowercase(),
+            id,
             sheet,
             area,
             columns: columns
@@ -129,6 +132,30 @@ impl ColumnUse {
     /// A slicer of a table names the table column in its cache.
     pub(super) fn slicer(&self, xml: &[u8]) {
         if memchr::memmem::find(xml, b"tableSlicerCache").is_some() {
+            let mut reader = quick_xml::Reader::from_reader(xml);
+            while let Ok(event) = reader.read_event() {
+                use quick_xml::events::Event;
+                match event {
+                    Event::Start(tag) | Event::Empty(tag)
+                        if tag.local_name().as_ref() == b"tableSlicerCache" =>
+                    {
+                        let id = crate::pivot::reader::reports::attribute(&tag, b"tableId")
+                            .and_then(|s| s.parse().ok());
+                        if let Some(id) = id {
+                            for table in &self.tables {
+                                if table.id == id {
+                                    table.used.borrow_mut().fill(true);
+                                }
+                            }
+                            return;
+                        }
+                        break;
+                    },
+                    Event::Eof => break,
+                    _ => {},
+                }
+            }
+            // Without a readable table ID any table might be the source.
             for table in &self.tables {
                 table.used.borrow_mut().fill(true);
             }
@@ -298,8 +325,22 @@ mod tests {
         let mut uses = ColumnUse::new();
         let names = ["Sales", "Q", "Bob's [x] #1", "Größe"].map(str::to_owned);
         let area = |a1| Rect::from_a1(a1).unwrap();
-        uses.push("/xl/tables/table1.xml", 0, "Table1", area("A1:C4"), &names);
-        uses.push("/xl/tables/table2.xml", 0, "Table10", area("F1:H4"), &names);
+        uses.push(
+            "/xl/tables/table1.xml",
+            11,
+            0,
+            "Table1",
+            area("A1:C4"),
+            &names,
+        );
+        uses.push(
+            "/xl/tables/table2.xml",
+            12,
+            0,
+            "Table10",
+            area("F1:H4"),
+            &names,
+        );
         uses.enter_cell(0, Address::from_a1("C3").unwrap());
         uses.note(formula);
         uses.into_used()
@@ -343,6 +384,7 @@ mod tests {
         let area = Rect::from_a1("A1:B4").unwrap();
         uses.push(
             "/xl/tables/table1.xml",
+            11,
             0,
             "Table1",
             area,
@@ -393,5 +435,18 @@ mod tests {
         ] {
             assert_eq!(used(formula), "0000 0000", "{formula}");
         }
+    }
+
+    #[test]
+    fn a_table_slicer_uses_the_stored_table_id() {
+        let mut uses = ColumnUse::new();
+        let area = Rect::from_a1("A1:A3").unwrap();
+        uses.push("/xl/tables/table1.xml", 11, 0, "T1", area, &["Name".into()]);
+        uses.push("/xl/tables/table2.xml", 12, 1, "T2", area, &["Name".into()]);
+        uses.slicer(br#"<x15:tableSlicerCache tableId="12" column="1"/>"#);
+        assert_eq!(
+            uses.into_used().collect::<Vec<_>>(),
+            [vec![false], vec![true]]
+        );
     }
 }
