@@ -503,6 +503,10 @@ fn scan(
                         last_in_band = Some(last_in_band.map_or(n, |last: u32| last.max(n)));
                     }
                     let dest = if affected { shift.point(n) } else { Some(n) };
+                    if affected && shift.rows && !shift.cuts.is_empty() {
+                        let stop = dest.unwrap_or_else(|| shift.cuts[n as usize].position);
+                        up.visit(stop, n);
+                    }
                     if let Some(dest) = dest {
                         if n != dest {
                             cell = if shift.rows {

@@ -3,6 +3,7 @@ use crate::raw::namespace::SPREADSHEETML_NAMESPACE;
 
 fn rewrite(body: &str, rows: bool, insert: bool, start: u32) -> String {
     let shift = Shift {
+        cuts: &[],
         band: None,
         rows,
         at: start,
@@ -185,8 +186,9 @@ fn insertion_below_a_frozen_header_keeps_the_new_row_in_view() {
 #[test]
 fn earlier_deletions_can_destroy_a_relative_operand_before_its_anchor_moves() {
     let cuts = [2, 1];
-    let live = super::deletions::plan(&cuts, litchi_sheet::ROWS).unwrap();
+    let live = super::deletions::plan(&cuts, litchi_sheet::ROWS, None).unwrap();
     let shift = Shift {
+        cuts: &[],
         band: None,
         rows: true,
         at: 1,
@@ -250,6 +252,7 @@ fn formula_dependencies_outside_the_selected_sheet_are_checked() {
 
 /// One new row before the second one.
 const ROW_BEFORE_2: Shift<'static> = Shift {
+    cuts: &[],
     band: None,
     live: &[],
     at: 1,
@@ -310,6 +313,7 @@ fn unmodeled_worksheet_references_and_extensions_block_edits() {
             r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/>{snippet}</worksheet>"#
         );
         let shift = Shift {
+            cuts: &[],
             band: None,
             rows: true,
             at: 0,
@@ -352,9 +356,14 @@ fn excel_rule_uses_the_corner_outside_both_areas() {
 }
 
 fn delete_group(body: &str, rows: bool, positions: &[u32]) -> crate::Result<String> {
-    let live =
-        super::deletions::plan(positions, if rows { super::ROWS } else { super::COLUMNS }).unwrap();
+    let live = super::deletions::plan(
+        positions,
+        if rows { super::ROWS } else { super::COLUMNS },
+        None,
+    )
+    .unwrap();
     let shift = Shift {
+        cuts: &[],
         band: None,
         rows,
         at: *positions.iter().min().unwrap(),
@@ -588,6 +597,7 @@ fn edge_references_keep_their_last_line_and_filters_follow_the_cells() {
             );
             if insert {
                 let shift = Shift {
+                    cuts: &[],
                     band: None,
                     rows,
                     at,
@@ -638,6 +648,7 @@ fn whole_axes_and_print_areas_survive_the_first_line() {
             r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">Data!{finite}</definedName><definedName name="Area">Data!{whole}</definedName></definedNames></workbook>"#
         );
         let shift = Shift {
+            cuts: &[],
             band: None,
             rows,
             at: 0,
@@ -716,6 +727,7 @@ fn first_cut_decides_whether_a_last_line_formula_area_survives() {
 fn delete_cells(body: &str, up: bool) -> crate::Result<String> {
     let area = crate::Rect::from_a1("B2:C3").unwrap();
     let shift = Shift {
+        cuts: &[],
         band: Some(area),
         rows: up,
         at: 1,
@@ -786,6 +798,7 @@ fn intact_array_and_data_table_ranges_move_with_their_cells() {
 fn other_sheets_and_names_keep_coordinates_outside_the_shift() {
     let ns = std::str::from_utf8(SPREADSHEETML_NAMESPACE).unwrap();
     let shift = Shift {
+        cuts: &[],
         band: Some(crate::Rect::from_a1("A2").unwrap()),
         at: 1,
         count: 1,

@@ -55,7 +55,9 @@ impl Shift<'_> {
         let erased = if self.live.is_empty() {
             first.min(last) >= self.at && first.max(last) < self.at + self.count
         } else {
-            first == last && self.point(first).is_none()
+            // A straddling area stays on its original line. Match the
+            // requested position of a cut, not the record it removed.
+            first == last && self.cuts.get(first as usize).is_some_and(|c| c.requested)
         };
         if erased {
             let (x, y) = if *x <= *y { (x, y) } else { (y, x) };

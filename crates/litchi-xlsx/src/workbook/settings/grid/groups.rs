@@ -147,6 +147,7 @@ fn deleting_a_master_expands_followers_at_their_original_cells() {
     let xml=br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="2"><c r="B2"><f t="shared" ref="B2:B4" si="7">LOG10 (B4)+C2+$A$4</f></c></row><row r="4"><c r="B4"><f t="shared" si="7" ca="1"/></c></row></sheetData></worksheet>"#;
     let area = Rect::from_a1("B2").unwrap();
     let shift = Shift {
+        cuts: &[],
         band: Some(area),
         at: 1,
         count: 1,

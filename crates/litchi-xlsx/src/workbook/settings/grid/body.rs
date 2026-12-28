@@ -115,6 +115,8 @@ pub(super) struct Up {
     edits: Edits,
     last: Option<u32>,
     close: bool,
+    visited: Vec<Range<u32>>,
+    destinations: Vec<u32>,
 }
 
 impl Up {
@@ -125,6 +127,21 @@ impl Up {
             at: end,
             empty,
         });
+    }
+
+    // A cell moving through a gap leaves a row there even if a later
+    // command deletes it. Merge its path with earlier paths in source order.
+    pub(super) fn visit(&mut self, mut start: u32, end: u32) {
+        if start >= end {
+            return;
+        }
+        while let Some(prev) = self.visited.last()
+            && prev.end >= start
+        {
+            start = start.min(prev.start);
+            self.visited.pop();
+        }
+        self.visited.push(start..end);
     }
 
     pub(super) fn before_band(&mut self, end: usize) -> GridResult<()> {
@@ -167,6 +184,9 @@ impl Up {
             self.close = !body.is_empty();
             self.edits.push((where_, body));
             self.last = Some(row);
+            if !self.visited.is_empty() {
+                self.destinations.push(row);
+            }
         }
         let out = &mut self.edits.0.last_mut().ok_or(INVALID)?.1;
         write!(out, "{}{}", &xml[span.start..address.start], dest).unwrap();
@@ -199,10 +219,39 @@ impl Up {
     }
 
     pub(super) fn place(mut self, p: &str, edits: &mut Edits) {
+        self.finish(p);
+        if !self.visited.is_empty()
+            && self
+                .slots
+                .iter()
+                .enumerate()
+                .any(|(i, s)| s.row != i as u32 || s.empty)
+        {
+            let mut slot = 0;
+            let mut filled = self.destinations.into_iter().zip(self.edits.0).peekable();
+            self.edits = Edits::default();
+            for row in self.visited.into_iter().flatten() {
+                if filled.peek().is_some_and(|(r, _)| *r == row) {
+                    self.edits.push(filled.next().unwrap().1);
+                    continue;
+                }
+                while self.slots[slot].row < row {
+                    slot += 1;
+                }
+                let s = &self.slots[slot];
+                if s.row != row {
+                    self.edits.push((
+                        s.start..s.start,
+                        format!(r#"<{p}row r="{}"></{p}row>"#, row + 1),
+                    ));
+                } else if s.empty {
+                    self.edits.push((s.at - 2..s.at, format!("></{p}row>")));
+                }
+            }
+        }
         if self.edits.0.is_empty() {
             return;
         }
-        self.finish(p);
         self.edits.0.append(&mut edits.0);
         *edits = self.edits;
     }

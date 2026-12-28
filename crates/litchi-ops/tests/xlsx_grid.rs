@@ -423,6 +423,11 @@ fn consecutive_cell_shifts_match_individual_commands_and_undo() {
         .file
         .set("/Sheet1/A1:F7", props! {Key::wire("value")=>1})
         .unwrap()
+        .set(
+            "/Sheet1/C1",
+            props! {Key::wire("formula")=>"SUM(A2:C2,A3:C3,A4:C4)"},
+        )
+        .unwrap()
         .set("/Sheet1/A6", props! {Key::wire("formula")=>"A7+$A$2+B2"})
         .unwrap()
         .set(
@@ -510,5 +515,21 @@ fn full_width_shift_is_a_row_deletion() {
     assert_eq!(
         cut.file().to_bytes().unwrap(),
         seed.remove("/Sheet1/row[2]").unwrap().to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn upward_shift_preserves_rows_visited_on_the_way() {
+    let book = new()
+        .set("/Sheet1/A6", props! {Key::wire("value")=>5})
+        .unwrap();
+    let item = shift("/Sheet1/A2", "up");
+    let once = book.apply(&item).unwrap();
+    let twice = once.file().apply(&item).unwrap();
+    let batch = book.batch([item.clone(), item], BatchMode::Atomic).unwrap();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    assert_eq!(
+        batch.file().to_bytes().unwrap(),
+        twice.file().to_bytes().unwrap()
     );
 }

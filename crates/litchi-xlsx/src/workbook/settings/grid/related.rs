@@ -244,6 +244,7 @@ mod tests {
 
     fn up() -> Shift<'static> {
         Shift {
+            cuts: &[],
             band: Some(Rect::from_a1("A2:C3").unwrap()),
             at: 1,
             count: 2,

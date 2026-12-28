@@ -55,6 +55,7 @@ pub enum Change<'a> {
 struct Shift<'a> {
     live: &'a [u32],
     band: Option<Rect>,
+    cuts: &'a [deletions::Cut],
     first_cut: u32,
     at: u32,
     count: u32,
@@ -99,6 +100,7 @@ impl Package {
         options: EditOptions,
     ) -> Result<crate::opc::Commit> {
         let mut live = Vec::new();
+        let mut cuts = Vec::new();
         let (rows, at, count, insert) = match change {
             Change::Rows(at, lines) => {
                 let mut minimum_bytes = 0usize;
@@ -124,8 +126,12 @@ impl Package {
                 positions,
                 ..
             } => {
-                live = deletions::plan(positions, if rows { ROWS } else { COLUMNS })
-                    .map_err(unsupported)?;
+                live = deletions::plan(
+                    positions,
+                    if rows { ROWS } else { COLUMNS },
+                    matches!(change, Change::DeleteBand { .. }).then_some(&mut cuts),
+                )
+                .map_err(unsupported)?;
                 (
                     rows,
                     *positions.iter().min().ok_or_else(invalid)?,
@@ -159,6 +165,7 @@ impl Package {
         };
         let shift = Shift {
             band,
+            cuts: &cuts,
             live: &live,
             first_cut: match change {
                 Change::DeleteLines { positions, .. } | Change::DeleteBand { positions, .. } => {

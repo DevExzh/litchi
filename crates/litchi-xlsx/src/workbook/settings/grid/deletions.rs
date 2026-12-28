@@ -4,13 +4,26 @@
 
 use super::{GridResult, INVALID};
 
-pub(super) fn plan(positions: &[u32], limit: u32) -> GridResult<Vec<u32>> {
+#[derive(Clone, Copy, Default)]
+pub(super) struct Cut {
+    pub position: u32,
+    pub requested: bool,
+}
+
+pub(super) fn plan(
+    positions: &[u32],
+    limit: u32,
+    mut cuts: Option<&mut Vec<Cut>>,
+) -> GridResult<Vec<u32>> {
     let n = positions.iter().max().copied().ok_or(INVALID)?;
     if n >= limit || positions.len() > limit as usize {
         return Err(INVALID);
     }
     let size = (n + positions.len() as u32).min(limit);
     let mut tree = vec![0u32; size as usize + 1];
+    if let Some(cuts) = &mut cuts {
+        cuts.resize(size as usize, Cut::default());
+    }
     for &rank in positions {
         let mut at = 0;
         let mut remaining = rank;
@@ -28,6 +41,10 @@ pub(super) fn plan(positions: &[u32], limit: u32) -> GridResult<Vec<u32>> {
         }
         if at == size {
             return Err(INVALID);
+        }
+        if let Some(cuts) = &mut cuts {
+            cuts[at as usize].position = rank;
+            cuts[rank as usize].requested = true;
         }
         at += 1;
         while at <= size {
@@ -56,7 +73,7 @@ mod tests {
             live.remove(at);
             positions.push(at as u32);
         }
-        let map = super::plan(&positions, 1000).unwrap();
+        let map = super::plan(&positions, 1000, None).unwrap();
         for (i, n) in map.into_iter().enumerate() {
             assert_eq!(n as usize, live.partition_point(|&r| r < i));
         }
