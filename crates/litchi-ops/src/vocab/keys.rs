@@ -93,7 +93,7 @@ pub const AUTO_EXPAND: PropKey<bool> = PropKey::new("autoExpand");
 /// `autoFilter` (string): sheet in ods, xls, xlsb, xlsx.
 pub const AUTO_FILTER: PropKey<Text> = PropKey::new("autoFilter");
 
-/// `autoHyphenation` (bool): document in doc, docx.
+/// `autoHyphenation` (bool): document in doc, docx, odm, odt, oth.
 pub const AUTO_HYPHENATION: PropKey<bool> = PropKey::new("autoHyphenation");
 
 /// `autoPlay` (bool): audio, media, video in pptx.
@@ -228,7 +228,7 @@ pub const BOOKMARK_NAME: PropKey<Text> = PropKey::new("bookmarkName");
 /// `bottom` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const BOTTOM: PropKey<bool> = PropKey::new("bottom");
 
-/// `brightness` (int | number): picture in ppt, pptx.
+/// `brightness` (int | number): picture in ods, ppt, pptx.
 pub const BRIGHTNESS: PropKey<i64> = PropKey::new("brightness");
 
 /// `bubbleScale` (int): chart in docx, pptx, xls, xlsb, xlsx.
@@ -474,7 +474,7 @@ pub const CONTEXTUAL_SPACING: PropKey<bool> = PropKey::new("contextualSpacing");
 /// `continue` (bool): num in doc, docx.
 pub const CONTINUE: PropKey<bool> = PropKey::new("continue");
 
-/// `contrast` (int | number): picture in ppt, pptx.
+/// `contrast` (int | number): picture in ods, ppt, pptx.
 pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
 /// `count` (int, read only): endnotes, footnotes, styles in doc, docx, pages.
@@ -492,16 +492,16 @@ pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
 /// `crop` (string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-/// `cropBottom` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `cropBottom` (number | string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-/// `cropLeft` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `cropLeft` (number | string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-/// `cropRight` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `cropRight` (number | string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-/// `cropTop` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `cropTop` (number | string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
 /// `crossBetween` (string): chart in docx, pptx, xls, xlsb, xlsx.
@@ -567,7 +567,7 @@ pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
 /// `defaultSubtotal` (bool): pivottable in xlsb, xlsx.
 pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
 
-/// `defaultTabStop` (string): document in doc, docx.
+/// `defaultTabStop` (string): document in doc, docx, odm, odt, oth.
 pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
 /// `delay` (int): animation in ppt, pptx.
@@ -1011,7 +1011,7 @@ pub const KERNING: PropKey<bool> = PropKey::new("kerning");
 /// `keywords` (list | string): document, metadata, presentation, workbook in doc, docx, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
-/// `kinsoku` (bool): document, paragraph, style in doc, docx.
+/// `kinsoku` (bool): document, paragraph, style in doc, docx, odm, odt, oth.
 pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
 /// `label` (string): series in odc.
@@ -1182,7 +1182,7 @@ pub const MARGIN_BOTTOM: PropKey<Length> = PropKey::new("marginBottom");
 /// `marginFooter` (length): document, section in doc, docx, rtf.
 pub const MARGIN_FOOTER: PropKey<Length> = PropKey::new("marginFooter");
 
-/// `marginGutter` (length): document, section in doc, docx, rtf.
+/// `marginGutter` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
 
 /// `marginHeader` (length): document, section in doc, docx, rtf.
@@ -1284,7 +1284,7 @@ pub const MINOR_UNIT: PropKey<f64> = PropKey::new("minorUnit");
 /// `mirrorIndents` (bool): paragraph in doc, docx.
 pub const MIRROR_INDENTS: PropKey<bool> = PropKey::new("mirrorIndents");
 
-/// `mirrorMargins` (bool): document in doc, docx.
+/// `mirrorMargins` (bool): document in doc, docx, odm, odt, oth.
 pub const MIRROR_MARGINS: PropKey<bool> = PropKey::new("mirrorMargins");
 
 /// `miterLimit` (int | number): connector, placeholder, shape in ppt, pptx.
@@ -1392,7 +1392,7 @@ pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
 /// `overflowBin` (number): chart in docx, pptx, xlsb, xlsx.
 pub const OVERFLOW_BIN: PropKey<f64> = PropKey::new("overflowBin");
 
-/// `overflowPunct` (bool): document, paragraph, style in doc, docx.
+/// `overflowPunct` (bool): document, paragraph, style in doc, docx, odm, odt, oth.
 pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
 /// `overlap` (int): chart in docx, ods, ppt, pptx, xls, xlsb, xlsx.
@@ -3206,6 +3206,10 @@ pub mod cell {
     /// `protection.locked` (bool), scoped to the `cell` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const LOCKED: PropKey<bool> = PropKey::new("protection.locked");
+
+    /// `shading.val` (string, read only), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const VAL: PropKey<Text> = PropKey::new("shading.val");
 }
 
 /// The `chart.*` properties.
@@ -3888,7 +3892,7 @@ pub mod column {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `column` element.
-    /// Declared by odb, xls, xlsx.
+    /// Declared by odb, xls, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `numberformat` (string), scoped to the `column` element.
@@ -4517,41 +4521,41 @@ pub mod detectedtable {
 pub mod doc_defaults {
     use super::*;
 
-    /// `docDefaults.bold` (bool): document in doc, docx.
+    /// `docDefaults.bold` (bool): document in doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("docDefaults.bold");
 
-    /// `docDefaults.color` (color): document in doc, docx.
+    /// `docDefaults.color` (color): document in doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("docDefaults.color");
 
-    /// `docDefaults.font` (string): document in doc, docx.
+    /// `docDefaults.font` (string): document in doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("docDefaults.font");
 
-    /// `docDefaults.fontSize` (font-size): document in doc, docx.
+    /// `docDefaults.fontSize` (font-size): document in doc, docx, odm, odt, oth.
     pub const FONT_SIZE: PropKey<Length> = PropKey::new("docDefaults.fontSize");
 
-    /// `docDefaults.italic` (bool): document in doc, docx.
+    /// `docDefaults.italic` (bool): document in doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("docDefaults.italic");
 
-    /// `docDefaults.lineSpacing` (string): document in doc, docx.
+    /// `docDefaults.lineSpacing` (string): document in doc, docx, odm, odt, oth.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("docDefaults.lineSpacing");
 
-    /// `docDefaults.rtl` (bool): document in doc, docx.
+    /// `docDefaults.rtl` (bool): document in doc, docx, odm, odt, oth.
     pub const RTL: PropKey<bool> = PropKey::new("docDefaults.rtl");
 
-    /// `docDefaults.spaceAfter` (length): document in doc, docx.
+    /// `docDefaults.spaceAfter` (length): document in doc, docx, odm, odt, oth.
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("docDefaults.spaceAfter");
 
-    /// `docDefaults.spaceBefore` (length): document in doc, docx.
+    /// `docDefaults.spaceBefore` (length): document in doc, docx, odm, odt, oth.
     pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("docDefaults.spaceBefore");
 
     /// The `docDefaults.font.*` properties.
     pub mod font {
         use super::*;
 
-        /// `docDefaults.font.complexScript` (string): document in doc, docx.
+        /// `docDefaults.font.complexScript` (string): document in doc, docx, odm, odt, oth.
         pub const COMPLEX_SCRIPT: PropKey<Text> = PropKey::new("docDefaults.font.complexScript");
 
-        /// `docDefaults.font.eastAsia` (string): document in doc, docx.
+        /// `docDefaults.font.eastAsia` (string): document in doc, docx, odm, odt, oth.
         pub const EAST_ASIA: PropKey<Text> = PropKey::new("docDefaults.font.eastAsia");
 
         /// `docDefaults.font.hAnsi` (string): document in doc, docx.
@@ -4579,7 +4583,7 @@ pub mod document {
     pub const AUTHOR: PropKey<Text> = PropKey::new("author");
 
     /// `autoHyphenation` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const AUTO_HYPHENATION: PropKey<bool> = PropKey::new("autoHyphenation");
 
     /// `autoSpaceDE` (bool), scoped to the `document` element.
@@ -4623,7 +4627,7 @@ pub mod document {
     pub const CREATED: PropKey<Text> = PropKey::new("created");
 
     /// `defaultTabStop` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
     /// `description` (string), scoped to the `document` element.
@@ -4663,7 +4667,7 @@ pub mod document {
     pub const KEYWORDS: PropKey<List> = PropKey::new("keywords");
 
     /// `kinsoku` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const KINSOKU: PropKey<bool> = PropKey::new("kinsoku");
 
     /// `lastModifiedBy` (string), scoped to the `document` element.
@@ -4679,7 +4683,7 @@ pub mod document {
     pub const MARGIN_FOOTER: PropKey<Length> = PropKey::new("marginFooter");
 
     /// `marginGutter` (length), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
 
     /// `marginHeader` (length), scoped to the `document` element.
@@ -4699,7 +4703,7 @@ pub mod document {
     pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
 
     /// `mirrorMargins` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const MIRROR_MARGINS: PropKey<bool> = PropKey::new("mirrorMargins");
 
     /// `modified` (string), scoped to the `document` element.
@@ -4711,7 +4715,7 @@ pub mod document {
     pub const ORIENTATION: PropKey<tokens::document::Orientation> = PropKey::new("orientation");
 
     /// `overflowPunct` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
     /// `pageHeight` (length), scoped to the `document` element.
@@ -4803,27 +4807,27 @@ pub mod document {
     pub const MODE: PropKey<Text> = PropKey::new("compatibility.mode");
 
     /// `docDefaults.alignment` (enum), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const ALIGNMENT: PropKey<tokens::document::Alignment> = PropKey::new("docDefaults.alignment");
 
     /// `docDefaults.bold` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const BOLD: PropKey<bool> = PropKey::new("docDefaults.bold");
 
     /// `docDefaults.color` (color), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("docDefaults.color");
 
     /// `docDefaults.font` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("docDefaults.font");
 
     /// `docDefaults.font.complexScript` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const COMPLEX_SCRIPT: PropKey<Text> = PropKey::new("docDefaults.font.complexScript");
 
     /// `docDefaults.font.eastAsia` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const EAST_ASIA: PropKey<Text> = PropKey::new("docDefaults.font.eastAsia");
 
     /// `docDefaults.font.hAnsi` (string), scoped to the `document` element.
@@ -4831,27 +4835,27 @@ pub mod document {
     pub const H_ANSI: PropKey<Text> = PropKey::new("docDefaults.font.hAnsi");
 
     /// `docDefaults.fontSize` (font-size), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const FONT_SIZE: PropKey<Length> = PropKey::new("docDefaults.fontSize");
 
     /// `docDefaults.italic` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const ITALIC: PropKey<bool> = PropKey::new("docDefaults.italic");
 
     /// `docDefaults.lineSpacing` (string), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const LINE_SPACING: PropKey<Text> = PropKey::new("docDefaults.lineSpacing");
 
     /// `docDefaults.rtl` (bool), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const RTL: PropKey<bool> = PropKey::new("docDefaults.rtl");
 
     /// `docDefaults.spaceAfter` (length), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SPACE_AFTER: PropKey<Length> = PropKey::new("docDefaults.spaceAfter");
 
     /// `docDefaults.spaceBefore` (length), scoped to the `document` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const SPACE_BEFORE: PropKey<Length> = PropKey::new("docDefaults.spaceBefore");
 
     /// `docGrid.charSpace` (int), scoped to the `document` element.
@@ -8171,7 +8175,7 @@ pub mod picture {
     pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 
     /// `brightness` (int | number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// Declared by ods, ppt, pptx.
     pub const BRIGHTNESS: PropKey<i64> = PropKey::new("brightness");
 
     /// `compressionState` (enum), scoped to the `picture` element.
@@ -8183,7 +8187,7 @@ pub mod picture {
     pub const CONTENT_TYPE: PropKey<Text> = PropKey::new("contentType");
 
     /// `contrast` (int | number), scoped to the `picture` element.
-    /// Declared by ppt, pptx.
+    /// Declared by ods, ppt, pptx.
     pub const CONTRAST: PropKey<i64> = PropKey::new("contrast");
 
     /// `crop` (string), scoped to the `picture` element.
@@ -8191,19 +8195,19 @@ pub mod picture {
     pub const CROP: PropKey<Text> = PropKey::new("crop");
 
     /// `cropBottom` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
     /// `cropLeft` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
     /// `cropRight` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
     /// `cropTop` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool), scoped to the `picture` element.
@@ -9546,7 +9550,7 @@ pub mod range {
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `type` (enum), scoped to the `range` element.
-    /// Declared by xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const TYPE: PropKey<tokens::range::Type> = PropKey::new("type");
 
     /// `underline` (enum), scoped to the `range` element.
@@ -9554,7 +9558,7 @@ pub mod range {
     pub const UNDERLINE: PropKey<tokens::range::Underline> = PropKey::new("underline");
 
     /// `value` (scalar), scoped to the `range` element.
-    /// Declared by ods, xlsb, xlsx.
+    /// Declared by ods, xls, xlsb, xlsx.
     pub const VALUE: PropKey<AnyScalar> = PropKey::new("value");
 
     /// `alignment.horizontal` (enum), scoped to the `range` element.
@@ -9781,7 +9785,7 @@ pub mod row {
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
     /// `cols` (int), scoped to the `row` element.
-    /// Declared by docx, rtf, xls, xlsx.
+    /// Declared by docx, rtf, xls, xlsb, xlsx.
     pub const COLS: PropKey<i64> = PropKey::new("cols");
 
     /// `customHeight` (bool, read only), scoped to the `row` element.
@@ -11063,7 +11067,7 @@ pub mod series9 {
 pub mod shading {
     use super::*;
 
-    /// `shading.color` (color): paragraph, run in doc, docx.
+    /// `shading.color` (color): cell, paragraph, run in doc, docx.
     pub const COLOR: PropKey<Color> = PropKey::new("shading.color");
 
     /// `shading.fill` (color): heading, paragraph, run in doc, docx, odm, odt, oth.
@@ -11075,7 +11079,7 @@ pub mod shading {
     /// `shading.pattern` (int): paragraph in doc, docx.
     pub const PATTERN: PropKey<i64> = PropKey::new("shading.pattern");
 
-    /// `shading.val` (string): paragraph, run in doc, docx.
+    /// `shading.val` (string): cell, paragraph, run in doc, docx.
     pub const VAL: PropKey<Text> = PropKey::new("shading.val");
 }
 
@@ -14509,6 +14513,12 @@ pub mod ods {
     }
     pub mod picture {
         use super::super::*;
+        /// `brightness` in `ods`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const BRIGHTNESS: PropKey<f64> = PropKey::new("brightness");
+        /// `contrast` in `ods`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const CONTRAST: PropKey<f64> = PropKey::new("contrast");
         /// `opacity` in `ods`'s `picture` element.
         /// Declared by the format-qualified schema domain.
         pub const OPACITY: PropKey<f64> = PropKey::new("opacity");

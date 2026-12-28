@@ -75,16 +75,32 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             .map(str::len)
             .sum::<usize>()
             >= 1_000_000;
-    if !near
-        || out.items.len() <= limits.max_operations()
-            && trial::accepts(out.format, &out.items, true)
-    {
+    // Both batch modes coalesce these drawing runs. A partial initial
+    // projection is unusable because removing a drawing shifts references.
+    let weigh: trial::Weigh<'_> = &|items, _| history(items);
+    if !near {
         return Ok(());
+    }
+    let count = out.items.len();
+    if count <= limits.max_operations() {
+        let mut ranks = vec![0; header];
+        ranks.extend(1..=(count - header) as u32);
+        trial::settle(
+            out.format,
+            &mut out.items,
+            &mut ranks,
+            true,
+            weigh,
+            &mut |_, _, _| {},
+        );
+        if out.items.len() == count {
+            return root.file().check_source();
+        }
     }
     out.items.truncate(header);
     out.warnings.truncate(warnings);
     let mut fallback = Fallback::default();
     project(out, root, Some(&mut fallback))?;
-    fallback.settle(out, &history);
+    fallback.settle(out, weigh);
     root.file().check_source()
 }

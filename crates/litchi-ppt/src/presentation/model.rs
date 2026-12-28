@@ -19,7 +19,6 @@ use crate::persist::PersistMapping;
 use crate::records::Record;
 use crate::routing_slip::Slip;
 use crate::slide::{ParsedComment, Slide, SlideDirectory, SlideFactory};
-use crate::sound_collection::Collection;
 use crate::view_info::SlideViewInformation;
 #[cfg(feature = "vba-inspection")]
 use litchi_cfb::OleFile;
@@ -637,74 +636,6 @@ impl Presentation {
         Slip::parse(record).map(Some)
     }
 
-    /// Return the strictly validated document-level embedded sound collection.
-    ///
-    /// Sound bytes remain borrowed and inert. This method never decodes audio,
-    /// invokes a codec, plays media, or resolves an external resource.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the operation fails.
-    pub fn embedded_sounds(&self) -> Result<Option<Collection<'_>>> {
-        let document = self.live_document_ref()?;
-        let mut collections = document
-            .children
-            .iter()
-            .filter(|record| record.record_type == RecordType::SoundCollection);
-        let Some(collection) = collections.next() else {
-            return Ok(None);
-        };
-        if collections.next().is_some() {
-            return Err(Error::Corrupted(
-                "PowerPoint document has multiple SoundCollection containers".to_string(),
-            ));
-        }
-        Collection::parse(collection).map(Some)
-    }
-
-    /// Validate every shape, text-range, and outline-text sound reference.
-    ///
-    /// This performs no audio decoding or playback. Null references are valid;
-    /// every non-null reference must resolve in the document `SoundCollection`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the operation fails.
-    pub fn validate_interaction_sound_references(&self) -> Result<()> {
-        let sounds = self.embedded_sounds()?;
-        let validate = |interaction: &crate::Interaction| -> Result<()> {
-            if interaction.sound_id == 0 {
-                return Ok(());
-            }
-            let sound_collection = sounds.as_ref().ok_or_else(|| {
-                Error::Corrupted(
-                    "interaction references a sound but the document has no SoundCollection"
-                        .to_string(),
-                )
-            })?;
-            interaction.validate_sound_collection(sound_collection)
-        };
-
-        for slide in self.slides()? {
-            for entry in slide.shape_interactions()? {
-                for interaction in &entry.interactions {
-                    validate(interaction)?;
-                }
-            }
-            for entry in slide.shape_text_interactions()? {
-                for interaction in &entry.interactions {
-                    validate(&interaction.interaction)?;
-                }
-            }
-            for body in slide.outline_text_interactions() {
-                for interaction in &body.interactions {
-                    validate(&interaction.interaction)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Return validated inert audio/video metadata from `ExObjListContainer`.
     ///
     /// Paths are never accessed and embedded sound bytes are never decoded or played.
@@ -728,7 +659,7 @@ impl Presentation {
             return Ok(None);
         };
         let _ = OleCollection::parse(document, &source_limits)?;
-        let sounds = self.embedded_sounds()?;
+        let sounds = self.sound_inventory()?;
         media.validate_sound_collection(sounds.as_ref())?;
         Ok(Some(media))
     }
@@ -764,18 +695,17 @@ impl Presentation {
         &self,
         interaction: &crate::hyperlink::Interaction,
     ) -> Result<Option<crate::hyperlink::Click>> {
-        let hyperlinks = self.hyperlinks()?;
-        let slide_ids = self
-            .slide_directory()
-            .entries()
-            .iter()
-            .map(crate::SlideDirectoryEntry::slide_id)
-            .collect::<Vec<_>>();
-        Ok(crate::hyperlink::Click::resolve(
-            interaction,
-            &hyperlinks,
-            &slide_ids,
-        ))
+        Ok(self
+            .click_action(interaction)?
+            .and_then(crate::hyperlink::ClickAction::resolved))
+    }
+
+    #[doc(hidden)]
+    pub fn click_action(
+        &self,
+        interaction: &crate::hyperlink::Interaction,
+    ) -> Result<Option<crate::hyperlink::ClickAction>> {
+        self.first_click_action(std::slice::from_ref(interaction))
     }
 
     /// The click hyperlink of the shape with `OfficeArt` ID `shape_id` on
@@ -790,12 +720,30 @@ impl Presentation {
         position: usize,
         shape_id: u32,
     ) -> Result<Option<crate::hyperlink::Click>> {
+        Ok(self
+            .shape_click_action(position, shape_id)?
+            .and_then(crate::hyperlink::ClickAction::resolved))
+    }
+
+    #[doc(hidden)]
+    pub fn shape_click_action(
+        &self,
+        position: usize,
+        shape_id: u32,
+    ) -> Result<Option<crate::hyperlink::ClickAction>> {
         let Some(entries) = self.slide_interactions(position)? else {
             return Ok(None);
         };
         let Some(entry) = entries.iter().find(|entry| entry.shape_id == shape_id) else {
             return Ok(None);
         };
+        self.first_click_action(&entry.interactions)
+    }
+
+    fn first_click_action(
+        &self,
+        interactions: &[crate::hyperlink::Interaction],
+    ) -> Result<Option<crate::hyperlink::ClickAction>> {
         let hyperlinks = self.hyperlinks()?;
         let slide_ids = self
             .slide_directory()
@@ -803,8 +751,8 @@ impl Presentation {
             .iter()
             .map(crate::SlideDirectoryEntry::slide_id)
             .collect::<Vec<_>>();
-        Ok(entry.interactions.iter().find_map(|interaction| {
-            crate::hyperlink::Click::resolve(interaction, &hyperlinks, &slide_ids)
+        Ok(interactions.iter().find_map(|interaction| {
+            crate::hyperlink::ClickAction::resolve(interaction, &hyperlinks, &slide_ids)
         }))
     }
 

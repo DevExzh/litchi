@@ -83,6 +83,42 @@ fn extension_rules_use_the_trailing_range_and_keep_both_formulas() {
 }
 
 #[test]
+fn moving_an_existing_rule_keeps_its_reference_operators() {
+    let test = "SUM((A5,B5))";
+    for rule in [
+        format!(
+            r#"<conditionalFormatting sqref="C1"><cfRule><formula>{test}</formula></cfRule></conditionalFormatting>"#
+        ),
+        format!(
+            r#"<dataValidations count="1"><dataValidation sqref="C1"><formula1>{test}</formula1></dataValidation></dataValidations>"#
+        ),
+        format!(
+            r#"<conditionalFormatting sqref="C1"><cfRule><iconSet><cfvo type="formula" val="{test}"/></iconSet></cfRule></conditionalFormatting>"#
+        ),
+        format!(
+            r#"<extLst><ext uri="{{78C0D931-6437-407d-A8EE-F0AAD7539E65}}"><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule><xm:f>{test}</xm:f></x14:cfRule><xm:sqref>C1</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst>"#
+        ),
+        format!(
+            r#"<extLst><ext uri="{{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}}"><x14:dataValidations><x14:dataValidation><x14:formula1><xm:f>{test}</xm:f></x14:formula1><xm:sqref>C1</xm:sqref></x14:dataValidation></x14:dataValidations></ext></extLst>"#
+        ),
+    ] {
+        let body = format!("<sheetData/>{rule}");
+        assert!(delete_group(&body, true, &[7]).unwrap().contains(test));
+        assert!(
+            delete_group(&body, true, &[2])
+                .unwrap()
+                .contains("SUM((A4,B4))")
+        );
+        let range = body.replace(test, "SUM(A1:INDEX(A1:A5,2))");
+        assert!(
+            delete_group(&range, true, &[2])
+                .unwrap()
+                .contains("SUM(A1:INDEX(A1:A4,2))")
+        );
+    }
+}
+
+#[test]
 fn removed_rules_and_links_leave_no_empty_collections() {
     let after = rewrite(
         r#"<sheetData/><conditionalFormatting sqref="A2"><cfRule><formula>1</formula></cfRule></conditionalFormatting><dataValidations count="2"><dataValidation sqref="A2"/><dataValidation sqref="A3"/></dataValidations><hyperlinks><hyperlink ref="B2" location="Sheet1!C2"/></hyperlinks>"#,
@@ -203,7 +239,54 @@ fn formula_dependencies_outside_the_selected_sheet_are_checked() {
             ty.to_owned(),
             xml.as_bytes().to_vec(),
         )));
-        assert!(super::markup::check_parts(&pkg, &[], 0).is_err(), "{xml}");
+        assert!(
+            super::markup::check_parts(&pkg, &[], 0, ROW_BEFORE_2).is_err(),
+            "{xml}"
+        );
+    }
+}
+
+/// One new row before the second one.
+const ROW_BEFORE_2: Shift<'static> = Shift {
+    live: &[],
+    at: 1,
+    count: 1,
+    first_cut: 1,
+    rows: true,
+    insert: true,
+};
+
+#[test]
+fn shape_links_are_refused_only_if_their_cells_move() {
+    use litchi_opc::{BlobPart, OpcPackage, PackURI, constants};
+    let package = crate::Package::new().unwrap();
+    let sheets = &package.workbook_ref().inner.sheets;
+    for (target, moved) in [
+        ("#Sheet1!B2", true),
+        ("#Sheet1!B1", false),
+        ("#Menu!B2", false),
+        ("#Spot", false),
+        ("https://example.com/#Sheet1!B2", false),
+        ("other.xlsx#Sheet1!B2", false),
+    ] {
+        let name = PackURI::new("/xl/drawings/drawing1.xml").unwrap();
+        let mut pkg = OpcPackage::new();
+        pkg.add_part(Box::new(BlobPart::new(
+            name.clone(),
+            constants::content_type::OFC_DRAWING.to_owned(),
+            b"<sp/>".to_vec(),
+        )));
+        pkg.get_part_mut(&name)
+            .unwrap()
+            .rels_mut()
+            .get_or_add_ext_rel(constants::relationship_type::HYPERLINK, target);
+        match super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2) {
+            Ok(()) => assert!(!moved, "{target}"),
+            Err(error) => {
+                let text = error.to_string();
+                assert!(moved && text.contains(target) && text.contains("drawing1.xml"));
+            },
+        }
     }
 }
 
@@ -398,7 +481,8 @@ fn frozen_view_and_filter_keep_their_headers() {
 
 #[test]
 fn empty_drawings_and_inert_shape_attributes_do_not_block_edits() {
-    use super::markup::drawing;
+    let drawing =
+        |xml: &[u8], local| litchi_spreadsheet_drawing::grid::drawing(xml, local, "", &|_| true);
     assert!(drawing(br#"<xdr:wsDr xmlns:xdr="urn:drawing"/>"#, true).is_ok());
     let shape = br#"<xdr:wsDr><xdr:oneCellAnchor><xdr:sp macro='' textlink = ""/></xdr:oneCellAnchor></xdr:wsDr>"#;
     assert!(drawing(shape, false).is_ok());
@@ -426,7 +510,7 @@ fn other_tables_only_block_actual_sheet_references_and_name_the_column() {
                 ct::SML_TABLE.to_owned(),
                 xml.into_bytes(),
             )));
-            let result = super::markup::check_parts(&pkg, sheets, 0);
+            let result = super::markup::check_parts(&pkg, sheets, 0, ROW_BEFORE_2);
             if formula.starts_with('\'') {
                 let message = result.unwrap_err().to_string();
                 assert!(

@@ -116,45 +116,7 @@ pub(super) struct ShapeBuilder {
     pub(super) has_paragraph: bool,
 }
 
-#[derive(Default)]
-pub(super) struct ParagraphText {
-    pub(super) value: String,
-    pub(super) trailing_collapsible_space: bool,
-}
-
-impl ParagraphText {
-    pub(super) fn push_text(&mut self, text: &str) {
-        for character in text.chars() {
-            if character.is_whitespace() {
-                if !self.value.is_empty()
-                    && !self
-                        .value
-                        .chars()
-                        .next_back()
-                        .is_some_and(char::is_whitespace)
-                {
-                    self.value.push(' ');
-                    self.trailing_collapsible_space = true;
-                }
-            } else {
-                self.value.push(character);
-                self.trailing_collapsible_space = false;
-            }
-        }
-    }
-
-    pub(super) fn push_explicit(&mut self, character: char, count: usize) {
-        self.value.extend(std::iter::repeat_n(character, count));
-        self.trailing_collapsible_space = false;
-    }
-
-    pub(super) fn finish(mut self) -> String {
-        if self.trailing_collapsible_space {
-            self.value.pop();
-        }
-        self.value
-    }
-}
+pub(super) use crate::scene::Projection as ParagraphText;
 
 impl ShapeBuilder {
     pub(super) fn new() -> Self {

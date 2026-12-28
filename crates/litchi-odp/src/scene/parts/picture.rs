@@ -16,21 +16,10 @@ impl crate::Package {
         bytes: Vec<u8>,
         format: Format,
     ) -> litchi_core::Result<PictureSource> {
-        use litchi_odf_common::media::authoring::allocate_picture_path;
-        let archive = self.owned_package().package()?;
-        let manifest = archive.manifest();
-        for (path, entry) in &manifest.entries {
-            if path.starts_with("Pictures/")
-                && entry.media_type == format.media_type()
-                && archive.member_materialized_size(path)? == Some(bytes.len() as u64)
-                && archive.get_file(path)? == bytes
-            {
-                return Ok(PictureSource::Package(path.clone()));
-            }
+        let (path, reused) = self.owned_package().picture_path(&bytes, format)?;
+        if reused {
+            return Ok(PictureSource::Package(path));
         }
-        let path = allocate_picture_path(format.extension(), |path| {
-            archive.has_file(path) || manifest.entries.contains_key(path)
-        })?;
         Ok(PictureSource::Embedded {
             path,
             bytes: bytes.into(),

@@ -4,19 +4,15 @@
 //! The leaf scene lists every story: a drawing object's text (group members
 //! included), each table cell's text and each notes page's objects. A
 //! paragraph's runs are one group; a hyperlink is a group of its own and a
-//! field (page number, date, bookmark) a boundary that is not searched. A run whose markup holds
-//! only text, spaces, tabs and breaks is rewritten whole by one leaf
-//! `SetRunText` change, which keeps the run's own style; a run holding other
-//! markup (a nested span or a field inside a span) is fixed: a find that
-//! touches it is refused and merge leaves it. Format properties are
-//! refused. Every change is one scene change of one checked splice and one
-//! commit.
+//! field a boundary that is not searched. The edit surface and writer
+//! index the same segments of character data and ODF controls. Matches
+//! keep the style of their first character, even in split hyperlinks.
 //!
 //! Scope: the presentation searches every slide and notes page (OfficeCLI's
 //! root fan-out); a slide its objects; an object, table, row, cell,
 //! paragraph or run what lies inside it; a notes node its notes page.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use litchi_core::FileFormat;
 use litchi_odp::scene::{Change, Object, ObjectRef, RunKind, Scene, Scope, Story, StoryRef};
@@ -33,9 +29,98 @@ use crate::transaction::SemanticLimits;
 
 /// Where a surface run lives.
 struct Key {
-    story: StoryRef,
+    story: Rc<StoryRef>,
     paragraph: usize,
     run: usize,
+    piece: usize,
+    literal: bool,
+    edges: (bool, bool),
+    paragraph_start: usize,
+    link: bool,
+}
+
+impl Key {
+    fn change(&self, text: String) -> Change {
+        Change::SetLinkPiece {
+            story: (*self.story).clone(),
+            paragraph: self.paragraph,
+            run: self.run,
+            piece: self.piece,
+            text,
+        }
+    }
+}
+
+fn edits(runs: &[Run<'_>], keys: &[Key], changes: Vec<surface::Change>) -> Vec<Change> {
+    if changes.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(changes.len());
+    let mut changed = vec![None; keys.len()];
+    for change in changes {
+        changed[change.run] = Some(change.text);
+    }
+    let mut first = 0;
+    for paragraph in keys.chunk_by(|a, b| a.paragraph_start == b.paragraph_start) {
+        let end = first + paragraph.len();
+        // The matcher may distribute equal text differently across a
+        // reference or control. Leave its original spelling untouched.
+        let before = runs[first..end].iter().flat_map(|r| r.text.bytes());
+        let after =
+            (first..end).flat_map(|i| changed[i].as_deref().unwrap_or(&runs[i].text).bytes());
+        if changed[first..end].iter().any(Option::is_some) && !before.eq(after) {
+            let last =
+                (first..end).rfind(|&i| !changed[i].as_deref().unwrap_or(&runs[i].text).is_empty());
+            let mut leading = true;
+            let mut after_literal = false;
+            let mut consumed = false;
+            let mut adjacent_edit = false;
+            for i in first..end {
+                let key = &keys[i];
+                // A mixed CDATA section is replaced as one source range.
+                // Remove a folded prefix when the gap it shared was consumed,
+                // and protect an edge space that would disappear after the edit.
+                let (left, right) = key.edges;
+                let original = &runs[i].text;
+                if changed[i].is_none()
+                    && ((left
+                        && (consumed || ((leading || after_literal) && original.starts_with(' '))))
+                        || (right && Some(i) == last && original.ends_with(' ')))
+                {
+                    changed[i] = Some(original.to_string());
+                }
+                if let Some(text) = changed[i].take() {
+                    if !text.is_empty() {
+                        leading = false;
+                        after_literal = false;
+                    }
+                    consumed = key.literal || right;
+                    adjacent_edit = true;
+                    out.push(key.change(text));
+                } else if key.literal && runs[i].text.is_empty() {
+                    // An XML space can cover source bytes in several spans.
+                    // Impress also renders a redundant prefix inside a link.
+                    if consumed || (adjacent_edit && after_literal && key.link && keys[i - 1].link)
+                    {
+                        out.push(key.change(String::new()));
+                    }
+                } else if !runs[i].text.is_empty() {
+                    // Only promote an unmatched literal if its new neighbours
+                    // would swallow it at an edge or beside another literal.
+                    consumed = key.literal && (leading || after_literal || Some(i) == last);
+                    if consumed {
+                        out.push(key.change(" ".into()));
+                    }
+                    adjacent_edit &= key.literal;
+                    after_literal =
+                        (key.literal && !consumed) || (right && original.ends_with(' '));
+                    leading = false;
+                }
+            }
+        }
+        first = end;
+    }
+    out
 }
 
 /// Find and replace text below `target`.
@@ -53,7 +138,8 @@ pub(crate) fn find_replace(
             "the leaf rewrites whole runs and cannot split one at a match",
         )?;
         file.admit_edit()?;
-        let scene = file.scene()?;
+        let content = file.content_xml()?;
+        let scene = &Scene::parse_for_find(content).map_err(super::super::core_error)?;
         let mut every = false;
         let mut ranges: Vec<Range<usize>> = Vec::new();
         surface::each_target(Nav::new(file), target, |node: Node<'_>| {
@@ -63,21 +149,9 @@ pub(crate) fn find_replace(
             }
             Ok(())
         })?;
-        let content = file.content_xml()?;
         let (runs, keys) = surface_of(scene, content, (!every).then_some(ranges.as_slice()));
         let (changes, matches) = surface::find(&runs, spec, replacement, FileFormat::Odp, limits)?;
-        let changes: Vec<Change> = changes
-            .into_iter()
-            .map(|change| {
-                let key = &keys[change.run];
-                Change::SetRunText {
-                    story: key.story.clone(),
-                    paragraph: key.paragraph,
-                    run: key.run,
-                    text: change.text,
-                }
-            })
-            .collect();
+        let changes = edits(&runs, &keys, changes);
         Ok((commit_changes(file, &changes, limits)?, matches))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Odp));
@@ -95,8 +169,8 @@ pub(crate) fn merge(
     file.check_source()?;
     let result = (|| {
         file.admit_edit()?;
-        let scene = file.scene()?;
         let content = file.content_xml()?;
+        let scene = &Scene::parse_for_find(content).map_err(super::super::core_error)?;
         let (runs, keys) = surface_of(scene, content, None);
         let mut planner = Planner::new(record, options, limits);
         let changes = surface::merge(&runs, &mut planner, true, FileFormat::Odp, limits)?;
@@ -104,18 +178,7 @@ pub(crate) fn merge(
         if changes.is_empty() {
             return Ok((None, summary));
         }
-        let changes: Vec<Change> = changes
-            .into_iter()
-            .map(|change| {
-                let key = &keys[change.run];
-                Change::SetRunText {
-                    story: key.story.clone(),
-                    paragraph: key.paragraph,
-                    run: key.run,
-                    text: change.text,
-                }
-            })
-            .collect();
+        let changes = edits(&runs, &keys, changes);
         Ok((Some(commit_changes(file, &changes, limits)?), summary))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Odp));
@@ -191,6 +254,7 @@ fn surface_of<'s>(
     ranges: Option<&[Range<usize>]>,
 ) -> (Vec<Run<'s>>, Vec<Key>) {
     let mut out = Surface {
+        scene,
         content,
         ranges,
         runs: Vec::new(),
@@ -219,6 +283,7 @@ fn surface_of<'s>(
 
 struct Surface<'s, 'c, 'r> {
     content: &'c str,
+    scene: &'s Scene,
     ranges: Option<&'r [Range<usize>]>,
     runs: Vec<Run<'s>>,
     keys: Vec<Key>,
@@ -261,6 +326,7 @@ impl<'s> Surface<'s, '_, '_> {
     }
 
     fn story(&mut self, story: &'s Story, at: &StoryRef) {
+        let at = Rc::new(at.clone());
         for (index, paragraph) in story.paragraphs().iter().enumerate() {
             let range = paragraph.range();
             if let Some(ranges) = self.ranges
@@ -271,48 +337,83 @@ impl<'s> Surface<'s, '_, '_> {
                 continue;
             }
             self.group += 1;
+            // Impress can split one link into sibling runs with the same
+            // target, sometimes with a separate span for explicit spaces.
+            let mut previous_link = None;
             for (position, run) in paragraph.runs().iter().enumerate() {
                 let own = run.range();
                 let (editable, alone) = match run.kind() {
                     RunKind::Text => (true, false),
-                    RunKind::Span => (
-                        inner(self.content, &own).is_some_and(surface::odf_text_only),
-                        false,
-                    ),
+                    RunKind::Span => (inner(self.content, &own).is_some_and(text_only), false),
                     // A link can span several pieces separated by ODF whitespace.
                     // The scanner checked their children and common target.
                     RunKind::Link => (run.accepts_link_edit(), true),
-                    // Fields (page numbers, dates) are computed, as PPTX
-                    // fields: a boundary, never searched.
-                    _ => {
-                        self.group += 1;
-                        continue;
-                    },
+                    // Fields provide whitespace context but form a
+                    // separate, unsearchable group.
+                    _ => (false, true),
                 };
                 if alone {
-                    self.group += 1;
+                    if let Some((href, group, after)) = previous_link
+                        && editable
+                        && run.href() == Some(href)
+                    {
+                        for gap in &mut self.runs[after..] {
+                            gap.group = group;
+                        }
+                        self.group = group;
+                    } else {
+                        self.group += 1;
+                    }
+                } else if !editable || !run.text().trim().is_empty() {
+                    previous_link = None;
                 }
-                let scoped = self.ranges.is_none_or(|ranges| {
-                    ranges
-                        .iter()
-                        .any(|scope| scope.start <= own.start && own.end <= scope.end)
-                });
-                self.runs.push(
-                    Run::new(run.text(), self.group)
-                        .scoped(scoped)
-                        .editable(editable),
-                );
-                self.keys.push(Key {
-                    story: at.clone(),
-                    paragraph: index,
-                    run: position,
-                });
+                let scoped = run.kind() != RunKind::Field
+                    && self.ranges.is_none_or(|ranges| {
+                        ranges
+                            .iter()
+                            .any(|scope| scope.start <= own.start && own.end <= scope.end)
+                    });
+                for (piece, (range, literal, edges)) in
+                    self.scene.inline_boundaries(run).enumerate()
+                {
+                    let text = &paragraph.text()[range];
+                    self.runs
+                        .push(Run::new(text, self.group).scoped(scoped).editable(editable));
+                    self.keys.push(Key {
+                        story: at.clone(),
+                        paragraph: index,
+                        run: position,
+                        piece,
+                        literal: literal && editable,
+                        edges: if editable { edges } else { (false, false) },
+                        paragraph_start: paragraph.range().start,
+                        link: alone,
+                    });
+                }
                 if alone {
+                    previous_link = run
+                        .href()
+                        .filter(|_| editable)
+                        .map(|href| (href, self.group, self.runs.len()));
                     self.group += 1;
                 }
             }
         }
     }
+}
+
+// CDATA is character data even when its payload looks like an element.
+fn text_only(mut content: &str) -> bool {
+    while let Some((before, section)) = content.split_once("<![CDATA[") {
+        let Some((_, tail)) = section.split_once("]]>") else {
+            return false;
+        };
+        if !surface::odf_text_only(before) {
+            return false;
+        }
+        content = tail;
+    }
+    surface::odf_text_only(content)
 }
 
 /// The markup between an element's start and end tags.

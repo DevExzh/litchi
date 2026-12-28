@@ -930,6 +930,46 @@ impl SourceBackedPackage {
     where
         F: for<'reader> FnOnce(&'reader mut dyn BufRead) -> std::result::Result<T, E>,
     {
+        // The bounded image reader and whole-member readers need the same
+        // verification. Keep the caller's owned result outside the ZIP code.
+        let mut call = Some(callback);
+        let mut result = None;
+        let status = self.stream_member(
+            path,
+            &mut |reader| {
+                let value = call.take().ok_or(())?(reader);
+                let ok = value.is_ok();
+                result = Some(value);
+                ok.then_some(()).ok_or(())
+            },
+            abortable,
+        );
+        if let Err(SourceMemberReaderError::Core {
+            error,
+            callback_error,
+        }) = status
+        {
+            return Err(SourceMemberReaderError::Core {
+                error,
+                callback_error: callback_error.and_then(|_| result?.err()),
+            });
+        }
+        result
+            .ok_or_else(|| {
+                source_member_core_error(Error::InvalidFormat(
+                    "ODF member reader did not run".into(),
+                ))
+            })?
+            .map_err(SourceMemberReaderError::Callback)
+    }
+
+    #[inline(never)]
+    fn stream_member(
+        &self,
+        path: &str,
+        callback: &mut dyn FnMut(&mut dyn BufRead) -> std::result::Result<(), ()>,
+        abortable: bool,
+    ) -> std::result::Result<(), SourceMemberReaderError<()>> {
         let result = (|| {
             self.ensure_current().map_err(source_member_core_error)?;
             let path = normalize_member_path(path).map_err(source_member_core_error)?;

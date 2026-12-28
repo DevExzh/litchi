@@ -98,6 +98,19 @@ pub enum Change {
         /// The new text.
         text: String,
     },
+    /// Replace one matched piece of a link or its surrounding inline text.
+    SetLinkPiece {
+        /// The story.
+        story: StoryRef,
+        /// Zero-based paragraph position.
+        paragraph: usize,
+        /// Zero-based inline run.
+        run: usize,
+        /// Position in the run's text pieces, including controls.
+        piece: usize,
+        /// Plain replacement text for that piece.
+        text: String,
+    },
     /// Replace the displayed text of one field run (`text:page-number`,
     /// `text:date`, `text:title`, ...), keeping its element and attributes:
     /// a field refresh. Bookmarks and other markers are refused.
@@ -406,6 +419,13 @@ impl<'a> Planner<'a> {
                 run,
                 text,
             } => self.set_run_text(story, *paragraph, *run, text),
+            Change::SetLinkPiece {
+                story,
+                paragraph,
+                run,
+                piece,
+                text,
+            } => self.set_piece(story, *paragraph, *run, *piece, text),
             Change::SetFieldText {
                 story,
                 paragraph,

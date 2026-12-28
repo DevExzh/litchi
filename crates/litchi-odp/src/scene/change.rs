@@ -239,13 +239,32 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
     planner.finish_formats(changes)?;
     planner.finish_links()?;
     let mut edits = planner.edits;
+    let mut cursor = crate::attributes::Cursor::new(xml);
     for (_, (range, attributes)) in planner.tags {
         let raw = planner
             .style_tags
             .get(range.start)
             .unwrap_or(&xml[range.clone()]);
-        let tag = StartTag::parse(raw)?;
-        let rewritten = tag.write(&attributes, raw.ends_with("/>"), false);
+        let rewritten = if let [(key, Some(name))] = attributes.as_slice()
+            && let Some(prefix) = key.strip_suffix(":style-name")
+            && scene.prefixes.text.as_deref() == Some(prefix)
+        {
+            // The original paragraph or span can spell its text style
+            // with a locally bound alias, just like a formatted link.
+            let mut scope = cursor.before(range.start)?;
+            scope.enter(raw);
+            let mut tag = raw.to_owned();
+            scope.set(
+                &mut tag,
+                litchi_odf_common::namespace::TEXTNS,
+                prefix,
+                "style-name",
+                Some(name),
+            );
+            tag
+        } else {
+            StartTag::parse(raw)?.write(&attributes, raw.ends_with("/>"), false)
+        };
         if rewritten != raw {
             // Self-closing shapes and presentation settings are complete elements.
             let fragment = if raw.ends_with("/>") {
@@ -296,6 +315,17 @@ impl<'a> Planner<'a> {
 
     fn text_prefix(&self) -> Result<&'a str> {
         self.prefix(self.scene.prefixes.text.as_ref(), "text")
+    }
+
+    // A paragraph or span is already known to be a text element.
+    // Its own prefix stays valid even when the root prefix is masked.
+    fn inline_prefix(&self, tag: &Range<usize>) -> Result<&'a str> {
+        let root = self.text_prefix()?;
+        Ok(self.xml[tag.clone()]
+            .get(1..)
+            .and_then(|raw| raw.split_ascii_whitespace().next())
+            .and_then(|name| name.split_once(':'))
+            .map_or(root, |(prefix, _)| prefix))
     }
 
     fn page(&self, page: usize) -> Result<&'a Page> {
@@ -448,7 +478,7 @@ impl<'a> Planner<'a> {
         if let Some((_, name)) = paragraph.objects.first() {
             return Err(dropped(name));
         }
-        let prefix = self.text_prefix()?;
+        let prefix = self.inline_prefix(&paragraph.start_tag)?;
         let encoded = encode(prefix, text)?;
         self.replace_content(
             paragraph.range.clone(),
@@ -528,7 +558,12 @@ impl<'a> Planner<'a> {
         {
             return Err(dropped(name));
         }
-        let prefix = self.text_prefix()?;
+        let tag = if selected.kind == RunKind::Text {
+            &paragraph.start_tag
+        } else {
+            &selected.start_tag
+        };
+        let prefix = self.inline_prefix(tag)?;
         let encoded = encode(prefix, text)?;
         match selected.kind {
             RunKind::Link => unreachable!(),
@@ -587,8 +622,10 @@ impl<'a> Planner<'a> {
         }
         // A formatted field is the field element inside its span.
         let (element, content) = match &selected.wrapped {
-            Some(field) => (field.range.clone(), field.content.clone()),
-            None => (selected.range.clone(), selected.content.clone()),
+            Some(super::WrappedInline::Field { range, content }) => {
+                (range.clone(), content.clone())
+            },
+            _ => (selected.range.clone(), selected.content.clone()),
         };
         let tag_end = if content.start > element.start {
             content.start

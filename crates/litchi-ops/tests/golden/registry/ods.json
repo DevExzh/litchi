@@ -427,8 +427,8 @@
             "Percentage",
             "Unknown"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -1240,6 +1240,23 @@
         "border.color": {
           "type": "color",
           "colorContext": "spreadsheet",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date"
+          ],
+          "valueAliases": {
+            "bool": "boolean",
+            "num": "number",
+            "str": "string"
+          },
           "add": false,
           "set": true,
           "get": false
@@ -3067,6 +3084,10 @@
         },
         "alt": {
           "type": "string",
+          "aliases": [
+            "alttext",
+            "description"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -3076,7 +3097,7 @@
           "type": "string",
           "clearable": true,
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "decorative": {
@@ -3087,9 +3108,17 @@
         },
         "hyperlink": {
           "type": "string",
+          "aliases": [
+            "link"
+          ],
           "add": false,
           "set": false,
-          "get": true
+          "get": true,
+          "writeGap": {
+            "code": "unsupported_property",
+            "followUp": "follow-up: ODS picture hyperlinks",
+            "reason": "Excel omits pictures inside an OpenDocument hyperlink."
+          }
         },
         "x": {
           "type": "scalar",
@@ -3117,20 +3146,15 @@
         },
         "anchorMode": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "rotation": {
           "type": "number",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "flip": {
           "type": "string",
@@ -3139,8 +3163,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "contentType": {
@@ -3157,20 +3181,19 @@
         },
         "src": {
           "type": "string",
+          "aliases": [
+            "image",
+            "path"
+          ],
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "anchor": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS cell-anchored drawings",
-            "reason": "an ODS drawing added through the unified layer is placed on the sheet in lengths; anchoring it to cells needs the sheet's row and column geometry"
-          }
+          "get": false
         },
         "flipH": {
           "type": "bool",
@@ -3179,8 +3202,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "flipV": {
@@ -3190,8 +3213,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "flipBoth": {
@@ -3201,20 +3224,18 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "crop": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
-          }
+          "aliases": [
+            "srcRect"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
         },
         "opacity": {
           "type": "number",
@@ -3235,8 +3256,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "reflection": {
@@ -3246,8 +3267,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "softEdge": {
@@ -3257,9 +3278,57 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
+        },
+        "contrast": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "brightness": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropBottom": {
+          "type": "number",
+          "aliases": [
+            "crop.b"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropRight": {
+          "type": "number",
+          "aliases": [
+            "crop.r"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropTop": {
+          "type": "number",
+          "aliases": [
+            "crop.t"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "number",
+          "aliases": [
+            "crop.l"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -3393,14 +3462,9 @@
         },
         "rotation": {
           "type": "number",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "flip": {
           "type": "string",
@@ -3409,8 +3473,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "hyperlink": {
@@ -3428,14 +3492,9 @@
         },
         "anchor": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "follow-up: ODS cell-anchored drawings",
-            "reason": "an ODS drawing added through the unified layer is placed on the sheet in lengths; anchoring it to cells needs the sheet's row and column geometry"
-          }
+          "get": false
         },
         "flipH": {
           "type": "bool",
@@ -3444,8 +3503,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "flipV": {
@@ -3455,8 +3514,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "flipBoth": {
@@ -3466,8 +3525,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "margin": {
@@ -3483,8 +3542,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "shadow": {
@@ -3500,8 +3559,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "reflection": {
@@ -3511,8 +3570,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         },
         "softEdge": {
@@ -3522,8 +3581,8 @@
           "get": false,
           "writeGap": {
             "code": "unsupported_property",
-            "followUp": "follow-up: ODS drawing transforms, crops and effects",
-            "reason": "The ODS drawing editor does not author transforms, crops, gradients or advanced effects."
+            "followUp": "follow-up: ODS mirrors, gradients and effects",
+            "reason": "The ODS drawing editor does not author mirrors, gradients or advanced effects."
           }
         }
       },

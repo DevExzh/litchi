@@ -36,7 +36,7 @@ fn local(name: &[u8]) -> &[u8] {
 
 /// The `(qualified name, raw value)` pairs of a start tag's content (the
 /// bytes after `<`), in source order: one linear pass, no map.
-pub(super) fn raw_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+pub(crate) fn raw_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     let name_end = tag
         .iter()
         .position(|byte| byte.is_ascii_whitespace() || *byte == b'/' || *byte == b'>')
@@ -60,7 +60,7 @@ pub(super) fn raw_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])>
 }
 
 /// Decode the predefined entities and numeric references of a raw value.
-pub(super) fn unescape(raw: &[u8]) -> String {
+pub(crate) fn unescape(raw: &[u8]) -> String {
     let raw = String::from_utf8_lossy(raw);
     if !raw.contains('&') {
         return raw.into_owned();
@@ -102,16 +102,9 @@ pub(super) fn unescape(raw: &[u8]) -> String {
 }
 
 /// The decoded value of the attribute whose local name is `wanted`.
-fn attribute(tag: &BytesStart<'_>, wanted: &[u8]) -> Option<String> {
+pub(super) fn attribute(tag: &BytesStart<'_>, wanted: &[u8]) -> Option<String> {
     raw_attributes(tag.as_ref())
         .find(|(name, _)| local(name) == wanted)
-        .map(|(_, value)| unescape(value))
-}
-
-/// The decoded value of the attribute whose qualified name is `wanted`.
-fn qualified_attribute(tag: &BytesStart<'_>, wanted: &[u8]) -> Option<String> {
-    raw_attributes(tag.as_ref())
-        .find(|(name, _)| *name == wanted)
         .map(|(_, value)| unescape(value))
 }
 
@@ -479,19 +472,13 @@ pub(crate) fn direct_children(xml: &str, object: &Object) -> Vec<(String, Range<
 /// `office:title` of a link run (`text:a`).
 #[must_use]
 pub fn link_title(xml: &str, run: &Run) -> Option<String> {
-    let tag = xml.get(
-        run.wrapped
-            .as_ref()
-            .map_or(&run.start_tag, |el| &el.start_tag)
-            .clone(),
-    )?;
-    let mut reader = reader(tag);
-    match reader.read_event().ok()? {
-        Event::Start(tag) | Event::Empty(tag) => {
-            qualified_attribute(&tag, run.link_keys.as_ref()?[2].as_ref()?.as_bytes())
-        },
-        _ => None,
-    }
+    let super::WrappedInline::Link {
+        title: Some(title), ..
+    } = run.wrapped.as_ref()?
+    else {
+        return None;
+    };
+    Some(unescape(xml.get(title.clone())?.as_bytes()))
 }
 
 /// The inline MathML (`math:math`) payload of a formula object frame.

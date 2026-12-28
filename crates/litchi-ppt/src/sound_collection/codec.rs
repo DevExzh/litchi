@@ -7,18 +7,30 @@ use crate::records::Record;
 use std::collections::HashSet;
 
 const MAX_SOUNDS: usize = 4_096;
-const MAX_SOUND_BYTES: usize = 64 * 1_048_576;
-const MAX_AGGREGATE_SOUND_BYTES: usize = 256 * 1_048_576;
+/// Maximum encoded bytes in one embedded sound.
+pub const MAX_SOUND_BYTES: usize = 64 * 1_048_576;
+/// Maximum combined encoded bytes in the sound collection.
+pub const MAX_AGGREGATE_SOUND_BYTES: usize = 256 * 1_048_576;
 const MAX_NAME_UNITS: usize = 1_024;
 const MAX_ID_DIGITS: usize = 10;
 
 impl<'a> Collection<'a> {
-    /// Parse one strict `SoundCollectionContainer` without copying sound data.
+    /// Parse one `SoundCollectionContainer` and check the audio signatures.
+    /// The outer record bounds the borrowed sound data, even if the audio
+    /// header declares an incorrect size.
     ///
     /// # Errors
     ///
     /// Returns an error if the input cannot be read or is malformed.
     pub fn parse(record: &'a Record) -> Result<Self> {
+        let collection = Self::inventory(record)?;
+        for sound in &collection.sounds {
+            sound.check_signature()?;
+        }
+        Ok(collection)
+    }
+
+    pub(crate) fn inventory(record: &'a Record) -> Result<Self> {
         require_header(
             record.version,
             record.instance,
@@ -197,7 +209,6 @@ fn parse_sound(data: &[u8]) -> Result<Sound<'_>> {
     if child.data.len() > MAX_SOUND_BYTES {
         return corrupted("embedded sound exceeds 64 MiB");
     }
-    validate_audio_signature(child.data)?;
     if offset != data.len() {
         return corrupted("SoundContainer has trailing or out-of-order child records");
     }
@@ -283,14 +294,47 @@ fn parse_cstring(
     Ok(value)
 }
 
-fn validate_audio_signature(data: &[u8]) -> Result<()> {
-    let wave = data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WAVE";
-    let aiff =
-        data.len() >= 12 && &data[..4] == b"FORM" && matches!(&data[8..12], b"AIFF" | b"AIFC");
-    if !wave && !aiff {
-        return corrupted("SoundDataBlob is not a RIFF/WAVE or FORM/AIFF container");
+impl Sound<'_> {
+    pub(crate) fn check_signature(&self) -> Result<()> {
+        if wave_size(self.data).is_none() && !is_aiff(self.data) {
+            return corrupted("SoundDataBlob is not a RIFF/WAVE or FORM/AIFF container");
+        }
+        Ok(())
     }
-    Ok(())
+}
+
+fn is_aiff(data: &[u8]) -> bool {
+    data.len() >= 12 && &data[..4] == b"FORM" && matches!(&data[8..12], b"AIFF" | b"AIFC")
+}
+
+fn wave_size(data: &[u8]) -> Option<u32> {
+    if data.get(..4)? != b"RIFF" || data.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    Some(u32::from_le_bytes(data[4..8].try_into().ok()?))
+}
+
+/// Bound the WAV chunks for conversion without trimming the stored blob.
+/// RIFF counts the WAVE tag and its children, excluding any trailing tags.
+/// Streaming writers use zero or all ones for an unknown length.
+#[doc(hidden)]
+#[must_use]
+pub fn wave_chunks(data: &[u8]) -> Option<&[u8]> {
+    let end = match wave_size(data)? {
+        0 | u32::MAX => data.len() - 8,
+        size => size as usize,
+    };
+    data[8..].get(4..end)
+}
+
+pub(crate) fn audio_extension(data: &[u8]) -> Option<&'static str> {
+    if wave_chunks(data).is_some() {
+        Some(".WAV")
+    } else if is_aiff(data) {
+        Some(".AIF")
+    } else {
+        None
+    }
 }
 
 fn require_header(

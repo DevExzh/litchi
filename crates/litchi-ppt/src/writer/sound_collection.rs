@@ -29,8 +29,8 @@ impl Default for SoundCollectionLimits {
     fn default() -> Self {
         Self {
             max_sounds: 4_096,
-            max_sound_bytes: 64 * 1_048_576,
-            max_aggregate_sound_bytes: 256 * 1_048_576,
+            max_sound_bytes: crate::sound_collection::MAX_SOUND_BYTES,
+            max_aggregate_sound_bytes: crate::sound_collection::MAX_AGGREGATE_SOUND_BYTES,
             max_name_units: 1_024,
         }
     }
@@ -349,14 +349,8 @@ pub fn build_sound_collection(
 }
 
 fn audio_extension(data: &[u8]) -> Result<&'static str, Error> {
-    if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WAVE" {
-        Ok(".WAV")
-    } else if data.len() >= 12 && &data[..4] == b"FORM" && matches!(&data[8..12], b"AIFF" | b"AIFC")
-    {
-        Ok(".AIF")
-    } else {
-        invalid("embedded sound is not a RIFF/WAVE or FORM/AIFF container")
-    }
+    crate::sound_collection::audio_extension(data)
+        .ok_or_else(|| invalid_error("embedded sound has an invalid RIFF/WAVE or FORM/AIFF header"))
 }
 
 fn builtin_description_id(sound: BuiltinSound) -> Option<crate::sound_collection::BuiltinId> {

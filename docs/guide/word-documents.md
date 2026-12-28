@@ -350,6 +350,21 @@ underline in DOCX. The run border `bdr` takes values such as `single;8;336699;0`
 For patterned shading, use `shading` with a pattern, background and foreground
 such as `pct25;FFFFFF;112233`. Changing `fill` preserves the pattern.
 
+Set `fill` on a DOCX cell when adding or editing it. The spellings `shd`
+and `shading` also work in assignments and queries.
+A single color such as `4472C4`, `red` or `rgb(68,114,196)` sets the background.
+Use `pct25;FFFFFF;112233` for a pattern or `clear;4472C4` to replace it with
+a plain background. With `solid`, Word displays the foreground, so use
+`solid;auto;FF0000` for red. OfficeCLI color-first forms such as `FF0000;clear`
+and `FF0000;pct25;0000FF` set a plain red background. A fill can also carry
+a theme reference, as in `DDEEFF;themeFill=accent1;themeFillTint=33`.
+Read or query the background with `fill`, the pattern with
+`shading.val` and its foreground with `shading.color`. With any of these
+three spellings of `fill`, use `null` to remove only the background or
+`transparent` to remove the entire cell shading. A cell without shading of
+its own shows the color of its table style; use `fill=auto` to keep it blank.
+On DOCX runs and styles, `shd` is another spelling of `shading`.
+
 ### DOCX text effects
 
 These keys work on runs, on the runs of a paragraph or cell, on styles and
@@ -434,6 +449,29 @@ separate script-specific defaults. Conflicting records for the same font
 name prevent a dump. Ordinary `set` commands on existing documents still
 require a font already in the table.
 
+## ODT and FODT document defaults
+
+Use `/` to set the default paragraph and character formatting. A paragraph
+or style with its own value keeps it, even when it repeated the previous
+default. Changing `docDefaults.font` supplies the Western, East Asian and
+complex script families. Set `docDefaults.font.eastAsia` or
+`docDefaults.font.complexScript` in the same edit to choose a different
+family for that script. ODT has one Western family for ASCII and high ANSI.
+Dump and replay keep each script’s font, size, weight and italic settings
+separate. A Western font alone stays Western on replay. Dumps warn when
+they omit script languages or relative font sizes.
+
+The other keys are `docDefaults.fontSize`, `docDefaults.color`,
+`docDefaults.bold`, `docDefaults.italic`, `docDefaults.rtl`,
+`docDefaults.alignment`, `docDefaults.spaceBefore`,
+`docDefaults.spaceAfter` and `docDefaults.lineSpacing`. Use an opaque
+RGB color. Line spacing accepts a multiple such as `1.15x`, a percentage
+or a fixed length such as `14pt`.
+
+`defaultTabStop` accepts a positive interval in twips or a length such as
+`36pt`. Use `autoHyphenation` for hyphenation, `kinsoku` for strict line
+breaking and `overflowPunct` for hanging punctuation.
+
 ## ODT list definitions
 
 Numbering paths list common and imported body styles first, then header and footer styles, then generated body styles in creation order, while paragraph `numId` values count only body styles from zero.
@@ -449,6 +487,10 @@ the edited layout change together.
 
 With a header, `marginTop` measures the distance from the page edge to
 the header. Without a header it measures the distance to the body text.
+
+In Writer, `mirrorMargins` enables facing pages and `marginGutter` sets the
+binding offset within the page margin. Word ignores these two ODT settings.
+
 LibreOffice can save individual column widths. Those layouts keep their
 column count and gap. A single column can store a gap for later use.
 

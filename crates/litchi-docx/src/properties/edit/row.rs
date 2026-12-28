@@ -47,6 +47,17 @@ pub(super) fn check_clear(
         "vMerge" | "hMerge" | "gridBefore" | "gridAfter" => &["val"],
         "wBefore" | "wAfter" | "tblCellSpacing" => &["w", "type"],
         "cnfStyle" => &crate::properties::conditional::FLAGS,
+        "shd" => &[
+            "val",
+            "color",
+            "themeColor",
+            "themeTint",
+            "themeShade",
+            "fill",
+            "themeFill",
+            "themeFillTint",
+            "themeFillShade",
+        ],
         _ => return Ok(()),
     };
     let content = &context.xml[node.tag_end..node.end];

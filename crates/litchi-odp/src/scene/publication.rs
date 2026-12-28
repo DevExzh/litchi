@@ -1,5 +1,5 @@
 //! Checked publication of scene splices.
-use super::{Change, PictureSource, Result, Scene, change, change::Fragment};
+use super::{Change, PictureSource, Result, Scene, change, change::Fragment, source_tags};
 
 /// Apply `changes` to the `content.xml` of `source` as checked splices.
 ///
@@ -14,12 +14,19 @@ pub(crate) fn apply_changes(
     let content = std::str::from_utf8(part.bytes()).map_err(|error| {
         litchi_core::Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {error}"))
     })?;
-    let scene = Scene::parse(content)?;
-    let plan = change::plan(content, &scene, changes)?;
+    let scene = if changes
+        .iter()
+        .any(|c| matches!(c, Change::SetLinkPiece { .. }))
+    {
+        Scene::parse_for_find(content)?
+    } else {
+        Scene::parse(content)?
+    };
+    let mut plan = change::plan(content, &scene, changes)?;
     if plan.is_empty() {
         return Ok(None);
     }
-    let updated = plan.assemble(content);
+    let updated = plan.assemble(content, &mut Default::default())?;
     let limit = litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES;
     if updated.len() > limit
         && changes.iter().any(|c| {
@@ -35,23 +42,48 @@ pub(crate) fn apply_changes(
         change::frame::check_inline_size(updated.len(), limit)?;
     }
     let mut publication = XmlSplicePublication::new(part.clone());
-    for (range, fragment) in &plan.edits {
+    let mut layout = source_tags::Layout::default();
+    let (mut read, mut written) = (0, 0);
+    for (range, fragment) in &mut plan.edits {
+        written += range.start - read;
+        read = range.end;
         let expected = content.as_bytes().get(range.clone()).ok_or_else(|| {
             litchi_core::Error::InvalidFormat("invalid ODP scene splice range".to_string())
         })?;
         let proof = part.checked_range(range.clone(), expected)?;
         let fragment = match fragment {
             Fragment::Text(text) => AuthoredXmlFragment::text(text.as_bytes().to_vec())?,
-            Fragment::Markup(markup) => AuthoredXmlFragment::markup(markup.as_bytes().to_vec())?,
-            Fragment::StartTag(tag) => AuthoredXmlFragment::start_tag(tag.as_bytes().to_vec())?,
+            Fragment::Markup(markup) => {
+                // Inline edits can start with escaped text before the first
+                // explicit whitespace control. Audit the two kinds in order.
+                let first = markup.find('<').unwrap_or(0);
+                if first == 0 {
+                    layout.audit(markup, written, AuthoredXmlFragment::markup)?
+                } else {
+                    AuthoredXmlFragment::text(markup.as_bytes()[..first].to_vec())?.followed_by(
+                        AuthoredXmlFragment::markup(markup.as_bytes()[first..].to_vec())?,
+                    )
+                }
+            },
+            Fragment::StartTag(tag) => {
+                layout.audit(tag, written, AuthoredXmlFragment::start_tag)?
+            },
             Fragment::EndTag(tag) => AuthoredXmlFragment::end_tag(tag.as_bytes().to_vec())?,
             Fragment::Group(group) => group.verified(&part)?,
             Fragment::Relocated(source) => AuthoredXmlFragment::relocated(&part, source.clone())?,
             Fragment::Delete => AuthoredXmlFragment::deletion(),
         };
+        written += fragment.bytes().len();
         publication.replace(proof, fragment)?;
     }
-    let bytes =
-        litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?;
+    let bytes = if layout.is_empty() {
+        litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?
+    } else {
+        let mut joins = Default::default();
+        let compact = plan.assemble(content, &mut joins)?;
+        let stage =
+            litchi_odf_common::package::replace_content_xml_spliced(source, &compact, publication)?;
+        layout.finish(stage, &updated, &joins)?
+    };
     change::frame::embed(bytes, changes).map(Some)
 }

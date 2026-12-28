@@ -1,6 +1,7 @@
 //! MS-PPT validation for a document container's terminal records.
 
 use super::model::DocumentStructure;
+use super::transaction::Change;
 use crate::consts::RecordType;
 use crate::package::{Error, Result};
 use crate::records::Record;
@@ -80,4 +81,27 @@ pub(crate) fn encode_record(record: &Record, force_children: bool) -> Result<Vec
     bytes.extend_from_slice(&payload_len.to_le_bytes());
     bytes.extend_from_slice(&payload);
     Ok(bytes)
+}
+
+/// Earlier writers appended the external objects after the slide lists.
+/// Keep all other children in their original relative order.
+pub(super) fn place_external_objects(document: &mut Record, changes: &[Change]) {
+    // Adding a shape may set fNonOutlineData without changing the slide
+    // order. Leave the document's original layout alone for such edits.
+    if changes
+        .iter()
+        .all(|change| matches!(change, Change::SlideNonOutlineDataChanged { .. }))
+    {
+        return;
+    }
+    let children = &mut document.children;
+    if let Some(objects) = children
+        .iter()
+        .position(|r| r.record_type == RecordType::ExObjList)
+        && let Some(environment) = children[..objects]
+            .iter()
+            .position(|r| r.record_type == RecordType::Environment)
+    {
+        children[environment..=objects].rotate_right(1);
+    }
 }
