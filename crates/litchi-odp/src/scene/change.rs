@@ -216,13 +216,14 @@ struct Planner<'a> {
 /// Plan `changes` against `scene`, the index of `xml`.
 #[cfg(test)]
 pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan> {
-    plan_in(xml, scene, changes, None)
+    plan_in(xml, scene, changes, None, &mut Vec::new())
 }
 pub(super) fn plan_in(
     xml: &str,
     scene: &Scene,
     changes: &[Change],
     source: Option<&crate::core::OwnedPackage>,
+    unchanged: &mut Vec<usize>,
 ) -> Result<Plan> {
     if scene.len != xml.len() {
         return Err(invalid("the ODP scene does not index this content"));
@@ -245,7 +246,7 @@ pub(super) fn plan_in(
     for change in changes {
         planner.change(change)?;
     }
-    planner.finish_formats(changes)?;
+    planner.finish_formats(changes, unchanged)?;
     planner.finish_links()?;
     let mut edits = planner.edits;
     let mut cursor = crate::attributes::Cursor::new(xml);

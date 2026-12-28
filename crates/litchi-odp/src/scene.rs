@@ -61,7 +61,7 @@ pub use change::{
     Attribute, Change, Connector, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource,
     Scope, ShapeAction, SlideContent, StoryRef,
 };
-pub(crate) use publication::apply_changes;
+pub(crate) use publication::{apply_changes, apply_reporting};
 pub use styles::{
     AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,
     TextPropertyUpdate,

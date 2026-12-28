@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use litchi_odp::scene::{Attribute, Change, ObjectRef, StoryRef};
 
-use super::{Plan, WriteCommit, commit_changes, plan_set, resolve_nodes};
+use super::{Plan, WriteCommit, plan_set, resolve_nodes};
 use crate::error::Result;
 use crate::format::odp::Odp;
 use crate::props::Props;
@@ -94,7 +94,9 @@ impl StoryWrites {
 #[derive(Default)]
 struct Index {
     stories: HashMap<StoryRef, StoryWrites>,
-    pages: HashSet<usize>,
+    // Page writes always close the run on overlap. Keep the wire index of
+    // any item whose outcome depends on the page style alone.
+    pages: HashMap<usize, Option<usize>>,
     names: HashSet<String>,
     linked: bool,
     /// Objects with a new coordinate or extent, and whether they also have a
@@ -159,7 +161,7 @@ impl Index {
             Footprint::Table(target) => {
                 self.positions.contains_key(footprint) || self.stories.contains_key(target)
             },
-            Footprint::PageName(page) => self.pages.contains(page),
+            Footprint::PageName(page) => self.pages.contains_key(page),
             Footprint::Format(story, paragraph) => self
                 .stories
                 .get(story)
@@ -190,9 +192,7 @@ impl Index {
                 }
             },
             Footprint::Alt(_) | Footprint::Click(_) | Footprint::Graphic(_) => {},
-            Footprint::PageName(page) => {
-                self.pages.insert(*page);
-            },
+            Footprint::PageName(_) => {},
             Footprint::Table(story) => self.formats.entry(story.clone()).or_default().whole = true,
             Footprint::Format(story, paragraph) => {
                 self.formats
@@ -218,6 +218,7 @@ pub(crate) struct Run {
     changes: Vec<Change>,
     index: Index,
     first_index: Option<usize>,
+    last_set: Option<usize>,
     staged: usize,
 }
 
@@ -271,6 +272,7 @@ impl Run {
             changes: Vec::new(),
             index: Index::default(),
             first_index: None,
+            last_set: None,
             staged: 0,
         }
     }
@@ -536,7 +538,11 @@ impl Run {
 
     /// Stage a plan admitted by [`Self::requires_barrier`]: a set of a text
     /// target already pending replaces the pending value.
-    pub(crate) fn stage(&mut self, plan: Plan, index: usize) {
+    pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
+        self.last_set = Some(index);
+        let mut changed = false;
+        let mut slide = None;
+        let mut settings = false;
         self.first_index.get_or_insert(index);
         self.staged = self.staged.saturating_add(plan.staged);
         for change in plan.changes {
@@ -550,9 +556,18 @@ impl Run {
                 }
                 continue;
             };
+            match &change {
+                Change::SetPageSettings { .. } => settings = true,
+                Change::SetPageName { page, name } => {
+                    changed |= self.base.scene()?.page(*page).and_then(|p| p.name()) != Some(name);
+                },
+                _ if !changed => changed = self.changes_input(&footprint, &change)?,
+                _ => {},
+            }
             let indexed = matches!(
                 footprint,
-                Footprint::Story(_)
+                Footprint::Attribute(_, Attribute::Name)
+                    | Footprint::Story(_)
                     | Footprint::Paragraph(..)
                     | Footprint::Run(..)
                     | Footprint::Graphic(_)
@@ -569,13 +584,66 @@ impl Run {
                     .positions
                     .insert(footprint.clone(), self.changes.len());
             }
-            self.index.record(&footprint);
+            if let Footprint::PageName(page) = footprint {
+                slide = Some(page);
+            } else {
+                self.index.record(&footprint);
+            }
             self.changes.push(change);
         }
+        // A second assignment on this slide always starts another run. Let
+        // the planner report equality when it resolves the page style.
+        if let Some(page) = slide {
+            self.index
+                .pages
+                .insert(page, (!changed && settings).then_some(index));
+        }
+        Ok(changed || settings)
+    }
+
+    fn changes_input(&self, key: &Footprint, change: &Change) -> Result<bool> {
+        if let Some(&i) = self.index.positions.get(key) {
+            return Ok(self.changes[i] != *change);
+        }
+        let scene = self.base.scene()?;
+        Ok(match change {
+            Change::SetAttribute {
+                object,
+                attribute: Attribute::Name,
+                value,
+            } => scene.object(object).and_then(|o| o.name()) != value.as_deref(),
+            Change::SetStoryText { story, text } => {
+                scene.story(story).is_none_or(|s| s.text() != *text)
+            },
+            Change::SetParagraphText {
+                story,
+                paragraph,
+                text,
+            } => scene
+                .story(story)
+                .and_then(|s| s.paragraphs().get(*paragraph))
+                .is_none_or(|p| p.text() != text),
+            Change::SetRunText {
+                story,
+                paragraph,
+                run,
+                text,
+            } => scene
+                .story(story)
+                .and_then(|s| s.paragraphs().get(*paragraph))
+                .and_then(|p| p.runs().get(*run))
+                .is_none_or(|r| r.text() != text),
+            _ => true,
+        })
     }
 
     /// Publish the run as one leaf commit.
-    pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Odp, WriteCommit)> {
+    pub(crate) fn commit(
+        self,
+        limits: &SemanticLimits,
+        reported: &mut Vec<(usize, bool)>,
+    ) -> Result<(Odp, WriteCommit)> {
+        let mut unchanged = Vec::new();
         // Independent stories can all be replaced in one splice before
         // formatting their new paragraphs. Overlaps already closed the run.
         let commit = if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
@@ -585,10 +653,22 @@ impl Run {
                     Change::SetStoryText { .. } | Change::SetParagraphText { .. }
                 )
             });
-            super::commit_scene(&self.base, &text, &rest, limits)?
+            super::commit_reporting(&self.base, &text, &rest, limits, &mut unchanged)?
         } else {
-            commit_changes(&self.base, &self.changes, limits)?
+            super::commit_reporting(&self.base, &[], &self.changes, limits, &mut unchanged)?
         };
+        if let Some(index) = self.last_set
+            && Some(index) == self.first_index
+            && commit.patch.is_noop()
+        {
+            reported.push((index, false));
+        } else {
+            for page in unchanged {
+                if let Some(&Some(index)) = self.index.pages.get(&page) {
+                    reported.push((index, false));
+                }
+            }
+        }
         Ok((self.base, commit))
     }
 }

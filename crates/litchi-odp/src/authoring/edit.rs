@@ -1957,13 +1957,28 @@ impl Edit {
     /// authored-XML audit refuses, or a result the presentation parser
     /// rejects. A refusal leaves the transaction unchanged.
     pub fn splice_scene(&mut self, changes: &[crate::scene::Change]) -> FamilyResult<bool> {
+        self.splice_scene_reporting(changes, &mut Vec::new())
+    }
+
+    /// As [`Self::splice_scene`], appending the page indices of ineffective
+    /// [`crate::scene::Change::SetPageSettings`] requests in request order.
+    /// The report is valid only on success.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::splice_scene`].
+    pub fn splice_scene_reporting(
+        &mut self,
+        changes: &[crate::scene::Change],
+        unchanged: &mut Vec<usize>,
+    ) -> FamilyResult<bool> {
         self.ensure_entry().map_err(PackageError::from)?;
         if changes.is_empty() {
             return Ok(false);
         }
         self.check_no_slide_order_change("scene")?;
         let package = self.content_package()?;
-        let Some(bytes) = crate::scene::apply_changes(&package, changes)? else {
+        let Some(bytes) = crate::scene::apply_reporting(&package, changes, unchanged)? else {
             return Ok(false);
         };
         self.publish_content(

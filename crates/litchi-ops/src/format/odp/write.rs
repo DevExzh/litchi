@@ -459,6 +459,16 @@ fn commit_scene(
     changes: &[Change],
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    commit_reporting(file, cell_text, changes, limits, &mut Vec::new())
+}
+
+fn commit_reporting(
+    file: &Odp,
+    cell_text: &[Change],
+    changes: &[Change],
+    limits: &SemanticLimits,
+    unchanged: &mut Vec<usize>,
+) -> Result<WriteCommit> {
     let package = file.package()?;
     check_snapshot(package, limits)?;
     let mut edit = package
@@ -482,7 +492,8 @@ fn commit_scene(
                         | Change::SetParagraphText { .. }
                 )
     }) {
-        edit.splice_scene(group).map_err(leaf_error)?;
+        edit.splice_scene_reporting(group, unchanged)
+            .map_err(leaf_error)?;
     }
     let styles_changed = file.is_flat()
         && (formatting

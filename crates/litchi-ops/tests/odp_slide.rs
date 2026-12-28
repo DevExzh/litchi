@@ -17,6 +17,8 @@ mod paint;
 mod pictures;
 #[path = "odp_slide/placement.rs"]
 mod placement;
+#[path = "odp_slide/reporting.rs"]
+mod reporting;
 #[path = "odp_slide/sequence.rs"]
 mod sequence;
 #[path = "odp_slide/warnings.rs"]

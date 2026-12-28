@@ -555,11 +555,18 @@ impl RunState {
                     .and_then(|(base, commit)| wrap_object(&base, commit, ())),
             ),
             #[cfg(feature = "odp")]
-            Self::Odp(run) => published(
-                run.first_index(),
-                run.commit(_limits)
-                    .and_then(|(base, commit)| wrap_odp(&base, commit, ())),
-            ),
+            Self::Odp(run) => {
+                let mut reported = Vec::new();
+                let mut result = published(
+                    run.first_index(),
+                    run.commit(_limits, &mut reported)
+                        .and_then(|(base, commit)| wrap_odp(&base, commit, ())),
+                )?;
+                if let Some(step) = &mut result {
+                    step.reported = reported;
+                }
+                Ok(result)
+            },
         }
     }
 }
@@ -3408,19 +3415,20 @@ impl Edit {
                 };
                 plan = replanned;
             }
-            match &mut self.pending {
-                RunState::Odp(run) => run.stage(plan, _index),
+            let changed = match &mut self.pending {
+                RunState::Odp(run) => run.stage(plan, _index)?,
                 _ => {
                     let File::Odp(handle) = &self.current else {
                         return Err(pending());
                     };
                     let mut run = crate::format::odp::write::coalesce::Run::new(handle);
-                    run.stage(plan, _index);
+                    let changed = run.stage(plan, _index)?;
                     self.begin(RunState::Odp(run))?;
+                    changed
                 },
-            }
+            };
             self.operations += 1;
-            return Ok(Some(true));
+            return Ok(Some(changed));
         }
         #[cfg(odf_objects)]
         if let Some(handle) = self.current.odf_tree() {

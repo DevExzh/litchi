@@ -8,6 +8,14 @@ pub(crate) fn apply_changes(
     source: &crate::core::OwnedPackage,
     changes: &[Change],
 ) -> Result<Option<Vec<u8>>> {
+    apply_reporting(source, changes, &mut Vec::new())
+}
+
+pub(crate) fn apply_reporting(
+    source: &crate::core::OwnedPackage,
+    changes: &[Change],
+    unchanged: &mut Vec<usize>,
+) -> Result<Option<Vec<u8>>> {
     use litchi_odf_common::core::{AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication};
 
     let part = XmlSourcePart::load(source, "content.xml")?;
@@ -22,7 +30,7 @@ pub(crate) fn apply_changes(
     } else {
         Scene::parse(content)?
     };
-    let mut plan = change::plan_in(content, &scene, changes, Some(source))?;
+    let mut plan = change::plan_in(content, &scene, changes, Some(source), unchanged)?;
     if plan.is_empty() {
         return Ok(None);
     }
