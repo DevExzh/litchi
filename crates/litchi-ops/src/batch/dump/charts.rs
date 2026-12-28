@@ -83,15 +83,23 @@ impl Charts {
 
     #[cfg(feature = "xlsx")]
     fn extend(out: &mut Out, base: usize) {
-        let mut keep = out.items.len() - base;
+        let keep = out.items.len() - base;
         if keep == 0
             || out.items.len() <= crate::transaction::SemanticLimits::default().max_operations()
                 && super::xlsx::history_fits(&out.items)
         {
             return;
         }
+        Self::try_prefix(out, base, &mut |plan| {
+            super::trial::accepts(plan.format, &plan.items)
+        });
+    }
+
+    #[cfg(feature = "xlsx")]
+    fn try_prefix(out: &mut Out, base: usize, accepts: &mut dyn FnMut(&Out) -> bool) {
+        let mut keep = out.items.len() - base;
         for attempt in 0..4 {
-            if keep == 0 || super::trial::accepts(out.format, &out.items) {
+            if keep == 0 || accepts(out) {
                 break;
             }
             keep = if attempt == 3 { 0 } else { keep / 2 };
@@ -206,4 +214,38 @@ fn a_full_binary_workbook_has_no_room_for_charts() {
     charts.emit(&mut out, 0);
     assert_eq!(out.items.len(), limit);
     assert!(out.warnings[0].message().contains("/sheet[2]/chart[1]"));
+}
+
+#[cfg(all(test, feature = "xlsx"))]
+#[test]
+fn charts_cannot_displace_validations() {
+    use crate::{ElementKind, Props};
+    for (charts, room, kept, attempts) in [(1, 0, 0, 1), (8, 3, 2, 3), (16, 0, 0, 4)] {
+        let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+        for cell in ["D1", "D2", "D3"] {
+            out.add(
+                "/sheet[1]",
+                ElementKind::DataValidation,
+                Props::from_wire([("ref", cell), ("type", "whole")]),
+            );
+        }
+        let required = out.items.clone();
+        let limit = required.len() + room;
+        for _ in 0..charts {
+            out.add(
+                "/sheet[1]",
+                ElementKind::Chart,
+                Props::from_wire([("chartType", "funnel"), ("data", "A:3,2,1")]),
+            );
+        }
+        let mut tried = 0;
+        Charts::try_prefix(&mut out, required.len(), &mut |plan| {
+            tried += 1;
+            assert!(plan.items.starts_with(&required));
+            plan.items.len() <= limit
+        });
+        assert_eq!(tried, attempts);
+        assert!(out.items.starts_with(&required));
+        assert_eq!(out.items.len(), required.len() + kept);
+    }
 }

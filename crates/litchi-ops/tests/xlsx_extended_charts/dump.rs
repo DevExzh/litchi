@@ -4,32 +4,6 @@ use super::*;
 const DRAWING: &str = "/xl/drawings/drawing1.xml";
 
 #[test]
-fn charts_cannot_displace_validations() {
-    let file = alter(&example(), "/xl/worksheets/sheet1.xml", |s| {
-        use std::fmt::Write as _;
-        let mut rules = String::from(r#"<dataValidations count="900">"#);
-        for i in 1..=900 {
-            write!(rules, r#"<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" sqref="D{i}"><formula1>&quot;a,b,c{}&quot;</formula1></dataValidation>"#, i-1).unwrap();
-        }
-        rules.push_str("</dataValidations><drawing ");
-        s.replace("<drawing ", &rules)
-    });
-    let dump = file.dump().unwrap();
-    assert_eq!(
-        dump.items()
-            .iter()
-            .filter(|i| i.kind.as_deref() == Some("dataValidation"))
-            .count(),
-        900
-    );
-    for w in dump.warnings() {
-        if w.message().contains("skipped charts") {
-            assert!(w.message().contains("/sheet[1]/chart[1]"));
-        }
-    }
-}
-
-#[test]
 fn rejected_chart_markup_still_consumes_the_workbook_budget() {
     let two = example()
         .add(
