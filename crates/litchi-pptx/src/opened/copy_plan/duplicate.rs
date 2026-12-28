@@ -96,7 +96,7 @@ impl Deck<'_> {
                         Error::Refused(_) => Error::refused(
                             litchi_core::edit::RefusalKind::UnsupportedContent,
                             "copy_slide",
-                            "cannot copy the slide while preserving the presentation's slide list",
+                            copy_refusal(main.blob()),
                         ),
                         other => other,
                     },
@@ -211,4 +211,29 @@ fn clear_missing_cache(
         data.set_blob(edit::set_drawing_reference(data.blob(), None, &limits)?);
     }
     Ok(())
+}
+
+// Some producers also set unsupported attributes before the list itself.
+// Inspect the owner only on refusal so the diagnostic can name the feature.
+fn copy_refusal(xml: &[u8]) -> &'static str {
+    use quick_xml::{events::Event, reader::NsReader};
+    let mut reader = NsReader::from_reader(xml);
+    while let Ok((namespace, event)) = reader.read_resolved_event() {
+        match event {
+            Event::Start(tag) | Event::Empty(tag) if xml::is_presentation_namespace(&namespace) => {
+                match tag.local_name().as_ref() {
+                    b"embeddedFontLst" => {
+                        return "cannot copy slides in a presentation with embedded fonts";
+                    },
+                    b"custDataLst" => {
+                        return "cannot copy slides in a presentation with custom data";
+                    },
+                    _ => {},
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    "cannot copy the slide while preserving the presentation's slide list"
 }

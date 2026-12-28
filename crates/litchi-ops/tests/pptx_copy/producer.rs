@@ -544,3 +544,17 @@ fn repeated_insertions_at_one_index_assign_ids_in_command_order() {
         assert_eq!(property(batch.file(), "/slide[2]", "name"), "First");
     }
 }
+
+#[test]
+fn restricted_presentation_lists_name_the_cause() {
+    for (deck, reason) in [
+        (office("fonts-math-handout"), "embedded fonts"),
+        (
+            fixture("libreoffice-core/oox/qa/unit/data/tdf131082.pptx"),
+            "custom data",
+        ),
+    ] {
+        let error = deck.add("/", NewNode::copy_from("/slide[1]")).unwrap_err();
+        assert!(error.message().contains(reason), "{error}");
+    }
+}
