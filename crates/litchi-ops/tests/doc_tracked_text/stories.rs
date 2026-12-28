@@ -169,11 +169,12 @@ fn story_assignments_preserve_deletions() {
 fn destructive_story_removal_names_the_deletion() {
     let file = open_bytes(source("a", "b")).unwrap();
     for path in STORIES {
-        let err = file
-            .remove(path)
-            .err()
-            .expect("a tracked story was removed");
+        let err = file.remove(path).expect_err("a tracked story was removed");
         assert!(err.message().contains("tracked"), "{path}: {err}");
+        assert_eq!(err.property_wire(), Some("text"));
+        let p = format!("{path}/p[1]");
+        let err = file.remove(p.as_str()).unwrap_err();
+        assert!(err.message().contains("tracked"), "{p}: {err}");
     }
 }
 
