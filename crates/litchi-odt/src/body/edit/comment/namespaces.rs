@@ -1,6 +1,17 @@
 //! Extended comment and break operations use the part's root spellings.
 use super::{Body, Ns, Result, invalid, xml};
-use quick_xml::events::Event;
+use quick_xml::{
+    Decoder,
+    events::Event,
+    name::{Namespace, ResolveResult},
+};
+use std::borrow::Cow;
+
+// The namespace resolver supplies lexical attribute values. Use the same
+// XML normalization for declarations and for resolved names.
+pub(super) fn uri(ns: ResolveResult<'_>, decoder: Decoder) -> Result<Option<Cow<'_, str>>> {
+    litchi_odf_common::namespace::resolved_namespace_uri(&ns, decoder, "ODT comment")
+}
 
 impl Body<'_> {
     /// Whether extended comment or break edits could change namespace bindings.
@@ -27,13 +38,12 @@ pub(super) fn check(body: Body<'_>) -> Result<()> {
 // A default namespace applies to elements, never to attributes.
 #[derive(Default)]
 struct Binding<'a> {
-    global: Option<std::borrow::Cow<'a, str>>,
+    global: Option<Cow<'a, str>>,
     local: bool,
     used: bool,
 }
 
 fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
-    use quick_xml::name::ResolveResult;
     let mut reader = quick_xml::NsReader::from_str(xml);
     let mut bindings = std::collections::HashMap::<&str, Binding<'_>>::new();
     let mut marker = None;
@@ -54,8 +64,14 @@ fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
         let scope = reader.resolver();
         let level = scope.level();
         let (ns, local) = scope.resolve_element(tag.name());
-        let office =
-            matches!(ns, ResolveResult::Bound(uri) if uri.0 == Ns::Office.uri().as_bytes());
+        let office = if matches!(local.as_ref(), b"text" | b"annotation" | b"annotation-end") {
+            let Ok(resolved) = uri(ns, reader.decoder()) else {
+                return true;
+            };
+            resolved.as_deref() == Some(Ns::Office.uri())
+        } else {
+            false
+        };
         let body = office && local.as_ref() == b"text";
         let endpoint = office && matches!(local.as_ref(), b"annotation" | b"annotation-end");
         if endpoint && marker.is_none() && matches!(event, Ok(Event::Start(_))) {
@@ -78,7 +94,10 @@ fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
                 let Some(prefix) = xml::declaration(key) else {
                     continue;
                 };
-                let uri = xml::unescape(value);
+                let ns = ResolveResult::Bound(Namespace(value.as_bytes()));
+                let Ok(Some(uri)) = uri(ns, reader.decoder()) else {
+                    return true;
+                };
                 if occupied(prefixes, prefix, &uri) {
                     return true;
                 }

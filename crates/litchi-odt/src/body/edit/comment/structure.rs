@@ -3,7 +3,7 @@
 
 use super::super::{NodeEdit, Replacement, layout, normalize_tag, start_tag_range};
 use super::{Body, Kind, Node, Range, Result, Splice, invalid};
-use super::{Ns, xml};
+use super::{Ns, namespaces::uri, xml};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -104,7 +104,6 @@ impl Moves {
         body: Body<'_>,
         edits: &BTreeMap<u32, NodeEdit>,
         out: &mut Vec<Splice>,
-        removed_ends: &mut [Range<usize>],
     ) -> Result<()> {
         if self.blocks.is_empty()
             || (body.tree().comment_ends.is_empty() && !body.content().contains("annotation"))
@@ -113,23 +112,22 @@ impl Moves {
         }
         self.blocks.sort_unstable();
         if body.has_rebound_prefixes() {
-            // Keep the original removals and copies only if the actual
-            // endpoints survive together. Never try to relocate one.
+            // Legacy removal leaves the surviving endpoint where it is.
+            // Only a move or swap can reverse the order of surviving markers.
+            let mut moved = false;
             for &(start, end, dest, base) in &self.blocks {
                 if dest != 0 && body.content()[start..end].contains("annotation") {
                     let target = &out[dest - 1].range;
                     // A copy following an opening tag expands an empty parent.
                     let inside = usize::from(!target.is_empty() && base != 0);
                     check_copy(body.content(), start..end, target.start + inside)?;
+                    moved = true;
                 }
             }
-            removed_ends.sort_unstable_by_key(|r| r.start);
-            return check_ranges(body, |at| {
-                if removed_ends.binary_search_by_key(&at, |r| r.start).is_ok() {
-                    return None;
-                }
-                self.position(at, out)
-            });
+            if moved {
+                check_ranges(body, |at| self.position(at, out))?;
+            }
+            return Ok(());
         }
         let mut changes = Vec::new();
         for note in body.nodes().filter(|n| n.kind() == Kind::Annotation) {
@@ -229,12 +227,10 @@ impl Moves {
     }
 }
 
-/// For structural edits in an unusual document, the root-based index
-/// cannot prove which endpoints will be deleted. Check expanded names
-/// against the proposed splices without exposing any inferred ranges.
+/// Check the order of both surviving endpoints by expanded name, even
+/// when their prefixes are unknown to the root-based index.
 fn check_ranges(body: Body<'_>, position: impl Fn(usize) -> Option<(usize, usize)>) -> Result<()> {
-    use quick_xml::{events::Event, name::ResolveResult};
-    let office = |ns: ResolveResult<'_>| matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == Ns::Office.uri().as_bytes());
+    use quick_xml::events::Event;
     let xml = body.content();
     let mut reader = quick_xml::NsReader::from_str(xml);
     let mut starts = std::collections::HashMap::new();
@@ -250,25 +246,31 @@ fn check_ranges(body: Body<'_>, position: impl Fn(usize) -> Option<(usize, usize
             _ => continue,
         };
         let resolver = reader.resolver();
-        if !office(resolver.resolve_element(tag.name()).0) {
+        let office = |ns| {
+            uri(ns, reader.decoder())
+                .map(|u| u.as_deref() == Some(Ns::Office.uri()))
+                .map_err(|_| refusal())
+        };
+        if !office(resolver.resolve_element(tag.name()).0)? {
             continue;
         }
         let at = tag.as_ptr() as usize - xml.as_ptr() as usize - 1;
         for attr in tag.attributes().with_checks(false) {
             let attr = attr.map_err(|_| refusal())?;
             let (ns, key) = resolver.resolve_attribute(attr.key);
-            if key.as_ref() != b"name" || !office(ns) {
+            if key.as_ref() != b"name" || attr.key.as_namespace_binding().is_some() || !office(ns)?
+            {
                 continue;
             }
             let name = xml::unescape(std::str::from_utf8(&attr.value).map_err(|_| refusal())?);
-            let here = position(at);
-            if !end {
-                starts.insert(name.into_owned(), here);
-            } else if let Some(start) = starts.remove(name.as_ref()) {
-                match (start, here) {
-                    (None, None) => {},
-                    (Some(a), Some(b)) if a < b => {},
-                    _ => return Err(refusal()),
+            if let Some(here) = position(at) {
+                if !end {
+                    starts.insert(name.into_owned(), here);
+                } else if starts
+                    .remove(name.as_ref())
+                    .is_some_and(|start| start >= here)
+                {
+                    return Err(refusal());
                 }
             }
             break;
@@ -315,12 +317,24 @@ fn check_copy(xml: &str, range: Range<usize>, to: usize) -> Result<()> {
             Event::Start(tag) | Event::Empty(tag) => {
                 before.push(tag).map_err(|_| refusal())?;
                 after.push(tag).map_err(|_| refusal())?;
-                if before.resolve_element(tag.name()) != after.resolve_element(tag.name()) {
+                let same = |a, b| -> Result<bool> {
+                    let decode = |ns| uri(ns, reader.decoder()).map_err(|_| refusal());
+                    Ok(decode(a)? == decode(b)?)
+                };
+                if !same(
+                    before.resolve_element(tag.name()).0,
+                    after.resolve_element(tag.name()).0,
+                )? {
                     return Err(refusal());
                 }
                 for attr in tag.attributes().with_checks(false) {
                     let key = attr.map_err(|_| refusal())?.key;
-                    if before.resolve_attribute(key) != after.resolve_attribute(key) {
+                    if key.as_namespace_binding().is_none()
+                        && !same(
+                            before.resolve_attribute(key).0,
+                            after.resolve_attribute(key).0,
+                        )?
+                    {
                         return Err(refusal());
                     }
                 }

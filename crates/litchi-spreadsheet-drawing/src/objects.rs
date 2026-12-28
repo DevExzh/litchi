@@ -765,7 +765,7 @@ fn drawing_in(relationships: &Relationships) -> Result<Option<PackURI>> {
     Ok(found)
 }
 
-fn attribute(element: &BytesStart<'_>, key: &[u8]) -> Option<String> {
+pub(crate) fn attribute(element: &BytesStart<'_>, key: &[u8]) -> Option<String> {
     use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
     // Lookup stops at the first well-formed match. Tracking earlier names
     // cannot change that result and allocates for every tag in a drawing.

@@ -2053,7 +2053,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             start_tag: false,
         });
     }
-    moves.repair(body, &node_edits, &mut splices, &mut edits.marker_removals)?;
+    moves.repair(body, &node_edits, &mut splices)?;
     for marker in &edits.marker_removals {
         splices.push(Splice {
             range: marker.clone(),

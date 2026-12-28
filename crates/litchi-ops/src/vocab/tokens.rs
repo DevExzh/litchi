@@ -1443,6 +1443,8 @@ token_enum! {
         Medium => "medium",
         /// `fast`
         Fast => "fast",
+        /// `med`
+        Med => "med",
     }
 }
 token_enum! {

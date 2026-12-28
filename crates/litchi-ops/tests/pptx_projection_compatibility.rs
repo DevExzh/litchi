@@ -462,22 +462,26 @@ fn check_attribute_spellings(root: &Path, external: bool) {
         serde_json::from_str(include_str!("golden/pptx_scalar_spellings.json")).unwrap();
     let mut checked = 0;
     let mut changed = Vec::new();
-    for [file, part, tag, key, value, whitespace, entity, unicode] in cases {
+    for deck in cases.chunk_by(|a, b| a[0] == b[0]) {
+        let file = &deck[0][0];
         if file.starts_with("gov/") != external {
             continue;
         }
-        let input = std::fs::read(root.join(&file)).unwrap_or_else(|e| panic!("{file}: {e}"));
-        let observed = attribute::variants(&input, &part, &tag, &key, &value);
-        for (i, (old, new)) in [whitespace, entity, unicode]
-            .into_iter()
-            .zip(observed)
-            .enumerate()
-        {
-            if old != new {
-                changed.push(format!("{file} {part} {tag}@{key} spelling {i}"));
+        let input = std::fs::read(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let package = litchi_opc::OpcPackage::from_bytes(&input, Default::default()).unwrap();
+        for [_, part, tag, key, value, whitespace, entity, unicode] in deck {
+            let observed = attribute::variants(package.clone(), part, tag, key, value);
+            for (i, (old, new)) in [whitespace, entity, unicode]
+                .into_iter()
+                .zip(observed)
+                .enumerate()
+            {
+                if *old != new {
+                    changed.push(format!("{file} {part} {tag}@{key} spelling {i}"));
+                }
             }
+            checked += 1;
         }
-        checked += 1;
     }
     assert!(changed.is_empty(), "{changed:?}");
     assert_eq!(checked, if external { 109 } else { 561 });

@@ -170,16 +170,44 @@ fn remove(path: &str) -> BatchItem<'_> {
     item
 }
 
+// An unusual document uses the original XML deletion. A paragraph
+// removal does not move a surviving marker or remove it as a side effect.
+fn removed_body(file: &File, path: &str, remaining: &str) {
+    let expected = source(remaining).to_bytes().unwrap();
+    let item = remove(path);
+    assert_eq!(
+        file.apply(&item).unwrap().file().to_bytes().unwrap(),
+        expected
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let commit = file.batch([&item], mode).unwrap();
+        assert_eq!(commit.file().to_bytes().unwrap(), expected);
+    }
+}
+
 #[test]
-fn a_rebound_end_never_survives_alone() {
+fn legacy_paragraph_removal_is_a_plain_deletion() {
+    let note = NOTE.replace("office:name=", r#"x:info="keep" office:name="#);
+    let first = format!(r#"<text:p xmlns:x="urn:producer">a{note}b</text:p>"#);
+    let second = format!("<text:p>c{END}d</text:p>");
+    let file = source(&format!("{first}{second}"));
+    removed_body(&file, P, &second);
+    removed_body(&file, Q, &first);
+}
+
+#[test]
+fn legacy_removal_keeps_a_rebound_end_but_reversing_it_is_refused() {
     for alias in ["meta", "dc", "j"] {
         let file = source(&format!(
             r#"<text:p>a{NOTE}b</text:p><text:p xmlns:{alias}="{OFFICE}">c<{alias}:annotation-end {alias}:name="9"/>d</text:p>"#
         ));
         assert!(prop(&file, C, "range").is_none());
-        for path in [P, C, Q] {
-            refused(&file, remove(path), "range");
-        }
+        let last = format!(
+            r#"<text:p xmlns:{alias}="{OFFICE}">c<{alias}:annotation-end {alias}:name="9"/>d</text:p>"#
+        );
+        removed_body(&file, P, &last);
+        removed_body(&file, C, &format!("<text:p>ab</text:p>{last}"));
+        removed_body(&file, Q, &format!("<text:p>a{NOTE}b</text:p>"));
         let mut item = BatchItem::new("move");
         item.path = Some(Q.into());
         item.index = Some(0);
@@ -195,9 +223,12 @@ fn local_state_must_not_travel_to_the_other_endpoint() {
     let file = source(&format!(
         r#"<text:p xmlns:j="{EXT}">a{note}b</text:p><text:p>c{END}d</text:p>"#
     ));
-    for path in [P, Q] {
-        refused(&file, remove(path), "range");
-    }
+    removed_body(&file, P, &format!("<text:p>c{END}d</text:p>"));
+    removed_body(
+        &file,
+        Q,
+        &format!(r#"<text:p xmlns:j="{EXT}">a{note}b</text:p>"#),
+    );
     let removed = file.remove(C).unwrap();
     let raw = String::from_utf8(removed.to_bytes().unwrap()).unwrap();
     assert!(!raw.contains("annotation"));
@@ -286,8 +317,8 @@ fn inherited_producer_bindings_cannot_escape_their_scope() {
             let file = source(&format!(
                 "{start}a{note}b{end}<text:p{dest}>c{close}d</text:p>"
             ));
-            refused(&file, remove(P), "range");
-            refused(&file, remove(Q), "range");
+            removed_body(&file, P, &format!("<text:p{dest}>c{close}d</text:p>"));
+            removed_body(&file, Q, &format!("{start}a{note}b{end}"));
             refused(
                 &file,
                 set(C, &[("text", "Updated"), ("Done", "true")]),
@@ -561,5 +592,119 @@ fn registered_comment_spellings_share_text_admission() {
             C,
             &[("text", "first\nsecond"), ("done", "true")],
         );
+    }
+}
+
+// The root and local declaration spellings have the same expanded names.
+fn encoded_office(suffix: &str, nested: bool, force_legacy: bool, producer: bool) -> File {
+    let uri = format!("{}{suffix}", OFFICE.strip_suffix('0').unwrap());
+    let local = if nested {
+        format!(r#" xmlns:office="{uri}""#)
+    } else {
+        String::new()
+    };
+    let info = if producer { r#"y:info="keep" "# } else { "" };
+    let note = NOTE.replace("office:name=", &format!("{info}office:name="));
+    let body = format!(
+        r#"<text:p xmlns:y="urn:producer"{local}>a{note}b</text:p><text:p{local}>c{END}d</text:p>"#
+    );
+    let blank = litchi_ops::create(super::FileFormat::Odt).unwrap();
+    super::list_regressions::modify(&blank, |name, mut xml| {
+        if name == "content.xml" {
+            if !nested {
+                xml = xml.replace(OFFICE, &uri);
+            }
+            if force_legacy {
+                xml = xml.replace(
+                    "office:version=",
+                    r#"xmlns:loext="urn:foreign" office:version="#,
+                );
+            }
+            xml = xml.replace("<office:text>", &format!("<office:text>{body}"));
+        }
+        Some(xml)
+    })
+}
+
+#[test]
+fn encoded_office_markers_keep_their_classification() {
+    for nested in [false, true] {
+        for suffix in ["&#48;", "&#x30;", "0"] {
+            let file = encoded_office(suffix, nested, false, true);
+            refused(&file, set(C, &[("DoNe", "true")]), "DoNe");
+            refused(&file, add(Q, "comment", &[("parentId", "9")]), "parentId");
+            let before = super::list_regressions::part(&file, "content.xml");
+            let (prefix, body) = before.split_once("<office:text>").unwrap();
+            let (_, remaining) = body.split_once("b</text:p>").unwrap();
+            let expected = format!("{prefix}<office:text>{remaining}");
+            for commit in [
+                file.apply(remove(P)).unwrap().into_file(),
+                file.batch([remove(P)], BatchMode::Atomic)
+                    .unwrap()
+                    .into_file(),
+                file.batch([remove(P)], BatchMode::BestEffort)
+                    .unwrap()
+                    .into_file(),
+            ] {
+                assert_eq!(
+                    super::list_regressions::part(&commit, "content.xml"),
+                    expected
+                );
+            }
+            let ordinary = encoded_office(suffix, nested, false, false);
+            let changed = ordinary.apply(set(C, &[("done", "true")])).unwrap();
+            check(changed.file(), C, &[("done", "true"), ("range", "true")]);
+        }
+    }
+}
+
+#[test]
+fn encoded_range_order_is_checked_even_with_an_unrelated_collision() {
+    for nested in [false, true] {
+        for suffix in ["&#48;", "&#x30;", "0"] {
+            let file = encoded_office(suffix, nested, true, false);
+            let mut item = BatchItem::new("move");
+            item.path = Some(Q.into());
+            item.index = Some(0);
+            refused(&file, item, "range");
+            assert_eq!(file.swap(P, Q).unwrap_err().property_wire(), Some("range"));
+        }
+    }
+}
+
+#[test]
+fn equivalent_namespace_values_allow_safe_comment_moves() {
+    for (a, b) in [
+        ("urn:one&amp;two", "urn:one&#38;two"),
+        ("urn:one&#x26;two", "urn:one&amp;two"),
+        ("urn:&lt;&gt;&quot;&apos;", "urn:&#60;&#62;&#34;&#39;"),
+        ("urn:one\ttwo", "urn:one two"),
+        ("urn:one\r\ntwo", "urn:one two"),
+    ] {
+        let note = NOTE.replace("office:name=", r#"y:info="keep" office:name="#);
+        let file = source(&format!(
+            r#"<text:p xmlns:y="{a}">a{note}</text:p><text:p xmlns:y="{b}">b</text:p>"#
+        ));
+        let mut item = BatchItem::new("move");
+        item.path = Some(C.into());
+        item.to = Some(Q.into());
+        let moved = file.apply(&item).unwrap();
+        check(moved.file(), "/body/p[2]/comment[1]", &[("text", "Old")]);
+    }
+}
+
+#[test]
+fn undecodable_namespace_declarations_are_unusual() {
+    for bad in ["&missing;", "&#x110000;", "&#0;", "&#xZZ;"] {
+        let original =
+            String::from_utf8(source("<text:p>text</text:p>").to_bytes().unwrap()).unwrap();
+        for tag in ["<office:document", "<text:p"] {
+            let xml = original.replacen(tag, &format!(r#"{tag} xmlns:unknown="urn:{bad}""#), 1);
+            let tree = litchi_odt::body::Tree::build(&xml, None).unwrap();
+            assert!(
+                tree.view(&xml, None).has_rebound_prefixes(),
+                "{bad} on {tag}"
+            );
+        }
     }
 }
