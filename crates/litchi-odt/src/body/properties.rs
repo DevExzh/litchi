@@ -486,20 +486,21 @@ impl<'a> ParagraphProperties<'a> {
     pub fn has_hard_break(&self, after: bool) -> bool {
         self.fields[if after { 11 } else { 8 }]
             .as_deref()
-            .map_or_else(
-                || !after && self.has_page_transition(),
-                |kind| kind != "auto",
-            )
+            .is_some_and(|kind| kind != "auto")
+            || !after && self.has_page_transition()
     }
 
     /// The hard break before or after this paragraph, true for a column
-    /// and false for a page. Automatic breaks return None.
+    /// and false for a page. A master page can force a transition even with auto.
     #[must_use]
     pub fn column_break(&self, after: bool) -> Option<bool> {
         if after != self.after_last && self.has_hard_break(!after) {
             return None;
         }
-        if !after && self.fields[8].is_none() && self.has_page_transition() {
+        if !after
+            && matches!(self.fields[8].as_deref(), None | Some("auto"))
+            && self.has_page_transition()
+        {
             return Some(false);
         }
         match self.fields[if after { 11 } else { 8 }].as_deref()? {

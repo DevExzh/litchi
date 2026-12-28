@@ -200,10 +200,14 @@ pub(in crate::batch::dump) fn defer_break(
     if edge.is_none() && !page {
         return;
     }
+    let mut inferred = false;
     let explicit = node.as_odt().and_then(|n| n.leaf()).and_then(|p| {
         let style = p.formatting_style(&p.style_name()?)?;
         let paragraph = style.resolved_properties().0;
         if paragraph.has_page_transition() {
+            // Preserve the explicit auto assignment in the original command.
+            inferred = paragraph.explicit_page_break_before() == Some(false)
+                && paragraph.column_break(false) == Some(false);
             warn(
                 out,
                 16384,
@@ -218,7 +222,7 @@ pub(in crate::batch::dump) fn defer_break(
     if explicit.is_some() && after {
         return;
     }
-    if after || column || explicit.is_none() {
+    if after || column || inferred || explicit.is_none() {
         out.marks.breaks.push((path.to_owned(), after, column));
     } else if edge.is_none() {
         return;

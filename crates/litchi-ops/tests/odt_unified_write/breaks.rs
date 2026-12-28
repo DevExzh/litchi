@@ -86,7 +86,9 @@ fn page_break_preserves_the_master_and_its_neighbour() {
         .unwrap();
     assert_eq!(same.to_bytes().unwrap(), base.to_bytes().unwrap());
     let file = apply(&base, &[set(P, &[("pageBreakBefore", "false")])]);
-    assert!(file.get(FIRST).is_err());
+    // Clearing the explicit property keeps the master page's transition.
+    check(&file, P, &[("pageBreakBefore", "false")]);
+    check(&file, FIRST, &[("breakType", "page")]);
     check(&file, "/body/p[2]/break[1]", &[("breakType", "page")]);
     assert!(
         String::from_utf8(file.to_bytes().unwrap())
@@ -175,7 +177,7 @@ fn legacy_opposite_breaks_keep_writers_last_boundary() {
 
 #[test]
 fn implicit_breaks_and_restarts_are_visible() {
-    for extra in ["", r#"fo:break-before="page""#] {
+    for extra in ["", r#"fo:break-before="page""#, r#"fo:break-before="auto""#] {
         let file = document(
             &format!(
                 r#"<style:style style:name="First" style:family="paragraph" style:master-page-name="First_20_Page"><style:paragraph-properties style:page-number="5" {extra}/></style:style>"#
@@ -189,6 +191,13 @@ fn implicit_breaks_and_restarts_are_visible() {
                 .iter()
                 .any(|w| w.to_string().contains("page number"))
         );
+        if extra.contains("auto") {
+            let props = dump.items()[2].props.as_ref().unwrap();
+            assert_eq!(
+                props.get(litchi_ops::Key::wire("pageBreakBefore")),
+                Some(&litchi_ops::PropValue::Bool(false))
+            );
+        }
         let rebuilt = apply(&create(FileFormat::Odt).unwrap(), dump.items());
         check(&rebuilt, "/body/p[2]/break[1]", &[("breakType", "page")]);
     }
