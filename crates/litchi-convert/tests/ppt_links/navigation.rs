@@ -184,3 +184,36 @@ fn document_summary_lists_live_destinations() {
     assert!(cache.iter().any(|link| link.location() == "258,3,Slide 3"));
     assert!(cache.iter().any(|link| link.location() == "-1,-1,FIRST"));
 }
+
+#[test]
+fn plain_text_box_retains_main_geometry() {
+    let (deck, _) = reopen(&binary("fraction").output);
+    let x = deck.slides[0].shapes[0].xfrm.unwrap();
+    assert_eq!(
+        (x.x, x.y, x.cx, x.cy),
+        (16 * 12700, 28 * 12700, 630 * 12700, 26 * 12700)
+    );
+}
+
+#[test]
+fn link_free_box_keeps_its_name_description_visibility_and_transform() {
+    let mut box_shape = Shape::new(2, ShapeKind::Shape { text_box: true });
+    box_shape.text = Some(TextBody::plain("Unlinked"));
+    box_shape.name = Some("Card".to_owned());
+    box_shape.description = Some("Card description".to_owned());
+    box_shape.hidden = true;
+    box_shape.xfrm = Some(Xfrm {
+        cx: 1270000,
+        cy: 635000,
+        flip_v: true,
+        rotation: 180 * 60000,
+        ..Default::default()
+    });
+    let shapes = round_trip(&source(vec![box_shape]));
+    assert_eq!(shapes[0].name.as_deref(), Some("Card"));
+    assert_eq!(shapes[0].description.as_deref(), Some("Card description"));
+    assert!(shapes[0].hidden);
+    let bounds = shapes[0].xfrm.unwrap();
+    assert!(bounds.flip_v);
+    assert_eq!(bounds.rotation, 180 * 60000);
+}

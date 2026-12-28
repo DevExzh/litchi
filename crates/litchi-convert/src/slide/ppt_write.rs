@@ -1319,6 +1319,24 @@ impl Writer<'_, '_, '_> {
             flip_v: xfrm.flip_v,
             ..ShapeProperties::default()
         };
+        // The rich-text box builder rounds the origin and size independently
+        // in points, before the two edges are encoded in master units.
+        if matches!(shape.kind, ShapeKind::Shape { text_box: true })
+            && shape.text.is_some()
+            && matches!(
+                location,
+                Location::Shape {
+                    container: ShapeContainer::Slide(_),
+                    ..
+                }
+            )
+        {
+            use litchi_core::unit::pt_to_emu_i32;
+            properties.x = pt_to_emu_i32(emu_to_points(xfrm.x));
+            properties.y = pt_to_emu_i32(emu_to_points(xfrm.y));
+            properties.width = pt_to_emu_i32(emu_to_points(xfrm.cx).max(1));
+            properties.height = pt_to_emu_i32(emu_to_points(xfrm.cy).max(1));
+        }
         let mut options = ShapeOptions::new();
         options.name.clone_from(&shape.name);
         options.description.clone_from(&shape.description);
@@ -1886,7 +1904,7 @@ fn clamp32(value: i64) -> i32 {
 }
 
 fn emu_to_points(value: i64) -> i32 {
-    clamp32((value + 6350).div_euclid(12_700))
+    clamp32(value.saturating_add(6350).div_euclid(12_700))
 }
 
 fn bmp_to_dib(bytes: &[u8]) -> Option<Vec<u8>> {
