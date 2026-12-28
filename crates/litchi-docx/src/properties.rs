@@ -85,13 +85,14 @@
 //! Not covered: `OfficeCLI`'s read-only `effective.*` keys (they need style
 //! resolution), three-dimensional text and OpenType features (read by
 //! [`crate::Run::effects`] and [`crate::Run::open_type`]), East Asian layout,
-//! run `w:fitText`, paragraph frames, paragraph conditional-formatting stamps
+//! run `w:fitText`, paragraph conditional-formatting stamps
 //! (`w:cnfStyle`), the paragraph `w:divId` (read by
 //! [`crate::Paragraph::division_id`]), floating-table positioning, and
 //! revision attribution.
 
 mod conditional;
 mod edit;
+mod frame;
 mod paragraph;
 mod run;
 mod scan;
@@ -110,6 +111,7 @@ use quick_xml::events::BytesStart;
 
 pub use conditional::ConditionalStyle;
 pub use edit::{TableLayoutUpdate, TablePropertyUpdate, validate_attribute_size};
+pub use frame::{DropCap, FrameAnchor, FrameWrap, ParagraphFrame};
 pub use paragraph::{
     Indentation, Justification, Numbering, Paragraph, ParagraphBorders, TabKind, TabLeader,
     TabStop, TextAlignment, TextDirection, TextboxTightWrap,

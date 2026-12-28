@@ -12,11 +12,12 @@ use crate::paragraph::{LineSpacingRule, ParagraphSpacing};
 /// The paragraph-property elements this reader types, in schema order. A
 /// property's position here is its bit in
 /// [`Paragraph::invalid_properties`].
-const ELEMENTS: [&str; 31] = [
+const ELEMENTS: [&str; 32] = [
     "pStyle",
     "keepNext",
     "keepLines",
     "pageBreakBefore",
+    "framePr",
     "widowControl",
     "numPr",
     "suppressLineNumbers",
@@ -348,6 +349,8 @@ pub struct Paragraph {
     pub keep_lines: Option<bool>,
     /// `w:pageBreakBefore`
     pub page_break_before: Option<bool>,
+    /// `w:framePr`: a floating paragraph or dropped initial.
+    pub frame: Option<Box<super::ParagraphFrame>>,
     /// `w:widowControl`
     pub widow_control: Option<bool>,
     /// `w:numPr`
@@ -548,6 +551,10 @@ impl Reader {
                 valid
             },
             _ if repeated => true,
+            b"framePr" => {
+                paragraph.frame = Some(super::ParagraphFrame::read(context, element)?);
+                true
+            },
             b"pStyle" => {
                 let [value] = collect(context, element, [b"val"])?;
                 value

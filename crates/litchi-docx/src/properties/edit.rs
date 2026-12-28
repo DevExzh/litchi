@@ -34,6 +34,7 @@
 mod cell;
 mod conditional;
 use conditional::conditional;
+mod frame;
 mod layout;
 mod row;
 
@@ -1221,6 +1222,7 @@ fn paragraph_changes(
         current.page_break_before,
         target.page_break_before,
     );
+    frame::changes(&mut changes, &current.frame, &target.frame)?;
     toggle(
         &mut changes,
         "widowControl",
@@ -1971,7 +1973,10 @@ fn edit_container(
                 });
             },
             (Some(node), None) => {
-                if container.is("trPr") || container.is("tcPr") || change.local == "shd" {
+                if container.is("trPr")
+                    || container.is("tcPr")
+                    || matches!(change.local, "shd" | "framePr")
+                {
                     row::check_clear(context, node, change.local)?;
                 }
                 if let Err(error) = removable(node, change.holds) {
