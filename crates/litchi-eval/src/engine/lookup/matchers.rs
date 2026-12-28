@@ -3,8 +3,8 @@ use litchi_core::sheet::{CellValue, Result};
 
 use super::super::{EvalCtx, evaluate_expression};
 use super::helpers::{
-    Mode, exact_matcher, flatten_lookup_array, is_1d, mode_argument, name_error, not_available,
-    value_error,
+    Mode, exact_matcher, flatten_lookup_array, is_1d, legacy_key, mode_argument, name_error,
+    not_available, value_error,
 };
 use super::vector::approximate_match;
 
@@ -19,28 +19,41 @@ pub(crate) fn eval_match(
         ));
     }
 
-    let lookup_val = evaluate_expression(ctx, current_sheet, &args[0])?;
+    let lookup_val = legacy_key(evaluate_expression(ctx, current_sheet, &args[0])?);
     let Some(lookup_array) = flatten_lookup_array(ctx, current_sheet, &args[1])? else {
         return Ok(name_error());
     };
 
+    if let CellValue::Error(_) = lookup_val {
+        return Ok(lookup_val);
+    }
     if !is_1d(&lookup_array) {
         return Ok(not_available());
     }
 
-    let match_type = match mode_argument(ctx, current_sheet, args.get(2), 1, &[-1, 0, 1])? {
-        Mode::Valid(mode) => mode,
-        Mode::Invalid(error) => return Ok(error),
+    let match_type = if let Some(expr) = args.get(2) {
+        let (value, referenced) =
+            super::super::origin::evaluate_with_origin(ctx, current_sheet, expr)?;
+        if matches!(value, CellValue::Error(_)) {
+            return Ok(if referenced {
+                CellValue::Error("#REF!".into())
+            } else {
+                value
+            });
+        }
+        let Some(n) = super::super::bin_op::arithmetic(&value, ctx.into())? else {
+            return Ok(value_error());
+        };
+        n
+    } else {
+        1.0
     };
-    if let CellValue::Error(_) = lookup_val {
-        return Ok(lookup_val);
-    }
 
     let values = &lookup_array.values;
-    let position = if match_type == 0 {
+    let position = if match_type == 0.0 {
         values.iter().position(exact_matcher(&lookup_val, true))
     } else {
-        approximate_match(&lookup_val, values, 1, match_type == -1)
+        approximate_match(&lookup_val, values, 1, match_type < 0.0)
     };
     if let Some(idx) = position {
         Ok(CellValue::Int((idx + 1) as i64))
