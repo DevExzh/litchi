@@ -1351,7 +1351,7 @@ crate::registry::registry! {
     paragraph("contextualSpacing", "contextualSpacing", S::ParagraphContextualSpacing),
     paragraph("numId", "numId", S::ParagraphNumId),
     paragraph("numLevel", "numLevel", S::ParagraphNumLevel),
-    }
+    } aliases { "shd" => "shading" }
 }
 
 // `/styles`: the number of styles.

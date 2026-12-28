@@ -149,13 +149,24 @@ pub(crate) fn pseudo_keys(canonical: &str) -> impl Iterator<Item = &'static str>
 /// `font.bold`), with the key each one reads: what `capabilities()` reports
 /// as the element's predicate aliases.
 pub(crate) fn key_aliases(
+    format: FileFormat,
     family: Family,
     canonical: &'static str,
 ) -> impl Iterator<Item = (&'static str, &'static str)> + Clone {
+    let word: &[crate::registry::PropAlias] = match (format, canonical) {
+        #[cfg(feature = "docx")]
+        (FileFormat::Docx, "tc") => crate::format::docx::CELL_ALIASES,
+        #[cfg(feature = "docx")]
+        (FileFormat::Docx, "r") => crate::format::docx::RUN_ALIASES,
+        #[cfg(feature = "docx")]
+        (FileFormat::Docx, "style") => crate::format::docx::STYLE_ALIASES,
+        _ => &[],
+    };
     KEY_ALIASES
         .iter()
         .filter(move |(owner, element, _, _)| *owner == family && *element == canonical)
         .map(|(_, _, alias, key)| (*alias, *key))
+        .chain(word.iter().map(|a| (a.alias, a.name)))
 }
 
 /// Native-key admission shared by query compilation and capability reporting.
@@ -1032,15 +1043,9 @@ impl<'q> Compiler<'q> {
             ));
         }
         let declared = find_prop(spec.props, name).or_else(|| {
-            let canonical = spec.kind;
-            KEY_ALIASES
-                .iter()
-                .find(|(family, element, alias, _)| {
-                    *family == self.tables.vocabulary.family
-                        && *element == canonical
-                        && alias.eq_ignore_ascii_case(name)
-                })
-                .and_then(|(_, _, _, key)| find_prop(spec.props, key))
+            key_aliases(self.tables.format, self.tables.vocabulary.family, spec.kind)
+                .find(|(alias, _)| alias.eq_ignore_ascii_case(name))
+                .and_then(|(_, key)| find_prop(spec.props, key))
         });
         if let Some((index, prop)) = declared {
             return Ok((

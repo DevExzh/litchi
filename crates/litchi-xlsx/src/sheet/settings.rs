@@ -7,6 +7,7 @@ use litchi_sheet::{Cell, Rect, view::Scale};
 use quick_xml::events::Event;
 use std::ops::Range;
 
+mod page;
 pub(crate) mod print;
 mod table_name;
 mod tables;
@@ -517,7 +518,16 @@ fn set_child(
         out.extend(format!("</{root}>").bytes());
         return Ok(out);
     }
-    Ok(splice(xml, opening..opening, &replacement))
+    // The page setup properties follow the tab colour and outline.
+    let at = if name == "pageSetUpPr" {
+        child(xml, "extLst")?
+            .map(|e| e.whole.start)
+            .or_else(|| xml.iter().rposition(|&b| b == b'<'))
+            .ok_or_else(|| invalid("missing sheetPr end tag"))?
+    } else {
+        opening
+    };
+    Ok(splice(xml, at..at, &replacement))
 }
 
 fn edit_sheet(xml: &[u8], change: &Change) -> Result<Vec<u8>> {

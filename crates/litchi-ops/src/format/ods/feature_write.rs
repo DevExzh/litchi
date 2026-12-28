@@ -13,6 +13,8 @@
 //! (`[.A1]`). Drawings are placed on the sheet in lengths (`2cm`,
 //! `914400emu`) or anchored to cells.
 
+mod admission;
+use admission::indexed;
 mod drawings;
 mod placement;
 pub(super) use drawings::drawing_plan;
@@ -122,6 +124,7 @@ pub(super) enum Arg {
 }
 
 impl Arg {
+    #[inline(never)]
     fn of(scalar: Option<Scalar<'_>>) -> Self {
         match scalar {
             None => Self::Null,
@@ -135,6 +138,7 @@ impl Arg {
         }
     }
 
+    #[inline(never)]
     pub(super) fn text(&self) -> Option<String> {
         match self {
             Self::Null => None,
@@ -163,6 +167,24 @@ impl Arg {
     }
 }
 
+// Share the error construction across all setter types.
+#[cold]
+#[inline(never)]
+fn property_error(err: Error, name: &str) -> Error {
+    err.with_format(FileFormat::Ods)
+        .with_property_wire(name.to_owned())
+}
+
+#[cold]
+#[inline(never)]
+fn duplicate_property(name: &'static str) -> Error {
+    error(
+        Code::InvalidArgument,
+        "a property was assigned more than once",
+    )
+    .with_property_wire(name)
+}
+
 /// Admit `props` through `table` for `operation`: each property once.
 #[inline(never)]
 fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
@@ -172,11 +194,9 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
 ) -> Result<Vec<(S, &'static str, Arg)>> {
     let mut admitted: Vec<(S, &'static str, Arg)> = Vec::with_capacity(props.len());
     for (key, value) in props.iter() {
-        let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
-            error
-                .with_format(FileFormat::Ods)
-                .with_property_wire(key.as_str().to_owned())
-        })?;
+        let (_, entry) = table
+            .resolve(key.as_str())
+            .map_err(|err| property_error(err, key.as_str()))?;
         let name = entry.spec.name;
         let (setter, arg) = entry
             .prepare(operation, value, |setter, scalar| {
@@ -184,11 +204,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
             })
             .map_err(|error| error.with_format(FileFormat::Ods))?;
         if admitted.iter().any(|(held, _, _)| *held == setter) {
-            return Err(error(
-                Code::InvalidArgument,
-                "a property was assigned more than once",
-            )
-            .with_property_wire(name));
+            return Err(duplicate_property(name));
         }
         admitted.push((setter, name, arg));
     }
@@ -539,7 +555,7 @@ fn link_request(
     let mut href = None;
     let mut display = None;
     let mut tooltip = None;
-    for (key, key_name, arg) in admit(&features::HYPERLINK_TABLE, operation, props)? {
+    for (key, key_name, arg) in indexed(&features::HYPERLINK_TABLE, operation, props)? {
         match key {
             HyperlinkKey::Ref => {
                 let value = arg.text().unwrap_or_default();
@@ -801,84 +817,80 @@ struct CfType {
     below: bool,
 }
 
+// The first spelling is the element word when OfficeCLI accepts the
+// kind directly. The other spellings are aliases of the type property.
+static RULE_TYPES: &[(&str, CfKind)] = &[
+    ("cellIs highlight", CfKind::CellIs),
+    ("formulaCF formula expression", CfKind::Formula),
+    ("colorScale", CfKind::ColorScale),
+    ("dataBar", CfKind::DataBar),
+    ("iconSet", CfKind::IconSet),
+    (
+        "topN top10 top topPercent bottom bottomN bottomPercent",
+        CfKind::TopN,
+    ),
+    ("aboveAverage belowAverage", CfKind::AboveAverage),
+    ("duplicateValues", CfKind::DuplicateValues),
+    ("uniqueValues", CfKind::UniqueValues),
+    ("containsText contains", CfKind::Text(0)),
+    ("dateOccurring timePeriod", CfKind::TimePeriod),
+    ("notContainsText notContains", CfKind::Text(1)),
+    ("beginsWith", CfKind::Text(2)),
+    ("endsWith", CfKind::Text(3)),
+    ("containsBlanks", CfKind::ContainsBlanks),
+    ("notContainsBlanks", CfKind::NotContainsBlanks),
+    ("containsErrors", CfKind::ContainsErrors),
+    ("notContainsErrors", CfKind::NotContainsErrors),
+];
+
+#[inline(never)]
+fn accepts(names: &str, value: &str) -> bool {
+    names.split(' ').any(|s| s.eq_ignore_ascii_case(value))
+}
+
 fn cf_type(value: &str) -> Option<CfType> {
-    let plain = |kind| CfType {
+    let value = value.trim();
+    let &(_, kind) = RULE_TYPES.iter().find(|(names, _)| accepts(names, value))?;
+    Some(CfType {
         kind,
-        percent: false,
-        bottom: false,
-        below: false,
-    };
-    Some(match value.trim().to_ascii_lowercase().as_str() {
-        "cellis" | "highlight" => plain(CfKind::CellIs),
-        "formula" | "expression" | "formulacf" => plain(CfKind::Formula),
-        "colorscale" => plain(CfKind::ColorScale),
-        "databar" => plain(CfKind::DataBar),
-        "iconset" => plain(CfKind::IconSet),
-        "top10" | "top" | "topn" => plain(CfKind::TopN),
-        "toppercent" => CfType {
-            percent: true,
-            ..plain(CfKind::TopN)
-        },
-        "bottom" | "bottomn" => CfType {
-            bottom: true,
-            ..plain(CfKind::TopN)
-        },
-        "bottompercent" => CfType {
-            percent: true,
-            bottom: true,
-            ..plain(CfKind::TopN)
-        },
-        "aboveaverage" => plain(CfKind::AboveAverage),
-        "belowaverage" => CfType {
-            below: true,
-            ..plain(CfKind::AboveAverage)
-        },
-        "duplicatevalues" => plain(CfKind::DuplicateValues),
-        "uniquevalues" => plain(CfKind::UniqueValues),
-        "containstext" | "contains" => plain(CfKind::Text(0)),
-        "notcontains" | "notcontainstext" => plain(CfKind::Text(1)),
-        "beginswith" => plain(CfKind::Text(2)),
-        "endswith" => plain(CfKind::Text(3)),
-        "containsblanks" => plain(CfKind::ContainsBlanks),
-        "notcontainsblanks" => plain(CfKind::NotContainsBlanks),
-        "containserrors" => plain(CfKind::ContainsErrors),
-        "notcontainserrors" => plain(CfKind::NotContainsErrors),
-        "dateoccurring" | "timeperiod" => plain(CfKind::TimePeriod),
-        _ => return None,
+        percent: accepts("topPercent bottomPercent", value),
+        bottom: accepts("bottom bottomN bottomPercent", value),
+        below: value.eq_ignore_ascii_case("belowAverage"),
     })
 }
 
-/// The CF element words OfficeCLI adds directly (`--type databar`).
+/// The CF element words OfficeCLI adds directly.
+#[cold]
 pub(super) fn cf_element(name: &str) -> Option<&'static str> {
-    Some(match name.to_ascii_lowercase().as_str() {
-        "cf" | "conditionalformatting" | "cfextended" => "",
-        "databar" => "dataBar",
-        "colorscale" => "colorScale",
-        "iconset" => "iconSet",
-        "formulacf" => "formula",
-        "cellis" => "cellIs",
-        "topn" => "top10",
-        "aboveaverage" => "aboveAverage",
-        "duplicatevalues" => "duplicateValues",
-        "uniquevalues" => "uniqueValues",
-        "containstext" => "containsText",
-        "dateoccurring" => "dateOccurring",
-        _ => return None,
-    })
+    if accepts("cf conditionalFormatting cfExtended", name) {
+        return Some("");
+    }
+    element_word(&RULE_TYPES[..11], name)
+}
+
+#[inline(never)]
+fn element_word(kinds: &[(&'static str, CfKind)], name: &str) -> Option<&'static str> {
+    kinds
+        .iter()
+        .map(|(names, _)| names.split_once(' ').map_or(*names, |p| p.0))
+        .find(|word| word.eq_ignore_ascii_case(name))
 }
 
 fn cf_operator(key: &'static str, value: &str) -> Result<usize> {
-    Ok(match value.trim().to_ascii_lowercase().as_str() {
-        "between" => 0,
-        "notbetween" => 1,
-        "equal" | "eq" | "=" | "==" => 2,
-        "notequal" | "ne" | "!=" | "<>" => 3,
-        "greaterthan" | "gt" | ">" => 4,
-        "lessthan" | "lt" | "<" => 5,
-        "greaterthanorequal" | "gte" | "ge" | ">=" => 6,
-        "lessthanorequal" | "lte" | "le" | "<=" => 7,
-        _ => return Err(invalid(key, "the operator is not a cellIs comparison")),
-    })
+    static ALIASES: &[&str] = &[
+        "between",
+        "notBetween",
+        "equal eq = ==",
+        "notEqual ne != <>",
+        "greaterThan gt >",
+        "lessThan lt <",
+        "greaterThanOrEqual gte ge >=",
+        "lessThanOrEqual lte le <=",
+    ];
+    ALIASES
+        .iter()
+        .position(|names| accepts(names, value.trim()))
+        .ok_or_else(|| invalid(key, "the operator is not a cellIs comparison"))
 }
 
 /// A threshold: its entry type and value (OpenFormula for a formula).
@@ -981,9 +993,10 @@ fn merge_style(target: &mut FormatStyle, change: &FormatStyle) {
     }
 }
 
+#[cold]
 fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
     let mut request = CfRequest::default();
-    for (key, name, arg) in admit(&features::CF_TABLE, operation, props)? {
+    for (key, name, arg) in indexed(&features::CF_TABLE, operation, props)? {
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color(name, &arg, ColorContext::Spreadsheet);
         match key {
@@ -1164,12 +1177,13 @@ impl CfState {
     }
 
     /// Apply a request; `fresh` fills the defaults a new rule needs.
+    #[cold]
     fn apply(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
         if let Some(operator) = request.operator {
             self.operator = operator;
         }
         if request.value.is_some() || request.value2.is_some() {
-            let mut values = self.values.clone();
+            let values = &mut self.values;
             values.resize(2, String::new());
             if let Some(value) = &request.value {
                 values[0].clone_from(value);
@@ -1177,10 +1191,7 @@ impl CfState {
             if let Some(value) = &request.value2 {
                 values[1].clone_from(value);
             }
-            self.values = values
-                .into_iter()
-                .filter(|value| !value.is_empty())
-                .collect();
+            values.retain(|value| !value.is_empty());
         }
         if request.formula.is_some() {
             self.formula.clone_from(&request.formula);
@@ -1215,8 +1226,8 @@ impl CfState {
     }
 
     fn apply_scale(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
-        let mut entries = match (&self.graphic, fresh) {
-            (Some(cf::Rule::ColorScale(scale)), false) => scale.entries.clone(),
+        let mut entries = match (self.graphic.take(), fresh) {
+            (Some(cf::Rule::ColorScale(scale)), false) => scale.entries,
             _ => vec![
                 cf::ColorScaleEntry::new(EntryType::Minimum, "0", "#f8696b"),
                 cf::ColorScaleEntry::new(EntryType::Maximum, "0", "#63be7b"),
@@ -1269,8 +1280,8 @@ impl CfState {
     }
 
     fn apply_bar(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
-        let mut bar = match (&self.graphic, fresh) {
-            (Some(cf::Rule::DataBar(bar)), false) => bar.clone(),
+        let mut bar = match (self.graphic.take(), fresh) {
+            (Some(cf::Rule::DataBar(bar)), false) => bar,
             _ => cf::DataBar::new(vec![
                 cf::DataBarEntry::new(EntryType::AutomaticMinimum, "0"),
                 cf::DataBarEntry::new(EntryType::AutomaticMaximum, "0"),
@@ -1319,8 +1330,8 @@ impl CfState {
     }
 
     fn apply_icons(&mut self, request: &CfRequest, fresh: bool) -> Result<()> {
-        let mut icons = match (&self.graphic, fresh) {
-            (Some(cf::Rule::IconSet(icons)), false) => icons.clone(),
+        let mut icons = match (self.graphic.take(), fresh) {
+            (Some(cf::Rule::IconSet(icons)), false) => icons,
             _ => icon_set(cf::IconSetType::ThreeTrafficLights1),
         };
         if let Some(kind) = request.iconset {
@@ -1336,7 +1347,8 @@ impl CfState {
     }
 
     /// The leaf format over `ranges` of `sheet`.
-    fn format(&self, sheet: &str, ranges: &[Rect]) -> Result<cf::Format> {
+    #[cold]
+    fn format(self, sheet: &str, ranges: &[Rect]) -> Result<cf::Format> {
         let addresses: Vec<String> = ranges.iter().map(|rect| address(sheet, *rect)).collect();
         let cells = || ranges.iter().map(|rect| (rect.0, rect.1));
         let base = litchi_sheet::formula::rule_origin(cells())
@@ -1433,7 +1445,6 @@ impl CfState {
             },
             CfKind::ColorScale | CfKind::DataBar | CfKind::IconSet => self
                 .graphic
-                .clone()
                 .ok_or_else(|| error(Code::InternalError, "the graphic rule is missing"))?,
         };
         cf::Format::new(addresses, vec![rule]).map_err(|error| leaf(error, Code::InvalidValue))
@@ -1452,6 +1463,7 @@ fn icon_set(kind: cf::IconSetType) -> cf::IconSet {
     cf::IconSet::new(kind, entries)
 }
 
+#[cold]
 fn add_cf(
     file: &Ods,
     parent: &Parent,
@@ -1459,6 +1471,25 @@ fn add_cf(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
+    let name = sheet_name(file, parent.sheet)?;
+    let (format, style) = new_cf(&name, parent.reference, implied, props)?;
+    let mut index = 0;
+    let commit = publish(file, limits, |edit| {
+        index = edit
+            .add_sheet_format(&name, &format, &style)
+            .map_err(native)?;
+        Ok(())
+    })?;
+    Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
+}
+
+#[cold]
+pub(super) fn new_cf(
+    name: &str,
+    reference: Option<Rect>,
+    implied: Option<&'static str>,
+    props: &Props<'_>,
+) -> Result<(cf::Format, FormatStyle)> {
     let mut request = cf_request(Operation::Add, props)?;
     let kind = match (
         request.kind.take(),
@@ -1475,7 +1506,7 @@ fn add_cf(
     };
     let ranges = match request.ranges.take() {
         Some(ranges) => ranges,
-        None => vec![parent.reference.unwrap_or((0, 0, 9, 0))],
+        None => vec![reference.unwrap_or((0, 0, 9, 0))],
     };
     let mut state = CfState::fresh(&kind);
     state.apply(&request, true)?;
@@ -1485,18 +1516,10 @@ fn add_cf(
             "a color scale, data bar or icon set takes no formatting",
         ));
     }
-    let name = sheet_name(file, parent.sheet)?;
-    let format = state.format(&name, &ranges)?;
-    let mut index = 0;
-    let commit = publish(file, limits, |edit| {
-        index = edit
-            .add_sheet_format(&name, &format, &request.style)
-            .map_err(native)?;
-        Ok(())
-    })?;
-    Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
+    Ok((state.format(name, &ranges)?, request.style))
 }
 
+#[cold]
 fn set_cf(
     file: &Ods,
     sheet: u32,
@@ -1538,26 +1561,20 @@ fn set_cf(
     let held = features::rectangles(&current.format.target_range_addresses);
     let ranges = request.ranges.as_ref().unwrap_or(&held);
     let name = sheet_name(file, sheet)?;
-    let mut format = state.format(&name, ranges)?;
+    let format = state.format(&name, ranges)?;
     // A rule the request leaves alone keeps its spelling and its base cell.
-    let markup = |format: &cf::Format| {
-        let mut markup = String::new();
-        cf::write_conditional_formats(&mut markup, std::slice::from_ref(format)).ok()?;
-        Some(markup)
-    };
     let kept = *ranges == held
         && CfState::of(current)
-            .and_then(|before| markup(&before.format(&name, ranges).ok()?))
-            .is_some_and(|before| markup(&format) == Some(before));
-    if kept {
-        format = current.format.clone();
-    }
+            .and_then(|before| before.format(&name, ranges).ok())
+            .as_ref()
+            == Some(&format);
+    let format = if kept { &current.format } else { &format };
     let index = feature.index as usize;
     publish(file, limits, |edit| {
         if kept && style == current.style {
-            return Ok(());
+            return edit.reconcile_sheet_maps(&name).map_err(native);
         }
-        edit.set_sheet_format(&name, index, &format, &style)
+        edit.set_sheet_format(&name, index, format, &style)
             .map_err(native)
     })
 }
@@ -1637,7 +1654,7 @@ impl DvState {
     }
 
     fn apply(&mut self, props: &Props<'_>, operation: Operation) -> Result<()> {
-        for (key, name, arg) in admit(&features::VALIDATION_TABLE, operation, props)? {
+        for (key, name, arg) in indexed(&features::VALIDATION_TABLE, operation, props)? {
             let text = || arg.text().unwrap_or_default();
             match key {
                 ValidationKey::Type => {
@@ -1921,7 +1938,7 @@ fn add_autofilter(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let mut range = parent.reference;
-    for (key, name, arg) in admit(&features::AUTOFILTER_TABLE, Operation::Add, props)? {
+    for (key, name, arg) in indexed(&features::AUTOFILTER_TABLE, Operation::Add, props)? {
         if key == AutofilterKey::Range {
             range = Some(filter_range(name, &arg.text().unwrap_or_default())?);
         }
@@ -1949,7 +1966,7 @@ fn set_autofilter(
         ));
     };
     let mut range = current.range;
-    for (key, name, arg) in admit(&features::AUTOFILTER_TABLE, Operation::Set, props)? {
+    for (key, name, arg) in indexed(&features::AUTOFILTER_TABLE, Operation::Set, props)? {
         if key == AutofilterKey::Range {
             range = filter_range(name, &arg.text().unwrap_or_default())?;
         }
@@ -2023,9 +2040,9 @@ fn break_spec(
 ) -> Result<u32> {
     let mut index = current;
     let admitted = if kind == Kind::RowBreak {
-        admit(&features::ROW_BREAK_TABLE, operation, props)?
+        indexed(&features::ROW_BREAK_TABLE, operation, props)?
     } else {
-        admit(&features::COL_BREAK_TABLE, operation, props)?
+        indexed(&features::COL_BREAK_TABLE, operation, props)?
     };
     for (key, name, arg) in admitted {
         match key {

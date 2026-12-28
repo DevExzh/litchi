@@ -2814,13 +2814,13 @@
         "width": {
           "type": "length",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "height": {
           "type": "length",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "zorder": {
