@@ -13,6 +13,7 @@ pub mod drawing;
 
 /// Format-neutral formula expression tree.
 pub mod formula;
+pub mod grid;
 /// Excel defined-name identities and formula binding.
 pub mod names;
 /// Legacy note anchors shared by the Excel formats.

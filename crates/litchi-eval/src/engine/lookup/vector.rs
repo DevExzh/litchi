@@ -339,6 +339,17 @@ mod tests {
             CellValue::Error(e) => assert_eq!(e, "#DIV/0!"),
             _ => panic!("Expected #DIV/0!, got {:?}", result),
         }
+        // An error in place of the vector, but not one inside it.
+        let error = CellValue::Error("#REF!".to_string());
+        engine.add_range("Sheet1", 5, 1, 5, 1, vec![error.clone()]);
+        for (vector, want) in [
+            (Expr::Literal(error), "#REF!"),
+            (range_expr("Sheet1", 5, 1, 5, 1), "#N/A"),
+        ] {
+            let args = vec![Expr::Literal(CellValue::Int(1)), vector];
+            let result = eval_lookup(ctx, "Sheet1", &args).unwrap();
+            assert_eq!(result, CellValue::Error(want.to_string()));
+        }
     }
 
     #[test]

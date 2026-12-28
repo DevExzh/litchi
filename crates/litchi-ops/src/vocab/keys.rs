@@ -3197,6 +3197,10 @@ pub mod cell {
     /// `protection.locked` (bool), scoped to the `cell` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const LOCKED: PropKey<bool> = PropKey::new("protection.locked");
+
+    /// `shading.val` (string, read only), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const VAL: PropKey<Text> = PropKey::new("shading.val");
 }
 
 /// The `chart.*` properties.
@@ -3879,7 +3883,7 @@ pub mod column {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `column` element.
-    /// Declared by odb, xls, xlsx.
+    /// Declared by odb, xls, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `numberformat` (string), scoped to the `column` element.
@@ -9740,7 +9744,7 @@ pub mod row {
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
     /// `cols` (int), scoped to the `row` element.
-    /// Declared by docx, rtf, xls, xlsx.
+    /// Declared by docx, rtf, xls, xlsb, xlsx.
     pub const COLS: PropKey<i64> = PropKey::new("cols");
 
     /// `customHeight` (bool, read only), scoped to the `row` element.
@@ -11022,7 +11026,7 @@ pub mod series9 {
 pub mod shading {
     use super::*;
 
-    /// `shading.color` (color): paragraph, run in doc, docx.
+    /// `shading.color` (color): cell, paragraph, run in doc, docx.
     pub const COLOR: PropKey<Color> = PropKey::new("shading.color");
 
     /// `shading.fill` (color): heading, paragraph, run in doc, docx, odm, odt, oth.
@@ -11034,7 +11038,7 @@ pub mod shading {
     /// `shading.pattern` (int): paragraph in doc, docx.
     pub const PATTERN: PropKey<i64> = PropKey::new("shading.pattern");
 
-    /// `shading.val` (string): paragraph, run in doc, docx.
+    /// `shading.val` (string): cell, paragraph, run in doc, docx.
     pub const VAL: PropKey<Text> = PropKey::new("shading.val");
 }
 

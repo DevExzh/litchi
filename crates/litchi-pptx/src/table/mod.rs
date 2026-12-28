@@ -2,6 +2,7 @@
 
 pub(crate) mod border;
 mod layout;
+mod merge;
 pub use border::{CellBorder, CellEdge};
 pub use layout::Layout;
 
@@ -13,6 +14,13 @@ pub mod shape;
 pub use shape::{Cell, CellProperties, CellTextIndex, Properties, Row, Table};
 
 pub mod style;
+
+/// The seed-text keys of a new row.
+#[doc(hidden)]
+pub static ROW_CELL_KEYS: [&str; 20] = [
+    "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15",
+    "c16", "c17", "c18", "c19", "c20",
+];
 
 /// Structural positions inside the selected graphic frame or a borrowed table/row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,6 +59,7 @@ impl GridNode {
 }
 
 /// Semantic merge attributes shared by table edit admission and grid surgery.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Merge {
     pub(crate) grid_span: u32,
     pub(crate) row_span: u32,

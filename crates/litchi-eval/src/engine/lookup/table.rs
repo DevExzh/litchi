@@ -230,6 +230,13 @@ mod tests {
         ];
         let result = eval_vlookup(ctx, "Sheet1", &args).unwrap();
         assert_eq!(result, CellValue::Error("#REF!".into()));
+        let missing = [
+            num_expr(0.0),
+            range_expr("Sheet1", 1, 1, 1, 2),
+            num_expr(5.0),
+        ];
+        let result = eval_vlookup(ctx, "Sheet1", &missing).unwrap();
+        assert_eq!(result, CellValue::Error("#N/A".into()));
     }
 
     #[test]
