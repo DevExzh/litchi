@@ -130,3 +130,84 @@ fn scalar_array_and_conflicts() {
         assert!(book.set("/Sheet1/B1", conflict).is_err());
     }
 }
+
+#[test]
+fn uncached_followers_and_separate_batch_items_remain_protected() {
+    use litchi_ops::{BatchItem, Code};
+    let book = inputs()
+        .set(
+            "/Sheet1/B1:B2",
+            props! {Key::wire("arrayformula") => "TRANSPOSE(A1:B1)"},
+        )
+        .unwrap();
+    assert_eq!(prop(&book, "cachedValue"), None);
+    let err = book
+        .set("/Sheet1/B2", props! {Key::wire("clear") => true})
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert!(err.to_string().contains("B1:B2"));
+    assert!(book.remove("/Sheet1/B2").is_err());
+    let items = ["/Sheet1/B1", "/Sheet1/B2"].map(|path| {
+        let mut item = BatchItem::new("remove");
+        item.path = Some(path.into());
+        item
+    });
+    assert!(book.batch(items, BatchMode::Atomic).is_err());
+    let items = ["A1:A2*2", "TRANSPOSE(A1:B1)"].map(|text| {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/Sheet1/B1:B2".into());
+        item.props = Some(
+            litchi_ops::Props::from_props(props! {Key::wire("arrayformula") => text}).unwrap(),
+        );
+        item
+    });
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edited = book.batch(&items, mode).unwrap();
+        assert_eq!(prop(edited.file(), "formula"), prop(&book, "formula"));
+        assert_eq!(prop(edited.file(), "cachedValue"), None);
+    }
+}
+
+#[test]
+fn warnings_keep_independent_formatting() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchItem, Code, ItemResult};
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let book = inputs()
+        .set(
+            "/Sheet1/B1:B2",
+            props! {Key::wire("arrayformula") => "A1:A2+1"},
+        )
+        .unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some("/Sheet1/B1".into());
+    for props in [
+        props! {Key::wire("ArrayFormula") => "1", Key::wire("bold") => true},
+        props! {Key::wire("bold") => true, Key::wire("ArrayFormula") => "1"},
+    ] {
+        item.props = Some(litchi_ops::Props::from_props(props).unwrap());
+        let commit = book.apply_with(item.clone(), &warn).unwrap();
+        assert_eq!(
+            commit.value().warnings[0].property_wire(),
+            Some("ArrayFormula")
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let batch = book.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+            assert!(
+                matches!(&batch.value()[0],ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some("ArrayFormula"))
+            );
+            assert_eq!(prop(batch.file(), "font.bold").as_deref(), Some("true"));
+            assert_eq!(prop(batch.file(), "formula").as_deref(), Some("A1:A2+1"));
+        }
+    }
+    item.props = Some(
+        litchi_ops::Props::from_props(
+            props! {Key::wire("arrayformula") => "", Key::wire("bold") => true},
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        book.apply_with(item, &warn).unwrap_err().code(),
+        Code::InvalidValue
+    );
+}

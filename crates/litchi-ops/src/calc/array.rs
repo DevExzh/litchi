@@ -20,6 +20,7 @@ pub(crate) fn results(
     }
     let grid = Grid::new(file, &Options::new(), true).ok()?;
     let mut loaded = grid.load(sheet).ok()?;
+    loaded.pending_array = Some(area);
     let expr = text::parse(formula).ok()?;
     let mut project = false;
     let mut calls = false;
@@ -43,49 +44,39 @@ pub(crate) fn results(
             start.row().get() + row as u32,
             start.column().get() + col as u32,
         );
-        if n == 0 || projected {
-            let formula = if projected {
-                let mut element = expr.clone();
-                let mut valid = true;
-                element.walk_mut(&mut |e| {
-                    if let Expr::Reference(reference) = e
-                        && let Target::Area(mut first, last) = reference.target
-                    {
-                        valid &= last.row + 1 == first.row + area.rows()
-                            && last.column + 1 == first.column + area.columns();
-                        first.row += row as u32;
-                        first.column += col as u32;
-                        reference.target = Target::Cell(first);
-                    }
-                });
-                if !valid {
-                    return None;
+        let formula = if !projected && n > 0 {
+            // Never supply an old follower as a fresh input.
+            String::new()
+        } else if projected {
+            let mut element = expr.clone();
+            let mut valid = true;
+            element.walk_mut(&mut |e| {
+                if let Expr::Reference(reference) = e
+                    && let Target::Area(mut first, last) = reference.target
+                {
+                    valid &= last.row + 1 == first.row + area.rows()
+                        && last.column + 1 == first.column + area.columns();
+                    first.row += row as u32;
+                    first.column += col as u32;
+                    reference.target = Target::Cell(first);
                 }
-                text::print(&element)
-            } else {
-                normalize(formula).into_owned()
-            };
-            loaded.cells.insert(
-                (r + 1, c + 1),
-                CellValue::Formula {
-                    formula,
-                    cached_value: None,
-                    is_array: true,
-                    array_range: None,
-                },
-            );
+            });
+            if !valid {
+                return None;
+            }
+            text::print(&element)
         } else {
-            // Reading an old follower would supply a stale input.
-            loaded.cells.insert(
-                (r + 1, c + 1),
-                CellValue::Formula {
-                    formula: String::new(),
-                    cached_value: None,
-                    is_array: true,
-                    array_range: None,
-                },
-            );
-        }
+            normalize(formula).into_owned()
+        };
+        loaded.cells.insert(
+            (r + 1, c + 1),
+            CellValue::Formula {
+                formula,
+                cached_value: None,
+                is_array: true,
+                array_range: None,
+            },
+        );
     }
     grid.sheets.get(sheet)?.set(loaded).ok()?;
     let evaluator = grid.evaluator().with_array_formula_filter(scalar_inputs);
