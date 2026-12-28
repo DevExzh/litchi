@@ -1,11 +1,14 @@
 //! Publish compatible commands together. A retry always starts at the
 //! preceding successful revision and re-resolves paths in wire order.
 
+#[cfg(any(feature = "doc", feature = "pptx"))]
+use super::{Applied, BatchOp, File, admit, report_changes};
 use super::{
-    Applied, BatchItem, BatchOp, Edit, File, FileFormat, ItemResult, Options, Result,
-    TransactionError, Verb, admit, apply_item, fatal, report_changes,
+    BatchItem, BatchMode, Code, Edit, FileFormat, ItemResult, Options, Result, TransactionError,
+    Unsupported, Verb, apply_item, fatal,
 };
 
+#[cfg(any(feature = "doc", feature = "pptx"))]
 pub(super) fn starts(file: &File, _edit: &Edit, item: &BatchItem<'_>) -> bool {
     // Standalone paragraph formatting gains nothing from a second savepoint.
     // Only a dump on the blank template needs to fold its trailing settings.
@@ -16,6 +19,7 @@ pub(super) fn starts(file: &File, _edit: &Edit, item: &BatchItem<'_>) -> bool {
     candidate(file, item)
 }
 
+#[cfg(any(feature = "doc", feature = "pptx"))]
 pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
     match file {
         #[cfg(feature = "pptx")]
@@ -54,35 +58,30 @@ pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
     }
 }
 
-fn single(
+pub(super) fn single(
     format: FileFormat,
     edit: &mut Edit,
     item: &BatchItem<'_>,
-    options: &Options,
+    mode: BatchMode,
+    unsupported: Unsupported,
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
     let index = results.len();
-    let result = apply_item(
-        Some(format),
-        edit,
-        Verb::of(item),
-        item,
-        options.unsupported,
-        index,
-    );
+    let result = apply_item(Some(format), edit, Verb::of(item), item, unsupported, index);
     results.push(match result {
         Ok(done) => ItemResult::Applied(done),
-        Err(e) if fatal(&e) => return Err(e.with_item(index)),
+        Err(e) if mode == BatchMode::Atomic || fatal(&e) => return Err(e.with_item(index)),
         Err(e) => ItemResult::Failed(e.with_item(index)),
     });
     Ok(())
 }
 
-#[cfg(feature = "xlsx")]
+#[cfg(all(feature = "xlsx", any(feature = "doc", feature = "pptx")))]
 use super::xlsx::Input;
-#[cfg(not(feature = "xlsx"))]
+#[cfg(all(not(feature = "xlsx"), any(feature = "doc", feature = "pptx")))]
 type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = (usize, BatchItem<'i>)>>;
 
+#[cfg(any(feature = "doc", feature = "pptx"))]
 pub(super) fn direct<'i>(
     file: &File,
     edit: &mut Edit,
@@ -114,36 +113,39 @@ pub(super) fn direct<'i>(
             items.push(item);
         }
     }
-    results
-        .try_reserve(items.len())
-        .map_err(|source| TransactionError::Allocation { source })?;
     let format = file.format().expect("a batch candidate has a format");
     #[cfg(feature = "doc")]
-    if formatting {
-        return edit.doc_replay_formatting(&items, |edit, item| {
-            single(format, edit, item, options, results)
-        });
-    }
-    #[cfg(feature = "doc")]
-    if format == FileFormat::Doc && !*compact_doc {
-        // A binary Word save appends records to the compound file. Preserve
-        // that physical layout wherever the individual saves fit. Only a
-        // batch without a publishable result needs the compact native edit.
-        let first = results.len();
-        let attempt = edit.doc_history(|edit| {
-            for item in &items {
-                single(format, edit, item, options, results)?;
+    if format == FileFormat::Doc {
+        results
+            .try_reserve(items.len())
+            .map_err(|source| TransactionError::Allocation { source })?;
+        let Options {
+            mode, unsupported, ..
+        } = *options;
+        let first_result = results.len();
+        let mut apply = |edit: &mut Edit, item: &BatchItem<'_>| {
+            single(format, edit, item, mode, unsupported, results)
+        };
+        if formatting {
+            return edit.doc_replay_formatting(&items, apply);
+        }
+        if !*compact_doc {
+            // Preserve the physical layout of individual compound-file saves
+            // wherever their history fits. After overflow later blocks can
+            // go straight to the compact native edit.
+            let attempt = edit.doc_history(|edit| {
+                for item in &items {
+                    apply(edit, item)?;
+                }
+                Ok(())
+            });
+            match attempt {
+                Err(e) if !fatal(&e) || e.code() == Code::LimitExceeded => {
+                    *compact_doc = e.code() == Code::LimitExceeded;
+                    results.truncate(first_result)
+                },
+                other => return other,
             }
-            Ok(())
-        });
-        match attempt {
-            Err(e) if !fatal(&e) || e.code() == crate::Code::LimitExceeded => {
-                // After history overflow the batch has no ordinary saved
-                // layout to preserve. Later blocks can go straight to staging.
-                *compact_doc = e.code() == crate::Code::LimitExceeded;
-                results.truncate(first)
-            },
-            other => return other,
         }
     }
     publish(
@@ -153,7 +155,7 @@ pub(super) fn direct<'i>(
         options,
         results,
         Vec::new(),
-        &mut |edit, items, results| {
+        &mut |edit, items, options, results, _| {
             edit.isolated(|edit| {
                 for item in items {
                     stage(format, edit, item, options, results)?;
@@ -167,6 +169,7 @@ pub(super) fn direct<'i>(
     )
 }
 
+#[cfg(any(feature = "doc", feature = "pptx"))]
 fn stage(
     format: FileFormat,
     edit: &mut Edit,
@@ -174,6 +177,9 @@ fn stage(
     options: &Options,
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
+    let Options {
+        mode, unsupported, ..
+    } = *options;
     let index = results.len();
     let joined = match admit(Verb::of(item), item, Some(format)) {
         Err(error) if !fatal(&error) => {
@@ -193,8 +199,8 @@ fn stage(
                 // Planning reads the target without staging a mutation.
                 Err(error)
                     if !fatal(&error)
-                        && (options.unsupported == super::Unsupported::Refuse
-                            || error.code() != crate::Code::UnsupportedProperty
+                        && (unsupported == Unsupported::Refuse
+                            || error.code() != Code::UnsupportedProperty
                                 && super::style_warning(item, Some(format), &error).is_none()) =>
                 {
                     results.push(ItemResult::Failed(
@@ -213,8 +219,7 @@ fn stage(
         Ok(BatchOp::Add { parent, node }) => {
             if let Err(error) = node.check_doc_append()
                 && !fatal(&error)
-                && (options.unsupported == super::Unsupported::Refuse
-                    || error.code() != crate::Code::UnsupportedProperty)
+                && (unsupported == Unsupported::Refuse || error.code() != Code::UnsupportedProperty)
             {
                 results.push(ItemResult::Failed(
                     super::warnings::wire_error(item, error).with_item(index),
@@ -236,7 +241,7 @@ fn stage(
         return Ok(());
     }
     edit.flush_pending()?;
-    single(format, edit, item, options, results)
+    single(format, edit, item, mode, unsupported, results)
 }
 
 #[cfg(feature = "pptx")]
@@ -245,7 +250,7 @@ pub(super) fn shapes(
     items: &[BatchItem<'_>],
     options: &Options,
     results: &mut Vec<ItemResult>,
-    refused: Vec<crate::Error>,
+    known: Vec<Known>,
 ) -> Result<()> {
     publish(
         FileFormat::Pptx,
@@ -253,8 +258,8 @@ pub(super) fn shapes(
         items,
         options,
         results,
-        refused,
-        &mut |edit, items, results| {
+        known,
+        &mut |edit, items, _, results, _| {
             let first = results.len();
             if super::pptx::publish(edit, items, results)? == 0
                 && Verb::of(&items[0]) == Verb::Remove
@@ -268,48 +273,58 @@ pub(super) fn shapes(
     )
 }
 
-type Attempt<'a> =
-    dyn FnMut(&mut Edit, &[BatchItem<'_>], &mut Vec<ItemResult>) -> Result<usize> + 'a;
+/// A wire index and a result established before attempting publication.
+pub(super) type Known = (usize, ItemResult);
+type Attempt<'a> = dyn FnMut(&mut Edit, &[BatchItem<'_>], &Options, &mut Vec<ItemResult>, &[Known]) -> Result<usize>
+    + 'a;
+
+/// The splice omitted these commands. Restore their results at their wire
+/// indices before issuing a singleton or starting another window.
+fn fill(gaps: &mut std::vec::IntoIter<Known>, results: &mut Vec<ItemResult>) {
+    while gaps
+        .as_slice()
+        .first()
+        .is_some_and(|(at, _)| *at == results.len())
+    {
+        results.push(gaps.next().expect("checked gap").1);
+    }
+}
 
 /// The native attempt publishes a prefix or leaves the document unchanged.
-/// Discard speculative item reports on failure. Singleton commands always use
-/// normal dispatch, including the warning policy and the fatal error check.
-fn publish(
+/// Only RTF can confirm a refusal cheaply enough to retry the same window.
+pub(super) fn publish(
     format: FileFormat,
     edit: &mut Edit,
     mut items: &[BatchItem<'_>],
     options: &Options,
     results: &mut Vec<ItemResult>,
-    refused: Vec<crate::Error>,
+    omitted: Vec<Known>,
     attempt: &mut Attempt<'_>,
 ) -> Result<()> {
-    // Only the native structural splice excludes preflight failures. Put
-    // them back before dispatching any singleton so warnings and errors
-    // always use the original wire index.
-    let gaps = !refused.is_empty();
-    let mut refused = refused.into_iter().peekable();
-    let mut fill = |results: &mut Vec<ItemResult>| {
-        while let Some(error) = refused.next_if(|e| e.item() == Some(results.len())) {
-            results.push(ItemResult::Failed(error));
-        }
-    };
-    fill(results);
-    // Halve a declined attempt. After repeated refusals, require a pair
-    // of successes before growing the window again. A bad item every
-    // other command then costs one ordinary dispatch, without rescanning
-    // the remaining suffix.
+    results
+        .try_reserve(items.len() + omitted.len())
+        .map_err(|source| TransactionError::Allocation { source })?;
+    let Options {
+        mode, unsupported, ..
+    } = *options;
+    let mut gaps = omitted.into_iter();
+    fill(&mut gaps, results);
+    // RTF keeps confirmed items in the input to apply supported properties
+    // alongside the warnings from each standalone check.
+    let mut known: Vec<Known> = Vec::new();
     let mut width = items.len();
     let mut good = 0;
     while let Some((item, tail)) = items.split_first() {
         let count = width.min(items.len());
         if count >= 2 {
             let first = results.len();
-            match attempt(edit, &items[..count], results) {
+            let group = &items[..count];
+            match attempt(edit, group, options, results, &known) {
                 Ok(n) if n > 0 => {
-                    if gaps {
+                    if !gaps.as_slice().is_empty() {
                         for result in results.split_off(first) {
                             results.push(result);
-                            fill(results);
+                            fill(&mut gaps, results);
                         }
                     }
                     items = &items[n..];
@@ -319,39 +334,125 @@ fn publish(
                         // A structural edit may fill the source slide cache.
                         // Once the boundary item has run, the entire suffix
                         // is eligible on the new revision.
-                        single(format, edit, &items[0], options, results)?;
+                        single(format, edit, &items[0], mode, unsupported, results)?;
                         items = &items[1..];
-                        fill(results);
+                        fill(&mut gaps, results);
                         width = items.len();
                     }
                     good = 0;
-                    continue;
                 },
-                Err(e) if fatal(&e) && e.code() != crate::Code::LimitExceeded => return Err(e),
-                refused => {
+                Err(e) if fatal(&e) && e.code() != Code::LimitExceeded => return Err(e),
+                declined => {
+                    let staged = results.len();
                     results.truncate(first);
-                    let prefix = refused
-                        .err()
-                        .and_then(|e| e.item())
-                        .and_then(|i| i.checked_sub(first));
-                    width = prefix.unwrap_or(count / 2).clamp(1, count / 2);
+                    let width_hint = if let Err(error) = declined {
+                        // A publication error can identify an earlier item
+                        // than the number of commands already staged.
+                        let at = error.item().unwrap_or(staged);
+                        // Only a refusal located at the command being admitted
+                        // can abort an atomic group before confirming the prefix.
+                        if mode == BatchMode::Atomic
+                            && at == staged
+                            && at < first + count
+                            && error.code() != Code::LimitExceeded
+                            && (error.code() != Code::UnsupportedProperty
+                                || unsupported == Unsupported::Refuse)
+                            && (error.item().is_some() || error.code() == Code::InvalidValue)
+                        {
+                            return Err(error.with_item(at));
+                        }
+                        #[cfg(feature = "rtf")]
+                        if format == FileFormat::Rtf
+                            && !fatal(&error)
+                            && known.last().is_none_or(|(i, _)| *i < at)
+                            && let Some(outcome) = super::rtf::confirm(
+                                edit, group, options, results, &known, at, &error,
+                            )
+                        {
+                            known.push((at, outcome?));
+                            continue;
+                        }
+                        // Only a wire index counts skipped commands. A staging
+                        // count already measures the compact input.
+                        let skipped = if error.item().is_some() {
+                            gaps.as_slice().partition_point(|(i, _)| *i < at)
+                        } else {
+                            0
+                        };
+                        at.saturating_sub(first).saturating_sub(skipped)
+                    } else {
+                        count / 2
+                    };
+                    width = width_hint.clamp(1, count / 2);
                     good = 0;
                     continue;
                 },
             }
-        }
-        single(format, edit, item, options, results)?;
-        items = tail;
-        let applied = matches!(results.last(), Some(ItemResult::Applied(_)));
-        fill(results);
-        if applied {
-            good += 1;
-            if good >= 2 {
-                width = 2;
-            }
         } else {
-            good = 0;
+            single(format, edit, item, mode, unsupported, results)?;
+            items = tail;
+            let applied = matches!(results.last(), Some(ItemResult::Applied(_)));
+            fill(&mut gaps, results);
+            // Two successes before growing avoid a repeated failed attempt
+            // when every second command is refused.
+            if applied {
+                good += 1;
+                if good >= 2 {
+                    width = 2;
+                }
+            } else {
+                good = 0;
+            }
         }
+        known.retain(|(i, _)| *i >= results.len());
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "pptx"))]
+#[test]
+fn a_publication_index_counts_preflight_misses_but_the_window_does_not() {
+    let file = crate::create(FileFormat::Pptx).unwrap();
+    let refusal = |at| crate::Error::new(Code::InvalidValue, "invalid width").with_item(at);
+    let omitted = [0, 2, 3, 10]
+        .map(|i| (i, ItemResult::Failed(refusal(i))))
+        .into();
+    let options = Options::new().mode(BatchMode::BestEffort);
+    let mut results = Vec::new();
+    let mut windows = Vec::new();
+    file.edit(|edit| {
+        publish(
+            FileFormat::Pptx,
+            edit,
+            &vec![BatchItem::new("add"); 8],
+            &options,
+            &mut results,
+            omitted,
+            &mut |_, group, _, results, _| {
+                windows.push(group.len());
+                results.extend(group.iter().map(|_| {
+                    ItemResult::Applied(Applied {
+                        path: None,
+                        changed: true,
+                        warnings: Box::default(),
+                        found: 0,
+                    })
+                }));
+                if windows.len() == 1 {
+                    // The first two candidates have wire indices 1 and 4.
+                    return Err(refusal(5));
+                }
+                Ok(group.len())
+            },
+        )
+    })
+    .unwrap();
+    assert_eq!(windows, [8, 2, 4, 2]);
+    assert_eq!(results.len(), 12);
+    for (i, result) in results.iter().enumerate() {
+        match result {
+            ItemResult::Failed(e) => assert_eq!(e.item(), Some(i)),
+            ItemResult::Applied(_) => assert!(![0, 2, 3, 10].contains(&i)),
+        }
+    }
 }

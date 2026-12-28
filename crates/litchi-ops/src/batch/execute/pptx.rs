@@ -102,12 +102,12 @@ impl<'i> Appends<'i> {
                 && fits(&item, &mut remaining)
             {
                 let mut group = Vec::new();
-                let mut refused = Vec::new();
+                let mut known = Vec::new();
                 let mut current = (first, item);
                 loop {
                     let (index, item) = current;
                     if let Some(error) = refusal(edit, &item, options) {
-                        refused.push(error.with_item(index));
+                        known.push((index, ItemResult::Failed(error.with_item(index))));
                     } else {
                         group.push(item);
                     }
@@ -118,7 +118,7 @@ impl<'i> Appends<'i> {
                     };
                     current = next;
                 }
-                best_effort::shapes(edit, &group, options, results, refused)?;
+                best_effort::shapes(edit, &group, options, results, known)?;
                 continue;
             }
             if run(&item)

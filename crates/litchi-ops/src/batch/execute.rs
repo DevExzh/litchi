@@ -1,7 +1,7 @@
 //! Strict command admission over the shared immutable coordinator.
-#[cfg(any(feature = "doc", feature = "pptx"))]
+#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf"))]
 mod best_effort;
-#[cfg(any(feature = "doc", feature = "pptx"))]
+#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf"))]
 mod buffer;
 #[cfg(feature = "odp")]
 mod odp;

@@ -1,7 +1,7 @@
 //! Stream commands through format-specific grouping and shared admission.
-#[cfg(any(feature = "doc", feature = "pptx"))]
+#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf"))]
 use super::best_effort;
-#[cfg(feature = "pptx")]
+#[cfg(any(feature = "pptx", feature = "rtf"))]
 use super::buffer;
 #[cfg(feature = "doc")]
 use super::doc;
@@ -214,15 +214,26 @@ impl File {
                     && (edit.rtf_replay
                         || coalesce && matches!(self, File::Rtf(_)) && rtf::paragraph_add(&item))
                 {
+                    let mut budget = limits.max_staged_bytes();
+                    let room = buffer::fits(&item, &mut budget);
                     let mut group = vec![item];
                     while let Some((_, next)) = items.next_if(|(n, next)| {
-                        *n < limits.max_operations()
+                        room && *n < limits.max_operations()
                             && Verb::of(next) == Verb::Add
                             && (edit.rtf_replay || rtf::paragraph_add(next))
+                            && buffer::fits(next, &mut budget)
                     }) {
                         group.push(next);
                     }
-                    rtf::publish(edit, &group, options, results)?;
+                    best_effort::publish(
+                        FileFormat::Rtf,
+                        edit,
+                        &group,
+                        options,
+                        results,
+                        Vec::new(),
+                        &mut rtf::attempt,
+                    )?;
                     continue;
                 }
                 #[cfg(feature = "rtf")]
