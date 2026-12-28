@@ -2271,7 +2271,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             omissions::names(out, &mut names.iter().map(String::as_str));
         }
         std::mem::take(&mut out.xlsb_styles).emit(out);
-        std::mem::take(&mut out.charts).emit(out);
+        std::mem::take(&mut out.charts).emit(out, usize::from(!locks.is_empty()));
         out.set("/", locks);
     }
     #[cfg(feature = "xls")]
@@ -2358,7 +2358,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         let recreated = pivots.emit(out, file);
         extras.finish(out, workbook, &recreated);
-        std::mem::take(&mut out.charts).emit(out);
+        std::mem::take(&mut out.charts).emit(out, 0);
     }
     Ok(())
 }

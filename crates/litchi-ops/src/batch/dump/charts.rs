@@ -37,11 +37,20 @@ impl Charts {
 
     /// Charts follow all cell assignments. A failed trial can only
     /// shorten the sequence of charts, never the workbook they belong to.
-    pub(super) fn emit(mut self, out: &mut Out) {
+    pub(super) fn emit(mut self, out: &mut Out, reserved: usize) {
+        if self.groups.is_empty() {
+            return;
+        }
         let base = out.items.len();
+        let limit = crate::transaction::SemanticLimits::default()
+            .max_operations()
+            .saturating_sub(reserved);
         for group in &mut self.groups {
             let parent = format!("/sheet[{}]", group.sheet);
             for (_, props) in &mut group.commands {
+                if out.items.len() >= limit {
+                    break;
+                }
                 out.add(&parent, crate::ElementKind::Chart, std::mem::take(props));
             }
         }
@@ -74,12 +83,7 @@ impl Charts {
 
     #[cfg(feature = "xlsx")]
     fn extend(out: &mut Out, base: usize) {
-        let mut keep = (out.items.len() - base).min(
-            crate::transaction::SemanticLimits::default()
-                .max_operations()
-                .saturating_sub(base),
-        );
-        out.items.truncate(base + keep);
+        let mut keep = out.items.len() - base;
         for attempt in 0..4 {
             if keep == 0 || super::trial::accepts(out.format, &out.items) {
                 break;
@@ -158,4 +162,25 @@ fn warn_objects(out: &mut Out, index: usize, images: bool, drawing: bool) {
             format!("dump skipped the drawing on /sheet[{index}]"),
         ));
     }
+}
+
+#[cfg(all(test, feature = "xlsb"))]
+#[test]
+fn a_full_binary_workbook_has_no_room_for_charts() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsb);
+    let limit = crate::transaction::SemanticLimits::default().max_operations();
+    out.items
+        .resize_with(limit, || crate::BatchItem::new("set"));
+    let mut charts = Charts::default();
+    charts.groups.push(Group {
+        sheet: 2,
+        total: 1,
+        commands: vec![(
+            1,
+            crate::Props::new().with(crate::Key::wire("name"), "Same"),
+        )],
+    });
+    charts.emit(&mut out, 0);
+    assert_eq!(out.items.len(), limit);
+    assert!(out.warnings[0].message().contains("/sheet[2]/chart[1]"));
 }
