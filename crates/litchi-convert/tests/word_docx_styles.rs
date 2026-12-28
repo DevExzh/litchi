@@ -352,3 +352,80 @@ fn a_custom_note_mark_replaced_by_a_number_is_reported() {
         );
     }
 }
+#[test]
+fn inherited_table_fill_and_borders_survive_conversion() {
+    use litchi_convert::OnLoss;
+    let mut parent = style("Parent", StyleKind::Table);
+    parent.table = Some(TableProps::default());
+    let child = Style {
+        is_default: true,
+        based_on: Some(0),
+        table: Some(TableProps::default()),
+        ..style("Child", StyleKind::Table)
+    };
+    for named in [false, true] {
+        let row = Row {
+            cells: (0..3)
+                .map(|i| Cell {
+                    props: CellProps {
+                        grid_span: 1,
+                        width: Some(1800),
+                        ..Default::default()
+                    },
+                    blocks: vec![text(&format!("cell{i}"), ParaProps::default())],
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let document = Document {
+            styles: vec![parent.clone(), child.clone()],
+            body: vec![
+                Block::Table(Table {
+                    props: TableProps {
+                        style: named.then_some(1),
+                        ..Default::default()
+                    },
+                    grid: vec![1800; 3],
+                    rows: vec![row; 3],
+                }),
+                text("end", ParaProps::default()),
+            ],
+            ..Default::default()
+        };
+        let source = docx(
+            &document,
+            "/word/styles.xml",
+            "</w:style>",
+            r#"<w:tcPr><w:shd w:val="clear" w:fill="FF0000"/></w:tcPr>
+            <w:tblStylePr w:type="firstRow"><w:tcPr><w:tcBorders><w:bottom w:val="single" w:sz="8" w:color="123456"/></w:tcBorders></w:tcPr></w:tblStylePr></w:style>"#,
+        );
+        for target in TARGETS {
+            let options = if target == FileFormat::Doc {
+                Options::new()
+            } else {
+                Options::new().on_loss(OnLoss::Fail)
+            };
+            let result = convert(&source, target, &options).unwrap();
+            if target == FileFormat::Rtf {
+                let rtf = String::from_utf8(result.output).unwrap();
+                assert_eq!(rtf.matches("\\clcbpat").count(), 9);
+                assert_eq!(rtf.matches("\\clbrdrb").count(), 3);
+                continue;
+            }
+            let back = read(&result.output);
+            let Block::Table(t) = &back.body[0] else {
+                panic!("missing table")
+            };
+            assert_eq!(t.rows.len(), 3);
+            for (r, row) in t.rows.iter().enumerate() {
+                assert_eq!(row.cells.len(), 3);
+                for c in &row.cells {
+                    assert_eq!(c.props.shading.unwrap().fill.unwrap().r, 255, "{target:?}");
+                    if r == 0 {
+                        assert_eq!(c.props.borders.bottom.unwrap().width, 8, "{target:?}");
+                    }
+                }
+            }
+        }
+    }
+}
