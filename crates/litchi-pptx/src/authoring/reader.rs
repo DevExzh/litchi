@@ -22,6 +22,8 @@ use super::model::{
 };
 use super::tree::Element;
 mod drawing_details;
+mod navigation;
+pub use navigation::DrawingActions;
 mod media;
 pub use media::read_slide_content_with_media;
 mod table_style;
@@ -49,7 +51,7 @@ fn read_error(message: impl Into<String>) -> Error {
 ///
 /// Returns an error when the presentation part cannot be read.
 pub fn read(package: &crate::Package) -> Result<Deck> {
-    read_deck(package, false, None)
+    read_deck(package, false, None, None)
 }
 
 /// Read slides with their masters and the contents of their selected layouts.
@@ -60,17 +62,31 @@ pub fn read(package: &crate::Package) -> Result<Deck> {
 ///
 /// Returns an error when the presentation part cannot be read.
 pub fn read_slide_content(package: &crate::Package) -> Result<Deck> {
-    read_deck(package, true, None)
+    read_deck(package, true, None, None)
+}
+
+/// Read slide actions with their source positions and conversion diagnostics.
+///
+/// # Errors
+/// Returns an error when the presentation part cannot be read.
+pub fn read_for_conversion(
+    package: &crate::Package,
+    media: &mut super::MediaAssets,
+    actions: &mut DrawingActions,
+) -> Result<Deck> {
+    read_deck(package, true, Some(media), Some(actions))
 }
 
 fn read_deck(
     package: &crate::Package,
     used_layouts_only: bool,
     shared: Option<&mut super::MediaAssets>,
+    actions: Option<&mut DrawingActions>,
 ) -> Result<Deck> {
     let opc = package.opc()?;
     let mut reader = Reader {
         opc,
+        actions,
         issues: Vec::new(),
         images: HashMap::new(),
         media: media::SlideMedia {
@@ -145,6 +161,7 @@ struct MasterContext {
 
 struct Reader<'p> {
     opc: &'p OpcPackage,
+    actions: Option<&'p mut DrawingActions>,
     issues: Vec<Issue>,
     images: HashMap<String, Option<ImageRef>>,
     media: media::SlideMedia<'p>,
@@ -426,6 +443,7 @@ impl Reader<'_> {
         }
 
         let authors = self.comment_authors(&main_name);
+        let mut retained = Vec::with_capacity(slide_names.len());
         for (index, name) in slide_names.iter().enumerate() {
             let Some(slide) = self.load(name) else {
                 self.issue(
@@ -435,7 +453,9 @@ impl Reader<'_> {
                 );
                 continue;
             };
-            self.media.read_slide(self.opc, name, index, &slide.root);
+            retained.push(index);
+            let output = deck.slides.len();
+            self.media.read_slide(self.opc, name, output, &slide.root);
             let (master, layout, mut inherited) = slide_layouts[index]
                 .as_ref()
                 .and_then(|layout| layout_index.get(layout.as_str()))
@@ -453,7 +473,7 @@ impl Reader<'_> {
                 Some(tree) => self.tree(
                     tree,
                     name,
-                    Container::Slide(index),
+                    Container::Slide(output),
                     Some(&inherited),
                     context,
                 )?,
@@ -565,6 +585,7 @@ impl Reader<'_> {
                 });
             }
         }
+        self.remap_slides(&mut deck, retained);
         if !self.related(&main_name, "/handoutMaster").is_empty() {
             self.issue(
                 Subject::Handouts,

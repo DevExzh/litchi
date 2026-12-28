@@ -19,7 +19,7 @@ pub fn read_slide_content_with_media(
     package: &crate::Package,
 ) -> crate::Result<(crate::authoring::Deck, crate::authoring::MediaAssets)> {
     let mut shared = crate::authoring::MediaAssets::default();
-    let deck = super::read_deck(package, true, Some(&mut shared))?;
+    let deck = super::read_deck(package, true, Some(&mut shared), None)?;
     Ok((deck, shared))
 }
 

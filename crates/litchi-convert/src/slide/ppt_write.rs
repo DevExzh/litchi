@@ -1778,7 +1778,9 @@ impl Writer<'_, '_, '_> {
     fn hyperlink(&mut self, link: &Link, site: ClickSite) -> u32 {
         let target = match link {
             Link::Url(url) => HyperlinkTarget::Url(url.clone()),
-            Link::Slide(index) => HyperlinkTarget::Slide(u32::try_from(index + 1).unwrap_or(1)),
+            Link::Slide(index) => HyperlinkTarget::Slide(
+                u32::try_from(index + 1).expect("slide ordinal fits the PPT slide limit"),
+            ),
             Link::NextSlide => HyperlinkTarget::NextSlide,
             Link::PreviousSlide => HyperlinkTarget::PrevSlide,
             Link::FirstSlide => HyperlinkTarget::FirstSlide,

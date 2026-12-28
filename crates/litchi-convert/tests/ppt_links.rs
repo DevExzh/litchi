@@ -1,6 +1,8 @@
 //! Click targets on slide drawings and UTF-16 ranges through binary PowerPoint.
 
 #![cfg(feature = "slide")]
+#[path = "ppt_links/navigation.rs"]
+mod navigation;
 
 use litchi_convert::{FileFormat, Options, convert};
 use litchi_pptx::authoring::{

@@ -21,15 +21,20 @@ pub(super) fn read(
     target: FileFormat,
     recorder: &mut Recorder<'_>,
 ) -> Result<authoring::SourceDeck> {
-    let (deck, mut media) = if target == FileFormat::Ppt {
-        authoring::read_slide_content_with_media(package)
+    let mut actions = authoring::DrawingActions::default();
+    let mut media = authoring::MediaAssets::default();
+    let deck = if target == FileFormat::Ppt {
+        authoring::read_for_conversion(package, &mut media, &mut actions)
     } else {
-        authoring::read(package).map(|deck| (deck, Default::default()))
+        authoring::read(package)
     }
     .map_err(|error| Error::read(FileFormat::Pptx, error))?;
     // Report the named frame before any generic animation finding.
     for (slide, description) in media.playback_losses.drain(..) {
         recorder.unmapped(Category::Media, Location::Slide { slide }, &description)?;
+    }
+    for (site, description) in actions.losses.drain(..) {
+        recorder.unmapped(Category::Hyperlinks, location(site), &description)?;
     }
     record_deck(&deck, recorder)?;
     Ok(authoring::SourceDeck {
@@ -162,6 +167,23 @@ fn connector_text(
     Ok(())
 }
 
+fn location(site: authoring::Location) -> Location {
+    match site {
+        authoring::Location::Slide { slide } => Location::Slide { slide },
+        authoring::Location::Master { index } => Location::Master { index },
+        authoring::Location::Layout { index } => Location::Layout { index },
+        authoring::Location::Shape { container, index } => Location::Shape {
+            container: match container {
+                Container::Slide(slide) => ShapeContainer::Slide(slide),
+                Container::Master(master) => ShapeContainer::Master(master),
+                Container::Layout(layout) => ShapeContainer::Layout(layout),
+            },
+            index,
+        },
+        _ => Location::Document,
+    }
+}
+
 fn record(issue: &Issue, recorder: &mut Recorder<'_>) -> Result<()> {
     let category = match issue.subject {
         Subject::Shapes => Category::Shapes,
@@ -183,20 +205,7 @@ fn record(issue: &Issue, recorder: &mut Recorder<'_>) -> Result<()> {
         Subject::Handouts => Category::Handouts,
         _ => Category::Other,
     };
-    let location = match issue.location {
-        authoring::Location::Slide { slide } => Location::Slide { slide },
-        authoring::Location::Master { index } => Location::Master { index },
-        authoring::Location::Layout { index } => Location::Layout { index },
-        authoring::Location::Shape { container, index } => Location::Shape {
-            container: match container {
-                Container::Slide(slide) => ShapeContainer::Slide(slide),
-                Container::Master(master) => ShapeContainer::Master(master),
-                Container::Layout(layout) => ShapeContainer::Layout(layout),
-            },
-            index,
-        },
-        _ => Location::Document,
-    };
+    let location = location(issue.location);
     match issue.subject {
         Subject::Transparency => {
             return recorder.unmapped(Category::Shapes, location, "drawing transparency");
