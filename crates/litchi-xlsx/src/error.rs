@@ -287,6 +287,9 @@ pub enum Error {
     /// A structural edit would leave a formula on another sheet stale.
     #[error("{0} has a formula referencing the edited sheet")]
     TableFormulaReference(String),
+    /// A structural edit would leave the target of a hyperlink stale.
+    #[error("cannot shift the target of the internal link {target:?} in {part}")]
+    InternalLink { part: String, target: String },
     /// A PivotTable would cover a cell that something else needs.
     #[error("the pivot table would cover cell {0}, which is in use")]
     PivotOccupied(Address),
