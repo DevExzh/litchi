@@ -106,7 +106,7 @@ pub enum TableVerticalPosition {
 ///
 /// Contains formatting and structural information for a table.
 /// Based on Apache POI's `TableProperties` class.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TableProperties {
     /// Number of cells in the row
     pub cell_count: usize,
@@ -198,7 +198,7 @@ pub struct TableProperties {
 ///
 /// Contains formatting for an individual table cell.
 /// Based on Apache POI's `TableCellDescriptor` class.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CellProperties {
     /// Horizontal merge status
     pub merge_status: CellMergeStatus,
@@ -482,6 +482,10 @@ pub struct TableConditionalFormatting {
     /// Exact nested grpprl, retained so unknown allowed properties are not lost.
     pub raw_grpprl: Vec<u8>,
 }
+
+/// [MS-DOC] 2.9.247 ShdAuto. Both colours are automatic and the pattern
+/// is clear. ShdNil instead uses two all-ones COLORREFs.
+pub(crate) const SHD_AUTO: [u8; 10] = [0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 0];
 
 /// Legacy Word table-cell shading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

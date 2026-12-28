@@ -1,11 +1,11 @@
-use super::{Error, Position, Refusal, Replacement, Result, Transaction, missing_record};
+use super::{Error, Refusal, Replacement, Result, Transaction, missing_record};
 use crate::slide_order::effective::Defaults;
 
 impl Transaction {
     pub(crate) fn set_text_indentation(
         &mut self,
         target: crate::text_edit::Target,
-        paragraph: Option<Position>,
+        paragraph: Option<std::ops::Range<usize>>,
         margin: Option<i16>,
         indent: Option<i16>,
         tabs: Option<&[crate::TextTabStop]>,
@@ -37,8 +37,11 @@ impl Transaction {
             .into_iter()
             .find(|s| s.persist_id() == persist)
             .ok_or_else(missing_record)?;
-        let index = paragraph.map(Position::get);
-        let (old, delta) = body.indentation(&presentation, &slide, index);
+        let (old, delta) = body
+            .indentation_for(&presentation, &slide, paragraph.as_ref())
+            .ok_or(Error::Refused(Refusal::ElementNotFound {
+                element: "paragraph",
+            }))?;
         let tabs = tabs.filter(|stops| Some(*stops) != body.tab_stops());
         if tabs.is_none()
             && margin.is_none_or(|m| Some(m) == old)
@@ -46,7 +49,11 @@ impl Transaction {
         {
             return Ok(());
         }
-        if tabs.is_some() && body.text().contains('\r') {
+        if tabs.is_some()
+            && paragraph.as_ref().is_some_and(|range| {
+                range.start != 0 || range.end != body.text().split('\r').count()
+            })
+        {
             return Err(Error::Refused(Refusal::UnsupportedElement {
                 element: "tabs",
                 reason: "tab stops belong to the whole text box and would change other paragraphs",
@@ -66,7 +73,7 @@ impl Transaction {
                 id,
                 &body,
                 &defaults,
-                index,
+                paragraph.as_ref(),
                 (margin, indent),
                 tabs,
             )?;

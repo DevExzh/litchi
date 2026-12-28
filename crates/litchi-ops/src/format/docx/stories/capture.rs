@@ -9,8 +9,23 @@ use base64::Engine;
 use litchi_docx::BlockKind;
 use litchi_opc::PreparedTopology;
 
+mod moves;
+
+/// Keep the original set of anchors if a larger import would displace it.
+/// If their parts are damaged, blocks without parts can still travel together.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Selection {
+    #[default]
+    All,
+    Anchors,
+    Independent,
+    None,
+}
+
 #[derive(Default)]
 pub(crate) struct Stories {
+    moves: moves::Moves,
+    pub(crate) selection: Selection,
     pub(crate) even: bool,
     pub(crate) headers: bool,
     pub(crate) notes: [bool; 3],
@@ -26,6 +41,15 @@ pub(crate) struct Stories {
     resources: Vec<String>,
 }
 
+fn unit(kind: BlockKind) -> &'static str {
+    match kind {
+        BlockKind::Paragraph => "p",
+        BlockKind::Table => "tbl",
+        BlockKind::SectionProperties => "section",
+        _ => "block",
+    }
+}
+
 impl Stories {
     /// Only the blocks with an anchor travel with the stories. Positions
     /// count the paragraphs and tables the regular commands will create.
@@ -33,9 +57,9 @@ impl Stories {
         doc: &Docx,
         number: &mut dyn FnMut(u32) -> i64,
         losses: &mut Losses,
-        enabled: bool,
+        selection: Selection,
     ) -> Result<Option<Box<Self>>> {
-        let stories = Self::collect(doc, number, losses, enabled)?;
+        let stories = Self::collect(doc, number, losses, selection)?;
         // The dump numbers the blocks later, in the same order. Everything
         // else is final, and what replay would refuse stays out before the
         // ordinary commands are written.
@@ -49,41 +73,52 @@ impl Stories {
         doc: &Docx,
         number: &mut dyn FnMut(u32) -> i64,
         losses: &mut Losses,
-        enabled: bool,
+        selection: Selection,
     ) -> Result<Option<Box<Self>>> {
         use super::super::{nav, parts};
         let mut stories = Box::<Self>::default();
+        let enabled = selection != Selection::None;
         let mut index = 1;
         let mut selected = Vec::new();
+        let mut has_anchors = false;
         let body = nav::load_body(doc)?;
         for block in body.iter() {
             let section = block.kind() == BlockKind::SectionProperties;
             let xml = block.xml_bytes();
-            let unit = match block.kind() {
-                BlockKind::Paragraph => "p",
-                BlockKind::Table => "tbl",
-                BlockKind::SectionProperties => "section",
-                _ => "block",
-            };
-            let mut flags = anchors(xml, losses, unit, block.ordinal().get() + 1);
+            let unit = unit(block.kind());
+            let ordinal = block.ordinal().get() + 1;
+            let mut flags = anchors(xml, losses, unit, ordinal);
             let skip = flags & OTHER != 0;
-            flags &= !OTHER;
+            let extra = flags & EXTRA;
+            flags &= !(OTHER | EXTRA);
             if section && !stories.headers && flags & HEADER == 0 {
                 flags = 0;
             }
             if enabled && flags == 0 && !section && holds_canvas(&block, skip)? {
                 flags = DRAWING;
             }
-            if flags != 0
-                && (section
-                    || matches!(
-                        block.kind(),
-                        BlockKind::Paragraph
-                            | BlockKind::Table
-                            | BlockKind::ContentControl
-                            | BlockKind::Unknown
-                    ))
-            {
+            let present = flags | extra;
+            let independent = present & !LOCAL == 0 && present != 0 && !section;
+            losses.independent |= independent;
+            let selected_block = match selection {
+                Selection::All => present != 0,
+                Selection::Anchors => flags != 0,
+                Selection::Independent => independent,
+                Selection::None => false,
+            } && (section
+                || matches!(
+                    block.kind(),
+                    BlockKind::Paragraph
+                        | BlockKind::Table
+                        | BlockKind::ContentControl
+                        | BlockKind::Unknown
+                ));
+            if !selected_block {
+                losses.omit(present & LOCAL, unit, ordinal);
+            }
+            if selected_block {
+                losses.additional |= flags == 0;
+                has_anchors |= flags != 0;
                 let layout = flags & (SECTION | HEADER) != 0;
                 for (n, flag) in [FOOTNOTE, ENDNOTE, COMMENT].into_iter().enumerate() {
                     stories.notes[n] |= flags & flag != 0;
@@ -94,25 +129,36 @@ impl Stories {
                     format!("block/{index}")
                 };
                 stories.headers |= layout;
-                stories.positions.push_back(block.position().get());
-                if enabled {
-                    selected.push((block, key, skip));
-                }
+                let optional = if flags == 0 { extra } else { 0 };
+                selected.push((block, key, skip, optional));
             } else if !matches!(block.kind(), BlockKind::Paragraph | BlockKind::Table) {
                 continue;
             }
             index += 1;
         }
+        // Use the original history check when no additional block joined
+        // the anchors. A separate import never includes the parts.
+        stories.selection = match selection {
+            Selection::All if !losses.additional => Selection::Anchors,
+            Selection::All if !has_anchors => Selection::Independent,
+            _ => selection,
+        };
         if !selected.is_empty()
             && losses.kinds[DRAWING.trailing_zeros() as usize].0 != 0
             && over_budget(doc, &selected)
         {
             return Err(invalid());
         }
-        for (block, key, skip) in selected {
-            let xml = block.xml_bytes();
-            if xml.len() > LIMIT - stories.bytes {
-                return Err(invalid());
+        for (block, key, skip, optional) in selected {
+            let omit = |losses: &mut Losses| {
+                losses.omit(optional, unit(block.kind()), block.ordinal().get() + 1);
+            };
+            if block.xml_bytes().len() > LIMIT - stories.bytes {
+                if optional == 0 {
+                    return Err(invalid());
+                }
+                omit(losses);
+                continue;
             }
             let standalone = block.compact_xml()?;
             let mut xml = standalone.as_slice();
@@ -121,8 +167,15 @@ impl Stories {
                 stripped = without_charts(xml)?;
                 xml = &stripped;
             }
-            stories.xml(key, xml, number)?;
+            if optional == 0 {
+                stories.xml(key, xml, number)?;
+            } else if !stories.extra(key, xml, number)? {
+                omit(losses);
+                continue;
+            }
+            stories.positions.push_back(block.position().get());
         }
+        stories.finish_moves(losses, &body);
         if stories.props.is_empty() {
             return Ok(None);
         }
@@ -378,6 +431,41 @@ impl Stories {
         main.then(|| self.replay_id(id))
     }
 
+    /// Stage an extra block in isolation so a rejection cannot reserve
+    /// list numbers, references or move IDs. Reuse the checked XML when
+    /// there is nothing to resolve against the other blocks.
+    fn extra(
+        &mut self,
+        key: String,
+        xml: &[u8],
+        number: &mut dyn FnMut(u32) -> i64,
+    ) -> Result<bool> {
+        let Ok(text) = std::str::from_utf8(xml) else {
+            return Ok(false);
+        };
+        let mut alone = Self::default();
+        let mut numbered = false;
+        let Some(value) = super::admission::capture(&key, text, &mut alone, &mut |n| {
+            numbered = true;
+            i64::from(n)
+        }) else {
+            return Ok(false);
+        };
+        if value.len() + key.len() > LIMIT - self.bytes {
+            return Ok(false);
+        }
+        if !numbered
+            && alone.references.is_empty()
+            && alone.resources.is_empty()
+            && alone.moves.is_empty()
+        {
+            self.push(key, value)?;
+        } else {
+            self.xml(key, xml, number)?;
+        }
+        Ok(true)
+    }
+
     fn xml(&mut self, key: String, bytes: &[u8], number: &mut dyn FnMut(u32) -> i64) -> Result<()> {
         if bytes.len() > LIMIT {
             return Err(invalid());
@@ -450,6 +538,11 @@ const CONTROL: u16 = 512;
 const LINK: u16 = 1024;
 const CHART: u16 = 2048;
 const DIAGRAM: u16 = 4096;
+const SMART_TAG: u16 = 8192;
+const REVISION: u16 = 16384;
+const NESTED: u16 = 32768;
+const EXTRA: u16 = SMART_TAG | REVISION | NESTED;
+const LOCAL: u16 = EXTRA | FIELD | BOOKMARK;
 const OTHER: u16 = CHART | DIAGRAM;
 
 /// Test the local names of start tags only. Ordinary paragraphs need
@@ -482,10 +575,36 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
             b"hyperlink" => LINK,
             b"chart" => CHART,
             b"relIds" => DIAGRAM,
+            b"smartTag" => SMART_TAG,
+            b"tbl" if unit == "tbl" && at != 0 => NESTED,
+            b"ins"
+            | b"del"
+            | b"delText"
+            | b"delInstrText"
+            | b"moveFrom"
+            | b"moveTo"
+            | b"moveFromRangeStart"
+            | b"moveFromRangeEnd"
+            | b"moveToRangeStart"
+            | b"moveToRangeEnd"
+            | b"rPrChange"
+            | b"pPrChange"
+            | b"sectPrChange"
+            | b"tblPrChange"
+            | b"tblPrExChange"
+            | b"tblGridChange"
+            | b"trPrChange"
+            | b"tcPrChange"
+            | b"cellIns"
+            | b"cellDel"
+            | b"cellMerge"
+            | b"numberingChange" => REVISION,
             _ => 0,
         };
+        let repeated = flag & EXTRA != 0 && flags & flag != 0;
         flags |= flag;
         if flag != 0
+            && !repeated
             && !matches!(
                 name,
                 b"commentRangeStart"
@@ -498,7 +617,12 @@ fn anchors(xml: &[u8], losses: &mut Losses, unit: &'static str, index: usize) ->
             // A complex field is one from its beginning to its end.
             && (name != b"fldChar" || begins(&xml[at..]))
         {
-            losses.count(if flag & OBJECT != 0 { OBJECT } else { flag }, unit, index);
+            let kind = if flag & OBJECT != 0 { OBJECT } else { flag };
+            count(
+                &mut losses.kinds[kind.trailing_zeros() as usize],
+                unit,
+                index,
+            );
         }
     }
     flags
@@ -560,21 +684,35 @@ fn holds_canvas(block: &litchi_docx::document::IndexedBlock, skip: bool) -> Resu
 // whether an individual relationship or payload can be read.
 #[derive(Default)]
 pub(crate) struct Losses {
-    kinds: [(usize, &'static str, usize); 13],
+    kinds: [(usize, &'static str, usize); 16],
+    pub(crate) additional: bool,
+    pub(crate) independent: bool,
+    omitted: [(usize, &'static str, usize); 16],
 }
+
+fn count(row: &mut (usize, &'static str, usize), unit: &'static str, index: usize) {
+    if row.0 == 0 {
+        row.1 = unit;
+        row.2 = index;
+    }
+    row.0 += 1;
+}
+
 impl Losses {
+    fn omit(&mut self, mut flags: u16, unit: &'static str, index: usize) {
+        while flags != 0 {
+            count(
+                &mut self.omitted[flags.trailing_zeros() as usize],
+                unit,
+                index,
+            );
+            flags &= flags - 1;
+        }
+    }
+
     /// Whether references to footnotes and endnotes were counted.
     pub(crate) fn notes(&self) -> [bool; 2] {
         [FOOTNOTE, ENDNOTE].map(|flag| self.kinds[flag.trailing_zeros() as usize].0 != 0)
-    }
-
-    fn count(&mut self, flag: u16, unit: &'static str, index: usize) {
-        let row = &mut self.kinds[flag.trailing_zeros() as usize];
-        if row.0 == 0 {
-            row.1 = unit;
-            row.2 = index;
-        }
-        row.0 += 1;
     }
 
     pub(crate) fn report(
@@ -596,9 +734,17 @@ impl Losses {
             (FIELD, "fields"),
             (CHART, "charts"),
             (DIAGRAM, "SmartArt diagrams"),
+            (SMART_TAG, "blocks with smart tags"),
+            (REVISION, "blocks with tracked changes"),
+            (NESTED, "blocks with nested tables"),
         ] {
-            let (n, unit, index) = self.kinds[flag.trailing_zeros() as usize];
-            if n != 0 && (kept.is_none() || flag & OTHER != 0) {
+            let bit = flag.trailing_zeros() as usize;
+            let (n, unit, index) = match kept {
+                Some(_) if flag & LOCAL != 0 => self.omitted[bit],
+                Some(s) if s.selection != Selection::Independent && flag & OTHER == 0 => continue,
+                _ => self.kinds[bit],
+            };
+            if n != 0 {
                 warn(format!(
                     "dump skipped {n} DOCX {name} starting at /body/{unit}[{index}]"
                 ));
@@ -702,7 +848,7 @@ fn without_charts(xml: &[u8]) -> Result<Vec<u8>> {
 // attachments still go through the exact budget in attachments().
 fn over_budget(
     doc: &Docx,
-    selected: &[(litchi_docx::document::IndexedBlock, String, bool)],
+    selected: &[(litchi_docx::document::IndexedBlock, String, bool, u16)],
 ) -> bool {
     let DocxOwner::Source(package) = doc.owner() else {
         return false;
@@ -715,7 +861,7 @@ fn over_budget(
     };
     let mut targets = HashSet::new();
     let mut bytes = 0;
-    for (block, _, _) in selected {
+    for (block, _, _, _) in selected {
         let xml = block.xml_bytes();
         for at in memchr::memmem::find_iter(xml, b" r:embed=\"") {
             let value = &xml[at + 10..];

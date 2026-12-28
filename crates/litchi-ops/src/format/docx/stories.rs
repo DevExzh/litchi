@@ -16,7 +16,7 @@ use crate::{Code, Error, Props, Result};
 mod admission;
 mod canvas;
 mod capture;
-pub(crate) use capture::{Losses, Stories};
+pub(crate) use capture::{Losses, Selection, Stories};
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
@@ -49,6 +49,10 @@ fn block_root(tag: &str) -> bool {
             | "bookmarkEnd"
             | "commentRangeStart"
             | "commentRangeEnd"
+            | "moveFromRangeStart"
+            | "moveFromRangeEnd"
+            | "moveToRangeStart"
+            | "moveToRangeEnd"
     )
 }
 

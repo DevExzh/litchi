@@ -11,7 +11,7 @@ enum Item {
     /// A control word; `word` indexes its letters.
     Word {
         word: (usize, usize),
-        index: Option<u16>,
+        index: Option<usize>,
     },
     /// Text, a control symbol, or a `\bin` payload.
     Other,
@@ -99,13 +99,21 @@ impl Scanner<'_> {
         }
         Item::Word {
             word,
-            index: parameter.and_then(|n| u16::try_from(n).ok()),
+            index: parameter,
         }
     }
 }
 
 /// Where the root group's `\info` group and its members are.
 pub(super) struct InfoLayout {
+    pub(super) style_end: Option<usize>,
+    pub(super) next_style: usize,
+    pub(super) highest_list: i32,
+    pub(super) next_override: i32,
+    /// Reserved \ls references, including those in other stories.
+    pub(super) list_refs: std::collections::HashSet<i32>,
+    pub(super) list_end: Option<usize>,
+    pub(super) override_end: Option<usize>,
     pub(super) font_end: Option<usize>,
     pub(super) color_end: Option<usize>,
     pub(super) font_at: usize,
@@ -172,6 +180,8 @@ pub(super) const HEADER_CONTROLS: [&[u8]; 16] = [
 ];
 
 pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
+    #[cfg(test)]
+    LAYOUT_SCANS.set(LAYOUT_SCANS.get() + 1);
     let malformed = || Error::unsupported_source("the RTF root group could not be scanned");
     let mut scanner = Scanner { bytes, pos: 0 };
     // Find the root group and the end of its `\rtfN` control.
@@ -197,6 +207,10 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     // directly follow it. Before the first table, RTF 1.9.1 lets document
     // properties occur among the header's own controls, so every header
     // control there extends the header.
+    let (mut style_end, mut next_style) = (None, 1);
+    let mut highest_list = 0;
+    let mut list_refs = std::collections::HashSet::new();
+    let (mut list_end, mut override_end) = (None, None);
     let (mut font_end, mut color_end, mut file_end) = (None, None, None);
     let mut font_at = insertion;
     // Slot zero is also the implicit font when there is no table.
@@ -235,11 +249,17 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 if depth == 2 {
                     let start = group_start.take().unwrap_or(range.start);
                     let name = keyword.and_then(|(from, to)| bytes.get(from..to));
+                    match name {
+                        Some(b"listtable") => list_end = Some(range.start),
+                        Some(b"listoverridetable") => override_end = Some(range.start),
+                        _ => {},
+                    }
                     if !starred {
                         match name {
                             Some(b"fonttbl") => font_end = Some(range.start),
                             Some(b"filetbl") => file_end = Some(range.end),
                             Some(b"colortbl") => color_end = Some(range.start),
+                            Some(b"stylesheet") => style_end = Some(range.start),
                             _ => {},
                         }
                     }
@@ -267,8 +287,27 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 let name = bytes.get(word.0..word.1).unwrap_or_default();
                 // Even unresolved references in styles and starred destinations
                 // must keep their meaning when a table grows.
-                if let Some(id) = index {
+                if matches!(name, b"ls" | b"listid")
+                    && let Some(id) = index.and_then(|n| i32::try_from(n).ok())
+                {
+                    let id = if bytes.get(word.1) == Some(&b'-') {
+                        -id
+                    } else {
+                        id
+                    };
+                    highest_list = highest_list.max(id);
+                    if name == b"ls" {
+                        list_refs.insert(id);
+                    }
+                }
+                if let Some(id) = index.and_then(|n| u16::try_from(n).ok()) {
                     let next = usize::from(id) + 1;
+                    if matches!(
+                        name,
+                        b"s" | b"cs" | b"ds" | b"ts" | b"sbasedon" | b"snext" | b"slink"
+                    ) {
+                        next_style = next_style.max(next);
+                    }
                     if matches!(
                         name,
                         b"f" | b"deff"
@@ -343,6 +382,13 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
         None => None,
     };
     Ok(InfoLayout {
+        style_end,
+        next_style,
+        list_refs,
+        highest_list,
+        next_override: 1,
+        list_end,
+        override_end,
         font_end,
         color_end,
         font_at,
@@ -355,4 +401,30 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
         members,
         insertion,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static LAYOUT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+#[allow(clippy::unwrap_used, reason = "fixed inline edits")]
+fn paragraph_objects_without_header_changes_skip_layout() {
+    use crate::edit::{InlineChange, InlineObject, InlinePlaces};
+
+    let source = crate::Package::from_bytes(br"{\rtf1\ansi\pard Text\par}").unwrap();
+    for object in [
+        InlineObject::bookmark("NewMark".to_owned()).unwrap(),
+        InlineObject::field("PAGE", "1".to_owned()).unwrap(),
+    ] {
+        LAYOUT_SCANS.set(0);
+        let places = InlinePlaces::new(&source).unwrap();
+        let items = vec![(places.end(0).unwrap(), object)];
+        source
+            .edit()
+            .commit_inline(InlineChange::Insert(&places, items))
+            .unwrap();
+        assert_eq!(LAYOUT_SCANS.get(), 0);
+    }
 }

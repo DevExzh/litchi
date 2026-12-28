@@ -17,6 +17,28 @@ use crate::word::model::{
     RunProps, StyleKind, TabAlignment, TabLeader, TabStop, Underline, VerticalAlign,
 };
 
+/// Keep display settings on the definition, including when the body
+/// already carries the resolved formatting.
+pub(super) fn style_properties(
+    definition: &mut litchi_doc::writer::StyleDefinition,
+    style: &crate::word::model::Style,
+) {
+    definition.flags.hidden = style.hidden;
+    definition.flags.semi_hidden = style.semi_hidden;
+    definition.flags.quick_format = style.quick_format;
+    definition.flags.unhide_when_used = style.unhide_when_used;
+    definition.flags.locked = style.locked;
+    if let Some(priority @ 0..=99) = style.priority {
+        definition.post_2000 = Some(litchi_doc::StylePost2000 {
+            linked_style: None,
+            has_original_style: false,
+            revision_id: 0,
+            html_font_category: 0,
+            priority,
+        });
+    }
+}
+
 /// The largest distance that DOC takes.
 const MAX_TWIPS: i32 = 31_680;
 

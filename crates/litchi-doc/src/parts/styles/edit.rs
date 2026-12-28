@@ -19,7 +19,7 @@ impl StyleSheet {
     }
 
     // All Stdf prefixes within a sheet have the same length. A first
-    // link in a Word 97 sheet extends each occupied slot exactly once.
+    // link or priority in a Word 97 sheet extends each occupied slot exactly once.
     fn extend_prefixes(&mut self) {
         for s in self.styles.iter_mut().flatten() {
             let size = (s.raw_std.len() + 8) as u16;
@@ -43,13 +43,12 @@ impl StyleSheet {
         index: u16,
         mut record: Vec<u8>,
         linked: Option<u16>,
+        priority: Option<u16>,
     ) -> Result<()> {
         let len = record.len();
-        if len > 32767
-            || (linked.is_some_and(|i| i != 0)
-                && self.header.stdf_size == 10
-                && (len > 32759 || !self.can_extend()))
-        {
+        let extend =
+            self.header.stdf_size == 10 && (priority.is_some() || linked.is_some_and(|i| i != 0));
+        if len > 32767 || (extend && (len > 32759 || !self.can_extend())) {
             return Err(codec::corrupted("style exceeds the signed LPStd length"));
         }
         record[6..8].copy_from_slice(&(len as u16).to_le_bytes());
@@ -68,10 +67,19 @@ impl StyleSheet {
             self.styles.push(None);
         }
         self.styles[usize::from(index)] = Some(replacement);
+        if extend {
+            self.extend_prefixes();
+        }
+        if let Some(n) = priority
+            && let Some(style) = self.styles[usize::from(index)].as_mut()
+            && let Some(post) = style.post_2000.as_mut()
+        {
+            // StdfPost2000.iPriority shares its word with iftcHtml.
+            post.priority = n;
+            let bits = (n << 4) | u16::from(style.raw_std[16] & 15);
+            style.raw_std[16..18].copy_from_slice(&bits.to_le_bytes());
+        }
         if let Some(other) = linked {
-            if other != 0 && self.header.stdf_size == 10 {
-                self.extend_prefixes();
-            }
             if let Some(old) = previous.and_then(|i| self.styles[usize::from(i)].as_mut())
                 && old.post_2000.as_ref().and_then(|p| p.linked_style) == Some(index)
             {
