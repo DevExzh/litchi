@@ -184,3 +184,15 @@ fn compact_merges_grow_shrink_and_split() {
         2,
     );
 }
+
+#[test]
+fn unassigned_span_keeps_the_anchors_xml_value() {
+    let file = marked([
+        r#"gridSpan="2" rowSpan=" +0&#50; ""#,
+        r#"hMerge="1""#,
+        r#"vMerge="1""#,
+        BOTH,
+    ]);
+    let narrow = file.set(FIRST, props! {Key::wire("gridSpan")=>1}).unwrap();
+    check_rectangle(&narrow, 1, 2);
+}
