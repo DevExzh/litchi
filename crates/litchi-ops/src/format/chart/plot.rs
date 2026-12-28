@@ -125,7 +125,7 @@ pub(super) fn check_spec(field: Field, change: PlotChange, spec: &Spec) -> Resul
     }
 }
 
-fn line(style: Option<Option<Border>>) -> Value<'static> {
+pub(super) fn line(style: Option<Option<Border>>) -> Value<'static> {
     let Some(Some(stroke)) = style else {
         return toggle(style.is_some());
     };

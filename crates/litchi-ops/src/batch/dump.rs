@@ -465,8 +465,8 @@ struct Out {
     list_counts: (Vec<u32>, Option<u32>),
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
-    #[cfg(feature = "xlsb")]
-    xlsb_charts: charts::Charts,
+    #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+    charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
     #[cfg(feature = "rtf")]
@@ -559,8 +559,8 @@ impl Out {
             list_counts: Default::default(),
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
-            #[cfg(feature = "xlsb")]
-            xlsb_charts: charts::Charts::default(),
+            #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+            charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
             #[cfg(feature = "rtf")]
@@ -2196,6 +2196,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if let Some(node) = child.as_ods() {
             bands.collect(out, node, sheets);
         }
+        #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
+        charts::warn_skipped(out, &child, sheets);
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xlsb")]
         if let Node::Xlsb(node) = &child {
@@ -2295,7 +2297,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             omissions::names(out, &mut names.iter().map(String::as_str));
         }
         std::mem::take(&mut out.xlsb_styles).emit(out);
-        std::mem::take(&mut out.xlsb_charts).emit(out);
+        std::mem::take(&mut out.charts).emit(out, usize::from(!locks.is_empty()));
         out.set("/", locks);
     }
     #[cfg(feature = "xls")]
@@ -2397,6 +2399,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             self::workbook(&mut core, root, file, format).ok()?;
             Some(core)
         });
+        if !out.xlsx_core {
+            std::mem::take(&mut out.charts).emit(out, 0);
+        }
     }
     Ok(())
 }
@@ -2494,8 +2499,6 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 }
 
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
-    #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
-    charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(node) = sheet
         && node.dump_omits_tables()

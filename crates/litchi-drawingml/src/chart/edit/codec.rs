@@ -6,6 +6,7 @@
 //! attribute order, whitespace, and cached values, remains untouched.
 
 pub(crate) mod axis;
+mod chartex;
 mod order;
 mod paint;
 pub(super) mod plot;
@@ -64,6 +65,7 @@ pub(crate) struct Document {
     nodes: Vec<Node>,
     count: usize,
     root: usize,
+    extended: bool,
     namespaces: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -198,6 +200,7 @@ impl Document {
         let root = roots[0];
         let namespaces = parse_namespace_attributes(xml, &nodes[root])?;
         Ok(Self {
+            extended: false,
             nodes,
             count,
             root,
@@ -263,6 +266,9 @@ impl Document {
 
     fn matches_namespace(&self, node: &Node, kind: NamespaceKind) -> bool {
         match kind {
+            NamespaceKind::Chart if self.extended => {
+                self.namespace_uri(&node.qname) == Some(crate::chart::chartex::NAMESPACE.as_bytes())
+            },
             NamespaceKind::Chart => {
                 self.namespace_uri(&node.qname) == Some(CHART_TRANSITIONAL)
                     || self.namespace_uri(&node.qname) == Some(CHART_STRICT)
