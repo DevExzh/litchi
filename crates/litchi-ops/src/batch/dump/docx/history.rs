@@ -491,7 +491,7 @@ pub(super) fn limit_frames(out: &mut super::Out) {
         if ceiling(&out.items, out.items.len(), 0) <= limit {
             return;
         }
-        let steps: Vec<_> = out.items.iter().map(Step::read).collect();
+        let steps = steps(&out.items);
         if separate(&steps).1 <= limit && atomic(&steps) <= limit {
             return;
         }
