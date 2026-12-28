@@ -155,8 +155,14 @@ pub(in crate::opened) fn stage(
         for name in &names {
             let original = package.get_part(name)?;
             let mut copied = part(original, &mapping[name], &mapping, &layout)?;
-            if matches!(original.content_type(), ct::PML_SLIDE | ct::PML_NOTES_SLIDE) {
-                copied.set_blob(super::identities::refresh(original.blob(), id)?);
+            if original.content_type() == ct::PML_SLIDE
+                && memchr::memmem::find(original.blob(), b"creationId").is_some()
+            {
+                copied.set_blob(super::identities::rewrite(
+                    original.blob(),
+                    id,
+                    super::identities::Owner::Slide,
+                )?);
             }
             output.try_add_part(Box::new(copied))?;
         }

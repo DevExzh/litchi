@@ -1932,7 +1932,7 @@ impl Edit {
                 super::copy_plan::identities::rewrite(
                     &fragment,
                     shape_id ^ destination.id.rotate_left(16),
-                    None,
+                    super::copy_plan::identities::Owner::Drawing,
                 )?
             } else {
                 fragment

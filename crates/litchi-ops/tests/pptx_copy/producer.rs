@@ -95,3 +95,37 @@ fn grouped_equation_keeps_both_branches() {
     let xml = member(&copy, "ppt/slides/slide2.xml");
     assert!(xml.contains("oMath") && xml.contains("Fallback"));
 }
+
+#[test]
+fn copied_slide_keeps_comment_target_and_changes_slide_creation_id() {
+    let deck = office("navigation-review");
+    let copy = deck.add("/", NewNode::copy_from("/slide[4]")).unwrap();
+    let src = member(&deck, "ppt/slides/slide4.xml");
+    let mut zip = zip::ZipArchive::new(Cursor::new(copy.to_bytes().unwrap())).unwrap();
+    let mut cloned = String::new();
+    let name = zip
+        .file_names()
+        .map(Result::unwrap)
+        .find(|n| n.starts_with("ppt/slides/slide") && n.contains("copy"))
+        .unwrap()
+        .to_string();
+    zip.by_name(&name)
+        .unwrap()
+        .read_to_string(&mut cloned)
+        .unwrap();
+    assert!(src.contains("F67C6603-5192-0FA9-21C1-5021739A0453"));
+    let id = |s: &str| {
+        s.split("p14:creationId")
+            .nth(1)
+            .unwrap()
+            .split("val=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    assert_ne!(id(&src), id(&cloned));
+    assert_eq!(src, cloned.replace(&id(&cloned), &id(&src)));
+}
