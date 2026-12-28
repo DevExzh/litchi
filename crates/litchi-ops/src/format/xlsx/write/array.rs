@@ -16,23 +16,12 @@ pub(in crate::format::xlsx) fn key<'a>(props: &'a Props<'_>) -> Option<&'a str> 
 pub(in crate::format::xlsx) fn split<'a>(
     props: &'a Props<'_>,
 ) -> Result<(Option<Rect>, Props<'a>)> {
-    let mut area = None;
-    let mut rest = Props::new();
-    for (k, value) in props.iter() {
-        if k.eq_ignore_ascii_case("ref") || k.eq_ignore_ascii_case("address") {
-            if area.is_some() {
-                return Err(super::duplicate_property(k.as_str()));
-            }
-            area = Some(
-                value
-                    .as_text()
-                    .and_then(|v| Rect::from_a1(v.trim()).ok())
-                    .ok_or_else(|| invalid_property(k.as_str(), "expected an A1 cell or range"))?,
-            );
-        } else {
-            rest.push(k.reborrow(), value.reborrow());
-        }
-    }
+    let (reference, rest) = crate::format::workbook::cell_add::take_ref(FileFormat::Xlsx, props)?;
+    let area = reference
+        .map(|text| {
+            Rect::from_a1(text).map_err(|_| invalid_property("ref", "expected an A1 cell or range"))
+        })
+        .transpose()?;
     Ok((area, rest))
 }
 

@@ -282,3 +282,22 @@ fn partial_payload_after_an_ordinary_cell_is_refused_before_equality() {
             .is_err()
     );
 }
+
+#[test]
+fn indexed_array_add_is_never_an_implicit_a1() {
+    use litchi_ops::{BatchItem, Code, ItemResult, Props};
+    let book = create(FileFormat::Xlsx).unwrap();
+    let mut item = BatchItem::new("add");
+    item.kind = Some("cell".into());
+    item.parent = Some("/Sheet1".into());
+    item.index = Some(7);
+    item.props = Some(Props::new().with(Key::wire("arrayformula"), "1+2"));
+    assert_eq!(
+        book.apply(item.clone()).unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    assert!(book.batch([item.clone()], BatchMode::Atomic).is_err());
+    let batch = book.batch([item], BatchMode::BestEffort).unwrap();
+    assert!(!matches!(&batch.value()[0], ItemResult::Applied(_)));
+    assert_eq!(batch.file().to_bytes().unwrap(), book.to_bytes().unwrap());
+}

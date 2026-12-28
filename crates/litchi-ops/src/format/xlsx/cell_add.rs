@@ -46,6 +46,7 @@ impl Xlsx {
             .filter(|_| array)
             .map(|(_, a)| a);
         let (area, props) = if array {
+            cell_add::validate_placement(FileFormat::Xlsx, node)?;
             array::split(node.props())?
         } else {
             let (at, props) = cell_add::split_ref(FileFormat::Xlsx, node)?;
