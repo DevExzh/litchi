@@ -163,6 +163,11 @@ pub(super) struct Sheets {
     warnings: Vec<super::Error>,
 }
 
+/// Whether the history bound proves that both modes replay the items.
+pub(super) fn history_fits(items: &[BatchItem<'static>]) -> bool {
+    history::estimate(items).fits()
+}
+
 impl Sheets {
     #[inline(never)]
     fn push(

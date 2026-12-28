@@ -470,3 +470,57 @@ fn notes_on_non_slide_selectors_are_refused() {
     }
     assert!(file.to_bytes().unwrap() == bytes);
 }
+
+#[test]
+fn transition_details_follow_the_active_branch_and_the_replay_shorthand() {
+    use litchi_ops::{Key, NewNode};
+    let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
+    let file = blank
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("transition"), "morph-byword-slow-1250"),
+        )
+        .unwrap()
+        .file;
+    let check = |file: &File| {
+        for (key, value) in [
+            ("transitionSpeed", "slow"),
+            ("transitionDuration", "1250"),
+            ("morphMode", "byWord"),
+        ] {
+            assert_eq!(property(file, "/slide[1]", key).as_deref(), Some(value));
+            let query = format!("slide[{key}={value}]");
+            assert_eq!(file.query(query.as_str()).unwrap().count(), 1);
+            let error = file
+                .set("/slide[1]", props! {Key::wire(key) => value})
+                .unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some(key));
+        }
+    };
+    let bytes = file.to_bytes().unwrap();
+    for eager in [true, false] {
+        let file = open(&bytes, eager);
+        check(&file);
+        let changed = file
+            .set("/slide[1]", props! {Key::wire("transition") => "fade-fast"})
+            .unwrap();
+        assert_eq!(
+            property(&changed, "/slide[1]", "transitionSpeed").as_deref(),
+            Some("fast")
+        );
+        for key in ["morphMode", "transitionDuration"] {
+            assert_eq!(property(&changed, "/slide[1]", key), None);
+        }
+        let cleared = changed
+            .set("/slide[1]", props! {Key::wire("transition") => "none"})
+            .unwrap();
+        assert_eq!(property(&cleared, "/slide[1]", "transitionSpeed"), None);
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = blank
+            .batch(file.dump().unwrap().into_items(), mode)
+            .unwrap();
+        check(replay.file());
+    }
+}

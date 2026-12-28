@@ -18,19 +18,26 @@ pub(super) fn parse_runs(text: &str, limits: &SemanticLimits) -> Result<NativeSc
     let parsed = parse_json(text, "runs", FileFormat::Xlsb, &mut |props| {
         let mut text = None;
         let mut font = Props::new();
+        let mut seen = [false; 10];
         for (key, value) in props.iter() {
-            let (_, entry) = RUN_WRITE_TABLE
+            let (index, entry) = RUN_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+            if std::mem::replace(&mut seen[index], true) {
+                return Err(super::cell::duplicate_cell_property(entry.spec.name));
+            }
             if entry.spec.name != "text" {
                 entry.prepare(Operation::Set, value, |_, _| Ok(()))?;
                 // The cell font has the same names.
                 font.push(crate::Key::wire(entry.spec.name), value.reborrow());
-            } else if text.replace(value.as_text()).is_some() {
-                return Err(super::cell::duplicate_cell_property("text"));
+            } else {
+                text = value.as_text().filter(|text| !text.is_empty());
+                if text.is_none() {
+                    return Err(invalid_cell_value("text", "a run needs text"));
+                }
             }
         }
-        let Some(text) = text.flatten().filter(|text| !text.is_empty()) else {
+        let Some(text) = text else {
             return Err(invalid_cell_value("text", "a run needs text"));
         };
         let format = if font.is_empty() {
