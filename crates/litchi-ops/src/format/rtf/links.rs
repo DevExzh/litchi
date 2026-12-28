@@ -37,18 +37,7 @@ pub(crate) fn get(file: &Rtf, i: usize, index: usize) -> Option<Value<'_>> {
     let package = file.package();
     if index >= 6 {
         let format = package.hyperlink_formats(i).next()?;
-        return Some(match index {
-            6 => Value::Text(Cow::Borrowed(format.font_name(package)?)),
-            7 => Value::Length(Length::from_half_points(format.size()?.get().into())),
-            8 => Value::Bool(format.bold()?),
-            9 => Value::Bool(format.italic()?),
-            10 => paint(format.foreground(package)?)?,
-            11 => {
-                let line = format.underline()?;
-                Value::Token(UNDERLINE.values()[LINES.iter().position(|l| *l == line)?])
-            },
-            _ => return None,
-        });
+        return style(package, &format, index);
     }
     let field = package.fields().get(i)?;
     if index == 0 {
@@ -79,3 +68,22 @@ pub(crate) static PROPS: &[PropSpec] = &[
     RUN_PROPS[5],
     prop("underline", ValueType::Token(&UNDERLINE), READ_SET_ADD),
 ];
+
+pub(crate) fn style<'a>(
+    package: &'a litchi_rtf::Package,
+    format: &litchi_rtf::edit::RunFormatPatch,
+    index: usize,
+) -> Option<Value<'a>> {
+    Some(match index {
+        6 => Value::Text(Cow::Borrowed(format.font_name(package)?)),
+        7 => Value::Length(Length::from_half_points(format.size()?.get().into())),
+        8 => Value::Bool(format.bold()?),
+        9 => Value::Bool(format.italic()?),
+        10 => paint(format.foreground(package)?)?,
+        11 => {
+            let line = format.underline()?;
+            Value::Token(UNDERLINE.values()[LINES.iter().position(|l| *l == line)?])
+        },
+        _ => return None,
+    })
+}

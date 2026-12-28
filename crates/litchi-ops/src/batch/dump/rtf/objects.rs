@@ -101,6 +101,8 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
     // The text position of a bookmark in a cell is that of the next paragraph.
     let placed = package.tables().is_empty() || !package.has_cell_marks();
     let mut budget = BUDGET;
+    let mut links = Vec::new();
+    let mut snapshots = 1usize;
     // A best-effort replay keeps both endpoints of each individual edit.
     // Reserve space for the body and the growing prefix of inline objects.
     let mut history = SemanticLimits::default().max_snapshot_bytes();
@@ -118,6 +120,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
     for (i, paragraph) in package.body().paragraphs().enumerate() {
         let range = paragraph.text_range();
         let first = out.items.len();
+        let first_link = links.len();
         let mut runs = paragraph.runs().enumerate();
         let mut end = range.start;
         let mut previous = None;
@@ -157,10 +160,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 None
             } else {
                 match object {
-                    Object::Field(i) => package
-                        .fields()
-                        .get(i)
-                        .and_then(|f| field(file, i, f, &mut exact)),
+                    Object::Field(i) => package.fields().get(i).and_then(|f| field(f, &mut exact)),
                     Object::Bookmark(i) => raw
                         .bookmarks()
                         .bookmarks()
@@ -247,6 +247,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                     continue;
                 };
                 history = left;
+                snapshots += 1;
             }
             budget -= charge;
             let mut item = BatchItem::new("add");
@@ -256,6 +257,11 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 None => format!("{path}/p[{}]", i + 1).into(),
             });
             item.index = (!at_end && run.is_none()).then_some(0);
+            if let Object::Field(field) = object
+                && kind == ElementKind::Hyperlink
+            {
+                links.push((out.items.len(), field));
+            }
             item.props = Some(props);
             out.items.push(item);
         }
@@ -263,11 +269,24 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         let added = out.items.get_mut(first..).unwrap_or_default();
         let start = added.partition_point(|item| item.index.is_some());
         added[..start].reverse();
+        for (item, _) in links.iter_mut().skip(first_link) {
+            if *item < first + start {
+                *item = first + start - 1 - (*item - first);
+            }
+        }
+    }
+    // Reserve the entire replayable prefix before spending any space on
+    // link formatting. It shares each later history snapshot with the text.
+    budget = budget.min(history / (2 * snapshots));
+    for (item, field) in links {
+        if let Some(props) = out.items.get_mut(item).and_then(|item| item.props.as_mut()) {
+            exact &= link_style(package, field, props, &mut budget);
+        }
     }
     if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, comments, breaks or notes with settings that replay cannot write, or those beyond its limits",
+            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, link formatting, comments, breaks or notes with settings that replay cannot write, or those beyond its limits",
         ));
     }
 }
@@ -289,7 +308,7 @@ fn bookmark(name: &str) -> Option<Item> {
     Some((ElementKind::Bookmark, props))
 }
 
-fn field(file: &Rtf, i: usize, field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
+fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
     let code = field.instruction.trim();
     let text = &field.result;
     if !field.result_events.is_empty()
@@ -327,27 +346,39 @@ fn field(file: &Rtf, i: usize, field: &litchi_rtf::Field<'_>, exact: &mut bool) 
         ElementKind::Field
     };
     push(&mut props, "text", Some(text));
-    if !text.is_empty() && field.field_type == litchi_rtf::field::FieldType::Hyperlink {
-        use crate::format::rtf::links;
-        let mut formats = file.package().hyperlink_formats(i);
-        if let Some(first) = formats.next() {
-            *exact &= formats.all(|f| f == first);
-            for (j, spec) in links::PROPS.iter().enumerate().skip(6) {
-                if let Some(value) = links::get(file, i, j) {
-                    let value = value.to_string();
-                    if kind == ElementKind::Hyperlink
-                        && (spec.name != "font"
-                            || litchi_rtf::edit::RunTables::can_append_font(&value))
-                    {
-                        push(&mut props, spec.name, Some(&value));
-                    } else {
-                        *exact = false;
-                    }
-                }
-            }
-        }
+    if kind == ElementKind::Field && field.field_type == litchi_rtf::field::FieldType::Hyperlink {
+        *exact = false;
     }
     Some((kind, props))
+}
+
+fn link_style(package: &Package, i: usize, props: &mut Props<'static>, budget: &mut usize) -> bool {
+    use crate::format::rtf::links;
+    let mut formats = package.hyperlink_formats(i);
+    let Some(first) = formats.next() else {
+        return true;
+    };
+    let mut exact = formats.all(|f| f == first);
+    for (j, spec) in links::PROPS.iter().enumerate().skip(6) {
+        if let Some(value) = links::style(package, &first, j) {
+            let value = value.to_string();
+            let cost = match spec.name {
+                "font" if !litchi_rtf::edit::RunTables::can_append_font(&value) => {
+                    exact = false;
+                    continue;
+                },
+                "font" => value.len() * 8 + 48,
+                "color" => 48,
+                _ => 16,
+            };
+            if cost > *budget {
+                return false;
+            }
+            *budget -= cost;
+            push(props, spec.name, Some(&value));
+        }
+    }
+    exact
 }
 
 fn picture(pic: &Picture<'_>) -> Option<Item> {

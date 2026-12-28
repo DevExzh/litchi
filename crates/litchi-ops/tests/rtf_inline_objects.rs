@@ -205,6 +205,11 @@ fn warn_names_only_unsupported_assignments() {
             ("uRl", "https://example.org"),
         ),
         ("hyperlink", ("anchor", "Here"), ("ToolTip", "a\nb")),
+        (
+            "hyperlink",
+            ("url", "https://example.org"),
+            ("tEXt", "a\nb"),
+        ),
         ("bookmark", ("name", "Here"), ("Other", "x")),
     ] {
         let cmd = item(kind, &[keep, skip]);

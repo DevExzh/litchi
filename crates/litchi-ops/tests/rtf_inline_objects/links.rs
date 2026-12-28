@@ -140,7 +140,7 @@ fn converted_hyperlink_keeps_its_color() {
         ))
         .unwrap();
     let data = link.file().convert_to(FileFormat::Rtf).unwrap().output;
-    let rtf = open_bytes(&data).unwrap();
+    let rtf = open_bytes(data).unwrap();
     assert_eq!(property(&rtf, LINK, "color"), "#C000A0");
 }
 
@@ -234,4 +234,21 @@ fn equal_targets_preserve_word_cache_and_changed_targets_invalidate_it() {
             .unwrap()
             .contains("datafield")
     );
+}
+
+#[test]
+fn formatting_does_not_displace_a_replayable_link() {
+    let label = "x".repeat(32_496);
+    let body =
+        format!(r#"{{\field{{\*\fldinst HYPERLINK "link"}}{{\fldrslt \b\i\uldb\fs30 {label}}}}}"#)
+            .repeat(64);
+    let file = open_bytes(format!(r"{{\rtf1\ansi\pard X{body}\par}}").into_bytes()).unwrap();
+    let dump = file.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(replay.file().query("hyperlink").unwrap().count(), 64);
+    }
 }

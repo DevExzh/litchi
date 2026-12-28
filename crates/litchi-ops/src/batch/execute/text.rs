@@ -80,7 +80,7 @@ pub(super) fn add_text_props<'a>(
         return Ok(std::borrow::Cow::Borrowed(props));
     }
     if format == Some(FileFormat::Rtf)
-        && ["cell", "tc", "footnote", "endnote", "comment"]
+        && ["cell", "tc", "footnote", "endnote", "comment", "hyperlink"]
             .iter()
             .any(|name| kind.eq_ignore_ascii_case(name))
     {
