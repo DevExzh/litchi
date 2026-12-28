@@ -500,6 +500,11 @@ mod tests {
         let index = Position::new(8);
         raw.remove_slide(index).unwrap();
         raw.insert_slide(index).unwrap();
+        // Reproduce the old writer's ID collision explicitly. New insertions
+        // reserve the ID referenced by the detached NotesAtom.
+        let mut group = raw.document.remove_slide(index.get()).unwrap();
+        group[0].data[12..16].copy_from_slice(&551u32.to_le_bytes());
+        raw.document.insert_slide_group(index.get(), group).unwrap();
         let old = raw.commit().unwrap();
         assert_eq!(old.snapshot().document.slides()[8].slide_id(), 551);
         let source = Package::from_bytes(old.snapshot().bytes()).unwrap();
