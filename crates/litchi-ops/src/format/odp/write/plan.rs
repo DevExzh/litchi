@@ -163,8 +163,10 @@ fn plan_node(
     match node.item() {
         Item::Slide(page) => {
             if let Some(name) = values.slide.and_then(|slide| slide.layout) {
-                plan.changes
-                    .push(Change::SetPageLayout { page: *page, name });
+                plan.changes.push(Change::SetPageLayout {
+                    page: *page,
+                    name: (!name.is_empty()).then_some(name),
+                });
             }
             if values.page != Default::default() {
                 plan.changes.push(Change::SetPageSettings {
@@ -197,7 +199,14 @@ fn plan_node(
                 &mut plan.changes,
             )?;
             if let Some(role) = values.role {
-                plan.changes.push(Change::SetAttribute {
+                // Paint derives from the presentation style installed by the
+                // role change. Resolve it against that frame in a second splice.
+                let changes = if values.graphic.is_empty() {
+                    &mut plan.changes
+                } else {
+                    &mut plan.cell_text
+                };
+                changes.push(Change::SetAttribute {
                     object: object.clone(),
                     attribute: Attribute::Placeholder,
                     value: Some(role),

@@ -20,6 +20,13 @@ impl<'a> Planner<'a> {
                 if object.kind() != ObjectKind::Frame || object.story().is_none() {
                     return Err(unsupported("only a text frame accepts a placeholder role"));
                 }
+                if object.class() != value
+                    && object.style_name().is_none()
+                    && let Some(role) = value
+                {
+                    let name = self.role_style(reference.page, role)?;
+                    self.tag(&object.start_tag, format!("{p}:style-name"), Some(name));
+                }
                 if object.class() != value && object.placeholder().is_none() {
                     self.tag(
                         &object.start_tag,

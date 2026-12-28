@@ -84,6 +84,7 @@ pub(crate) struct Plan {
     // Grid extents are constrained by one call. Comparisons that elide a
     // property must also see the results of all earlier calls.
     separate: bool,
+    placeholder_path: bool,
     pub(crate) changes: Vec<Change>,
     /// The object whose place this plan was worked out from.
     placement_read: Option<litchi_odp::scene::ObjectRef>,
@@ -514,6 +515,11 @@ fn commit_reporting(
                         | Change::InsertSlide { .. }
                         | Change::InsertNotes { .. }
                         | Change::InsertStyledTextBox { .. }
+                        | Change::SetAttribute {
+                            attribute: Attribute::Placeholder,
+                            ..
+                        }
+                        | Change::SetPageLayout { .. }
                         | Change::SetPageSettings { .. }
                         | Change::SetGraphicProperties { .. }
                         | Change::SetTableProperties { .. }

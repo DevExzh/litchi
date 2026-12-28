@@ -286,11 +286,7 @@ pub(super) fn admit(
                         match i {
                             2 => slide.title = Some(text.to_owned()),
                             3 if target.is_some() => {
-                                super::roles::check(file)?;
-                                if litchi_odp::layout::Layout::new(text).is_err() {
-                                    return Err(Error::new(Code::InvalidValue,"expected a presentation layout identifier"));
-                                }
-                                slide.layout = Some(text.to_owned());
+                                slide.layout = Some(super::roles::layout(file, text, target)?);
                             },
                             3 => slide.layout = Some(super::super::slide::layout(file, text)?),
                             5 => slide.text = Some(text.to_owned()),

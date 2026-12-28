@@ -93,5 +93,6 @@ pub(crate) fn apply_reporting(
             litchi_odf_common::package::replace_content_xml_spliced(source, &compact, publication)?;
         layout.finish(stage, &updated, &joins)?
     };
-    change::frame::embed(bytes, changes).map(Some)
+    let bytes = change::frame::embed(bytes, changes)?;
+    crate::model::page_layout::slide::define(bytes, &scene, changes).map(Some)
 }

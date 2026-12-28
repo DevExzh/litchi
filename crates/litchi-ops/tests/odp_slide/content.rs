@@ -36,6 +36,7 @@ fn preserves_roles_stories_and_review_metadata() {
                 );
             }
             check(&saved, FIRST, "layout", "Layout");
+            check(&saved, "/slidelayout[1]", "name", "Layout");
             check(&saved, FIRST, "transition", "fade");
             check(&saved, FIRST, "notes", "Read aloud\nSecond");
             check(&saved, "/slide[1]/notes/paragraph[1]", "align", "center");
@@ -75,7 +76,10 @@ fn preserves_roles_stories_and_review_metadata() {
 #[test]
 fn role_and_layout_edits_observe_the_staged_value() {
     use litchi_ops::{BatchItem, Props};
-    for file in presentations(FLAT) {
+    for file in presentations(&FLAT.replace(
+        "<office:automatic-styles>",
+        "<office:styles/><office:automatic-styles>",
+    )) {
         for (path, key, a, b) in [
             (FIRST, "layout", "Layout", "Other"),
             ("/slide[1]/shape[1]", "placeholderType", "title", "subtitle"),
@@ -90,7 +94,12 @@ fn role_and_layout_edits_observe_the_staged_value() {
             for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
                 let equal = file.batch(&items[..1], mode).unwrap();
                 assert_eq!(equal.file().to_bytes().unwrap(), file.to_bytes().unwrap());
-                let batch = file.batch(&items, mode).unwrap();
+                let batch = file.batch(&items, mode).unwrap_or_else(|e| {
+                    panic!(
+                        "{key} {mode:?} flat={} {e}",
+                        !file.to_bytes().unwrap().starts_with(b"PK")
+                    )
+                });
                 let changed = batch
                     .value()
                     .iter()
@@ -122,6 +131,8 @@ fn skips_only_unwritable_comment_fields() {
         );
         let result = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
         check(result.file(), "/slide[1]/comment[1]", "text", "Keep");
+        // The source title inherits its box dimensions from the layout.
+        check(result.file(), FIRST, "title", "Title");
     }
 }
 #[test]
@@ -194,6 +205,26 @@ fn consecutive_comments_share_a_splice_and_preserve_their_order() {
                 .to_bytes()
                 .unwrap(),
             blank.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn clearing_layout_does_not_change_the_frame_or_its_neighbour() {
+    use litchi_ops::{Key, props};
+    for file in presentations(FLAT) {
+        let clear = file
+            .set(FIRST, props! {Key::wire("layout") => "blank"})
+            .unwrap();
+        assert!(!xml(&clear).contains("presentation-page-layout-name"));
+        check(&clear, FIRST, "title", "Title");
+        assert_eq!(
+            clear
+                .set(FIRST, props! {Key::wire("layout") => "blank"})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            clear.to_bytes().unwrap()
         );
     }
 }

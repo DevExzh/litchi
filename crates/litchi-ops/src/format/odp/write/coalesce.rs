@@ -99,6 +99,7 @@ struct Index {
     pages: HashMap<usize, Option<usize>>,
     names: HashSet<String>,
     linked: bool,
+    roles: bool,
     /// Objects with a new coordinate or extent, and whether they also have a
     /// new turn or mirror.
     placed: HashMap<ObjectRef, bool>,
@@ -260,7 +261,11 @@ impl Odp {
         }) {
             return Ok(None);
         }
-        let plan = plan_set(&nodes, props, limits)?;
+        let mut plan = plan_set(&nodes, props, limits)?;
+        plan.placeholder_path = path.path().steps().iter().any(|step| {
+            step.name().eq_ignore_ascii_case("ph")
+                || step.name().eq_ignore_ascii_case("placeholder")
+        });
         Ok((!plan.separate && plan.cell_text.is_empty()).then_some(plan))
     }
 }
@@ -530,6 +535,13 @@ impl Run {
     /// would exceed its staging bound.
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
         if self.append.is_some()
+            || self.index.roles
+                && (plan.placeholder_path
+                    || plan.style_read.is_some()
+                    || plan
+                        .changes
+                        .iter()
+                        .any(|c| matches!(c, Change::SetGraphicProperties { .. })))
             || self.changes.len() + plan.changes.len() > limits.max_expanded_targets()
             || self.staged.saturating_add(plan.staged) > limits.max_staged_bytes()
         {
@@ -587,6 +599,13 @@ impl Run {
                 self.index.names.insert(name.clone());
             }
             self.index.linked |= matches!(change, Change::SetShapeClick { .. });
+            self.index.roles |= matches!(
+                change,
+                Change::SetAttribute {
+                    attribute: Attribute::Placeholder,
+                    ..
+                }
+            );
             let Some(footprint) = Footprint::of(&change) else {
                 if matches!(change, Change::AreaFill { .. }) {
                     self.changes.push(change);
@@ -597,7 +616,7 @@ impl Run {
                 Change::SetPageSettings { .. } => settings = true,
                 Change::SetPageLayout { page, name } => {
                     changed |=
-                        self.base.scene()?.page(*page).and_then(|p| p.layout()) != Some(name);
+                        self.base.scene()?.page(*page).and_then(|p| p.layout()) != name.as_deref();
                 },
                 Change::SetPageName { page, name } => {
                     changed |= self.base.scene()?.page(*page).and_then(|p| p.name()) != Some(name);

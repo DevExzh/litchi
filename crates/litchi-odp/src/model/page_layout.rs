@@ -1,5 +1,7 @@
 //! Typed ODF presentation page-layout definitions.
 
+pub(crate) mod slide;
+
 use litchi_core::{Error, Result};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};

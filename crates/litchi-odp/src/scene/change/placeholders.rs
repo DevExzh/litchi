@@ -68,34 +68,38 @@ impl Roles {
         Ok(roles)
     }
 
+    fn style_name(&mut self, master: &str, role: &str, style: &str) -> String {
+        let name = self
+            .references
+            .iter()
+            .find(|(m, r, _)| m == master && r == role)
+            .map_or_else(
+                || {
+                    let suffix = if role == "outline" { "outline1" } else { role };
+                    format!("{master}-{suffix}")
+                },
+                |(_, _, name)| name.clone(),
+            );
+        if self.defined.insert(name.clone()) {
+            let binding = if style == "style" {
+                r#" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0""#
+            } else {
+                ""
+            };
+            self.pending.push_str(&format!(
+                r#"<{style}:style{binding} {style}:name="{}" {style}:family="presentation"/>"#,
+                escape_attribute(&name)
+            ));
+        }
+        name
+    }
+
     fn select(&mut self, master: &str, layout: Option<&str>, needed: [bool; 3], style: &str) {
         for (i, role) in ROLES.iter().enumerate() {
             if !needed[i] {
                 continue;
             }
-            let name = self
-                .references
-                .iter()
-                .find(|(m, r, _)| m == master && r == role)
-                .map_or_else(
-                    || {
-                        let suffix = if i == 1 { "outline1" } else { role };
-                        format!("{master}-{suffix}")
-                    },
-                    |(_, _, name)| name.clone(),
-                );
-            if self.defined.insert(name.clone()) {
-                let binding = if style == "style" {
-                    r#" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0""#
-                } else {
-                    ""
-                };
-                self.pending.push_str(&format!(
-                    r#"<{style}:style{binding} {style}:name="{}" {style}:family="presentation"/>"#,
-                    escape_attribute(&name)
-                ));
-            }
-            self.selected[i] = name;
+            self.selected[i] = self.style_name(master, role, style);
             self.geometry[i] = layout
                 .and_then(|l| self.layouts.as_ref()?.get(l))
                 .and_then(|l| l.placeholders.iter().find(|p| p.role.as_str() == *role))
@@ -145,6 +149,19 @@ impl Planner<'_> {
 }
 
 impl Planner<'_> {
+    // Without a presentation style Impress paints a new text placeholder
+    // like a generic filled drawing. Preserve any style the frame already has.
+    pub(super) fn role_style(&mut self, page: usize, role: &str) -> Result<String> {
+        let master = self.page(page)?.master_page().unwrap_or("Default");
+        self.prepare_roles(master, None, [false; 3])?;
+        let style = self.scene.prefixes.style.as_deref().unwrap_or("style");
+        Ok(self
+            .roles
+            .as_mut()
+            .expect("prepared roles")
+            .style_name(master, role, style))
+    }
+
     // Older decks can have a class but no presentation style. Activating
     // the placeholder only changes the frame whose text is being written.
     pub(super) fn activate_placeholder(&mut self, story: &super::StoryRef) -> Result<()> {
@@ -198,9 +215,19 @@ impl crate::scene::Scene {
             match reader.read_event() {
                 Ok(Event::Start(tag) | Event::Empty(tag)) => {
                     for (key, uri) in crate::scene::parts::raw_attributes(&tag) {
-                        if let Some(name) = key.strip_prefix(b"xmlns:")
-                            && (name == prefix.as_bytes())
-                                != (uri == litchi_odf_common::namespace::PRESENTATIONNS.as_bytes())
+                        let Some(name) = key.strip_prefix(b"xmlns:") else {
+                            continue;
+                        };
+                        let presentation =
+                            uri == litchi_odf_common::namespace::PRESENTATIONNS.as_bytes();
+                        // Standalone layout definitions declare their own
+                        // prefixes even in flat documents using an alias.
+                        if name == prefix.as_bytes() {
+                            if !presentation {
+                                return false;
+                            }
+                        } else if presentation
+                            && tag.local_name().as_ref() != b"presentation-page-layout"
                         {
                             return false;
                         }

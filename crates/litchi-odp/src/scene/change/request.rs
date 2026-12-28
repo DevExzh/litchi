@@ -25,8 +25,8 @@ pub enum Change {
     SetPageLayout {
         /// Zero-based slide index.
         page: usize,
-        /// Layout identifier.
-        name: String,
+        /// Layout identifier, or `None` for a blank slide.
+        name: Option<String>,
     },
     /// Append a line or attached connector with a local drawing style.
     InsertConnector {
@@ -557,13 +557,13 @@ impl<'a> Planner<'a> {
             },
             Change::SetPageLayout { page, name } => {
                 let page = self.page(*page)?;
-                if page.layout() != Some(name) {
+                if page.layout() != name.as_deref() {
                     let p =
                         self.prefix(self.scene.prefixes.presentation.as_ref(), "presentation")?;
                     self.tag(
                         &page.start_tag,
                         format!("{p}:presentation-page-layout-name"),
-                        Some(name.clone()),
+                        name.clone(),
                     );
                 }
                 Ok(())
