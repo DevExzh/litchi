@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX cells accept `shd` and `shading` as aliases for `fill`. Runs and styles also accept `shd`. Cell text and vertical alignment can change together. Dumps preserve cell shading when it fits alongside the table layout.
 - XLSB users can insert, remove and move worksheet rows and columns. Formulas keep or get their correct stored results. Edits that cannot shift a dependent reference or update a result are refused and name the obstacle.
 - ODS users can anchor pictures and shapes to cells, rotate them, replace or crop images and adjust brightness and contrast. Row and column edits keep drawings with their cells. Pictures inside groups and shapes follow direct pictures and object previews in the numbered list. Dumps preserve picture positions, name omitted grouped pictures and store each shared image once.
 - Pages, Numbers and Keynote report damaged package members through `validate` and `view issues`. Matching assignments preserve package bytes, including Numbers values after type conversion. Cell comments clear independently and JSON views warn once when omitting unreadable chart font sizes.
