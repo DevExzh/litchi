@@ -87,20 +87,15 @@ fn split_runs_keep_local_bindings_and_foreign_attributes() {
 #[test]
 fn validation_replaces_the_aliased_binding_of_just_one_cell() {
     let xml = format!(
-        r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:table="{TABLENS}" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="S"><t:table-row xmlns:t="{TABLENS}" xmlns:table="urn:other"><t:table-cell t:number-columns-repeated="4" t:content-validation-name="previous" table:content-validation-name='keep'/></t:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
+        r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:table="{TABLENS}" office:version="1.3"><office:body><office:spreadsheet><table:content-validations><table:content-validation table:name="previous"/></table:content-validations><table:table table:name="S"><t:table-row xmlns:t="{TABLENS}" xmlns:table="urn:other"><t:table-cell t:number-columns-repeated="4" t:content-validation-name="previous" table:content-validation-name='keep'/></t:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
     );
     let changed = packed(&xml)
         .must()
-        .add(
-            "/S/B1",
-            super::NewNode::wire("dataValidation")
-                .prop(Key::wire("type"), "whole")
-                .prop(Key::wire("operator"), "between")
-                .prop(Key::wire("formula1"), "1")
-                .prop(Key::wire("formula2"), "10"),
+        .set(
+            "/S/dataValidation[1]",
+            props! {Key::wire("ref")=>"A1 C1:D1"},
         )
-        .must()
-        .file;
+        .must();
     let xml = part(&changed, "content.xml");
     check(&xml);
     assert_eq!(
@@ -116,7 +111,7 @@ fn validation_replaces_the_aliased_binding_of_just_one_cell() {
     );
     assert_eq!(
         super::prop(&changed, "/S/dataValidation[1]", "ref").as_deref(),
-        Some("B1")
+        Some("A1 C1:D1")
     );
 }
 
@@ -174,3 +169,6 @@ fn removing_a_validation_keeps_another_sheets_aliased_binding() {
         Some("A1")
     );
 }
+
+#[path = "layout_namespaces/validations.rs"]
+mod validations;

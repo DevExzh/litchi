@@ -25,6 +25,8 @@ pub(crate) mod maps;
 pub(crate) use content::splice_sheet;
 pub use maps::map_namespaces;
 pub mod runs;
+mod validations;
+use validations::definitions;
 pub(crate) mod view;
 pub use formula::{from_odff, to_odff};
 pub use litchi_core::selector::column_letters;
@@ -617,8 +619,15 @@ fn read_spans(
             if let Some(name) =
                 attributes::field(xml, spans, cell.span, "table:content-validation-name")?
             {
+                if cell.repeat > MAX_COLUMNS.saturating_sub(cell.first)
+                    || run.repeat > MAX_ROWS.saturating_sub(run.first)
+                {
+                    return invalid(format!(
+                        "ODS validation '{name}' spans cells outside the sheet"
+                    ));
+                }
                 let last_column = cell.first + cell.repeat - 1;
-                for row in run.first..run.first.saturating_add(run.repeat).min(MAX_ROWS) {
+                for row in run.first..run.first + run.repeat {
                     bound
                         .entry(name.clone())
                         .or_default()
@@ -631,7 +640,7 @@ fn read_spans(
         for container in descendants_of(spans, OFFICE, "spreadsheet", TABLE, "content-validations")
         {
             for definition in children(spans, container, TABLE, "content-validation") {
-                let Some(name) = attribute(xml, &spans[definition], b"table:name")? else {
+                let Some(name) = attributes::field(xml, spans, definition, "table:name")? else {
                     continue;
                 };
                 if let Some(cells) = bound.get(&name) {
@@ -967,36 +976,42 @@ fn validation(
     name: String,
     ranges: Vec<(u32, u32, u32, u32)>,
 ) -> Result<Validation> {
-    let span = &spans[index];
+    let field = |i, key: &str| attributes::field(xml, spans, i, key);
     let message = |local: &str| children(spans, index, TABLE, local).first().copied();
     let help = message("help-message")
         .map(|help| -> Result<_> {
-            let help_span = &spans[help];
             Ok((
-                attribute(xml, help_span, b"table:title")?,
+                field(help, "table:title")?,
                 child_text(xml, spans, help, TEXT, "p")?,
-                attribute(xml, help_span, b"table:display")?.as_deref() != Some("false"),
+                !matches!(
+                    field(help, "table:display")?.as_deref(),
+                    Some("false" | "0")
+                ),
             ))
         })
         .transpose()?;
     let error = message("error-message")
         .map(|error| -> Result<_> {
-            let error_span = &spans[error];
             Ok((
-                attribute(xml, error_span, b"table:message-type")?
-                    .unwrap_or_else(|| "stop".to_owned()),
-                attribute(xml, error_span, b"table:title")?,
+                field(error, "table:message-type")?.unwrap_or_else(|| "stop".to_owned()),
+                field(error, "table:title")?,
                 child_text(xml, spans, error, TEXT, "p")?,
-                attribute(xml, error_span, b"table:display")?.as_deref() != Some("false"),
+                !matches!(
+                    field(error, "table:display")?.as_deref(),
+                    Some("false" | "0")
+                ),
             ))
         })
         .transpose()?;
     Ok(Validation {
         name,
-        condition: attribute(xml, span, b"table:condition")?.unwrap_or_default(),
+        condition: field(index, "table:condition")?.unwrap_or_default(),
         ranges,
-        allow_empty: attribute(xml, span, b"table:allow-empty-cell")?.as_deref() != Some("false"),
-        display_list: attribute(xml, span, b"table:display-list")?.as_deref() != Some("none"),
+        allow_empty: !matches!(
+            field(index, "table:allow-empty-cell")?.as_deref(),
+            Some("false" | "0")
+        ),
+        display_list: field(index, "table:display-list")?.as_deref() != Some("none"),
         help,
         error,
     })
@@ -2139,25 +2154,6 @@ fn validation_markup(name: &str, sheet: &str, spec: &ValidationSpec) -> String {
     markup
 }
 
-/// The content-validation definitions of a document, by name.
-fn definitions(xml: &str, spans: &[Span]) -> (Option<usize>, Vec<(usize, String)>) {
-    let container = descendants_of(spans, OFFICE, "spreadsheet", TABLE, "content-validations")
-        .first()
-        .copied();
-    let entries = container.map_or_else(Vec::new, |container| {
-        children(spans, container, TABLE, "content-validation")
-            .into_iter()
-            .filter_map(|index| {
-                attribute(xml, &spans[index], b"table:name")
-                    .ok()
-                    .flatten()
-                    .map(|name| (index, name))
-            })
-            .collect()
-    });
-    (container, entries)
-}
-
 /// The definitions bound in a sheet, in catalog order.
 fn sheet_validations(xml: &str, spans: &[Span], sheet: &str) -> Result<Vec<Validation>> {
     Ok(read_spans(xml, spans, sheet, &mut Vec::new(), false)?.validations)
@@ -2173,12 +2169,9 @@ pub(crate) fn add_validation(
 ) -> Result<(Vec<u8>, usize)> {
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let (container, entries) = definitions(&xml, &spans);
+    let (container, entries) = definitions(&xml, &spans)?;
     let mut number = entries.len() + 1;
-    while entries
-        .iter()
-        .any(|(_, name)| *name == format!("val{number}"))
-    {
+    while entries.contains_key(&format!("val{number}")) {
         number += 1;
     }
     let name = format!("val{number}");
@@ -2245,11 +2238,10 @@ pub(crate) fn set_validation(
     let held = current
         .get(index)
         .ok_or_else(|| invalid_error("ODS validation is missing"))?;
-    let (_, entries) = definitions(&xml, &spans);
+    let (_, entries) = definitions(&xml, &spans)?;
     let definition = entries
-        .iter()
-        .find(|(_, name)| *name == held.name)
-        .map(|(span, _)| *span)
+        .get(&held.name)
+        .copied()
         .ok_or_else(|| invalid_error("ODS validation definition is missing"))?;
     if used_elsewhere(&xml, &spans, table, &held.name) {
         return Err(Error::Refused(litchi_core::edit::Refusal::new(
@@ -2284,11 +2276,10 @@ pub(crate) fn set_validation(
         )?;
         let (xml, spans) = content(&cleared)?;
         let table = select_sheet(&xml, &spans, sheet)?;
-        let (_, entries) = definitions(&xml, &spans);
+        let (_, entries) = definitions(&xml, &spans)?;
         let definition = entries
-            .iter()
-            .find(|(_, name)| *name == held.name)
-            .map(|(span, _)| *span)
+            .get(&held.name)
+            .copied()
             .ok_or_else(|| invalid_error("ODS validation definition is missing"))?;
         let mut edits = set_cell_attribute(
             &xml,
@@ -2330,6 +2321,7 @@ pub(crate) fn remove_validation(
     let held = current
         .get(index)
         .ok_or_else(|| invalid_error("ODS validation is missing"))?;
+    let (container, entries) = definitions(&xml, &spans)?;
     let mut edits = set_cell_attribute(
         &xml,
         &spans,
@@ -2339,8 +2331,7 @@ pub(crate) fn remove_validation(
         None,
     )?;
     if !used_elsewhere(&xml, &spans, table, &held.name) {
-        let (container, entries) = definitions(&xml, &spans);
-        if let Some((definition, _)) = entries.iter().find(|(_, name)| *name == held.name) {
+        if let Some(definition) = entries.get(&held.name) {
             let range = match container {
                 Some(container) if entries.len() == 1 => {
                     spans[container].start..spans[container].end
