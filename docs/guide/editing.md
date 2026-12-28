@@ -251,8 +251,8 @@ areas and external or OLAP sources. Settings such as `style` and
 `layout` can still change on such pivots.
 
 Before rebuilding or removing a pivot, remove any slicers, timelines, pivot
-charts and `GETPIVOTDATA` formulas that use it. You can remove XLSX slicers
-with Litchi. Remove timelines in Excel.
+charts and `GETPIVOTDATA` formulas that use it. You can remove XLSX pivot
+slicers with Litchi. Remove timelines in Excel.
 
 Removing a pivot also removes its cells, their formats and a cache that no
 other pivot uses. Removing an XLSX sheet removes its pivots.
@@ -284,6 +284,10 @@ field. Choose another field by adding a new slicer. Removing the last
 view releases its pivot slicer cache. Select the visible items in Excel.
 When several reports share a slicer cache, adding another view reuses it.
 In that case `get` omits `pivotTable` because there is no single target.
+
+Removing a worksheet also removes its pivot slicers. Views on other
+sheets keep their shared cache. Table slicers are read-only. A dump
+warns when it cannot recreate a slicer, including one resized in Excel.
 
 ## Chart presets
 
