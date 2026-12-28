@@ -14,6 +14,6 @@ class CopyTests(unittest.TestCase):
         with copied.edit() as edit:
             box = edit.add(new, from_=shape, props={"text": "Two"})
         self.assertEqual(str(box), "/slide[2]/shape[2]")
-        self.assertEqual(edit.commit().file.get(box, 0)["text"], "Two")
+        self.assertEqual(edit.commit().file.get(box, 0).get("text"), "Two")
         result = copied.batch([{"command": "add", "parent": "/", "from": "/slide[2]"}])
-        self.assertEqual(result.file.get("/slide[3]/shape[1]", 0)["text"], "One")
+        self.assertEqual(result.file.get("/slide[3]/shape[1]", 0).get("text"), "One")
