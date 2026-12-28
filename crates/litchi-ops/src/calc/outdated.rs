@@ -1,8 +1,7 @@
 //! New results for formulas whose stored ones an edit made outdated.
 
-use super::{Grid, Options, Stored, Value, convert, normalize, strip_prefix};
+use super::{Grid, Options, Stored, Value, strip_prefix};
 use crate::{File, Result};
-use litchi_eval::parser::{Expr, parse_expression};
 use std::sync::{Mutex, PoisonError};
 
 /// Loaded cells and cell reads of one edit. An edit calculates many formulas,
@@ -38,23 +37,9 @@ impl Outdated<'_> {
 
 /// Calculate formulas with outdated results, given in worksheet, row and
 /// column order. The other formulas supply the results they store. A formula
-/// the engine cannot calculate has none, nor has one with a condition for
-/// blank cells if the edit has `added` some: the results from before the edit
-/// do not tell whether the engine treats these as Excel does.
-pub(crate) fn results(
-    file: &File,
-    cells: &[(usize, u32, u32)],
-    added: bool,
-) -> Result<Vec<Option<Value>>> {
-    let (grid, mut values) = calculate(file, cells)?;
-    if added {
-        for (&cell, value) in cells.iter().zip(&mut values) {
-            if value.is_some() && grid.selects_blanks(cell)? {
-                *value = None;
-            }
-        }
-    }
-    Ok(values)
+/// the engine cannot calculate has none.
+pub(crate) fn results(file: &File, cells: &[(usize, u32, u32)]) -> Result<Vec<Option<Value>>> {
+    Ok(calculate(file, cells)?.1)
 }
 
 /// How the engine fares with a formula and its stored result.
@@ -131,66 +116,6 @@ impl Grid<'_> {
 
     fn cached(&self, cell: (usize, u32, u32)) -> Result<Option<&Value>> {
         Ok(self.formula(cell)?.and_then(|v| v.cached.as_ref()))
-    }
-
-    /// Whether a formula has a condition that a blank cell may meet.
-    fn selects_blanks(&self, cell: (usize, u32, u32)) -> Result<bool> {
-        let Some(formula) = self.formula(cell)? else {
-            return Ok(false);
-        };
-        let text = normalize(&formula.text);
-        if !CONDITIONS.iter().any(|(name, ..)| text.contains(name)) {
-            return Ok(false);
-        }
-        Ok(parse_expression(&self.names[cell.0], &text)
-            .is_none_or(|expression| self.has_blank_condition(&expression)))
-    }
-
-    fn has_blank_condition(&self, expression: &Expr) -> bool {
-        match expression {
-            Expr::UnaryMinus(inner) => self.has_blank_condition(inner),
-            Expr::Binary { left, right, .. } => {
-                self.has_blank_condition(left) || self.has_blank_condition(right)
-            },
-            Expr::FunctionCall { name, args } => {
-                let conditions = CONDITIONS
-                    .iter()
-                    .find(|(known, ..)| known.eq_ignore_ascii_case(name))
-                    .map(|&(_, first)| args.iter().skip(first).step_by(2));
-                conditions.is_some_and(|mut all| all.any(|arg| self.is_blank_condition(arg)))
-                    || args.iter().any(|arg| self.has_blank_condition(arg))
-            },
-            _ => false,
-        }
-    }
-
-    /// Whether a blank cell may meet a condition, given as an argument.
-    fn is_blank_condition(&self, condition: &Expr) -> bool {
-        let value = match condition {
-            Expr::Literal(value) => convert(value),
-            Expr::Reference { sheet, row, col } => {
-                let index = self
-                    .names
-                    .iter()
-                    .position(|v| v.eq_ignore_ascii_case(sheet));
-                let sheet = index.and_then(|index| self.sheet(index).ok());
-                sheet
-                    .and_then(|sheet| sheet.cells.get(&(*row, *col)))
-                    .and_then(convert)
-            },
-            _ => None,
-        };
-        match value {
-            Some(Value::Text(text)) => {
-                // Only the comparison with a number is certain to fail.
-                let compared = text.trim_start_matches(['<', '>', '=']);
-                text.trim().is_empty()
-                    || text.starts_with("<>")
-                    || compared.len() < text.len() && compared.trim().parse::<f64>().is_err()
-            },
-            None | Some(Value::Empty) => true,
-            Some(_) => false,
-        }
     }
 }
 

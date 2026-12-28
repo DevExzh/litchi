@@ -56,9 +56,11 @@ fn book(cells: &[(&str, &str, Option<f64>)]) -> File {
             file.set(path.as_str(), props! {Key::wire("formula") => *text})
                 .unwrap_or_else(|error| panic!("{text}: {error}"))
         } else {
-            let number: f64 = text.parse().unwrap();
-            file.set(path.as_str(), props! {Key::wire("value") => number})
-                .unwrap()
+            let value = match text.parse::<f64>() {
+                Ok(number) => props! {Key::wire("value") => number},
+                Err(_) => props! {Key::wire("value") => *text},
+            };
+            file.set(path.as_str(), value).unwrap()
         };
     }
     patch(&file, FIRST, |data| {
@@ -252,10 +254,9 @@ fn new_blank_and_deleted_cells_change_results_as_in_excel() {
         ("SUMPRODUCT(LARGE(A1:A3,1))", 3., false, Some("3")),
         ("COUNTIF(A1:A3,B2)", 1., false, Some("1")),
         ("COUNTIFS(A1:A3,\">1\",A1:A3,3)", 1., false, Some("1")),
-        // Conditions that blank cells may meet are not trusted.
-        ("COUNTIF(A1:A3,\"<>2\")", 2., false, None),
-        ("COUNTIF(A1:A3,B1)", 0., false, None),
-        ("COUNTIF(A1:A3,\"<b\")", 0., false, None),
+        ("COUNTIF(A1:A3,\"<>2\")", 2., false, Some("3")),
+        ("COUNTIF(A1:A3,\"\")", 0., false, Some("1")),
+        ("COUNTIF(A1:A3,\"<b\")", 0., false, Some("0")),
         ("COUNTIF(A1:A3,\"<3\")", 2., false, Some("2")),
         ("VLOOKUP(2.5,A1:A3,1,TRUE)", 2., false, Some("2")),
         ("VLOOKUP(3,A1:A3,1,FALSE)", 3., false, Some("3")),
@@ -280,6 +281,38 @@ fn new_blank_and_deleted_cells_change_results_as_in_excel() {
             )
         });
         assert_eq!(found.as_deref(), want, "{formula}");
+    }
+}
+
+#[test]
+fn results_after_a_row_is_removed_are_those_of_excel() {
+    let texts = ["a", "A", "~x", "b", "", "abc", "c", "a1", "1x", "B"];
+    let numbers = ["-5", "-3", "1", "2", "3", "4", "5", "7", "8", "9"];
+    let names: Vec<_> = (1..=10)
+        .map(|n| [format!("A{n}"), format!("C{n}")])
+        .collect();
+    let mut cells = vec![("D3", "4", None)];
+    for ((name, number), text) in names.iter().zip(numbers).zip(texts) {
+        cells.push((&name[0], number, None));
+        if !text.is_empty() {
+            cells.push((&name[1], text, None));
+        }
+    }
+    for (formula, result, row, want) in [
+        // The row without a text does not count.
+        ("COUNTIF(C1:C10,\"<b\")", 6., 5, "6"),
+        ("PERCENTRANK(A1:A10,0)", 0.194, 8, "0.218"),
+        // Only a blank cell is left.
+        ("SUMPRODUCT(D3:D4)", 4., 3, "#VALUE!"),
+        ("LCM(D3:D4)", 0., 3, "#VALUE!"),
+    ] {
+        let seed = book(&[&cells[..], &[("F12", formula, Some(result))]].concat());
+        let after = seed.remove(format!("/Sheet1/row[{row}]").as_str()).unwrap();
+        assert_eq!(
+            cached(&after, "/Sheet1/F11").as_deref(),
+            Some(want),
+            "{formula}"
+        );
     }
 }
 
