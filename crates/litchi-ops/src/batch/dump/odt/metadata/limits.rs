@@ -136,6 +136,10 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             // Only a trial can clear it, even in an otherwise tiny document.
             Some("comment") if payload > 64 * 1024 => return usize::MAX,
             Some("comment") => 160 + 48 * count,
+            // A standalone break set creates a derived paragraph style.
+            None if matches!(props, [(key, _)] if matches!(key.as_str(), "breakBefore" | "breakAfter")) => {
+                256
+            },
             // The wire payload already includes the base64 expansion.
             Some("picture") => 1024 + 96 * count,
             Some("table") => rows
