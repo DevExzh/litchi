@@ -155,3 +155,37 @@ fn ambiguous_or_missing_rules_stop_the_edit() {
         assert_eq!(file.to_bytes().must(), before);
     }
 }
+
+#[test]
+fn changing_a_condition_keeps_foreign_attributes_and_message_markup() {
+    let xml = input(r#"xmlns:table="urn:extension""#, "old")
+        .replace(
+            r#"t:name="old""#,
+            r#"t:name="old" table:name='other' table:condition='keep'"#,
+        )
+        .replace("<t:help-message ", "<t:help-message table:title='extra' ");
+    let file = packed(&xml).must();
+    let changed = file
+        .set(
+            "/S/dataValidation[1]",
+            props! {Key::wire("formula1")=>"200"},
+        )
+        .must();
+    let result = part(&changed, "content.xml");
+    check(&result);
+    assert_eq!(result, xml.replace("&gt;100", "&gt;200"));
+    let changed = changed
+        .set(
+            "/S/dataValidation[1]",
+            props! { Key::wire("error")=>"Retry" },
+        )
+        .must();
+    let result = part(&changed, "content.xml");
+    check(&result);
+    assert!(result.contains("table:condition='keep'"));
+    assert!(result.contains("table:title='extra'"));
+    assert_eq!(
+        prop(&changed, "/S/dataValidation[1]", "error").as_deref(),
+        Some("Retry")
+    );
+}

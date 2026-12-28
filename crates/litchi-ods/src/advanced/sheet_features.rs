@@ -2125,6 +2125,15 @@ fn validation_markup(name: &str, sheet: &str, spec: &ValidationSpec) -> String {
         },
         escape_xml(&base)
     );
+    let (help, error) = messages(spec);
+    markup.push_str(&help);
+    markup.push_str(&error);
+    markup.push_str("</table:content-validation>");
+    markup
+}
+
+fn messages(spec: &ValidationSpec) -> (String, String) {
+    let mut markup = String::new();
     let paragraph = |text: &Option<String>| {
         text.as_ref().map_or_else(String::new, |text| {
             format!("<text:p>{}</text:p>", litchi_odf_common::text::inline(text))
@@ -2141,6 +2150,8 @@ fn validation_markup(name: &str, sheet: &str, spec: &ValidationSpec) -> String {
             paragraph(text)
         ));
     }
+    let help = markup;
+    let mut markup = String::new();
     let (kind, title, text, display) = &spec.error;
     markup.push_str(&format!(
         "<table:error-message table:message-type=\"{}\"",
@@ -2153,8 +2164,7 @@ fn validation_markup(name: &str, sheet: &str, spec: &ValidationSpec) -> String {
         " table:display=\"{display}\">{}</table:error-message>",
         paragraph(text)
     ));
-    markup.push_str("</table:content-validation>");
-    markup
+    (help, markup)
 }
 
 /// The definitions bound in a sheet, in catalog order.
@@ -2253,38 +2263,21 @@ pub(crate) fn set_validation(
             "an ODS validation another sheet binds is not rewritten",
         )));
     }
-    let markup = attributes::validation(
-        &xml,
-        &spans,
-        spans[definition]
-            .parent
-            .ok_or_else(|| invalid_error("missing ODS validation container"))?,
-        validation_markup(&held.name, sheet, spec),
-    )?
-    .into_bytes();
+    let mut edits = validations::replacement(&xml, &spans, definition, sheet, held, spec)?;
     if spec.ranges != held.ranges {
         // Rebind: clear the old cells, then bind the new ones.
-        let cleared = splice_part(
-            source,
-            "content.xml",
-            set_cell_attribute(
-                &xml,
-                &spans,
-                table,
-                &held.ranges,
-                "table:content-validation-name",
-                None,
-            )?,
-            max_output,
-        )?;
+        edits.extend(set_cell_attribute(
+            &xml,
+            &spans,
+            table,
+            &held.ranges,
+            "table:content-validation-name",
+            None,
+        )?);
+        let cleared = splice_part(source, "content.xml", edits, max_output)?;
         let (xml, spans) = content(&cleared)?;
         let table = select_sheet(&xml, &spans, sheet)?;
-        let (_, entries) = definitions(&xml, &spans)?;
-        let definition = entries
-            .get(&held.name)
-            .copied()
-            .ok_or_else(|| invalid_error("ODS validation definition is missing"))?;
-        let mut edits = set_cell_attribute(
+        let edits = set_cell_attribute(
             &xml,
             &spans,
             table,
@@ -2292,11 +2285,9 @@ pub(crate) fn set_validation(
             "table:content-validation-name",
             Some(&held.name),
         )?;
-        edits.push((spans[definition].start..spans[definition].end, markup));
         return splice_part(&cleared, "content.xml", edits, max_output);
     }
-    let range = spans[definition].start..spans[definition].end;
-    splice_part(source, "content.xml", vec![(range, markup)], max_output)
+    splice_part(source, "content.xml", edits, max_output)
 }
 
 fn used_elsewhere(xml: &str, spans: &[Span], table: usize, name: &str) -> bool {
