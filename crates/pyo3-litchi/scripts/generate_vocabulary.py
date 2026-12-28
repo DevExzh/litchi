@@ -318,6 +318,7 @@ def render_overloads(registry: Registry, owner: str) -> List[str]:
             f"        type: Literal[ElementKind.{member_name(kind)}],",
             f"        props: Optional[{props}] = None,",
             "        *,",
+            "        from_: None = None,",
             "        index: Optional[int] = None,",
             "        after: Optional[PathArg] = None,",
             "        before: Optional[PathArg] = None,",

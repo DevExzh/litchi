@@ -414,3 +414,23 @@ fn mce_choice_and_fallback_sources_remain_editable_without_activation() {
         8
     );
 }
+
+#[test]
+fn payload_collision_precedes_preview_collision() {
+    let mode = OleObjectConformance::Strict;
+    let (mut package, sheet) = package(mode);
+    let objects = value();
+    let rels = package.get_part_mut(&sheet).unwrap().rels_mut();
+    for id in ["rIdOle", "rIdPreview"] {
+        rels.add_relationship(
+            "urn:existing".into(),
+            "../other.xml".into(),
+            id.into(),
+            false,
+        );
+    }
+    for _ in 0..24 {
+        let error = store_ole_objects(&mut package, &sheet, &objects, mode).unwrap_err();
+        assert!(error.to_string().contains("'rIdOle'"), "{error}");
+    }
+}

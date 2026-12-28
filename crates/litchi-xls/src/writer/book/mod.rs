@@ -685,8 +685,15 @@ impl EncodeContext for Links<'_> {
                     deps.push(binding.ordinal);
                 }
                 let index = u16::try_from(binding.ordinal + 1).ok()?;
-                // The NAME ordinal already selects the exact local scope.
-                // Internal PtgNameX can fail on forward references in NAME bodies.
+                // Excel uses NameX for a cell referring to another tab's
+                // local name. Keep Name in name bodies for forward references.
+                if self.dependencies.is_none()
+                    && let litchi_sheet::names::NameScope::Sheet(sheet) = binding.scope
+                    && self.current_sheet != Some(sheet)
+                {
+                    let book = self.book_index(SupBook::Internal);
+                    return Some(NameToken::NameX(self.xti((book, -2, -2)), index));
+                }
                 Some(NameToken::Name(index))
             },
             SheetScope::External { book, first, .. } => {
@@ -732,14 +739,11 @@ impl EncodeContext for Links<'_> {
             },
             Function::Custom(name) => return self.name(name),
         };
-        let bare = name.strip_prefix("_xlfn.").unwrap_or(&name).to_owned();
-        let analysis = functions::BIFF12_ONLY
-            .iter()
-            .any(|entry| entry.name == bare && entry.index < 480);
-        if analysis && !name.starts_with("_xlfn.") {
-            return self.add_in(&bare);
+        let bare = formula_expr::extension::spelling(&name);
+        if formula_expr::extension::toolpak(bare) {
+            return self.add_in(bare);
         }
-        if !name.starts_with("_xlfn.") && functions::biff12_by_name(&bare).is_none() {
+        if !name.starts_with("_xlfn.") && formula_expr::extension::signature(bare).is_none() {
             // An unknown function name: an add-in call.
             return self.add_in(&name);
         }

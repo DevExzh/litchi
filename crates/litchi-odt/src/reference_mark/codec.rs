@@ -173,7 +173,7 @@ pub(crate) fn parse_reference_marks(xml: &str) -> Result<Vec<ReferenceMark>> {
             "incomplete reference-mark XML structure".to_string(),
         ));
     }
-    if let Some(name) = pending.keys().next() {
+    if let Some(name) = pending.keys().min() {
         return Err(Error::InvalidFormat(format!(
             "unclosed reference-mark range '{name}'"
         )));

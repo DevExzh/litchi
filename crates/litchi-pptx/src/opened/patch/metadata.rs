@@ -379,6 +379,18 @@ fn image(package: &OpcPackage, owner: &Owner, limits: SourceLimits) -> Result<Op
         },
     })
 }
+impl super::Patch {
+    pub(in crate::opened) fn presentation_links(&self, after: bool) -> &[u8] {
+        self.metadata.members.iter().find_map(|member| {
+            if !matches!(&member.owner, Owner::Relationships(name) if name == &self.presentation_name) {
+                return None;
+            }
+            let image = if after { &member.after } else { &member.before };
+            image.as_ref().map(|image|image.bytes.as_slice())
+        }).unwrap_or_default()
+    }
+}
+
 impl Metadata {
     pub(super) fn group_count(&self) -> usize {
         self.members.len()

@@ -123,6 +123,55 @@ impl EncodeContext for NameLinks {
 }
 
 fn compile(stream: &mut Vec<u8>, scope: Option<usize>, expression: &str) -> Result<Vec<u8>> {
+    let globals = Globals::parse(stream)?;
+    let tabs: Vec<_> = globals
+        .bounds
+        .iter()
+        .map(|b| super::read::sheet_name(b.record.payload(stream)))
+        .collect();
+    let local = scope.and_then(|i| tabs.get(i)).and_then(Option::as_deref);
+    compile_in(expression, local, &mut |name| {
+        let index = tabs
+            .iter()
+            .position(|t| {
+                t.as_deref()
+                    .is_some_and(|tab| crate::sheet_name::equivalent(tab, name))
+            })
+            .ok_or_else(|| invalid("the defined name refers to a missing worksheet"))?;
+        globals.worksheet(index)?;
+        Ok(Edit::internal_xti(stream, index)?.0)
+    })
+}
+
+impl crate::DefinedName {
+    /// Whether the name and its formula can be added to a workbook with these sheets.
+    #[must_use]
+    pub fn can_recreate(&self, tabs: &[crate::SheetMetadata]) -> bool {
+        let Some(text) = self.formula.as_deref() else {
+            return false;
+        };
+        let local = match self.scope {
+            NameScope::Workbook => None,
+            NameScope::Worksheet(i) => tabs.get(i).map(crate::SheetMetadata::name),
+        };
+        !self.is_macro()
+            && matches!(self.kind, crate::DefinedNameKind::User)
+            && name_bytes(&self.name).is_ok()
+            && compile_in(text, local, &mut |name| {
+                tabs.iter()
+                    .position(|tab| crate::sheet_name::equivalent(tab.name(), name))
+                    .and_then(|i| u16::try_from(i).ok())
+                    .ok_or_else(|| invalid("the defined name refers to a missing worksheet"))
+            })
+            .is_ok()
+    }
+}
+
+fn compile_in(
+    expression: &str,
+    local: Option<&str>,
+    xti: &mut dyn FnMut(&str) -> Result<u16>,
+) -> Result<Vec<u8>> {
     let text = expression.trim();
     if text.strip_prefix('=').unwrap_or(text).chars().count() > formula_expr::MAX_FORMULA_CHARS {
         return Err(invalid(
@@ -131,20 +180,13 @@ fn compile(stream: &mut Vec<u8>, scope: Option<usize>, expression: &str) -> Resu
     }
     let mut expr = litchi_sheet::formula::text::parse(text)
         .map_err(|err| crate::Error::InvalidFormula(err.to_string()))?;
-    let globals = Globals::parse(stream)?;
-    let tabs: Vec<_> = globals
-        .bounds
-        .iter()
-        .map(|b| super::read::sheet_name(b.record.payload(stream)))
-        .collect();
-    let local = scope.and_then(|i| tabs.get(i)).and_then(Option::as_ref);
     let mut needed = BTreeSet::new();
     let mut admission = Ok(());
     expr.walk_mut(&mut |node| match node {
         Expr::Reference(reference) => {
             if reference.scope == SheetScope::Local {
                 if let Some(name) = local {
-                    reference.scope = SheetScope::Sheet(name.clone());
+                    reference.scope = SheetScope::Sheet(name.to_owned());
                 } else {
                     admission = Err(invalid(
                         "a workbook-scoped defined name requires a sheet-qualified cell reference",
@@ -167,15 +209,8 @@ fn compile(stream: &mut Vec<u8>, scope: Option<usize>, expression: &str) -> Resu
     admission?;
     let mut links = NameLinks(BTreeMap::new());
     for name in needed {
-        let index = tabs
-            .iter()
-            .position(|t| {
-                t.as_deref()
-                    .is_some_and(|tab| crate::sheet_name::equivalent(tab, &name))
-            })
-            .ok_or_else(|| invalid("the defined name refers to a missing worksheet"))?;
-        globals.worksheet(index)?;
-        links.0.insert(name, Edit::internal_xti(stream, index)?.0);
+        let index = xti(&name)?;
+        links.0.insert(name, index);
     }
     let encoded = formula_expr::encode(&expr, Root::Name, &mut links)
         .map_err(|e| crate::Error::InvalidFormula(e.to_string()))?;

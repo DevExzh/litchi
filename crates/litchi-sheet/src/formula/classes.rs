@@ -179,6 +179,16 @@ impl Slot {
         }
     }
 
+    /// A direct range stays a reference. Operators and nested functions
+    /// compute one value per element of the range.
+    pub const fn vector_argument(self) -> Self {
+        Self {
+            takes: Takes::Vector,
+            many: true,
+            arrays: self.arrays,
+        }
+    }
+
     /// Argument of a function that the workbook calls by name.
     pub fn named_argument(self, class: Class) -> Self {
         let takes = if class == Class::Array && self.calculates_arrays() {

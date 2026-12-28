@@ -273,20 +273,19 @@ fn native_evaluation_limits_and_volatile_derivative_boundaries_are_explicit() {
             &Value::Number(30.0)
         );
         assert!(f.to_bytes().unwrap() == before);
-        // SUMIFS came after the built-in functions of BIFF8, so the XLS cell
-        // writer refuses it.
         if extension == "xls" {
-            let error = f
+            let written = f
                 .set(
                     "Sheet1!Z100",
                     props! {litchi_ops::Key::wire("formula") => "SUMIFS(A1:A5,B1:B5,1)"},
                 )
-                .unwrap_err();
-            assert_eq!(error.code(), Code::InvalidValue);
-            assert_eq!(error.property_wire(), Some("formula"));
+                .unwrap();
             assert_eq!(
-                error.message(),
-                "the XLS formula expression cannot be encoded as BIFF8 tokens"
+                written
+                    .evaluate("Sheet1!Z100", &Options::new().recalculate(true))
+                    .unwrap()
+                    .value(),
+                &Value::Number(0.0)
             );
             assert!(f.to_bytes().unwrap() == before);
         }
