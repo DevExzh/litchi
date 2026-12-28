@@ -54,102 +54,18 @@ use std::ops::Range;
 
 use litchi_core::Result;
 
+mod publication;
 pub(crate) use change::Fragment;
 pub(crate) use change::frame::audited_parts;
 pub use change::{
     Attribute, Change, Connector, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource,
     Scope, ShapeAction, SlideContent, StoryRef,
 };
+pub(crate) use publication::apply_changes;
 pub use styles::{
     AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,
     TextPropertyUpdate,
 };
-
-/// Apply `changes` to the `content.xml` of `source` as checked splices.
-///
-/// Returns `None` when the changes are exact no-ops.
-pub(crate) fn apply_changes(
-    source: &crate::core::OwnedPackage,
-    changes: &[Change],
-) -> Result<Option<Vec<u8>>> {
-    use litchi_odf_common::core::{AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication};
-
-    let part = XmlSourcePart::load(source, "content.xml")?;
-    let content = std::str::from_utf8(part.bytes()).map_err(|error| {
-        litchi_core::Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {error}"))
-    })?;
-    let scene = if changes
-        .iter()
-        .any(|c| matches!(c, Change::SetLinkPiece { .. }))
-    {
-        Scene::parse_for_find(content)?
-    } else {
-        Scene::parse(content)?
-    };
-    let mut plan = change::plan_in(content, &scene, changes, Some(source))?;
-    if plan.is_empty() {
-        return Ok(None);
-    }
-    let updated = plan.assemble(content, &mut Default::default())?;
-    let limit = litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES;
-    if updated.len() > limit
-        && changes.iter().any(|c| {
-            matches!(
-                c,
-                Change::InsertPicture {
-                    source: PictureSource::Inline(_),
-                    ..
-                }
-            )
-        })
-    {
-        change::frame::check_inline_size(updated.len(), limit)?;
-    }
-    let mut publication = XmlSplicePublication::new(part.clone());
-    let mut layout = source_tags::Layout::default();
-    let (mut read, mut written) = (0, 0);
-    for (range, fragment) in &mut plan.edits {
-        written += range.start - read;
-        read = range.end;
-        let expected = content.as_bytes().get(range.clone()).ok_or_else(|| {
-            litchi_core::Error::InvalidFormat("invalid ODP scene splice range".to_string())
-        })?;
-        let proof = part.checked_range(range.clone(), expected)?;
-        let fragment = match fragment {
-            Fragment::Text(text) => AuthoredXmlFragment::text(text.as_bytes().to_vec())?,
-            Fragment::Markup(markup) => {
-                // Inline edits can start with escaped text before the first
-                // explicit whitespace control. Audit the two kinds in order.
-                let first = markup.find('<').unwrap_or(0);
-                if first == 0 {
-                    layout.audit(markup, written, AuthoredXmlFragment::markup)?
-                } else {
-                    AuthoredXmlFragment::text(markup.as_bytes()[..first].to_vec())?.followed_by(
-                        AuthoredXmlFragment::markup(markup.as_bytes()[first..].to_vec())?,
-                    )
-                }
-            },
-            Fragment::StartTag(tag) => {
-                layout.audit(tag, written, AuthoredXmlFragment::start_tag)?
-            },
-            Fragment::EndTag(tag) => AuthoredXmlFragment::end_tag(tag.as_bytes().to_vec())?,
-            Fragment::Relocated(source) => AuthoredXmlFragment::relocated(&part, source.clone())?,
-            Fragment::Delete => AuthoredXmlFragment::deletion(),
-        };
-        written += fragment.bytes().len();
-        publication.replace(proof, fragment)?;
-    }
-    let bytes = if layout.is_empty() {
-        litchi_odf_common::package::replace_content_xml_spliced(source, &updated, publication)?
-    } else {
-        let mut joins = Default::default();
-        let compact = plan.assemble(content, &mut joins)?;
-        let stage =
-            litchi_odf_common::package::replace_content_xml_spliced(source, &compact, publication)?;
-        layout.finish(stage, &updated, &joins)?
-    };
-    change::frame::embed(bytes, changes).map(Some)
-}
 
 litchi_odf_common::odf_keyword_enum! {
     /// Local attribute names on `presentation:settings` (ODF 1.3 Part 3 §10.9.3.7).
@@ -494,6 +410,7 @@ pub enum FrameContent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Object {
     pub(crate) kind: ObjectKind,
+    pub(crate) wrapped: bool,
     pub(crate) content: FrameContent,
     pub(crate) range: Range<usize>,
     pub(crate) start_tag: Range<usize>,

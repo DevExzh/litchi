@@ -8,7 +8,9 @@ use crate::props::{Key, Props};
 use crate::transaction::{DocReport as Report, LimitKind, SemanticLimits};
 use crate::{NewNode, TargetArg};
 use litchi_core::selector::{Path, Step};
-use litchi_doc::body_text::{CharacterValue, StyleEdits, StyleUpdate};
+use litchi_doc::body_text::{
+    CharacterValue, ParagraphValue, StyleEdits, StyleSetting, StyleUpdate,
+};
 use litchi_doc::parts::styles::{StyleKind, StyleSheet};
 
 fn unsupported(props: &Props<'_>, key: &str) -> Error {
@@ -127,6 +129,9 @@ fn assign(
     }
     let id = props.get(Key::wire("id")).and_then(|v| v.as_text());
     let mut formatting = Props::new();
+    let mut settings = Vec::new();
+    let mut layout = Vec::new();
+    let mut direction = None;
     let mut seen = 0u128;
     for (key, value) in props.iter() {
         let name = key.as_str();
@@ -135,14 +140,43 @@ fn assign(
             .enumerate()
             .find(|(_, s)| s.name.eq_ignore_ascii_case(name))
         else {
+            if [
+                "font.asciiTheme",
+                "font.hAnsiTheme",
+                "font.eaTheme",
+                "font.csTheme",
+            ]
+            .iter()
+            .any(|k| name.eq_ignore_ascii_case(k))
+            {
+                return Err(run::unsupported(
+                    name,
+                    "DOC styles store font names without theme references",
+                ));
+            }
+            if name.eq_ignore_ascii_case("rtl") {
+                return Err(run::unsupported(
+                    name,
+                    "Word excludes run direction from DOC styles. Use bidi for paragraph direction",
+                ));
+            }
             return Err(unsupported(props, name));
         };
+        if spec.name == "highlight" {
+            return Err(run::unsupported(
+                name,
+                "Word excludes highlighting from DOC styles",
+            ));
+        }
         if !(if adding {
             spec.access.add
         } else {
             spec.access.set
         }) || !matches!(kind, StyleKind::Paragraph | StyleKind::Character)
         {
+            return Err(unsupported(props, name));
+        }
+        if kind == StyleKind::Character && i >= spec::STYLE_PARAGRAPH {
             return Err(unsupported(props, name));
         }
         if seen & (1u128 << i) != 0 {
@@ -157,6 +191,67 @@ fn assign(
         };
         match spec.name {
             "type" => {},
+            "direction" | "bidi" => {
+                if let Some(previous) = direction.replace(name) {
+                    return Err(conflict(previous, name));
+                }
+                if value.is_null() {
+                    settings.push(StyleSetting::ClearDirection);
+                } else {
+                    let rtl = if spec.name == "bidi" {
+                        super::boolean(value, spec.name).map_err(|e| e.with_property_wire(name))?
+                    } else {
+                        marks_write::token(value, spec.ty, spec.name)? == "rtl"
+                    };
+                    layout.push(ParagraphValue::Flag(
+                        litchi_doc::parts::pap::ParagraphFlag::RightToLeft,
+                        rtl,
+                    ));
+                }
+            },
+            "snapToGrid" if value.is_null() => settings.push(StyleSetting::ClearSnapToGrid),
+            "snapToGrid" => layout.push(ParagraphValue::SnapToGrid(
+                super::boolean(value, spec.name).map_err(|e| e.with_property_wire(name))?,
+            )),
+            "lineSpacing" if value.is_null() => {
+                if props.get(Key::wire("lineRule")).is_some() {
+                    return Err(run::refused(
+                        props,
+                        "lineRule",
+                        "a cleared lineSpacing cannot have a lineRule",
+                    ));
+                }
+                settings.push(StyleSetting::ClearLineSpacing);
+            },
+            "vertAlign" if value.is_null() => settings.push(StyleSetting::ClearVerticalPosition),
+            "shading" if value.is_null() => settings.push(StyleSetting::ClearShading),
+            "qFormat" | "semiHidden" | "unhideWhenUsed" | "locked" => {
+                let on = !value.is_null()
+                    && super::boolean(value, spec.name).map_err(|e| e.with_property_wire(name))?;
+                settings.push(match spec.name {
+                    "qFormat" => StyleSetting::QuickFormat(on),
+                    "semiHidden" => StyleSetting::SemiHidden(on),
+                    "unhideWhenUsed" => StyleSetting::UnhideWhenUsed(on),
+                    _ => StyleSetting::Locked(on),
+                });
+            },
+            "uiPriority" => {
+                // Word assigns 99 to styles without a priority. The extended
+                // prefix always contains a value once present on a sheet.
+                let n = if value.is_null() {
+                    if sheet.header().stdf_size == 10 {
+                        continue;
+                    }
+                    99
+                } else {
+                    marks_write::int(value, name)?
+                };
+                let n = u16::try_from(n).ok().filter(|&n| n <= 99).ok_or_else(|| {
+                    invalid("uiPriority must be between 0 and 99", spec.name)
+                        .with_property_wire(name)
+                })?;
+                settings.push(StyleSetting::Priority(n));
+            },
             "name" | "id" => {
                 let new = text()?;
                 if spec.name == "id" && !new.chars().all(|c| c.is_alphanumeric() || c == '_') {
@@ -206,9 +301,6 @@ fn assign(
                 }
             },
             _ => {
-                if kind == StyleKind::Character && i >= spec::STYLE_PARAGRAPH {
-                    return Err(unsupported(props, name));
-                }
                 let wire = if spec.name == "font" {
                     "font.latin"
                 } else if spec.name == "leftIndent" {
@@ -239,7 +331,7 @@ fn assign(
             _ => key,
         }
     }
-    let assignment = Assignment::parse(&formatting, false).map_err(|e| {
+    let mut assignment = Assignment::parse(&formatting, false).map_err(|e| {
         let Some(key) = e.property() else { return e };
         if matches!(
             e.code(),
@@ -250,9 +342,42 @@ fn assign(
             e.with_property_wire(wire(props, key.as_str()))
         }
     })?;
+    assignment.layout.extend(layout);
     let mut values = Vec::new();
     for format in &assignment.formats {
-        let value = format.style_value()?;
+        let mut value = format.style_value()?;
+        if let CharacterValue::Shading(mut shade) = value {
+            // A bare colour changes only the fill, as in DOCX. A pattern
+            // string supplies all three channels.
+            if let Some(style) = group.sheet().get(index)
+                && !props
+                    .get(Key::wire("shading"))
+                    .and_then(|v| v.as_text())
+                    .is_some_and(|t| t.contains(';'))
+            {
+                let current = if kind == StyleKind::Paragraph {
+                    style.paragraph_sprms().and_then(|b| {
+                        litchi_doc::parts::pap::ParagraphProperties::from_sprm(b)
+                            .ok()?
+                            .shading
+                    })
+                } else {
+                    group
+                        .sheet()
+                        .character_settings(index)
+                        .and_then(|(p, _, _)| p.shading?.shading())
+                };
+                if let Some(current) = current {
+                    shade.pattern = current.pattern;
+                    shade.foreground_color = current.foreground_color;
+                }
+            }
+            if kind == StyleKind::Paragraph {
+                assignment.layout.push(ParagraphValue::Shading(shade));
+                continue;
+            }
+            value = CharacterValue::Shading(shade);
+        }
         if let CharacterValue::Font(face)
         | CharacterValue::HighAnsiFont(face)
         | CharacterValue::ScriptFont(_, face) = value
@@ -269,13 +394,15 @@ fn assign(
     }
     update.character = &values;
     update.paragraph = &assignment.layout;
-    group.stage(index, &update).map_err(|error| {
-        if let Some(key) = group.property() {
-            unsupported(props, wire(props, key))
-        } else {
-            Error::from(error)
-        }
-    })
+    group
+        .stage_with_settings(index, &update, &settings)
+        .map_err(|error| {
+            if let Some(key) = group.property() {
+                unsupported(props, wire(props, key))
+            } else {
+                Error::from(error)
+            }
+        })
 }
 
 #[inline(never)]
@@ -414,6 +541,7 @@ impl Format {
     pub(super) fn style_value(&self) -> Result<CharacterValue<'_>> {
         use CharacterValue as V;
         Ok(match self {
+            Self::Script(..) => self.value(false),
             Self::Bold(v) => V::Bold(*v),
             Self::Italic(v) => V::Italic(*v),
             Self::ComplexBold(v) => V::ComplexBold(*v),

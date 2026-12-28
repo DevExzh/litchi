@@ -341,3 +341,68 @@ fn a_title_requires_a_real_placeholder_and_a_valid_assignment() {
         assert!(file.to_bytes().unwrap() == no_title);
     }
 }
+
+#[test]
+fn notes_format_follows_text_and_undo_is_exact() {
+    use litchi_ops::{Key, NewNode};
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt");
+    for source in owners(bytes) {
+        let path = "/slide[2]/notes";
+        let file = source
+            .add(
+                "/slide[2]",
+                NewNode::wire("notes")
+                    .prop(Key::wire("text"), "Speaker")
+                    .prop(Key::wire("direction"), "rtl")
+                    .prop(Key::wire("lang"), "ar-SA"),
+            )
+            .unwrap()
+            .file;
+        let before = file.to_bytes().unwrap();
+        let repeat = ["dir=rtl", "lang=ar-SA"];
+        assert!(
+            file.set(path, wire_entries(&repeat[..]))
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == before
+        );
+        let mut assignment = ["lang=fr-FR", "direction=ltr", "text=New notes"];
+        for _ in 0..2 {
+            assignment.reverse();
+            let commit = file
+                .edit(|tx| tx.set(path, wire_entries(&assignment[..])))
+                .unwrap();
+            let changed = commit.file();
+            assert_eq!(
+                changed.get(path).unwrap().view().text().unwrap().unwrap(),
+                "New notes"
+            );
+            assert_eq!(prop(changed, "notes"), prop(&source, "notes"));
+            assert!(
+                changed
+                    .set(path, wire_entries(&assignment[..]))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == changed.to_bytes().unwrap()
+            );
+            assert!(
+                commit
+                    .patch()
+                    .inverse()
+                    .apply(changed)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == before
+            );
+        }
+        let err = file
+            .set(path, wire_entries(&["text=Changed", "LaNg=bad tag"][..]))
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("LaNg"));
+        assert_eq!(err.code(), Code::InvalidValue);
+    }
+}

@@ -43,9 +43,11 @@ mod pivots;
 mod sorts;
 #[cfg(any(
     feature = "doc",
+    feature = "docx",
     feature = "odt",
     feature = "ods",
     feature = "pptx",
+    feature = "odp",
     feature = "xlsx"
 ))]
 mod trial;
@@ -215,7 +217,8 @@ impl File {
     // that the references to them go too, and one over the replay limits
     // with fewer `doc_sections`. The last resort is `None`, without fields,
     // notes, headers and footers. `None` also leaves out the headers, notes
-    // and other parts of a DOCX.
+    // and other parts of a DOCX. For DOCX, zero keeps the original anchors
+    // without the extra body blocks.
     fn dump_with(&self, doc_styles: bool, doc_sections: Option<usize>) -> Result<Dump> {
         #[cfg(not(feature = "doc"))]
         let _ = (doc_styles, doc_sections);
@@ -244,15 +247,6 @@ impl File {
         if let File::Rtf(rtf) = self {
             out.limit_rtf_scripts = rtf.near_replay_limit();
         }
-        #[cfg(feature = "rtf")]
-        if let File::Rtf(rtf) = self
-            && rtf.has_section_settings()
-        {
-            out.warnings.push(Error::new(
-                Code::UnsupportedElement,
-                "dump skipped RTF section settings because replay cannot create sections",
-            ));
-        }
         let root = self.root()?;
         match (plan, self) {
             // A dump is one synchronous read. As in a query step, check
@@ -264,7 +258,7 @@ impl File {
                 owner.ensure_current()?;
                 let result = {
                     let _scope = crate::path::fence::Scope::enter(owner.fence_key());
-                    docx::prepare(&mut out, docx, doc_sections.is_some())?;
+                    docx::prepare(&mut out, docx, doc_sections)?;
                     document(&mut out, &root, format)
                 };
                 owner.ensure_current()?;
@@ -278,7 +272,7 @@ impl File {
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
                 {
-                    docx::prepare(&mut out, docx, doc_sections.is_some())?;
+                    docx::prepare(&mut out, docx, doc_sections)?;
                 }
                 document(&mut out, &root, format)?;
                 #[cfg(feature = "doc")]
@@ -337,8 +331,8 @@ impl File {
             }
         }
         #[cfg(feature = "docx")]
-        if !docx::publish(&mut out) {
-            return self.dump_with(doc_styles, None);
+        if let Some(keep_anchors) = docx::publish(&mut out) {
+            return self.dump_with(doc_styles, keep_anchors.then_some(0));
         }
         Ok(Dump {
             items: out.items,
@@ -1186,8 +1180,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             #[cfg(feature = "rtf")]
             if let Node::Rtf(node) = &child {
                 let file = node.file();
-                rtf::objects::append(out, file.package(), "/body");
-                rtf::stories::append(out, file, &doc)?;
+                if !rtf::compact(out, file) {
+                    rtf::objects::append(out, file, "/body");
+                    rtf::stories::append(out, file, &doc)?;
+                }
             }
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
@@ -1739,9 +1735,7 @@ fn paragraph(
                 out.omitted_paragraph_properties = true;
                 out.warnings.push(Error::new(Code::UnsupportedProperty,"dump omits RTF paragraph style references or formatting outside the replayable values").with_format(FileFormat::Rtf));
             }
-            native
-                .body_paragraph()
-                .is_some_and(|p| p.format().list_override().is_some())
+            false
         },
         _ if out.format == FileFormat::Odt => false,
         #[cfg(feature = "doc")]
@@ -1825,6 +1819,10 @@ fn paragraph(
         };
         let mut add = out.known_styles(node, add, &doc.styles);
         let rest = settings(out, rest);
+        #[cfg(feature = "rtf")]
+        if let Node::Rtf(native) = node {
+            rtf::number(out, native, &mut add);
+        }
         if let Some(text) = text {
             add.push(crate::Key::wire("text"), break_lines(&text));
         }
@@ -1889,8 +1887,17 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             run_end = leaf.content_range().end;
         }
         match child.kind() {
-            ElementKind::Hyperlink | ElementKind::Picture if out.format == FileFormat::Rtf => {},
+            ElementKind::Hyperlink | ElementKind::Picture | ElementKind::Break
+                if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
+                // A move source can have ordinary w:t runs. They must never
+                // become live text when the checked block could not travel.
+                #[cfg(feature = "docx")]
+                if let Node::Docx(node) = &child
+                    && node.as_run()?.is_some_and(litchi_docx::Run::is_removed)
+                {
+                    continue;
+                }
                 #[cfg_attr(not(feature = "odt"), allow(unused_mut))]
                 let (mut add, rest) = out.split(&child, kind, &["text"])?;
                 #[cfg(feature = "odt")]

@@ -61,16 +61,16 @@ fn write_row(
     borders: &[Option<Border>; 6],
     first: bool,
     last: bool,
+    (mut edge, position): (i32, &str),
 ) -> Result<(), Error> {
-    if !(1..=MAX_TABLE_CELLS_PER_ROW).contains(&widths.len()) || cells.len() > widths.len() {
+    if cells.len() > widths.len() {
         return Err(unsafe_row());
     }
-    out.extend_from_slice(br"\trowd\trgaph108\trleft0");
+    out.extend_from_slice(position.as_bytes());
     let mut controls = Controls::default();
     controls.borders(&ROW_BORDERS, *borders)?;
     out.extend_from_slice(controls.insert.as_bytes());
     let [top, bottom, left, right, horizontal, vertical] = *borders;
-    let mut edge = 0;
     for (i, &width) in widths.iter().enumerate() {
         controls.insert.clear();
         controls.replace.clear();
@@ -114,12 +114,46 @@ impl TableChange<'_> {
         matches!(self, Self::Remove(targets) if targets.binary_search(&r.map_or(Target::Table(t), |r| Target::Row(t, r))).is_ok())
     }
 
-    pub(super) fn write_table(&self, edit: &Edit, out: &mut Vec<u8>) -> Result<(), Error> {
+    pub(super) fn write_table(
+        &self,
+        edit: &Edit,
+        out: &mut Vec<u8>,
+        alignment: Option<super::Align>,
+        indent: Option<i32>,
+    ) -> Result<(), Error> {
         let Self::Append(count, widths, data, borders) = *self else {
             return Err(unsafe_row());
         };
-        if count == 0 || data.len() > count || count > 65_536 {
+        if count == 0
+            || data.len() > count
+            || count > 65_536
+            || !(1..=MAX_TABLE_CELLS_PER_ROW).contains(&widths.len())
+        {
             return Err(unsafe_row());
+        }
+        if indent.is_some_and(|n| !(-31680..=31680).contains(&n)) {
+            return Err(unsafe_row());
+        }
+        let left = super::TableFormat::added_left_edge(
+            alignment,
+            indent,
+            widths.iter().map(|&w| i32::from(w)).sum(),
+        )
+        .ok_or_else(unsafe_row)?;
+        let mut position = Controls {
+            insert: format!(r"\trowd\trgaph108\trleft{left}"),
+            ..Default::default()
+        };
+        if alignment.is_some() || indent.is_some() {
+            position.row(
+                &[],
+                &super::TableFormat {
+                    alignment,
+                    indent,
+                    ..Default::default()
+                },
+                None,
+            )?;
         }
         for i in 0..count {
             write_row(
@@ -129,6 +163,7 @@ impl TableChange<'_> {
                 borders,
                 i == 0,
                 i + 1 == count,
+                (left, &position.insert),
             )?;
             edit.admit_replacement(out.len())?;
         }
@@ -136,7 +171,13 @@ impl TableChange<'_> {
         Ok(())
     }
 
-    fn plan(&self, edit: &Edit, input: &str) -> Result<Splices, Error> {
+    fn plan(
+        &self,
+        edit: &Edit,
+        input: &str,
+        alignment: Option<super::Align>,
+        indent: Option<i32>,
+    ) -> Result<Splices, Error> {
         let source = &edit.source;
         let arena = bumpalo::Bump::new();
         let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
@@ -161,7 +202,7 @@ impl TableChange<'_> {
                 // The preceding producer may have left the root in table mode.
                 out.extend_from_slice(br"{\pard\par }");
             }
-            self.write_table(edit, &mut out)?;
+            self.write_table(edit, &mut out, alignment, indent)?;
             let pos = tokens
                 .iter()
                 .rposition(|t| matches!(t, Token::CloseBrace))
@@ -449,6 +490,24 @@ impl Edit {
     /// Refuses protected content, ambiguous row boundaries, non-independent
     /// rows, invalid dimensions and changes that fail readback or exceed limits.
     pub fn commit_table_change(self, change: TableChange<'_>) -> Result<Commit, Error> {
+        self.commit_table_with_position(change, None, None)
+    }
+
+    /// Append a table with the same alignment and indent on every row.
+    /// The indent is measured in twips.
+    ///
+    /// # Errors
+    /// Refuses positioning on other structural changes, invalid distances
+    /// and the same sources as [Self::commit_table_change].
+    pub fn commit_table_with_position(
+        self,
+        change: TableChange<'_>,
+        alignment: Option<super::Align>,
+        indent: Option<i32>,
+    ) -> Result<Commit, Error> {
+        if (alignment.is_some() || indent.is_some()) && !matches!(change, TableChange::Append(..)) {
+            return Err(unsafe_row());
+        }
         let count = match &change {
             TableChange::Rows(_, _, counts) => counts.len(),
             TableChange::Remove(targets) => targets.len(),
@@ -464,7 +523,7 @@ impl Edit {
         let input = std::str::from_utf8(bytes).map_err(|_| {
             Error::unsupported_source("RTF table editing requires ASCII or UTF-8 source bytes")
         })?;
-        let edits = change.plan(&self, input)?;
+        let edits = change.plan(&self, input, alignment, indent)?;
         self.admit_replacement(edits.iter().map(|(_, b)| b.len()).sum())?;
         let output = splice_body_ranges(bytes, &edits, source.limits())?;
         // The source was read without an error, so a malformed result means
@@ -476,6 +535,14 @@ impl Edit {
                 ),
                 e => e.into(),
             })?;
+        if (alignment.is_some() || indent.is_some())
+            && candidate
+                .tables()
+                .last()
+                .is_none_or(|table| !super::replay::position_matches(table, alignment, indent))
+        {
+            return Err(unsafe_row());
+        }
         let conflict = if source.fields().len() != candidate.fields().len() {
             Some("RTF table edit would affect a field or hyperlink")
         } else if source.pictures().len() != candidate.pictures().len()

@@ -483,6 +483,10 @@ pub struct TableConditionalFormatting {
     pub raw_grpprl: Vec<u8>,
 }
 
+/// [MS-DOC] 2.9.247 ShdAuto. Both colours are automatic and the pattern
+/// is clear. ShdNil instead uses two all-ones COLORREFs.
+pub(crate) const SHD_AUTO: [u8; 10] = [0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 0];
+
 /// Legacy Word table-cell shading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct CellShading {

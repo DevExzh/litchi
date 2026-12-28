@@ -77,6 +77,7 @@ mod kind;
 mod limits;
 #[cfg(test)]
 mod limits_tests;
+mod location;
 pub use kind::LimitKind;
 pub use limits::Limits;
 
@@ -375,6 +376,8 @@ fn revision_scope(
 #[derive(Debug, Clone)]
 pub struct Revision {
     historical: bool,
+    native_path: Option<Box<str>>,
+    previous_formatting: bool,
     offset: Option<usize>,
     /// Author who made the change
     author: Option<String>,
@@ -417,6 +420,8 @@ impl Revision {
     ) -> Self {
         Self {
             historical: false,
+            native_path: None,
+            previous_formatting: false,
             offset: None,
             author: Some(author),
             original_numbering: None,
@@ -658,7 +663,8 @@ pub(crate) fn parse_revisions_tolerant(
     reader.config_mut().trim_text(false);
 
     // Use SmallVec for efficient storage of typically small revision collections
-    let mut revisions = SmallVec::new();
+    let mut revisions: SmallVec<[Revision; 4]> = SmallVec::new();
+    let mut locations = location::Locations::new(xml_bytes, limits.max_source_bytes);
 
     // State tracking for parsing
     // Each active annotation references its pre-order result slot. A nested
@@ -668,6 +674,7 @@ pub(crate) fn parse_revisions_tolerant(
     let mut scopes: SmallVec<[RevisionScope; 16]> = SmallVec::new();
     let mut element_depth = 0usize;
     let mut history_depth = None;
+    let mut history_owner = 0;
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
     let mut events = 0;
     let mut metadata_bytes = 0;
@@ -945,6 +952,8 @@ pub(crate) fn parse_revisions_tolerant(
         })?;
         Ok(Revision {
             historical: false,
+            native_path: None,
+            previous_formatting: false,
             offset: usize::try_from(offset).ok(),
             revision_type,
             author,
@@ -962,33 +971,29 @@ pub(crate) fn parse_revisions_tolerant(
         // Text and comments are separate events, so the position before an
         // element event is its `<` — the context for revision repairs.
         let offset = reader.buffer_position();
-        let (namespace, event) = reader
-            .read_resolved_event()
+        let event = reader
+            .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
         if !matches!(event, Event::Eof) {
             charge(LimitKind::Events, &mut events, 1, limits.max_events)?;
         }
-        if first_element && matches!(&event, Event::Start(_) | Event::Empty(_)) {
-            first_element = false;
-            if inherited_namespaces.is_empty() && !matches!(&namespace, ResolveResult::Bound(_)) {
-                let prefix = match &event {
-                    Event::Start(element) | Event::Empty(element) => element
-                        .name()
-                        .prefix()
-                        .map(|prefix| prefix.into_inner().to_vec()),
-                    _ => None,
-                };
-                fragment_prefix = Some(prefix);
-            }
-        }
-        let is_word_element = is_fragment_word_namespace(&namespace, &fragment_prefix);
-        let legacy_attribute_prefix = if is_wordprocessing_namespace(&namespace) {
-            &None
-        } else {
-            &fragment_prefix
-        };
+        let empty = matches!(event, Event::Empty(_));
         match event {
-            Event::Start(e) => {
+            Event::Start(e) | Event::Empty(e) => {
+                // The stored scope already describes the matching close.
+                // Resolve each opening name once for both markup and paths.
+                let (namespace, local) = reader.resolver().resolve_element(e.name());
+                let local_name = local.as_ref();
+                if first_element {
+                    first_element = false;
+                    if inherited_namespaces.is_empty()
+                        && !matches!(&namespace, ResolveResult::Bound(_))
+                    {
+                        fragment_prefix =
+                            Some(e.name().prefix().map(|prefix| prefix.into_inner().to_vec()));
+                    }
+                }
+                let is_word_element = is_fragment_word_namespace(&namespace, &fragment_prefix);
                 match phase {
                     RevisionRootPhase::Closed => {
                         return Err(Error::InvalidFormat(
@@ -1004,9 +1009,19 @@ pub(crate) fn parse_revisions_tolerant(
                         "revision text cannot contain child elements".into(),
                     ));
                 }
-                charge(LimitKind::Depth, &mut element_depth, 1, limits.max_depth)?;
-                let local_name_ref = e.local_name();
-                let local_name = local_name_ref.as_ref();
+                let depth = element_depth.saturating_add(1);
+                check(LimitKind::Depth, depth, limits.max_depth)?;
+                locations.enter(
+                    element_depth,
+                    offset,
+                    e.name().as_ref().len(),
+                    local_name.len(),
+                    is_word_element,
+                );
+                // An empty previous property set restores inherited formatting.
+                if history_depth == Some(element_depth) {
+                    revisions[history_owner].previous_formatting = true;
+                }
                 validate_history_child(scopes.last_mut(), local_name, is_word_element)?;
                 if local_name == b"numberingChange"
                     && matches!(&namespace, ResolveResult::Bound(Namespace(uri)) if *uri == crate::namespace::STRICT_WORDPROCESSINGML_NAMESPACE)
@@ -1022,12 +1037,20 @@ pub(crate) fn parse_revisions_tolerant(
                     ));
                 }
                 let kind = revision_type(local_name, parent, is_word_element)?;
-                scopes
-                    .try_reserve(1)
-                    .map_err(|_| Error::RevisionAllocation {
-                        resource: "revision XML scopes",
-                    })?;
-                scopes.push(revision_scope(local_name, parent, is_word_element, kind));
+                let scope = revision_scope(local_name, parent, is_word_element, kind);
+                if empty {
+                    if kind.is_some() {
+                        validate_history_end(scope)?;
+                    }
+                } else {
+                    scopes
+                        .try_reserve(1)
+                        .map_err(|_| Error::RevisionAllocation {
+                            resource: "revision XML scopes",
+                        })?;
+                    scopes.push(scope);
+                    element_depth = depth;
+                }
                 if let Some(kind) = kind {
                     check(
                         LimitKind::Records,
@@ -1039,22 +1062,34 @@ pub(crate) fn parse_revisions_tolerant(
                         kind,
                         reader.resolver(),
                         reader.decoder(),
-                        legacy_attribute_prefix,
+                        if is_wordprocessing_namespace(&namespace) {
+                            &None
+                        } else {
+                            &fragment_prefix
+                        },
                         limits,
                         &mut metadata_bytes,
                         tolerance,
                         offset,
                     )?;
                     revision.historical = history_depth.is_some();
+                    if !revision.historical {
+                        revision.native_path = locations.path(depth);
+                    }
                     revisions
                         .try_reserve(1)
                         .map_err(|_| Error::RevisionAllocation {
                             resource: "revision records",
                         })?;
-                    if local_name.ends_with(b"Change") && kind != RevisionType::NumberingChange {
-                        history_depth.get_or_insert(element_depth);
+                    if !empty
+                        && local_name.ends_with(b"Change")
+                        && kind != RevisionType::NumberingChange
+                        && history_depth.is_none()
+                    {
+                        history_owner = revisions.len();
+                        history_depth = Some(element_depth);
                     }
-                    if is_inline_revision(kind) {
+                    if !empty && is_inline_revision(kind) {
                         active
                             .try_reserve(1)
                             .map_err(|_| Error::RevisionAllocation {
@@ -1063,7 +1098,8 @@ pub(crate) fn parse_revisions_tolerant(
                         active.push((revisions.len(), element_depth));
                     }
                     revisions.push(revision);
-                } else if !active.is_empty()
+                } else if !empty
+                    && !active.is_empty()
                     && is_word_element
                     && matches!(local_name, b"t" | b"delText" | b"delInstrText")
                 {
@@ -1071,91 +1107,6 @@ pub(crate) fn parse_revisions_tolerant(
                 } else if !active.is_empty()
                     && parent == RevisionScope::Other
                     && let Some(character) = revision_special_character(local_name, is_word_element)
-                {
-                    let mut encoded = [0; 4];
-                    append_revision_text(
-                        &mut revisions,
-                        &active,
-                        character.encode_utf8(&mut encoded),
-                        &mut text_bytes,
-                        limits,
-                    )?;
-                }
-            },
-            Event::Empty(e) => {
-                match phase {
-                    RevisionRootPhase::Closed => {
-                        return Err(Error::InvalidFormat(
-                            "revision XML has multiple root elements".into(),
-                        ));
-                    },
-                    RevisionRootPhase::Prolog | RevisionRootPhase::Open => {
-                        phase = RevisionRootPhase::Open;
-                    },
-                }
-                if text_element_depth.is_some() {
-                    return Err(Error::InvalidFormat(
-                        "revision text cannot contain child elements".into(),
-                    ));
-                }
-                check(
-                    LimitKind::Depth,
-                    element_depth.saturating_add(1),
-                    limits.max_depth,
-                )?;
-                validate_history_child(
-                    scopes.last_mut(),
-                    e.local_name().as_ref(),
-                    is_word_element,
-                )?;
-                if e.local_name().as_ref() == b"numberingChange"
-                    && matches!(&namespace, ResolveResult::Bound(Namespace(uri)) if *uri == crate::namespace::STRICT_WORDPROCESSINGML_NAMESPACE)
-                {
-                    return Err(Error::InvalidFormat(
-                        "numberingChange is a Transitional-only revision".into(),
-                    ));
-                }
-                let parent = scopes.last().copied().unwrap_or(RevisionScope::Other);
-                if parent == RevisionScope::Marker {
-                    return Err(Error::InvalidFormat(
-                        "revision metadata marker must be childless".into(),
-                    ));
-                }
-                if let Some(kind) = revision_type(e.local_name().as_ref(), parent, is_word_element)?
-                {
-                    validate_history_end(revision_scope(
-                        e.local_name().as_ref(),
-                        parent,
-                        is_word_element,
-                        Some(kind),
-                    ))?;
-                    check(
-                        LimitKind::Records,
-                        revisions.len().saturating_add(1),
-                        limits.max_revisions,
-                    )?;
-                    let mut revision = revision_from_element(
-                        &e,
-                        kind,
-                        reader.resolver(),
-                        reader.decoder(),
-                        legacy_attribute_prefix,
-                        limits,
-                        &mut metadata_bytes,
-                        tolerance,
-                        offset,
-                    )?;
-                    revision.historical = history_depth.is_some();
-                    revisions
-                        .try_reserve(1)
-                        .map_err(|_| Error::RevisionAllocation {
-                            resource: "revision records",
-                        })?;
-                    revisions.push(revision);
-                } else if !active.is_empty()
-                    && parent == RevisionScope::Other
-                    && let Some(character) =
-                        revision_special_character(e.local_name().as_ref(), is_word_element)
                 {
                     let mut encoded = [0; 4];
                     append_revision_text(
