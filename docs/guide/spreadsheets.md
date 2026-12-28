@@ -26,9 +26,25 @@ expression in `formula` and the range in `arrayref`. Use the entire range
 to replace the formula, set `clear=true` or remove the cells. Litchi
 preserves existing dynamic arrays with Excel cell metadata.
 
-With the `eval` feature, Litchi stores results for scalar expressions and
-elementwise arithmetic on matching ranges. Other expressions are left for
-Excel to calculate when it opens the workbook.
+With `eval`, Litchi stores results for supported expressions when it can
+verify the inputs and the entire result fits. A later edit in the same
+batch may still change an input. In that case Litchi leaves the result
+for Excel to calculate on open. If a dump cannot reproduce an array, it
+keeps the available cached values and warns about the omitted formula.
+
+The Rust cell key takes formula text on write and returns a boolean on read.
+
+```rust
+use litchi::{FileFormat, keys, props};
+
+fn main() -> litchi::Result<()> {
+    let book = litchi::create(FileFormat::Xlsx)?
+        .set("/Sheet1/A1:A3", props! { keys::cell::VALUE => 5 })?
+        .set("/Sheet1/B1:B3", props! { keys::cell::ARRAYFORMULA => "A1:A3*2" })?;
+    assert_eq!(book.get("/Sheet1/B1")?.get(keys::cell::ARRAYFORMULA)?, Some(true));
+    Ok(())
+}
+```
 
 ODS files store formulas in the OpenFormula syntax, with brackets around
 references and `;` between arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`.
