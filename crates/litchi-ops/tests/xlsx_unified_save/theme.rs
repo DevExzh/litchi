@@ -207,3 +207,44 @@ fn missing_theme_uses_excel_defaults_except_for_the_selected_slot() {
         assert_eq!(values["theme.font.minor.latin"], "Aptos Narrow");
     }
 }
+
+#[test]
+fn warning_skips_only_the_unknown_theme_key() {
+    use litchi_ops::{
+        BatchItem,
+        batch::{Options, Unsupported},
+    };
+    let opts = Options::new().unsupported(Unsupported::Warn);
+    for mut fields in [
+        [
+            ("theme.color.accent1", "#1177AA"),
+            ("ThEmE.notASlot", "invalid"),
+        ],
+        [
+            ("theme.font.minor.latin", "Arial"),
+            ("theme.color.accent7", "invalid"),
+        ],
+    ] {
+        let [(key, value), (unknown, _)] = fields;
+        for _ in 0..2 {
+            let file = create(FileFormat::Xlsx).unwrap();
+            let mut item = BatchItem::new("set");
+            item.path = Some("/".into());
+            item.props = Some(Props::from_wire(fields));
+            let outcome = file.apply_with(item, &opts).unwrap();
+            assert_eq!(outcome.value().warnings.len(), 1);
+            assert_eq!(outcome.value().warnings[0].property_wire(), Some(unknown));
+            assert!(
+                outcome
+                    .file()
+                    .root()
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .any(|p| p.key() == key && p.to_string() == value)
+            );
+            fields.reverse();
+        }
+    }
+}

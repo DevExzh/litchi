@@ -51,10 +51,19 @@ pub(super) fn commit(
     Ok((after, metadata, changed, patch_bytes))
 }
 
+fn apply_document(
+    source: &xlsx::Package,
+    fields: &Assignments,
+    maximum: usize,
+) -> Result<(xlsx::Package, Metadata, bool, usize)> {
+    commit(source, |m| fields.apply(m), Some(fields), Some(maximum))
+        .map_err(|error| metadata::with_unsupported_property(error, fields.unsupported_property()))
+}
+
 impl Xlsx {
     /// Workbook settings use their own guarded transaction on the root.
-    /// Existing document-property sets retain their original admission,
-    /// including refusal of mixed document and workbook assignments.
+    /// Theme edits may also carry document properties. Admit them separately
+    /// so an unsupported field never masks the theme keys beside it.
     /// `None` for other targets and for an empty root set.
     pub(super) fn try_set_metadata(
         &self,
@@ -67,7 +76,11 @@ impl Xlsx {
             return Ok(None);
         }
         if root
-            && props.iter().all(|(key, _)| {
+            && (props.iter().any(|(key, _)| {
+                super::spec::WORKBOOK_WRITE_TABLE
+                    .lookup(key.as_str())
+                    .is_some_and(|(_, e)| e.spec.name.starts_with("theme."))
+            }) || props.iter().all(|(key, _)| {
                 // Keep protection requests together so warning mode names
                 // the unsupported password and retains both lock switches.
                 key.eq_ignore_ascii_case("workbook.password")
@@ -75,7 +88,7 @@ impl Xlsx {
                     || super::spec::WORKBOOK_WRITE_TABLE
                         .lookup(key.as_str())
                         .is_some()
-            })
+            }))
         {
             return self.set_settings(props, limits).map(Some);
         }
@@ -107,12 +120,13 @@ impl Xlsx {
         let mut calculation = Calculation::default();
         let mut flags = Flags::default();
         let mut theme = Fields::default();
+        let mut document = Props::new();
         let mut seen = [false; WORKBOOK_WRITE_TABLE.readable().len()];
         for (name, value) in props.iter() {
-            let (i, entry) = WORKBOOK_WRITE_TABLE.resolve(name.as_str()).map_err(|e| {
-                e.with_property(name.clone().into_owned())
-                    .with_format(FileFormat::Xlsx)
-            })?;
+            let Some((i, entry)) = WORKBOOK_WRITE_TABLE.lookup(name.as_str()) else {
+                document.push(name.reborrow(), value.reborrow());
+                continue;
+            };
             if std::mem::replace(&mut seen[i], true) {
                 return Err(Error::new(
                     Code::InvalidArgument,
@@ -204,6 +218,9 @@ impl Xlsx {
                 .map_err(|error| error.with_format(FileFormat::Xlsx))?;
         }
 
+        let document = (!document.is_empty())
+            .then(|| metadata::admit(&document, FileFormat::Xlsx))
+            .transpose()?;
         let maximum = limits.max_snapshot_bytes();
         let source = self.editor_for_write_with_snapshot_limit(maximum)?;
         let mut target = source.clone();
@@ -269,10 +286,22 @@ impl Xlsx {
             bytes = bytes.saturating_add(commit.patch().retained_bytes());
             target = commit.into_package();
         }
+        let metadata = if let Some(fields) = &document {
+            let (next, metadata, edited, retained) =
+                apply_document(&target, fields, maximum.saturating_sub(bytes))?;
+            bytes = bytes.saturating_add(retained);
+            changed |= edited;
+            target = next;
+            Some(metadata)
+        } else if app && changed {
+            Some(target.metadata().map_err(native)?)
+        } else {
+            None
+        };
         let after = if !changed {
             self.clone()
-        } else if app {
-            self.adopt_metadata(target.clone(), target.metadata().map_err(native)?)
+        } else if let Some(metadata) = metadata {
+            self.adopt_metadata(target.clone(), metadata)
         } else {
             self.adopt_workbook(target.clone())
         };
@@ -297,20 +326,14 @@ impl Xlsx {
         authored_operations: usize,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        let unsupported_property = assignments.unsupported_property();
         let source = self.editor_for_metadata_with_snapshot_limit(limits.max_snapshot_bytes())?;
         // Metadata editing does not use the worksheet native editor. Admit
         // the source-backed endpoint before promotion. Once promoted, the
         // common planner admits the exact source/target/patch projection
         // before it materializes any replacement XML; `Commit::from_metadata`
         // then checks the same endpoints defensively.
-        let (target, metadata, changed, native_patch_bytes) = commit(
-            &source,
-            |value| assignments.apply(value),
-            Some(assignments),
-            Some(limits.max_snapshot_bytes()),
-        )
-        .map_err(|error| metadata::with_unsupported_property(error, unsupported_property))?;
+        let (target, metadata, changed, native_patch_bytes) =
+            apply_document(&source, assignments, limits.max_snapshot_bytes())?;
         let after = if changed {
             self.adopt_metadata(target.clone(), metadata)
         } else {
