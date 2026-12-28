@@ -277,8 +277,8 @@ pub(crate) fn set(
         .iter()
         .flat_map(|(nodes, props)| nodes.iter().map(move |node| (node, *props)))
     {
-        for (key, value) in props.iter() {
-            let key = key.as_str();
+        for assignment in super::write::assignments(props) {
+            let (key, value) = assignment?;
             operations += 1;
             bound(LimitKind::Operations, operations, limits.max_operations())?;
             let index = node.item().leaf()[0];
@@ -646,15 +646,8 @@ pub(crate) fn add(
         .with_suggestion("add a series, an axis or the legend under `/`"));
     }
     let mut definition = definition(package)?;
-    let mut props = std::collections::HashMap::new();
-    for (key, value) in node.props().iter() {
-        props.insert(key.as_str(), value);
-    }
-    let mut take = |key: &'static str| -> Result<Option<String>> {
-        props
-            .remove(key)
-            .map_or(Ok(None), |value| super::write::text(value, key))
-    };
+    let props = super::write::assignments(node.props());
+    let unknown = |key: &str| super::write::unknown_add_key("ODC", &kind, key);
     let position;
     if kind == "legend" {
         if definition.legend.is_some() {
@@ -664,48 +657,74 @@ pub(crate) fn add(
             ));
         }
         let mut legend = LegendSpec::default();
-        if let Some(value) = take("position")? {
-            legend.position = legend_position(&value)?;
+        for assignment in props {
+            let (key, value) = assignment?;
+            if key != "position" {
+                return Err(unknown(key));
+            }
+            if let Some(value) = super::write::text(value, "position")? {
+                legend.position = legend_position(&value)?;
+            }
         }
         definition.legend = Some(legend);
         position = 0;
     } else if kind == "series" {
-        let mut series = SeriesSpec {
-            values_cell_range_address: Some(required(take("values")?, "values")?),
-            label_cell_address: take("label")?,
-            attached_axis: take("axis")?,
-            ..SeriesSpec::default()
-        };
-        series.class = take("chartType")?
-            .map(|value| chart_class(&value))
-            .transpose()?;
+        let mut series = SeriesSpec::default();
+        for assignment in props {
+            let (key, value) = assignment?;
+            match key {
+                "values" => {
+                    series.values_cell_range_address =
+                        Some(required(super::write::text(value, "values")?, "values")?)
+                },
+                "label" => series.label_cell_address = super::write::text(value, "label")?,
+                "axis" => series.attached_axis = super::write::text(value, "axis")?,
+                "chartType" => {
+                    series.class = super::write::text(value, "chartType")?
+                        .map(|v| chart_class(&v))
+                        .transpose()?
+                },
+                _ => return Err(unknown(key)),
+            }
+        }
+        required(series.values_cell_range_address.as_ref(), "values")?;
         position = insertion(node, definition.plot_area.series.len())?;
         definition.plot_area.series.insert(position, series);
     } else {
-        let dimension = match required(take("dimension")?, "dimension")?.as_str() {
-            "x" => Dimension::X,
-            "y" => Dimension::Y,
-            "z" => Dimension::Z,
-            _ => {
-                return Err(
-                    refusal(Code::InvalidValue, "an axis dimension is x, y or z")
-                        .with_property_wire("dimension".to_owned()),
-                );
-            },
-        };
-        let mut axis = AxisSpec::new(dimension);
-        axis.name = take("name")?;
-        axis.title = take("title")?.map(Text::new);
-        axis.categories_cell_range_address = take("categories")?;
+        let (mut dimension, mut name, mut title, mut categories) = (None, None, None, None);
+        for assignment in props {
+            let (key, value) = assignment?;
+            match key {
+                "dimension" => {
+                    dimension = Some(
+                        match required(super::write::text(value, "dimension")?, "dimension")?
+                            .as_str()
+                        {
+                            "x" => Dimension::X,
+                            "y" => Dimension::Y,
+                            "z" => Dimension::Z,
+                            _ => {
+                                return Err(refusal(
+                                    Code::InvalidValue,
+                                    "an axis dimension is x, y or z",
+                                )
+                                .with_property_wire("dimension"));
+                            },
+                        },
+                    )
+                },
+                "name" => name = super::write::text(value, "name")?,
+                "title" => title = super::write::text(value, "title")?.map(Text::new),
+                "categories" => categories = super::write::text(value, "categories")?,
+                _ => return Err(unknown(key)),
+            }
+        }
+        let mut axis = AxisSpec::new(required(dimension, "dimension")?);
+        axis.name = name;
+        axis.title = title;
+        axis.categories_cell_range_address = categories;
         position = insertion(node, definition.plot_area.axes.len())?;
         definition.plot_area.axes.insert(position, axis);
-    }
-    if let Some(key) = super::write::first_unused(node, &props) {
-        return Err(refusal(
-            Code::UnsupportedProperty,
-            format!("`{key}` is not a property `add` accepts for an ODC {kind}"),
-        )
-        .with_property_wire(key.to_owned()));
     }
     let mut edit = package.edit();
     edit.replace_chart(&definition)

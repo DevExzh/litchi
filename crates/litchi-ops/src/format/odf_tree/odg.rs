@@ -280,8 +280,8 @@ pub(crate) fn set(
     {
         let [page, shape] = node.item().leaf();
         let mut geometry: [Option<String>; 4] = [None, None, None, None];
-        for (key, value) in props.iter() {
-            let key = key.as_str();
+        for assignment in super::write::assignments(props) {
+            let (key, value) = assignment?;
             operations += 1;
             bound(LimitKind::Operations, operations, limits.max_operations())?;
             match (node.item().type_name(), key) {
@@ -303,16 +303,7 @@ pub(crate) fn set(
                         edit.set_shape_name(page, shape, name).map_err(staging)?;
                     }
                 },
-                ("shape", key @ ("x" | "y" | "width" | "height")) => {
-                    let (slot, spec, name) = match key {
-                        "x" => (0, LengthSpec::POSITION, "x"),
-                        "y" => (1, LengthSpec::POSITION, "y"),
-                        "width" => (2, LengthSpec::EXTENT, "width"),
-                        _ => (3, LengthSpec::EXTENT, "height"),
-                    };
-                    let length = required(super::write::length(value, name, spec)?, name)?;
-                    geometry[slot] = Some(odf_length(length));
-                },
+                ("shape", key) if set_geometry(&mut geometry, key, value)? => {},
                 ("page" | "shape" | "drawing" | "layer", other) => {
                     return Err(key_refusal(node, other));
                 },
@@ -384,20 +375,22 @@ pub(crate) fn add(
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
     let parent_node = super::write::parent::<Odg>(file, parent)?;
-    let mut props = std::collections::HashMap::new();
-    for (key, value) in node.props().iter() {
-        props.insert(key.as_str(), value);
-    }
+    let props = super::write::assignments(node.props());
     let mut edit = package.edit();
     let kind = node.kind_name().to_ascii_lowercase();
     let parent_path = parent_node.item().path().to_vec();
     match (kind.as_str(), parent_node.item().type_name()) {
         ("page", "drawing") => {
-            let name = match props.remove("name") {
-                Some(value) => required(super::write::text(value, "name")?, "name")?,
-                None => format!("page{}", package.drawing().pages().len() + 1),
-            };
-            reject_rest(node, &props, "page")?;
+            let mut name = None;
+            for assignment in props {
+                let (key, value) = assignment?;
+                if key != "name" {
+                    return Err(super::write::unknown_add_key("ODG", "page", key));
+                }
+                name = Some(required(super::write::text(value, "name")?, "name")?);
+            }
+            let name =
+                name.unwrap_or_else(|| format!("page{}", package.drawing().pages().len() + 1));
             let mut page = litchi_odg::page::Page::new(name);
             if let Some(last) = package.drawing().pages().last() {
                 if let Some(master) = last.master_page_name() {
@@ -415,39 +408,38 @@ pub(crate) fn add(
             Ok((commit, path))
         },
         ("shape" | "rect" | "rectangle" | "textbox", "page") => {
-            let mut geometry = Vec::with_capacity(4);
-            for (key, spec) in [
-                ("x", LengthSpec::POSITION),
-                ("y", LengthSpec::POSITION),
-                ("width", LengthSpec::EXTENT),
-                ("height", LengthSpec::EXTENT),
-            ] {
-                let value = props.remove(key).ok_or_else(|| {
+            let mut shape = litchi_odg::shape::Shape::new(ShapeKind::Rectangle);
+            let mut geometry = [None, None, None, None];
+            for assignment in props {
+                let (key, value) = assignment?;
+                match key {
+                    "text" => {
+                        if let Some(text) = super::write::text(value, "text")? {
+                            shape = shape.with_text(text);
+                        }
+                    },
+                    "name" => {
+                        if let Some(name) = super::write::text(value, "name")? {
+                            shape = shape.with_name(name);
+                        }
+                    },
+                    _ if set_geometry(&mut geometry, key, value)? => {},
+                    _ => return Err(super::write::unknown_add_key("ODG", "shape", key)),
+                }
+            }
+            let [x, y, width, height] = geometry;
+            let need = |value: Option<String>, key: &'static str| {
+                value.ok_or_else(|| {
                     refusal(Code::InvalidArgument, format!("an ODG shape needs `{key}`"))
-                        .with_property_wire(key.to_owned())
-                })?;
-                geometry.push(odf_length(required(
-                    super::write::length(value, key, spec)?,
-                    key,
-                )?));
-            }
-            let mut shape = litchi_odg::shape::Shape::new(ShapeKind::Rectangle).with_geometry(
-                geometry[0].clone(),
-                geometry[1].clone(),
-                geometry[2].clone(),
-                geometry[3].clone(),
+                        .with_property_wire(key)
+                })
+            };
+            let shape = shape.with_geometry(
+                need(x, "x")?,
+                need(y, "y")?,
+                need(width, "width")?,
+                need(height, "height")?,
             );
-            if let Some(value) = props.remove("text") {
-                if let Some(value) = super::write::text(value, "text")? {
-                    shape = shape.with_text(value);
-                }
-            }
-            if let Some(value) = props.remove("name") {
-                if let Some(value) = super::write::text(value, "name")? {
-                    shape = shape.with_name(value);
-                }
-            }
-            reject_rest(node, &props, "shape")?;
             let page = parent_node.item().leaf()[0];
             let count = package
                 .drawing()
@@ -472,19 +464,21 @@ pub(crate) fn add(
     }
 }
 
-fn reject_rest(
-    node: &NewNode<'_>,
-    props: &std::collections::HashMap<&str, &crate::props::PropValue<'_>>,
-    element: &str,
-) -> Result<()> {
-    if let Some(key) = super::write::first_unused(node, props) {
-        return Err(refusal(
-            Code::UnsupportedProperty,
-            format!("`{key}` is not a property `add` accepts for an ODG {element}"),
-        )
-        .with_property_wire(key.to_owned()));
-    }
-    Ok(())
+fn set_geometry(
+    geometry: &mut [Option<String>; 4],
+    key: &str,
+    value: &crate::PropValue<'_>,
+) -> Result<bool> {
+    let (slot, spec, name) = match key {
+        "x" => (0, LengthSpec::POSITION, "x"),
+        "y" => (1, LengthSpec::POSITION, "y"),
+        "width" => (2, LengthSpec::EXTENT, "width"),
+        "height" => (3, LengthSpec::EXTENT, "height"),
+        _ => return Ok(false),
+    };
+    let length = required(super::write::length(value, name, spec)?, name)?;
+    geometry[slot] = Some(odf_length(length));
+    Ok(true)
 }
 
 /// Remove shapes.
