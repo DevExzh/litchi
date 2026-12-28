@@ -6,6 +6,8 @@ use litchi_core::sheet::CellValue;
 
 mod date;
 pub(crate) use date::calendar;
+#[doc(hidden)]
+pub use date::serial;
 mod numeric;
 #[doc(hidden)]
 pub mod wire;

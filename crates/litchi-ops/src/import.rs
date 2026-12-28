@@ -580,36 +580,8 @@ impl Table {
     }
 }
 
-/// Serial number of a date in the 1900 (`false`) or 1904 (`true`) date
-/// system, or `None` before the system's epoch.
-#[cfg_attr(
-    not(any(feature = "xlsx", feature = "xlsb")),
-    allow(dead_code, reason = "XLS keeps imported dates as text")
-)]
-pub(crate) fn serial(days: i64, seconds: f64, date1904: bool) -> Option<f64> {
-    // 1899-12-30 and 1904-01-01 as days from 1970-01-01.
-    const EXCEL_1900_BASE: i64 = -25_569;
-    const EXCEL_1904_BASE: i64 = -24_107;
-    // 1900-01-01 and 1900-03-01 as days from 1970-01-01.
-    const FIRST_1900: i64 = -25_567;
-    const LEAP_BUG: i64 = -25_508;
-    let whole = if date1904 {
-        let serial = days - EXCEL_1904_BASE;
-        if serial < 0 {
-            return None;
-        }
-        serial
-    } else if days < FIRST_1900 {
-        return None;
-    } else if days < LEAP_BUG {
-        // Excel counts the non-existent 1900-02-29, so January and
-        // February 1900 are one day lower than the true day count.
-        days - EXCEL_1900_BASE - 1
-    } else {
-        days - EXCEL_1900_BASE
-    };
-    Some(whole as f64 + seconds / 86_400.0)
-}
+#[cfg(any(feature = "xlsx", feature = "xls", feature = "xlsb"))]
+pub(crate) use litchi_sheet::number_format::serial;
 
 /// Decode, parse and infer `source` under `options`, charging `limits`.
 pub(crate) fn parse(source: &[u8], options: &Options, limits: &SemanticLimits) -> Result<Table> {
