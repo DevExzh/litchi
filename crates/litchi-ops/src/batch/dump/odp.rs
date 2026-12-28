@@ -324,7 +324,13 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
             {
                 // Cache the reference pair before resolving either style.
                 // A graphic and a presentation style can share a name.
-                let source = (line, family, object.style_name(), object.text_style_name());
+                let source = (
+                    line,
+                    required,
+                    family,
+                    object.style_name(),
+                    object.text_style_name(),
+                );
                 if last_style != Some(source) {
                     paint = Props::new();
                     let mut effects = if line {
@@ -341,6 +347,7 @@ fn project(out: &mut Out, root: &Node<'_>, mut fallback: Option<&mut Fallback>) 
                             &mut paint,
                             outlines || required && line,
                             fills && !line,
+                            required && shape_style,
                             line.then_some(&mut effects),
                         );
                         styled_shape |= shape_style

@@ -101,6 +101,16 @@ pub(in crate::format::odp) fn read(
     key: Attr,
     property: &str,
 ) -> Option<Value<'static>> {
+    read_value(file, style, key, property, false)
+}
+
+fn read_value(
+    file: &Odp,
+    style: &GraphicProperties<'_>,
+    key: Attr,
+    property: &str,
+    required_shape: bool,
+) -> Option<Value<'static>> {
     let tokens = match key {
         Attr::FillGradientName | Attr::FillHatchName | Attr::FillImageName => {
             return super::fill::read(file, style, key, &mut false);
@@ -135,7 +145,12 @@ pub(in crate::format::odp) fn read(
     if key != Attr::StrokeDash && name.is_empty() {
         return Some(Value::Token("none"));
     }
-    let preset = resources(file)?.preset(key, &name)?;
+    let resources = resources(file)?;
+    let preset = if required_shape {
+        resources.matching_preset(key, &name)?
+    } else {
+        resources.preset(key, &name)?
+    };
     Some(Value::Token(tokens.values().get(preset)?))
 }
 
@@ -389,6 +404,7 @@ pub(crate) fn dump_graphic(
     props: &mut Props<'static>,
     outlines: bool,
     fills: bool,
+    required_shape: bool,
     mut effects: Option<&mut [bool; 5]>,
 ) -> bool {
     use crate::{PropValue, value::LengthContext};
@@ -404,7 +420,9 @@ pub(crate) fn dump_graphic(
         {
             continue;
         }
-        let Some(value) = read(file, style, attr, spec.name) else {
+        // A required shape uses the preset even if its custom definition
+        // will be restored by a separate, optional set.
+        let Some(value) = read_value(file, style, attr, spec.name, required_shape) else {
             continue;
         };
         let value = match value {

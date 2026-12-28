@@ -353,3 +353,6 @@ fn crowded_decks_keep_the_original_command_prefix() {
         assert_eq!(dump.items().len(), limit);
     }
 }
+
+#[path = "group_history/outline.rs"]
+mod outline;

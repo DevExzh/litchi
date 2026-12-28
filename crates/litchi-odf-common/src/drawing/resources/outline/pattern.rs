@@ -20,7 +20,11 @@ impl Pattern {
 
     pub(super) fn measure(text: &str, inches: bool) -> Option<u32> {
         let raw = text.strip_suffix(if inches { "in" } else { "%" })?;
-        let n = raw.parse::<f64>().ok()? * if inches { 100_000. } else { 1. };
+        Self::scaled(raw.parse().ok()?, inches)
+    }
+
+    pub(super) fn scaled(value: f64, inches: bool) -> Option<u32> {
+        let n = value * if inches { 100_000. } else { 1. };
         let rounded = n.round() as u32;
         // Allow only floating-point conversion noise at the final decimal.
         (n >= 0. && (n - f64::from(rounded)).abs() < 1e-6 && (inches || rounded <= 65535))

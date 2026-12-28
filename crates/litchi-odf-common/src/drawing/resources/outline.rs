@@ -61,9 +61,11 @@ fn identify(
 ) -> Option<(String, Option<usize>, Option<Pattern>)> {
     let mut name = None;
     let mut rect = true;
-    // Two counts followed by three lengths in a single unit.
-    let mut inches = None;
+    // Presets compare the two counts and percentage lengths exactly.
+    // Custom patterns also support inches and a small rounding tolerance.
     let mut numbers = [None; 5];
+    let mut pattern = [None; 5];
+    let mut inches = None;
     let mut view = None;
     let mut path = None;
     for attr in tag.attributes() {
@@ -92,12 +94,18 @@ fn identify(
                 b"distance" => 4,
                 _ => continue,
             };
-            numbers[i] = if i < 2 {
-                let count = value.parse::<f64>().ok();
-                count.and_then(|n| (n == f64::from(n as u32)).then_some(n as u32))
+            let raw = if i < 2 {
+                Some(&*value)
             } else {
-                let fixed = *inches.get_or_insert_with(|| value.ends_with("in"));
-                Pattern::measure(&value, fixed)
+                value.strip_suffix('%')
+            };
+            numbers[i] = raw.and_then(|s| s.parse::<f64>().ok());
+            pattern[i] = if i < 2 {
+                numbers[i].and_then(|n| (n == f64::from(n as u32)).then_some(n as u32))
+            } else if *inches.get_or_insert_with(|| value.ends_with("in")) {
+                Pattern::measure(&value, true)
+            } else {
+                numbers[i].and_then(|n| Pattern::scaled(n, false))
             };
         } else if ns.as_ref() == SVGNS.as_bytes() {
             match local.as_ref() {
@@ -128,12 +136,11 @@ fn identify(
     } else {
         let preset = DASHES.iter().position(|&(_, len, gap, n)| {
             let [dots1, dots2, len1, len2, distance] = numbers;
-            rect && inches != Some(true)
-                && dots1 == Some(1)
-                && dots2.unwrap_or(0) == n
-                && len1 == Some(u32::from(len))
-                && distance == Some(u32::from(gap))
-                && (n == 0 || len2 == Some(100))
+            rect && dots1 == Some(1.)
+                && dots2.unwrap_or(0.) == f64::from(n)
+                && len1 == Some(f64::from(len))
+                && distance == Some(f64::from(gap))
+                && (n == 0 || len2 == Some(100.))
         });
         if rect
             && (preset.is_none()
@@ -141,9 +148,9 @@ fn identify(
                     .as_deref()
                     .is_some_and(|n| n.starts_with("LitchiPattern_")))
         {
-            custom = Pattern::from_odf(numbers, inches.unwrap_or_default());
+            custom = Pattern::from_odf(pattern, inches.unwrap_or_default());
         }
-        preset.filter(|_| custom.is_none())
+        preset
     };
     Some((name?, index, custom))
 }
@@ -256,6 +263,8 @@ impl Outline {
                             }
                             if let Some(pattern) = pattern {
                                 out.patterns.insert(name.clone(), pattern);
+                            } else if kind == 0 {
+                                out.patterns.remove(&name);
                             }
                             if out.names[kind].insert(name, index).is_some() {
                                 out.writable = false;
@@ -285,6 +294,13 @@ impl Outline {
 
     /// One-based preset index or absent for an unknown or custom definition.
     pub fn preset(&self, key: Attr, name: &str) -> Option<usize> {
+        let preset = self.matching_preset(key, name)?;
+        (key != Attr::StrokeDash || !self.patterns.contains_key(name)).then_some(preset)
+    }
+
+    /// The preset matching the definition, even for an explicitly custom dash.
+    #[doc(hidden)]
+    pub fn matching_preset(&self, key: Attr, name: &str) -> Option<usize> {
         Some(
             self.names[usize::from(key != Attr::StrokeDash)]
                 .get(name)
