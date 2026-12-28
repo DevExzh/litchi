@@ -49,7 +49,10 @@ pub(in crate::writer::core) fn utf16_code_unit_len(text: &str) -> Result<u32, Wr
 pub(in crate::writer::core) struct TextStream {
     stream: Vec<u8>,
     text_start: usize,
-    pub(in crate::writer::core) table_note_cps: Vec<u32>,
+    /// Actual main-story CPs and entry identities, in emission order.
+    pub(in crate::writer::core) footnotes: Vec<(usize, u32)>,
+    pub(in crate::writer::core) endnotes: Vec<(usize, u32)>,
+    pub(in crate::writer::core) comments: Vec<(usize, u32)>,
 }
 
 /// The largest up-front reservation of the `WordDocument` stream: the 4 GiB its
@@ -83,7 +86,9 @@ impl TextStream {
         Ok(Self {
             stream,
             text_start,
-            table_note_cps: Vec::new(),
+            footnotes: Vec::new(),
+            endnotes: Vec::new(),
+            comments: Vec::new(),
         })
     }
 

@@ -1,6 +1,6 @@
 //! The two citation marks of a note have independent character formatting.
 
-use crate::writer::footnotes::MarkFormat;
+use crate::writer::footnotes::{MarkFormat, Reference, ReferenceId};
 
 use super::{Builder, FootnoteEntry, ParagraphFormatting};
 
@@ -35,7 +35,7 @@ impl From<FootnoteEntry> for FormattedNote {
         Self::new(
             entry,
             Vec::new(),
-            Some(MarkFormat::default()),
+            None,
             MarkFormat::default(),
             MarkFormat::default(),
         )
@@ -43,46 +43,66 @@ impl From<FootnoteEntry> for FormattedNote {
 }
 
 impl Builder {
+    /// Append a text paragraph with one trailing citation without allocating
+    /// a second character formatting for the mark.
+    pub fn add_note_host(
+        &mut self,
+        text: &str,
+        run: super::CharacterFormatting,
+        paragraph: ParagraphFormatting,
+        reference: Reference,
+    ) -> Result<(), super::WriteError> {
+        self.add_paragraph_with_format(text, run, paragraph)?;
+        if let Some(host) = self.paragraphs.last_mut() {
+            host.references = vec![(host.runs.len(), reference)];
+        }
+        Ok(())
+    }
+
     /// Add a footnote with separate formatting for the main text reference, note number and host paragraph end.
     /// Each paragraph specifies its exclusive end in the run list and its formatting.
-    /// An empty list gives a single default paragraph. If the reference is
-    /// absent, its special run is already in a table cell, in reference order.
+    /// An empty list gives a single default paragraph. Place the returned
+    /// reference in the host paragraph instead of supplying a character position.
     pub fn add_footnote_with_marks(
         &mut self,
         entry: FootnoteEntry,
         paragraphs: Vec<(usize, ParagraphFormatting)>,
-        reference: Option<MarkFormat>,
+        reference: MarkFormat,
         mark: MarkFormat,
         paragraph_end: MarkFormat,
-    ) {
+    ) -> Reference {
+        let index = self.footnotes.len();
         self.footnotes.push(FormattedNote::new(
             entry,
             paragraphs,
-            reference,
+            Some(reference),
             mark,
             paragraph_end,
         ));
+        Reference(ReferenceId::Footnote(index))
     }
 
     /// Add an endnote with separate formatting for the main text reference, note number and host paragraph end.
     /// Each paragraph specifies its exclusive end in the run list and its formatting.
-    /// An empty list gives a single default paragraph. If the reference is
-    /// absent, its special run is already in a table cell, in reference order.
+    /// An empty list gives a single default paragraph. Place the returned
+    /// reference in the host paragraph instead of supplying a character position.
     pub fn add_endnote_with_marks(
         &mut self,
         entry: FootnoteEntry,
         paragraphs: Vec<(usize, ParagraphFormatting)>,
-        reference: Option<MarkFormat>,
+        reference: MarkFormat,
         mark: MarkFormat,
         paragraph_end: MarkFormat,
-    ) {
+    ) -> Reference {
+        let index = self.endnotes.len();
         self.endnotes.push(FormattedNote::new(
             entry,
             paragraphs,
-            reference,
+            Some(reference),
             mark,
             paragraph_end,
         ));
+        Reference(ReferenceId::Endnote(index))
     }
 }
 

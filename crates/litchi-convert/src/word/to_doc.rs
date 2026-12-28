@@ -721,15 +721,13 @@ impl Writer<'_, '_, '_> {
         }
         let mut items = Vec::new();
         let mut paragraph_offset = 0u32;
-        let (output_length, last_content) = paragraph_output(paragraph);
-        let paragraph_reference_start = self.cp.saturating_add(output_length.max(1));
-        let mut reference_ordinal = 0u32;
+        let mut displaced_comments = Vec::new();
+        let mut last_content = None;
         for (position, inline, keep) in projected_fields(paragraph) {
             if !keep {
                 self.loss_once(Category::Fields, location, Reason::CachedValueOnly)?;
                 continue;
             }
-            let at_end = last_content.is_none_or(|last| position >= last);
             let (text, run, special) = match inline {
                 Inline::Text { text, props } => (text.clone(), props, false),
                 Inline::Tab(props) => ("\t".to_owned(), props, false),
@@ -812,49 +810,19 @@ impl Writer<'_, '_, '_> {
                     continue;
                 },
                 Inline::NoteReference { kind, index, props } => {
-                    if !main && story == Story::Main {
-                        // A cell has its own paragraph stream. The table writer
-                        // supplies the actual CP of this run to the note PLCF.
-                        let mut format =
-                            self.character_formatting(paragraph.props.style, props, location)?;
-                        format.special = Some(true);
-                        self.note(
-                            *kind,
-                            *index,
-                            location,
-                            true,
-                            self.cp,
-                            (None, Default::default()),
-                        )?;
-                        items.push(ParagraphItem::Text("\u{2}".into(), format));
-                    } else if !main {
-                        self.loss_once(
-                            Category::FootnotesEndnotes,
-                            location,
-                            Reason::NotYetSupported,
-                        )?;
+                    if story != Story::Main {
+                        self.missing_note(*kind, *index)?;
+                        continue;
+                    }
+                    let reference = self.note_format(paragraph.props.style, props, location)?;
+                    let end = if main {
+                        self.note_format(paragraph.props.style, &paragraph.mark, location)?
                     } else {
-                        if output_length == 0 && items.is_empty() && paragraph_offset == 0 {
-                            items.push(ParagraphItem::Text(
-                                " ".to_owned(),
-                                CharacterFormatting::default(),
-                            ));
-                            self.cp += 1;
-                            paragraph_offset += 1;
-                        }
-                        let reference_cp = paragraph_reference_start + reference_ordinal;
-                        reference_ordinal += 1;
-                        let reference = self.note_format(paragraph.props.style, props, location)?;
-                        let end =
-                            self.note_format(paragraph.props.style, &paragraph.mark, location)?;
-                        self.note(
-                            *kind,
-                            *index,
-                            location,
-                            at_end,
-                            reference_cp,
-                            (Some(reference), end),
-                        )?;
+                        Default::default()
+                    };
+                    if let Some(id) = self.note(*kind, *index, location, reference, end)? {
+                        items.push(ParagraphItem::Reference(id));
+                        paragraph_offset += 1;
                     }
                     continue;
                 },
@@ -884,18 +852,18 @@ impl Writer<'_, '_, '_> {
                 Inline::CommentReference { index, .. } => {
                     if !main {
                         self.loss_once(Category::Comments, location, Reason::NotYetSupported)?;
-                    } else {
-                        if output_length == 0 && items.is_empty() && paragraph_offset == 0 {
-                            items.push(ParagraphItem::Text(
-                                " ".to_owned(),
-                                CharacterFormatting::default(),
-                            ));
-                            self.cp += 1;
+                    } else if let Some(id) = self.comment(*index, location, paragraph)? {
+                        // Keep the existing paragraph-end placement for comments
+                        // that are not already in the trailing reference group.
+                        let last =
+                            *last_content.get_or_insert_with(|| paragraph_output(paragraph).1);
+                        if last.is_some_and(|last| position < last) {
+                            self.loss_once(Category::Comments, location, Reason::Approximated)?;
+                            displaced_comments.push(ParagraphItem::Reference(id));
+                        } else {
+                            items.push(ParagraphItem::Reference(id));
                             paragraph_offset += 1;
                         }
-                        let reference_cp = paragraph_reference_start + reference_ordinal;
-                        reference_ordinal += 1;
-                        self.comment(*index, location, at_end, reference_cp, paragraph)?;
                     }
                     continue;
                 },
@@ -1063,6 +1031,7 @@ impl Writer<'_, '_, '_> {
         }
         if main {
             self.cp += 1;
+            items.extend(displaced_comments);
         }
         Ok((items, formatting))
     }
@@ -1071,15 +1040,13 @@ impl Writer<'_, '_, '_> {
         &mut self,
         index: usize,
         location: Location,
-        at_end: bool,
-        reference_cp: u32,
         paragraph: &Paragraph,
-    ) -> Result<()> {
+    ) -> Result<Option<litchi_doc::writer::footnotes::Reference>> {
         let Some(comment) = self.model.comments.get(index).cloned() else {
-            return Ok(());
+            return Ok(None);
         };
         let mut entry = CommentEntry::new(
-            reference_cp,
+            0,
             blocks_text(&comment.blocks),
             comment.author.clone(),
             comment.initials.clone(),
@@ -1097,14 +1064,11 @@ impl Writer<'_, '_, '_> {
             .get(&index)
             .and_then(|(start, end)| (*end > *start).then_some((*start, *end)));
         let end = self.note_format(paragraph.props.style, &paragraph.mark, location)?;
-        self.builder.add_comment_with_mark(entry, end);
+        let citation = self.builder.add_comment_with_mark(entry, end);
         self.cp += 1;
         self.recorder.converted(Category::Comments, 1);
         self.loss_once(Category::Comments, location, Reason::FlattenedToText)?;
-        if !at_end {
-            self.loss_once(Category::Comments, location, Reason::Approximated)?;
-        }
-        Ok(())
+        Ok(Some(citation))
     }
 
     fn main_paragraph(&mut self, paragraph: &Paragraph, index: usize) -> Result<()> {
@@ -1129,6 +1093,9 @@ impl Writer<'_, '_, '_> {
         for item in items {
             match item {
                 ParagraphItem::Text(text, formatting) => runs.push((text, formatting)),
+                ParagraphItem::Reference(_) => {
+                    unreachable!("only main story paragraphs carry references")
+                },
                 ParagraphItem::Picture(..) | ParagraphItem::FloatingPicture(..) => {
                     self.loss_once(
                         Category::Images,
@@ -1316,7 +1283,7 @@ fn paragraph_output_length(paragraph: &Paragraph) -> u32 {
 }
 
 /// Only inlines that contribute characters to the projected DOC story
-/// can displace a reference injected at the end of the paragraph.
+/// can displace a comment at the end of the paragraph.
 fn paragraph_output(paragraph: &Paragraph) -> (u32, Option<usize>) {
     let mut length = 0u32;
     let mut last = None;

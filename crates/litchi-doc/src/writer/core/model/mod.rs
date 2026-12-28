@@ -55,8 +55,8 @@ pub(super) use state::WriterEncryption;
 pub(super) use story::HEADER_SLOT_BASE;
 pub(super) use story::{
     BookmarkTableData, CommentStoryData, FloatingAnchorKind, HeaderAnchor, HeaderFooterBlockData,
-    HeaderStoryData, MainReferenceKind, NoteStoryData, RevisionWriterData, SectionHeaderFooter,
-    TableCell, TableRow, TextRun, WritableParagraph, WritableTable, WriterPicture, WriterShape,
+    HeaderStoryData, Item, NoteStoryData, RevisionWriterData, SectionHeaderFooter, TableCell,
+    TableRow, TextRun, WritableParagraph, WritableTable, WriterPicture, WriterShape,
     writable_paragraph_from_runs,
 };
 #[cfg(test)]

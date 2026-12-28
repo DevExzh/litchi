@@ -2,7 +2,10 @@
 
 use super::{Category, Location, Reason, Result, Story, Writer};
 use crate::word::model::{Block, Inline, NoteKind, Paragraph, RunProps, VerticalAlign};
-use litchi_doc::writer::{CharacterFormatting, FootnoteEntry, footnotes::MarkFormat};
+use litchi_doc::writer::{
+    CharacterFormatting, FootnoteEntry,
+    footnotes::{MarkFormat, Reference},
+};
 use std::sync::Arc;
 
 /// Each paragraph and character style pair has one base. Changing the
@@ -121,15 +124,17 @@ impl Writer<'_, '_, '_> {
         self.cp += super::utf16_len(text);
         let reference = self.note_format(None, citation, at)?;
         let end = self.note_format(None, &paragraph.mark, at)?;
-        self.note(*kind, *note, at, true, self.cp, (Some(reference), end))?;
+        let citation = self.note(*kind, *note, at, reference, end)?;
         self.cp += 1;
         let para = litchi_doc::writer::ParagraphFormatting {
             style_index: base.paragraph_slot,
             ..Default::default()
         };
-        self.builder
-            .add_paragraph_with_format(text, run, para)
-            .map_err(super::write_error)?;
+        match citation {
+            Some(id) => self.builder.add_note_host(text, run, para, id),
+            None => self.builder.add_paragraph_with_format(text, run, para),
+        }
+        .map_err(super::write_error)?;
         Ok(true)
     }
 
@@ -138,16 +143,16 @@ impl Writer<'_, '_, '_> {
         kind: NoteKind,
         index: usize,
         location: Location,
-        at_end: bool,
-        reference_cp: u32,
-        (reference, end): (Option<MarkFormat>, MarkFormat),
-    ) -> Result<()> {
+        reference: MarkFormat,
+        end: MarkFormat,
+    ) -> Result<Option<Reference>> {
         let note = match kind {
             NoteKind::Footnote => self.model.footnotes.get(index),
             NoteKind::Endnote => self.model.endnotes.get(index),
         };
         let Some(note) = note else {
-            return Ok(());
+            self.missing_note(kind, index)?;
+            return Ok(None);
         };
         let flattened;
         let single;
@@ -210,21 +215,30 @@ impl Writer<'_, '_, '_> {
         }
         let mark = mark.unwrap_or_default();
         let number = u16::try_from(index + 1).unwrap_or(u16::MAX);
-        let entry = FootnoteEntry::new(reference_cp, String::new(), number).with_runs(runs);
-        match kind {
+        let entry = FootnoteEntry::new(0, String::new(), number).with_runs(runs);
+        let citation = match kind {
             NoteKind::Footnote => self
                 .builder
                 .add_footnote_with_marks(entry, ends, reference, mark, end),
             NoteKind::Endnote => self
                 .builder
                 .add_endnote_with_marks(entry, ends, reference, mark, end),
-        }
+        };
         self.cp += 1;
         self.recorder.converted(Category::FootnotesEndnotes, 1);
-        if !at_end {
-            self.loss_once(Category::FootnotesEndnotes, location, Reason::Approximated)?;
-        }
-        Ok(())
+        Ok(Some(citation))
+    }
+
+    pub(super) fn missing_note(&mut self, kind: NoteKind, index: usize) -> Result<()> {
+        let story = match kind {
+            NoteKind::Footnote => Story::Footnote,
+            NoteKind::Endnote => Story::Endnote,
+        };
+        self.recorder.dropped(
+            Category::FootnotesEndnotes,
+            Location::Note { story, index },
+            Reason::NotRepresentable,
+        )
     }
 }
 

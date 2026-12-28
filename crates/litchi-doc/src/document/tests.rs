@@ -307,19 +307,15 @@ fn note_references_stop_before_the_host_paragraph_break() {
     use crate::parts::chp::VerticalPosition;
     use crate::writer::{CharacterFormatting, FootnoteEntry};
     let mut writer = Builder::new();
-    writer.add_paragraph("A").unwrap();
-    writer.add_paragraph("B").unwrap();
-    writer.add_footnote_with_marks(
+    let reference = writer.add_footnote_with_marks(
         FootnoteEntry::new(1, "one", 1),
         Vec::new(),
-        Some(
-            CharacterFormatting {
-                superscript: Some(true),
-                font_size: Some(34),
-                ..Default::default()
-            }
-            .into(),
-        ),
+        CharacterFormatting {
+            superscript: Some(true),
+            font_size: Some(34),
+            ..Default::default()
+        }
+        .into(),
         Default::default(),
         CharacterFormatting {
             font_size: Some(22),
@@ -327,6 +323,10 @@ fn note_references_stop_before_the_host_paragraph_break() {
         }
         .into(),
     );
+    writer
+        .add_note_host("A", Default::default(), Default::default(), reference)
+        .unwrap();
+    writer.add_paragraph("B").unwrap();
     writer.add_endnote(FootnoteEntry::new(4, "two", 1));
     let doc = writer.build().unwrap().document();
     use crate::body_text::Story;
@@ -336,7 +336,7 @@ fn note_references_stop_before_the_host_paragraph_break() {
     ] {
         assert!(
             doc.note_texts_for_conversion(story)
-                .eq(notes.iter().map(|note| note.text()))
+                .eq(notes.iter().map(|note| (note.number, note.text())))
         );
     }
     let runs = doc.0.chp_bin_table.as_ref().unwrap().runs();

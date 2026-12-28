@@ -91,3 +91,29 @@ impl Order {
         Ok(())
     }
 }
+
+/// DOC emits the outer paragraphs before a cell's nested tables. If their
+/// order changed, compare by the source note numbers the writer recorded.
+/// Only use this on our own output, never on arbitrary input numbering.
+pub(super) fn same_bodies(
+    doc: &litchi_doc::Document,
+    story: litchi_doc::body_text::Story,
+    expected: &str,
+    actual: &str,
+) -> bool {
+    let mut bodies: Vec<_> = expected.split('\u{2}').skip(1).map(Some).collect();
+    let mut written = actual.split('\u{2}').skip(1);
+    for (number, _) in doc.note_texts_for_conversion(story) {
+        let Some(body) = usize::from(number)
+            .checked_sub(1)
+            .and_then(|index| bodies.get_mut(index))
+            .and_then(Option::take)
+        else {
+            return false;
+        };
+        if written.next() != Some(body) {
+            return false;
+        }
+    }
+    written.next().is_none() && bodies.iter().all(Option::is_none)
+}

@@ -316,6 +316,7 @@ impl Builder {
         }
         if has_nested {
             let paragraph = WritableParagraph {
+                references: Vec::new(),
                 runs: vec![TextRun {
                     text: String::new(),
                     formatting: crate::writer::core::model::CharacterFormatting::default(),
@@ -487,7 +488,22 @@ impl Builder {
             })?;
         let mut paragraph_cps = 0u32;
         let mut last_chpx = None;
-        for run in &paragraph.runs {
+        for item in paragraph.items() {
+            let run = match item {
+                crate::writer::core::model::Item::Run(run) => run,
+                crate::writer::core::model::Item::Reference(reference) => {
+                    self.write_reference(
+                        reference,
+                        text_fc_start,
+                        text_stream,
+                        chpx_entries,
+                        font_builder,
+                    )?;
+                    paragraph_cps += 1;
+                    last_chpx = None;
+                    continue;
+                },
+            };
             let run_fc_start = text_fc_start
                 .checked_add(u32::try_from(text_stream.text_len()).map_err(|_| {
                     WriteError::InvalidData("DOC text stream exceeds 32-bit FC space".to_string())
@@ -596,17 +612,7 @@ impl Builder {
                 })?)
                 .ok_or_else(|| WriteError::InvalidData("DOC table run FC overflows".to_string()))?;
             chpx_entries.push((run_fc_start, run_fc_end, grpprl));
-            if run_text == "\u{2}"
-                && run.formatting.special == Some(true)
-                && matches!(pictures, PictureSource::Main(_))
-            {
-                // A cell's reference is already in the run stream. Keep the
-                // cell mark out of the reference's special character span.
-                text_stream.table_note_cps.push(*current_cp + paragraph_cps);
-                last_chpx = None;
-            } else {
-                last_chpx = Some(chpx_entries.len() - 1);
-            }
+            last_chpx = Some(chpx_entries.len() - 1);
             paragraph_cps = paragraph_cps.checked_add(run_cps).ok_or_else(|| {
                 WriteError::InvalidData("DOC table paragraph CP range overflows".to_string())
             })?;

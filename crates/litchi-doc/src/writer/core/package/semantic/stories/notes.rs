@@ -16,11 +16,11 @@ impl Builder {
     /// - `PlcffndRef` final CP MUST equal `ccp_text` (main document character count)
     /// - `PlcffndTxt` CPs are relative to the note subdocument start
     ///
-    /// `actual_ref_cps`: actual CPs in main doc where U+0002 refs were injected (entry order).
+    /// `references`: note indices paired with their CPs as emitted in the main story.
     /// `ccp_text`: FibRgLw97.ccpText — needed for the mandatory final CP in `PlcffndRef`.
     pub(in crate::writer::core::package) fn build_note_story(
         entries: &[FormattedNote],
-        actual_ref_cps: &[u32],
+        references: &[(usize, u32)],
         ccp_text: u32,
         text_fc_start: u32,
         text_stream: &mut TextStream,
@@ -33,26 +33,26 @@ impl Builder {
         if entries.is_empty() {
             return Ok(None);
         }
-        if entries.len() != actual_ref_cps.len() {
+        if entries.len() != references.len() {
             return Err(WriteError::InvalidData(
                 "every DOC note must have a reference in the main document".to_string(),
             ));
         }
 
-        let mut ordered = entries
-            .iter()
-            .zip(actual_ref_cps.iter().copied())
-            .collect::<Vec<_>>();
-        ordered.sort_by_key(|(_, cp)| *cp);
-        if ordered.windows(2).any(|pair| pair[0].1 == pair[1].1) {
-            return Err(WriteError::InvalidData(
-                "DOC note references must have unique character positions".to_string(),
-            ));
-        }
-        if ordered.iter().any(|(_, cp)| *cp >= ccp_text) {
-            return Err(WriteError::InvalidData(
-                "DOC note reference lies outside the main document".to_string(),
-            ));
+        // Each host has already emitted its own marker. Never pair this
+        // sequence with the definition list by ordinal.
+        let mut seen = vec![false; entries.len()];
+        let mut previous = None;
+        for &(index, cp) in references {
+            if cp >= ccp_text
+                || previous.is_some_and(|last| last >= cp)
+                || std::mem::replace(&mut seen[index], true)
+            {
+                return Err(WriteError::InvalidData(
+                    "invalid or repeated DOC note reference".into(),
+                ));
+            }
+            previous = Some(cp);
         }
 
         let mut note_cp: u32 = 0;
@@ -60,7 +60,8 @@ impl Builder {
         let mut txt_cps: Vec<u32> = vec![0];
 
         let mut plain = [(0, ParagraphFormatting::default())];
-        for (note, _) in &ordered {
+        for &(index, _) in references {
+            let note = &entries[index];
             let entry = &note.entry;
             let fc_para_start = checked_text_fc(text_fc_start, text_stream.text_len())?;
 
@@ -157,16 +158,14 @@ impl Builder {
         }
 
         // PlcffndRef: actual reference CPs + mandatory final CP = ccpText
-        let mut ref_cps = ordered.iter().map(|(_, cp)| *cp).collect::<Vec<_>>();
-        ref_cps.push(ccp_text);
-
-        // Serialize PlcffndRef: (n+1) CPs then n FRDs (2 bytes each)
-        let mut plcf_ref = Vec::with_capacity(ref_cps.len() * 4 + entries.len() * 2);
-        for cp in &ref_cps {
+        let mut plcf_ref = Vec::with_capacity(4 + entries.len() * 6);
+        for (_, cp) in references {
             plcf_ref.extend_from_slice(&cp.to_le_bytes());
         }
+        plcf_ref.extend_from_slice(&ccp_text.to_le_bytes());
         // FRD nAuto is nonzero for an automatically numbered note.
-        for (note, _) in &ordered {
+        for &(index, _) in references {
+            let note = &entries[index];
             let entry = &note.entry;
             plcf_ref.extend_from_slice(&entry.number.max(1).to_le_bytes());
         }

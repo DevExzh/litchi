@@ -511,6 +511,12 @@ fn audit_doc_shape(
         } else {
             doc_story_content(&document, target_story)
         };
+        if matches!(story, Story::Footnote | Story::Endnote)
+            && source_content != actual
+            && note_order::same_bodies(&document, target_story, &source_content, &actual)
+        {
+            continue;
+        }
         record_text_loss(story, source_content, actual, recorder)?;
     }
     for (section, kind, expected) in source.headers_footers {
@@ -857,7 +863,7 @@ fn doc_story_content(
     use litchi_doc::body_text::Story as DocStory;
     match story {
         DocStory::Footnote | DocStory::Endnote => {
-            for (index, text) in document.note_texts_for_conversion(story).enumerate() {
+            for (index, (_, text)) in document.note_texts_for_conversion(story).enumerate() {
                 content.push('\u{2}');
                 // Most notes need no materialized runs. A literal parenthesis
                 // and a symbol placeholder can only be distinguished by CHPX.

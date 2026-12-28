@@ -115,20 +115,22 @@ impl Document {
             .map_or(&[], |table| table.references())
     }
 
-    /// Borrow the same text as each note in reference order, without
+    /// Borrow each note number and text in reference order, without
     /// materializing its paragraphs for a conversion text check. Other
     /// stories have no note entries.
     pub fn note_texts_for_conversion(
         &self,
         story: crate::body_text::Story,
-    ) -> impl Iterator<Item = &str> {
+    ) -> impl Iterator<Item = (u16, &str)> {
         use crate::body_text::Story;
         let references = match story {
             Story::Footnote => self.footnote_references(),
             Story::Endnote => self.endnote_references(),
             _ => &[],
         };
-        references.iter().map(|reference| self.note_text(reference))
+        references
+            .iter()
+            .map(|reference| (reference.descriptor.number, self.note_text(reference)))
     }
 
     fn note_text(&self, reference: &FootnoteReference) -> &str {

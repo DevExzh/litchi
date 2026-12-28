@@ -331,6 +331,7 @@ impl Builder {
     /// * `Result<(), WriteError>` - Success or error
     pub fn add_paragraph(&mut self, text: &str) -> Result<(), WriteError> {
         self.paragraphs.push(WritableParagraph {
+            references: Vec::new(),
             runs: vec![TextRun {
                 text: text.to_string(),
                 formatting: CharacterFormatting::default(),
@@ -365,6 +366,7 @@ impl Builder {
         para_fmt: ParagraphFormatting,
     ) -> Result<(), WriteError> {
         self.paragraphs.push(WritableParagraph {
+            references: Vec::new(),
             runs: vec![TextRun {
                 text: text.to_string(),
                 formatting: char_fmt,
@@ -398,6 +400,7 @@ impl Builder {
             });
         }
         self.paragraphs.push(WritableParagraph {
+            references: Vec::new(),
             runs: wruns,
             formatting: para_fmt,
         });
@@ -423,7 +426,7 @@ impl Builder {
         para_fmt: ParagraphFormatting,
     ) -> Result<(), WriteError> {
         let paragraph = self.writable_paragraph_from_items(items, para_fmt)?;
-        if paragraph.runs.is_empty() {
+        if paragraph.runs.is_empty() && paragraph.references.is_empty() {
             return self.add_paragraph_with_format(
                 "",
                 CharacterFormatting::default(),
@@ -439,9 +442,14 @@ impl Builder {
         items: Vec<super::ParagraphItem>,
         para_fmt: ParagraphFormatting,
     ) -> Result<WritableParagraph, WriteError> {
+        let mut references = Vec::new();
         let mut runs = Vec::with_capacity(items.len());
         for item in items {
             let (text, formatting, picture) = match item {
+                super::ParagraphItem::Reference(id) => {
+                    references.push((runs.len(), id));
+                    continue;
+                },
                 super::ParagraphItem::Text(text, formatting) => (text, formatting, None),
                 super::ParagraphItem::Picture(picture, mut formatting) => {
                     formatting.special = Some(true);
@@ -481,6 +489,7 @@ impl Builder {
             });
         }
         Ok(WritableParagraph {
+            references,
             runs,
             formatting: para_fmt,
         })
@@ -527,6 +536,7 @@ impl Builder {
             floating,
         });
         self.paragraphs.push(WritableParagraph {
+            references: Vec::new(),
             runs: vec![TextRun {
                 text: anchor.to_string(),
                 formatting: CharacterFormatting {
@@ -559,6 +569,7 @@ impl Builder {
             text,
         });
         self.paragraphs.push(WritableParagraph {
+            references: Vec::new(),
             runs: vec![TextRun {
                 text: "\u{0008}".to_string(),
                 formatting: CharacterFormatting {
@@ -1186,6 +1197,11 @@ impl Builder {
         let mut runs = Vec::with_capacity(items.len());
         for (run_index, item) in items.iter().enumerate() {
             match item {
+                super::ParagraphItem::Reference(_) => {
+                    return Err(WriteError::InvalidData(
+                        "DOC headers and footers cannot contain note references".into(),
+                    ));
+                },
                 super::ParagraphItem::Text(text, formatting) => {
                     runs.push(TextRun {
                         text: text.clone(),
@@ -1199,7 +1215,9 @@ impl Builder {
                     let floating = match item {
                         super::ParagraphItem::FloatingPicture(_, position, _) => Some(*position),
                         super::ParagraphItem::Picture(_, _) => None,
-                        super::ParagraphItem::Text(_, _) => unreachable!(),
+                        super::ParagraphItem::Reference(_) | super::ParagraphItem::Text(_, _) => {
+                            unreachable!()
+                        },
                     };
                     let shape_id = self.allocate_header_shape_id()?;
                     let picture_index =
@@ -1231,6 +1249,7 @@ impl Builder {
             }
         }
         Ok(WritableParagraph {
+            references: Vec::new(),
             runs,
             formatting: paragraph.formatting,
         })
@@ -1286,8 +1305,10 @@ impl Builder {
         &mut self,
         entry: CommentEntry,
         end: crate::writer::footnotes::MarkFormat,
-    ) {
+    ) -> crate::writer::footnotes::Reference {
+        let index = self.comments.len();
         self.comments.push((entry, Some(end)));
+        crate::writer::footnotes::Reference(crate::writer::footnotes::ReferenceId::Comment(index))
     }
 
     /// Add a standard bookmark to the document.
@@ -1385,6 +1406,7 @@ impl Builder {
             for column in 0..cols {
                 row_data.cells.push(TableCell {
                     paragraphs: vec![WritableParagraph {
+                        references: Vec::new(),
                         runs: vec![TextRun {
                             text: String::new(),
                             formatting: CharacterFormatting::default(),
@@ -1460,6 +1482,7 @@ impl Builder {
             for column in 0..cols {
                 row_data.cells.push(TableCell {
                     paragraphs: vec![WritableParagraph {
+                        references: Vec::new(),
                         runs: vec![TextRun {
                             text: String::new(),
                             formatting: CharacterFormatting::default(),
@@ -1628,6 +1651,7 @@ impl Builder {
             for _ in 0..cols {
                 row.cells.push(TableCell {
                     paragraphs: vec![WritableParagraph {
+                        references: Vec::new(),
                         runs: vec![TextRun {
                             text: String::new(),
                             formatting: CharacterFormatting::default(),

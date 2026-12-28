@@ -288,8 +288,8 @@ fn a_comment_reference_does_not_style_the_host_paragraph_mark() {
 }
 
 #[test]
-fn a_reference_before_a_break_or_hyphen_reports_displacement() {
-    use litchi_convert::{Category, OnLoss, Reason};
+fn a_reference_stays_before_a_break_hyphen_or_symbol() {
+    use litchi_convert::OnLoss;
     use litchi_docx::compose::{
         Block, BreakKind, Document, Inline, Note, NoteKind, Paragraph, RunProps, write,
     };
@@ -326,23 +326,16 @@ fn a_reference_before_a_break_or_hyphen_reports_displacement() {
             ..Default::default()
         }));
         let input = write(&doc).unwrap().package.to_bytes().unwrap();
-        let result = convert(&input, FileFormat::Doc, &Options::new()).unwrap();
-        assert!(
-            result
-                .report
-                .findings()
-                .iter()
-                .any(|f| f.category == Category::FootnotesEndnotes
-                    && f.reason == Reason::Approximated)
-        );
-        assert!(
-            convert(
-                &input,
-                FileFormat::Doc,
-                &Options::new().on_loss(OnLoss::Fail)
-            )
-            .is_err()
-        );
+        let result = convert(
+            &input,
+            FileFormat::Doc,
+            &Options::new().on_loss(OnLoss::Fail),
+        )
+        .unwrap();
+        let doc = litchi_doc::Package::from_bytes(&result.output)
+            .unwrap()
+            .document();
+        assert_eq!(doc.footnotes().unwrap()[0].reference_position, 5);
     }
 }
 
