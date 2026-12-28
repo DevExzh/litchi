@@ -683,7 +683,7 @@ pub(crate) fn table<'n>(
 pub(crate) fn link_text(target: &litchi_ppt::hyperlink::Target) -> Cow<'_, str> {
     use litchi_ppt::hyperlink::{InteractionJump, Target};
     match target {
-        Target::Url(url) => Cow::Borrowed(url.as_str()),
+        Target::Url(url) | Target::CustomShow(url) => Cow::Borrowed(url.as_str()),
         Target::Slide(position) => Cow::Owned(format!("slide[{}]", position.get() + 1)),
         Target::Jump(jump) => Cow::Borrowed(match jump {
             InteractionJump::FirstSlide => "firstslide",

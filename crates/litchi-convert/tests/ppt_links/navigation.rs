@@ -362,3 +362,35 @@ fn an_empty_show_after_skipping_a_slide_is_not_a_live_destination() {
             .any(|f| f.to_string().contains("CustomShow"))
     );
 }
+
+#[test]
+fn office_show_locations_resolve_by_name_even_after_resave() {
+    let original = binary("no-meta-custom").output;
+    let utf16 = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let location = utf16("-1,-1,Demo");
+    for stored in ["-1,-1,Demo", "258,3,Demo"] {
+        let mut data = original.clone();
+        let positions: Vec<_> = data
+            .windows(location.len())
+            .enumerate()
+            .filter_map(|(i, b)| (b == location).then_some(i))
+            .collect();
+        assert!(positions.len() >= 2);
+        for at in positions {
+            data[at..at + location.len()].copy_from_slice(&utf16(stored));
+        }
+        let (deck, _) = reopen(&data);
+        assert_eq!(deck.slides[0].shapes[0].click, Some(Link::CustomShow(0)));
+        let ppt = litchi_ppt::Package::from_bytes(&data).unwrap();
+        let view = ppt.presentation().unwrap();
+        let id = view.slide_at(0).unwrap().unwrap().shapes().unwrap()[0].id();
+        assert_eq!(
+            view.shape_click(0, id).unwrap().unwrap().target,
+            litchi_ppt::hyperlink::Target::CustomShow("Demo".into())
+        );
+    }
+}

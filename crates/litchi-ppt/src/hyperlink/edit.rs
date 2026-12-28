@@ -97,6 +97,8 @@ pub enum Target {
     /// A slide-show jump: next, previous, first, last, last viewed slide or
     /// end show.
     Jump(InteractionJump),
+    /// A named slide show stored as a PowerPoint click action.
+    CustomShow(String),
 }
 
 /// A shape's or text range's click hyperlink.
@@ -109,8 +111,7 @@ pub struct Click {
 
 impl Click {
     /// Resolve a click interaction to its hyperlink, or `None` when the
-    /// action is not a hyperlink (a macro, program, OLE verb, media or custom
-    /// show) or names no definition. `slide_ids` are the presentation's slide
+    /// action is not a hyperlink (a macro, program, OLE verb or media action) or names no definition. `slide_ids` are the presentation's slide
     /// identifiers in order.
     #[must_use]
     pub fn resolve(
@@ -176,6 +177,10 @@ impl ClickAction {
                 Some(Target::Jump(interaction.jump)),
                 interaction.hyperlink(hyperlinks),
             ),
+            InteractionAction::CustomShow => {
+                let definition = interaction.hyperlink(hyperlinks)?;
+                (Some(named_show(definition)?), Some(definition))
+            },
             InteractionAction::Hyperlink => {
                 let definition = interaction.hyperlink(hyperlinks);
                 let target = match interaction.link_target {
@@ -198,10 +203,10 @@ impl ClickAction {
                     InteractionLinkTarget::Url
                     | InteractionLinkTarget::OtherFile
                     | InteractionLinkTarget::OtherPresentation
-                    | InteractionLinkTarget::Nil
-                    | InteractionLinkTarget::CustomShow => Some(Target::Url(
+                    | InteractionLinkTarget::Nil => Some(Target::Url(
                         definition?.target.clone().filter(|url| !url.is_empty())?,
                     )),
+                    InteractionLinkTarget::CustomShow => named_show(definition?),
                 };
                 (target, definition)
             },
@@ -215,6 +220,22 @@ impl ClickAction {
                 .and_then(|extension| extension.screen_tip.clone()),
         })
     }
+}
+
+fn named_show(link: &super::Hyperlink) -> Option<Target> {
+    let address = link.location.as_deref().or(link.target.as_deref())?;
+    // PowerPoint may replace -1,-1 with the ID and ordinal of the first
+    // slide on save. Only the first two commas belong to the prefix.
+    let mut fields = address.splitn(3, ',');
+    let name = match (fields.next(), fields.next(), fields.next()) {
+        (Some(id), Some(index), Some(name))
+            if id.parse::<i32>().is_ok() && index.parse::<i32>().is_ok() =>
+        {
+            name
+        },
+        _ => address,
+    };
+    (!name.is_empty()).then(|| Target::CustomShow(name.to_owned()))
 }
 
 impl super::SlideAddress {
@@ -238,6 +259,12 @@ pub(crate) fn click_atom(target: &Target, hyperlink_id: u32) -> [u8; 16] {
             InteractionAction::Hyperlink,
             InteractionJump::None,
             InteractionLinkTarget::Url,
+            hyperlink_id,
+        ),
+        Target::CustomShow(_) => (
+            InteractionAction::CustomShow,
+            InteractionJump::None,
+            InteractionLinkTarget::CustomShow,
             hyperlink_id,
         ),
         Target::Slide(_) => (

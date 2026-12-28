@@ -1,7 +1,7 @@
 //! Resolve a binary action against slide identities and named shows.
 use super::{Category, Link, Location, Reader, Result};
 use litchi_ppt::{
-    Interaction, InteractionAction, InteractionJump, InteractionLinkTarget, InteractionTrigger,
+    Interaction, InteractionAction, InteractionJump, InteractionTrigger,
     hyperlink::{Click, Target},
 };
 
@@ -11,23 +11,11 @@ impl Reader<'_, '_, '_> {
             .iter()
             .find(|interaction| interaction.trigger == InteractionTrigger::Click)?;
         let hyperlinks = self.hyperlinks.as_ref()?;
-        if interaction.action == InteractionAction::CustomShow
-            || (interaction.action == InteractionAction::Hyperlink
-                && interaction.link_target == InteractionLinkTarget::CustomShow)
-        {
-            let def = interaction.hyperlink(hyperlinks)?;
-            let name = def.location.as_ref().or(def.target.as_ref())?;
-            let show = *self.show_indices.get(name)?;
-            self.recorder.converted(Category::Hyperlinks, 1);
-            return Some((
-                Link::CustomShow(show),
-                def.extension.as_ref().and_then(|e| e.screen_tip.clone()),
-            ));
-        }
         let click = Click::resolve(interaction, hyperlinks, &self.slide_ids)?;
         let link = match click.target {
             Target::Url(url) if litchi_pptx::hyperlinks::allowed_address(&url) => Link::Url(url),
             Target::Url(_) => return None,
+            Target::CustomShow(name) => Link::CustomShow(*self.show_indices.get(&name)?),
             Target::Slide(position) => Link::Slide(position.get()),
             Target::Jump(jump) => match jump {
                 InteractionJump::NextSlide => Link::NextSlide,

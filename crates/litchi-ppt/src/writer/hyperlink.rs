@@ -552,7 +552,7 @@ impl HyperlinkCollection {
             HyperlinkTarget::LastSlide => jump("LAST"),
             HyperlinkTarget::LastSlideViewed => jump("LASTVIEWED"),
             HyperlinkTarget::EndShow => jump("ENDSHOW"),
-            HyperlinkTarget::CustomShow(name) => (name.clone(), name.clone(), 0x30),
+            HyperlinkTarget::CustomShow(name) => jump(name),
         }
     }
 
