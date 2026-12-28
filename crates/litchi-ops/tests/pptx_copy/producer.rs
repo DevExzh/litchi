@@ -453,3 +453,70 @@ fn readback_compares_only_the_selected_occurrence() {
         );
     }
 }
+
+#[test]
+fn rezipped_decks_keep_folders_when_copying_slides() {
+    use litchi_ops::{BatchMode, ItemResult};
+    fn folders(bytes: &[u8]) -> Vec<String> {
+        let zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        zip.file_names()
+            .map(Result::unwrap)
+            .filter(|name| name.ends_with('/'))
+            .map(|name| name.into_owned())
+            .collect()
+    }
+    for (path, next) in [
+        (
+            "libreoffice-core/sd/qa/unit/data/pptx/slide-sections.pptx",
+            8,
+        ),
+        ("ooxml/pptx/smartart-tdf134221.pptx", 2),
+    ] {
+        let deck = fixture(path);
+        let source = deck.to_bytes().unwrap();
+        let dirs = folders(&source);
+        assert!(!dirs.is_empty());
+        let add = r#"{"command":"add","parent":"/","from":"/slide[1]"}"#;
+        let set =
+            format!(r#"{{"command":"set","path":"/slide[{next}]","props":{{"hidden":true}}}}"#);
+        let again = format!(r#"{{"command":"add","parent":"/","from":"/slide[{next}]"}}"#);
+        for json in [
+            format!("[{add},{add}]"),
+            format!("[{add},{again}]"),
+            format!("[{add},{set},{again}]"),
+            r#"[{"command":"add","parent":"/","from":"/slide[1]","props":{"name":"Named"}}]"#
+                .into(),
+            r#"[{"command":"add","parent":"/","from":"/slide[1]",
+                 "props":{"name":"Named","title":"Heading","hidden":true}}]"#
+                .into(),
+        ] {
+            let items = super::commands(&json);
+            let mut single = deck.clone();
+            for item in &items {
+                let c = single.batch([item.clone()], BatchMode::Atomic).unwrap();
+                single = open_bytes(c.file().to_bytes().unwrap()).unwrap();
+            }
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = deck.batch(items.clone(), mode).unwrap();
+                assert!(
+                    result
+                        .value()
+                        .iter()
+                        .all(|v| matches!(v, ItemResult::Applied(_)))
+                );
+                let bytes = result.file().to_bytes().unwrap();
+                assert_eq!(folders(&bytes), dirs);
+                let reopened = open_bytes(bytes).unwrap();
+                for i in next..next + items.iter().filter(|i| i.from.is_some()).count() {
+                    let path = format!("/slide[{i}]");
+                    let a = single.get(&path).unwrap();
+                    let b = reopened.get(&path).unwrap();
+                    assert_eq!(a.view().preview().unwrap(), b.view().preview().unwrap());
+                    assert!(a.view().format().unwrap().eq(b.view().format().unwrap()));
+                }
+                let restored = result.patch().inverse().apply(result.file()).unwrap();
+                assert_eq!(restored.to_bytes().unwrap(), source);
+            }
+        }
+    }
+}
