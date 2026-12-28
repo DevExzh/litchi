@@ -123,6 +123,25 @@ impl Edit {
         self.apply(change.apply(&self.working_xml)?)
     }
 
+    /// Update existing chart groups in place. A gap applies to bar and column groups.
+    /// Existing series label overrides follow the group label settings.
+    ///
+    /// # Errors
+    /// Returns an error on malformed XML or a gap outside the supported range.
+    pub fn set_group_style(
+        &mut self,
+        gap: Option<u32>,
+        labels: Option<crate::chart::authoring::Labels>,
+        vary: Option<bool>,
+    ) -> Result<&mut Self> {
+        self.apply(codec::plot::group_style(
+            &self.working_xml,
+            gap,
+            labels,
+            vary,
+        )?)
+    }
+
     /// Set or clear the built-in chart style.
     /// # Errors
     ///

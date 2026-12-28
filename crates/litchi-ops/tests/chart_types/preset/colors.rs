@@ -168,3 +168,79 @@ fn preset_markers_follow_series_unless_explicit() {
         }
     }
 }
+
+#[test]
+fn presets_replace_existing_gridline_strokes() {
+    let added = ok(workbook().add(
+        "/Sheet1",
+        chart("column").prop(Key::wire("gridlines"), "FF0000:3"),
+    ));
+    let f = ok(added
+        .file
+        .set(FIRST, Props::from_wire([("preset", "corporate")])));
+    let text = xml(&f, CHART);
+    let grid = text
+        .split_once("<c:majorGridlines>")
+        .unwrap()
+        .1
+        .split_once("</c:majorGridlines>")
+        .unwrap()
+        .0;
+    assert!(
+        grid.contains(r#"val="D6DCE4""#) && grid.contains(r#"w="5080""#),
+        "{grid}"
+    );
+}
+
+#[test]
+fn column_presets_match_officecli_assignments() {
+    let base = || {
+        NewNode::wire("chart")
+            .prop(Key::wire("title"), "T")
+            .prop(Key::wire("data"), "A:1;B:2;C:3;D:4;E:5;F:6;G:7;H:8")
+    };
+    for (name, props) in [
+        (
+            "minimal",
+            "legend=bottom legendFont=9:808080 axisFont=9:808080 axisLine=none majorTickMark=none minorTickMark=none tickLabelPos=nextTo gridlines=E0E0E0:0.3 chartFill=none plotFill=none chartborder=none plotborder=none roundedCorners=false colors=4472C4,ED7D31,A5A5A5,FFC000,5B9BD5,70AD47",
+        ),
+        (
+            "dark",
+            "legend=bottom legendFont=9:CCCCCC axisFont=9:AAAAAA axisLine=555555:0.5 majorTickMark=none gridlines=404040:0.3 title.size=16 title.color=FFFFFF chartFill=1E1E1E plotFill=2D2D2D chartborder=444444:0.5 plotborder=none roundedCorners=true colors=5B9BD5,FF6B6B,51CF66,FCC419,CC5DE8,22B8CF",
+        ),
+        (
+            "corporate",
+            "legend=right legendFont=10:44546A axisFont=10:44546A axisLine=8B949E:0.5 majorTickMark=out minorTickMark=none gridlines=D6DCE4:0.4 title.bold=true title.size=14 title.color=44546A chartFill=none plotFill=none chartborder=none plotborder=D6DCE4:0.3 roundedCorners=false colors=2E75B6,44546A,4472C4,A5A5A5,5B9BD5,264478",
+        ),
+        (
+            "magazine",
+            "legend=none axisVisible=false axisLine=none majorTickMark=none gridlines=none title.bold=true title.size=20 title.color=333333 chartFill=none plotFill=none chartborder=none plotborder=none roundedCorners=false dataLabels=value labelPos=outsideEnd labelFont=11:555555 colors=E15759,4E79A7,F28E2B,76B7B2,59A14F,EDC948",
+        ),
+        (
+            "dashboard",
+            "legend=bottom legendFont=8:999999 axisFont=8:999999 axisLine=CCCCCC:0.3 majorTickMark=none gridlines=EEEEEE:0.2 title.bold=true title.size=11 title.color=555555 chartFill=none plotFill=none chartborder=E0E0E0:0.3 plotborder=none roundedCorners=true gapWidth=80 colors=4CAF50,2196F3,FF9800,9C27B0,F44336,00BCD4",
+        ),
+        (
+            "colorful",
+            "legend=bottom legendFont=10:444444 axisFont=10:666666 axisLine=none majorTickMark=none gridlines=E8E8E8:0.3 chartFill=none plotFill=none chartborder=none plotborder=none roundedCorners=true colors=FF6384,36A2EB,FFCE56,4BC0C0,9966FF,FF9F40,C9CBCF,7BC8A4",
+        ),
+        (
+            "mono",
+            "legend=bottom legendFont=9:666666 axisFont=9:666666 axisLine=999999:0.4 majorTickMark=out gridlines=E0E0E0:0.3 chartFill=none plotFill=none chartborder=none plotborder=none roundedCorners=false colors=1A3A5C,2E6B8A,4A9BBF,7BC0E0,B0D9EF,D6EBF5",
+        ),
+    ] {
+        let mut manual = base().prop(Key::wire("minorGridlines"), "none");
+        for pair in props.split_ascii_whitespace() {
+            let (key, value) = pair.split_once('=').unwrap();
+            manual = manual.prop(Key::wire(key), value);
+        }
+        let actual = ok(workbook().add("/Sheet1", base().prop(Key::wire("preset"), name))).file;
+        let expected = ok(workbook().add("/Sheet1", manual)).file;
+        assert_eq!(xml(&actual, CHART), xml(&expected, CHART), "{name}");
+        let again = ok(actual.set(FIRST, Props::from_wire([("preset", name)])));
+        assert!(
+            again.to_bytes().unwrap() == actual.to_bytes().unwrap(),
+            "{name}"
+        );
+    }
+}

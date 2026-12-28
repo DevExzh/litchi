@@ -2648,6 +2648,10 @@ impl ChartEdit {
         if let Some(change) = self.formatting {
             let chart = edit.value();
             change.check_chart(chart, chart.title.is_some(), chart.legend.is_some())?;
+            if change.gap.is_some() || change.labels.is_some() || change.vary.is_some() {
+                edit.set_group_style(change.gap, change.labels, change.vary)
+                    .map_err(|error| native(error, "preset"))?;
+            }
             edit.format(&change.format)
                 .map_err(|error| native(error, change.property()))?;
         }

@@ -208,6 +208,9 @@ pub(super) fn border(text: &str, field: Field) -> Option<Border> {
 #[derive(Debug, Default)]
 pub(crate) struct Changes {
     pub(crate) format: Formatting,
+    pub(super) gap: Option<u32>,
+    pub(super) labels: Option<super::Labels>,
+    pub(super) vary: Option<bool>,
     assigned: u64,
     plots: Vec<(Field, PlotChange)>,
 }

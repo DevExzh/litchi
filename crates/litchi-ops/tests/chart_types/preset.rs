@@ -20,7 +20,7 @@ fn preset_changes_are_repeatable_and_reversible() {
         let added = ok(file.add(parent, column().prop(keys::chart::PRESET, "minimal")));
         let path = added.path.to_string();
         let mut source = reopen(&added.file, false);
-        assert_eq!(prop(&source, &path, "legend").as_deref(), Some("none"));
+        assert_eq!(prop(&source, &path, "legend").as_deref(), Some("bottom"));
         assert_eq!(prop(&source, &path, "preset"), None);
         for name in [
             "minimal",
@@ -45,11 +45,11 @@ fn preset_changes_are_repeatable_and_reversible() {
             if name == "dark" {
                 assert_eq!(
                     prop(&source, &path, "chartFill").as_deref(),
-                    Some("#1F2937")
+                    Some("#1E1E1E")
                 );
                 assert_eq!(
                     prop(&source, &path, "colors").as_deref(),
-                    Some("60A5FA,34D399")
+                    Some("5B9BD5,FF6B6B")
                 );
             }
             let again = ok(source.set(
@@ -81,8 +81,8 @@ fn preset_batches_use_the_staged_chart() {
             let items = [add.clone(), set("minimal"), set("dark"), set("minimal")];
             let batch = ok(file.batch(items, mode));
             let read = reopen(batch.file(), false);
-            assert_eq!(prop(&read, &path, "legend").as_deref(), Some("none"));
-            assert_eq!(prop(&read, &path, "colors").as_deref(), Some("374151"));
+            assert_eq!(prop(&read, &path, "legend").as_deref(), Some("bottom"));
+            assert_eq!(prop(&read, &path, "colors").as_deref(), Some("4472C4"));
             let dump = ok(read.dump());
             ok(ok(litchi_ops::create(read.format().unwrap())).batch(dump.into_items(), mode));
         }
@@ -179,13 +179,18 @@ fn extended_charts_apply_their_supported_preset_fields() {
         ));
         let path = added.path.to_string();
         let read = reopen(&added.file, false);
-        let again = ok(read.set(&path, props! {keys::chart::PRESET=>"corporate"}));
+        let mut fields = Props::from_wire([("preset", "corporate")]);
+        if family == "histogram" {
+            // The histogram fixture explicitly requests a bottom legend.
+            fields.push(Key::wire("legend"), "bottom");
+        }
+        let again = ok(read.set(&path, fields));
         assert!(
             again.to_bytes().unwrap() == read.to_bytes().unwrap(),
             "{family}"
         );
         let changed = ok(read.set(&path, props! {keys::chart::PRESET=>"minimal"}));
-        assert_eq!(prop(&changed, &path, "legend").as_deref(), Some("none"));
+        assert_eq!(prop(&changed, &path, "legend").as_deref(), Some("bottom"));
     }
 }
 
@@ -218,7 +223,7 @@ fn presets_color_single_series_pies_by_slice() {
         let dark = ok(again.set(&path, props! {keys::chart::PRESET=>"dark"}));
         assert_eq!(
             prop(&dark, &path, "colors").as_deref(),
-            Some("60A5FA,34D399,FBBF24")
+            Some("5B9BD5,FF6B6B,51CF66")
         );
     }
 }
@@ -236,7 +241,7 @@ fn stock_presets_leave_series_paint_alone() {
         .set(&path, props! {keys::chart::PRESET => "corporate"}));
     assert!(again.to_bytes().unwrap() == added.file.to_bytes().unwrap());
     let dark = ok(again.set(&path, props! {keys::chart::PRESET => "dark"}));
-    assert_eq!(prop(&dark, &path, "chartFill").as_deref(), Some("#1F2937"));
+    assert_eq!(prop(&dark, &path, "chartFill").as_deref(), Some("#1E1E1E"));
     assert_eq!(prop(&dark, &path, "colors"), None);
 }
 

@@ -8,7 +8,7 @@
 pub(crate) mod axis;
 mod order;
 mod paint;
-mod plot;
+pub(super) mod plot;
 pub(crate) mod series;
 use super::model::DataLabelFlag;
 use super::validation;

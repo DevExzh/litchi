@@ -158,3 +158,67 @@ impl Patch {
         Ok(())
     }
 }
+
+pub(in crate::chart::edit) fn group_style(
+    xml: &[u8],
+    gap: Option<u32>,
+    labels: Option<crate::chart::authoring::Labels>,
+    vary: Option<bool>,
+) -> Result<Vec<u8>> {
+    if gap.is_some_and(|n| n > 500) {
+        return Err(Error::Invalid("chart gap must be in 0 to 500".into()));
+    }
+    let mut p = Patch {
+        doc: super::Document::parse(xml)?,
+        xml: xml.to_vec(),
+        worksheet: false,
+    };
+    let plot = p.doc.plot_area()?;
+    let groups: Vec<_> = p
+        .doc
+        .direct(plot)
+        .filter(|&g| {
+            let node = p.doc.node(g);
+            p.doc.matches_namespace(node, C) && node.local.ends_with(b"Chart")
+        })
+        .collect();
+    for group in groups.into_iter().rev() {
+        if let Some(gap) = gap
+            && matches!(
+                p.doc.node(group).local.as_slice(),
+                b"barChart" | b"bar3DChart"
+            )
+        {
+            p.val(group, "gapWidth", &gap.to_string())?;
+        }
+        if let Some(vary) = vary {
+            p.val(group, "varyColors", if vary { "1" } else { "0" })?;
+        }
+        if let Some(labels) = labels {
+            let group_labels = p.child(group, "dLbls")?;
+            let mut targets = vec![group_labels];
+            for series in p.doc.children(group, b"ser", C) {
+                if let Some(id) = p.doc.child(series, b"dLbls", C)? {
+                    targets.push(id);
+                }
+            }
+            // Work backwards because inserting a leaf shifts later siblings.
+            targets.sort_unstable();
+            for id in targets.into_iter().rev() {
+                p.remove(id, "delete")?;
+                if let Some(pos) = labels.position {
+                    p.val(id, "dLblPos", pos.xml_value())?;
+                }
+                for (name, on) in [
+                    ("showVal", labels.value),
+                    ("showCatName", labels.category),
+                    ("showSerName", labels.series),
+                    ("showPercent", labels.percent),
+                ] {
+                    p.val(id, name, if on { "1" } else { "0" })?;
+                }
+            }
+        }
+    }
+    Ok(p.xml)
+}

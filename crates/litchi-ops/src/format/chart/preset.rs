@@ -1,80 +1,77 @@
-//! Chart presets supply ordinary assignments after the explicit keys have
-//! been admitted. Only the resulting formatting is stored in the file.
-use super::SeriesFormat;
+//! Presets fill in ordinary properties after all explicit assignments.
 use super::formatting::Field;
 use super::{
-    AddProps, Argb, ChartEdit, FormatKey as Key, Kind, LegendPosition, Result, Scalar, Summary,
-    admission, argb, axis, invalid,
+    AddProps, Argb, ChartEdit, FormatKey as Key, Kind, LegendPosition, Result, Scalar,
+    SeriesFormat, Summary, Variant, admission, argb, axis, invalid,
 };
-use crate::value::{Color, ColorContext};
 
-#[derive(Debug)]
 struct Preset {
     name: &'static str,
-    palette: &'static str,
-    background: &'static str,
-    font: &'static str,
     legend: Option<LegendPosition>,
-    gridlines: bool,
+    palette: &'static str,
+    properties: &'static str,
 }
 
-use LegendPosition::{Bottom, Top};
+// Names and values follow OfficeCLI's chart presets. Store the assignments
+// together so hosts share the strings and the normal property parsers.
 static PRESETS: &[Preset] = &[
     Preset {
         name: "minimal",
-        palette: "374151,9CA3AF,6B7280,D1D5DB,4B5563,111827",
-        background: "none",
-        font: "10:4B5563:Calibri",
-        legend: None,
-        gridlines: false,
+        legend: Some(LegendPosition::Bottom),
+        palette: "4472C4,ED7D31,A5A5A5,FFC000,5B9BD5,70AD47",
+        properties: "gridlines=E0E0E0:0.3 minorGridlines=none plotborder=none chartborder=none
+                     axisLine=none majorTickMark=none minorTickMark=none tickLabelPos=nextTo
+                     axisFont=9:808080 legendFont=9:808080 plotFill=none chartFill=none roundedCorners=false",
     },
     Preset {
         name: "dark",
-        palette: "60A5FA,34D399,FBBF24,F87171,A78BFA,22D3EE",
-        background: "1F2937",
-        font: "10:F3F4F6:Calibri",
-        legend: Some(Bottom),
-        gridlines: false,
+        legend: Some(LegendPosition::Bottom),
+        palette: "5B9BD5,FF6B6B,51CF66,FCC419,CC5DE8,22B8CF",
+        properties: "chartFill=1E1E1E plotFill=2D2D2D gridlines=404040:0.3 minorGridlines=none
+                     axisLine=555555:0.5 majorTickMark=none axisFont=9:AAAAAA legendFont=9:CCCCCC
+                     title.color=FFFFFF title.size=16 plotborder=none chartborder=444444:0.5 roundedCorners=true",
     },
     Preset {
         name: "corporate",
-        palette: "4472C4,ED7D31,A5A5A5,FFC000,5B9BD5,70AD47",
-        background: "FFFFFF",
-        font: "10:203864:Calibri",
-        legend: Some(Bottom),
-        gridlines: true,
+        legend: Some(LegendPosition::Right),
+        palette: "2E75B6,44546A,4472C4,A5A5A5,5B9BD5,264478",
+        properties: "gridlines=D6DCE4:0.4 minorGridlines=none axisLine=8B949E:0.5 majorTickMark=out
+                     minorTickMark=none axisFont=10:44546A legendFont=10:44546A title.bold=true
+                     title.size=14 title.color=44546A plotFill=none chartFill=none
+                     plotborder=D6DCE4:0.3 chartborder=none roundedCorners=false",
     },
     Preset {
         name: "magazine",
-        palette: "B91C1C,1F2937,D97706,0369A1,047857,7C3AED",
-        background: "FFFBF5",
-        font: "11:292524:Georgia",
-        legend: Some(Top),
-        gridlines: true,
+        legend: None,
+        palette: "E15759,4E79A7,F28E2B,76B7B2,59A14F,EDC948",
+        properties: "gridlines=none minorGridlines=none axisVisible=false axisLine=none majorTickMark=none
+                     title.bold=true title.size=20 title.color=333333 plotFill=none chartFill=none
+                     plotborder=none chartborder=none dataLabels=value labelPos=outsideEnd
+                     labelfont=11:555555 roundedCorners=false",
     },
     Preset {
         name: "dashboard",
-        palette: "0D9488,2563EB,F59E0B,EF4444,8B5CF6,64748B",
-        background: "F8FAFC",
-        font: "9:334155:Segoe UI",
-        legend: Some(Top),
-        gridlines: false,
+        legend: Some(LegendPosition::Bottom),
+        palette: "4CAF50,2196F3,FF9800,9C27B0,F44336,00BCD4",
+        properties: "gridlines=EEEEEE:0.2 minorGridlines=none axisLine=CCCCCC:0.3 majorTickMark=none
+                     axisFont=8:999999 legendFont=8:999999 title.size=11 title.bold=true title.color=555555
+                     plotFill=none chartFill=none plotborder=none chartborder=E0E0E0:0.3 roundedCorners=true gapWidth=80",
     },
     Preset {
         name: "colorful",
-        palette: "2563EB,EC4899,16A34A,F97316,9333EA,06B6D4",
-        background: "FFFFFF",
-        font: "10:334155:Calibri",
-        legend: Some(Bottom),
-        gridlines: true,
+        legend: Some(LegendPosition::Bottom),
+        palette: "FF6384,36A2EB,FFCE56,4BC0C0,9966FF,FF9F40,C9CBCF,7BC8A4",
+        properties: "gridlines=E8E8E8:0.3 minorGridlines=none axisLine=none majorTickMark=none
+                     axisFont=10:666666 legendFont=10:444444 plotFill=none chartFill=none
+                     plotborder=none chartborder=none roundedCorners=true",
     },
     Preset {
         name: "monochrome",
-        palette: "222222,666666,AAAAAA,444444,888888,CCCCCC",
-        background: "FFFFFF",
-        font: "10:333333:Calibri",
-        legend: Some(Bottom),
-        gridlines: true,
+        legend: Some(LegendPosition::Bottom),
+        palette: "1A3A5C,2E6B8A,4A9BBF,7BC0E0,B0D9EF,D6EBF5",
+        properties: "gridlines=E0E0E0:0.3 minorGridlines=none axisLine=999999:0.4 majorTickMark=out
+                     axisFont=9:666666 legendFont=9:666666 plotFill=none chartFill=none
+                     plotborder=none chartborder=none roundedCorners=false",
     },
 ];
 
@@ -103,50 +100,76 @@ fn parse(value: Option<Scalar<'_>>) -> Result<&'static Preset> {
 impl Preset {
     fn fields(
         &self,
-        kind: Kind,
+        variant: Variant,
         title: bool,
         legend: &mut Option<Option<LegendPosition>>,
         explicit: &[Key],
     ) -> Result<Vec<(Key, Scalar<'static>)>> {
-        use Key::Formatting as F;
-        use Scalar::Text;
-        let mut fields = Vec::with_capacity(8);
+        use Key::{Axis as A, Formatting as F};
+        use axis::Key as Axis;
+        let kind = variant.kind;
+        let axes = !matches!(
+            kind,
+            Kind::Pie | Kind::Doughnut | Kind::Treemap | Kind::Sunburst
+        );
         let position = if explicit.contains(&F(Field::LegendFont)) {
-            self.legend.or(Some(Bottom))
+            self.legend.or(Some(LegendPosition::Bottom))
         } else {
             self.legend
         };
         let show = legend.get_or_insert(position).is_some();
-        if !matches!(
-            kind,
-            Kind::Pie | Kind::Doughnut | Kind::Treemap | Kind::Sunburst
-        ) {
-            fields.push((Key::Axis(axis::Key::AxisFont), Text(self.font)));
-            if kind != Kind::Funnel {
-                fields.push((
-                    Key::Gridlines,
-                    Text(if self.gridlines { "true" } else { "none" }),
-                ));
+        let mut fields = Vec::with_capacity(15);
+        for pair in self.properties.split_ascii_whitespace() {
+            let (name, text) = pair.split_once('=').expect("preset assignment");
+            let (mut key, spec) =
+                super::FORMAT_PROPS[super::format_index(name).expect("registered preset key")];
+            if explicit.contains(&key) {
+                continue;
+            }
+            let fits = match key {
+                A(Axis::AxisFont) => axes,
+                A(_) => axes && !kind.is_extended(),
+                Key::Gridlines | Key::MinorGridlines => axes && kind != Kind::Funnel,
+                Key::GapWidth => matches!(kind, Kind::Bar | Kind::Column),
+                Key::LabelPos => {
+                    !variant.three_d
+                        && (kind == Kind::Pie
+                            || matches!(kind, Kind::Bar | Kind::Column)
+                                && variant.grouping == super::Grouping::Standard)
+                },
+                F(Field::TitleColor | Field::TitleSize | Field::TitleBold) => title,
+                F(_) if kind.is_extended() => false,
+                F(Field::LegendFont) => show,
+                F(Field::ChartFill) => !explicit.contains(&F(Field::ChartAreaFill)),
+                _ => true,
+            };
+            if !fits {
+                continue;
+            }
+            for (combined, cat, val) in [
+                (Axis::AxisLine, Axis::CatAxisLine, Axis::ValAxisLine),
+                (
+                    Axis::AxisVisible,
+                    Axis::CatAxisVisible,
+                    Axis::ValAxisVisible,
+                ),
+            ] {
+                if key == A(combined) {
+                    if explicit.contains(&A(cat)) {
+                        key = A(val);
+                    } else if explicit.contains(&A(val)) {
+                        key = A(cat);
+                    }
+                }
+            }
+            if !explicit.contains(&key) {
+                let value = spec
+                    .ty
+                    .coerce(text)
+                    .map_err(|_| invalid("invalid chart preset property", "preset"))?;
+                fields.push((key, value));
             }
         }
-        if title {
-            let mut parts = self.font.split(':').skip(1);
-            let color = Color::parse(parts.next().unwrap_or_default(), ColorContext::Drawing)
-                .map_err(|_| invalid("invalid chart preset color", "preset"))?;
-            fields.push((F(Field::TitleColor), Scalar::Color(color)));
-            fields.push((F(Field::TitleFont), Text(parts.next().unwrap_or_default())));
-        }
-        if !kind.is_extended() {
-            if !explicit.contains(&F(Field::ChartAreaFill)) {
-                fields.push((F(Field::ChartFill), Text(self.background)));
-            }
-            fields.push((F(Field::PlotFill), Text(self.background)));
-            fields.push((F(Field::ChartBorder), Text("none")));
-            if show {
-                fields.push((F(Field::LegendFont), Text(self.font)));
-            }
-        }
-        fields.retain(|(key, _)| !explicit.contains(key));
         Ok(fields)
     }
 
@@ -194,9 +217,10 @@ impl AddProps {
 
     pub(super) fn preset(&mut self, value: Option<Scalar<'_>>) -> Result<()> {
         let preset = parse(value)?;
-        let kind = self.variant.map_or(Kind::Column, |v| v.kind);
+        let variant = self.variant.unwrap_or(Variant::new(Kind::Column));
+        let kind = variant.kind;
         for (key, value) in preset.fields(
-            kind,
+            variant,
             self.title.is_some(),
             &mut self.legend,
             &self.requested,
@@ -211,28 +235,93 @@ impl AddProps {
     }
 }
 
+fn value_axis(summary: &Summary, kind: Kind) -> Option<u32> {
+    use litchi_drawingml::chart::types::AxisPosition;
+    if matches!(kind, Kind::Scatter | Kind::Bubble)
+        && let Some(vertical) = summary.chart.as_ref()?.plot_area.axes.iter().find(|a| {
+            matches!(
+                a.common().position,
+                AxisPosition::Left | AxisPosition::Right
+            )
+        })
+    {
+        return Some(vertical.axis_id());
+    }
+    summary.axis(super::Role::Value).map(|a| a.id)
+}
+
 impl ChartEdit {
+    fn apply_defaults(
+        &mut self,
+        summary: &Summary,
+        preset: &Preset,
+        variant: Variant,
+    ) -> Result<()> {
+        use litchi_drawingml::chart::edit::AxisChange;
+        let title = self.title.as_ref().unwrap_or(&summary.title).is_some();
+        let mut plot = AddProps::default();
+        for (key, value) in preset.fields(variant, title, &mut self.legend, &self.requested)? {
+            let name = admission::property(key);
+            if !summary.extended && self.rebuild.is_none() {
+                match key {
+                    Key::Gridlines | Key::MinorGridlines => {
+                        let Some(id) = value_axis(summary, variant.kind) else {
+                            continue;
+                        };
+                        let Scalar::Text(text) = value else {
+                            unreachable!()
+                        };
+                        let change = match super::gridline(text, name)? {
+                            Some(Some(line)) => AxisChange::MajorGridlineStyle(line),
+                            _ if key == Key::MinorGridlines => AxisChange::MinorGridlines(false),
+                            _ => AxisChange::MajorGridlines(false),
+                        };
+                        self.axis_changes.push((id, change));
+                        continue;
+                    },
+                    Key::GapWidth | Key::DataLabels | Key::LabelPos => {
+                        plot.format(key, Some(value))?;
+                        continue;
+                    },
+                    _ => {},
+                }
+            } else if !summary.extended
+                && let Key::Axis(i) = key
+            {
+                axis::chart_changes(&mut self.axis_changes, None, i, Some(value))?;
+                continue;
+            }
+            self.format(summary, key, name, Some(value))?;
+        }
+        if plot.appearance.labels.is_some() || plot.appearance.gap_width.is_some() {
+            let style = self.formatting.get_or_insert_default();
+            style.gap = plot.appearance.gap_width;
+            style.labels = plot.appearance.labels;
+        }
+        Ok(())
+    }
+
     pub(super) fn preset(&mut self, summary: &Summary, value: Option<Scalar<'_>>) -> Result<()> {
         let preset = parse(value)?;
-        let kind = self
+        let variant = self
             .rebuild
             .as_ref()
             .map(super::Spec::variant)
             .or(summary.variant)
-            .ok_or_else(|| admission::unsupported("preset", "this chart has no supported preset"))?
-            .kind;
+            .ok_or_else(|| {
+                admission::unsupported("preset", "this chart has no supported preset")
+            })?;
+        let kind = variant.kind;
         if summary.extended && self.rebuild.is_none() {
             self.rebuild_format = Some(Key::Preset);
             self.rebuild(summary, "preset")?;
         }
-        let title = self.title.as_ref().unwrap_or(&summary.title).is_some();
-        for (key, value) in preset.fields(kind, title, &mut self.legend, &self.requested)? {
-            self.format(summary, key, admission::property(key), Some(value))?;
-        }
-        if kind == Kind::Stock {
-            return Ok(());
-        }
-        let mut colors = self.preset_palette(summary, preset)?;
+        let mut colors = if kind == Kind::Stock {
+            Vec::new()
+        } else {
+            self.preset_palette(summary, preset)?
+        };
+        self.apply_defaults(summary, preset, variant)?;
         if colors.is_empty() {
             return Ok(());
         }
