@@ -242,6 +242,17 @@ pub(super) fn copy(
         return Ok(false);
     }
     let sequence = Sequence::parse_slide_xml(source, limits)?;
+    if media::copy_playback(
+        sequence
+            .preserved_timing_xml()
+            .unwrap_or_default()
+            .trim_start(),
+        dest,
+        map,
+        limits,
+    )? {
+        return Ok(true);
+    }
     if !sequence
         .animations
         .iter()

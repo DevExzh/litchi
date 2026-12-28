@@ -140,7 +140,12 @@ fn empty_relationship_ids_on_actions_are_inert() {
         let copy = office(name)
             .add("/slide[1]", NewNode::copy_from(from))
             .unwrap_or_else(|e| panic!("{name} {from} {e} {}", e.message()));
-        assert!(member(&copy, "ppt/slides/slide1.xml").contains("r:id=\"\""));
+        let xml = member(&copy, "ppt/slides/slide1.xml");
+        assert!(xml.contains("r:id=\"\""));
+        if name == "media-objects" {
+            assert!(xml.contains("cMediaNode"));
+            assert!(xml.contains("playFrom") || xml.contains("togglePause"));
+        }
     }
 }
 
