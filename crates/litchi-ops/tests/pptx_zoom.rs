@@ -523,3 +523,24 @@ fn shared_target_refusal_mentions_zooms() {
     let e = zoomed().remove("/slide[2]").unwrap_err();
     assert!(e.message().contains("zoom"), "{e}");
 }
+
+#[test]
+fn copies_have_independent_zoom_identifiers() {
+    let f = zoomed();
+    let copy = f.add("/", NewNode::copy_from(SOURCE)).unwrap().file;
+    let package =
+        litchi_opc::OpcPackage::from_bytes(&copy.to_bytes().unwrap(), Default::default()).unwrap();
+    let mut ids = Vec::new();
+    for part in package.iter_parts() {
+        if part.partname().as_str().starts_with("/ppt/slides/") {
+            let xml =
+                std::str::from_utf8(package.get_part(part.partname()).unwrap().blob()).unwrap();
+            if let Some((_, id)) = xml.split_once("<pslz:zmPr id=\"") {
+                ids.push(id.split('"').next().unwrap().to_owned())
+            }
+        }
+    }
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(get(&copy, "/slide[4]/zoom[1]", "target"), "2");
+}

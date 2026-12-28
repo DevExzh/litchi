@@ -11,6 +11,11 @@ pub(in crate::opened) enum Owner {
     Drawing,
 }
 
+pub(in crate::opened) fn present(xml: &[u8]) -> bool {
+    memchr::memmem::find(xml, b"creationId").is_some()
+        || memchr::memmem::find(xml, b"zmPr").is_some()
+}
+
 pub(in crate::opened) fn rewrite(xml: &[u8], seed: u32, owner: Owner) -> Result<Vec<u8>> {
     const P14: &[u8] = b"http://schemas.microsoft.com/office/powerpoint/2010/main";
     const A16: &[u8] = b"http://schemas.microsoft.com/office/drawing/2014/main";
@@ -38,6 +43,10 @@ pub(in crate::opened) fn rewrite(xml: &[u8], seed: u32, owner: Owner) -> Result<
         let key = match (owner, ns, local.as_ref()) {
             (Owner::Slide(_), P14, b"creationId") => b"val".as_slice(),
             (Owner::Drawing, A16, b"creationId") => b"id".as_slice(),
+            // A zoom is a new object even if both copies jump to the same destination.
+            (_, ns, b"zmPr") if crate::shape::zoom::frame::properties_namespace(ns) => {
+                b"id".as_slice()
+            },
             _ => continue,
         };
         let Some(value) =

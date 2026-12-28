@@ -12,6 +12,12 @@ use quick_xml::{
 };
 use std::ops::Range;
 
+pub(crate) fn properties_namespace(uri: &[u8]) -> bool {
+    [MAIN, SLIDE_NS, SECTION_NS, SUMMARY_NS]
+        .iter()
+        .any(|ns| uri == ns.as_bytes())
+}
+
 /// A zoom frame paired with its picture or group fallback by shape ID.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
