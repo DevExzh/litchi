@@ -565,3 +565,21 @@ fn typed_cell_array_formula_writes_text_and_reads_a_flag() {
     );
     assert_eq!(book.query("cell[arrayformula=true]").unwrap().count(), 1);
 }
+
+#[test]
+fn an_array_cannot_be_positioned_relative_to_a_sibling() {
+    use litchi_ops::{Code, Placement};
+    for placement in [
+        Placement::Start,
+        Placement::before("/Sheet1/A1").unwrap(),
+        Placement::after("/Sheet1/A1").unwrap(),
+    ] {
+        let cell = NewNode::wire("cell")
+            .prop(Key::wire("arrayformula"), "1+2")
+            .at(placement);
+        assert_eq!(
+            inputs().add("/Sheet1", cell).unwrap_err().code(),
+            Code::InvalidArgument
+        );
+    }
+}

@@ -47,6 +47,13 @@ impl Xlsx {
             .map(|(_, a)| a);
         let (area, props) = if array {
             cell_add::validate_placement(FileFormat::Xlsx, node)?;
+            if !matches!(node.placement(), None | Some(Placement::End)) {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "place an array with a cell path or ref",
+                )
+                .with_format(FileFormat::Xlsx));
+            }
             array::split(node.props())?
         } else {
             let (at, props) = cell_add::split_ref(FileFormat::Xlsx, node)?;
