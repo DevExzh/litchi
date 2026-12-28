@@ -57,13 +57,12 @@ fn scan(
         let empty = matches!(event, Event::Empty(_));
         let tag = match event {
             Event::Eof => return Ok(groups),
-            Event::Start(t) | Event::Empty(t)
-                if guard::main_namespace(guard::bound(ns)).is_some() =>
-            {
-                t
-            },
+            Event::Start(t) | Event::Empty(t) => t,
             _ => continue,
         };
+        if guard::main_namespace(guard::bound(ns)).is_none() {
+            continue;
+        }
         let span = |k| guard::attribute(bytes, start, &tag, k).map_err(|_| SHARED);
         match tag.local_name().as_ref() {
             b"c" => {
@@ -141,4 +140,36 @@ fn scan(
                 .push((open - 1 - usize::from(empty)..end, replacement));
         }
     }
+}
+
+#[test]
+fn deleting_a_master_expands_followers_at_their_original_cells() {
+    let xml=br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="2"><c r="B2"><f t="shared" ref="B2:B4" si="7">LOG10 (B4)+C2+$A$4</f></c></row><row r="4"><c r="B4"><f t="shared" si="7" ca="1"/></c></row></sheetData></worksheet>"#;
+    let area = Rect::from_a1("B2").unwrap();
+    let shift = Shift {
+        band: Some(area),
+        at: 1,
+        count: 1,
+        first_cut: 1,
+        insert: false,
+        rows: true,
+        live: &[],
+    };
+    let expanded = expand(xml, shift, "Sheet1", true, 4096).unwrap().unwrap();
+    let after = super::xml::rewrite(
+        &expanded,
+        shift,
+        Some(super::Change::Cells { area, up: true }),
+        "Sheet1",
+        0,
+        false,
+    )
+    .unwrap()
+    .unwrap();
+    let text = std::str::from_utf8(&after).unwrap();
+    assert!(
+        text.contains(r#"<c r="B3">"#) && text.contains(r#"ca="1">LOG10(B5)+C4+$A$4</f>"#),
+        "{text}"
+    );
+    assert!(!text.contains("shared"));
 }

@@ -40,7 +40,7 @@ impl Origins {
         }
     }
 
-    pub(super) fn offsets(self, after: Self) -> Offsets {
+    pub(super) fn offsets(self, after: Self) -> Offsets<'static> {
         let difference = |a: Cell, b: Cell| (b.0 - a.0, b.1 - a.1);
         match (self.first, after.first) {
             (Some(a), Some(b)) => Offsets {
@@ -54,10 +54,41 @@ impl Origins {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Offsets {
+pub(super) struct Offsets<'a> {
+    pub rule: Option<&'a Coverage>,
     pub corner: Cell,
     pub first: Cell,
     pub defined: bool,
+}
+
+pub(super) struct Coverage {
+    pub before: Cell,
+    pub after: Cell,
+    pub parts: Vec<(u32, u32, u32, u32)>,
+    pub validation: bool,
+}
+
+impl Coverage {
+    fn new(old: &str, new: &str, validation: bool) -> GridResult<Self> {
+        let mut before = Origins::default();
+        let mut after = Origins::default();
+        let mut parts = Vec::new();
+        for range in old.split_ascii_whitespace() {
+            let part = litchi_sheet::formula::text::parse_range(range).ok_or(INVALID)?;
+            before.include(part.0, part.1);
+            parts.push(part);
+        }
+        for range in new.split_ascii_whitespace() {
+            let (r, c, ..) = litchi_sheet::formula::text::parse_range(range).ok_or(INVALID)?;
+            after.include(r, c);
+        }
+        Ok(Self {
+            before: before.corner,
+            after: after.corner,
+            parts,
+            validation,
+        })
+    }
 }
 
 pub(super) struct Rule {
@@ -89,6 +120,11 @@ impl Rule {
             area
         };
         let (new, delta) = shift.ranges(area, RangeKind::Reference)?;
+        let coverage = if shift.band.is_some() && !self.formulas.is_empty() && !new.is_empty() {
+            Some(Coverage::new(area, &new, self.validation)?)
+        } else {
+            None
+        };
         let mut steps = Vec::new();
         // A previous cut may remove a reference before the anchor moves.
         // Check intermediate validation origins even if the last cut drops
@@ -114,7 +150,13 @@ impl Rule {
                 steps.push((step, offset));
             }
         } else if !new.is_empty() {
-            steps.push((shift, delta));
+            steps.push((
+                shift,
+                Offsets {
+                    rule: coverage.as_ref(),
+                    ..delta
+                },
+            ));
         }
         if !self.validation || shift.band.is_some() {
             for (_, offset) in &mut steps {
@@ -124,22 +166,7 @@ impl Rule {
         let checkpoint = edits.0.len();
         if !steps.is_empty() {
             for range in self.formulas {
-                let checkpoint = edits.0.len();
-                edits.formula(xml, range.clone(), &steps, sheet, Some(true))?;
-                if shift.band.is_some() {
-                    let original = &xml[range];
-                    let result = edits
-                        .0
-                        .get(checkpoint)
-                        .map_or(original, |(_, s)| s.as_str());
-                    if !shift.uniform(area, &new, sheet, original, result)? {
-                        return Err(if self.validation {
-                            "cell shift would split a relative data validation"
-                        } else {
-                            "cell shift would split a relative conditional format"
-                        });
-                    }
-                }
+                edits.formula(xml, range, &steps, sheet, Some(true))?;
             }
         }
         if new.is_empty() {

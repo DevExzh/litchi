@@ -209,7 +209,11 @@ impl Up {
 }
 
 impl Shift<'_> {
-    pub(super) fn ranges(self, value: &str, kind: RangeKind) -> GridResult<(String, Offsets)> {
+    pub(super) fn ranges(
+        self,
+        value: &str,
+        kind: RangeKind,
+    ) -> GridResult<(String, Offsets<'static>)> {
         let mut before = Origins::default();
         let mut after = Origins::default();
         let mut out = String::new();

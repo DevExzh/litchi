@@ -225,3 +225,63 @@ impl Shift<'_> {
         splice(bytes, edits.0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn up() -> Shift<'static> {
+        Shift {
+            band: Some(Rect::from_a1("A2:C3").unwrap()),
+            at: 1,
+            count: 2,
+            first_cut: 1,
+            rows: true,
+            insert: false,
+            live: &[],
+        }
+    }
+
+    #[test]
+    fn table_filter_chart_and_picture_follow_their_cells() {
+        let table = r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ref="A1:C8"><autoFilter ref="A1:C8"/></table>"#;
+        assert_eq!(
+            up().references(table.as_bytes(), "Sheet1", Some(true))
+                .unwrap(),
+            table.replace("C8", "C6").as_bytes()
+        );
+        let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:numRef><c:f>Sheet1!$B$2:$B$7</c:f></c:numRef></c:chartSpace>"#;
+        assert_eq!(
+            up().references(chart.as_bytes(), "Sheet1", None).unwrap(),
+            chart.replace("$B$7", "$B$5").as_bytes()
+        );
+        let drawing = r#"<wsDr><twoCellAnchor editAs="oneCell"><from><col>1</col><row>5</row></from><to><col>7</col><row>10</row></to><pic/></twoCellAnchor></wsDr>"#;
+        assert_eq!(
+            up().anchors(drawing.as_bytes()).unwrap(),
+            drawing
+                .replace(">5<", ">3<")
+                .replace(">10<", ">8<")
+                .as_bytes()
+        );
+    }
+
+    #[test]
+    fn note_and_box_move_into_a_deleted_notes_cell() {
+        let book = crate::Package::new().unwrap();
+        let mut edit = book.edit_comments().unwrap();
+        edit.set(0, "B2", "A", "removed").unwrap();
+        edit.set(0, "B4", "A", "retained").unwrap();
+        let book = edit.commit().unwrap().into_package();
+        let change = super::super::Change::Cells {
+            area: up().band.unwrap(),
+            up: true,
+        };
+        let (after, _) = book
+            .edit_grid(0, change, crate::EditOptions::default())
+            .unwrap()
+            .into_parts();
+        let comments = after.edit_comments().unwrap().comments(0).unwrap().unwrap();
+        assert_eq!(comments.get("B2").unwrap().text, "retained");
+        assert!(comments.get("B4").is_none());
+    }
+}

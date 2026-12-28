@@ -781,3 +781,49 @@ fn intact_array_and_data_table_ranges_move_with_their_cells() {
         assert!(delete_cells(&bad, true).is_err());
     }
 }
+
+#[test]
+fn other_sheets_and_names_keep_coordinates_outside_the_shift() {
+    let ns = std::str::from_utf8(SPREADSHEETML_NAMESPACE).unwrap();
+    let shift = Shift {
+        band: Some(crate::Rect::from_a1("A2").unwrap()),
+        at: 1,
+        count: 1,
+        first_cut: 1,
+        rows: true,
+        insert: false,
+        live: &[],
+    };
+    let ws = format!(
+        r#"<worksheet xmlns="{ns}"><dimension ref="A4:B7"/><sheetData><row r="4"><c r="A4"><f>Sheet1!A4+Sheet1!B4+A4</f></c></row></sheetData></worksheet>"#
+    );
+    let book = format!(
+        r#"<workbook xmlns="{ns}"><definedNames><definedName name="Target">Sheet1!$A$4+Sheet1!$B$4+Sheet1!A4+Sheet1!A$4</definedName></definedNames></workbook>"#
+    );
+    for (src, book, old, new) in [
+        (&ws, false, "Sheet1!A4", "Sheet1!A3"),
+        (&book, true, "Sheet1!$A$4", "Sheet1!$A$3"),
+    ] {
+        let out = xml::rewrite(src.as_bytes(), shift, None, "Sheet1", 0, book)
+            .unwrap()
+            .unwrap();
+        assert_eq!(out, src.replace(old, new).as_bytes());
+    }
+}
+
+#[test]
+fn adjacent_rule_cells_that_need_different_formulas_are_refused() {
+    for (tag, kind) in [
+        ("dataValidation", "validation"),
+        ("conditionalFormatting", "conditional format"),
+    ] {
+        let body =
+            format!(r#"<sheetData/><{tag} sqref="B19:C23"><formula>C19+B19</formula></{tag}>"#);
+        assert!(
+            delete_cells(&body, true)
+                .unwrap_err()
+                .to_string()
+                .contains(kind)
+        );
+    }
+}
