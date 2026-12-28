@@ -83,6 +83,15 @@ pub(super) fn finish(
     body: &litchi_docx::Blocks,
     docx: &crate::format::docx::Docx,
 ) -> Result<()> {
+    if out.omitted_paragraph_properties {
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped unrecognized DOCX paragraph frame settings",
+            )
+            .with_property_wire("framePr"),
+        );
+    }
     let shading = std::mem::take(&mut out.docx_tables.shading);
     Tables::finish(out, body)?;
     // Last of the content: the formatting of tables goes first when both

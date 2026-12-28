@@ -550,11 +550,15 @@ impl Reader {
                 );
                 valid
             },
-            _ if repeated => true,
             b"framePr" => {
-                paragraph.frame = Some(super::ParagraphFrame::read(context, element)?);
+                if let Some(frame) = &mut paragraph.frame {
+                    frame.repeated = true;
+                } else {
+                    paragraph.frame = Some(super::ParagraphFrame::read(context, element)?);
+                }
                 true
             },
+            _ if repeated => true,
             b"pStyle" => {
                 let [value] = collect(context, element, [b"val"])?;
                 value

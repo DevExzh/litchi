@@ -1795,6 +1795,72 @@
           "set": true,
           "get": true
         },
+        "framePr.w": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.h": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.x": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.y": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.hSpace": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.vSpace": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.hAnchor": {
+          "type": "enum",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.vAnchor": {
+          "type": "enum",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.wrap": {
+          "type": "enum",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.dropCap": {
+          "type": "enum",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "framePr.lines": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": true,

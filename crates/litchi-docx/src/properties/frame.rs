@@ -71,6 +71,9 @@ pub struct ParagraphFrame {
     pub drop_cap: Option<DropCap>,
     /// Height of the initial in lines.
     pub lines: Option<i64>,
+    /// The source repeats `w:framePr`, so a single edit would be ambiguous.
+    pub repeated: bool,
+    pub(super) partial: bool,
     pub(super) aligned: [bool; 2],
 }
 
@@ -99,11 +102,54 @@ impl ParagraphFrame {
                 _ => {},
             }
         })?;
+        // A malformed or unknown attribute must not prevent reading the
+        // rest of the paragraph. Keep its bytes when another field changes.
+        // Only Word attributes reach the visitor. Count extension attributes
+        // too, without decoding them or walking the paragraph a second time.
+        let known = f.known() + f.aligned.iter().filter(|v| **v).count();
+        let raw = element.attributes_raw();
+        f.partial = raw.iter().filter(|&&b| b == b'=').count() > known
+            && element
+                .attributes()
+                .with_checks(false)
+                .flatten()
+                .filter(|a| a.key.as_namespace_binding().is_none())
+                .count()
+                > known;
         Ok(f)
     }
-}
 
-impl ParagraphFrame {
+    fn known(&self) -> usize {
+        [
+            self.width.is_some(),
+            self.height.is_some(),
+            self.x.is_some(),
+            self.y.is_some(),
+            self.horizontal_space.is_some(),
+            self.vertical_space.is_some(),
+            self.horizontal_anchor.is_some(),
+            self.vertical_anchor.is_some(),
+            self.wrap.is_some(),
+            self.drop_cap.is_some(),
+            self.lines.is_some(),
+        ]
+        .into_iter()
+        .filter(|v| *v)
+        .count()
+    }
+
+    /// Whether no supported frame attribute is present.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.known() == 0
+    }
+
+    /// Whether some of the frame cannot be reconstructed from the public fields.
+    #[must_use]
+    pub fn has_unmodeled_attributes(&self) -> bool {
+        self.repeated || self.partial || self.aligned.contains(&true)
+    }
+
     /// A numeric horizontal offset replaces horizontal alignment.
     pub fn set_x(&mut self, offset: Option<Twips>) {
         self.x = offset;

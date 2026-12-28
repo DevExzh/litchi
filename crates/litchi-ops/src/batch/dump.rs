@@ -467,7 +467,7 @@ struct Out {
     xlsb_charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
-    #[cfg(feature = "rtf")]
+    #[cfg(any(feature = "rtf", feature = "docx"))]
     omitted_paragraph_properties: bool,
     #[cfg(feature = "rtf")]
     warned_rtf_scripts: bool,
@@ -553,7 +553,7 @@ impl Out {
             xlsb_charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
-            #[cfg(feature = "rtf")]
+            #[cfg(any(feature = "rtf", feature = "docx"))]
             omitted_paragraph_properties: false,
             #[cfg(feature = "rtf")]
             warned_rtf_scripts: false,
@@ -692,7 +692,11 @@ impl Out {
         };
         let format = match format {
             Some(format) => format,
-            None => own_format(node)?,
+            None => own_format(
+                node,
+                #[cfg(feature = "docx")]
+                &mut self.omitted_paragraph_properties,
+            )?,
         };
         #[cfg(feature = "rtf")]
         let format = if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
@@ -1288,10 +1292,13 @@ fn style_id(style: &Node<'_>) -> Result<String> {
 
 /// The properties of `node`, without those a DOCX paragraph only repeats from
 /// its runs.
-fn own_format<'n>(node: &'n Node<'_>) -> Result<crate::node::Format<'n>> {
+fn own_format<'n>(
+    node: &'n Node<'_>,
+    #[cfg(feature = "docx")] omitted: &mut bool,
+) -> Result<crate::node::Format<'n>> {
     match node {
         #[cfg(feature = "docx")]
-        Node::Docx(node) => node.dump_format(),
+        Node::Docx(node) => node.dump_format(omitted),
         _ => node.view().format(),
     }
 }
@@ -1755,7 +1762,14 @@ fn paragraph(
             false
         },
         _ => {
-            plain_docx = plain_docx && own_format(node)?.next().is_none();
+            plain_docx = plain_docx
+                && own_format(
+                    node,
+                    #[cfg(feature = "docx")]
+                    &mut out.omitted_paragraph_properties,
+                )?
+                .next()
+                .is_none();
             false
         },
     };

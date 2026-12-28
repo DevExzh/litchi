@@ -2446,6 +2446,9 @@ pub(crate) fn same_run(left: &Run, right: &Run) -> bool {
 pub(crate) fn same_paragraph(left: &Paragraph, right: &Paragraph) -> bool {
     let mut left = left.clone();
     left.invalid = right.invalid;
+    if let (Some(a), Some(b)) = (&mut left.frame, &right.frame) {
+        a.partial = b.partial;
+    }
     match (left.mark.as_deref_mut(), right.mark.as_deref()) {
         (Some(left), Some(right)) => left.invalid = right.invalid,
         (None, None) => {},

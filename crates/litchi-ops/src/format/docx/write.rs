@@ -1864,6 +1864,12 @@ fn admit_table<'a, const N: usize, const A: usize>(
         let mut entry = *entry;
         let value = if matches!(kind, TargetKind::Table | TargetKind::Cell | TargetKind::Row) {
             super::setters::table::input(&mut entry, value)
+        } else if matches!(
+            entry.access,
+            crate::registry::Access::SetAndAdd(Setter::ParagraphFrame(_))
+        ) && value.as_text() == Some("null")
+        {
+            PropValue::Null
         } else {
             value.reborrow()
         };
