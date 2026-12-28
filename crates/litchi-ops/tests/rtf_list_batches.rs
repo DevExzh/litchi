@@ -470,3 +470,32 @@ fn formatted_paragraphs_close_the_staging_group_before_the_next_text() {
         assert!(result.file().to_bytes().unwrap() == separate.file().to_bytes().unwrap());
     }
 }
+
+#[test]
+fn misplaced_list_table_does_not_cost_a_warned_paragraph_its_text() {
+    let source = br"{\rtf1\ansi\sectd{\header\pard H\par}{\*\listtable}\pard A\par}";
+    let file = open_bytes(source.as_slice()).unwrap();
+    let json = format!(
+        "[{},{}]",
+        add(0, ""),
+        add(1, r#","ListStyle":"bullet","align":"center""#)
+    );
+    let ops = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = batch::Options::new()
+            .mode(mode)
+            .unsupported(batch::Unsupported::Warn);
+        let result = file.batch_with(&ops, &options).unwrap();
+        let litchi_ops::ItemResult::Applied(last) = &result.value()[1] else {
+            panic!("lost paragraph")
+        };
+        assert_eq!(last.warnings[0].property_wire(), Some("ListStyle"));
+        let bytes = result.file().to_bytes().unwrap();
+        let package = litchi_rtf::Package::from_bytes(&bytes).unwrap();
+        assert_eq!(
+            package.body().paragraphs().last().unwrap().to_text(),
+            "Item 1"
+        );
+        assert!(package.lists().is_empty());
+    }
+}

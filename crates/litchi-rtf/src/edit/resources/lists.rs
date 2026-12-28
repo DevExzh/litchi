@@ -76,6 +76,17 @@ impl RunTables {
                 "invalid or occupied RTF list number, level or start",
             ));
         }
+        // A missing override table would be inserted at the end of the
+        // root header, before a misplaced list table. Name the unsupported
+        // numbering property before publishing an unreadable candidate.
+        let layout = self.layout()?;
+        if layout.override_end.is_none()
+            && layout.list_end.is_some_and(|end| end >= layout.insertion)
+        {
+            return Err(Error::unsupported_source(
+                "the RTF list table lies outside the root header",
+            ));
+        }
         let lists = self.lists.get_or_insert_with(|| {
             let mut definitions_in_use = std::collections::HashSet::new();
             definitions_in_use.extend(self.source.lists().iter().map(|l| l.id));
