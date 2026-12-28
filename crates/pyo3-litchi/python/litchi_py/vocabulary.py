@@ -3627,6 +3627,7 @@ NamedrangeProps = TypedDict(
     "NamedrangeProps",
     {
         "comment": str,
+        "hidden": bool,
         "name": str,
         "ref": str,
         "scope": str,

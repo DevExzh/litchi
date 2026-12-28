@@ -2320,6 +2320,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "hidden": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
