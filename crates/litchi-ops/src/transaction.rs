@@ -1664,7 +1664,7 @@ impl Edit {
     }
 
     #[cfg(feature = "odt")]
-    pub(crate) fn legacy_odt_comments(&self) -> Result<bool> {
+    pub(crate) fn legacy_odt_marks(&self) -> Result<bool> {
         self.current
             .odt_family()
             .map_or(Ok(false), |file| Ok(file.body()?.has_rebound_prefixes()))
