@@ -136,3 +136,58 @@ fn warning_mode_can_move_a_block_but_never_paint_one_branch() {
         }
     }
 }
+
+#[test]
+fn alternate_text_does_not_block_fill_and_a_literal_word_is_not_a_branch() {
+    let (bytes, _) = deck();
+    let literal = "<a:r><a:t>AlternateContent</a:t></a:r>";
+    let branch = format!(
+        r#"<m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice Requires="a">{literal}</m:Choice><m:Fallback/></m:AlternateContent>"#
+    );
+    let warn = litchi_ops::batch::Options::new().unsupported(litchi_ops::batch::Unsupported::Warn);
+    for run in [literal, &branch] {
+        let bytes = edit_part(&bytes, SLIDE, |xml| {
+            let mut xml = xml.to_owned();
+            xml.insert_str(xml.rfind("<a:endParaRPr").unwrap(), run);
+            xml
+        });
+        for file in owners(&bytes) {
+            let fields = [("FiLL", "883322"), ("BoLD", "true")];
+            for pair in [fields, [fields[1], fields[0]]] {
+                let mut item = BatchItem::new("set");
+                item.path = Some(SECOND.into());
+                item.props = Some(Props::from_wire(pair));
+                let applied = file.apply_with(&item, &warn).unwrap();
+                assert_eq!(
+                    value(applied.file(), SECOND, "fill").as_deref(),
+                    Some("#883322")
+                );
+                if run == literal {
+                    assert!(applied.value().warnings.is_empty());
+                    assert_eq!(
+                        value(applied.file(), SECOND, "bold").as_deref(),
+                        Some("true")
+                    );
+                } else {
+                    assert_eq!(applied.value().warnings[0].property_wire(), Some("BoLD"));
+                    assert!(slide_xml(applied.file()).contains(&branch));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_alternate_group_does_not_prevent_reordering_other_group_members() {
+    let extra = r#"<m:AlternateContent xmlns:m="http://schemas.openxmlformats.org/markup-compatibility/2006"><m:Choice Requires="a"><p:grpSp><p:nvGrpSpPr><p:cNvPr id="111" name="Alternate"/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="112" name="Child"/></p:nvSpPr><p:spPr/></p:sp></p:grpSp></m:Choice><m:Fallback/></m:AlternateContent>"#;
+    let bytes = edit_part(
+        &fixture("microsoft-office/powerpoint/powerpoint-visual-objects.pptx"),
+        "/ppt/slides/slide5.xml",
+        |xml| replace(xml, "</p:spTree>", &format!("{extra}</p:spTree>")),
+    );
+    let child = "/slide[5]/group[1]/shape[1]";
+    for file in owners(&bytes) {
+        let moved = file.set(child, props! {Key::wire("zorder")=>3}).unwrap();
+        assert_eq!(value(&moved, child, "id").as_deref(), Some("5"));
+    }
+}

@@ -15,6 +15,7 @@ use litchi_core::edit::RefusalKind;
 struct Physical<'a> {
     scene: Scene<'a>,
     positions: HashMap<u32, (usize, bool)>,
+    alternates: Vec<usize>,
 }
 
 /// Built once per edit batch, only when the semantic spans aren't source spans.
@@ -71,6 +72,7 @@ impl<'a> Targets<'a> {
         )?;
         Ok(Self(Some(Box::new(Physical {
             scene: physical,
+            alternates: super::xml::alternate_offsets(xml)?,
             positions,
         }))))
     }
@@ -81,7 +83,15 @@ impl<'a> Targets<'a> {
         if let Some(source) = &self.0 {
             let xml = source.scene.xml();
             let body = shape.common().text_body_span().unwrap_or(shape.span()?);
-            if memchr::memmem::find(&xml[body.range(xml.len())?], b"AlternateContent").is_some() {
+            let range = body.range(xml.len())?;
+            let at = source
+                .alternates
+                .partition_point(|&start| start < range.start);
+            if source
+                .alternates
+                .get(at)
+                .is_some_and(|&start| start < range.end)
+            {
                 return Err(Error::refused(
                     RefusalKind::UnsupportedContent,
                     "edit_alternate_text",

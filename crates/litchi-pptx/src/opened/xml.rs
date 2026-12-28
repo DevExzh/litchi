@@ -1,6 +1,7 @@
 //! Namespace-aware, range-preserving XML edits for the transaction root.
 
 mod alternate;
+pub(super) use alternate::alternate_offsets;
 mod empty_slides;
 mod single_text;
 use super::text_format::paragraphs;

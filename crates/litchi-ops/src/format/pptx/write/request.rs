@@ -97,12 +97,7 @@ pub(super) fn alternate(props: &Props<'_>, err: crate::Error) -> crate::Error {
             _ => true,
         }
     };
-    let Some(key) = props
-        .iter()
-        .map(|(k, _)| k.as_str())
-        .filter(|k| rejected(k))
-        .min()
-    else {
+    let Some(key) = props.iter().map(|(k, _)| k.as_str()).find(|k| rejected(k)) else {
         return err;
     };
     error(Code::UnsupportedProperty, r.reason()).with_property_wire(key)

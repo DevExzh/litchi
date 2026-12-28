@@ -41,7 +41,11 @@ fn position(scene: &Scene<'_>, id: u32) -> Option<usize> {
 }
 
 /// Source ranges of the drawings at `positions`.
-fn ranges(scene: &Scene<'_>, xml: &[u8], positions: &[usize]) -> Result<Vec<Range<usize>>> {
+pub(super) fn ranges(
+    scene: &Scene<'_>,
+    xml: &[u8],
+    positions: &[usize],
+) -> Result<Vec<Range<usize>>> {
     if scene.is_rewritten() {
         let spans = match crate::opened::enclosed_removal::source_spans(scene, xml, true) {
             Ok(spans) => spans,

@@ -851,7 +851,6 @@ fn stage_admitted_text_edits(
         edit.properties.validate_drawing_target(shape)?;
         if original.is_rewritten()
             && (edit.properties.has_body_properties() || edit.properties.has_cell_properties())
-            && checked.insert((shape_position(edit.target), None))
         {
             targets.check_body(shape)?;
         }
@@ -879,7 +878,7 @@ fn stage_admitted_text_edits(
             selection,
             Some(crate::namespace::positions::Selection::Text)
         );
-        if checked.contains(&(position, Some(true))) || !checked.insert((position, Some(text))) {
+        if checked.contains(&(position, true)) || !checked.insert((position, text)) {
             continue;
         }
         let range = shape.common().span()?.range(xml.len())?;

@@ -31,6 +31,25 @@ pub(super) fn enclosing(xml: &[u8], start: usize) -> Result<Option<Range<usize>>
     Ok(None)
 }
 
+/// Outermost wrappers only, in source order, on an admitted slide.
+pub(in crate::opened) fn alternate_offsets(xml: &[u8]) -> Result<Vec<usize>> {
+    let mut reader = NsReader::from_reader(xml);
+    let origin = ReaderOrigin::of(xml);
+    let mut starts = Vec::new();
+    loop {
+        let start = position(&reader, origin)?;
+        match reader.read_event()? {
+            Event::Start(tag) if wrapper(reader.resolver(), &tag) => {
+                starts.push(start);
+                reader.read_to_end(tag.name())?;
+            },
+            Event::Empty(tag) if wrapper(reader.resolver(), &tag) => starts.push(start),
+            Event::Eof => return Ok(starts),
+            _ => {},
+        }
+    }
+}
+
 fn wrapper(resolver: &NamespaceResolver, tag: &BytesStart<'_>) -> bool {
     tag.local_name().as_ref() == b"AlternateContent"
         && matches!(
