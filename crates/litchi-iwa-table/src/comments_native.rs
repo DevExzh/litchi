@@ -28,10 +28,12 @@ use litchi_iwa_core::{ArchiveObject, RawMessage};
 
 use crate::structure::{self, Fault as StructureFault, TableLeaf, Working, metadata};
 
+pub(crate) mod author;
 #[doc(hidden)]
 pub mod read;
 mod thread;
 
+use author::remove_generated_author_if_unshared;
 pub use thread::{ReplyOperation, rewrite_reply};
 
 /// The resource dimensions specific to the native comment wire codecs.
@@ -1539,83 +1541,6 @@ fn validate_clear_comment_storage_payload(data: &[u8]) -> FaultResult<()> {
     Ok(())
 }
 
-fn remove_generated_author_if_unshared<P: TableLeaf>(
-    working: &mut Working<'_, P>,
-    census: &structure::collect::Census,
-    author: u64,
-    removed_storages: &[u64],
-    removed: &mut Vec<u64>,
-) -> FaultResult<()> {
-    let remaining_referrers = census
-        .referrers(author)
-        .iter()
-        .filter(|identifier| !removed_storages.contains(identifier))
-        .count();
-    if remaining_referrers != 0 && remaining_referrers != 1 {
-        return Ok(());
-    }
-    let author_object = working.object(author)?;
-    let mut author_data = None;
-    for message in &author_object.messages {
-        if message.type_ == ANNOTATION_AUTHOR_MESSAGE_TYPE {
-            if author_data.replace(message.data.as_slice()).is_some() {
-                return Err(Fault::Dependency);
-            }
-        }
-    }
-    let Some(author_data) = author_data else {
-        return Err(Fault::Dependency);
-    };
-    let author_view = WireView::parse(author_data, WireLimits::DEFAULT).map_err(map_wire_error)?;
-    let Some(name) = unique_field(&author_view, 1)? else {
-        return Ok(());
-    };
-    if name.wire_type() != 2 || name.payload() != GENERATED_AUTHOR_NAME.as_bytes() {
-        return Ok(());
-    }
-
-    let mut storage = None;
-    for component in working.component_names() {
-        for object in &working.archive(&component)?.objects {
-            let Some(message) = object
-                .messages
-                .iter()
-                .find(|message| message.type_ == ANNOTATION_AUTHOR_STORAGE_MESSAGE_TYPE)
-            else {
-                continue;
-            };
-            let references =
-                author_storage_references(&message.data, working.source().max_references())?;
-            if references == [author] {
-                if storage
-                    .replace((
-                        component.clone(),
-                        object.archive_info.identifier.ok_or(Fault::Invalid)?,
-                    ))
-                    .is_some()
-                {
-                    return Err(Fault::Dependency);
-                }
-            }
-        }
-    }
-    if remaining_referrers != 0 && storage.is_none() {
-        return Ok(());
-    }
-    if let Some((storage_component, storage_identifier)) = storage {
-        replace_message(
-            working,
-            storage_identifier,
-            ANNOTATION_AUTHOR_STORAGE_MESSAGE_TYPE,
-            Vec::new(),
-            storage_component,
-        )?;
-    }
-    working.remove(author)?;
-    removed.push(author);
-    Ok(())
-}
-
 #[derive(Clone, Copy, Debug)]
 struct Entry {
     key: u32,
@@ -2342,8 +2267,12 @@ fn author_storage_message_index(object: &ArchiveObject) -> FaultResult<usize> {
 fn author_storage_references(data: &[u8], max_references: usize) -> FaultResult<Vec<u64>> {
     let view = WireView::parse(data, WireLimits::DEFAULT).map_err(map_wire_error)?;
     let mut references = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for field in view.fields() {
-        if field.number() != 1 || field.wire_type() != 2 {
+        if field.number() != 1 {
+            continue;
+        }
+        if field.wire_type() != 2 {
             return Err(Fault::Unsupported);
         }
         let nested =
@@ -2356,7 +2285,9 @@ fn author_storage_references(data: &[u8], max_references: usize) -> FaultResult<
             identifier = Some(read_varint(inner.payload())?);
         }
         let identifier = identifier.ok_or(Fault::Invalid)?;
-        if identifier == 0 || references.contains(&identifier) {
+        seen.try_reserve(1)
+            .map_err(|_| Fault::Allocation { amount: 1 })?;
+        if identifier == 0 || !seen.insert(identifier) {
             return Err(Fault::Dependency);
         }
         if references.len() >= max_references {
@@ -2410,8 +2341,8 @@ fn append_author_storage<P: TableLeaf>(
     structure::reserve(&mut after, present.len().saturating_add(1))?;
     after.extend_from_slice(&present);
     after.push(author);
-    if present.is_empty() {
-        if !info.object_references.is_empty() || !info.field_infos.is_empty() {
+    if present.is_empty() && info.field_infos.is_empty() {
+        if !info.object_references.is_empty() {
             return Err(Fault::Dependency);
         }
         object
