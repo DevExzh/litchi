@@ -2388,14 +2388,16 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if sorted {
             sorts::check_limit(out);
         }
-        let recreated = pivots.emit(out, file);
-        extras.finish(out, workbook, &recreated, tables, bars, &|| {
+        let room = extras.finish(out, workbook, pivots.has_controls(), tables, bars, &|| {
             let mut core = Out::new(format);
             core.xlsx_core = true;
             core.items.push(meta());
             self::workbook(&mut core, root, file, format).ok()?;
             Some(core)
         });
+        if !out.xlsx_core {
+            pivots.emit(out, file, room);
+        }
     }
     Ok(())
 }

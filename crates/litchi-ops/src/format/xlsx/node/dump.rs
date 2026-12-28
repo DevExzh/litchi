@@ -1,5 +1,7 @@
 //! Report omitted workbook and worksheet content during batch export.
 
+mod pivot;
+
 use litchi_sheet::formula::{Expr, text};
 use litchi_sheet::names::{NameScope, NameTable};
 
@@ -124,7 +126,10 @@ impl super::Node<'_> {
     }
 
     #[cold]
-    pub(crate) fn dump_slicers(&self, limit: usize) -> Option<Vec<crate::Props<'static>>> {
+    pub(crate) fn dump_slicers(
+        &self,
+        limit: usize,
+    ) -> Option<Vec<(String, crate::Props<'static>)>> {
         use super::super::feature_write::slicer;
         use super::{Item, SheetHandle};
         use crate::node::Value;
@@ -160,7 +165,7 @@ impl super::Node<'_> {
                         _ => return None,
                     }
                 }
-                Some(props)
+                Some((control.view.cache, props))
             })
             .collect()
     }
@@ -257,64 +262,6 @@ impl super::Node<'_> {
             )
         };
         Some((area, pages, props, report.table.data_fields))
-    }
-
-    /// Compare the complete sparse result, including absent intersections.
-    /// Treat an explicit cell format as a reason to keep the saved grid.
-    #[cold]
-    pub(crate) fn same_pivot_output(
-        &self,
-        other: &Self,
-        area: litchi_xlsx::Rect,
-        pages: Option<litchi_xlsx::Rect>,
-        fields: &[litchi_xlsx::pivot::PivotDataField],
-    ) -> Option<()> {
-        use super::{Item, SheetHandle};
-        let (Item::Sheet(a), Item::Sheet(b)) = (self.item(), other.item()) else {
-            return None;
-        };
-        let table = match &b.handle {
-            SheetHandle::Source { sheet } => sheet.pivot_reports(),
-            SheetHandle::Eager { sheet, .. } => sheet.pivot_reports(),
-        }
-        .ok()?
-        .pop()?
-        .table;
-        if table.location_ref != area.a1()
-            || !table
-                .data_fields
-                .iter()
-                .map(|f| &f.display_name)
-                .eq(fields.iter().map(|f| &f.display_name))
-        {
-            return None;
-        }
-        let a = a.grid().ok()?;
-        let b = b.grid().ok()?;
-        for range in [Some(area), pages].into_iter().flatten() {
-            let mut actual = b.cells(range).ok()?;
-            for (at, cell) in a.cells(range).ok()? {
-                if actual.next() != Some((at, cell))
-                    || a.format(at).ok()?.is_some()
-                    || b.format(at).ok()?.is_some()
-                {
-                    return None;
-                }
-            }
-            if actual.next().is_some() {
-                return None;
-            }
-        }
-        let inside = |m: &litchi_xlsx::Rect| area.contains(m.start());
-        if !a
-            .merges()
-            .ok()?
-            .filter(inside)
-            .eq(b.merges().ok()?.filter(inside))
-        {
-            return None;
-        }
-        Some(())
     }
 
     /// The kinds of content the sheet stores besides its cells.

@@ -156,6 +156,7 @@ fn only_modes_over_the_limit_are_tried() {
             atomic,
             best,
             publication: false,
+            endpoint: 0,
         };
         assert!(bound.check(&out) == Some(trial::Modes::Both));
         assert_eq!(trial::REPLAYS.get(), trials);
@@ -202,6 +203,114 @@ fn a_theme_does_not_force_a_full_scalar_grid_into_blocks() {
                 .iter()
                 .any(|w| w.to_string().contains("XLSX theme")),
             cells == limit - 1
+        );
+    }
+}
+
+fn with_slicer(sheet: File) -> File {
+    let commands = br#"[
+    {"command":"add","type":"sheet","parent":"/","props":{"name":"Sales"}},
+    {"command":"set","path":"/Sales/A1","props":{"value":"Region"}},
+    {"command":"set","path":"/Sales/B1","props":{"value":"Total"}},
+    {"command":"set","path":"/Sales/A2","props":{"value":"West"}},
+    {"command":"set","path":"/Sales/B2","props":{"value":42}},
+    {"command":"add","type":"pivottable","parent":"/Sales","props":{"source":"Sales!A1:B2","rows":"Region","values":"Total","position":"D2","name":"Totals"}},
+    {"command":"add","type":"slicer","parent":"/Sales","props":{"field":"Region","pivotTable":"Totals"}}
+    ]"#;
+    let commands = crate::batch::from_bytes(commands, &Default::default()).unwrap();
+    sheet
+        .batch(&commands, BatchMode::Atomic)
+        .unwrap()
+        .into_file()
+}
+
+#[test]
+fn slicer_beside_formatted_cells_never_replays_the_grid() {
+    let source = with_slicer(workbook(1600, 8, |_, _| true, 0));
+    trial::REPLAYS.set(0);
+    let dump = source.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("slicer"))
+    );
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|item| item
+                .path
+                .as_deref()
+                .is_some_and(|p| p.starts_with("/sheet[1]/")))
+            .count(),
+        1600
+    );
+}
+
+#[test]
+fn slicer_omission_keeps_the_saved_grid_at_the_operation_limit() {
+    let sheet = workbook(
+        SemanticLimits::default().max_operations() - 2,
+        1,
+        |_, _| false,
+        0,
+    );
+    let source = with_slicer(sheet);
+    let dump = source.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.message().contains("slicers"))
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap()
+            .into_file();
+        for at in ["/Sheet1/A9998", "/Sales/E3"] {
+            assert_eq!(
+                source.get(at).unwrap().view().text().unwrap(),
+                replay.get(at).unwrap().view().text().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn slicer_beside_formatted_cells_with_distinct_styles_uses_imports() {
+    let mut fields = Props::new();
+    for n in 1..=1600 {
+        fields.push(Key::wire(format!("A{n}.value")), n as f64);
+        fields.push(Key::wire(format!("A{n}.fill")), format!("#{n:06X}"));
+    }
+    let mut block = BatchItem::new("import");
+    block.kind = Some("cells".into());
+    block.path = Some("/sheet[1]".into());
+    block.props = Some(fields);
+    let sheet = create(FileFormat::Xlsx)
+        .unwrap()
+        .batch(&[block], BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    let source = with_slicer(sheet);
+    trial::REPLAYS.set(0);
+    let dump = source.dump().unwrap();
+    assert_eq!(trial::REPLAYS.get(), 0);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("slicer"))
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap()
+            .into_file();
+        assert_eq!(
+            replay.get("/Sheet1/A1600").unwrap().view().text().unwrap(),
+            source.get("/Sheet1/A1600").unwrap().view().text().unwrap()
         );
     }
 }

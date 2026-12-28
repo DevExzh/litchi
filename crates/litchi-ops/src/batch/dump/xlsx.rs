@@ -546,47 +546,17 @@ impl Sheets {
         create
     }
 
-    /// Leave out the merged ranges that the added pivots make themselves.
-    #[cold]
-    fn omit_pivot_merges(&mut self, pivots: &[(usize, litchi_xlsx::Rect)]) {
-        self.items.retain_mut(|item| {
-            let Some(list) = item.props.get(Key::wire("merge")) else {
-                return true;
-            };
-            let areas = list.as_text().unwrap_or_default().split(',');
-            let rest: Vec<_> = areas
-                .filter(|area| {
-                    let area = litchi_xlsx::Rect::from_a1(area);
-                    !area.is_ok_and(|area| {
-                        let mut pivots = pivots.iter();
-                        pivots
-                            .any(|(sheet, all)| *sheet == item.index && all.contains(area.start()))
-                    })
-                })
-                .collect();
-            let rest = rest.join(",");
-            let keep = !rest.is_empty();
-            item.props = Props::new().with(Key::wire("merge"), rest);
-            keep
-        });
-    }
-
-    /// Add the optional commands to those of the grid, in the order that a
-    /// replay needs, as far as it takes them. `pivots` are the areas of the
-    /// pivots that `out` adds.
+    /// Settle the grid and its native additions before considering reports.
     #[inline(never)]
     pub(super) fn finish(
         mut self,
         out: &mut Out,
         book: &crate::format::xlsx::Node<'_>,
-        pivots: &[(usize, litchi_xlsx::Rect)],
+        controls: bool,
         tables: super::xlsx_tables::Tables,
         bars: super::data_bars::Bars,
         project: &dyn Fn() -> Option<Out>,
-    ) {
-        if !pivots.is_empty() {
-            self.omit_pivot_merges(pivots);
-        }
+    ) -> Option<Room> {
         // An extra edit per sheet would retain the growing workbook twice
         // more. Only split the page keys off when even the sheet creations
         // and grid alone approach the limit and need an optional fallback.
@@ -691,14 +661,40 @@ impl Sheets {
         let rows = labels.len() - (out.items.len() - required);
         if out.xlsx_core {
             core::project(&mut self, out, book, required, rows, &labels);
-            return;
+            return None;
         }
         let crowded = out.items.len() > SemanticLimits::default().max_operations();
         let mut tags = order::arrange(&mut out.items, required, rows, &labels, false);
+        let mut room = None;
         let modes = if crowded {
             None
         } else {
-            history::estimate(&out.items).check(out)
+            let mut bound = history::estimate(&out.items);
+            if controls
+                && !compact
+                && !bound.publication
+                && out.items.len() <= 8192
+                && !bound.fits()
+            {
+                // A new style per cell can exceed the history by orders
+                // of magnitude. Keep the grid intact if blocks do not fit.
+                let mut short = Out::new(out.format);
+                short.items = out.items.clone();
+                blocks::pack_styled(&mut short);
+                let packed = history::estimate(&short.items);
+                if packed.fits() {
+                    out.items = short.items;
+                    bound = packed;
+                }
+            }
+            if bound.fits() {
+                room = Some(Room {
+                    book: bound.endpoint,
+                    free: SemanticLimits::default().max_snapshot_bytes()
+                        - bound.atomic.max(bound.best),
+                });
+            }
+            bound.check(out)
         };
         if modes != Some(trial::Modes::Both) {
             let mut referenced_tables = std::collections::HashSet::new();
@@ -721,7 +717,7 @@ impl Sheets {
                     if trial::accepts(out.format, &out.items) {
                         self.skipped.emit(out);
                         book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
-                        return;
+                        return None;
                     }
                 }
                 blocks::separate_styles(out, &mut tags, &mut labels);
@@ -737,6 +733,7 @@ impl Sheets {
         }
         self.skipped.emit(out);
         book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
+        room
     }
 
     /// Observe the item limit for the commands that the grid needs. Row
@@ -915,7 +912,49 @@ fn number(tags: Vec<u32>, labels: &[Label], used: &[bool]) -> (Vec<u32>, Vec<usi
     (tags, by_rank)
 }
 
-fn sheet_number(path: &str) -> Option<usize> {
+/// Space left by the accepted worksheet plan in both modes.
+pub(super) struct Room {
+    book: usize,
+    free: usize,
+}
+
+impl Room {
+    pub(super) fn fits(&self, count: usize, growth: usize, locks: usize) -> bool {
+        // A report retains both endpoints and the old and new images
+        // of the parts it writes. Include the later protection edits.
+        let largest = self.book.saturating_add(count.saturating_mul(growth));
+        8usize.saturating_mul(largest).saturating_mul(count + locks) <= self.free
+    }
+}
+
+/// Pivot commands can replace a sparse set of output cells, merges and
+/// names. If a trial drops one, restore the exact pre-pivot sequence.
+pub(super) fn keep_reports(out: &mut Out, count: usize, growth: usize) -> bool {
+    let Some(start) = out
+        .items
+        .iter()
+        .position(|item| item.kind.as_deref() == Some("pivottable"))
+    else {
+        return false;
+    };
+    let mut ranks = vec![0; out.items.len()];
+    for (i, rank) in ranks[start..start + count].iter_mut().enumerate() {
+        *rank = i as u32 + 1
+    }
+    let near = !history::with_reports(&out.items, growth).fits();
+    let mut dropped = false;
+    let passed = trial::settle(
+        out.format,
+        &mut out.items,
+        &mut ranks,
+        near,
+        &|items, _| order::history(items),
+        &mut |_, _, _| dropped = true,
+    );
+    !dropped && (!near || passed)
+}
+
+pub(super) fn sheet_number(path: &str) -> Option<usize> {
     path.strip_prefix("/sheet[")?
         .split_once(']')?
         .0

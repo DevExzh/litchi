@@ -123,6 +123,15 @@ pub(super) fn pack(out: &mut Out) {
 /// The complete plan can already have been ordered. Preserve the labels
 /// of the non-cell commands when packing that plan for a retry.
 pub(super) fn pack_tagged(out: &mut Out, tags: &mut Vec<u32>) {
+    pack_cells(out, tags, false);
+}
+
+/// Preserve source and report cell commands while collecting expensive
+/// formatted runs. Each import carries the complete original assignments.
+pub(super) fn pack_styled(out: &mut Out) {
+    pack_cells(out, &mut Vec::new(), true);
+}
+fn pack_cells(out: &mut Out, tags: &mut Vec<u32>, styled_only: bool) {
     let tracked = !tags.is_empty();
     let mut old = std::mem::take(tags).into_iter();
     let mut blocks: Vec<BatchItem<'static>> = Vec::new();
@@ -131,7 +140,13 @@ pub(super) fn pack_tagged(out: &mut Out, tags: &mut Vec<u32>) {
     let mut targets = 0;
     for item in std::mem::take(&mut out.items) {
         let tag = old.next().unwrap_or_default();
-        let Some((sheet, at)) = cell(item.path.as_deref()) else {
+        let styled = !styled_only
+            || item.props.as_ref().is_some_and(|p| {
+                p.len() > 1
+                    && p.get(Key::wire("value")).is_some()
+                    && p.get(Key::wire("type")).is_none()
+            });
+        let Some((sheet, at)) = cell(item.path.as_deref()).filter(|_| styled) else {
             if item.path.as_deref().and_then(row_sheet).is_none() {
                 out.items.append(&mut blocks);
             }
