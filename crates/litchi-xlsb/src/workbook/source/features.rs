@@ -393,6 +393,26 @@ impl SourceBackedWorksheet {
         })
     }
 
+    /// Visit the charts within the remaining workbook dump budget and return
+    /// the total number of chart frames, including those skipped.
+    ///
+    /// # Errors
+    /// Returns an error when the worksheet drawing cannot be read.
+    pub fn visit_charts_for_dump(
+        &self,
+        spent: &mut usize,
+        visit: &mut litchi_spreadsheet_drawing::chart::replay::Visitor<'_>,
+    ) -> Result<usize> {
+        self.fenced(|| {
+            let worksheet = self.physical_partname()?;
+            let rels = self.inner.package.part(worksheet)?.rels();
+            Ok(
+                litchi_spreadsheet_drawing::chart::replay::Package::Source(&self.inner.package)
+                    .visit(rels, false, spent, visit)?,
+            )
+        })
+    }
+
     /// Whether this worksheet's drawing hosts a chart. The chart parts are
     /// not read.
     ///

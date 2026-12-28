@@ -288,9 +288,8 @@ pub(crate) fn store_presentation_comments_with_limits(
             write_slide_comments(&slide_list.comments, conformance, limits)?,
         ));
     }
-    for name in &part_names {
-        let uri = PackURI::new(name).map_err(Error::Uri)?;
-        if package.iter_parts().any(|part| part.partname() == &uri) {
+    for uri in std::iter::once(&author_uri).chain(pending.iter().map(|(_, uri, ..)| uri)) {
+        if package.contains_part(uri) {
             return Err(invalid(format!(
                 "comment package part '{uri}' already exists"
             )));

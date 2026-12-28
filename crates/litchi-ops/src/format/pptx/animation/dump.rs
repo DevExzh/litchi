@@ -68,7 +68,9 @@ impl Node<'_> {
             }
             let mut props = Props::new();
             for (i, k) in KEYS.iter().enumerate() {
+                // Custom paths already replay through motionPath.
                 if k.access.add
+                    && k.name != "d"
                     && let Some(v) = value(p, i)
                 {
                     props.push(Key::wire(k.name), v.to_string());

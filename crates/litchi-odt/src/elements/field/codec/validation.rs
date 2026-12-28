@@ -194,14 +194,12 @@ pub(super) fn reject_drop_down_attributes(
     attributes: &DatabaseAttributes,
     allowed: &[(&str, &str)],
 ) -> Result<()> {
-    for (namespace, local) in attributes.keys() {
-        if !allowed.iter().any(|(allowed_namespace, allowed_local)| {
-            namespace == allowed_namespace && local == allowed_local
-        }) {
-            return Err(Error::InvalidFormat(format!(
-                "unexpected drop-down field attribute {namespace}:{local}"
-            )));
-        }
+    if let Some((namespace, local)) =
+        crate::elements::xml::unexpected_attribute(attributes, allowed, &[])
+    {
+        return Err(Error::InvalidFormat(format!(
+            "unexpected drop-down field attribute {namespace}:{local}"
+        )));
     }
     Ok(())
 }
@@ -210,14 +208,12 @@ pub(super) fn reject_database_attributes(
     attributes: &DatabaseAttributes,
     allowed: &[(&str, &str)],
 ) -> Result<()> {
-    for (namespace, local) in attributes.keys() {
-        if !allowed.iter().any(|(allowed_namespace, allowed_local)| {
-            namespace == allowed_namespace && local == allowed_local
-        }) {
-            return Err(Error::InvalidFormat(format!(
-                "unexpected database field attribute {namespace}:{local}"
-            )));
-        }
+    if let Some((namespace, local)) =
+        crate::elements::xml::unexpected_attribute(attributes, allowed, &[])
+    {
+        return Err(Error::InvalidFormat(format!(
+            "unexpected database field attribute {namespace}:{local}"
+        )));
     }
     Ok(())
 }

@@ -309,12 +309,6 @@ impl TextValues {
         self.shape_fill.is_some() || self.style.is_some() || self.picture.is_some()
     }
 
-    /// Whether the change is only known once the edit is made: the reader's
-    /// model of the text does not tell it.
-    pub(super) fn changes_at_commit(&self) -> bool {
-        self.has_extended_format()
-    }
-
     /// Whether the separate formats among these assignments can be made
     /// along with other edits. An assignment that the present content of the
     /// target may refuse goes alone, so that the refusal names its key.
@@ -370,75 +364,6 @@ impl TextValues {
                     .is_some_and(|style| matches!(style.opacity, Some(Some(_)))))
             && self.shape_fill.is_none()
             && self.geometry.is_none()
-    }
-
-    /// Whether the assignments change a run, compared with the local
-    /// properties the reader gives.
-    pub(in crate::format::pptx) fn run_changed(
-        &self,
-        run: &litchi_drawingml::text::body::Run,
-    ) -> bool {
-        self.text.as_deref().is_some_and(|text| text != run.text)
-            || self.character_changed(&run.properties)
-    }
-
-    fn character_changed(&self, properties: &litchi_drawingml::text::body::RunProperties) -> bool {
-        fn face(font: &Option<litchi_drawingml::text::body::Font>) -> Option<&str> {
-            font.as_ref().map(|font| font.typeface.as_str())
-        }
-        let color = properties
-            .fill
-            .as_ref()
-            .map(|fill| match fill.solid_color() {
-                Some(litchi_drawingml::color::Value::Rgb(rgb)) => {
-                    Some(Rgb([rgb.red(), rgb.green(), rgb.blue()]))
-                },
-                _ => None,
-            });
-        self.bold.is_some_and(|value| value != properties.bold)
-            || self.italic.is_some_and(|value| value != properties.italic)
-            || self
-                .size
-                .is_some_and(|value| value != properties.size.map(|size| size.get()))
-            || self.color.is_some_and(|value| match (value, color) {
-                (None, None) => false,
-                (Some(wanted), Some(Some(current))) => wanted != current,
-                _ => true,
-            })
-            || self
-                .underline
-                .is_some_and(|value| value != properties.underline)
-            || self.strike.is_some_and(|value| value != properties.strike)
-            || self
-                .latin
-                .as_ref()
-                .is_some_and(|value| value.as_deref() != face(&properties.latin))
-            || self.font.as_ref().is_some_and(|value| {
-                let value = value.as_deref();
-                value != face(&properties.latin)
-                    || value != face(&properties.east_asian)
-                    || value != face(&properties.complex_script)
-            })
-    }
-
-    /// Whether the assignments change a paragraph: its alignment, or any of
-    /// its character targets, including the mark of an empty paragraph.
-    pub(in crate::format::pptx) fn paragraph_changed(
-        &self,
-        paragraph: &litchi_drawingml::text::body::Paragraph,
-    ) -> bool {
-        let runs = Self {
-            text: None,
-            align: None,
-            ..self.clone()
-        };
-        self.align
-            .is_some_and(|value| value != paragraph.properties.alignment)
-            || (!runs.is_empty()
-                && super::super::text::character_targets(paragraph).any(|target| match target {
-                    Some(properties) => runs.character_changed(properties),
-                    None => runs.character_changed(&Default::default()),
-                }))
     }
 
     /// The assigned text, if any.
@@ -652,8 +577,8 @@ impl TextValues {
             // and written through the hyperlink verbs.
             TextSetter::Click(_) => {
                 return Err(crate::Error::new(
-                    Code::InternalError,
-                    "a click action reached the text edit",
+                    Code::UnsupportedProperty,
+                    "click actions cannot be assigned to a text span",
                 ));
             },
             TextSetter::Text => {
