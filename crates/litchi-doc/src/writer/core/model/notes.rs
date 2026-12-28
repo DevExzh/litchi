@@ -2,10 +2,11 @@
 
 use crate::writer::footnotes::MarkFormat;
 
-use super::{Builder, FootnoteEntry};
+use super::{Builder, FootnoteEntry, ParagraphFormatting};
 
 pub(in crate::writer::core) struct FormattedNote {
     pub entry: FootnoteEntry,
+    pub paragraphs: Box<[(usize, ParagraphFormatting)]>,
     pub reference: MarkFormat,
     pub mark: MarkFormat,
     pub paragraph_end: MarkFormat,
@@ -14,12 +15,14 @@ pub(in crate::writer::core) struct FormattedNote {
 impl FormattedNote {
     fn new(
         entry: FootnoteEntry,
+        paragraphs: Vec<(usize, ParagraphFormatting)>,
         reference: MarkFormat,
         mark: MarkFormat,
         paragraph_end: MarkFormat,
     ) -> Self {
         Self {
             entry,
+            paragraphs: paragraphs.into_boxed_slice(),
             reference,
             mark,
             paragraph_end,
@@ -31,6 +34,7 @@ impl From<FootnoteEntry> for FormattedNote {
     fn from(entry: FootnoteEntry) -> Self {
         Self::new(
             entry,
+            Vec::new(),
             MarkFormat::default(),
             MarkFormat::default(),
             MarkFormat::default(),
@@ -40,27 +44,43 @@ impl From<FootnoteEntry> for FormattedNote {
 
 impl Builder {
     /// Add a footnote with separate formatting for the main text reference, note number and host paragraph end.
+    /// Each paragraph specifies its exclusive end in the run list and its formatting.
+    /// An empty list gives a single default paragraph.
     pub fn add_footnote_with_marks(
         &mut self,
         entry: FootnoteEntry,
+        paragraphs: Vec<(usize, ParagraphFormatting)>,
         reference: MarkFormat,
         mark: MarkFormat,
         paragraph_end: MarkFormat,
     ) {
-        self.footnotes
-            .push(FormattedNote::new(entry, reference, mark, paragraph_end));
+        self.footnotes.push(FormattedNote::new(
+            entry,
+            paragraphs,
+            reference,
+            mark,
+            paragraph_end,
+        ));
     }
 
     /// Add an endnote with separate formatting for the main text reference, note number and host paragraph end.
+    /// Each paragraph specifies its exclusive end in the run list and its formatting.
+    /// An empty list gives a single default paragraph.
     pub fn add_endnote_with_marks(
         &mut self,
         entry: FootnoteEntry,
+        paragraphs: Vec<(usize, ParagraphFormatting)>,
         reference: MarkFormat,
         mark: MarkFormat,
         paragraph_end: MarkFormat,
     ) {
-        self.endnotes
-            .push(FormattedNote::new(entry, reference, mark, paragraph_end));
+        self.endnotes.push(FormattedNote::new(
+            entry,
+            paragraphs,
+            reference,
+            mark,
+            paragraph_end,
+        ));
     }
 }
 

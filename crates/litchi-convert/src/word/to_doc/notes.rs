@@ -160,6 +160,7 @@ impl Writer<'_, '_, '_> {
         };
         let mut mark = None;
         let mut runs = Vec::new();
+        let mut ends = Vec::new();
         let story = match kind {
             NoteKind::Footnote => Story::Footnote,
             NoteKind::Endnote => Story::Endnote,
@@ -175,7 +176,9 @@ impl Writer<'_, '_, '_> {
             // The usual plain note has one body run after the number.
             // Emit that run directly, without building paragraph items first.
             if paragraphs.len() == 1
-                && self.mark_base(None, None).plain_paragraph
+                && let base = self.mark_base(None, None)
+                && base.plain_paragraph
+                && base.paragraph_slot.unwrap_or_default() == 0
                 && paragraph.props == Default::default()
                 && let [Inline::NoteMark { .. }, Inline::Text { text, props }] =
                     paragraph.inlines.as_slice()
@@ -193,12 +196,17 @@ impl Writer<'_, '_, '_> {
                 runs.push((text.clone(), format));
                 continue;
             }
-            let (paragraph_runs, _) = self.story_runs(paragraph, story, paragraph_index)?;
+            let (paragraph_runs, formatting) =
+                self.story_runs(paragraph, story, paragraph_index)?;
             if runs.is_empty() {
                 runs = paragraph_runs;
             } else {
                 runs.extend(paragraph_runs);
             }
+            if ends.is_empty() {
+                ends.reserve_exact(paragraphs.len());
+            }
+            ends.push((runs.len(), formatting));
         }
         let mark = mark.unwrap_or_default();
         let number = u16::try_from(index + 1).unwrap_or(u16::MAX);
@@ -206,10 +214,10 @@ impl Writer<'_, '_, '_> {
         match kind {
             NoteKind::Footnote => self
                 .builder
-                .add_footnote_with_marks(entry, reference, mark, end),
+                .add_footnote_with_marks(entry, ends, reference, mark, end),
             NoteKind::Endnote => self
                 .builder
-                .add_endnote_with_marks(entry, reference, mark, end),
+                .add_endnote_with_marks(entry, ends, reference, mark, end),
         }
         self.cp += 1;
         self.recorder.converted(Category::FootnotesEndnotes, 1);

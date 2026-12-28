@@ -195,19 +195,25 @@ impl Reader<'_, '_, '_> {
         // block ends. A note with a custom mark starts with that mark's text
         // rather than the automatic mark character, so the starts come from
         // the note tables, not from the story text.
-        let mut starts: Vec<(u32, usize)> = std::mem::take(&mut self.note_starts[kind.slot()])
+        let mut starts: Vec<_> = std::mem::take(&mut self.note_ranges[kind.slot()])
             .into_iter()
             .enumerate()
-            .filter_map(|(index, start)| start.map(|start| (start, index)))
-            .filter(|(_, index)| *index < expected)
+            .filter_map(|(index, range)| range.map(|(start, end)| (start, index, end)))
+            .filter(|(_, index, _)| *index < expected)
             .collect();
         starts.sort_unstable();
         let blocks = self.read_story_blocks(story, None, context)?;
         for (end, block) in blocks {
-            let after = starts.partition_point(|(start, _)| *start < end);
-            let Some(&(_, index)) = after.checked_sub(1).and_then(|last| starts.get(last)) else {
+            let after = starts.partition_point(|(start, ..)| *start < end);
+            let Some(&(_, index, limit)) = after.checked_sub(1).and_then(|last| starts.get(last))
+            else {
                 continue;
             };
+            // The extra story guard lies outside the final note. An empty
+            // paragraph inside its text range is part of the note.
+            if end > limit {
+                continue;
+            }
             let target = match kind {
                 NoteStory::Footnote => &mut self.model.footnotes[index].blocks,
                 NoteStory::Endnote => &mut self.model.endnotes[index].blocks,
@@ -215,7 +221,6 @@ impl Reader<'_, '_, '_> {
             };
             target.push(block);
         }
-        // The story's guard paragraph mark follows the last note.
         let notes: Vec<&mut Vec<Block>> = match kind {
             NoteStory::Footnote => self
                 .model
@@ -237,7 +242,6 @@ impl Reader<'_, '_, '_> {
                 .collect(),
         };
         for blocks in notes {
-            trim_trailing_empty(blocks);
             if blocks.is_empty() {
                 blocks.push(Block::Paragraph(Paragraph::default()));
             }

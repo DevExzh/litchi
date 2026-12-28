@@ -3,7 +3,7 @@ use crate::writer::core::{
     codec,
     model::{
         Builder, CharacterFormatting, NoteStoryData, ParagraphFormatting, TextStream, WriteError,
-        utf16_code_unit_len,
+        checked_text_fc, utf16_code_unit_len,
     },
 };
 use crate::writer::font_table::FontTableBuilder;
@@ -59,9 +59,10 @@ impl Builder {
         // PlcffndTxt: n story starts, one story terminator, and one ignored final CP.
         let mut txt_cps: Vec<u32> = vec![0];
 
+        let mut plain = [(0, ParagraphFormatting::default())];
         for (note, _) in &ordered {
             let entry = &note.entry;
-            let fc_para_start = text_fc_start + text_stream.text_len() as u32;
+            let fc_para_start = checked_text_fc(text_fc_start, text_stream.text_len())?;
 
             // 1) Auto-numbered reference mark U+0002 with fSpec=1 CHPX
             //    This is what Word displays as the footnote number in the note area.
@@ -71,47 +72,53 @@ impl Builder {
             let ref_grpprl = note.mark.encode(true, font_builder)?;
             chpx_entries.push((fc_ref, fc_ref_end, ref_grpprl));
 
-            // 2) Note body runs. A legacy plain entry remains one default run.
-            let mut text_chars = 0u32;
-            let mut append =
-                |text: &str, formatting: &CharacterFormatting| -> Result<(), WriteError> {
-                    let run_chars = utf16_code_unit_len(text)?;
-                    text_chars = text_chars.checked_add(run_chars).ok_or_else(|| {
-                        WriteError::InvalidData("DOC footnote run CP range overflows".to_string())
-                    })?;
-                    let start = text_fc_start + text_stream.text_len() as u32;
-                    text_stream.push_utf16le(text, run_chars);
-                    chpx_entries.push((
-                        start,
-                        start + run_chars * 2,
-                        codec::build_chpx_grpprl(formatting, font_builder)?,
-                    ));
-                    Ok(())
-                };
-            if entry.runs.is_empty() {
-                append(&entry.text, &CharacterFormatting::default())?;
+            // Each paragraph has its own PAPX and end mark. The piece and
+            // note text PLCF span all paragraphs up to the next citation.
+            let mut start = fc_para_start;
+            let paragraphs = if note.paragraphs.is_empty() {
+                plain[0].0 = entry.runs.len();
+                &plain[..]
             } else {
-                for (text, formatting) in &entry.runs {
-                    append(text, formatting)?;
+                &note.paragraphs
+            };
+            let mut first = 0;
+            for (end, format) in paragraphs {
+                let runs = entry.runs.get(first..*end).ok_or_else(invalid_paragraphs)?;
+                let mut append =
+                    |text: &str, formatting: &CharacterFormatting| -> Result<(), WriteError> {
+                        let run_chars = utf16_code_unit_len(text)?;
+                        let fc = checked_text_fc(text_fc_start, text_stream.text_len())?;
+                        text_stream.push_utf16le(text, run_chars);
+                        chpx_entries.push((
+                            fc,
+                            checked_text_fc(text_fc_start, text_stream.text_len())?,
+                            codec::build_chpx_grpprl(formatting, font_builder)?,
+                        ));
+                        Ok(())
+                    };
+                if entry.runs.is_empty() && note.paragraphs.is_empty() {
+                    append(&entry.text, &CharacterFormatting::default())?;
+                } else {
+                    for (text, formatting) in runs {
+                        append(text, formatting)?;
+                    }
                 }
+                text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
+                let limit = checked_text_fc(text_fc_start, text_stream.text_len())?;
+                if runs.is_empty() && !note.paragraphs.is_empty() {
+                    // Never extend the automatic number into an empty paragraph.
+                    chpx_entries.push((limit - 2, limit, Vec::new()));
+                } else if let Some(last) = chpx_entries.last_mut() {
+                    last.1 = limit;
+                }
+                papx_entries.push((start, limit, codec::build_papx_grpprl(format)));
+                start = limit;
+                first = *end;
             }
-
-            // 3) Paragraph mark (chEop 0x0D) — extends last CHPX
-            text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
-            if let Some(last) = chpx_entries.last_mut() {
-                last.1 += 2;
+            if first != entry.runs.len() {
+                return Err(invalid_paragraphs());
             }
-            let fc_para_end = text_fc_start + text_stream.text_len() as u32;
-
-            // PAPX for this note paragraph
-            papx_entries.push((
-                fc_para_start,
-                fc_para_end,
-                codec::build_papx_grpprl(&ParagraphFormatting::default()),
-            ));
-
-            // Piece: 1 (auto-ref) + text_chars + 1 (para mark)
-            let total_chars = 1 + text_chars + 1;
+            let total_chars = (start - fc_para_start) / 2;
             pieces.push(Piece::new(
                 *current_cp_total,
                 *current_cp_total + total_chars,
@@ -129,7 +136,7 @@ impl Builder {
         // This is an EXTRA paragraph mark beyond the last footnote's own \r.
         // LibreOffice and POI both write this guard.
         {
-            let fc_guard = text_fc_start + text_stream.text_len() as u32;
+            let fc_guard = checked_text_fc(text_fc_start, text_stream.text_len())?;
             text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
             let fc_guard_end = fc_guard + 2;
             chpx_entries.push((fc_guard, fc_guard_end, Vec::new()));
@@ -172,4 +179,8 @@ impl Builder {
 
         Ok(Some((plcf_ref, plcf_txt, note_cp)))
     }
+}
+
+fn invalid_paragraphs() -> WriteError {
+    WriteError::InvalidData("DOC note paragraphs must cover the runs in order".to_string())
 }

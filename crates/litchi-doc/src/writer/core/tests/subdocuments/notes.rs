@@ -22,7 +22,10 @@ fn test_endnotes() {
 fn note_entries_keep_compact_mark_values() {
     let mut writer = Builder::new();
     writer.add_footnote(FootnoteEntry::new(1, "one", 1));
-    assert!(size_of_val(&writer.footnotes[0]) <= size_of::<FootnoteEntry>() + 3 * 24);
+    assert!(
+        size_of_val(&writer.footnotes[0])
+            <= size_of::<FootnoteEntry>() + 3 * 24 + 2 * size_of::<usize>()
+    );
 }
 
 #[test]
