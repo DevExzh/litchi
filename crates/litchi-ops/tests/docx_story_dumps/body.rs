@@ -275,3 +275,25 @@ fn standalone_move_cannot_use_a_repeated_nested_partner() {
         "reference",
     );
 }
+
+#[test]
+fn a_rejected_extra_does_not_hide_other_optional_blocks() {
+    let file = body(
+        r#"<w:p><w:bookmarkStart w:id="7" w:name="Here"/><w:bookmarkEnd w:id="7"/></w:p>
+        <w:p><w:smartTag w:uri="u" w:element="city"><w:r><w:t>Oslo</w:t></w:r></w:smartTag></w:p>
+        <w:p><w:ins w:id="9" w:author="A"><w:r><w:entryMacro w:val="bad"/></w:r></w:ins></w:p>
+        <w:p><w:del w:id="10" w:author="B"><w:r><w:delText>deleted</w:delText></w:r></w:del></w:p>"#,
+    );
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("tracked changes"))
+    );
+    both(&file, |s| {
+        assert!(s.contains("bookmarkStart"));
+        assert!(s.contains("<w:smartTag "));
+        assert!(s.contains("<w:delText>deleted</w:delText>"));
+        assert!(!s.contains("entryMacro"));
+    });
+}

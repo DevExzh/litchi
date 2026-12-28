@@ -4,7 +4,7 @@ use super::{Losses, REVISION, Stories, anchors, count};
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// Source and destination ranges have distinct IDs in each direction.
+/// A source and a destination can use the same numeric ID.
 type Id = (bool, i64);
 
 #[derive(Default)]
@@ -17,6 +17,12 @@ const START: u8 = 1;
 const END: u8 = 2;
 const PAIR: u8 = START | END;
 const BROKEN: u8 = 4;
+
+impl Moves {
+    pub(super) fn is_empty(&self) -> bool {
+        self.markers.is_empty()
+    }
+}
 
 impl Stories {
     pub(in crate::format::docx::stories) fn boundary(
@@ -67,11 +73,7 @@ impl Stories {
                 kept.push_str(&xml[copied..]);
                 self.bytes -= xml.len() - kept.len();
                 let block = body.get(litchi_core::Position::new(position));
-                let unit = match block.as_ref().map(|b| b.kind()) {
-                    Some(litchi_docx::BlockKind::Paragraph) => "p",
-                    Some(litchi_docx::BlockKind::Table) => "tbl",
-                    _ => "block",
-                };
+                let unit = block.as_ref().map_or("block", |b| super::unit(b.kind()));
                 let ordinal = block.map_or(1, |b| b.ordinal().get() + 1);
                 count(
                     &mut losses.omitted[REVISION.trailing_zeros() as usize],
@@ -82,7 +84,8 @@ impl Stories {
                 // goes back to the normal commands at its original position.
                 if kept.is_empty()
                     || (unit == "p"
-                        && anchors(kept.as_bytes(), &mut Losses::default(), unit, ordinal) == 0)
+                        && anchors(kept.as_bytes(), &mut Losses::default(), unit, ordinal) == 0
+                        && !super::super::canvas::may_hold(kept.as_bytes()))
                 {
                     self.bytes -= key.len() + kept.len();
                     return false;
