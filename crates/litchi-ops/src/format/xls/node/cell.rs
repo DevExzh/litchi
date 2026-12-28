@@ -68,16 +68,7 @@ impl<'a> CellProps<'a> {
 
     pub(crate) fn dump_content(&self) -> (Option<String>, Option<String>, Option<&'static str>) {
         let kind = self.get(CellKey::Type).map(|v| v.to_string());
-        // A future function on an array belongs to the whole range.
-        // Replaying it independently in each member changes the values.
-        // Keep the individual caches and the sheet's array warning.
-        let formula = self
-            .get(CellKey::Formula)
-            .map(|v| v.to_string())
-            .filter(|formula| {
-                !matches!(self.state, CellState::Stored(cell) if cell.array)
-                    || !has_future_call(formula)
-            });
+        let formula = self.get(CellKey::Formula).map(|v| v.to_string());
         let builtin = match self.get(CellKey::NumFmtId) {
             Some(Value::Int(id)) if self.get(CellKey::NumberFormat).is_none() => {
                 litchi_sheet::number_format::builtin(id as u32)
@@ -219,17 +210,4 @@ impl<'a> CellProps<'a> {
             key => style::value(self.style.as_ref()?, key),
         }
     }
-}
-
-fn has_future_call(formula: &str) -> bool {
-    use litchi_sheet::formula::{Expr, Function, functions, text};
-    let mut future = false;
-    if let Ok(expr) = text::parse(formula) {
-        expr.walk(&mut |node| {
-            if let Expr::Call(Function::Named(name), _) = node {
-                future |= functions::biff12_by_name(name).is_none_or(|(index, ..)| index >= 480);
-            }
-        });
-    }
-    future
 }

@@ -1,8 +1,8 @@
 //! Excel workbook links shared by authored and replayed formulas.
 
-use super::property;
-
-use litchi_ops::{Code, File, Key, open_bytes, props};
+use super::{property, text};
+use litchi_core::FileFormat;
+use litchi_ops::{BatchMode, Code, File, Key, create, open_bytes, props};
 use litchi_xls::writer::book::{self, Book, Cell, DefinedName, Formula, NameScope, Sheet, Value};
 
 fn set(file: &File, formula: &str) -> litchi_ops::Result<File> {
@@ -127,4 +127,48 @@ fn qualified_workbook_name_falls_back_only_on_existing_tabs() {
         Some("Rate+1")
     );
     assert!(set(&source, "Missing!Rate+1").is_err());
+}
+
+fn replay(formula: &str, cache: f64, expected: bool) {
+    for format in [false, true] {
+        let mut file = fixture(Some(formula), cache);
+        if format {
+            file = file
+                .set("/Sum/A1", props! {Key::wire("font.bold")=>true})
+                .unwrap();
+        }
+        let dump = file.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            let cell = replay.file();
+            assert_eq!(
+                property(cell, "/Sum/A1", "formula").is_some(),
+                expected,
+                "{formula}"
+            );
+            if !expected {
+                assert_eq!(text(cell, "/Sum/A1"), cache.to_string(), "{formula}");
+            }
+            if format {
+                assert_eq!(
+                    property(cell, "/Sum/A1", "font.bold").as_deref(),
+                    Some("true")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn dump_binds_later_tabs_before_replaying_formulas() {
+    replay("SUMIFS(Data!B1:B3,Data!A1:A3,2)", 20.0, true);
+}
+
+#[test]
+fn dump_keeps_caches_and_formats_for_unwritable_formulas() {
+    replay("IFERROR(Chain,0)", 6.0, false);
+    replay("IFERROR(SUM({1,2}),3)", 3.0, false);
 }

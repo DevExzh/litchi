@@ -4,7 +4,7 @@
 use super::{Globals, names, read, stream, u16_at};
 use crate::error::{Error, Result};
 use crate::formula_expr::{EncodeContext, NameToken, same_sheet};
-use litchi_sheet::formula::{Function, NameRef, SheetScope};
+use litchi_sheet::formula::{Expr, Function, NameRef, SheetScope};
 use litchi_sheet::names::{NameScope, NameTable};
 use std::sync::Arc;
 
@@ -93,40 +93,56 @@ pub(crate) struct CellLinks {
     error: Option<String>,
     missing_sheet: Option<String>,
     undo: bool,
+    required: Option<Vec<usize>>,
 }
 
 impl CellLinks {
+    fn new(source: Catalog) -> Self {
+        Self {
+            source: Arc::new(source),
+            sheet: 0,
+            future: Vec::new(),
+            add_ins: Vec::new(),
+            books: Vec::new(),
+            xti: Vec::new(),
+            error: None,
+            missing_sheet: None,
+            undo: false,
+            required: None,
+        }
+    }
+
     pub(crate) fn compile(
         current: Option<&Self>,
         bytes: &[u8],
         sheet: usize,
-        formula: litchi_sheet::formula::Expr,
-    ) -> Result<(Vec<u8>, Box<Self>)> {
-        let mut links = match current {
-            Some(links) => links.clone(),
-            None => Self {
-                source: Arc::new(Catalog::read(bytes)?),
-                sheet,
-                future: vec![],
-                add_ins: vec![],
-                books: vec![],
-                xti: vec![],
-                error: None,
-                missing_sheet: None,
-                undo: false,
+        expression: &str,
+    ) -> Result<(Vec<u8>, Option<Box<Self>>)> {
+        match parse_cell(expression)? {
+            CellFormula::Standalone(tokens) => Ok((tokens, None)),
+            CellFormula::Linked(formula) => {
+                let mut links = match current {
+                    Some(links) => links.clone(),
+                    None => Self::new(Catalog::read(bytes)?),
+                };
+                let tokens = links.encode(sheet, formula)?;
+                Ok((tokens, Some(Box::new(links))))
             },
-        };
-        links.sheet = sheet;
-        let result = same_sheet::compile_linked(formula, &mut links);
-        if let Some(tab) = links.missing_sheet.take() {
+        }
+    }
+
+    fn encode(&mut self, sheet: usize, formula: Expr) -> Result<Vec<u8>> {
+        self.sheet = sheet;
+        let result = same_sheet::compile_linked(formula, self);
+        if let Some(tab) = self.missing_sheet.take() {
             return Err(Error::InvalidFormula(format!(
                 "unknown XLS worksheet '{tab}'"
             )));
         }
-        if let Some(reason) = links.error.take() {
+        if let Some(reason) = self.error.take() {
             return Err(Error::UnsupportedFeature(reason));
         }
-        Ok((result?, Box::new(links)))
+        result
     }
 
     fn book(&mut self, kind: u16) -> usize {
@@ -261,6 +277,7 @@ impl CellLinks {
             error: None,
             missing_sheet: None,
             undo,
+            required: None,
         }))
     }
 
@@ -436,6 +453,9 @@ impl EncodeContext for CellLinks {
             self.error = Some(format!("unknown XLS defined name '{}'", name.name));
             return None;
         };
+        if let Some(required) = &mut self.required {
+            required.push(binding.ordinal);
+        }
         let ordinal = u16::try_from(binding.ordinal + 1).ok()?;
         if binding.scope != NameScope::Workbook && matches!(name.scope, SheetScope::Sheet(_)) {
             self.name_x(INTERNAL, ordinal)
@@ -475,5 +495,86 @@ impl EncodeContext for CellLinks {
             };
             Some(NameToken::Name(ordinal))
         }
+    }
+}
+
+enum CellFormula {
+    Standalone(Vec<u8>),
+    Linked(Expr),
+}
+
+fn parse_cell(expression: &str) -> Result<CellFormula> {
+    let expr = crate::writer::FormulaTokenizer::compile_edit(expression)?;
+    match same_sheet::standalone(&expr, None) {
+        Ok(tokens)
+            if tokens.is_empty() || tokens.len() > crate::cell_values::MAX_FORMULA_TOKEN_BYTES =>
+        {
+            Err(Error::InvalidFormula(
+                "the formula token length exceeds the BIFF8 record limit".into(),
+            ))
+        },
+        Ok(tokens) => Ok(CellFormula::Standalone(tokens)),
+        Err(_) => Ok(CellFormula::Linked(expr)),
+    }
+}
+
+/// Checks formulas against a fresh workbook's sheet and name directories.
+/// Only declarations accepted by the caller can be used in a cell.
+pub struct FormulaReplay(CellLinks);
+
+impl FormulaReplay {
+    /// The original order determines the indices passed to the name check.
+    pub fn new(tabs: &[crate::SheetMetadata], names: &[crate::DefinedName]) -> Self {
+        let mut source = Catalog::default();
+        source
+            .tabs
+            .extend(tabs.iter().map(|tab| tab.name().to_owned()));
+        for (i, name) in names.iter().enumerate() {
+            source.names.push_binding(name.binding(i));
+        }
+        let mut links = CellLinks::new(source);
+        links.required = Some(Vec::new());
+        Self(links)
+    }
+
+    /// Check whether a formula can be set independently at the given tab.
+    /// On failure, the caller can retain the cached result instead.
+    pub fn accepts(
+        &mut self,
+        sheet: usize,
+        formula: &str,
+        cell: &crate::Cell,
+        available: &mut dyn FnMut(usize) -> bool,
+    ) -> bool {
+        let expr = match parse_cell(formula) {
+            Ok(CellFormula::Standalone(_)) => return true,
+            Ok(CellFormula::Linked(expr)) if !cell.is_array_formula() => expr,
+            _ => return false,
+        };
+        let links = &mut self.0;
+        let lengths = (
+            links.future.len(),
+            links.add_ins.len(),
+            links.books.len(),
+            links.xti.len(),
+        );
+        if let Some(required) = &mut links.required {
+            required.clear();
+        }
+        if links.encode(sheet, expr).is_ok()
+            && links.required.iter().flatten().copied().all(available)
+        {
+            return true;
+        }
+        links.future.truncate(lengths.0);
+        links.add_ins.truncate(lengths.1);
+        links.books.truncate(lengths.2);
+        links.xti.truncate(lengths.3);
+        false
+    }
+
+    /// Whether a reference needs the sheet catalog before the cells.
+    pub fn references_sheets(&self) -> bool {
+        self.0.xti.iter().any(|entry| entry[1] != 0xfffe)
     }
 }
