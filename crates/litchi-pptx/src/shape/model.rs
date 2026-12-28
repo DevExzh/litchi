@@ -90,7 +90,7 @@ pub struct Bounds {
 
 impl Bounds {
     #[inline]
-    pub(super) const fn new(x: i64, y: i64, width: i64, height: i64) -> Self {
+    pub(crate) const fn new(x: i64, y: i64, width: i64, height: i64) -> Self {
         Self {
             x,
             y,
