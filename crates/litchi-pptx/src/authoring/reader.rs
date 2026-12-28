@@ -813,7 +813,6 @@ impl Reader<'_> {
             }
             return Ok(None);
         }
-        let ordinal = self.next_shape;
         self.next_shape += 1;
         let nv = element
             .children
@@ -895,7 +894,7 @@ impl Reader<'_> {
                             if let Some(props) = c_nv_pr {
                                 self.click_details(owner, props, None, location, site);
                             }
-                            self.next_shape = ordinal;
+                            self.omit_drawing(location);
                             return Ok(None);
                         },
                     }
@@ -936,7 +935,7 @@ impl Reader<'_> {
             },
             "graphicFrame" => {
                 let Some(frame) = self.graphic_frame(element, owner, location, id, context)? else {
-                    self.next_shape = ordinal;
+                    self.omit_drawing(location);
                     if let Some(props) = c_nv_pr {
                         self.click_details(owner, props, None, location, site);
                     }

@@ -19,8 +19,13 @@ pub(super) fn linked(body: &TextBody) -> bool {
 
 impl Writer<'_, '_, '_> {
     pub(super) fn drawing_location(&mut self, container: super::ShapeContainer) -> Location {
-        let index = self.next_shape;
-        self.next_shape += 1;
+        let index = match container {
+            super::ShapeContainer::Slide(slide) => {
+                self.navigation.next_drawing(slide, self.next_shape)
+            },
+            _ => self.next_shape,
+        };
+        self.next_shape = index + 1;
         Location::Shape { container, index }
     }
 

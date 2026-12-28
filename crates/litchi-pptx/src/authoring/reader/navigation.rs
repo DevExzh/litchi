@@ -18,9 +18,20 @@ pub struct DrawingActions {
     pub source_slides: Vec<usize>,
     /// Omitted custom show members, independent of the actions that start a show.
     pub omitted_members: Vec<String>,
+    // (source slide, source drawing), in the order the reader encountered them.
+    omitted: Vec<(usize, usize)>,
 }
 
 impl DrawingActions {
+    /// Source position of the next retained drawing, starting at `index`.
+    #[must_use]
+    pub fn next_drawing(&self, slide: usize, mut index: usize) -> usize {
+        while self.omitted.binary_search(&(slide, index)).is_ok() {
+            index += 1;
+        }
+        index
+    }
+
     fn omitted_member(&mut self, show: &str, member: &str) {
         self.omitted_members
             .push(format!("custom show {show} omitted {member}"));
@@ -48,6 +59,17 @@ impl Element {
 }
 
 impl Reader<'_> {
+    pub(super) fn omit_drawing(&mut self, location: Location) {
+        if let Location::Shape {
+            container: Container::Slide(slide),
+            index,
+        } = location
+            && let Some(actions) = self.actions.as_deref_mut()
+        {
+            actions.omitted.push((slide, index));
+        }
+    }
+
     pub(super) fn slide_part(&self, owner: &PackURI, slide: &Element) -> Option<PackURI> {
         let (target, external, kind) = self.target(owner, slide.attr("r:id")?)?;
         if external || crate::hyperlinks::external_mode(&kind) != Some(false) {
@@ -159,6 +181,11 @@ impl Reader<'_> {
         next: &mut usize,
     ) {
         for shape in shapes {
+            if let Container::Slide(slide) = container
+                && let Some(actions) = self.actions.as_deref()
+            {
+                *next = actions.next_drawing(slide, *next);
+            }
             let location = Location::Shape {
                 container,
                 index: *next,

@@ -535,3 +535,24 @@ fn implicit_merge_continuations_have_no_published_action() {
         );
     }
 }
+
+#[test]
+fn omitted_picture_does_not_move_warnings_or_tips() {
+    use litchi_convert::{Location, ShapeContainer};
+    let ppt = binary("photos-bad");
+    let losses: Vec<_> = ppt.report.findings_in(Category::Hyperlinks).collect();
+    assert_eq!(losses.len(), 2);
+    for (index, loss) in losses.iter().enumerate() {
+        assert_eq!(
+            loss.location,
+            Location::Shape {
+                container: ShapeContainer::Slide(0),
+                index
+            }
+        );
+    }
+    let (_, actions) = reopen(&ppt.output);
+    for (i, tip) in [(0, "photo"), (1, "jump")] {
+        assert_eq!(actions.screen_tips[&authoring::ClickSite::shape(0, i)], tip);
+    }
+}

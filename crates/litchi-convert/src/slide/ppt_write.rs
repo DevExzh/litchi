@@ -47,6 +47,7 @@ pub(crate) fn write(
     let deck = &source.deck;
     let width = i32::try_from(deck.width).unwrap_or(i32::MAX);
     let height = i32::try_from(deck.height).unwrap_or(i32::MAX);
+    let tips = std::mem::take(&mut source.actions.screen_tips);
     let mut writer = Writer {
         deck,
         recorder,
@@ -54,9 +55,9 @@ pub(crate) fn write(
         fonts: HashMap::new(),
         pictures: HashMap::new(),
         next_shape: 0,
-        source_slides: &source.actions.source_slides,
+        navigation: &source.actions,
         output_slide: 0,
-        tips: source.actions.screen_tips,
+        tips,
         sounds: sounds::Sounds::new(&mut source.media),
     };
     writer.builder.use_slide_ids_for_hyperlinks();
@@ -310,7 +311,7 @@ struct Writer<'d, 'r, 'o> {
     builder: Builder,
     fonts: HashMap<String, u16>,
     next_shape: usize,
-    source_slides: &'d [usize],
+    navigation: &'d super::model::DrawingActions,
     output_slide: usize,
     tips: HashMap<ClickSite, String>,
     sounds: sounds::Sounds<'d>,
@@ -573,7 +574,12 @@ impl Writer<'_, '_, '_> {
             let mut targets = HashMap::new();
             self.next_shape = 0;
             self.output_slide = index;
-            let source = self.source_slides.get(index).copied().unwrap_or(index);
+            let source = self
+                .navigation
+                .source_slides
+                .get(index)
+                .copied()
+                .unwrap_or(index);
             for shape in &slide.shapes {
                 let location = self.drawing_location(ShapeContainer::Slide(source));
                 let before = self
