@@ -69,6 +69,15 @@ pub(super) fn apply_item(
         }
         .with_matched(edit.take_matched())
     };
+    #[cfg(feature = "ppt")]
+    if result.changed && !edit.animation_warnings(None).is_empty() {
+        let mut warnings = result.warnings.into_vec();
+        warnings.extend(animations(edit, index, false));
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
     #[cfg(feature = "xlsx")]
     if result.changed
         && edit.skipped_sort_anchors()
@@ -104,6 +113,21 @@ pub(super) fn apply_item(
         });
     }
     Ok(result)
+}
+
+#[cfg(feature = "ppt")]
+pub(super) fn animations(
+    edit: &Edit,
+    index: usize,
+    joined: bool,
+) -> impl Iterator<Item = Error> + '_ {
+    edit.animation_warnings(joined.then_some(index))
+        .iter()
+        .map(move |text| {
+            Error::new(Code::UnsupportedElement, text.clone())
+                .with_format(litchi_core::FileFormat::Ppt)
+                .with_item(index)
+        })
 }
 
 // Direct Writer text replacement reports a structural refusal. In warning
@@ -154,6 +178,10 @@ pub(super) fn retry_join(
                 },
             }
         };
+        #[cfg(feature = "ppt")]
+        if changed {
+            warnings.extend(animations(edit, index, true));
+        }
         return Ok(Some(Applied {
             path: None,
             changed,

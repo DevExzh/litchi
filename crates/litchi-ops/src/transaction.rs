@@ -318,9 +318,9 @@ enum RunState {
     Rtf(crate::format::rtf::write::coalesce::Run),
     #[cfg(feature = "rtf")]
     RtfAppends(Box<crate::format::rtf::write::append::Appends>),
-    /// Direct RTF picture removals published as one native removal.
+    /// Compatible RTF removals published as one native edit.
     #[cfg(feature = "rtf")]
-    RtfPictures(crate::format::rtf::write::removal::PictureRun),
+    RtfRemovals(crate::format::rtf::write::removal::Removals),
     #[cfg(feature = "odt")]
     Odt(crate::format::odt::write::coalesce::Run),
     #[cfg(feature = "xlsx")]
@@ -448,7 +448,7 @@ impl RunState {
                     .and_then(|(base, commit)| wrap_rtf(&base, commit, ())),
             ),
             #[cfg(feature = "rtf")]
-            Self::RtfPictures(run) => published(
+            Self::RtfRemovals(run) => published(
                 run.first_index(),
                 run.commit(_limits)
                     .and_then(|(base, commit)| wrap_rtf(&base, commit, ())),
@@ -620,9 +620,6 @@ pub struct Edit {
     /// A v2 batch starting from the canonical blank DOC can register fonts.
     #[cfg(feature = "doc")]
     pub(crate) doc_replay: bool,
-    /// Missing ODP connector sites in a dump mean automatic attachment.
-    #[cfg(feature = "odp")]
-    pub(crate) odp_replay: bool,
     /// Runs from a dump are independent even after a publication barrier.
     #[cfg(feature = "rtf")]
     pub(crate) rtf_replay: bool,
@@ -768,8 +765,6 @@ impl File {
                 rtf_replay: false,
                 #[cfg(feature = "odt")]
                 odt_replay: false,
-                #[cfg(feature = "odp")]
-                odp_replay: false,
                 steps: Steps::default(),
                 limits,
                 failure: None,
@@ -1281,7 +1276,6 @@ impl Edit {
                     _parent.into_path()?,
                     _node.into_node()?,
                     &operation_limits,
-                    false,
                 )?;
                 wrap_odp(handle, commit, path)
             },
@@ -1330,8 +1324,6 @@ impl Edit {
         );
         #[cfg(feature = "rtf")]
         let replay = self.rtf_replay;
-        #[cfg(feature = "odp")]
-        let odp_replay = self.odp_replay;
         self.execute(|file| match file {
             #[cfg(feature = "docx")]
             File::Docx(handle) => {
@@ -1454,13 +1446,22 @@ impl Edit {
                     _parent.into_path()?,
                     _node.into_node()?,
                     &operation_limits,
-                    odp_replay,
                 )?;
                 wrap_odp(handle, commit, path)
             },
             #[allow(unreachable_patterns)]
             _ => Err(pending()),
         })
+    }
+
+    #[cfg(feature = "rtf")]
+    pub(crate) fn rtf_appends(
+        &mut self,
+    ) -> Option<&mut crate::format::rtf::write::append::Appends> {
+        match &mut self.pending {
+            RunState::RtfAppends(run) => Some(run),
+            _ => None,
+        }
     }
 
     /// Add a command item through a format's coalescing path when one exists.
@@ -1511,10 +1512,10 @@ impl Edit {
             let parent = parent.into_path()?;
             let node = node.into_node()?;
             let path = if let RunState::Odp(run) = &mut self.pending {
-                run.append(&parent, &node, &self.limits, _item, self.odp_replay)
+                run.append(&parent, &node, &self.limits, _item)
             } else {
                 let mut run = crate::format::odp::write::coalesce::Run::new(handle);
-                let path = run.append(&parent, &node, &self.limits, _item, self.odp_replay);
+                let path = run.append(&parent, &node, &self.limits, _item);
                 if path.is_some() {
                     self.begin(RunState::Odp(run))?;
                 }
@@ -1998,47 +1999,42 @@ impl Edit {
         }
         #[cfg(feature = "rtf")]
         if matches!(self.current, File::Rtf(_)) {
-            return self.coalesce_rtf_picture_removal(target, index);
+            return self.coalesce_rtf_removal(target, index);
         }
         let _ = (target, index);
         Ok(None)
     }
 
-    /// Stages a direct RTF picture removal (`/body/p[N]/picture[M]`) in the
-    /// pending picture run, so consecutive removals publish one native
-    /// removal. Any other target closes the run and takes the ordinary
-    /// path.
+    /// Stage consecutive RTF removals whose original indices are known.
     #[cfg(feature = "rtf")]
-    fn coalesce_rtf_picture_removal(
+    fn coalesce_rtf_removal(
         &mut self,
         target: &crate::TargetArg<'_>,
         index: usize,
     ) -> Result<Option<bool>> {
-        use crate::format::rtf::write::removal::PictureRun;
-        self.publish_unless(|run| matches!(run, RunState::RtfPictures(run) if !run.is_full()))?;
-        // The published additions and removals renumber the pictures.
+        use crate::format::rtf::write::removal::Removals;
+        self.publish_unless(|run| matches!(run, RunState::RtfRemovals(run) if !run.is_full()))?;
         let File::Rtf(handle) = &self.current else {
             return Err(pending());
         };
         let planned = match &self.pending {
-            RunState::RtfPictures(run) => run.plan(target),
-            _ => PictureRun::new(handle).plan(target),
+            RunState::RtfRemovals(run) => run.plan(target, &self.limits),
+            _ => Removals::new(handle).plan(target, &self.limits),
         };
-        let Some(picture) = planned else {
-            // Not a remaining direct picture: publish the staged removals so
-            // the ordinary path resolves against the current candidate.
+        let Some(removal) = planned else {
+            // Resolve other paths against the published candidate.
             self.flush_pending()?;
             return Ok(None);
         };
         match &mut self.pending {
-            RunState::RtfPictures(run) => run.stage(picture, index),
+            RunState::RtfRemovals(run) => run.stage(removal, index),
             _ => {
                 let File::Rtf(current) = &self.current else {
                     return Err(pending());
                 };
-                let mut run = PictureRun::new(current);
-                run.stage(picture, index);
-                self.begin(RunState::RtfPictures(run))?;
+                let mut run = Removals::new(current);
+                run.stage(removal, index);
+                self.begin(RunState::RtfRemovals(run))?;
             },
         }
         self.operations += 1;
@@ -3310,10 +3306,17 @@ impl Edit {
                 RunState::PptShapes(run) => run.shape_plan(_target, _props, &self.limits),
                 _ => handle.shape_plan(_target, _props, &self.limits),
             };
-            if planned.is_err() {
+            let planned = if planned.is_err() {
                 // Preserve an earlier deferred native failure's wire index.
                 self.flush_pending()?;
-            }
+                // The run can have changed the text that this command replaces.
+                let File::Ppt(handle) = &self.current else {
+                    return Err(pending());
+                };
+                handle.shape_plan(_target, _props, &self.limits)
+            } else {
+                planned
+            };
             let Some(mut plan) = planned? else {
                 return Ok(None);
             };
@@ -4843,7 +4846,7 @@ mod tests {
     #[test]
     fn a_pending_run_is_never_replaced() {
         use super::RunState;
-        use crate::format::rtf::write::removal::PictureRun;
+        use crate::format::rtf::write::removal::Removals;
         let source = crate::open_bytes(br"{\rtf1\ansi\pard A\par}".to_vec()).unwrap();
         let File::Rtf(rtf) = &source else {
             unreachable!("an RTF document")
@@ -4851,10 +4854,8 @@ mod tests {
         let mut seen = None;
         let error = source
             .edit(|edit| {
-                edit.begin(RunState::RtfPictures(PictureRun::new(rtf)))?;
-                seen = edit
-                    .begin(RunState::RtfPictures(PictureRun::new(rtf)))
-                    .err();
+                edit.begin(RunState::RtfRemovals(Removals::new(rtf)))?;
+                seen = edit.begin(RunState::RtfRemovals(Removals::new(rtf))).err();
                 // Even a caller that ignores the error cannot commit.
                 Ok(())
             })

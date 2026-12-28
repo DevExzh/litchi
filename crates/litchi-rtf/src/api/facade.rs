@@ -11,6 +11,7 @@ struct Inner {
     model: Tree<'static>,
     options: OpenOptions,
     text: OnceLock<Box<str>>,
+    paragraphs: OnceLock<super::story::Index>,
     /// The package whose header tables this one refers to.
     tables: Option<Package>,
 }
@@ -238,6 +239,10 @@ impl Package {
         Ok(Self::assemble(model, options, Some(base.clone())))
     }
 
+    pub(crate) fn borrows_tables(&self) -> bool {
+        self.inner.tables.is_some()
+    }
+
     /// The model with the header tables.
     fn tables_model(&self) -> &Tree<'static> {
         let tables = self.inner.tables.as_ref();
@@ -254,6 +259,7 @@ impl Package {
                 model,
                 options,
                 text: OnceLock::new(),
+                paragraphs: OnceLock::new(),
                 tables,
             }),
         }
@@ -338,6 +344,14 @@ impl Package {
             self.fonts(),
             self.colors(),
         )
+    }
+
+    /// Look up a paragraph by zero-based position, indexing repeated lookups
+    /// on long stories. Use [`Story::paragraphs`](crate::text::Story::paragraphs)
+    /// to visit a story only once.
+    #[must_use]
+    pub fn paragraph_at(&self, position: usize) -> Option<crate::text::Paragraph<'_>> {
+        super::story::Index::get(&self.inner.paragraphs, self.body(), position)
     }
 
     /// Borrow the document font resources.
@@ -696,7 +710,10 @@ impl Package {
     /// replacement is provided by [`Self::save`].
     ///
     /// # Errors
-    /// Returns an error when writing to the underlying output fails.
+    /// Returns a sink error or [`io::ErrorKind::InvalidInput`] for a story
+    /// view that borrows the document's tables. Use
+    /// [`StoryPlaces::document`](crate::edit::StoryPlaces::document) to
+    /// obtain a self-contained package for serialization.
     pub fn write_to(&self, output: impl Write) -> io::Result<()> {
         let mut writer = crate::write::Writer::new(output);
         writer.write(self)?;
@@ -706,7 +723,10 @@ impl Package {
     /// Serialize this snapshot to a newly allocated byte buffer.
     ///
     /// # Errors
-    /// Returns an error when writing to the underlying output fails.
+    /// Returns a sink error or [`io::ErrorKind::InvalidInput`] for a story
+    /// view that borrows the document's tables. Use
+    /// [`StoryPlaces::document`](crate::edit::StoryPlaces::document) to
+    /// obtain a self-contained package for serialization.
     pub fn to_bytes(&self) -> io::Result<Vec<u8>> {
         let mut output = Vec::new();
         self.write_to(&mut output)?;

@@ -292,6 +292,10 @@
         {
           "element": "tab",
           "pathSegment": "tab"
+        },
+        {
+          "element": "break",
+          "pathSegment": "break"
         }
       ],
       "properties": {
@@ -369,14 +373,14 @@
         },
         "numId": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "numLevel": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "outlineLvl": {
@@ -495,6 +499,30 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "listStyle": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "numFmt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "rtl": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         },
         "font": {
           "type": "string",
@@ -1191,13 +1219,13 @@
             "center",
             "right"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "indent": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1832,7 +1860,7 @@
       "element": "footnote",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1846,7 +1874,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1864,18 +1892,18 @@
             "center",
             "justify"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "bold": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "color": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "color"
@@ -1886,24 +1914,24 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "italic": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "size": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "font-size"
@@ -1931,9 +1959,45 @@
             "heavyWave",
             "doubleWave"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1949,7 +2013,7 @@
       "element": "endnote",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1963,7 +2027,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1981,18 +2045,18 @@
             "center",
             "justify"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "bold": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "color": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "color"
@@ -2003,24 +2067,24 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "string"
         },
         "italic": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "bool"
         },
         "size": {
-          "add": false,
+          "add": true,
           "get": true,
           "set": true,
           "type": "font-size"
@@ -2048,9 +2112,45 @@
             "heavyWave",
             "doubleWave"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2097,11 +2197,11 @@
       "element": "comment",
       "parent": "comments",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2111,26 +2211,26 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "author": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "initials": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -2863,7 +2963,7 @@
       "element": "section",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2884,19 +2984,19 @@
             "evenPage",
             "oddPage"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageWidth": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageHeight": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2906,61 +3006,61 @@
             "portrait",
             "landscape"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginTop": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginBottom": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginLeft": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginRight": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginHeader": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginFooter": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "marginGutter": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columns": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columnSpace": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2972,19 +3072,19 @@
         },
         "titlePage": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageNumFmt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "pageStart": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2994,7 +3094,7 @@
             "ltr",
             "rtl"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3006,7 +3106,7 @@
             "both",
             "bottom"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -3017,31 +3117,31 @@
             "restartPage",
             "restartSection"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineNumberCountBy": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lineNumberDistance": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "paperSrc.first": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "paperSrc.other": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         }
@@ -3420,6 +3520,60 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "rtf",
+      "element": "break",
+      "parent": "paragraph",
+      "operations": {
+        "add": true,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/break[M]"
+        ]
+      },
+      "properties": {
+        "breakType": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column",
+            "textWrapping",
+            "line"
+          ],
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column",
+            "textWrapping",
+            "line"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      },
+      "elementAliases": [
+        "br",
+        "pagebreak"
+      ]
     }
   ],
   "gaps": [
@@ -3578,7 +3732,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich run preservation",
-      "reason": "changed run text/formatting requires an ordinary uncompressed body without dependent destinations, review content, inline line breaks or paragraph style/list references; run text containing paragraph/line-break controls, native mixed-operation composition and durable replay remain unsupported; opaque body syntax is preserved when outside changed source spans with projectable UTF-8 anchors"
+      "reason": "run edits require isolated uncompressed text outside fields, tables, drawings and review content. Inline line breaks, native mixed-operation composition and durable replay remain unsupported"
     },
     {
       "subject": "operation",
@@ -3623,7 +3777,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "RTF rich run preservation",
-      "reason": "run removal preserves containing paragraphs through native empty text replacement; dependent destinations, compressed transport, inline line breaks, paragraph style/list references and opaque syntax overlapping changed source spans remain unsupported; opaque boundary anchors are projected through text edits"
+      "reason": "run removal preserves containing paragraphs through native empty text replacement; overlapping fields, other dependent destinations, compressed transport, inline line breaks and opaque syntax overlapping changed source spans remain unsupported; opaque boundary anchors are projected through text edits"
     },
     {
       "subject": "operation",
@@ -3642,15 +3796,6 @@
       "code": "unsupported_capability",
       "followUp": "RTF atomic native run edits",
       "reason": "run swapping requires an atomic native character-run editor that preserves paragraph boundaries and formatting controls"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "paragraph",
-      "context": "style-application",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF style application",
-      "reason": "paragraph `numId` and `numLevel` are read-only because applying a list requires its numbering definition"
     },
     {
       "subject": "operation",
@@ -3704,25 +3849,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "note text is spliced into the retained source; notes with drawings, fields or page breaks are refused"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "footnote",
-      "context": "native-story-lifecycle",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "the native RTF editor cannot insert or remove footnotes or endnotes"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "comment",
-      "context": "native-story-lifecycle",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "the native RTF editor cannot insert or remove comments"
+      "reason": "text alone is spliced into the retained note, and notes with drawings, fields or page breaks refuse it; tables and bookmarks cannot be added to a note"
     },
     {
       "subject": "operation",

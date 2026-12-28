@@ -1905,11 +1905,8 @@ pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] = &{
     let mut i = 0;
     while i < props.len() {
         let name = props[i].name;
-        props[i].access.add = props[i].access.set
-            && !same_name(name, "link")
-            && !same_name(name, "tooltip")
-            && !same_name(name, "indent")
-            && !same_name(name, "marginLeft");
+        props[i].access.add =
+            props[i].access.set && !same_name(name, "indent") && !same_name(name, "marginLeft");
         i += 1;
     }
     props
@@ -1970,7 +1967,11 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
             || same_name(SLIDE_PROPS[index].name, "background.mode")
         {
             entries[index].clear = same_name(SLIDE_PROPS[index].name, "background");
-            entries[index].access = WriteAccess::Set(SlideSetter::Background);
+            entries[index].access = if entries[index].clear {
+                WriteAccess::SetAndAdd(SlideSetter::Background)
+            } else {
+                WriteAccess::Set(SlideSetter::Background)
+            };
         } else if same_name(SLIDE_PROPS[index].name, "layout") {
             entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Layout);
         } else if same_name(SLIDE_PROPS[index].name, "layoutType") {
@@ -1982,9 +1983,9 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
                 max: u32::MAX as i64,
             };
         } else if same_name(SLIDE_PROPS[index].name, "advanceClick") {
-            entries[index].access = WriteAccess::Set(SlideSetter::AdvanceClick);
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::AdvanceClick);
         } else if same_name(SLIDE_PROPS[index].name, "advanceTime") {
-            entries[index].access = WriteAccess::Set(SlideSetter::AdvanceTime);
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::AdvanceTime);
             entries[index].clear = true;
             entries[index].constraint = crate::registry::Constraint::Int {
                 min: 0,
@@ -1995,7 +1996,7 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         } else if same_name(SLIDE_PROPS[index].name, "notes") {
             entries[index].access = WriteAccess::Set(SlideSetter::Notes);
         } else if same_name(SLIDE_PROPS[index].name, "transition") {
-            entries[index].access = WriteAccess::Set(SlideSetter::Transition);
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Transition);
         }
         index += 1;
     }
@@ -2054,7 +2055,14 @@ const _: () = assert!(NOTES_PROPS.len() == 1 && same_name(NOTES_PROPS[0].name, "
 
 pub(super) const NOTES_WRITE_TABLE: crate::registry::Table<TextSetter, 1, 0> =
     crate::registry::Table::new(text_write_entries(true), []);
-pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
+pub(crate) static NOTES_CAPABILITY_PROPS: &[PropSpec] = &{
+    let mut direction = PARAGRAPH_FORMAT_TABLE.readable()[1];
+    let mut lang = RUN_WRITE_TABLE.readable()[11];
+    direction.access.get = false;
+    direction.access.add = true;
+    lang.access.get = false;
+    [NOTES_WRITE_TABLE.readable()[0], direction, lang]
+};
 
 const fn text_body_write_entries<const N: usize>(
     props: &[PropSpec],
@@ -2074,8 +2082,15 @@ pub(super) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<
     PARAGRAPH_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(text_body_write_entries(PARAGRAPH_PROPS), []);
-pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] =
-    &body_capabilities(PARAGRAPH_WRITE_TABLE.readable());
+pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &{
+    let mut props = body_capabilities(PARAGRAPH_WRITE_TABLE.readable());
+    let mut i = 0;
+    while i < props.len() {
+        props[i].access.add = props[i].access.set;
+        i += 1;
+    }
+    props
+};
 
 // A border is a separate line shape. Keep its setters out of the
 // per-cell property projection, which only reads the rectangle.

@@ -531,12 +531,12 @@ fn parse_link(value: &str, slides: usize) -> Result<Option<litchi_ppt::hyperlink
 }
 
 /// The admitted `link` and `tooltip` of a hyperlink add or set.
-struct LinkAssignment {
-    link: Option<Option<litchi_ppt::hyperlink::Target>>,
-    tooltip: Option<Option<String>>,
+pub(super) struct LinkAssignment {
+    pub(super) link: Option<Option<litchi_ppt::hyperlink::Target>>,
+    pub(super) tooltip: Option<Option<String>>,
 }
 
-fn admit_link(
+pub(super) fn admit_link(
     props: &Props<'_>,
     operation: Operation,
     slides: usize,
@@ -584,7 +584,11 @@ fn admit_link(
                 }
                 Ok(())
             })
-            .map_err(|error| error.with_format(FileFormat::Ppt))?;
+            .map_err(|error| {
+                error
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(key.as_str())
+            })?;
     }
     Ok(out)
 }
@@ -1062,6 +1066,7 @@ pub(super) type FormatSpan = (
 pub(super) fn body_values<'a>(
     file: &Ppt,
     nodes: &[Node<'_>],
+    operation: Operation,
     props: &'a Props<'_>,
     limits: &SemanticLimits,
     fonts: &mut NewFonts,
@@ -1124,7 +1129,7 @@ pub(super) fn body_values<'a>(
             "set the text and its character formatting in separate edits",
         ));
     }
-    let mut values = admit_run(Operation::Set, file, &character, limits, fonts)?;
+    let mut values = admit_run(operation, file, &character, limits, fonts)?;
     values.style.paragraph = pf;
     Ok((rest, values.style, values.language))
 }
@@ -1149,7 +1154,8 @@ pub(super) fn body_formats<'a>(
     {
         return Ok(None);
     }
-    let (rest, format, language) = body_values(nodes[0].file(), nodes, props, limits, fonts)?;
+    let (rest, format, language) =
+        body_values(nodes[0].file(), nodes, Operation::Set, props, limits, fonts)?;
     bound(
         LimitKind::StagedBytes,
         nodes.len().saturating_mul(size_of::<FormatSpan>()),

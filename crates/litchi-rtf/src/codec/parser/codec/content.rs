@@ -409,74 +409,7 @@ impl<'a> Parser<'a> {
                         | ControlWord::BorderSpace(_)
                         | ControlWord::BorderShadow
                         | ControlWord::BorderFrame
-                        | ControlWord::Bold(_)
-                        | ControlWord::Italic(_)
-                        | ControlWord::FontSize(_)
-                        | ControlWord::ColorForeground(_)
-                        | ControlWord::Highlight(_)
-                        | ControlWord::UnderlineColor(_)
-                        | ControlWord::CharacterShading(_)
-                        | ControlWord::CharacterBackgroundPattern(_)
-                        | ControlWord::CharacterForegroundPattern(_)
-                        | ControlWord::CharacterShadingPattern(..)
-                        | ControlWord::CharacterBorder(_)
-                        | ControlWord::Shadow(_)
-                        | ControlWord::Emboss(_)
-                        | ControlWord::Imprint(_)
-                        | ControlWord::NoProof(_)
-                        | ControlWord::CharacterStyle(_)
-                        | ControlWord::CharScale(_)
-                        | ControlWord::CharSpacing(_)
-                        | ControlWord::CharSpacingTwips(_)
-                        | ControlWord::Kerning(_)
-                        | ControlWord::LeftToRightCharacter
-                        | ControlWord::RightToLeftCharacter
-                        | ControlWord::Language(_)
-                        | ControlWord::LanguageEastAsian(_)
-                        | ControlWord::LanguageNoProof(_)
-                        | ControlWord::LanguageEastAsianNoProof(_)
-                        | ControlWord::LowAnsiCharacter(_)
-                        | ControlWord::HighAnsiCharacter(_)
-                        | ControlWord::DoubleByteCharacter(_)
-                        | ControlWord::FontComplexScript(_)
-                        | ControlWord::AssociatedFontNumber(_)
-                        | ControlWord::AssociatedFontSize(_)
-                        | ControlWord::AssociatedBold(_)
-                        | ControlWord::AssociatedItalic(_)
-                        | ControlWord::AssociatedLanguage(_)
-                        | ControlWord::Underline(_)
-                        | ControlWord::UnderlineNone
-                        | ControlWord::UnderlineDouble
-                        | ControlWord::UnderlineDotted
-                        | ControlWord::UnderlineDashed
-                        | ControlWord::UnderlineDashDot
-                        | ControlWord::UnderlineDashDotDot
-                        | ControlWord::UnderlineWords
-                        | ControlWord::UnderlineThick
-                        | ControlWord::UnderlineWave
-                        | ControlWord::UnderlineHairline
-                        | ControlWord::UnderlineThickDotted
-                        | ControlWord::UnderlineThickDashed
-                        | ControlWord::UnderlineThickDashDot
-                        | ControlWord::UnderlineThickDashDotDot
-                        | ControlWord::UnderlineThickLongDash
-                        | ControlWord::UnderlineLongDash
-                        | ControlWord::UnderlineHeavyWave
-                        | ControlWord::UnderlineDoubleWave
-                        | ControlWord::Strike(_)
-                        | ControlWord::DoubleStrike(_)
-                        | ControlWord::Hidden(_)
-                        | ControlWord::AllCaps(_)
-                        | ControlWord::SmallCaps(_)
-                        | ControlWord::Superscript(_)
-                        | ControlWord::Subscript(_)
-                        | ControlWord::NoSuperSub(_)
-                        | ControlWord::BaselineUp(_)
-                        | ControlWord::BaselineDown(_)
-                        | ControlWord::AssociatedBaselineUp(_)
-                        | ControlWord::AssociatedBaselineDown(_)
-                        | ControlWord::Outline(_)
-                );
+                ) || control.changes_buffered_run();
                 if !text_buffer.is_empty()
                     && (formatting
                         || Self::default_paragraph_property_key(control).is_some()
