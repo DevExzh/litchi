@@ -1,0 +1,193 @@
+//! Slide zoom links in the graphic frame and picture fallback.
+#![cfg(feature = "pptx")]
+
+use litchi_core::FileFormat;
+use litchi_ops::{
+    BatchItem, BatchMode, Code, File, Key, NewNode, OpenOptions, Props, SourceMode,
+    props::wire_entries,
+};
+
+const FIRST: &str = "/slide[1]/zoom[1]";
+const SOURCE: &str = "/slide[1]";
+const VALUES: [&str; 8] = [
+    "target=2",
+    "x=1cm",
+    "y=2cm",
+    "width=5cm",
+    "height=3cm",
+    "name=A & B",
+    "returnToParent=true",
+    "transitionDur=700",
+];
+const OTHER: [&str; 8] = [
+    "slide=3",
+    "x=2cm",
+    "y=3cm",
+    "width=6cm",
+    "height=4cm",
+    "name=New",
+    "returntoparent=false",
+    "transitiondur=1234",
+];
+
+fn deck() -> File {
+    let mut deck = litchi_ops::create(FileFormat::Pptx).unwrap();
+    for _ in 0..3 {
+        deck = deck
+            .add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+            )
+            .unwrap()
+            .file;
+    }
+    deck
+}
+fn zoomed() -> File {
+    deck()
+        .add(
+            SOURCE,
+            NewNode::wire("slide-zoom")
+                .with_props(wire_entries(VALUES))
+                .unwrap(),
+        )
+        .unwrap()
+        .file
+}
+fn get(file: &File, path: &str, key: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap_or_else(|| panic!("{path} lacks {key}"))
+        .value()
+        .to_string()
+}
+
+#[test]
+fn links_round_trip_and_undo() {
+    let file = zoomed();
+    let bytes = file.to_bytes().unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        assert_eq!(file.query("zoom[target=2]").unwrap().count(), 1);
+        assert_eq!(get(&file, "/slide[1]/slidezoom[1]", "name"), "A & B");
+        assert_eq!(get(&file, "/slide[1]/picture[1]", "link"), "slide[2]");
+        for prop in VALUES {
+            let (k, v) = prop.split_once('=').unwrap();
+            let actual = get(&file, FIRST, k);
+            assert_eq!(actual, v);
+            let same = file
+                .set(FIRST, Props::new().with(Key::wire(k), actual))
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap(), "{k}");
+        }
+        let changed = file
+            .edit(|edit| edit.set(FIRST, wire_entries(OTHER)))
+            .unwrap();
+        assert_eq!(get(changed.file(), FIRST, "target"), "3");
+        assert_eq!(
+            get(changed.file(), "/slide[1]/picture[1]", "link"),
+            "slide[3]"
+        );
+        assert_eq!(get(changed.file(), FIRST, "name"), "New");
+        assert!(
+            changed
+                .patch()
+                .inverse()
+                .apply(changed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+        let removed = changed.file().remove(FIRST).unwrap();
+        assert!(removed.get(FIRST).is_err());
+        assert!(removed.get("/slide[1]/picture[1]").is_err());
+        assert!(removed.remove("/slide[3]").is_ok());
+    }
+}
+
+#[test]
+fn forward_targets_and_staged_changes_in_both_modes() {
+    let file = zoomed();
+    let items = file.dump().unwrap().into_items();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(FileFormat::Pptx)
+            .unwrap()
+            .batch(&items, mode)
+            .unwrap();
+        let mut a = BatchItem::new("set");
+        a.path = Some(FIRST.into());
+        a.props = Some(wire_entries(OTHER));
+        let mut b = a.clone();
+        b.props = Some(wire_entries(VALUES));
+        let batch = replay.file().batch([a, b], mode).unwrap();
+        for prop in VALUES {
+            let k = prop.split_once('=').unwrap().0;
+            assert_eq!(get(replay.file(), FIRST, k), get(&file, FIRST, k));
+            assert_eq!(get(batch.file(), FIRST, k), get(&file, FIRST, k));
+        }
+    }
+}
+
+#[test]
+fn aliases_conflicts_and_defaults() {
+    let f = deck()
+        .add(SOURCE, NewNode::wire("zoom").prop(Key::wire("slide"), 2))
+        .unwrap()
+        .file;
+    assert_eq!(get(&f, FIRST, "transitionDur"), "1000");
+    for keys in [["slide=2", "target=3"], ["target=3", "slide=2"]] {
+        assert!(f.set(FIRST, wire_entries(keys)).is_err());
+    }
+    for field in [
+        "slide=0",
+        "target=5",
+        "transitionDur=-1",
+        "width=0cm",
+        "returnToParent=garbage",
+    ] {
+        let e = f
+            .set(FIRST, wire_entries([field, "name=Another"]))
+            .unwrap_err();
+        assert_eq!(e.code(), Code::InvalidValue, "{field}");
+    }
+    let two = f
+        .add(SOURCE, NewNode::wire("zoom").prop(Key::wire("target"), 3))
+        .unwrap()
+        .file;
+    assert_eq!(get(&two.remove(FIRST).unwrap(), FIRST, "target"), "3");
+}
+
+#[test]
+fn power_point_frame_types_and_metadata() {
+    let file = litchi_ops::open_bytes(
+        include_bytes!(
+            "../../../test-data/microsoft-office/powerpoint/powerpoint-master-motion.pptx"
+        )
+        .to_vec(),
+    )
+    .unwrap();
+    assert_eq!(file.query("zoom").unwrap().count(), 3);
+    assert_eq!(get(&file, FIRST, "type"), "summary");
+    let slide = "/slide[2]/zoom[1]";
+    assert_eq!(get(&file, slide, "target"), "6");
+    assert_eq!(get(&file, slide, "transitionDur"), "700");
+    assert_eq!(get(&file, "/slide[3]/zoom[1]", "type"), "section");
+    assert!(file.remove(FIRST).is_err());
+    let e = file
+        .set(FIRST, wire_entries(["TrAnSiTionDur=500"]))
+        .unwrap_err();
+    assert_eq!(e.code(), Code::UnsupportedProperty);
+    assert_eq!(e.property_wire(), Some("TrAnSiTionDur"));
+    let next = file
+        .set(slide, wire_entries(["slide=4", "name=Next", "width=9cm"]))
+        .unwrap();
+    assert_eq!(get(&next, slide, "target"), "4");
+    assert_eq!(get(&next, slide, "name"), "Next");
+}

@@ -1,0 +1,318 @@
+//! Slide zooms share an addressable fallback with the picture and group
+//! axes. Query them explicitly, as for equations, preserving picture ordinals.
+use super::{
+    Nav, Node, Pptx,
+    node::{Item, TreeItem},
+    spec::Kind,
+    structure::{bound, error},
+    write::Commit,
+};
+use crate::{
+    Code, NewNode, Placement, Props, Result,
+    node::{Value, spec::PropSpec},
+    path::PathArg,
+    registry::{Access, Alias, Constraint, Entry, Operation, Table},
+    target::TargetArg,
+    transaction::{LimitKind, SemanticLimits},
+    value::{LengthSpec, Scalar, ValueType},
+};
+use litchi_core::{
+    Position,
+    selector::{Path, Predicate, Step},
+};
+use litchi_pptx::shape::zoom::{Change, Frame};
+use std::borrow::Cow;
+
+const fn key(name: &'static str, ty: ValueType, index: usize) -> Entry<usize> {
+    Entry {
+        spec: PropSpec::new(name, ty),
+        access: Access::SetAndAdd(index),
+        constraint: match index {
+            0 | 7 => Constraint::Int {
+                min: if index == 0 { 1 } else { 0 },
+                max: i32::MAX as i64,
+            },
+            _ => super::spec::bounds_constraint(name, 1),
+        },
+        clear: false,
+    }
+}
+
+pub(crate) static TABLE: Table<usize, 9, 1> = Table::new(
+    [
+        key("target", ValueType::Int, 0),
+        key("x", ValueType::Length(LengthSpec::POSITION), 1),
+        key("y", ValueType::Length(LengthSpec::POSITION), 2),
+        key("width", ValueType::Length(LengthSpec::EXTENT), 3),
+        key("height", ValueType::Length(LengthSpec::EXTENT), 4),
+        key("name", ValueType::Text, 5),
+        key("returnToParent", ValueType::Bool, 6),
+        key("transitionDur", ValueType::Int, 7),
+        Entry::read(PropSpec::new("type", ValueType::Text)),
+    ],
+    [Alias {
+        name: "slide",
+        entry: 0,
+    }],
+);
+pub(crate) static KEYS: &[PropSpec] = &TABLE.readable();
+
+pub(super) fn items(file: &Pptx, slide: u32) -> Result<Vec<Item>> {
+    let Some(scene) = file.slide_scene(slide as usize)? else {
+        return Ok(vec![]);
+    };
+    Ok(scene
+        .roots()
+        .filter(|h| h.zoom().is_some())
+        .enumerate()
+        .map(|(i, h)| Item::Tree(TreeItem::new(slide, Kind::Zoom, h, i as u32)))
+        .collect())
+}
+
+impl Pptx {
+    fn zoom_target(&self, frame: &Frame) -> Result<Option<usize>> {
+        let Some(id) = frame.target else {
+            return Ok(None);
+        };
+        if self.0.zoom_targets.get().is_none() {
+            let positions = self
+                .slide_catalog()?
+                .into_iter()
+                .map(|s| (s.slide_id(), s.position() + 1))
+                .collect();
+            let _ = self.0.zoom_targets.set(positions);
+        }
+        Ok(self
+            .0
+            .zoom_targets
+            .get()
+            .and_then(|index| index.get(&id).copied()))
+    }
+}
+
+pub(super) struct Values<'a>(&'a Frame, Option<usize>);
+impl<'a> Values<'a> {
+    pub(super) fn read(file: &Pptx, tree: &'a TreeItem) -> Result<Self> {
+        let frame = tree
+            .handle
+            .zoom()
+            .ok_or_else(|| error(Code::CorruptFile, "missing zoom frame"))?;
+        Ok(Self(frame, file.zoom_target(frame)?))
+    }
+    pub(super) fn value(&self, i: usize) -> Option<Value<'a>> {
+        let f = self.0;
+        Some(match i {
+            0 => Value::Int(self.1? as i64),
+            1..=4 => super::node::length(f.bounds[i - 1]),
+            5 => Value::Text(Cow::Borrowed(&f.name)),
+            6 => Value::Bool(f.return_to_parent?),
+            7 => Value::Int(i64::from(f.transition_ms?)),
+            8 => Value::Text(Cow::Borrowed(f.kind)),
+            _ => return None,
+        })
+    }
+}
+
+fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Result<Change> {
+    let mut c = Change::default();
+    let mut seen = 0u16;
+    for (name, value) in props.iter() {
+        let (i, entry) = TABLE.resolve(name.as_str())?;
+        if seen & (1 << i) != 0 {
+            return Err(error(Code::InvalidArgument, "repeated zoom property")
+                .with_property_wire(name.as_str().to_owned()));
+        }
+        seen |= 1 << i;
+        entry
+            .prepare(operation, value, |index, v| {
+                match (index, v) {
+                    (0, Some(Scalar::Int(n))) => c.target = Some(n as usize - 1),
+                    (1..=4, Some(Scalar::Length(n))) => c.bounds[index - 1] = Some(n.emu()),
+                    (5, Some(Scalar::Text(s))) => {
+                        bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
+                        if !litchi_core::xml::is_xml_text(s) {
+                            return Err(error(Code::InvalidValue, "invalid zoom name"));
+                        }
+                        c.name = Some(s.to_owned());
+                    },
+                    (6, Some(Scalar::Bool(v))) => c.return_to_parent = Some(v),
+                    (7, Some(Scalar::Int(n))) => c.transition_ms = Some(n as u32),
+                    _ => unreachable!("zoom table coercion"),
+                }
+                Ok(())
+            })
+            .map_err(|e| e.with_property_wire(name.as_str().to_owned()))?;
+    }
+    Ok(c)
+}
+
+impl Pptx {
+    pub(super) fn add_zoom(
+        &self,
+        parent: PathArg<'_>,
+        node: NewNode<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        if !matches!(node.placement(), None | Some(Placement::End)) {
+            return Err(error(
+                Code::UnsupportedCapability,
+                "zoom frames can only be appended",
+            ));
+        }
+        let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
+        let Item::Slide(slide) = parent.item() else {
+            return Err(error(Code::UnsupportedType, "add a zoom to a slide"));
+        };
+        let source = slide.position as usize;
+        let index = slide
+            .scene(self)?
+            .roots()
+            .filter(|h| h.zoom().is_some())
+            .count();
+        let props = node.props();
+        let mut c = input(props, Operation::Add, limits)?;
+        if c.target.is_none() {
+            return Err(error(
+                Code::InvalidValue,
+                "a slide zoom requires a target slide number",
+            )
+            .with_property_wire("target"));
+        }
+        let (w, h) = self.slide_size()?;
+        let width = *c.bounds[2].get_or_insert(2_880_000);
+        let height = *c.bounds[3].get_or_insert(1_620_000);
+        c.bounds[0].get_or_insert((w - width) / 2);
+        c.bounds[1].get_or_insert((h - height) / 2);
+        let commit = self.write_zoom(&[(source, None)], Some(&c), Some(props), limits)?;
+        Ok((
+            commit,
+            Path::from_steps([
+                Step::new("slide").with(Predicate::Index(Position::new(source))),
+                Step::new("zoom").with(Predicate::Index(Position::new(index))),
+            ]),
+        ))
+    }
+
+    pub(super) fn edit_zoom(
+        &self,
+        target: &TargetArg<'_>,
+        props: Option<&Props<'_>>,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        let c = props
+            .map(|p| input(p, Operation::Set, limits))
+            .transpose()?;
+        let nav = Nav::new(self);
+        let mut targets = vec![];
+        let mut collect = |node: Node<'_>| -> Result<()> {
+            let Item::Tree(tree) = node.item() else {
+                return Err(error(Code::UnsupportedType, "expected a zoom"));
+            };
+            let f = tree
+                .handle
+                .zoom()
+                .ok_or_else(|| error(Code::UnsupportedType, "expected a zoom"))?;
+            bound(
+                LimitKind::ExpandedTargets,
+                targets.len() + 1,
+                limits.max_expanded_targets(),
+            )?;
+            targets.push((
+                node.slide()
+                    .ok_or_else(|| error(Code::UnsupportedType, "expected a slide"))?,
+                Some(f.id),
+            ));
+            Ok(())
+        };
+        if let Some(path) = target.path() {
+            collect(crate::path::resolve::get(&nav, path)?)?;
+        } else if let Some(query) = target.query() {
+            let walk = crate::query::run(nav, query)?;
+            if !walk.plan().diagnostics().is_empty() {
+                return Err(error(Code::InvalidSelector, "unsupported zoom predicate"));
+            }
+            for n in walk {
+                collect(n?)?;
+            }
+        }
+        if targets.is_empty() {
+            return Err(error(Code::ZeroMatches, "no matching zoom"));
+        }
+        self.write_zoom(&targets, c.as_ref(), props, limits)
+    }
+
+    fn write_zoom(
+        &self,
+        targets: &[(usize, Option<u32>)],
+        change: Option<&Change>,
+        props: Option<&Props<'_>>,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        bound(
+            LimitKind::ExpandedTargets,
+            targets.len(),
+            limits.max_expanded_targets(),
+        )?;
+        let source = self.editable_owner_for_write()?;
+        let mut edit = self.native_edit(&source, limits)?;
+        let spelled = |key: &str| {
+            props
+                .and_then(|p| {
+                    p.iter()
+                        .find(|(k, _)| {
+                            TABLE
+                                .lookup(k.as_str())
+                                .is_some_and(|(_, e)| e.spec.name == key)
+                        })
+                        .or_else(|| p.iter().next())
+                })
+                .map(|(k, _)| k.as_str().to_owned())
+                .unwrap_or_else(|| key.to_owned())
+        };
+        if let Some(i) = change.and_then(|c| c.target)
+            && i >= self.slide_count()?
+        {
+            return Err(error(
+                Code::InvalidValue,
+                "target slide is outside the presentation",
+            )
+            .with_property_wire(spelled("target")));
+        }
+        for &(slide, id) in targets {
+            edit.edit_slide_zoom(slide, id, change).map_err(|e| {
+                if let Some(r) = e.refusal()
+                    && props.is_some()
+                {
+                    error(Code::UnsupportedProperty, r.reason())
+                        .with_property_wire(spelled(r.operation()))
+                } else {
+                    super::write::native_error(e)
+                }
+            })?;
+        }
+        self.commit_native(source, edit)
+    }
+}
+
+impl Node<'_> {
+    pub(crate) fn replay_zoom(&self) -> Result<Option<(usize, Props<'static>)>> {
+        let Item::Tree(tree) = self.item() else {
+            return Ok(None);
+        };
+        let values = Values::read(self.file(), tree)?;
+        let Some(target) = values.1 else {
+            return Ok(None);
+        };
+        let mut props = Props::new();
+        for (i, key) in KEYS.iter().enumerate().take(8).skip(1) {
+            let Some(value) = values.value(i) else {
+                return Ok(None);
+            };
+            props.push(crate::Key::wire(key.name), value.to_string());
+        }
+        if input(&props, Operation::Add, &SemanticLimits::default()).is_err() {
+            return Ok(None);
+        }
+        Ok(Some((target, props)))
+    }
+}
