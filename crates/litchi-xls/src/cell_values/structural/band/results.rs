@@ -43,6 +43,7 @@ pub(super) struct Results {
     cells: Vec<(usize, Source)>,
     pending: Vec<Source>,
     dynamic: Vec<Source>,
+    offsets: HashMap<usize, Vec<Source>>,
     name_changed: bool,
     pub(super) cells_moved: bool,
     links: Vec<(Source, Source)>,
@@ -120,6 +121,26 @@ impl Results {
         let moved = self.moved(owner, band);
         if formula.dynamic {
             self.dynamic.push(owner);
+        }
+        for base in &formula.offset_bases {
+            let sheet = match base {
+                None => Some(self.sheet),
+                Some(i) => xti
+                    .entries
+                    .get(usize::from(*i))
+                    .and_then(|&(book, first, last)| {
+                        if Some(book) == xti.self_book && first >= 0 && first == last {
+                            self.positions.get(first as usize).copied()
+                        } else {
+                            None
+                        }
+                    }),
+            };
+            if let Some(sheet) = sheet {
+                self.offsets.entry(sheet).or_default().push(owner);
+            } else {
+                self.dynamic.push(owner);
+            }
         }
         if formula.origin {
             if let Source::Name(n) = owner {
@@ -337,6 +358,11 @@ impl Results {
         if self.cells_moved || self.name_changed {
             self.pending.append(&mut self.dynamic);
         }
+        if self.cells_moved
+            && let Some(readers) = self.offsets.remove(&self.target)
+        {
+            self.pending.extend(readers);
+        }
         // A name may have no readers of the affected kind. Avoid
         // indexing the whole workbook when there is no such reader.
         if self.pending.iter().all(|key| {
@@ -386,6 +412,11 @@ impl Results {
                 // e.g. ROWS of an empty range read by INDIRECT.
                 if !self.dynamic.is_empty() {
                     pending.append(&mut self.dynamic);
+                }
+                // OFFSET can observe a cleared result anywhere on its
+                // base sheet. Visit that sheet's readers only once.
+                if let Some(readers) = self.offsets.remove(&sheet) {
+                    pending.extend(readers);
                 }
                 ranges.visit(sheet, row, col, &mut pending);
             }

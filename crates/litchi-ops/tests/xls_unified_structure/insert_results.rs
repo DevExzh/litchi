@@ -603,3 +603,27 @@ fn indirect_observes_name_changes_beyond_the_stored_cells() {
     let after = file.apply(insert("row", 42)).unwrap();
     cell_moves::caches(after.file(), &[], &[("/Refs/A1", "40"), ("/Refs/A2", "28")]);
 }
+
+#[test]
+fn offset_follows_its_base_sheet_and_results_cleared_there() {
+    let mut refs = Sheet::new("Refs");
+    refs.cells = vec![
+        formula(0, 0, "INDEX(Data!B1:B9,6)", 60.),
+        formula(0, 1, "OFFSET(A2,-1,0)", 60.),
+        formula(0, 2, "B1+1", 61.),
+    ];
+    let mut data = series();
+    data.cells.push(formula(12, 9, "OFFSET(Refs!A1,0,0)", 60.));
+    let bytes = source(data, refs, &[]);
+    let file = open_owner(&bytes, true);
+    for item in [insert("row", 0), cell_moves::shift("/Data/B1", "down")] {
+        let edit = file.apply(item).unwrap();
+        cell_moves::caches(edit.file(), &[], &[("/Refs/B1", "60"), ("/Refs/C1", "61")]);
+    }
+    let moved = file.apply(insert("row", 0)).unwrap();
+    cell_moves::caches(moved.file(), &[], &[("/Data/J14", "60")]);
+    for item in [insert("row", 2), cell_moves::shift("/Data/B3", "down")] {
+        let edit = file.apply(item).unwrap();
+        check_results(edit.file(), 1, &[(0, 0, 50.), (0, 1, 50.), (0, 2, 51.)]);
+    }
+}
