@@ -327,7 +327,6 @@ impl Index<'_> {
         let node = &self.elements[p];
         if !self.only_anchors(content, c.head..node.start)
             || !self.only_anchors(content, node.end..c.tail)
-            || self.blank(self.paragraph_content(p))
             || [sdt, content, p]
                 .iter()
                 .any(|&j| self.declares_namespaces(j))

@@ -951,3 +951,22 @@ fn an_empty_middle_paragraph_does_not_hide_the_prefix_before_a_control() {
     assert_eq!(result.text().unwrap(), "AB");
     assert_eq!(doc_xml(&result).matches("<w:sdt>").count(), 2);
 }
+
+#[test]
+fn a_single_empty_control_does_not_take_ownership_of_the_joined_text() {
+    let run = "<w:r><w:t>A</w:t></w:r>";
+    let control = r#"<w:sdt><w:sdtPr><w:id w:val="77"/></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt>"#;
+    for (kind, action) in [("ins", "reject"), ("del", "accept")] {
+        let first = marked_paragraph(kind, run);
+        let file = open(&format!("{first}{control}"), false);
+        let result = put(&file, "/revision", "action", action);
+        let xml = doc_xml(&result);
+        assert!(
+            xml.contains(&format!(
+                "<w:p>{run}{}</w:p>",
+                control.replace("<w:p/>", "")
+            )),
+            "{xml}"
+        );
+    }
+}
