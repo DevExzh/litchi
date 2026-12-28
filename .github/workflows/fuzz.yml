@@ -55,6 +55,12 @@ jobs:
         working-directory: crates/${{ matrix.crate }}
     env:
       SECONDS_PER_TARGET: ${{ inputs.seconds || '60' }}
+      # Limit concurrent links on the runner and avoid repeating thin LTO
+      # for every target in a package.
+      CARGO_BUILD_JOBS: '4'
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
 
     steps:
       - name: Checkout repository
@@ -85,6 +91,13 @@ jobs:
           echo "targets: $targets"
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
 
+      # cargo-fuzz defaults to its own (musl) target and forces one codegen
+      # unit unless explicitly overridden. Use the same flags for both steps.
+      - name: Build all fuzz targets
+        run: |
+          cargo +nightly fuzz build --all-features --target x86_64-unknown-linux-gnu \
+            --codegen-units "$CARGO_PROFILE_RELEASE_CODEGEN_UNITS"
+
       - name: Run every fuzz target for ${{ env.SECONDS_PER_TARGET }} s
         env:
           TARGETS: ${{ steps.targets.outputs.targets }}
@@ -100,17 +113,15 @@ jobs:
               options+=("-dict=$dictionary")
             fi
             echo "::group::$target"
-            # The installed cargo-fuzz is a musl binary and builds for its own
-            # target by default, which AddressSanitizer does not support.
-            if ! cargo +nightly fuzz run --all-features \
-                --target x86_64-unknown-linux-gnu "$target" "$corpus" -- \
+            if ! cargo +nightly fuzz run --all-features --target x86_64-unknown-linux-gnu \
+                --codegen-units "$CARGO_PROFILE_RELEASE_CODEGEN_UNITS" "$target" "$corpus" -- \
                 "${options[@]}" -max_total_time="$SECONDS_PER_TARGET" -timeout=30 -rss_limit_mb=4096; then
               failed+=("$target")
             fi
             echo "::endgroup::"
           done
           if [ "${#failed[@]}" -gt 0 ]; then
-            echo "::error::fuzz targets that crashed or did not build: ${failed[*]}"
+            echo "::error::fuzz targets that failed: ${failed[*]}"
             exit 1
           fi
 
