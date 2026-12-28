@@ -6609,25 +6609,83 @@
       "element": "zoom",
       "parent": "slide",
       "elementAliases": [
+        "slide-zoom",
         "slidezoom"
       ],
       "operations": {
-        "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
-        "remove": false
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
       },
       "paths": {
         "positional": [
           "/slide[N]/zoom[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "zoom and 3D-model frames sit in markup-compatibility content the scene reads as its fallback"
+      "properties": {
+        "target": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "x": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "y": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "returnToParent": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "transitionDur": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -6653,7 +6711,7 @@
       "gap": {
         "code": "unsupported_capability",
         "followUp": "not supported yet",
-        "reason": "zoom and 3D-model frames sit in markup-compatibility content the scene reads as its fallback"
+        "reason": "3D-model frames sit in markup-compatibility content the scene reads as its fallback"
       }
     },
     {
@@ -8003,17 +8061,10 @@
   "gaps": [
     {
       "subject": "element",
-      "element": "zoom",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "zoom and 3D-model frames sit in markup-compatibility content the scene reads as its fallback"
-    },
-    {
-      "subject": "element",
       "element": "model3d",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "zoom and 3D-model frames sit in markup-compatibility content the scene reads as its fallback"
+      "reason": "3D-model frames sit in markup-compatibility content the scene reads as its fallback"
     },
     {
       "subject": "element",

@@ -1743,6 +1743,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 text_write
                     || shape_geometry_write
                     || animation
+                    || (element.name() == "zoom" && property.name() != "type")
                     || (element.name() == "shape" && property.name() == "animation")
                     || pptx_text_format_set(element.name(), property.name())
                     || (element.name() == "slide"
@@ -1800,6 +1801,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 slide_add
                     || group_add
                     || animation
+                    || (element.name() == "zoom" && property.name() != "type")
                     || (element.name() == "connector"
                         && pptx_text_format_set("connector", property.name()))
                     || shape_add
@@ -2305,6 +2307,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "modernComment"
                     | "reply"
                     | "animation"
+                    | "zoom"
             ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()
@@ -2364,6 +2367,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "modernComment"
                     | "reply"
                     | "animation"
+                    | "zoom"
             ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()
