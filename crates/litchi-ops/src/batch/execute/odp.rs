@@ -9,17 +9,24 @@ use super::xlsx::Input;
 #[cfg(not(feature = "xlsx"))]
 type Input<'a, 'i> = std::iter::Peekable<&'a mut dyn Iterator<Item = (usize, BatchItem<'i>)>>;
 
+fn note_paragraph(path: Option<&str>) -> bool {
+    path.and_then(|p| p.strip_suffix(']')?.rsplit_once("/notes/paragraph["))
+        .is_some_and(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
     if Verb::of(item) == Verb::Set {
-        return item.props.as_ref().is_some_and(|props| {
-            props.len() == 1
-                && matches!(props.as_slice()[0].0.as_str(), "layout" | "placeholderType")
-        });
+        return note_paragraph(item.path.as_deref())
+            || item.props.as_ref().is_some_and(|props| {
+                props.len() == 1
+                    && matches!(props.as_slice()[0].0.as_str(), "layout" | "placeholderType")
+            });
     }
-    matches!(
+    (matches!(
         item.kind.as_deref(),
-        Some("shape" | "connector" | "group" | "comment")
-    ) && Verb::of(item) == Verb::Add
+        Some("shape" | "connector" | "group" | "comment" | "notes")
+    ) || item.kind.as_deref() == Some("run") && note_paragraph(item.parent.as_deref()))
+        && Verb::of(item) == Verb::Add
 }
 
 pub(super) fn adds<'i>(
@@ -35,6 +42,8 @@ pub(super) fn adds<'i>(
     while let Some((index, next)) = source.peek() {
         if *index >= limits.max_operations()
             || next.parent != items[0].parent
+                && !(next.kind == items[0].kind
+                    && matches!(next.kind.as_deref(), Some("notes" | "run")))
             || (next.kind.as_deref() == Some("group"))
                 != (items[0].kind.as_deref() == Some("group"))
             || !candidate(next)

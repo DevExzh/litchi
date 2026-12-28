@@ -10,6 +10,8 @@
 //! one of its paragraphs, a paragraph and one of its runs) closes the run
 //! first, so it resolves against the published result.
 
+mod notes;
+
 use std::collections::{HashMap, HashSet};
 
 use litchi_odp::scene::{Attribute, Change, ObjectRef, StoryRef};
@@ -211,6 +213,8 @@ enum Append {
     Drawings { shapes: usize, connectors: usize },
     GroupsBefore(usize),
     Comments(usize),
+    Notes,
+    NoteRuns { paragraph: usize, next: usize },
 }
 
 /// A pending run of coalesced sets on one base snapshot.
@@ -297,7 +301,22 @@ impl Run {
         replay: bool,
     ) -> Option<crate::path::Path<'static>> {
         use super::{Item, Kind, Nav, object_kind};
+        if !matches!(node.placement(), None | Some(crate::Placement::End))
+            || self.append.is_none() && !self.changes.is_empty()
+        {
+            return None;
+        }
         let kind = match node.kind_name() {
+            "notes" => return self.append_note(parent, node, limits, index),
+            "run"
+                if parent
+                    .path()
+                    .steps()
+                    .get(1)
+                    .is_some_and(|p| p.name().eq_ignore_ascii_case("notes")) =>
+            {
+                return self.append_note(parent, node, limits, index);
+            },
             "comment" => Kind::Comment,
             "connector" => Kind::Connector,
             "group" => Kind::Group,
@@ -326,11 +345,6 @@ impl Run {
             },
             _ => return None,
         };
-        if !matches!(node.placement(), None | Some(crate::Placement::End))
-            || self.append.is_none() && !self.changes.is_empty()
-        {
-            return None;
-        }
         let slide = crate::path::resolve::get(&Nav::new(&self.base), parent).ok()?;
         let Item::Slide(page) = *slide.item() else {
             return None;
@@ -713,11 +727,15 @@ impl Run {
         let mut unchanged = Vec::new();
         // Independent stories can all be replaced in one splice before
         // formatting their new paragraphs. Overlaps already closed the run.
-        let commit = if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
+        let commit = if matches!(self.append, Some((_, Append::NoteRuns { .. })))
+            || !self.index.formats.is_empty() && !self.index.stories.is_empty()
+        {
             let (text, rest): (Vec<_>, Vec<_>) = self.changes.into_iter().partition(|change| {
                 matches!(
                     change,
-                    Change::SetStoryText { .. } | Change::SetParagraphText { .. }
+                    Change::SetStoryText { .. }
+                        | Change::SetParagraphText { .. }
+                        | Change::InsertRun { .. }
                 )
             });
             super::commit_reporting(&self.base, &text, &rest, limits, &mut unchanged)?
