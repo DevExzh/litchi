@@ -539,7 +539,10 @@ impl<'a> Table<'a> {
     ///
     /// Returns an error if the operation fails.
     pub fn properties(self) -> Result<Option<Properties>> {
-        parse_properties(self.xml()?, self.context)
+        parse_properties(
+            self.xml()?,
+            self.context.map(NamespaceContext::resolver).transpose()?,
+        )
     }
 }
 
@@ -2018,14 +2021,11 @@ pub(super) fn append_style_text(style: &mut String, event: Event<'_>) -> Result<
     Ok(())
 }
 
-fn parse_properties(
-    xml: &[u8],
-    context: Option<NamespaceContext<'_>>,
-) -> Result<Option<Properties>> {
-    let allow_fragment_fallback = context.is_none();
+fn parse_properties(xml: &[u8], scope: Option<NamespaceResolver>) -> Result<Option<Properties>> {
+    let allow_fragment_fallback = scope.is_none();
     let mut reader = NsReader::from_reader(xml);
-    if let Some(context) = context {
-        *reader.resolver_mut() = context.resolver()?;
+    if let Some(scope) = scope {
+        *reader.resolver_mut() = scope;
     }
     let mut fragment_prefix = None;
     let mut depth = 0usize;

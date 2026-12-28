@@ -616,14 +616,14 @@ fn xlsb_capabilities_advertise_removal_for_cells_and_sheets() {
             .operations()
             .remove
     );
-    for element in ["range", "row", "col", "table", "workbook"] {
+    for element in ["range", "table", "workbook"] {
         assert!(
             !report
                 .element_named(element)
                 .expect("declared XLSB element")
                 .operations()
                 .remove,
-            "XLSB removal must remain limited to cells and sheets for {element}"
+            "unexpected removal support for {element}"
         );
     }
     let removable = report
@@ -638,6 +638,8 @@ fn xlsb_capabilities_advertise_removal_for_cells_and_sheets() {
         [
             "sheet",
             "cell",
+            "row",
+            "column",
             "namedrange",
             "comment",
             "chart",
@@ -650,7 +652,7 @@ fn xlsb_capabilities_advertise_removal_for_cells_and_sheets() {
             "picture",
             "shape",
             "rowbreak",
-            "colbreak"
+            "colbreak",
         ]
     );
 }

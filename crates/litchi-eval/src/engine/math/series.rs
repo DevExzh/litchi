@@ -104,38 +104,21 @@ pub(crate) fn eval_seriessum(
         ));
     }
 
-    let x = match to_number(&evaluate_expression(ctx, current_sheet, &args[0])?) {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let n = match to_number(&evaluate_expression(ctx, current_sheet, &args[1])?) {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-    let m = match to_number(&evaluate_expression(ctx, current_sheet, &args[2])?) {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-
-    let mut coefficients = Vec::new();
-    for_each_value_in_expr(ctx, current_sheet, &args[3], |val| {
-        if let Some(c) = to_number(val) {
-            coefficients.push(c);
-        }
-        Ok(())
-    })?;
-
-    if coefficients.is_empty() {
-        return Ok(CellValue::Float(0.0));
+    let mut params = [0.0; 3];
+    if let Some(error) =
+        crate::engine::fill_numeric_inputs(ctx, current_sheet, &args[..3], &mut params, false)?
+    {
+        return Ok(error);
     }
-
+    let [x, n, m] = params;
     let mut total = 0.0;
-    for (i, &coeff) in coefficients.iter().enumerate() {
-        let power = n + (i as f64) * m;
-        total += coeff * x.powf(power);
-    }
-
-    Ok(CellValue::Float(total))
+    let mut i = 0;
+    let error =
+        crate::engine::aggregate::sum::series_numbers(ctx, current_sheet, &args[3], |coeff| {
+            total += coeff * x.powf(n + (i as f64) * m);
+            i += 1;
+        })?;
+    Ok(error.unwrap_or(CellValue::Float(total)))
 }
 
 pub(crate) fn eval_sequence(

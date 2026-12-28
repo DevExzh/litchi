@@ -534,7 +534,22 @@ fn attribute(key: &str, a: &Attribute) -> Option<Value<'static>> {
     })
 }
 
+impl super::TableItem {
+    pub(in crate::format::pptx) fn merge_markers(&self) -> Result<[Option<i64>; 4]> {
+        self.table
+            .table_index()?
+            .cell(self.row as usize, self.column as usize)?
+            .map(|cell| merge_attributes(cell.xml()?, true))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+}
+
 pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
+    merge_attributes(xml, false)
+}
+
+fn merge_attributes(xml: &[u8], editing: bool) -> Result<[Option<i64>; 4]> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let tag = match reader.read_event().map_err(malformed)? {
         Event::Start(tag) | Event::Empty(tag) => tag,
@@ -542,7 +557,9 @@ pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
     };
     let span = |key| -> Result<Option<i64>> {
         Ok(attr(&tag, key)?
-            .and_then(|v| v.parse::<u32>().ok())
+            // Preserve the wire projection, but read an unassigned axis
+            // with the same whitespace handling as the native merge editor.
+            .and_then(|v| if editing { v.trim() } else { &v }.parse::<u32>().ok())
             .filter(|v| *v > 1)
             .map(i64::from))
     };

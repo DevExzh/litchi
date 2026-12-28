@@ -1,6 +1,28 @@
 //! Direct formatting of spreadsheet drawings and their text.
 
+pub(crate) mod anchor;
+pub(super) mod fields;
+pub use fields::standard_prefixes;
+
+/// Reason for declining edits that require conventional drawing prefixes.
+pub const UNUSUAL_PREFIXES: &str = "cannot edit ODS drawing anchors or picture properties because the file uses unusual namespace prefixes";
+
+pub(crate) fn unsupported_prefixes() -> litchi_core::Error {
+    litchi_core::Error::Unsupported(UNUSUAL_PREFIXES.into())
+}
 mod references;
+
+/// Width of an unstyled column and height of an unstyled row when
+/// Excel imports an ODS drawing. Both lengths are in centimetres.
+pub const EXCEL_GRID_CM: [f64; 2] = [48. * 2.54 / 72., 15. * 2.54 / 72.];
+
+/// Additional placement information for a worksheet drawing.
+#[derive(Debug, Default)]
+pub struct Placement {
+    /// Zero-based row and column of the start cell. Omit for a page anchor.
+    pub cell: Option<(u32, u32)>,
+}
+
 use references::References;
 
 use super::{
@@ -26,6 +48,13 @@ litchi_odf_common::odf_keyword_enum! {
         Shadow => "draw:shadow",
         ShadowColor => "draw:shadow-color",
         Opacity => "draw:image-opacity",
+        Link => "xlink:href",
+        Transform => "draw:transform",
+        EndX => "table:end-x",
+        EndY => "table:end-y",
+        Brightness => "draw:luminance",
+        Contrast => "draw:contrast",
+        Clip => "fo:clip",
         Align => "fo:text-align",
         Bold => "fo:font-weight",
         Italic => "fo:font-style",
@@ -78,7 +107,7 @@ const GROUPS: [&str; 3] = [
     "text-properties",
 ];
 
-fn descendants(spans: &[Span], i: usize) -> impl Iterator<Item = (usize, &Span)> {
+pub(super) fn descendants(spans: &[Span], i: usize) -> impl Iterator<Item = (usize, &Span)> {
     let end = spans[i].end;
     spans[i + 1..]
         .iter()
@@ -91,6 +120,117 @@ pub(super) fn direct(spans: &[Span], i: usize, ns: &str, local: &str) -> Vec<usi
     descendants(spans, i)
         .filter_map(|(j, s)| (s.parent == Some(i) && is_element(s, ns, local)).then_some(j))
         .collect()
+}
+
+pub(in crate::advanced) fn grid_object(s: &Span) -> bool {
+    s.namespace.as_deref() == Some(DRAW)
+        && matches!(
+            s.local.as_str(),
+            "image" | "custom-shape" | "rect" | "ellipse"
+        )
+}
+
+/// How a drawing participates in the worksheet's positional paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// A standalone picture or shape.
+    Direct,
+    /// An image in a frame owned by a chart, control or other object.
+    Preview,
+    /// A picture inside a group, link or shape.
+    Nested,
+}
+
+/// Reason for declining picture-only operations on a preview.
+pub const PREVIEW: &str = "the picture is an object preview";
+
+pub(super) struct Location {
+    pub span: usize,
+    pub kind: DrawingKind,
+    pub cell: Option<(u32, u32)>,
+    pub role: Role,
+}
+
+// Multiple draw:image children are representations of one frame. Other
+// primary content reserves the original position for the object's preview.
+#[inline(never)]
+fn frame_role(spans: &[Span], index: usize) -> Option<Role> {
+    let mut image = false;
+    let mut role = Role::Direct;
+    for (_, child) in descendants(spans, index).filter(|(_, s)| s.parent == Some(index)) {
+        match (child.namespace.as_deref(), child.local.as_str()) {
+            (Some(DRAW), "image") => image = true,
+            (Some(DRAW), "contour-polygon" | "contour-path" | "glue-point" | "image-map")
+            | (Some(super::SVG), "title" | "desc")
+            | (Some(OFFICE), "event-listeners") => {},
+            _ => role = Role::Preview,
+        }
+    }
+    image.then_some(role)
+}
+
+pub(super) fn picture_frame(spans: &[Span], index: usize) -> bool {
+    frame_role(spans, index) == Some(Role::Direct)
+}
+
+/// All direct frames with an image keep their original positions. Nested
+/// pictures follow them, in document order, for both reads and edits.
+pub(super) fn locations<'a>(
+    xml: &'a str,
+    spans: &'a [Span],
+    table: usize,
+    positions: &'a BTreeMap<usize, (u32, u32)>,
+) -> impl Iterator<Item = Location> + 'a {
+    let mut standard = None;
+    let mut frames = descendants(spans, table).filter_map(move |(index, span)| {
+        if span.namespace.as_deref() != Some(DRAW) {
+            return None;
+        }
+        let (kind, mut role) = match span.local.as_str() {
+            "frame" => (DrawingKind::Picture, frame_role(spans, index)?),
+            "custom-shape" | "rect" | "ellipse" => (DrawingKind::Shape, Role::Direct),
+            _ => return None,
+        };
+        let mut parent = span.parent?;
+        let cell = loop {
+            let owner = &spans[parent];
+            if is_element(owner, TABLE, "shapes") && owner.parent == Some(table) {
+                break None;
+            }
+            if is_element(owner, TABLE, "table-cell") {
+                break Some(*positions.get(&parent)?);
+            }
+            if kind != DrawingKind::Picture
+                || role == Role::Preview
+                || owner.namespace.as_deref() != Some(DRAW)
+                || !matches!(
+                    owner.local.as_str(),
+                    "g" | "a" | "custom-shape" | "rect" | "ellipse"
+                )
+                || !*standard.get_or_insert_with(|| standard_prefixes(xml))
+            {
+                return None;
+            }
+            role = Role::Nested;
+            parent = owner.parent?;
+        };
+        Some(Location {
+            span: index,
+            kind,
+            cell,
+            role,
+        })
+    });
+    let mut deferred = std::collections::VecDeque::new();
+    std::iter::from_fn(move || {
+        for frame in frames.by_ref() {
+            if frame.role != Role::Nested {
+                return Some(frame);
+            }
+            deferred.push_back(frame);
+        }
+        deferred.pop_front()
+    })
 }
 
 struct Styles<'a> {
@@ -276,14 +416,70 @@ fn intersect(common: &mut Option<Format>, run: Format) {
 /// # Errors
 /// Returns an error for malformed content or a missing sheet.
 pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
+    let (features, formats) = read_with_roles(xml, sheet)?;
+    Ok((features, formats.into_iter().map(|(_, f)| f).collect()))
+}
+
+/// Read the drawing roles and formatting in the same order as the sheet features.
+///
+/// # Errors
+/// Returns an error for malformed content or a missing sheet.
+pub fn read_with_roles(xml: &str, sheet: &str) -> Result<(Features, Vec<(Role, Format)>)> {
+    read_with_roles_and_maps(
+        xml,
+        sheet,
+        xml.contains(":map") && super::map_namespaces(xml, None),
+    )
+}
+
+/// Read drawing roles and formatting with the package-wide decision about standalone style maps.
+///
+/// # Errors
+/// Returns an error for malformed content or a missing sheet.
+pub fn read_with_roles_and_maps(
+    xml: &str,
+    sheet: &str,
+    import_maps: bool,
+) -> Result<(Features, Vec<(Role, Format)>)> {
     let spans = scan(xml)?;
     let mut positions = Vec::new();
-    let features = read_spans(xml, &spans, sheet, &mut positions)?;
+    let features = read_spans(xml, &spans, sheet, &mut positions, import_maps)?;
     let mut formats = Vec::with_capacity(positions.len());
     if !positions.is_empty() {
         let styles = Styles::new(xml, &spans);
-        for i in positions {
-            formats.push(styles.read(i).unwrap_or_default());
+        for (i, role) in positions {
+            let tag = &xml[spans[i].start..spans[i].tag_end];
+            let mut format = if spans[i].local == "frame"
+                && !tag.contains("style-name")
+                && !descendants(&spans, i).any(|(_, child)| is_element(child, TEXT, "p"))
+            {
+                Vec::new()
+            } else {
+                styles.read(i).unwrap_or_default()
+            };
+            let mut parent = spans[i].parent;
+            while let Some(p) = parent.filter(|&p| spans[p].namespace.as_deref() == Some(DRAW)) {
+                if is_element(&spans[p], DRAW, "a")
+                    && let Some(link) = attribute(xml, &spans[p], b"xlink:href")?
+                {
+                    format.push((Attr::Link, link));
+                    break;
+                }
+                parent = spans[p].parent;
+            }
+            if tag.contains(":transform")
+                && let Some(value) = attribute(xml, &spans[i], b"draw:transform")?
+            {
+                format.push((Attr::Transform, value));
+            }
+            if tag.contains(":end-") {
+                for key in [Attr::EndX, Attr::EndY] {
+                    if let Some(v) = attribute(xml, &spans[i], key.as_str().as_bytes())? {
+                        format.push((key, v));
+                    }
+                }
+            }
+            formats.push((role, format));
         }
     }
     Ok((features, formats))
@@ -297,9 +493,47 @@ struct Editor<'a> {
     markup: String,
     edits: Vec<Splice>,
     limit: usize,
+    standard: bool,
 }
 
 type Property = (String, Option<String>);
+
+// Calc measures a rotated two-cell frame from the translated corner
+// to the end marker. Move both by the same delta, keeping any inset.
+#[inline(never)]
+fn turn_offsets(
+    xml: &str,
+    spans: &[Span],
+    i: usize,
+    value: &str,
+    changes: &mut Vec<Property>,
+) -> Result<()> {
+    use litchi_odf_common::drawing::transform::Motion;
+    let offset = |s: &str| Motion::parse(s, super::length_cm).map(|m| m.offset);
+    let length = |k: &str| {
+        attribute(xml, &spans[i], k.as_bytes())
+            .ok()
+            .flatten()
+            .as_deref()
+            .and_then(super::length_cm)
+            .unwrap_or_default()
+    };
+    let initial = [length("svg:x"), length("svg:y")];
+    let old = attribute(xml, &spans[i], b"draw:transform")?
+        .as_deref()
+        .and_then(offset)
+        .unwrap_or(initial);
+    let new = if value.is_empty() {
+        initial
+    } else {
+        offset(value).ok_or_else(|| invalid_error("invalid drawing transform"))?
+    };
+    for (axis, key) in ["table:end-x", "table:end-y"].into_iter().enumerate() {
+        let end = length(key);
+        changes.push((key.into(), Some(super::cm(end + new[axis] - old[axis]))));
+    }
+    Ok(())
+}
 
 impl Editor<'_> {
     fn derive(
@@ -309,9 +543,10 @@ impl Editor<'_> {
         attrs: &[Property],
         paragraph: &[Property],
     ) -> Result<String> {
-        let source = base
+        let source_index = base
             .and_then(|n| self.styles.by_name.get(&format!("{family}:{n}")))
-            .map(|&i| self.styles.source(i, family == "graphic"));
+            .copied();
+        let source = source_index.map(|i| self.styles.source(i, family == "graphic"));
         let parent = if source.is_some() { None } else { base };
         let name = loop {
             self.serial += 1;
@@ -334,7 +569,11 @@ impl Editor<'_> {
                 .split_once('>')
                 .is_some_and(|(tag, _)| tag.contains(&format!("xmlns:{prefix}=")))
             {
-                xml = bind(xml, self.styles.xml, prefix, uri);
+                xml = if self.standard && source_index.is_none() {
+                    super::bind_local(xml, prefix, uri)
+                } else {
+                    bind(xml, self.styles.xml, prefix, uri)
+                };
             }
         }
         if self.markup.len().saturating_add(xml.len()) > self.limit {
@@ -350,6 +589,12 @@ impl Editor<'_> {
         }
         let span = &self.styles.spans[i];
         for (key, _) in changes {
+            if !self.standard
+                && attribute(self.styles.xml, span, key.as_bytes())?.is_none()
+                && fields::has_alias(self.styles.xml, self.styles.spans, i, key)?
+            {
+                return Err(unsupported_prefixes());
+            }
             self.references.release(self.styles.xml, span, key);
         }
         let raw = &self.styles.xml[span.start..span.tag_end];
@@ -361,8 +606,27 @@ impl Editor<'_> {
 
     fn apply(&mut self, i: usize, format: &Format) -> Result<()> {
         let Styles { xml, spans, .. } = self.styles;
+        let mut changes = Vec::new();
         let mut groups: [Vec<Property>; 3] = Default::default();
         for (key, value) in format {
+            if *key == Attr::Transform {
+                if attribute(xml, &spans[i], b"table:end-cell-address")?.is_some() {
+                    turn_offsets(xml, spans, i, value, &mut changes)?;
+                    if spans[i].local == "custom-shape" {
+                        groups[0].push(("draw:auto-grow-height".into(), Some("false".into())));
+                        groups[0].push(("draw:auto-grow-width".into(), Some("false".into())));
+                    }
+                }
+                if !value.is_empty() {
+                    changes.push(("svg:x".into(), None));
+                    changes.push(("svg:y".into(), None));
+                }
+                changes.push((
+                    key.as_str().into(),
+                    (!value.is_empty()).then(|| value.clone()),
+                ));
+                continue;
+            }
             if SCRIPT_PROPERTIES.iter().any(|(attr, ..)| attr == key) {
                 set_script_property(&mut groups[2], "style", "fo", &key.as_str()[3..], value);
                 continue;
@@ -376,7 +640,6 @@ impl Editor<'_> {
             }
         }
         let [graphic, paragraph, text] = groups;
-        let mut changes = Vec::new();
         if !graphic.is_empty() {
             let base = attribute(xml, &spans[i], b"draw:style-name")?;
             let name = self.derive(base.as_deref(), "graphic", &graphic, &[])?;
@@ -441,6 +704,7 @@ pub(crate) fn apply(
     source: &[u8],
     sheet: &str,
     assignments: &[Assignment],
+    standard: bool,
     limit: usize,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
@@ -449,6 +713,7 @@ pub(crate) fn apply(
         .into_iter()
         .collect();
     let mut editor = Editor {
+        standard,
         styles: Styles::new(&xml, &spans),
         used,
         references: References::count(&xml, &spans),
@@ -460,10 +725,21 @@ pub(crate) fn apply(
     for kind in [DrawingKind::Shape, DrawingKind::Picture] {
         let positions = drawing_spans(&xml, &spans, sheet, kind)?;
         for a in assignments.iter().filter(|a| a.kind == kind) {
-            let &i = positions
+            let at = positions
                 .get(a.index)
                 .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
-            editor.apply(i, &a.format)?;
+            editor.standard = standard && at.role != Role::Preview;
+            if at.role == Role::Preview
+                && a.format.iter().any(|(attr, _)| {
+                    matches!(
+                        attr,
+                        Attr::Transform | Attr::Brightness | Attr::Contrast | Attr::Clip
+                    )
+                })
+            {
+                return Err(litchi_core::Error::Unsupported(PREVIEW.into()));
+            }
+            editor.apply(at.span, &a.format)?;
         }
     }
     editor
@@ -547,4 +823,64 @@ pub(super) fn release_styles(xml: &str, spans: &[Span], i: usize, edits: &mut Ve
         references.release(xml, s, "text:style-name");
     }
     references.prune(xml, spans, edits, true);
+}
+
+/// Changes to a picture in addition to its drawing properties.
+#[derive(Default)]
+pub struct Update {
+    /// The new title. An explicit empty option removes it.
+    pub title: Option<Option<String>>,
+    /// The embedded replacement, if any.
+    pub resource: Option<crate::document::Resource>,
+}
+
+pub(super) fn replace(
+    source: &[u8],
+    xml: &str,
+    spans: &[Span],
+    at: usize,
+    path: &str,
+    mut edits: Vec<Splice>,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    let images = direct(spans, at, DRAW, "image");
+    let [i] = images.as_slice() else {
+        return Err(litchi_core::Error::Unsupported(
+            "the picture has several image representations".into(),
+        ));
+    };
+    let span = &spans[*i];
+    let href = "xlink:href";
+    let old = attribute(xml, span, href.as_bytes())?;
+    if old.is_none() {
+        return Err(litchi_core::Error::Unsupported(
+            "the picture has no package link".into(),
+        ));
+    }
+    if old.as_deref() == Some(path) {
+        return splice_sheet(source, edits, limit);
+    }
+    let new = crate::advanced::replace_attribute_value(
+        &xml[span.start..span.tag_end],
+        href,
+        &litchi_core::xml::escape_xml(path),
+    )?;
+    edits.push((span.start..span.tag_end, new.into_bytes()));
+    let bytes = splice_sheet(source, edits, limit)?;
+    litchi_odf_common::package::edit::prune_pictures(bytes, old.as_slice())
+}
+
+/// A split can change the position of the new drawing relative to earlier
+/// objects in the run. Resolve its unique name after the splice.
+pub(super) fn inserted(bytes: &[u8], sheet: &str, kind: DrawingKind, name: &str) -> Result<usize> {
+    let (xml, spans) = content(bytes)?;
+    for (i, at) in drawing_spans(&xml, &spans, sheet, kind)?
+        .into_iter()
+        .enumerate()
+    {
+        if attribute(&xml, &spans[at.span], b"draw:name")?.as_deref() == Some(name) {
+            return Ok(i);
+        }
+    }
+    invalid("the inserted drawing is missing")
 }

@@ -1,13 +1,8 @@
 //! The `issues` view: [`File::validate`]'s report, rendered.
-//!
-//! Every format with a structural validator renders it: OOXML, the legacy
-//! binary formats, RTF and every OpenDocument format. iWork packages have
-//! no validator (their owners validate on open), so their `issues` view is
-//! a capability gap.
 
 use std::fmt::Write as _;
 
-use litchi_core::{FileFormat, IssueSeverity, ValidationIssue};
+use litchi_core::{IssueSeverity, ValidationIssue};
 
 use super::mode::Options;
 use crate::raw::Validation;
@@ -19,12 +14,7 @@ pub(crate) fn renders(file: &File) -> bool {
     if matches!(file, File::Locked(_)) {
         return false;
     }
-    file.format().is_some_and(|format| {
-        !matches!(
-            format,
-            FileFormat::Pages | FileFormat::Keynote | FileFormat::Numbers
-        )
-    })
+    file.format().is_some()
 }
 
 /// Refuse the worksheet selections, which select no findings.
