@@ -1943,6 +1943,19 @@ impl Edit {
                     fragment,
                     source_slide.part_name == destination.part_name,
                     axes,
+                    if let Some(ph) = root.placeholder()
+                        && root.bounds().is_none()
+                    {
+                        placeholders::inherited_geometry(
+                            &source.package,
+                            &source_slide.part_name,
+                            ph,
+                            source_shape_limits,
+                        )?
+                        .0
+                    } else {
+                        None
+                    },
                     self.semantic_limits().shape().output_bytes(),
                 )?,
                 None => fragment,

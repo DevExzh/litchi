@@ -139,7 +139,7 @@ fn empty_relationship_ids_on_actions_are_inert() {
     ] {
         let copy = office(name)
             .add("/slide[1]", NewNode::copy_from(from))
-            .unwrap();
+            .unwrap_or_else(|e| panic!("{name} {from} {e} {}", e.message()));
         assert!(member(&copy, "ppt/slides/slide1.xml").contains("r:id=\"\""));
     }
 }
@@ -163,4 +163,42 @@ fn offset_ignores_other_branches_and_accepts_aliases() {
         .unwrap();
     assert_eq!(property(&copy, "/slide[1]/shape[2]", "x"), "5cm");
     assert_eq!(property(&copy, "/slide[1]/shape[2]", "y"), "2cm");
+}
+
+#[test]
+fn body_placeholder_has_local_bounds_on_a_blank_slide() {
+    let deck = litchi_ops::create(litchi_core::FileFormat::Pptx)
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide")
+                .prop(Key::wire("layout"), "Title and Content")
+                .prop(Key::wire("text"), "Body"),
+        )
+        .unwrap()
+        .add(
+            "/",
+            NewNode::wire("slide").prop(Key::wire("layout"), "Blank"),
+        )
+        .unwrap();
+    let node = NewNode::copy_from("/slide[1]/shape[2]");
+    let copy = deck.add("/slide[2]", node.clone()).unwrap();
+    assert!(member(&copy, "ppt/slides/slide2.xml").contains("<a:xfrm"));
+    let custom = deck
+        .add(
+            "/slide[2]",
+            node.prop(Key::wire("x"), "1cm")
+                .prop(Key::wire("y"), "2cm")
+                .prop(Key::wire("width"), "3cm")
+                .prop(Key::wire("height"), "4cm"),
+        )
+        .unwrap();
+    for (k, v) in [
+        ("x", "1cm"),
+        ("y", "2cm"),
+        ("width", "3cm"),
+        ("height", "4cm"),
+    ] {
+        assert_eq!(property(&custom, "/slide[2]/shape[1]", k), v);
+    }
 }
