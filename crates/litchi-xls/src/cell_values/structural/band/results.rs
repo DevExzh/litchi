@@ -22,6 +22,7 @@ enum Source {
 #[derive(Default)]
 pub(super) struct Results {
     sheet: usize,
+    position_only: bool,
     positions: Vec<usize>,
     name: u32,
     owner: Option<Source>,
@@ -38,6 +39,13 @@ impl Results {
         Self {
             positions: bounds.iter().map(|bound| bound.position as usize).collect(),
             ..Self::default()
+        }
+    }
+
+    pub(super) fn for_axis(bounds: &[BoundSheet]) -> Self {
+        Self {
+            position_only: true,
+            ..Self::new(bounds)
         }
     }
 
@@ -177,7 +185,7 @@ impl Results {
             // Translation keeps values in the same order, unless an
             // edge is pinned or the address itself is an input.
             let pinned = first != last && last == if band.vertical { u16::MAX } else { 255 };
-            if !band.whole(area) || pinned || positional {
+            if (!self.position_only && (!band.whole(area) || pinned)) || positional {
                 self.pending.push(owner);
                 return;
             }
@@ -270,19 +278,30 @@ impl Results {
             let p = &mut workbook[rec.start + 4..rec.end];
             p[6..14].copy_from_slice(&empty());
             p[14] |= 1;
-            let mut next = i + 1;
-            if records
-                .get(next)
-                .is_some_and(|r| matches!(r.kind, ARRAY | TABLE | SHARED_FORMULA))
-            {
-                next += 1;
-            }
-            if records.get(next).is_some_and(|r| r.kind == STRING) {
+            if string_records(records, i).is_some() {
                 strings.push(rec.start);
             }
         }
         strings
     }
+}
+
+pub(super) fn string_records(records: &[RawRecord], i: usize) -> Option<std::ops::Range<usize>> {
+    let mut next = i + 1;
+    if matches!(records.get(next)?.kind, ARRAY | TABLE | SHARED_FORMULA) {
+        next += 1;
+    }
+    let string = records.get(next)?;
+    if string.kind != STRING {
+        return None;
+    }
+    while records
+        .get(next + 1)
+        .is_some_and(|rec| rec.kind == CONTINUE)
+    {
+        next += 1;
+    }
+    Some(string.start..records[next].end)
 }
 
 // Index an area in at most four blocks, each at least as wide and tall

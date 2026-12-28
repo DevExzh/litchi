@@ -707,3 +707,115 @@ fn moved_position_functions_and_their_dependents_lose_stale_caches() {
         );
     }
 }
+
+#[test]
+fn axis_edits_use_the_same_position_check_and_restore_caches_on_undo() {
+    let source = litchi_xls::Package::from_bytes(&position_book()).unwrap();
+    for rows in [true, false] {
+        let mut edit = source.edit().unwrap();
+        if rows {
+            edit.insert_rows(0, 2, 2).unwrap();
+        } else {
+            edit.insert_columns(0, 1, 1).unwrap();
+        }
+        let commit = edit.commit().unwrap();
+        let after = commit.package();
+        let file = open_owner(&after.to_bytes().unwrap(), true);
+        if rows {
+            caches(
+                &file,
+                &[
+                    "/Data/A5", "/Data/A7", "/Data/F7", "/Data/G7", "/Data/H7", "/Refs/A1",
+                    "/Refs/A2", "/Refs/A3", "/Refs/A6", "/Refs/A8", "/Refs/A9",
+                ],
+                &[
+                    ("/Data/A2", "1"),
+                    ("/Data/C7", "3"),
+                    ("/Data/D7", "17"),
+                    ("/Data/E7", "1"),
+                    ("/Refs/A4", "18"),
+                    ("/Refs/A10", "17"),
+                ],
+            );
+        } else {
+            caches(
+                &file,
+                &[
+                    "/Data/D5", "/Data/G5", "/Data/H5", "/Data/I5", "/Refs/A5", "/Refs/A7",
+                    "/Refs/A8",
+                ],
+                &[
+                    ("/Data/A5", "4"),
+                    ("/Data/E5", "17"),
+                    ("/Refs/A4", "18"),
+                    ("/Refs/A10", "17"),
+                ],
+            );
+        }
+        let inverse = commit.patch().inverse();
+        let restored = after.apply_semantic(inverse.semantic()).unwrap();
+        let recovered = open_owner(&restored.package().to_bytes().unwrap(), true);
+        caches(
+            &recovered,
+            &[],
+            &[
+                ("/Data/A5", "4"),
+                ("/Data/C5", "3"),
+                ("/Data/H5", "$B$5"),
+                ("/Refs/A1", "5"),
+                ("/Refs/A2", "6"),
+                ("/Refs/A3", "$B$5"),
+                ("/Refs/A7", "2"),
+            ],
+        );
+        assert!(
+            after.apply(&inverse).unwrap().package().to_bytes().unwrap()
+                == source.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn deleting_an_empty_axis_invalidates_position_results_and_replays() {
+    use litchi_xls::writer::book::{self, Book, Cell, Formula, Sheet, Value};
+    let mut data = Sheet::new("Data");
+    for (column, expr, value) in [(3, "ROW()+COLUMN()", 8.), (4, "D4+1", 9.), (5, "1+1", 2.)] {
+        data.cells.push(Cell {
+            row: 3,
+            column,
+            xf: 0,
+            value: Value::Number(value),
+            formula: Some(Box::new(Formula::parse(expr).unwrap())),
+        });
+    }
+    let book = book::write(&Book {
+        sheets: vec![data],
+        ..Book::default()
+    })
+    .unwrap()
+    .package;
+    for rows in [true, false] {
+        let mut edit = book.edit().unwrap();
+        if rows {
+            edit.delete_rows(0, 1, 1).unwrap();
+        } else {
+            edit.delete_columns(0, 1, 1).unwrap();
+        }
+        let commit = edit.commit().unwrap();
+        let after = book.apply_semantic(commit.patch().semantic()).unwrap();
+        let file = open_owner(&after.package().to_bytes().unwrap(), true);
+        if rows {
+            caches(&file, &["/Data/D3", "/Data/E3"], &[("/Data/F3", "2")]);
+        } else {
+            caches(&file, &["/Data/C4", "/Data/D4"], &[("/Data/E4", "2")]);
+        }
+        let restored = after
+            .package()
+            .apply_semantic(commit.patch().inverse().semantic())
+            .unwrap();
+        assert!(
+            restored.package().cell_values().unwrap().workbook_stream()
+                == book.cell_values().unwrap().workbook_stream()
+        );
+    }
+}

@@ -10608,6 +10608,7 @@ fn verify_structural_readback(
     changes: &[StructuralChange],
     resources: &[ResourceChange],
 ) -> Result<()> {
+    let updates = structural::result_updates(changes);
     for change in changes {
         match change {
             StructuralChange::Cell {
@@ -10660,6 +10661,7 @@ fn verify_structural_readback(
                 snapshot,
                 source,
                 *sheet,
+                updates.get(sheet),
                 Shift::Rows {
                     start: *start,
                     count: *count,
@@ -10676,6 +10678,7 @@ fn verify_structural_readback(
                 snapshot,
                 source,
                 *sheet,
+                updates.get(sheet),
                 Shift::Columns {
                     start: *start,
                     count: *count,
@@ -10812,6 +10815,7 @@ fn verify_shifted_cells(
     snapshot: &Snapshot,
     source: &Snapshot,
     sheet: usize,
+    updates: Option<&BTreeMap<Reference, &[u8]>>,
     shift: Shift,
 ) -> Result<()> {
     let before = &source.inner.sheets[sheet].entries;
@@ -10871,9 +10875,21 @@ fn verify_shifted_cells(
             .unique_entry_index(reference)?
             .and_then(|index| after_sheet.entries.get(index))
             .ok_or(Error::Internal("shifted cell disappeared on readback"))?;
+        let value_matches = match updates.and_then(|u| u.get(&entry.cell.reference)) {
+            Some(cache) => {
+                found.cell.storage == Storage::Formula
+                    && snapshot
+                        .workbook_stream()
+                        .get(found.kind_offset + 10..found.kind_offset + 19)
+                        .is_some_and(|stored| {
+                            stored[..8] == cache[..8] && stored[8] & 1 == cache[8]
+                        })
+            },
+            None => values_equal(&found.cell.value, &entry.cell.value),
+        };
         if found.cell.storage != entry.cell.storage
             || found.cell.style != entry.cell.style
-            || !values_equal(&found.cell.value, &entry.cell.value)
+            || !value_matches
         {
             return Err(Error::refused(
                 RefusalKind::UnsupportedOperation,

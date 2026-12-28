@@ -4,6 +4,7 @@
 use super::*;
 use crate::sheet_features::{Area, edit::CellShift};
 
+pub(super) mod axis;
 mod dependencies;
 mod features;
 mod results;

@@ -114,8 +114,12 @@ pub(super) fn apply(
         }
     }
 
+    let updates = result_updates(changes);
     let mut by_sheet: BTreeMap<usize, Vec<&StructuralChange>> = BTreeMap::new();
-    for change in changes {
+    for &sheet in updates.keys() {
+        by_sheet.entry(sheet).or_default();
+    }
+    for change in changes.iter() {
         if matches!(change, StructuralChange::RenameSheet { .. }) {
             continue;
         }
@@ -146,6 +150,7 @@ pub(super) fn apply(
             resources,
             &sheet_layout,
             shared_strings,
+            updates.get(&sheet),
         )?;
     }
     let mut removed_resources: Vec<_> = resources
@@ -244,6 +249,7 @@ pub(super) fn update_shared_strings(
 }
 
 mod band;
+pub(super) use band::axis::updates as result_updates;
 pub(crate) use band::{Band, shift_cells};
 mod edge_history;
 #[cfg(test)]
@@ -1138,7 +1144,10 @@ pub(super) fn certify_shift(
     let mut book = history.book.record();
     patch_workbook_dependencies(&mut candidate, workbook_index, &limits, shift, &mut book)?;
     book.finish()?;
-    let bounds = bound_sheets(workbook)?;
+    let records = raw_records(workbook)?;
+    let bounds = bound_sheets_in(workbook, &records)?;
+    history.caches =
+        band::axis::Caches::prepare(source, workbook_index, shift, restore, &records, &bounds)?;
     let bound = bounds
         .get(workbook_index)
         .ok_or(Error::Internal("worksheet dependency owner disappeared"))?;
@@ -2000,6 +2009,7 @@ fn rewrite_worksheet(
     resources: &[super::ResourceChange],
     layout: &[&super::layout::LayoutChange],
     shared_strings: &[String],
+    updates: Option<&band::axis::Updates<'_>>,
 ) -> Result<()> {
     let workbook_index = source
         .inner
@@ -2039,7 +2049,7 @@ fn rewrite_worksheet(
         worksheet,
         start,
         sheet,
-        RowEdit::Changes(source, operations),
+        RowEdit::Changes(source, operations, updates),
         resources,
         layout,
         shared_strings,
@@ -2489,7 +2499,11 @@ fn worksheet_range_in(
 }
 
 enum RowEdit<'a> {
-    Changes(&'a super::Snapshot, &'a [&'a StructuralChange]),
+    Changes(
+        &'a super::Snapshot,
+        &'a [&'a StructuralChange],
+        Option<&'a band::axis::Updates<'a>>,
+    ),
     Shift(Option<Band>),
 }
 
@@ -2503,7 +2517,7 @@ fn rebuild_sheet(
     shared_strings: &[String],
 ) -> Result<Vec<u8>> {
     let operations = match edit {
-        RowEdit::Changes(_, operations) => operations,
+        RowEdit::Changes(_, operations, _) => operations,
         RowEdit::Shift(_) => &[],
     };
     let records = raw_records(worksheet)?;
@@ -2523,7 +2537,7 @@ fn rebuild_sheet(
     // INDEX; readers do not). The row table is then regenerated in the same
     // row blocks and written back without either record.
     let unindexed = !top.iter().any(|(_, record)| record.kind == INDEX) && last_dbcell.is_none();
-    if let RowEdit::Changes(source,_) = edit && unindexed && first_row.is_none() && !operations.is_empty() && layout.is_empty()
+    if let RowEdit::Changes(source,_,None) = edit && unindexed && first_row.is_none() && !operations.is_empty() && layout.is_empty()
         && operations.iter().all(|op| matches!(op, StructuralChange::Cell { before: Some(_), after: Some(_), .. }))
         && !resources.iter().any(|r| matches!(r, super::ResourceChange::FormulaCell { sheet: owner, .. } if *owner == sheet)) {
         return replace_rowless_cells(worksheet, &top, operations, source, resources, shared_strings);
@@ -2659,7 +2673,10 @@ fn rebuild_sheet(
     for insert_phase in [false, true] {
         if insert_phase {
             match edit {
-                RowEdit::Changes(source, operations) => {
+                RowEdit::Changes(source, operations, updates) => {
+                    if let Some(updates) = updates {
+                        band::axis::apply(&mut rows, updates)?;
+                    }
                     for operation in operations {
                         apply_rebuild_operation(
                             &mut rows,
