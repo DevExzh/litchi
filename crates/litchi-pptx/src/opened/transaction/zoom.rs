@@ -9,6 +9,7 @@ use crate::{
     },
 };
 use litchi_opc::{BlobPart, PackURI, constants::relationship_type as rt};
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 fn refused(key: &'static str) -> Error {
@@ -66,7 +67,7 @@ fn render(change: &Change, id: u32, jump: &Jump, image: &str, ns: (&str, &str, &
     let rid = escape_attribute(&jump.rel);
     let image = escape_attribute(image);
     let dur = change.transition_ms.unwrap_or(1000);
-    let back = u8::from(change.return_to_parent.unwrap_or(false));
+    let back = u8::from(change.return_to_parent.unwrap_or(true));
     let guid = crate::presentation_properties::metadata::new_guid();
     let rect = format!(r#"<a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/>"#);
     let geom = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
@@ -78,9 +79,14 @@ fn render(change: &Change, id: u32, jump: &Jump, image: &str, ns: (&str, &str, &
     )
 }
 
-fn patch(xml: &[u8], site: &Site, change: &Change, jump: Option<&Jump>) -> Result<Vec<u8>> {
+fn patch(
+    xml: &[u8],
+    site: &Site,
+    change: &Change,
+    jump: Option<&Jump>,
+    edits: &mut Vec<(Range<usize>, Vec<u8>)>,
+) -> Result<()> {
     use Tag::*;
-    let mut edits: Vec<(Range<usize>, Vec<u8>)> = vec![];
     let mut set = |tag: Tag, key: &[u8], value: &str, prop: &'static str| -> Result<()> {
         let span = &site
             .tags
@@ -162,7 +168,7 @@ fn patch(xml: &[u8], site: &Site, change: &Change, jump: Option<&Jump>) -> Resul
     {
         set(Props, b"transitionDur", &dur.to_string(), "transitionDur")?;
     }
-    super::action_extras::splice(xml, edits)
+    Ok(())
 }
 
 impl Edit {
@@ -171,24 +177,27 @@ impl Edit {
     /// # Errors
     /// Each frame needs four coordinates and an existing destination.
     pub fn append_slide_zooms(&mut self, slide: usize, changes: &[Change]) -> Result<()> {
-        self.write_zooms(slide, None, changes)
+        self.write_zooms(slide, &BTreeSet::new(), changes)
     }
 
-    /// Modify a slide zoom by shape ID, or remove it when `change` is absent.
+    /// Modify slide zooms by shape ID, or remove them when `change` is absent.
     ///
     /// # Errors
     /// Returns an error for invalid coordinates or targets, incomplete
     /// frames, other zoom kinds or dependencies preventing removal.
-    pub fn edit_slide_zoom(
+    pub fn edit_slide_zooms(
         &mut self,
         slide: usize,
-        id: u32,
+        ids: &BTreeSet<u32>,
         change: Option<&Change>,
     ) -> Result<()> {
-        self.write_zooms(slide, Some(id), change.map_or(&[], std::slice::from_ref))
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.write_zooms(slide, ids, change.map_or(&[], std::slice::from_ref))
     }
 
-    fn write_zooms(&mut self, slide: usize, id: Option<u32>, changes: &[Change]) -> Result<()> {
+    fn write_zooms(&mut self, slide: usize, ids: &BTreeSet<u32>, changes: &[Change]) -> Result<()> {
         self.ensure_ready()?;
         let owner = &self
             .slides
@@ -207,8 +216,8 @@ impl Edit {
         let mut jumps = std::collections::HashMap::new();
         let mut fragments = String::new();
         let mut image = String::new();
-        let first = if let Some(id) = id {
-            id
+        let first = if !ids.is_empty() {
+            0
         } else {
             if changes.is_empty() {
                 return Ok(());
@@ -256,7 +265,7 @@ impl Edit {
                     rel,
                 });
             }
-            if id.is_none() {
+            if ids.is_empty() {
                 if c.bounds.iter().any(Option::is_none) {
                     return Err(invalid("missing zoom bounds"));
                 }
@@ -274,22 +283,52 @@ impl Edit {
                 }
             }
         }
-        let next = if let Some(id) = id {
+        let next = if !ids.is_empty() {
             let before = candidate.get_part(owner)?.blob();
-            let site = frame::select(before, id)?.ok_or_else(|| refused("zoom"))?;
-            if site.frame.kind != "slide" || site.ambiguous {
+            let mut edits = Vec::new();
+            let mut matched = BTreeSet::new();
+            let mut growth = 0usize;
+            frame::scan(before, &mut |site| {
+                if !ids.contains(&site.frame.id) {
+                    return Ok(());
+                }
+                if site.frame.kind != "slide" || site.ambiguous || !matched.insert(site.frame.id) {
+                    return Err(refused("zoom"));
+                }
+                if let Some(c) = changes.first() {
+                    let start = edits.len();
+                    patch(
+                        before,
+                        &site,
+                        c,
+                        c.target.and_then(|i| jumps.get(&i)),
+                        &mut edits,
+                    )?;
+                    for (_, replacement) in &edits[start..] {
+                        growth = growth.saturating_add(replacement.len());
+                    }
+                    if growth > limits.output_bytes() {
+                        return Err(Error::Limit {
+                            kind: crate::opened::LimitKind::Codec(
+                                crate::opened::CodecLimitKind::OutputBytes,
+                            ),
+                            observed: growth,
+                            maximum: limits.output_bytes(),
+                        });
+                    }
+                } else {
+                    edits.push((site.block, Vec::new()));
+                }
+                Ok(())
+            })?;
+            if matched != *ids {
                 return Err(refused("zoom"));
             }
-            if let Some(c) = changes.first() {
-                patch(before, &site, c, c.target.and_then(|i| jumps.get(&i)))?
-            } else {
-                let next = xml::splice(before, &(0..before.len()), site.block, b"")?.0;
-                xml::validate_shape_removal_dependencies(
-                    &next,
-                    &std::collections::BTreeSet::from([id]),
-                )?;
-                next
+            let next = super::action_extras::splice(before, edits)?;
+            if changes.is_empty() {
+                xml::validate_shape_removal_dependencies(&next, ids)?;
             }
+            next
         } else {
             xml::append_shape_with_limit(
                 candidate.get_part(owner)?.blob(),
@@ -305,20 +344,23 @@ impl Edit {
             });
         }
         let staged = crate::shape::Scene::read(&next, limits)?;
-        let mut selected = staged
-            .iter()
-            .filter_map(crate::shape::Shape::id)
-            .filter(|&n| if id.is_some() { n == first } else { n >= first });
-        if !selected
-            .by_ref()
-            .map(|n| n - first)
-            .eq(0..changes.len() as u32)
+        let mut selected = staged.iter().filter_map(crate::shape::Shape::id);
+        if ids.is_empty() {
+            if !selected
+                .filter(|&n| n >= first)
+                .map(|n| n - first)
+                .eq(0..changes.len() as u32)
+            {
+                return Err(refused("zoom"));
+            }
+        } else if selected.by_ref().filter(|n| ids.contains(n)).count()
+            != if changes.is_empty() { 0 } else { ids.len() }
         {
             return Err(refused("zoom"));
         }
         let part = candidate.get_part_mut(owner)?;
         let mut roots = Vec::new();
-        if id.is_some() && source != next && (changes.is_empty() || !jumps.is_empty()) {
+        if !ids.is_empty() && source != next && (changes.is_empty() || !jumps.is_empty()) {
             let before = super::shape_relationship_ids(source, part.rels())?;
             let after = super::shape_relationship_ids(&next, part.rels())?;
             for old in before.difference(&after) {

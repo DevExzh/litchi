@@ -35,14 +35,15 @@ pub(crate) fn ensure_creation(
     max: usize,
 ) -> crate::Result<u32> {
     let xml = package.get_part(name)?.blob();
-    if let Some(id) = codec::read(xml, codec::Owner::Slide)?.id {
+    let source = codec::read(xml, codec::Owner::Slide)?;
+    if let Some(id) = source.id {
         return Ok(id.value());
     }
     use rand::TryRng as _;
     let slide = rand::rngs::SysRng
         .try_next_u32()
         .map_err(|e| Error::Invalid(e.to_string()))?;
-    let next = codec::set(xml, codec::Owner::Slide, Id::new(slide))?;
+    let next = codec::set_source(xml, codec::Owner::Slide, Id::new(slide), &source)?;
     if next.len() > max {
         return Err(Error::Limit {
             kind: LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),

@@ -142,6 +142,7 @@ fn aliases_conflicts_and_defaults() {
         .unwrap()
         .file;
     assert_eq!(get(&f, FIRST, "transitionDur"), "1000");
+    assert_eq!(get(&f, FIRST, "returnToParent"), "true");
     for keys in [["slide=2", "target=3"], ["target=3", "slide=2"]] {
         assert!(f.set(FIRST, wire_entries(keys)).is_err());
     }
@@ -220,6 +221,14 @@ fn grouped_zoom_additions_and_warning_mode() {
     let batch = deck.batch(vec![add; 12], BatchMode::Atomic).unwrap();
     assert_eq!(batch.file().query("zoom[target=2]").unwrap().count(), 12);
     let f = batch.file();
+    let all = "/slide[1]/zoom[target=2]";
+    let renamed = f
+        .set(all, wire_entries(["name=Gallery", "width=4cm"]))
+        .unwrap();
+    assert_eq!(renamed.query("zoom[name=Gallery]").unwrap().count(), 12);
+    assert_eq!(get(&renamed, "/slide[1]/zoom[12]", "width"), "4cm");
+    let removed = renamed.remove(all).unwrap();
+    assert_eq!(removed.query("zoom").unwrap().count(), 0);
     let mut item = BatchItem::new("set");
     item.path = Some(FIRST.into());
     item.props = Some(Props::from_wire([

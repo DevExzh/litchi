@@ -92,26 +92,15 @@ pub(crate) struct Site {
 
 pub(crate) fn list(xml: &[u8]) -> Box<[Frame]> {
     let mut frames = Vec::new();
-    let _ = scan(xml, &mut |s| frames.push(s.frame));
+    let _ = scan(xml, &mut |s| {
+        frames.push(s.frame);
+        Ok(())
+    });
     frames.sort_unstable_by_key(|f| f.id);
     frames.into_boxed_slice()
 }
 
-pub(crate) fn select(xml: &[u8], id: u32) -> Result<Option<Site>> {
-    let mut site: Option<Site> = None;
-    scan(xml, &mut |s| {
-        if s.frame.id == id {
-            if let Some(previous) = site.as_mut() {
-                previous.ambiguous = true;
-            } else {
-                site = Some(s)
-            }
-        }
-    })?;
-    Ok(site)
-}
-
-fn scan(xml: &[u8], visit: &mut dyn FnMut(Site)) -> Result<()> {
+pub(crate) fn scan(xml: &[u8], visit: &mut dyn FnMut(Site) -> Result<()>) -> Result<()> {
     use Tag::*;
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
@@ -137,10 +126,11 @@ fn scan(xml: &[u8], visit: &mut dyn FnMut(Site)) -> Result<()> {
                         || site.frame.bounds[2..].iter().any(|v| *v <= 0)
                         || !site.tags.iter().any(|(tag, _)| *tag == Offset)
                         || (site.frame.kind == "slide"
-                            && (site.frame.target.is_none()
+                            && (!site.tags.iter().any(|(tag, _)| *tag == PicProps)
+                                || site.frame.target.is_none()
                                 || site.frame.return_to_parent.is_none()
                                 || site.frame.transition_ms.is_none()));
-                    visit(std::mem::take(&mut site));
+                    visit(std::mem::take(&mut site))?;
                 }
                 continue;
             },

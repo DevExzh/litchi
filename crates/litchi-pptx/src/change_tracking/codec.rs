@@ -180,7 +180,7 @@ pub(super) fn set_shape_with_limits(
     set_source(xml, Owner::Shape, id, &source)
 }
 
-fn set_source(xml: &[u8], owner: Owner, id: Id, source: &Source) -> Result<Vec<u8>> {
+pub(super) fn set_source(xml: &[u8], owner: Owner, id: Id, source: &Source) -> Result<Vec<u8>> {
     if source.id == Some(id) {
         return Ok(xml.to_vec());
     }

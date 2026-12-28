@@ -325,10 +325,13 @@ impl Pptx {
             )
             .with_property_wire(spelled("target")));
         }
-        for &(slide, id) in targets {
-            match id {
-                Some(id) => edit.edit_slide_zoom(slide, id, change),
-                None => edit.append_slide_zooms(slide, change.map_or(&[], std::slice::from_ref)),
+        for group in targets.chunk_by(|a, b| a.0 == b.0) {
+            let slide = group[0].0;
+            if group[0].1.is_some() {
+                let ids = group.iter().filter_map(|(_, id)| *id).collect();
+                edit.edit_slide_zooms(slide, &ids, change)
+            } else {
+                edit.append_slide_zooms(slide, change.map_or(&[], std::slice::from_ref))
             }
             .map_err(|e| {
                 if let Some(r) = e.refusal()
