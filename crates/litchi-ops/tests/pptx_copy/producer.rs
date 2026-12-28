@@ -129,3 +129,17 @@ fn copied_slide_keeps_comment_target_and_changes_slide_creation_id() {
     assert_ne!(id(&src), id(&cloned));
     assert_eq!(src, cloned.replace(&id(&cloned), &id(&src)));
 }
+
+#[test]
+fn empty_relationship_ids_on_actions_are_inert() {
+    for (name, from) in [
+        ("media-objects", "/slide[2]/picture[1]"),
+        ("media-objects", "/slide[3]/picture[1]"),
+        ("navigation-review", "/slide[2]/shape[2]"),
+    ] {
+        let copy = office(name)
+            .add("/slide[1]", NewNode::copy_from(from))
+            .unwrap();
+        assert!(member(&copy, "ppt/slides/slide1.xml").contains("r:id=\"\""));
+    }
+}

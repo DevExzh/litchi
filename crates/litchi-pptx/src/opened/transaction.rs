@@ -4300,7 +4300,9 @@ pub(super) fn shape_relationship_ids(
                             if prefix.as_slice() == b"r"
                                 || owner_relationships.get(value.as_ref()).is_some()
                     );
-                    if is_relationship_namespace || is_inherited_relationship_alias {
+                    if (is_relationship_namespace || is_inherited_relationship_alias)
+                        && !value.is_empty()
+                    {
                         relationships.insert(value.into_owned());
                     }
                 }

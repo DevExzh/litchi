@@ -2942,7 +2942,8 @@ fn write_remapped_shape_start(
                     if prefix.as_slice() == b"r"
                         || remap.relationships.contains_key(decoded.as_str())
             );
-            if is_relationship_namespace || is_inherited_relationship_alias {
+            if (is_relationship_namespace || is_inherited_relationship_alias) && !decoded.is_empty()
+            {
                 remap
                     .relationships
                     .get(decoded.as_str())
