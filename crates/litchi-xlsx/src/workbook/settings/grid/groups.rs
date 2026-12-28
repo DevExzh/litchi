@@ -30,7 +30,7 @@ pub(super) fn expand(
     }
     let groups = scan(bytes, shift, sheet, local, max).map_err(unsupported)?;
     let mut edits = Edits::default();
-    for (_, mut group) in groups {
+    for mut group in groups {
         if group.changed {
             edits.0.append(&mut group.edits.0);
         }
@@ -42,17 +42,19 @@ pub(super) fn expand(
     }
 }
 
+#[inline(never)]
 fn scan(
     bytes: &[u8],
     shift: Shift<'_>,
     sheet: &str,
     local: bool,
     max: usize,
-) -> GridResult<HashMap<u32, Group>> {
+) -> GridResult<Vec<Group>> {
     let xml = std::str::from_utf8(bytes).map_err(|_| SHARED)?;
     let mut reader = NsReader::from_reader(bytes);
     let mut cell = None;
-    let mut groups = HashMap::<u32, Group>::new();
+    let mut indexes = HashMap::<u32, usize>::new();
+    let mut groups = Vec::<Group>::new();
     let mut size = bytes.len();
     loop {
         let start = bytes.len() - reader.get_ref().len();
@@ -78,7 +80,11 @@ fn scan(
         guard::direct(&tag).map_err(|_| SHARED)?;
         let at = Cell::from_a1(&xml[cell.take().ok_or(SHARED)?]).map_err(|_| SHARED)?;
         let index = xml[span(b"si")?].parse().map_err(|_| SHARED)?;
-        let group = groups.entry(index).or_default();
+        let position = *indexes.entry(index).or_insert_with(|| {
+            groups.push(Group::default());
+            groups.len() - 1
+        });
+        let group = &mut groups[position];
         let open = bytes.len() - reader.get_ref().len();
         let body = if empty {
             ""
@@ -121,7 +127,7 @@ fn scan(
         group.members.push((at, follower));
     }
     // A producer can put the master after some or all of its followers.
-    for group in groups.values_mut() {
+    for group in &mut groups {
         let (area, origin, input) = group.master.as_ref().ok_or(SHARED)?;
         for (at, follower) in group.members.drain(..) {
             if !area.contains(at) {

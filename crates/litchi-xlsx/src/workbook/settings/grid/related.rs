@@ -141,15 +141,23 @@ impl Shift<'_> {
     }
 
     fn references(self, bytes: &[u8], sheet: &str, table: Option<bool>) -> Result<Vec<u8>> {
-        let xml = std::str::from_utf8(bytes).map_err(crate::error::malformed)?;
+        let changes = self
+            .scan_references(bytes, sheet, table)
+            .map_err(unsupported)?;
+        splice(bytes, changes.0)
+    }
+
+    // As in the worksheet scan, build the package error just once at the boundary.
+    #[inline(never)]
+    fn scan_references(self, bytes: &[u8], sheet: &str, table: Option<bool>) -> GridResult<Edits> {
+        let bad = "cannot read table or chart markup";
+        let xml = std::str::from_utf8(bytes).map_err(|_| bad)?;
         let mut reader = NsReader::from_reader(bytes);
         let mut edits = Edits::default();
         let steps = [(self, Default::default())];
         loop {
             let start = bytes.len() - reader.get_ref().len();
-            let (ns, event) = reader
-                .read_resolved_event()
-                .map_err(crate::error::malformed)?;
+            let (ns, event) = reader.read_resolved_event().map_err(|_| bad)?;
             let empty = matches!(event, Event::Empty(_));
             let tag = match event {
                 Event::Start(tag) | Event::Empty(tag) => tag,
@@ -168,23 +176,21 @@ impl Shift<'_> {
                     b"table" | b"autoFilter" | b"sortState" | b"sortCondition"
                 )
             {
-                let range = guard::attribute(bytes, start, &tag, b"ref")?;
+                let range = guard::attribute(bytes, start, &tag, b"ref").map_err(|_| bad)?;
                 let input = &xml[range.clone()];
-                let rect = Rect::from_a1(input)?;
+                let rect = Rect::from_a1(input).map_err(|_| bad)?;
                 let reason = "cannot split a table or its filter";
-                if !self.intact(rect, reason).map_err(unsupported)? {
+                if !self.intact(rect, reason)? {
                     continue;
                 }
                 let (r, c) = (rect.start().row().get(), rect.start().column().get());
                 if self.rows && key == b"table" {
-                    let count = |key: &[u8], default: u32| -> Result<u32> {
-                        let span = guard::attribute(bytes, start, &tag, key)?;
+                    let count = |key: &[u8], default: u32| -> GridResult<u32> {
+                        let span = guard::attribute(bytes, start, &tag, key).map_err(|_| bad)?;
                         if span.is_empty() {
                             Ok(default)
                         } else {
-                            xml[span]
-                                .parse()
-                                .map_err(|_| unsupported("invalid table row count"))
+                            xml[span].parse().map_err(|_| "invalid table row count")
                         }
                     };
                     let headers = count(b"headerRowCount", 1)?;
@@ -192,23 +198,23 @@ impl Shift<'_> {
                     let end = rect.end().0;
                     let cut = self.at + self.count;
                     if headers > 0 && cut > r && self.at < r.saturating_add(headers) {
-                        return Err(unsupported("cell shift deletes a table header row"));
+                        return Err("cell shift deletes a table header row");
                     }
                     if totals > 0 && self.at < end && cut > end.saturating_sub(totals) {
-                        return Err(unsupported("cell shift deletes a table totals row"));
+                        return Err("cell shift deletes a table totals row");
                     }
                     let remaining = self.boundary(end) - self.boundary(r);
                     if !crate::sheet::settings::table_rows_fit(remaining, headers, totals, false) {
-                        return Err(unsupported("cell shift leaves a table without a data row"));
+                        return Err("cell shift leaves a table without a data row");
                     }
                 } else if (!self.rows && self.at + self.count > c)
                     || (self.rows && self.point(r).is_none())
                 {
-                    return Err(unsupported(reason));
+                    return Err(reason);
                 }
-                let (out, _) = self.ranges(input, RangeKind::Cells).map_err(unsupported)?;
+                let (out, _) = self.ranges(input, RangeKind::Cells)?;
                 if out.is_empty() {
-                    return Err(unsupported(reason));
+                    return Err(reason);
                 }
                 edits.replace(xml, range, out);
             } else if !empty
@@ -219,15 +225,11 @@ impl Shift<'_> {
                 }
             {
                 let pos = bytes.len() - reader.get_ref().len();
-                let value = reader
-                    .read_text(tag.name())
-                    .map_err(crate::error::malformed)?;
-                edits
-                    .formula(xml, pos..pos + value.len(), &steps, sheet, table)
-                    .map_err(unsupported)?;
+                let value = reader.read_text(tag.name()).map_err(|_| bad)?;
+                edits.formula(xml, pos..pos + value.len(), &steps, sheet, table)?;
             }
         }
-        splice(bytes, edits.0)
+        Ok(edits)
     }
 
     fn anchors(self, bytes: &[u8]) -> Result<Vec<u8>> {
