@@ -198,6 +198,40 @@ impl Appends {
         })
     }
 
+    /// Validate arguments that do not need a published paragraph. Only a
+    /// new body knows the complete paragraph axis from its queued additions.
+    pub(crate) fn check_body_add(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> Result<()> {
+        if self.paragraphs.is_empty() || parent.raw || !parent.is_absolute() {
+            return Ok(());
+        }
+        if paragraph(parent, node) {
+            let mut tables = RunTables::new(self.base.package());
+            let mut format = litchi_rtf::edit::RunFormatPatch::new();
+            super::paragraph_fields(node.props(), Some((&self.base, &mut format, &mut tables)))?;
+        } else if let Some(coalesce::Target::Paragraph(position)) =
+            coalesce::direct_target(parent.path())
+        {
+            if position.get() >= self.paragraphs.len() {
+                super::resolve_exact(&self.base, parent)?;
+            } else if matches!(node.placement(), None | Some(super::Placement::End)) {
+                match node.kind() {
+                    Some(ElementKind::Run) => {
+                        super::run_add_properties(
+                            &self.base,
+                            node.props(),
+                            &mut RunTables::new(self.base.package()),
+                        )?;
+                    },
+                    Some(ElementKind::Bookmark) => {
+                        super::objects::Objects::bookmark_fields(node.props())?;
+                    },
+                    _ => {},
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Publish the body before the first replayed object, so every object
     /// uses the same run map, including after a line break.
     pub(crate) fn yields(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {

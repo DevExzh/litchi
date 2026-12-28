@@ -1463,6 +1463,14 @@ impl Edit {
         })
     }
 
+    #[cfg(feature = "rtf")]
+    pub(crate) fn rtf_appends(&self) -> Option<&crate::format::rtf::write::append::Appends> {
+        match &self.pending {
+            RunState::RtfAppends(run) => Some(run),
+            _ => None,
+        }
+    }
+
     /// Add a command item through a format's coalescing path when one exists.
     ///
     /// The ordinary command executor isolates every item so a failed command

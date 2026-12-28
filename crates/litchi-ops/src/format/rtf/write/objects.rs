@@ -263,7 +263,9 @@ impl Objects {
         })
     }
 
-    fn bookmark(&mut self, props: &Props<'_>) -> Result<InlineObject> {
+    pub(super) fn bookmark_fields<'p>(
+        props: &'p Props<'_>,
+    ) -> Result<(&'p str, &'p str, InlineObject)> {
         let mut name = None;
         for (key, value) in props.iter() {
             let key = key.as_str();
@@ -287,6 +289,11 @@ impl Objects {
                     .into(),
             )
         })?;
+        Ok((key, name, object))
+    }
+
+    fn bookmark(&mut self, props: &Props<'_>) -> Result<InlineObject> {
+        let (key, name, object) = Self::bookmark_fields(props)?;
         if !self.names.insert(name.to_owned()) {
             return Err(refuse(
                 Code::DuplicateName,

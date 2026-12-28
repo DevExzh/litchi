@@ -118,90 +118,127 @@ fn single_add(
     Ok(())
 }
 
-/// On a fresh revision check the suspect command through ordinary dispatch.
-/// Roll back its prefix too, so a skipped command does not cost the history
-/// of every later paragraph. A failure publishing the prefix proves nothing
-/// about this command.
+/// Check a suspected refusal against the accepted prefix. Roll back the
+/// prefix too, so one discarded command does not split the body history.
 fn confirm(
     edit: &mut Edit,
     items: &[BatchItem<'_>],
     options: &super::Options,
     results: &mut Vec<ItemResult>,
+    known: &[(usize, ItemResult)],
     at: usize,
     refusal: &super::Error,
-) -> Option<ItemResult> {
+) -> Option<Result<ItemResult>> {
     let first = results.len();
     let item = items.get(at.checked_sub(first)?)?;
     let mut outcome = None;
     let _ = edit.isolated(|edit| {
-        attempt(edit, &items[..at - first], results, None)?;
-        single_add(edit, item, options, results)?;
-        outcome = results.pop();
+        attempt(edit, &items[..at - first], options, results, known)?;
+        outcome = Some(
+            single_add(edit, item, options, results)
+                .map(|()| results.pop().expect("single command recorded its result")),
+        );
         Err::<(), _>(refusal.clone())
     });
     results.truncate(first);
     outcome
 }
 
-/// Try the whole window under one savepoint. A refusal, even one which
-/// warning mode can skip, invalidates the editor and all its item reports.
+/// Use standalone argument validation before an invalid object can flush
+/// the body. The draft is untouched, so the next item still sees its paths.
+fn stage(
+    edit: &mut Edit,
+    item: &BatchItem<'_>,
+    options: &super::Options,
+    index: usize,
+    known: Option<&ItemResult>,
+) -> Result<ItemResult> {
+    let format = Some(FileFormat::Rtf);
+    let mut reduced = None;
+    let mut warnings = Vec::new();
+    if let Some(confirmed) = known {
+        let ItemResult::Applied(done) = confirmed else {
+            return Ok(confirmed.clone());
+        };
+        if done.warnings.is_empty() {
+            edit.flush_pending()?;
+            return apply_item(format, edit, Verb::Add, item, options.unsupported, index)
+                .map(ItemResult::Applied);
+        }
+        let mut next = item.clone();
+        for warning in &done.warnings {
+            next.props = next
+                .props
+                .as_ref()
+                .and_then(|props| super::warnings::without_refused(format, props, warning));
+        }
+        reduced = Some(next);
+        warnings = done.warnings.to_vec();
+    }
+    loop {
+        let current = reduced.as_ref().unwrap_or(item);
+        let super::BatchOp::Add { parent, node } = super::admit(Verb::Add, current, format)? else {
+            unreachable!("add admission returned a different command");
+        };
+        if (options.mode == super::BatchMode::BestEffort
+            || options.unsupported == Unsupported::Warn)
+            && let Some(run) = edit.rtf_appends()
+            && let Err(error) = run.check_body_add(&parent, &node)
+        {
+            if options.unsupported == Unsupported::Warn
+                && let Some(props) = current.props.as_ref()
+                && let Some(rest) = super::warnings::without_refused(format, props, &error)
+            {
+                warnings.push(error.with_item(index));
+                reduced.get_or_insert_with(|| item.clone()).props = Some(rest);
+                continue;
+            }
+            let error = error
+                .with_warnings(warnings.into_boxed_slice())
+                .with_item(index);
+            if options.mode == super::BatchMode::BestEffort && !super::fatal(&error) {
+                return Ok(ItemResult::Failed(error));
+            }
+            return Err(error);
+        }
+        let mut applied = if let Some(path) = edit.coalesce_add(parent, node, index)? {
+            Applied {
+                path: Some(Box::new(path)),
+                changed: true,
+                warnings: Box::default(),
+                found: 0,
+            }
+        } else {
+            edit.flush_pending()?;
+            apply_item(format, edit, Verb::Add, current, Unsupported::Refuse, index)
+                .map_err(|e| e.with_item(index))?
+        };
+        applied.warnings = warnings.into_boxed_slice();
+        return Ok(ItemResult::Applied(applied));
+    }
+}
+
 fn attempt(
     edit: &mut Edit,
     items: &[BatchItem<'_>],
+    options: &super::Options,
     results: &mut Vec<ItemResult>,
-    retry: Option<(usize, ItemResult)>,
+    known: &[(usize, ItemResult)],
 ) -> Result<()> {
-    let format = Some(FileFormat::Rtf);
     edit.isolated(|edit| {
-        let mut retry = retry;
+        let mut previous = known.iter().peekable();
         for item in items {
             let index = results.len();
-            let mut reduced;
-            let mut skipped = Box::default();
-            let mut item = item;
-            if let Some((_, confirmed)) = retry.take_if(|(i, _)| *i == index) {
-                match confirmed {
-                    ItemResult::Failed(_) => {
-                        results.push(confirmed);
-                        continue;
-                    },
-                    ItemResult::Applied(done) => {
-                        reduced = item.clone();
-                        for warning in &done.warnings {
-                            reduced.props = reduced.props.as_ref().and_then(|props| {
-                                super::warnings::without_refused(format, props, warning)
-                            });
-                        }
-                        item = &reduced;
-                        skipped = done.warnings;
-                    },
-                }
-            }
-            let super::BatchOp::Add { parent, node } = super::admit(Verb::Add, item, format)?
-            else {
-                unreachable!("add admission returned a different command");
-            };
-            let mut applied = if let Some(path) = edit.coalesce_add(parent, node, index)? {
-                Applied {
-                    path: Some(Box::new(path)),
-                    changed: true,
-                    warnings: Box::default(),
-                    found: 0,
-                }
-            } else {
-                edit.flush_pending()?;
-                apply_item(format, edit, Verb::Add, item, Unsupported::Refuse, index)?
-            };
-            applied.warnings = skipped;
-            results.push(ItemResult::Applied(applied));
+            let confirmed = previous.next_if(|(i, _)| *i == index).map(|(_, v)| v);
+            results.push(stage(edit, item, options, index, confirmed)?);
         }
         Ok(())
     })?;
     Ok(())
 }
 
-/// Publish a verified prefix, reducing the window on failure. Only the
-/// individual editor decides which keys to skip or which command failed.
+/// Preserve every individually verified outcome while retrying the same
+/// group. Only an unlocated failure or a full window needs a smaller prefix.
 pub(super) fn publish(
     edit: &mut Edit,
     mut items: &[BatchItem<'_>],
@@ -212,39 +249,49 @@ pub(super) fn publish(
         .try_reserve(items.len())
         .map_err(|source| super::TransactionError::Allocation { source })?;
     let mut width = items.len();
+    let mut known = Vec::new();
     while let Some((item, tail)) = items.split_first() {
         let count = width.min(items.len());
-        if count > 1 {
-            let first = results.len();
-            let group = &items[..count];
-            let mut result = attempt(edit, group, results, None);
-            if let Err(ref error) = result
-                && !super::fatal(error)
-            {
-                let at = results.len();
-                results.truncate(first);
-                if let Some(confirmed) = confirm(edit, group, options, results, at, error) {
-                    result = attempt(edit, group, results, Some((at, confirmed)));
-                }
-            }
-            match result {
-                Ok(()) => {
-                    items = &items[count..];
-                    width = count.saturating_mul(2);
-                },
-                Err(e) => {
-                    results.truncate(first);
-                    if super::fatal(&e) && e.code() != Code::LimitExceeded {
-                        return Err(e);
-                    }
-                    width = count / 2;
-                },
-            }
-        } else {
+        if count == 1 {
             single_add(edit, item, options, results)?;
             items = tail;
             width = 2;
+        } else {
+            let first = results.len();
+            let group = &items[..count];
+            if let Err(error) = attempt(edit, group, options, results, &known) {
+                let at = results.len();
+                results.truncate(first);
+                if super::fatal(&error) && error.code() != Code::LimitExceeded {
+                    return Err(error);
+                }
+                // A scalar argument was rejected during admission, or the
+                // individual editor has already resolved the current item.
+                if options.mode == super::BatchMode::Atomic
+                    && at < first + count
+                    && error.code() != Code::LimitExceeded
+                    && (error.code() != Code::UnsupportedProperty
+                        || options.unsupported == Unsupported::Refuse)
+                    && (error.item() == Some(at)
+                        || error.item().is_none() && error.code() == Code::InvalidValue)
+                {
+                    return Err(error.with_item(at));
+                }
+                if !super::fatal(&error)
+                    && known.last().is_none_or(|(i, _)| *i < at)
+                    && let Some(outcome) =
+                        confirm(edit, group, options, results, &known, at, &error)
+                {
+                    known.push((at, outcome?));
+                    continue;
+                }
+                width = count / 2;
+                continue;
+            }
+            items = &items[count..];
+            width = count.saturating_mul(2);
         }
+        known.retain(|(i, _)| *i >= results.len());
     }
     Ok(())
 }

@@ -317,3 +317,34 @@ fn a_short_paragraph_cannot_bypass_its_own_staging_limit_in_a_group() {
         }
     }
 }
+
+#[test]
+fn multiple_rejected_additions_keep_one_body_publication() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    for invalid in [
+        r#"{"command":"add","parent":"/body","type":"paragraph","props":{"align":"bogus"}}"#,
+        r#"{"command":"add","parent":"/body/p[999]","type":"run","props":{"text":"absent"}}"#,
+        r#"{"command":"add","parent":"/body/p[1]","type":"bookmark","props":{"name":""}}"#,
+    ] {
+        let mut script = vec![META.to_owned()];
+        for i in 1..=32 {
+            script.push(PARA.to_owned());
+            script.push(RUN.replace("[1]", &format!("[{i}]")));
+            if i % 4 == 0 {
+                script.push(invalid.to_owned());
+            }
+        }
+        let json = format!("[{}]", script.join(","));
+        let result = blank.batch(commands(&json), BatchMode::BestEffort).unwrap();
+        assert_eq!(
+            result
+                .value()
+                .iter()
+                .filter(|r| matches!(r, ItemResult::Failed(_)))
+                .count(),
+            8
+        );
+        assert_eq!(result.file().text().unwrap(), "After\n".repeat(32));
+        assert_eq!(result.diagnostics().commits(), 1, "{invalid}");
+    }
+}
