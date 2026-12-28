@@ -295,7 +295,18 @@ pub(crate) fn build_shape_text_extensions(
     Ok(Some(tags.build()?))
 }
 
-pub(super) fn build_binary_tag(name: &str, records: &[Vec<u8>]) -> Result<Vec<u8>, WriteError> {
+fn build_binary_tag(name: &str, records: &[Vec<u8>]) -> Result<Vec<u8>, WriteError> {
+    let mut blob = RecordBuilder::new(0, 0, record_type::BINARY_TAG_DATA);
+    for record in records {
+        blob.write_child(record);
+    }
+    binary_tag_with_data(name, &blob)
+}
+
+pub(super) fn binary_tag_with_data(
+    name: &str,
+    blob: &RecordBuilder,
+) -> Result<Vec<u8>, WriteError> {
     let mut binary_tag = RecordBuilder::new(0x0f, 0, record_type::PROG_BINARY_TAG);
     let mut name_atom = RecordBuilder::new(0, 0, record_type::CSTRING);
     let name_bytes = name
@@ -305,10 +316,6 @@ pub(super) fn build_binary_tag(name: &str, records: &[Vec<u8>]) -> Result<Vec<u8
     name_atom.write_data(&name_bytes);
     binary_tag.write_child(&name_atom.build()?);
 
-    let mut blob = RecordBuilder::new(0, 0, record_type::BINARY_TAG_DATA);
-    for record in records {
-        blob.write_child(record);
-    }
     binary_tag.write_child(&blob.build()?);
     Ok(binary_tag.build()?)
 }

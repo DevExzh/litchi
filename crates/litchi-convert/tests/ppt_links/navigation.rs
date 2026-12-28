@@ -183,6 +183,7 @@ fn document_summary_lists_live_destinations() {
     // Two bare end-show actions have no hyperlink definition in PowerPoint.
     assert_eq!(cache.len(), 34);
     assert_eq!(live.hyperlinks.len(), cache.len());
+    assert_eq!(reopen(&ppt.output).1.screen_tips.len(), 18);
     for (entry, definition) in cache.iter().zip(&live.hyperlinks) {
         assert_eq!((entry.app(), entry.office_art(), entry.info()), (6, 0, 7));
         assert_eq!(

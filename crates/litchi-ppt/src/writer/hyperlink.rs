@@ -433,14 +433,15 @@ impl HyperlinkCollection {
             return Ok(None);
         }
         let limits = crate::SourceLimits::default();
-        let mut records = Vec::with_capacity(self.tips.len());
+        use super::records::{RecordBuilder, record_type};
+        let mut blob = RecordBuilder::new(0, 0, record_type::BINARY_TAG_DATA);
         for (id, tip, named) in &self.tips {
-            records.push(
-                crate::hyperlink::edit::screen_tip_record(*id, tip.as_deref(), *named, &limits)
+            blob.write_child(
+                &crate::hyperlink::edit::screen_tip_record(*id, tip.as_deref(), *named, &limits)
                     .map_err(|e| super::WriteError::InvalidData(e.to_string()))?,
             );
         }
-        super::smart_tags::build_binary_tag("___PPT9", &records).map(Some)
+        super::smart_tags::binary_tag_with_data("___PPT9", &blob).map(Some)
     }
 
     /// Get hyperlink by ID
