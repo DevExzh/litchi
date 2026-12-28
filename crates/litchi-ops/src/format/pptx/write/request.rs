@@ -105,8 +105,7 @@ pub(super) fn alternate(props: &Props<'_>, err: crate::Error) -> crate::Error {
     else {
         return err;
     };
-    err.caused_by_argument(Code::UnsupportedProperty)
-        .with_property_wire(key)
+    error(Code::UnsupportedProperty, r.reason()).with_property_wire(key)
 }
 
 /// A warning can only remove an assignment if it names the supplied key.
