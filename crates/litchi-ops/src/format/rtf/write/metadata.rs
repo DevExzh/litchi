@@ -1,4 +1,4 @@
-//! The `/metadata` set path of the RTF adapter over the native typed
+//! The `/` and `/metadata` set paths of the RTF adapter over the native typed
 //! information-group edit (`litchi_rtf::Package::edit_info`).
 //!
 //! `set("/metadata", props)` stages each key on one native edit and commits
@@ -13,12 +13,16 @@
 //! (`\vern`). Timestamps take RFC 3339 or zone-less ISO 8601 text; RTF times
 //! carry no zone, so an instant is stored as its UTC clock reading. `null`
 //! removes a member. Keys the information group has no member for are a
-//! typed `unsupported_capability`; an unknown key is `unsupported_property`.
+//! typed `unsupported_capability` on `/metadata` and `unsupported_property` on `/`.
 //! A set never stamps `modified`.
 
 use litchi_core::FileFormat;
 use litchi_rtf::edit::{InfoEdit, InfoNumber, InfoText, InfoTime};
-use litchi_rtf::metadata::Timestamp;
+use litchi_rtf::metadata::{Info, Timestamp};
+
+use super::appearance::unsupported;
+use crate::format::rtf::document::{self, KEYS, Member};
+use crate::format::rtf::timestamp_to_naive;
 
 use super::{Commit, patch_snapshot_bytes};
 use crate::error::{Code, Error, Result};
@@ -37,32 +41,10 @@ pub(super) fn is_target(target: &TargetArg<'_>) -> bool {
     })
 }
 
-/// The information-group member a key writes.
-#[derive(Debug, Clone, Copy)]
-enum Member {
-    Text(InfoText),
-    Keywords,
-    Time(InfoTime),
-    Number(InfoNumber),
-}
-
-/// The keys and the members they write.
-const KEYS: [(&str, Member); 16] = [
-    ("author", Member::Text(InfoText::Author)),
-    ("category", Member::Text(InfoText::Category)),
+static EXTRA: [(&str, Member); 4] = [
     ("company", Member::Text(InfoText::Company)),
-    ("created", Member::Time(InfoTime::Creation)),
-    ("description", Member::Text(InfoText::DocumentComment)),
-    ("extended.company", Member::Text(InfoText::Company)),
-    ("extended.manager", Member::Text(InfoText::Manager)),
-    ("keywords", Member::Keywords),
-    ("lastModifiedBy", Member::Text(InfoText::Operator)),
-    ("lastPrinted", Member::Time(InfoTime::Print)),
     ("manager", Member::Text(InfoText::Manager)),
-    ("modified", Member::Time(InfoTime::Revision)),
-    ("revisionNumber", Member::Number(InfoNumber::Version)),
-    ("subject", Member::Text(InfoText::Subject)),
-    ("title", Member::Text(InfoText::Title)),
+    ("lastPrinted", Member::Time(InfoTime::Print)),
     ("version", Member::Number(InfoNumber::InternalVersion)),
 ];
 
@@ -77,15 +59,20 @@ const UNOWNED: [&str; 6] = [
     "template",
 ];
 
-fn member(name: &str) -> Result<Member> {
-    if let Some((_, member)) = KEYS.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)) {
+fn member(name: &str, root: bool) -> Result<Member> {
+    let aliases = if root { &EXTRA[..2] } else { &EXTRA[..] };
+    if let Some((_, member)) = KEYS
+        .iter()
+        .chain(aliases)
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+    {
         return Ok(*member);
     }
     let unowned = UNOWNED.iter().any(|key| key.eq_ignore_ascii_case(name))
         || name
             .get(..7)
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("custom."));
-    if unowned {
+    if !root && unowned {
         return Err(Error::new(
             Code::UnsupportedCapability,
             "the RTF information group has no member for this metadata key",
@@ -117,7 +104,7 @@ fn native(error: litchi_rtf::edit::Error, name: &str) -> Error {
         .with_format(FileFormat::Rtf)
 }
 
-fn timestamp(name: &str, value: &PropValue<'_>) -> Result<Option<Timestamp>> {
+fn timestamp(name: &str, value: &PropValue<'_>, root: bool) -> Result<Option<Timestamp>> {
     let text = match value {
         PropValue::Null => return Ok(None),
         PropValue::Text(text) => text,
@@ -126,6 +113,12 @@ fn timestamp(name: &str, value: &PropValue<'_>) -> Result<Option<Timestamp>> {
     let clock = litchi_core::metadata::Timestamp::parse(text)
         .map_err(|_| wrong_kind(name, "RFC 3339 or ISO 8601 date-time text"))?
         .clock();
+    if root && (clock.second > 59 || clock.nanosecond != 0) {
+        return Err(unsupported(
+            name,
+            "Word stores RTF document timestamps to the minute",
+        ));
+    }
     Ok(Some(Timestamp {
         year: Some(clock.year),
         month: Some(clock.month.into()),
@@ -154,42 +147,118 @@ fn number(name: &str, value: &PropValue<'_>) -> Result<Option<u32>> {
     }
 }
 
-fn stage(edit: &mut InfoEdit, name: &str, value: &PropValue<'_>) -> Result<()> {
-    match member(name)? {
+fn set_text(
+    edit: &mut InfoEdit,
+    member: InfoText,
+    name: &str,
+    text: Option<&str>,
+    root: bool,
+) -> Result<()> {
+    if root && text.is_some_and(|s| s.chars().any(char::is_control)) {
+        return Err(unsupported(
+            name,
+            "RTF information text cannot contain control characters",
+        ));
+    }
+    // Word truncates the displayed document comment at 256 UTF-16
+    // units and the other information strings at 255.
+    let limit = if member == InfoText::DocumentComment {
+        256
+    } else {
+        255
+    };
+    if root && text.is_some_and(|s| s.encode_utf16().nth(limit).is_some()) {
+        return Err(unsupported(
+            name,
+            "Word would truncate this RTF document property",
+        ));
+    }
+    edit.set_text(member, text).map_err(|e| native(e, name))?;
+    Ok(())
+}
+
+fn stage(
+    edit: &mut InfoEdit,
+    name: &str,
+    value: &PropValue<'_>,
+    field: Member,
+    current: Option<&Info<'_>>,
+) -> Result<()> {
+    let root = current.is_some();
+    match field {
         Member::Text(member) => {
+            let number;
             let text = match value {
                 PropValue::Null => None,
                 PropValue::Text(text) => Some(text.as_ref()),
+                PropValue::Int(_) | PropValue::Unsigned(_) if root => {
+                    number = value.to_string();
+                    Some(number.as_str())
+                },
                 _ => return Err(wrong_kind(name, "text")),
             };
-            edit.set_text(member, text)
-                .map_err(|error| native(error, name))?;
+            if current.is_some_and(|info| document::text(info, member) == text) {
+                return Ok(());
+            }
+            set_text(edit, member, name, text, root)?;
         },
         Member::Keywords => {
             use litchi_core::metadata::keywords;
             let list = crate::props::keyword_list(value)
                 .ok_or_else(|| wrong_kind(name, "text or a list"))?;
+            if let Some(raw) = current.and_then(|info| info.keywords.as_deref())
+                && !list.is_empty()
+                && keywords::split(raw) == list
+            {
+                return Ok(());
+            }
             let joined = if list.is_empty() {
                 None
             } else {
                 Some(keywords::join(&list).map_err(|_| {
                     Error::new(
-                        Code::InvalidValue,
+                        if root { Code::UnsupportedProperty } else { Code::InvalidValue },
                         "a keyword holds ';' or ',' or surrounding whitespace, which the RTF keyword text cannot keep",
                     )
                     .with_property_wire(name.to_owned())
                     .with_format(FileFormat::Rtf)
                 })?)
             };
-            edit.set_text(InfoText::Keywords, joined.as_deref())
-                .map_err(|error| native(error, name))?;
+            set_text(edit, InfoText::Keywords, name, joined.as_deref(), root)?;
         },
         Member::Time(member) => {
-            edit.set_time(member, timestamp(name, value)?)
+            let time = timestamp(name, value, root)?;
+            if let (Some(info), Some(clock)) = (current, time) {
+                let old = if member == InfoTime::Creation {
+                    info.creation_timestamp
+                } else {
+                    info.revision_timestamp
+                };
+                // The producer may have omitted trailing zero components.
+                if timestamp_to_naive(old) == timestamp_to_naive(time) {
+                    return Ok(());
+                }
+                if clock.second != Some(0)
+                    || !clock.year.is_some_and(|y| (1900..=2411).contains(&y))
+                {
+                    return Err(unsupported(
+                        name,
+                        "Word stores RTF dates from 1900 through 2411 to the minute",
+                    ));
+                }
+            }
+            edit.set_time(member, time)
                 .map_err(|error| native(error, name))?;
         },
         Member::Number(member) => {
-            edit.set_number(member, number(name, value)?)
+            let number = number(name, value)?;
+            if current.is_some_and(|info| info.version == number) {
+                return Ok(());
+            }
+            if root && number.is_some_and(|n| !(1..=32767).contains(&n)) {
+                return Err(wrong_kind(name, "a revision number from 1 to 32767"));
+            }
+            edit.set_number(member, number)
                 .map_err(|error| native(error, name))?;
         },
     }
@@ -197,7 +266,12 @@ fn stage(edit: &mut InfoEdit, name: &str, value: &PropValue<'_>) -> Result<()> {
 }
 
 /// Apply `props` to the information group through one native edit.
-pub(super) fn set(file: &Rtf, props: &Props<'_>, limits: &SemanticLimits) -> Result<Commit> {
+pub(super) fn set(
+    file: &Rtf,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+    root: bool,
+) -> Result<Commit> {
     if props.is_empty() {
         return Err(Error::new(
             Code::InvalidArgument,
@@ -214,10 +288,39 @@ pub(super) fn set(file: &Rtf, props: &Props<'_>, limits: &SemanticLimits) -> Res
         .into());
     }
     let mut edit = file.0.package.edit_info();
+    let current = root.then(|| file.document().info());
+    let mut seen = Vec::new();
     for (key, value) in props.iter() {
-        stage(&mut edit, key.as_str(), value)?;
+        let name = key.as_str();
+        let field = member(name, root)?;
+        if root {
+            if seen.contains(&field) {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "a document property was assigned more than once",
+                )
+                .with_property_wire(name)
+                .with_format(FileFormat::Rtf));
+            }
+            seen.push(field);
+        }
+        stage(&mut edit, name, value, field, current)?;
     }
-    let native = edit.commit().map_err(Error::from)?;
+    let native = edit.commit().map_err(|error| {
+        if root && let litchi_rtf::edit::Error::Refused(reason) = &error {
+            // A source-dependent refusal may affect only one destination.
+            // Isolate it on the original input so warning mode keeps the rest.
+            for ((key, value), field) in props.iter().zip(seen) {
+                let mut single = file.package().edit_info();
+                if stage(&mut single, key.as_str(), value, field, current).is_ok()
+                    && single.commit().is_err()
+                {
+                    return unsupported(key.as_str(), reason.reason());
+                }
+            }
+        }
+        Error::from(error)
+    })?;
     let changed = native.diagnostics().changed();
     let (package, patch) = native.into_parts();
     let snapshot_bytes = patch_snapshot_bytes(&patch);
@@ -242,4 +345,25 @@ pub(super) fn set(file: &Rtf, props: &Props<'_>, limits: &SemanticLimits) -> Res
         operations: props.len(),
         snapshot_bytes,
     })
+}
+
+/// Check the same value admission as a set on a new document. No source
+/// bytes are scanned, and a bad member cannot hide its neighbours.
+pub(crate) fn filter_replay(file: &Rtf, props: &mut Props<'_>) -> bool {
+    let info = file.document().info();
+    let mut omitted = (info.creation_timestamp.is_some()
+        && props.get(crate::Key::wire("created")).is_none())
+        || (info.revision_timestamp.is_some() && props.get(crate::Key::wire("modified")).is_none());
+    if !props.is_empty() {
+        let mut edit = file.package().edit_info();
+        let blank = Info::default();
+        props.retain(&mut |name, value| {
+            let valid = member(name, true)
+                .and_then(|field| stage(&mut edit, name, value, field, Some(&blank)))
+                .is_ok();
+            omitted |= !valid;
+            valid
+        });
+    }
+    omitted
 }

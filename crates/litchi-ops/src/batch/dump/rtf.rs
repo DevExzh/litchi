@@ -390,3 +390,40 @@ pub(super) fn compact(out: &mut Out, file: &crate::format::rtf::Rtf) -> bool {
         "dump kept RTF body text and supported list settings within replay limits, flattening inline controls and omitting other formatting, objects, tables, stories and any remaining paragraphs"));
     true
 }
+
+/// One final edit leaves the body and object batches intact. Account for
+/// both endpoints of that edit before extending a nearly full replay.
+pub(super) fn properties(
+    out: &mut Out,
+    root: &super::Node<'_>,
+    file: &crate::format::rtf::Rtf,
+) -> crate::Result<()> {
+    let mut props = out.props(root, ElementKind::Document, super::Command::Set, &[])?;
+    let mut omitted = crate::format::rtf::write::metadata::filter_replay(file, &mut props);
+    let limits = SemanticLimits::default();
+    let package = file.package();
+    let steps = out.items.len();
+    let endpoints = package
+        .body()
+        .len()
+        .saturating_add(steps.saturating_mul(256))
+        .saturating_mul(2);
+    let separate = package
+        .notes()
+        .len()
+        .saturating_add(package.annotations().len())
+        .saturating_add(2);
+    if steps + props.len() > limits.max_operations()
+        || endpoints.saturating_mul(separate) >= limits.max_snapshot_bytes()
+        || out.limit_rtf_scripts
+    {
+        omitted |= !props.is_empty();
+    } else {
+        out.set("/", props);
+    }
+    if omitted {
+        out.warnings.push(Error::new(Code::UnsupportedProperty,
+            "dump omitted RTF document properties outside Word's supported values or replay limits").with_format(FileFormat::Rtf));
+    }
+    Ok(())
+}
