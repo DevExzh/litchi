@@ -2207,11 +2207,13 @@ fn selected_layout(package: &OpcPackage, slide: &dyn Part) -> Result<PackURI> {
                 "a slide has more than one layout relationship",
             );
         }
-        let target = relationship.target_partname()?;
-        crate::parts::validate_content_type(package.get_part(&target)?, ct::PML_SLIDE_LAYOUT)?;
-        selected = Some(target);
+        selected = Some(relationship);
     }
-    selected.ok_or_else(|| Error::slide_copy_refused(SlideCopyRefusal::AmbiguousTopology))
+    let link =
+        selected.ok_or_else(|| Error::slide_copy_refused(SlideCopyRefusal::AmbiguousTopology))?;
+    let target = link.target_partname()?;
+    crate::parts::validate_content_type(package.get_part(&target)?, ct::PML_SLIDE_LAYOUT)?;
+    Ok(target)
 }
 
 #[derive(Clone, Copy)]
@@ -2222,11 +2224,11 @@ enum InheritanceSurface {
 }
 
 fn reject_inheritance_edges(
-    part: &dyn Part,
+    links: &[&litchi_opc::Relationship],
     surface: InheritanceSurface,
     label: &'static str,
 ) -> Result<()> {
-    for relationship in part.rels().iter() {
+    for relationship in links {
         if relationship.is_external()
             || relationship.target_query().is_some()
             || relationship.target_fragment().is_some()
@@ -2378,26 +2380,10 @@ fn prove_inherited_part(
             format!("source and destination {label} parts are not byte-equivalent"),
         );
     }
-    reject_inheritance_edges(left, surface, label)?;
-    reject_inheritance_edges(right, surface, label)?;
-    let mut left_relationships = Vec::new();
-    left_relationships
-        .try_reserve_exact(left.rels().len())
-        .map_err(|source| Error::Allocation {
-            resource: "cross-slide source inheritance relationships",
-            source,
-        })?;
-    left_relationships.extend(left.rels().iter());
-    let mut right_relationships = Vec::new();
-    right_relationships
-        .try_reserve_exact(right.rels().len())
-        .map_err(|source| Error::Allocation {
-            resource: "cross-slide destination inheritance relationships",
-            source,
-        })?;
-    right_relationships.extend(right.rels().iter());
-    left_relationships.sort_unstable_by(|a, b| a.r_id().cmp(b.r_id()));
-    right_relationships.sort_unstable_by(|a, b| a.r_id().cmp(b.r_id()));
+    let left_relationships = super::copy_plan::graph::by_id(left.rels())?;
+    let right_relationships = super::copy_plan::graph::by_id(right.rels())?;
+    reject_inheritance_edges(&left_relationships, surface, label)?;
+    reject_inheritance_edges(&right_relationships, surface, label)?;
     if left_relationships.len() != right_relationships.len() {
         return refusal(
             SlideCopyRefusal::SharedOwner,
@@ -3271,6 +3257,8 @@ mod digest_reuse_tests;
 mod media_transfer_tests;
 #[cfg(test)]
 mod memo_path_tests;
+#[cfg(test)]
+mod relationship_order;
 #[cfg(test)]
 mod retention_tests;
 #[cfg(test)]

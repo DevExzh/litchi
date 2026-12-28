@@ -628,3 +628,25 @@ fn copy_names_the_first_missing_dependency_by_relationship_id() {
         assert!(err.message().contains("absentZ.xml"), "{}", err.message());
     }
 }
+
+#[test]
+fn source_copy_uses_the_first_layout_in_file_order() {
+    use litchi_core::OwnedSource;
+    let source = rewrite(&super::deck(), "ppt/slides/_rels/slide1.xml.rels", |xml| {
+        let extra = r#"<Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/absent.xml"/>"#;
+        xml.replace("</Relationships>", &format!("{extra}</Relationships>"))
+    });
+    let bytes = source.to_bytes().unwrap();
+    for _ in 0..16 {
+        let deck = litchi_pptx::source::Package::from_read_at(std::sync::Arc::new(
+            OwnedSource::new(bytes.clone()),
+        ))
+        .unwrap();
+        // The first link selects the registered layout. Publication must
+        // still report the dangling target of the second link.
+        assert!(matches!(
+            deck.copy_selected(0, 1, None, 64 << 20),
+            Err(litchi_pptx::Error::Opc(litchi_opc::OpcError::PartNotFound(name))) if name.contains("absent.xml")
+        ));
+    }
+}

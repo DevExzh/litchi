@@ -69,7 +69,8 @@ impl Package {
             let Some(edge) = part
                 .rels()
                 .iter()
-                .find(|r| !r.is_external() && r.reltype().rsplit('/').next() == Some(kind))
+                .filter(|r| !r.is_external() && r.reltype().rsplit('/').next() == Some(kind))
+                .min_by_key(|r| r.source_order_key())
             else {
                 return Ok(None);
             };
