@@ -27,10 +27,11 @@ pub(in crate::format::xlsx) fn value(
     index: usize,
 ) -> Option<crate::node::Value<'_>> {
     let text = match index {
-        13 if table
-            .columns
-            .iter()
-            .any(|c| c.totals_row_function.is_some()) =>
+        13 if table.totals_row_count == Some(1)
+            || table
+                .columns
+                .iter()
+                .any(|c| c.totals_row_function.is_some()) =>
         {
             table
                 .columns
@@ -132,6 +133,9 @@ pub(in crate::format::xlsx) fn apply(
     )
     .map(Some)
     .map_err(|e| match e {
+        litchi_xlsx::Error::Refused(r) if r.operation() == "table_total" => {
+            unsupported(keys[0].unwrap_or(key), r.reason())
+        },
         litchi_xlsx::Error::Refused(_)
         | litchi_xlsx::Error::Unsupported { .. }
         | litchi_xlsx::Error::EditBlocked { .. } => unsupported(key, &e.to_string()),

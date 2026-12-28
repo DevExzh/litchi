@@ -36,7 +36,7 @@ fn unchanged(file: &File, item: &BatchItem<'_>) {
 }
 
 fn round_trip(file: &File, path: &str, key: &str, text: &str) {
-    let check = |f| assert_eq!(prop(f, path, key).as_deref(), Some(text));
+    let check = |f: &File| assert_eq!(prop(f, path, key).as_deref(), Some(text));
     check(file);
     check(&open_bytes(file.to_bytes().unwrap()).unwrap());
     let dump = file.dump().unwrap();
@@ -96,6 +96,11 @@ fn table_totals_update_both_parts_and_report_the_match() {
     assert_eq!(matched(&file, "tableSource"), None);
     assert_eq!(prop(&file, "/Sheet1/row[2]", "matchedTable"), None);
     let path = "/Sheet1/table[1]";
+    let cleared = file
+        .apply(set(path, &[("totalFunction", "none,none")]))
+        .unwrap()
+        .into_file();
+    round_trip(&cleared, path, "totalFunction", "none,none");
     let original = set(
         path,
         &[("totalLabel", "Net,"), ("totalFunction", "none,sum")],
@@ -114,7 +119,7 @@ fn table_totals_update_both_parts_and_report_the_match() {
     assert!(
         prop(edit.file(), "/Sheet1/B3", "formula")
             .unwrap()
-            .contains("101,B2:B2")
+            .contains("101,B2)")
     );
     assert_eq!(
         edit.patch()
@@ -159,6 +164,10 @@ fn column_formats_split_bands_and_keep_explicit_cell_formats() {
         .unwrap()
         .set("/Sheet1/B2", props! { Key::wire("numberformat")=>"0.0%" })
         .unwrap();
+    unchanged(
+        &file,
+        &set("/Sheet1/col[A]", &[("numberformat", "General")]),
+    );
     let band = set("/Sheet1/A:C", &[("width", "14"), ("numfmt", "0.00")]);
     let file = file.apply(&band).unwrap().into_file();
     let path = "/Sheet1/col[B]";
@@ -234,4 +243,52 @@ fn locale_is_the_default_run_language() {
             .code(),
         Code::InvalidValue
     );
+}
+
+#[test]
+fn only_explicit_valid_field_begin_flags_are_reported() {
+    let bytes = create(FileFormat::Docx).unwrap().to_bytes().unwrap();
+    let mut pkg = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/word/document.xml").unwrap();
+    pkg.get_part_mut(&uri).unwrap().set_blob(br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>
+    <w:r><w:fldChar w:fldCharType="begin" w:dirty="1"/></w:r>
+    <w:r><w:instrText> PAGE </w:instrText></w:r>
+    <w:r><w:fldChar w:fldCharType="end"/></w:r>
+    <w:r><w:fldChar w:fldCharType="begin" w:dirty="false"/></w:r>
+    <w:r><w:fldChar w:fldCharType="end"/></w:r>
+    <w:r><w:fldChar w:fldCharType="begin" w:dirty="bad"/></w:r>
+    <w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:body></w:document>"#.to_vec());
+    let file = open_bytes(litchi_opc::PackageWriter::to_bytes(&pkg).unwrap()).unwrap();
+    let path = |n| prop(&file, &format!("/body/p[1]/r[{n}]"), "dirty");
+    assert_eq!(path(1).as_deref(), Some("true"));
+    assert_eq!(path(4).as_deref(), Some("false"));
+    assert_eq!(path(2), None);
+    assert_eq!(path(6), None);
+    assert_eq!(file.query("run[dirty=true]").unwrap().count(), 1);
+}
+
+#[test]
+fn workbook_statistics_are_from_the_application_part() {
+    let package = litchi_xlsx::Package::new().unwrap();
+    let mut app = package.app_props().unwrap().unwrap_or_default();
+    app.app_version = Some("16.0300".to_owned());
+    app.lines = Some(0);
+    app.paragraphs = Some(37);
+    let mut edit = package.edit_metadata().unwrap();
+    edit.set_app_props(Some(app)).unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    for mode in [litchi_ops::SourceMode::Auto, litchi_ops::SourceMode::Eager] {
+        let file = litchi_ops::open_bytes_with(
+            bytes.clone(),
+            &litchi_ops::OpenOptions::new().source_mode(mode),
+        )
+        .unwrap();
+        for (key, expected) in [
+            ("extended.applicationVersion", "16.0300"),
+            ("extended.lines", "0"),
+            ("extended.paragraphs", "37"),
+        ] {
+            assert_eq!(prop(&file, "/", key).as_deref(), Some(expected));
+        }
+    }
 }

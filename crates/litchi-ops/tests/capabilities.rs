@@ -370,8 +370,10 @@ fn ordinary_reports_hide_native_selection_fields() {
                     assert!(property.get(), "{}", property.name());
                     assert!(property.set(), "{}", property.name());
                     assert!(property.add(), "{}", property.name());
-                } else if element.name() == "paragraph" && property.name() == "numFmt" {
-                    // Read through the numbering part.
+                } else if matches!(
+                    (element.name(), property.name()),
+                    ("paragraph", "numFmt") | ("run", "dirty")
+                ) {
                     assert!(property.get(), "{}", property.name());
                     assert!(!property.set(), "{}", property.name());
                     assert!(!property.add(), "{}", property.name());
@@ -1167,6 +1169,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 sort || (cell_write && property.name() != "ref")
                     || sheet_write
                     || dimension_write
+                    || (element.name() == "column" && property.name() == "numberformat")
                     || autofit
                     || link_write
                     || layout_write
@@ -1223,6 +1226,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         "style",
         "headerRow",
         "totalRow",
+        "totalFunction",
+        "totalLabel",
         "bandedRows",
         "bandedCols",
         "firstCol",

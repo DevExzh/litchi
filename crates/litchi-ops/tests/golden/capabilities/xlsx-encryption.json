@@ -5907,14 +5907,6 @@
       "reason": "in-cell pictures are not read"
     },
     {
-      "subject": "property",
-      "element": "column",
-      "key": "numberformat",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "column styles are not readable on the source-backed owner yet"
-    },
-    {
       "subject": "operation",
       "verb": "get",
       "element": "cell",

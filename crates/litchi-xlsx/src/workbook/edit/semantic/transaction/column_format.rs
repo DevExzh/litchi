@@ -68,23 +68,25 @@ pub(super) fn queue(
         } else {
             let format = book.inner.format(style)?;
             let number = format.number_format();
-            let next =
-                if number.code() == code.as_deref() || (code.is_none() && number.is_general()) {
-                    None
-                } else {
-                    let i = requests.len();
-                    requests.push(raw::styles_edit::StyleRequest {
-                        style,
-                        change: Default::default(),
-                        fill: Default::default(),
-                        border: Default::default(),
-                        alignment: Default::default(),
-                        protection: Default::default(),
-                        quote_prefix: None,
-                        number_format: Some(code.clone()),
-                    });
-                    Some(i)
-                };
+            let next = if code
+                .as_deref()
+                .map_or(number.is_general(), |code| number.code() == Some(code))
+            {
+                None
+            } else {
+                let i = requests.len();
+                requests.push(raw::styles_edit::StyleRequest {
+                    style,
+                    change: Default::default(),
+                    fill: Default::default(),
+                    border: Default::default(),
+                    alignment: Default::default(),
+                    protection: Default::default(),
+                    quote_prefix: None,
+                    number_format: Some(code.clone()),
+                });
+                Some(i)
+            };
             indices.insert(style, next);
             next
         };

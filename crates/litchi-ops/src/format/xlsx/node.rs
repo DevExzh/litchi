@@ -417,7 +417,7 @@ impl SheetHandle {
 /// The parsed grid of one worksheet, pinned while a node holds it. One
 /// `Arc`, so listing a cell costs one reference-count increment.
 #[derive(Clone)]
-pub(super) struct Grid(Arc<GridInner>);
+pub(crate) struct Grid(Arc<GridInner>);
 
 enum GridInner {
     /// The eager owner's worksheet, whose snapshot keeps its parsed store.

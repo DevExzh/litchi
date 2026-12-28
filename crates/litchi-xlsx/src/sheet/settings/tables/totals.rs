@@ -6,6 +6,14 @@ use super::{
 };
 use crate::{Address, Cell, Content, Formula, Rect, Value};
 
+fn function_refused(reason: &'static str) -> crate::Error {
+    crate::Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedProperty,
+        "table_total",
+        reason,
+    )
+}
+
 impl Package {
     /// Update the functions and labels of a visible table totals row in column order.
     /// An omitted list preserves that property. An empty slot clears it.
@@ -34,7 +42,13 @@ impl Package {
         }
         let area = table.range()?;
         let row = area.end().0 - 1;
-        let first = area.start().row().get() + table.header_row_count.unwrap_or(1);
+        let first = area
+            .start()
+            .row()
+            .get()
+            .checked_add(table.header_row_count.unwrap_or(1))
+            .filter(|&start| start <= row)
+            .ok_or_else(|| total_refused("the totals row overlaps the header"))?;
         let width = table.columns.len();
         if tags.len() != width
             || functions.is_some_and(|v| v.len() != width)
@@ -56,10 +70,9 @@ impl Package {
             });
             let function = functions.map_or(column.totals_row_function, |v| v[i]);
             let change = function != column.totals_row_function || label != old.as_deref();
-            if !change
-                && !(function.is_some() && functions.is_some()
-                    || label.is_some() && labels.is_some())
-            {
+            let selected =
+                function.is_some() && functions.is_some() || label.is_some() && labels.is_some();
+            if !(change || selected) {
                 continue;
             }
             if function.is_some() && label.is_some() {
@@ -72,8 +85,11 @@ impl Package {
             let cell = grid.cell(at)?;
             let stored = cell.stored();
             if column.totals_row_formula.is_some() || function == Some(Function::Custom) {
-                if change || !holds_total(stored, Function::Custom) {
-                    return Err(total_refused(
+                if change
+                    || !matches!((stored, &column.totals_row_formula),
+                    (Some(Cell::Formula(formula)), Some(total)) if formula.text() == total.text)
+                {
+                    return Err(function_refused(
                         "changing a custom total requires its formula",
                     ));
                 }
@@ -95,13 +111,25 @@ impl Package {
             }
             if let Some(f) = function {
                 let range = Rect::at(first, col, row, col + 1)
-                    .map_err(|_| total_refused("a totals function requires data rows"))?;
+                    .map_err(|_| function_refused("a totals function requires data rows"))?;
                 let formula = format!("SUBTOTAL({},{})", subtotal(f), range.a1());
                 if let Some(Cell::Formula(source)) = stored
                     && holds_total(stored, f)
-                    && (source.text().eq_ignore_ascii_case(&formula) || source.text().contains('['))
                 {
-                    continue;
+                    // Excel also saves a structured reference to the data column.
+                    let arg = source
+                        .text()
+                        .split_once(',')
+                        .and_then(|(_, tail)| tail.trim().strip_suffix(')'));
+                    if arg.is_some_and(|arg| {
+                        let name = column.heading();
+                        let local = arg.strip_prefix(&table.display_name).unwrap_or(arg);
+                        local.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+                            == Some(name.as_str())
+                            || arg.replace('$', "").eq_ignore_ascii_case(&range.a1())
+                    }) {
+                        continue;
+                    }
                 }
                 ws.set(at, Content::Formula(Formula::new(formula)?))?;
             } else if let Some(text) = label {

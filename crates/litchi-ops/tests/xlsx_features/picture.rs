@@ -345,3 +345,37 @@ fn unformatted_picture_in_a_strict_drawing_can_be_formatted_later() {
         .unwrap();
     assert_eq!(prop(&edited, path, "opacity").as_deref(), Some("0.75"));
 }
+
+#[test]
+fn picture_anchors_follow_worksheet_merges() {
+    use litchi_ops::Key;
+    let file = workbook()
+        .set("/Sheet1/B2:C4", props! {Key::wire("merge")=>true})
+        .unwrap();
+    let picture = |anchor| {
+        NewNode::wire("picture")
+            .prop(Key::wire("src"), PNG)
+            .prop(Key::wire("anchor"), anchor)
+    };
+    let file = file
+        .add("/Sheet1", picture("B2:C4"))
+        .unwrap()
+        .file
+        .add("/Sheet1", picture("D1:F5"))
+        .unwrap()
+        .file;
+    for eager in [true, false] {
+        let copy = reopen(&file, eager);
+        let path = "/Sheet1/picture[1]";
+        assert_eq!(
+            prop(&copy, path, "anchoredTo").as_deref(),
+            Some("/Sheet1/B2:C4")
+        );
+        assert_eq!(prop(&copy, path, "mergeAnchor").as_deref(), Some("true"));
+        assert_eq!(
+            prop(&copy, "/Sheet1/picture[2]", "mergeAnchor").as_deref(),
+            Some("false")
+        );
+        assert_eq!(copy.query("picture[mergeAnchor=true]").unwrap().count(), 1);
+    }
+}

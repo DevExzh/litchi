@@ -1371,6 +1371,7 @@ const fn is_projected_gap(gap: &GapSpec) -> bool {
                         || same_name(key, "tabColor")
                         || same_name(key, "printArea")))
                 || (same_name(element, "range") && same_name(key, "merge"))
+                || (same_name(element, "column") && same_name(key, "numberformat"))
                 || (same_name(element, "cell")
                     && (same_name(key, "display")
                         || same_name(key, "link")

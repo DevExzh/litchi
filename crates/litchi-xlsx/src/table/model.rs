@@ -168,7 +168,7 @@ impl TableColumn {
     ///
     /// # Errors
     /// Returns an error for invalid SpreadsheetML escapes.
-    pub fn total_label(&self) -> crate::Result<Option<String>> {
+    pub fn total_label(&self) -> Result<Option<String>> {
         self.totals_row_label
             .as_deref()
             .map(crate::raw::strings::decode_spreadsheet_text)

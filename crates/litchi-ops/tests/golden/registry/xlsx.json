@@ -2680,13 +2680,6 @@
           "get": true
         }
       },
-      "propertyGaps": {
-        "numberformat": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "column styles are not readable on the source-backed owner yet"
-        }
-      },
       "predicates": {
         "keys": [
           "style",
