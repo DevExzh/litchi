@@ -1238,7 +1238,7 @@ fn admit_kind(kind: Kind, props: &Props<'_>) -> Result<()> {
 }
 
 /// The kind a unified add names.
-fn add_kind(name: &str) -> Option<Kind> {
+pub(crate) fn add_kind(name: &str) -> Option<Kind> {
     use crate::path::navigate::ElementKind;
     let canonical = Kind::VOCABULARY.canonical(name)?;
     Kind::from_name(canonical)

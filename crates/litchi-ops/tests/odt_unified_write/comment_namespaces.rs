@@ -539,3 +539,27 @@ fn writer_prefixes_occupied_on_the_root_block_extensions() {
         refused(&file, add(P, "comment", &[("parentId", "9")]), "parentId");
     }
 }
+
+#[test]
+fn registered_comment_spellings_share_text_admission() {
+    let unusual = source(r#"<text:p xmlns:loext="urn:foreign">one</text:p>"#);
+    let ordinary = source("<text:p>one</text:p>");
+    for alias in ["comment", "annotation", "AnNoTaTiOn"] {
+        let props = [("text", "first\nsecond"), ("DoNe", "true")];
+        let command = add(P, alias, &props);
+        refused(&unusual, command.clone(), "DoNe");
+        let error = unusual.apply(&command).unwrap_err();
+        assert_eq!(error.property_wire(), Some("DoNe"));
+        let plain = add(P, alias, &props[..1]);
+        assert_eq!(
+            unusual.apply(&plain).unwrap_err().code(),
+            Code::UnsupportedCapability
+        );
+        let result = ordinary.apply(&command).unwrap();
+        check(
+            result.file(),
+            C,
+            &[("text", "first\nsecond"), ("done", "true")],
+        );
+    }
+}
