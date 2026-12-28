@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 enum Layer {
     Notes,
     Blocks(Blocks),
-    Table(Arc<properties::Table>, Vec<Row>, usize),
+    Table(Arc<properties::Table>, Vec<Row>, (bool, usize)),
     Row(Vec<litchi_docx::Cell>),
     Paragraph(Arc<properties::Paragraph>),
 }
@@ -33,10 +33,13 @@ impl Layer {
             (Some(Self::Blocks(blocks)), Kind::Table) => {
                 let table = blocks.table(pos)?;
                 let rows = table.rows().ok()?.into_vec();
-                let headers = rows
+                let mut flags = rows
                     .iter()
-                    .take_while(|row| row.properties().is_ok_and(|r| r.header == Some(true)))
-                    .count();
+                    .map(|row| row.properties().is_ok_and(|r| r.header == Some(true)));
+                let headers = (
+                    flags.next().unwrap_or(false),
+                    flags.take_while(|&flag| flag).count(),
+                );
                 Self::Table(Arc::new(table.properties().ok()?), rows, headers)
             },
             (Some(Self::Table(_, rows, _)), Kind::Row) => {
@@ -59,6 +62,7 @@ pub(super) struct Context {
     pub(super) paragraph: Option<Arc<properties::Paragraph>>,
     table: Option<Arc<properties::Table>>,
     row: (usize, usize),
+    headers: (bool, usize),
     column: (usize, usize),
 }
 
@@ -67,6 +71,7 @@ impl Context {
         Some(Cell {
             table: self.table.as_deref()?,
             row: self.row,
+            headers: self.headers,
             column: self.column,
         })
     }
@@ -97,19 +102,8 @@ impl Context {
                 return None;
             };
             ctx.table = Some(Arc::clone(props));
-            // Word treats the leading repeated headers as a group. With
-            // firstRow enabled it occupies one position before the bands.
-            let n = row.ordinal as usize;
-            let extra = headers.saturating_sub(1);
-            ctx.row = if props
-                .look
-                .as_ref()
-                .is_none_or(|look| look.mask() & 0x20 != 0)
-            {
-                (n.saturating_sub(extra), rows.len() - extra)
-            } else {
-                (n.max(extra), rows.len())
-            };
+            ctx.row = (row.ordinal as usize, rows.len());
+            ctx.headers = *headers;
             // Word counts actual cells for both the edge flags and the bands.
             ctx.column = (cell.ordinal as usize, cells.len());
         }

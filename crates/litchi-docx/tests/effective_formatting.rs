@@ -40,6 +40,7 @@ fn column_bands_win_at_intersections() {
             for (col, red) in [0x11, 0x22].into_iter().enumerate() {
                 let cell = Cell {
                     table: &t,
+                    headers: (false, 0),
                     row: (row + offset, 4),
                     column: (col + offset, 4),
                 };
@@ -107,6 +108,7 @@ fn style_toggles_are_relative_to_document_defaults() {
         run.style = Some(c.into());
         let cell = row.map(|n| Cell {
             table: &t,
+            headers: (false, 0),
             row: (n, 2),
             column: (0, 1),
         });
@@ -149,6 +151,7 @@ fn default_paragraph_sizes_yield_only_to_stated_table_sizes() {
         for (row, expected) in [(0, 44), (1, 40)] {
             let cell = Cell {
                 table: &t,
+                headers: (false, 0),
                 row: (row, 2),
                 column: (0, 1),
             };

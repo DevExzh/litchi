@@ -8,9 +8,11 @@ use crate::properties::{self, Table};
 pub struct Cell<'a> {
     /// The table's direct properties.
     pub table: &'a Table,
-    /// Row index and count for styling. Leading repeated headers share
-    /// the first position when the first-row style is active.
+    /// Physical row index and row count.
     pub row: (usize, usize),
+    /// Whether row one is marked as a header and the number of consecutive
+    /// rows marked as headers starting at row two.
+    pub headers: (bool, usize),
     /// Cell index and cell count within the row, independent of grid spans.
     pub column: (usize, usize),
 }
@@ -74,15 +76,26 @@ impl Regions {
 
 fn axis(
     (n, count): (usize, usize),
+    (header, following): (bool, usize),
     flags: u16,
     mask: u16,
     off: u16,
     size: Option<u32>,
 ) -> (bool, bool, bool, bool) {
-    let first = flags & mask != 0 && n == 0;
-    let last = flags & (mask << 1) != 0 && count.checked_sub(1) == Some(n);
-    let band =
-        n.saturating_sub(usize::from(flags & mask != 0)) / (size.unwrap_or(1).max(1) as usize);
+    // The first-row flag starts a header group even if only the rows
+    // following it repeat. Without it, only leading headers count. They
+    // share band two and the first body row always starts band one.
+    let use_first = flags & mask != 0;
+    let leading = if use_first || header {
+        following.saturating_add(1)
+    } else {
+        0
+    };
+    let first = use_first && n < leading;
+    let last = !first && flags & (mask << 1) != 0 && count.checked_sub(1) == Some(n);
+    let band = n
+        .checked_sub(leading)
+        .map_or(1, |body| body / (size.unwrap_or(1).max(1) as usize));
     // Word needs a band size in the table or its style. The look
     // alone only permits bands, even with explicit row region flags.
     let enabled = size.is_some_and(|n| n > 0) && flags & off == 0 && !first && !last;
@@ -115,11 +128,8 @@ impl Resolver {
         let col = t
             .column_band_size
             .or_else(|| chain.iter().rev().find_map(|&i| regions(i).col));
-        let (top, bottom, h1, h2) = axis(cell.row, flags, 0x20, 0x200, row);
-        let (left, right, v1, v2) = axis(cell.column, flags, 0x80, 0x400, col);
-        // A row with one cell, including a full-width merge, uses firstCol
-        // when both column edges are enabled.
-        let right = right && !left;
+        let (top, bottom, h1, h2) = axis(cell.row, cell.headers, flags, 0x20, 0x200, row);
+        let (left, right, v1, v2) = axis(cell.column, (false, 0), flags, 0x80, 0x400, col);
         let active = [
             true,
             h1,

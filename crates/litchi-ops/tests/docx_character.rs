@@ -3,6 +3,8 @@
 
 #[path = "docx_character/effective.rs"]
 mod effective;
+#[path = "docx_character/table_regions.rs"]
+mod table_regions;
 
 use litchi_core::FileFormat;
 use litchi_ops::{BatchMode, File, Key, NewNode, Props};
