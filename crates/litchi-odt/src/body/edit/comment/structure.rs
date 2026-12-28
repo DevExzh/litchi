@@ -107,9 +107,7 @@ impl Moves {
         removed_ends: &mut [Range<usize>],
     ) -> Result<()> {
         if self.blocks.is_empty()
-            || (body.tree().comment_ends.is_empty()
-                && !body.content().contains("annotation-end")
-                && !body.content().contains(":parent-name"))
+            || (body.tree().comment_ends.is_empty() && !body.content().contains("annotation"))
         {
             return Ok(());
         }
@@ -117,6 +115,14 @@ impl Moves {
         if body.has_rebound_prefixes() {
             // Keep the original removals and copies only if the actual
             // endpoints survive together. Never try to relocate one.
+            for &(start, end, dest, base) in &self.blocks {
+                if dest != 0 && body.content()[start..end].contains("annotation") {
+                    let target = &out[dest - 1].range;
+                    // A copy following an opening tag expands an empty parent.
+                    let inside = usize::from(!target.is_empty() && base != 0);
+                    check_copy(body.content(), start..end, target.start + inside)?;
+                }
+            }
             removed_ends.sort_unstable_by_key(|r| r.start);
             return check_ranges(body, |at| {
                 if removed_ends.binary_search_by_key(&at, |r| r.start).is_ok() {
@@ -227,15 +233,7 @@ impl Moves {
 /// cannot prove which endpoints will be deleted. Check expanded names
 /// against the proposed splices without exposing any inferred ranges.
 fn check_ranges(body: Body<'_>, position: impl Fn(usize) -> Option<(usize, usize)>) -> Result<()> {
-    use litchi_core::edit::{Refusal, RefusalKind};
     use quick_xml::{events::Event, name::ResolveResult};
-    let refusal = || {
-        litchi_core::Error::Refused(Refusal::new(
-            RefusalKind::UnsupportedContent,
-            "odt.comment.range",
-            "this ODT document gives namespace prefixes a second meaning",
-        ))
-    };
     let office = |ns: ResolveResult<'_>| matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == Ns::Office.uri().as_bytes());
     let xml = body.content();
     let mut reader = quick_xml::NsReader::from_str(xml);
@@ -269,11 +267,72 @@ fn check_ranges(body: Body<'_>, position: impl Fn(usize) -> Option<(usize, usize
             } else if let Some(start) = starts.remove(name.as_ref()) {
                 match (start, here) {
                     (None, None) => {},
-                    (Some(a), Some(b)) if a < b && (a.1 == usize::MAX) == (b.1 == usize::MAX) => {},
+                    (Some(a), Some(b)) if a < b => {},
                     _ => return Err(refusal()),
                 }
             }
             break;
         }
+    }
+}
+
+fn refusal() -> litchi_core::Error {
+    use litchi_core::edit::{Refusal, RefusalKind};
+    litchi_core::Error::Refused(Refusal::new(
+        RefusalKind::UnsupportedContent,
+        "odt.comment.range",
+        "this ODT document gives namespace prefixes a second meaning",
+    ))
+}
+
+/// A safe legacy move keeps the expanded name of every element and
+/// attribute, including producer extensions, inside the copied block.
+fn check_copy(xml: &str, range: Range<usize>, to: usize) -> Result<()> {
+    use quick_xml::{events::Event, name::NamespaceResolver};
+    fn context(xml: &str, at: usize) -> Result<NamespaceResolver> {
+        let mut scope = NamespaceResolver::default();
+        let mut reader = quick_xml::Reader::from_str(xml);
+        let offsets = crate::core::private::XmlOffsets::new(xml);
+        while offsets.position(reader.buffer_position())? < at {
+            match reader.read_event().map_err(|_| refusal())? {
+                Event::Start(tag) => scope.push(&tag).map_err(|_| refusal())?,
+                Event::Empty(tag) if offsets.position(reader.buffer_position())? > at => {
+                    scope.push(&tag).map_err(|_| refusal())?
+                },
+                Event::End(_) => scope.pop(),
+                Event::Eof => return Err(refusal()),
+                _ => {},
+            }
+        }
+        Ok(scope)
+    }
+    let mut before = context(xml, range.start)?;
+    let mut after = context(xml, to)?;
+    let mut reader = quick_xml::Reader::from_str(&xml[range]);
+    loop {
+        let event = reader.read_event().map_err(|_| refusal())?;
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                before.push(tag).map_err(|_| refusal())?;
+                after.push(tag).map_err(|_| refusal())?;
+                if before.resolve_element(tag.name()) != after.resolve_element(tag.name()) {
+                    return Err(refusal());
+                }
+                for attr in tag.attributes().with_checks(false) {
+                    let key = attr.map_err(|_| refusal())?.key;
+                    if before.resolve_attribute(key) != after.resolve_attribute(key) {
+                        return Err(refusal());
+                    }
+                }
+                if matches!(event, Event::Start(_)) {
+                    continue;
+                }
+            },
+            Event::End(_) => {},
+            Event::Eof => return Ok(()),
+            _ => continue,
+        }
+        before.pop();
+        after.pop();
     }
 }

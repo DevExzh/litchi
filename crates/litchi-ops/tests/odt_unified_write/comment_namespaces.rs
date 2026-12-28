@@ -335,3 +335,47 @@ fn new_replies_do_not_make_the_next_edit_unusual() {
     assert!(raw.contains("<office:text xmlns:loext="));
     check(&current, "/body/p[1]/comment[2]", &[("parentId", "1")]);
 }
+
+#[test]
+fn ordered_range_moves_use_the_original_paragraph_bytes() {
+    let a = "<text:p>Intro</text:p>";
+    let b = &format!("<text:p>A{NOTE}B</text:p>");
+    let c = "<text:p>middle</text:p>";
+    let d = &format!("<text:p>C{END}D</text:p>");
+    let last = r#"<text:p xmlns:loext="urn:foreign">elsewhere</text:p>"#;
+    let original = source(&format!("{a}{b}{c}{d}{last}"));
+    for (path, index, order) in [
+        (Q, 0, [b.as_str(), a, c, d.as_str()]),
+        (Q, 2, [a, c, b, d]),
+        ("/body/p[4]", 2, [a, b, d, c]),
+    ] {
+        let mut item = BatchItem::new("move");
+        item.path = Some(path.into());
+        item.index = Some(index);
+        let expected = source(&format!("{}{last}", order.join("")));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = original.batch([&item], mode).unwrap();
+            assert_eq!(
+                commit.file().to_bytes().unwrap(),
+                expected.to_bytes().unwrap()
+            );
+        }
+    }
+    let mut reversed = BatchItem::new("move");
+    reversed.path = Some(Q.into());
+    reversed.index = Some(4);
+    refused(&original, reversed, "range");
+}
+
+#[test]
+fn moving_a_fragment_cannot_drop_a_marker_binding() {
+    let file = source(&format!(
+        r#"<text:p xmlns:y="urn:producer">a{}b</text:p><text:p>c</text:p>"#,
+        NOTE.replace("office:name=", r#"y:flag="keep" office:name="#)
+    ));
+    let mut item = BatchItem::new("move");
+    item.path = Some(C.into());
+    item.to = Some(Q.into());
+    item.index = Some(0);
+    refused(&file, item, "range");
+}
