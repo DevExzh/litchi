@@ -217,7 +217,7 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
     ],
     identities: &[],
     paths: &["/"],
-    props: &[],
+    props: &super::document::PROPS,
     gap: None,
 };
 
@@ -1588,8 +1588,8 @@ const fn read_gap(element: &'static str) -> GapSpec {
 
 /// Elements the unified RTF writer can update.
 pub(crate) const SETTABLE: &[&str] = &[
-    "p", "r", "tbl", "tr", "tc", "header", "footer", "footnote", "endnote", "comment", "section",
-    "bookmark", "field", "toc", "tab", "style", "picture",
+    "document", "p", "r", "tbl", "tr", "tc", "header", "footer", "footnote", "endnote", "comment",
+    "section", "bookmark", "field", "toc", "tab", "style", "picture",
 ];
 /// Elements the unified RTF writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
@@ -1666,7 +1666,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
         "metadata",
         "path-read",
         "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-        "`set(\"/metadata\", ..)` writes the `\\info` group (root-metadata keys); the path is set-only, and reads go through File::metadata()",
+        "`set(\"/metadata\", ..)` writes the `\\info` group (root-metadata keys); read document properties at `/` or through File::metadata()",
     ),
     operation_gap(
         "set",

@@ -91,6 +91,17 @@ pub(super) fn build_chpx_grpprl(
     fmt: &CharacterFormatting,
     font_builder: &mut FontTableBuilder,
 ) -> Result<Vec<u8>, WriteError> {
+    build_mark_chpx(fmt, &Default::default(), false, font_builder)
+}
+
+/// Encode a mark's direct overrides without cloning its style's font names
+/// or extra properties. The rest of the run uses the shared format as is.
+pub(super) fn build_mark_chpx(
+    fmt: &CharacterFormatting,
+    mark: &crate::writer::footnotes::MarkFormat,
+    special: bool,
+    font_builder: &mut FontTableBuilder,
+) -> Result<Vec<u8>, WriteError> {
     let mut grp = Vec::with_capacity(16);
 
     #[inline]
@@ -115,11 +126,11 @@ pub(super) fn build_chpx_grpprl(
         push_word(&mut grp, SPRM_C_ISTD, style_index);
     }
     // Bold
-    if let Some(b) = fmt.bold {
+    if let Some(b) = mark.bold.or(fmt.bold) {
         push_byte(&mut grp, SPRM_C_F_BOLD, u8::from(b));
     }
     // Italic
-    if let Some(i) = fmt.italic {
+    if let Some(i) = mark.italic.or(fmt.italic) {
         push_byte(&mut grp, SPRM_C_F_ITALIC, u8::from(i));
     }
     // Underline (1 = single, 0 = none)
@@ -135,12 +146,15 @@ pub(super) fn build_chpx_grpprl(
         push_byte(&mut grp, SPRM_C_F_D_STRIKE, u8::from(ds));
     }
     // Superscript/Subscript via sprmCIss (0=none,1=super,2=sub)
-    let mut iss: Option<u8> = None;
-    if let Some(true) = fmt.superscript {
-        iss = Some(1);
-    } else if let Some(true) = fmt.subscript {
-        iss = Some(2);
-    }
+    use litchi_core::VerticalPosition;
+    let iss = match mark.vertical {
+        Some(VerticalPosition::Superscript) => Some(1),
+        Some(VerticalPosition::Subscript) => Some(2),
+        Some(VerticalPosition::Normal) => None,
+        None if fmt.superscript == Some(true) => Some(1),
+        None if fmt.subscript == Some(true) => Some(2),
+        None => None,
+    };
     if let Some(v) = iss {
         push_byte(&mut grp, SPRM_C_ISS, v);
     }
@@ -155,14 +169,14 @@ pub(super) fn build_chpx_grpprl(
         push_byte(&mut grp, SPRM_C_F_VANISH, u8::from(h));
     }
     // Special/Field vanish (for field codes and control chars)
-    if let Some(sp) = fmt.special {
+    if let Some(sp) = special.then_some(true).or(fmt.special) {
         push_byte(&mut grp, SPRM_C_F_SPEC, u8::from(sp));
     }
     if let Some(vn) = fmt.field_vanish {
         push_byte(&mut grp, SPRM_C_F_FLD_VANISH, u8::from(vn));
     }
     // Font size (half-points)
-    if let Some(hps) = fmt.font_size {
+    if let Some(hps) = mark.size.or(fmt.font_size) {
         push_word(&mut grp, SPRM_C_HPS, hps);
     }
     if let Some(position) = fmt.position {
@@ -179,7 +193,7 @@ pub(super) fn build_chpx_grpprl(
         push_word(&mut grp, SPRM_C_FTC_DEFAULT, idx);
     }
     // Color (RGB) -> sprmCCv expects a 4-byte value
-    if let Some((r, g, b)) = fmt.color {
+    if let Some((r, g, b)) = mark.color.unwrap_or(fmt.color) {
         let cv: u32 = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16);
         push_dword(&mut grp, SPRM_C_CV, cv);
     }
