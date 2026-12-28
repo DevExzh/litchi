@@ -159,7 +159,7 @@ pub(crate) fn parse_text_index_marks(xml: &str) -> Result<Vec<TextIndexMark>> {
             "incomplete index-mark XML structure".to_string(),
         ));
     }
-    if let Some((key, _)) = pending.iter().next() {
+    if let Some(key) = pending.keys().min_by_key(|key| (&key.id, key.kind as u8)) {
         return Err(Error::InvalidFormat(format!(
             "unclosed {:?} index range '{}'",
             key.kind, key.id

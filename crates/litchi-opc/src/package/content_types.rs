@@ -5,9 +5,10 @@ use crate::Result;
 use crate::content_type::validate_content_type;
 use crate::error::OpcError;
 use crate::limits::SourceLimitKind;
-use crate::source_backed::content_types_plan::collapse_xml_token;
+use crate::source_backed::content_types_plan::{
+    collapse_xml_token, is_mapping_whitespace, override_part_name,
+};
 use crate::source_backed::escaped_xml_attribute_len;
-use crate::xml_attributes::BytesStartExt as _;
 use litchi_core::xml::ReaderOrigin;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
@@ -107,6 +108,7 @@ impl<'source> ContentTypesEditPlan<'source> {
             let binding = SharedArc::clone(&source.binding);
             crate::content_type::ContentTypeMap::from_xml(source.bytes(), limits)?;
             return Ok(super::OwnedContentTypes {
+                unused: source.unused.clone(),
                 xml: source.xml.with_limits(limits),
                 binding,
             });
@@ -121,7 +123,11 @@ impl<'source> ContentTypesEditPlan<'source> {
             SharedArc::new(bytes),
             limits,
         )?;
-        Ok(super::OwnedContentTypes { xml, binding })
+        Ok(super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: source.unused.clone(),
+        })
     }
 
     /// The source token used by this plan.  This is useful for exact no-op
@@ -178,6 +184,9 @@ impl super::OwnedContentTypes {
         preflight_content_type_edit_inputs(additions, removals, default_removals, limits)?;
         for addition in additions {
             if self.binding.override_for(addition.part_name).is_some()
+                && !self.unused.as_ref().is_some_and(|names| {
+                    names.contains(&addition.part_name.as_str().to_ascii_lowercase())
+                })
                 && !removals
                     .iter()
                     .any(|removal| removal.is_equivalent_to(addition.part_name))
@@ -212,6 +221,7 @@ impl super::OwnedContentTypes {
         }
         let inner = crate::source_backed::content_types_plan::ContentTypesPlan::plan_public_owned(
             self.xml.bytes(),
+            self.unused.as_ref().map(|_| self.binding.as_ref()),
             owned_additions,
             removals,
             owned_defaults,
@@ -422,6 +432,7 @@ fn without_part_overrides_inner(
     reader.config_mut().check_end_names = true;
     let origin = ReaderOrigin::of(source.bytes());
     let mut depth = 0usize;
+    let mut removing = false;
     let mut updates = Vec::new();
     updates
         .try_reserve_exact(removals.len())
@@ -439,64 +450,46 @@ fn without_part_overrides_inner(
                 "content-types XML event range is invalid".into(),
             ));
         }
-        match event {
-            Event::Start(element) => {
-                if depth == 1
-                    && is_opc_content_types_element(is_opc_namespace, &element, b"Override")
-                {
+        if removing {
+            match &event {
+                Event::End(_) => removing = false,
+                Event::Comment(_) | Event::PI(_) => {},
+                event if is_mapping_whitespace(event) => {},
+                _ => {
                     return Err(OpcError::InvalidContentTypesManifest(
-                        "non-empty content-type Overrides are unsupported for source removal"
-                            .into(),
+                        "cannot remove a content-type override containing data".into(),
                     ));
-                }
-                depth = depth.checked_add(1).ok_or_else(|| {
-                    OpcError::InvalidContentTypesManifest(
-                        "content-types XML depth overflows".into(),
-                    )
-                })?;
-            },
-            Event::Empty(element)
+                },
+            }
+        }
+        match &event {
+            Event::Start(element) | Event::Empty(element) => {
+                let paired = matches!(event, Event::Start(_));
                 if depth == 1
-                    && is_opc_content_types_element(is_opc_namespace, &element, b"Override") =>
-            {
-                let mut part_name = None;
-                for attribute in element.checked_attributes() {
-                    let attribute = attribute.map_err(|error| {
-                        OpcError::InvalidContentTypesManifest(error.to_string())
-                    })?;
-                    if attribute.key.as_ref() == b"PartName"
-                        && matches!(
-                            reader.resolver().resolve_attribute(attribute.key).0,
-                            ResolveResult::Unbound
-                        )
-                    {
-                        let value = attribute
-                            .decoded_and_normalized_value(
-                                quick_xml::XmlVersion::Implicit1_0,
-                                reader.decoder(),
-                            )
-                            .map_err(|error| {
-                                OpcError::InvalidContentTypesManifest(error.to_string())
-                            })?;
-                        part_name = Some(
-                            PackURI::new(value.into_owned()).map_err(OpcError::InvalidPackUri)?,
-                        );
-                    }
-                }
-                if let Some(part_name) = part_name
-                    && removals
+                    && is_opc_content_types_element(is_opc_namespace, element, b"Override")
+                {
+                    let part_name = override_part_name(element, reader.decoder())?;
+                    if removals
                         .binary_search_by(|candidate| {
                             cmp_ascii_case_insensitive(candidate.as_str(), part_name.as_str())
                         })
                         .is_ok()
-                {
-                    updates.push(OwnedElementUpdate {
-                        start_tag: start..end,
-                        edit: OwnedElementEdit::Remove,
-                    });
+                    {
+                        removing = paired;
+                        updates.push(OwnedElementUpdate {
+                            start_tag: start..end,
+                            edit: OwnedElementEdit::Remove,
+                        });
+                    }
+                }
+                if paired {
+                    depth = depth.checked_add(1).ok_or_else(|| {
+                        OpcError::InvalidContentTypesManifest(
+                            "content-types XML depth overflows".into(),
+                        )
+                    })?;
                 }
             },
-            Event::Empty(_) => {},
             Event::End(_) => {
                 depth = depth.checked_sub(1).ok_or_else(|| {
                     OpcError::InvalidContentTypesManifest(
@@ -941,7 +934,11 @@ mod tests {
             crate::content_type::ContentTypeMap::from_xml(source_bytes, SourceLimits::default())
                 .unwrap(),
         );
-        let token = super::super::OwnedContentTypes { xml, binding };
+        let token = super::super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: None,
+        };
         let added = PackURI::new("/custom/new.bin").unwrap();
         let dropped = PackURI::new("/custom/drop.bin").unwrap();
         let edits = [ContentTypeEdit {
@@ -992,7 +989,11 @@ mod tests {
             crate::content_type::ContentTypeMap::from_xml(source_bytes, SourceLimits::default())
                 .unwrap(),
         );
-        let token = super::super::OwnedContentTypes { xml, binding };
+        let token = super::super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: None,
+        };
         let existing = PackURI::new("/custom/existing.bin").unwrap();
         let edit = [ContentTypeEdit {
             part_name: &existing,
@@ -1031,7 +1032,11 @@ mod tests {
             crate::content_type::ContentTypeMap::from_xml(source_bytes, SourceLimits::default())
                 .unwrap(),
         );
-        let token = super::super::OwnedContentTypes { xml, binding };
+        let token = super::super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: None,
+        };
         let spaced = [" \tSVG\r\n"];
         let after = token
             .plan_edit_with_defaults(&[], &[], &spaced, SourceLimits::default())
@@ -1072,7 +1077,11 @@ mod tests {
             crate::content_type::ContentTypeMap::from_xml(source_bytes, SourceLimits::default())
                 .unwrap(),
         );
-        let token = super::super::OwnedContentTypes { xml, binding };
+        let token = super::super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: None,
+        };
         let added = PackURI::new("/new.bin").unwrap();
         let edits = [ContentTypeEdit {
             part_name: &added,
@@ -1177,7 +1186,11 @@ mod tests {
         .unwrap();
         let binding =
             SharedArc::new(crate::content_type::ContentTypeMap::from_xml(bytes, limits).unwrap());
-        let source = super::super::OwnedContentTypes { xml, binding };
+        let source = super::super::OwnedContentTypes {
+            xml,
+            binding,
+            unused: None,
+        };
         let part = PackURI::new("/word/new.xml").unwrap();
         assert!(
             with_part_overrides(&source.xml, &[(&part, "application/xml")], usize::MAX,).is_err()

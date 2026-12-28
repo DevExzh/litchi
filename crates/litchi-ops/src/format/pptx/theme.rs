@@ -196,12 +196,14 @@ impl Pptx {
             return Ok(None);
         }
         let mut theme = Props::new();
+        let mut first_key = None;
         let mut rest = Props::new();
         for (key, value) in props.iter() {
             if let Some((_, slot)) = super::spec::ROOT_THEME
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(key.as_str()))
             {
+                first_key.get_or_insert(key.as_str());
                 theme.push(
                     crate::Key::wire(super::spec::THEME_PROPS[*slot as usize].name),
                     value.reborrow(),
@@ -226,7 +228,13 @@ impl Pptx {
         );
         let theme_path = TargetArg::parse("/theme")?;
         let next = file
-            .try_set_theme(&theme_path, &theme, &remaining)?
+            .try_set_theme(&theme_path, &theme, &remaining)
+            .map_err(|err| match first_key {
+                Some(key) if err.code() == Code::UnsupportedProperty => {
+                    err.with_property_wire(key.to_owned())
+                },
+                _ => err,
+            })?
             .ok_or_else(|| error(Code::PathNotFound, "the presentation has no theme"))?;
         Ok(Some(match first {
             Some(first) => Commit::new(
@@ -312,7 +320,15 @@ impl Pptx {
         let source = self.editable_owner_for_write()?;
         let mut native = self.native_edit(&source, limits)?;
         let theme = native
-            .theme_for_update()?
+            .theme_for_update()
+            .map_err(|err| match (err, props.iter().next()) {
+                (litchi_pptx::Error::Relationship(reason), Some((key, _))) => {
+                    crate::Error::new(Code::UnsupportedProperty, reason)
+                        .with_format(litchi_core::FileFormat::Pptx)
+                        .with_property_wire(key.as_str().to_owned())
+                },
+                (err, _) => err.into(),
+            })?
             .ok_or_else(|| error(Code::PathNotFound, "the presentation has no theme"))?;
         colors.retain(|(slot, next)| {
             theme.colors.color(*slot).and_then(reported_rgb) != reported_rgb(next)

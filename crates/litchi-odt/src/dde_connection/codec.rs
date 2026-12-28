@@ -510,15 +510,12 @@ fn reject_spoofed_name(namespace: Option<&str>, local: &str) -> Result<()> {
 }
 
 fn reject_unexpected(attributes: &Attributes, allowed: &[(&str, &str)]) -> Result<()> {
-    for (namespace, local) in attributes.keys() {
-        if !allowed.iter().any(|(allowed_namespace, allowed_local)| {
-            namespace == allowed_namespace && local == allowed_local
-        }) && matches!(namespace.as_str(), OFFICE | TEXT)
-        {
-            return invalid(format!(
-                "unexpected DDE connection attribute {namespace}:{local}"
-            ));
-        }
+    if let Some((namespace, local)) =
+        crate::elements::xml::unexpected_attribute(attributes, allowed, &[OFFICE, TEXT])
+    {
+        return invalid(format!(
+            "unexpected DDE connection attribute {namespace}:{local}"
+        ));
     }
     Ok(())
 }

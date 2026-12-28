@@ -561,7 +561,7 @@ fn attributes(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> Result<Attr
 }
 
 fn reject_attributes(attributes: &Attributes, context: &str) -> Result<()> {
-    if let Some(((namespace, local), _)) = attributes.iter().next() {
+    if let Some((namespace, local)) = attributes.keys().min_by_key(|(ns, name)| (name, *ns as u8)) {
         return invalid(format!(
             "unsupported {context} attribute {namespace:?}:{local}"
         ));
