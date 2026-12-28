@@ -153,7 +153,7 @@ impl Settings {
 }
 
 pub(crate) fn fit(text: &str) -> Option<(u32, u32)> {
-    let (w, h) = text.split_once('x')?;
+    let (w, h) = text.split_once(['x', 'X'])?;
     let count = |n: &str| n.parse::<u32>().ok().filter(|&n| n <= 32767);
     Some((count(w)?, count(h)?))
 }

@@ -106,8 +106,8 @@ impl Xlsx {
         let placement = node.placement().cloned();
         let (mut tab, mut settings) = crate::format::workbook::settings::split_add(node.props());
         tab.retain(&mut |key, value| {
-            if let Some((_, entry)) = super::layout::PAGE.lookup(key) {
-                settings.push(crate::Key::wire(entry.spec.name), value.clone());
+            if super::layout::PAGE.lookup(key).is_some() {
+                settings.push(crate::Key::wire(key.to_owned()), value.clone());
                 return false;
             }
             true

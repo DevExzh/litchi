@@ -296,13 +296,13 @@ fn apply_skipping(
         } else {
             error
         };
-        // Row and column layout names the key that a protected sheet refuses.
-        // The rest of the batch does not depend on it.
+        // Layout refusals identify one independent key. Keep the other
+        // assignments when a page fit cannot be used, including on add.
         #[cfg(feature = "xlsx")]
-        let error = if verb == Verb::Set
-            && format == Some(litchi_core::FileFormat::Xlsx)
-            && error.code() == Code::DocumentProtected
-            && error.property_wire().is_some()
+        let error = if format == Some(litchi_core::FileFormat::Xlsx)
+            && let Some(key) = error.property_wire()
+            && ((verb == Verb::Set && error.code() == Code::DocumentProtected)
+                || (error.code() == Code::InvalidValue && key.eq_ignore_ascii_case("fitToPage")))
         {
             error.caused_by_argument(Code::UnsupportedProperty)
         } else {

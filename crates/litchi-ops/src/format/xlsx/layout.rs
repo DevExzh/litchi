@@ -111,14 +111,18 @@ pub(super) fn take<'a>(props: Props<'a>) -> Result<(Assignments, Props<'a>)> {
                             )
                             .is_some(),
                         (1, Some(Scalar::Text(t))) => {
-                            let counts = if matches!(t, "none" | "false" | "0") {
-                                None
-                            } else {
-                                let (w, h) = super::spec::print::fit(t).ok_or_else(bad)?;
+                            let t = t.trim();
+                            let counts = if let Some((w, h)) = super::spec::print::fit(t) {
                                 Some((
                                     Fit::try_from(w).map_err(|_| bad())?,
                                     Fit::try_from(h).map_err(|_| bad())?,
                                 ))
+                            } else if t.eq_ignore_ascii_case("none") {
+                                None
+                            } else {
+                                crate::value::parse_bool(t)
+                                    .map_err(|_| bad())?
+                                    .then_some((Fit::ONE, Fit::ONE))
                             };
                             assignments.fit.replace(counts).is_some()
                         },

@@ -532,7 +532,7 @@ Sheet protection restricts editing. It does not encrypt the file.
 | Property | Value |
 |---|---|
 | `paperSize` | Excel paper code such as 1 for Letter or 9 for A4 |
-| `fitToPage` | Width and height in pages, each from 0 to 32767. Zero leaves an axis unconstrained. Use `0x1` to fit one page tall or `none` to disable fitting. |
+| `fitToPage` | Width and height in pages, each from 0 to 32767. Zero leaves an axis unconstrained. Use `0x1` to fit one page tall, `true` for `1x1`, or `false` or `none` to disable fitting. Both `x` and `X` separate the counts. |
 | `direction` | `ltr` or `rtl` for the direction of the sheet view |
 | `gridlines`, `headings` | Booleans controlling on-screen gridlines and row and column labels |
 | `margin.left`, `margin.right`, `margin.top`, `margin.bottom`, `margin.header`, `margin.footer` | Inches, from zero up to but excluding 49 |
