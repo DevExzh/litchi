@@ -524,6 +524,25 @@ pub(in crate::format::doc) fn border_issue(setting: V) -> Option<(Code, &'static
     }
 }
 
+/// Whether a setting that keeps a paragraph from being changed applies to the
+/// property `name`. An empty `control` applies to all of them.
+fn governs(control: &str, name: &str) -> bool {
+    const INDENTS: [&str; 4] = ["indent", "firstLineIndent", "hangingIndent", "rightIndent"];
+    let names: &[&str] = match control {
+        "leftChars" => &INDENTS[..1],
+        "firstLineChars" => &INDENTS[1..3],
+        "rightChars" => &INDENTS[3..],
+        "mirrorIndents" if name.eq_ignore_ascii_case("align") => return true,
+        "list numbering" | "mirrorIndents" => &INDENTS,
+        "contextualSpacing" => &["spaceBefore", "spaceAfter"],
+        "spaceBeforeAuto" | "spaceBeforeLines" => &["spaceBefore"],
+        "spaceAfterAuto" | "spaceAfterLines" => &["spaceAfter"],
+        "the outline level of the heading style" => &["outlineLvl"],
+        _ => return true,
+    };
+    names.iter().any(|known| known.eq_ignore_ascii_case(name))
+}
+
 #[cold]
 pub(in crate::format::doc) fn layout_error(
     err: litchi_doc::package::edit::Error,
@@ -538,23 +557,30 @@ pub(in crate::format::doc) fn layout_error(
         return super::run::unsupported(name, "this DOC list has only level zero");
     }
     if let litchi_doc::package::edit::Error::Body(Refused(
-        reason @ (Refusal::TrackedText | Refusal::ParagraphLayoutDependency),
+        reason @ (Refusal::TrackedText
+        | Refusal::ParagraphLayoutDependency
+        | Refusal::ParagraphLayoutConflict { .. }),
     )) = &err
     {
-        if let Some(key) = super::lists::key(props) {
+        let control = match reason {
+            Refusal::ParagraphLayoutConflict { control } => *control,
+            _ => "",
+        };
+        if control.is_empty()
+            && let Some(key) = super::lists::key(props)
+        {
             return super::run::unsupported(
                 key,
                 "DOC list or level is unavailable on this paragraph",
             );
         }
-        for (key, _) in props.iter() {
-            if matches!(
-                property_index(key.as_str()),
-                Some(23 | 25..=30 | 32..=33 | 53..=65 | 67..=74)
-            ) {
-                return Error::new(Code::UnsupportedProperty, reason.to_string())
-                    .with_format(litchi_core::FileFormat::Doc)
-                    .with_property_wire(key.as_str());
+        for (key, value) in props.iter() {
+            let name = key.as_str();
+            if governs(control, name)
+                && (name.eq_ignore_ascii_case("tabs")
+                    || matches!(super::paragraph_value(name, value), Ok(Some(_))))
+            {
+                return super::run::unsupported(name, &reason.to_string());
             }
         }
     }
