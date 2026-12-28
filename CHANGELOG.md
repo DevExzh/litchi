@@ -944,6 +944,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC text, searches and Markdown omit tracked deletions. Revision queries still show the deleted text, and nearby edits preserve it. Dumps flag omitted history and preserve fully cleared cell borders. DOC table and cell borders now default to 1.5 pt for `thick`.
 - ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
