@@ -9460,21 +9460,11 @@ impl SourceBackedPackage {
                     source,
                 })?;
             for addition in additions {
-                if let Some(existing) = self.catalog.content_types.override_for(&addition.partname)
-                {
-                    if existing.as_str() != addition.content_type.as_str() {
-                        return Err(overlay_unavailable(format!(
-                            "existing content-type override for '{}' conflicts",
-                            addition.partname
-                        )));
-                    }
-                    continue;
-                }
                 if self
                     .catalog
                     .content_types
-                    .get(&addition.partname)
-                    .is_ok_and(|existing| existing == addition.content_type.as_str())
+                    .lookup(&addition.partname)
+                    .is_some_and(|existing| existing.as_str() == addition.content_type.as_str())
                 {
                     continue;
                 }
@@ -9539,6 +9529,7 @@ impl SourceBackedPackage {
                 let (source, _, _) = self.read_content_types_xml()?;
                 let content_plan = content_types_plan::ContentTypesPlan::plan_owned(
                     &source,
+                    &self.catalog.content_types,
                     override_additions,
                     &override_removals,
                     self.limits,
@@ -10134,18 +10125,9 @@ impl SourceBackedPackage {
             let source_content_types = source_content_types.as_ref().ok_or_else(|| {
                 overlay_unavailable("content-types catalog is unavailable for a new Part")
             })?;
-            if let Some(existing) = source_content_types.override_for(&addition.partname) {
-                if existing.as_str() != addition.content_type.as_str() {
-                    return Err(overlay_unavailable(format!(
-                        "existing content-type override for '{}' conflicts",
-                        addition.partname
-                    )));
-                }
-                continue;
-            }
             if source_content_types
-                .get(&addition.partname)
-                .is_ok_and(|existing| existing == addition.content_type.as_str())
+                .lookup(&addition.partname)
+                .is_some_and(|existing| existing.as_str() == addition.content_type.as_str())
             {
                 continue;
             }
@@ -10223,6 +10205,7 @@ impl SourceBackedPackage {
                 content_types_xml.as_deref().ok_or_else(|| {
                     overlay_unavailable("content-types source is unavailable for overrides")
                 })?,
+                &self.catalog.content_types,
                 required_content_type_overrides,
                 &removed_content_type_overrides,
                 self.limits,
@@ -14317,11 +14300,6 @@ impl SourceBackedPackage {
             {
                 continue;
             }
-            if content_types.override_for(&relationships_uri).is_some() {
-                return Err(overlay_unavailable(format!(
-                    "existing content-type override for '{relationships_uri}' conflicts"
-                )));
-            }
             overrides
                 .try_reserve(1)
                 .map_err(|source| OpcError::Allocation {
@@ -15623,11 +15601,13 @@ fn copy_relationships(from: &Relationships, to: &mut Relationships) -> Result<()
         let reltype = relationship.reltype().to_string();
         let target_ref = relationship.target_ref().to_string();
         let r_id = relationship.r_id().to_string();
-        if relationship.has_source_admitted_id() {
-            to.try_add_source_relationship(reltype, target_ref, r_id, relationship.target_mode())?;
-        } else {
-            to.try_add_relationship(reltype, target_ref, r_id, relationship.target_mode())?;
-        }
+        to.try_insert_relationship(
+            reltype,
+            target_ref,
+            r_id,
+            relationship.target_mode(),
+            relationship.source_order_key().0,
+        )?;
     }
     Ok(())
 }
@@ -15661,8 +15641,8 @@ fn relationships_semantically_equal(left: &Relationships, right: &Relationships)
 ///
 /// Refused: an XML declaration that is not the first event; any element
 /// after the root ("content appears after the Types root"); text other than
-/// whitespace, CDATA, references and a DTD anywhere; and the end of input
-/// before `Closed`.
+/// whitespace, top-level CDATA and references, or a DTD anywhere; and
+/// the end of input before `Closed`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TypesRootPhase {
     /// No root tag has been read.
@@ -15839,6 +15819,7 @@ fn parse_strict_raw_content_types_xml(
                     ))
                 })?;
             },
+            event if depth > 0 && content_types_plan::is_mapping_whitespace(&event) => {},
             Event::CData(_) | Event::DocType(_) | Event::GeneralRef(_) => {
                 return Err(OpcError::InvalidContentTypesManifest(
                     "CDATA, DTDs, and general references are not permitted in raw content-types metadata"
@@ -16006,9 +15987,13 @@ fn validate_raw_content_types_candidate(
         // An override the source manifest itself carries for a Part the
         // source never had (a producer's stale entry, as LibreOffice leaves
         // for an unwritten SmartArt drawing) stays as the source has it.
-        let stale_in_source = package.part_index(partname).is_none()
-            && package.catalog.content_types.override_for(partname) == Some(content_type);
-        if !active_keys.contains(&folded_part_name(partname)?) && !stale_in_source {
+        // An inverse may also restore an unused override for precisely
+        // the ordinary part it is removing, even after save and reopen.
+        let unused = match package.part_index(partname) {
+            None => package.catalog.content_types.override_for(partname) == Some(content_type),
+            Some(index) => pending_removal_set.contains(&index),
+        };
+        if !active_keys.contains(&folded_part_name(partname)?) && !unused {
             return Err(overlay_unavailable(format!(
                 "raw content-types override '{}' has no effective member",
                 partname

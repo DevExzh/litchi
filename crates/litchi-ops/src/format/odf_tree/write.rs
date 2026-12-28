@@ -492,6 +492,37 @@ fn metadata_commit<P: litchi_odf_common::metadata::Owner>(
     )
 }
 
+/// Check repeats just before validating each assignment. The accepted
+/// prefix is bounded by the element's small, fixed property vocabulary.
+pub(super) fn assignments<'a>(
+    props: &'a Props<'a>,
+) -> impl Iterator<Item = Result<(&'a str, &'a PropValue<'a>)>> {
+    props.iter().enumerate().map(|(i, (key, value))| {
+        let key = key.as_str();
+        if props.as_slice()[..i]
+            .iter()
+            .any(|(earlier, _)| earlier.as_str() == key)
+        {
+            return Err(refusal(
+                Code::InvalidArgument,
+                "a property was assigned more than once",
+            )
+            .with_property_wire(key.to_owned()));
+        }
+        Ok((key, value))
+    })
+}
+
+/// An assignment outside the add vocabulary.
+#[cfg(any(feature = "odg", feature = "odc"))]
+pub(super) fn unknown_add_key(format: &str, element: &str, key: &str) -> Error {
+    refusal(
+        Code::UnsupportedProperty,
+        format!("`{key}` is not a property `add` accepts for an {format} {element}"),
+    )
+    .with_property_wire(key.to_owned())
+}
+
 /// Add one element.
 pub(crate) fn add<'p, 'n>(
     file: &OdfTree,

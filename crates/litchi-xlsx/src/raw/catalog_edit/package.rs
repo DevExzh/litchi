@@ -416,7 +416,7 @@ pub(crate) fn remove(content: &[u8], plan: Remove<'_>) -> Result<Vec<u8>> {
                 .ok_or_else(|| invalid("retained worksheet count overflow"))?;
         }
     }
-    if let Some(relationship_id) = removed.iter().next() {
+    if let Some(relationship_id) = removed.iter().min() {
         return Err(invalid(format!(
             "removed worksheet relationship '{relationship_id}' is absent from the catalog"
         )));
@@ -656,7 +656,10 @@ fn sheet_replacements(
             });
         }
     }
-    if let Some(update) = updates.values().next() {
+    if let Some(update) = updates
+        .values()
+        .min_by_key(|update| (update.sheet, update.position))
+    {
         return Err(Error::TabEditBlocked {
             sheet: update.sheet.to_owned(),
             position: update.position,

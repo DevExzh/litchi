@@ -225,8 +225,8 @@ pub(crate) fn set(
         // Position and size stage together: the leaf audits a frame's
         // geometry as one set of four values.
         let mut geometry: [Option<Option<String>>; 4] = [None, None, None, None];
-        for (key, value) in props.iter() {
-            let key = key.as_str();
+        for assignment in super::write::assignments(props) {
+            let (key, value) = assignment?;
             operations += 1;
             bound(LimitKind::Operations, operations, limits.max_operations())?;
             match kind {
