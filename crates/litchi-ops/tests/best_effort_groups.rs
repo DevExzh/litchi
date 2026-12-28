@@ -202,7 +202,7 @@ fn direct_paragraph_saves_retain_their_physical_layout() {
     );
     compare(&file, &commands, Unsupported::Refuse);
     let done = file.batch(&commands, BatchMode::BestEffort).unwrap();
-    assert_eq!(done.diagnostics().commits(), 1);
+    assert_eq!(done.diagnostics().commits(), 2);
     assert_eq!(done.diagnostics().operations(), commands.len());
 }
 
@@ -241,22 +241,21 @@ fn rejected_appends_do_not_exhaust_the_history_of_their_neighbours() {
 }
 
 #[test]
-fn long_replacements_bound_the_number_and_size_of_retained_commands() {
+fn best_effort_doc_replacements_keep_individual_saves() {
     let source = create(FileFormat::Doc).unwrap();
-    let mut set =
-        items(r#"[{"command":"set","path":"/body/p[1]","props":{"text":"short"}}]"#).remove(0);
-    for (count, size, minimum) in [(1_000, 8, 4), (18, 60_000, 2)] {
-        let commands = (0..count).map(|i| {
-            set.props = Some(Props::from_wire([(
-                "text",
-                format!("{i}{}", "x".repeat(size)),
-            )]));
-            set.clone()
-        });
-        let batch = source.batch(commands, BatchMode::BestEffort).unwrap();
-        assert!(batch.diagnostics().commits() >= minimum);
-        assert_eq!(batch.diagnostics().operations(), count);
-    }
+    let changes = items(
+        r#"[
+        {"command":"set","path":"/body/p[1]","props":{"text":"one"}},
+        {"command":"set","path":"/body/p[1]","props":{"text":"two"}},
+        {"command":"set","path":"/body/p[1]","props":{"text":"one"}}
+    ]"#,
+    );
+    compare(&source, &changes, Unsupported::Refuse);
+    let best = source.batch(&changes, BatchMode::BestEffort).unwrap();
+    let atomic = source.batch(&changes, BatchMode::Atomic).unwrap();
+    assert_eq!(best.diagnostics().commits(), changes.len());
+    assert_eq!(atomic.diagnostics().commits(), 1);
+    assert_eq!(best.file().text().unwrap(), atomic.file().text().unwrap());
 }
 
 #[test]

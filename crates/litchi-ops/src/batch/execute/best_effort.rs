@@ -17,21 +17,16 @@ pub(super) fn candidate(file: &File, item: &BatchItem<'_>) -> bool {
                 })
         },
         #[cfg(feature = "doc")]
-        File::Doc(_) => match Verb::of(item) {
-            Verb::Add => {
-                item.kind.as_deref().is_none_or(|k| {
+        File::Doc(_) => {
+            Verb::of(item) == Verb::Add
+                && item.kind.as_deref().is_none_or(|k| {
                     k.eq_ignore_ascii_case("paragraph") || k.eq_ignore_ascii_case("p")
-                }) && item
+                })
+                && item
                     .parent
                     .as_deref()
                     .or(item.path.as_deref())
                     .is_none_or(|p| p.trim().is_empty() || p == "/body")
-            },
-            Verb::Set => item
-                .path
-                .as_deref()
-                .is_none_or(|p| p.trim().is_empty() || p.starts_with("/body/p[")),
-            _ => false,
         },
         _ => false,
     }
@@ -104,19 +99,17 @@ pub(super) fn direct<'i>(
         // that physical layout wherever the individual saves fit. Only a
         // batch without a publishable result needs the compact native edit.
         let first = results.len();
-        let replacements = items.iter().all(|item| Verb::of(item) == Verb::Set);
-        let attempt = edit.doc_history(items.len(), replacements, |edit, i| {
-            single(format, edit, &items[i], options, results)
+        let attempt = edit.doc_history(|edit| {
+            for item in &items {
+                single(format, edit, item, options, results)?;
+            }
+            Ok(())
         });
         match attempt {
-            Ok(n) if n == items.len() => return Ok(()),
-            Ok(n) => {
-                items.drain(..n);
-            },
             Err(e) if !fatal(&e) || e.code() == crate::Code::LimitExceeded => {
                 results.truncate(first)
             },
-            Err(e) => return Err(e),
+            other => return other,
         }
     }
     publish(
@@ -178,10 +171,6 @@ fn stage(
                 _ => None,
             }
         },
-        #[cfg(feature = "doc")]
-        Ok(BatchOp::Set { props, .. }) if format == FileFormat::Doc => edit
-            .coalesce_set(item.path.as_deref().expect("admitted set"), &props, index)?
-            .map(|changed| (changed, None)),
         #[cfg(feature = "doc")]
         Ok(BatchOp::Add { parent, node }) => {
             if let Err(error) = node.check_doc_append()

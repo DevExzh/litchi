@@ -3558,17 +3558,12 @@ impl Edit {
     /// snapshot and carry no candidate owner.
     pub(crate) fn commit_with_package(mut self) -> Result<PackageCommit> {
         let bytes = self.take_candidate()?;
-        let section_bounds = self.editor.section_bounds;
-        let adjustments = std::mem::take(&mut self.editor.advisory_adjustments);
         let (snapshot, validated) = if bytes == self.source.bytes() {
             (self.source.clone(), None)
         } else {
             self.editor
                 .authorize_rendered(&bytes)
                 .map_err(map_protection_error)?;
-            // Validation opens its own revision editor over the output.
-            drop(self.index);
-            drop(self.editor);
             let validated = validate_edited_package(
                 bytes.clone(),
                 self.source.limits,
@@ -3579,7 +3574,7 @@ impl Edit {
                 source: Arc::from(bytes.into_boxed_slice()),
                 candidate_source: None,
                 signed: false,
-                section_bounds,
+                section_bounds: self.editor.section_bounds,
                 fingerprint_cache: OnceLock::new(),
                 limits: self.source.limits,
                 source_limits: self.source.source_limits,
@@ -3593,7 +3588,7 @@ impl Edit {
             snapshot.clone(),
             self.changes,
             self.auxiliary_changed,
-            adjustments,
+            self.editor.advisory_adjustments,
         );
         Ok(PackageCommit {
             snapshot,
