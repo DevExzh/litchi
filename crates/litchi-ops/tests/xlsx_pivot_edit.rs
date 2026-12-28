@@ -15,6 +15,8 @@ mod options;
 mod remove;
 #[path = "xlsx_pivot_edit/set.rs"]
 mod set;
+#[path = "xlsx_pivot_edit/slicers.rs"]
+mod slicers;
 #[path = "xlsx_pivot_edit/values.rs"]
 mod values;
 

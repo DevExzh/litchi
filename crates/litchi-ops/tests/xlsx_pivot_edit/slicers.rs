@@ -1,0 +1,169 @@
+//! Worksheet slicer views, links and reversible edits.
+use super::*;
+
+const VIEW: &str = "/Report/slicer[1]";
+const ADD: &str = r#"{"command":"add","parent":"/Report","type":"slicer","props":{"pivotTable":"/Report/pivottable[1]","column":"region","columnCount":2,"name":"Regions","rowHeight":250000,"position":"H2"}}"#;
+
+fn sample() -> File {
+    run(&sales(), &format!("[{PIVOT},{ADD}]"))
+}
+
+#[test]
+fn links_buttons_and_two_replays() {
+    let file = sample();
+    assert_eq!(file.query("slicer").unwrap().count(), 1);
+    let field = prop(&file, VIEW, "pivotTable").unwrap();
+    let file = run(
+        &file,
+        &format!(
+            r#"[{{"command":"add","parent":"/Report","type":"slicer","props":{{"tableName":"{field}","field":"Channel"}}}}]"#
+        ),
+    );
+    let opened = litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        prop(&opened, VIEW, "pivotTable"),
+        prop(&opened, PATH, "name")
+    );
+    assert_eq!(prop(&opened, VIEW, "field").as_deref(), Some("Region"));
+    assert_eq!(prop(&opened, VIEW, "itemCount").as_deref(), Some("3"));
+    assert_eq!(
+        prop(&opened, "/Report/slicer[2]", "rowHeight").as_deref(),
+        Some("225425")
+    );
+    let id = prop(&file, VIEW, "pivotCacheId").unwrap();
+    assert!(
+        part(&file, "/xl/pivotCache/pivotCacheDefinition1.xml")
+            .contains(&format!("pivotCacheId=\"{id}\""))
+    );
+    assert!(part(&file, "/xl/drawings/drawing1.xml").contains("mc:Fallback"));
+    let dump = opened.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = litchi_ops::create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(
+            replay.file().query("slicer").unwrap().count(),
+            2,
+            "{:?}",
+            dump.warnings()
+        );
+        for key in [
+            "name",
+            "caption",
+            "field",
+            "rowHeight",
+            "columnCount",
+            "position",
+            "pivotTable",
+            "itemCount",
+        ] {
+            assert_eq!(
+                prop(replay.file(), VIEW, key),
+                prop(&opened, VIEW, key),
+                "{key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn staged_values_and_exact_undo() {
+    let file = sample();
+    let before = file.to_bytes().unwrap();
+    let equal =
+        r#""caption":"Region","columnCount":2,"rowHeight":250000,"position":"H2","name":"Regions""#;
+    let change =
+        r#""name":"Other","position":"K9","rowHeight":350000,"columnCount":4,"caption":"A & B""#;
+    let set = |v: &str| format!(r#"{{"command":"set","path":"{VIEW}","props":{{{v}}}}}"#);
+    let same = run(&file, &format!("[{}]", set(equal)));
+    assert!(same.to_bytes().unwrap() == before);
+    let changed = run(&file, &format!("[{}]", set(change)));
+    assert_eq!(prop(&changed, VIEW, "position").as_deref(), Some("K9"));
+    assert_eq!(prop(&changed, VIEW, "caption").as_deref(), Some("A & B"));
+    let xml = part(&changed, "/xl/drawings/drawing1.xml");
+    assert_eq!(xml.matches("name=\"Other\"").count(), 2);
+    let restored = run(&file, &format!("[{},{}]", set(change), set(equal)));
+    for key in ["position", "name", "rowHeight", "columnCount", "caption"] {
+        assert_eq!(prop(&restored, VIEW, key), prop(&file, VIEW, key));
+    }
+    assert!(file.remove(PATH).is_err());
+    assert!(file.set(PATH, props! {Key::wire("rows")=>"Year"}).is_err());
+    let edit = file.edit(|tx| tx.remove(VIEW)).unwrap();
+    assert!(parts(edit.file(), "slicer").is_empty());
+    assert!(edit.file().remove(PATH).is_ok());
+    assert!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            == before
+    );
+}
+
+#[test]
+fn warnings_and_invalid_values() {
+    let file = sample();
+    for key in ["column", "pivotCacheId", "ItemCount", "cache", "unknown"] {
+        for props in [
+            format!(r#""{key}":"value","caption":"New""#),
+            format!(r#""caption":"New","{key}":"value""#),
+        ] {
+            let text = format!(r#"[{{"command":"set","path":"{VIEW}","props":{{{props}}}}}]"#);
+            let items = batch::from_bytes(text.as_bytes(), &Default::default()).unwrap();
+            let err = file.apply(&items[0]).err().unwrap();
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some(key));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let options = batch::Options::new()
+                    .mode(mode)
+                    .unsupported(batch::Unsupported::Warn);
+                let result = file.batch_with(&items, &options).unwrap();
+                let ItemResult::Applied(item) = &result.value()[0] else {
+                    panic!("refused {props}")
+                };
+                assert_eq!(item.warnings[0].property_wire(), Some(key));
+                assert_eq!(prop(result.file(), VIEW, "caption").as_deref(), Some("New"));
+            }
+        }
+    }
+    for (key, n) in [("rowHeight", 0), ("columnCount", 20001)] {
+        let e = file
+            .set(
+                VIEW,
+                props! {Key::wire(key)=>n, Key::wire("caption")=>"New"},
+            )
+            .err()
+            .unwrap();
+        assert_eq!(e.code(), Code::InvalidValue);
+    }
+}
+
+#[test]
+fn excel_views_keep_their_other_parts() {
+    let file = fixture("microsoft-office/excel/excel-pivot-controls.xlsx");
+    let path = "/Sheet2/slicer[1]";
+    assert_eq!(prop(&file, path, "itemCount").as_deref(), Some("2"));
+    assert_eq!(
+        prop(&file, path, "pivotCacheId").as_deref(),
+        Some("2018148052")
+    );
+    let updated = file
+        .set(
+            path,
+            props! {Key::wire("caption")=>"Places",Key::wire("columnCount")=>2},
+        )
+        .unwrap();
+    for uri in [
+        "/xl/drawings/drawing2.xml",
+        "/xl/slicerCaches/slicerCache1.xml",
+        "/xl/workbook.xml",
+    ] {
+        assert!(part(&file, uri) == part(&updated, uri), "{uri}");
+    }
+    let rest = updated.remove(path).unwrap();
+    assert_eq!(parts(&rest, "slicerCache").len(), 1);
+    assert_eq!(prop(&rest, path, "name").as_deref(), Some("Product"));
+}
