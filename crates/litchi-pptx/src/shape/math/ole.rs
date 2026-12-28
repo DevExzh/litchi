@@ -71,6 +71,14 @@ pub(crate) enum Branch {
     Fallback,
 }
 
+/// A decoded relationship ID and the qualified attribute to splice.
+/// Other namespaces can carry the same local name on the same element.
+#[derive(Debug, Clone)]
+pub(crate) struct Reference {
+    pub(crate) key: Box<[u8]>,
+    pub(crate) id: String,
+}
+
 /// One `p:oleObj` element of a frame.
 #[cfg_attr(
     not(feature = "equation"),
@@ -85,14 +93,14 @@ pub(crate) struct ObjectSite {
     pub(crate) branch: Branch,
     pub(crate) prog_id: Option<String>,
     /// Its `r:id`.
-    pub(crate) relationship: Option<String>,
+    pub(crate) relationship: Option<Reference>,
     /// Its legacy VML shape (`spid`).
     pub(crate) spid: Option<String>,
     /// Whether it has a `p:embed` child (an embedded, not linked, object).
     pub(crate) embedded: bool,
     /// The start tag of each `a:blip` of its `p:pic` and the blip's
     /// `r:embed`.
-    pub(crate) blips: Vec<(Range<usize>, Option<String>)>,
+    pub(crate) blips: Vec<(Range<usize>, Option<Reference>)>,
 }
 
 /// One OLE object frame of a slide.
@@ -132,7 +140,7 @@ impl FrameSite {
     pub(crate) fn relationship(&self) -> Option<&str> {
         self.objects
             .iter()
-            .find_map(|object| object.relationship.as_deref())
+            .find_map(|object| object.relationship.as_ref().map(|r| r.id.as_str()))
     }
 
     /// The preview picture relationship: the first `a:blip` naming one.
@@ -140,7 +148,7 @@ impl FrameSite {
         self.objects
             .iter()
             .flat_map(|object| object.blips.iter())
-            .find_map(|(_, embed)| embed.as_deref())
+            .find_map(|(_, embed)| embed.as_ref().map(|r| r.id.as_str()))
     }
 
     /// The legacy VML shape IDs the frame names.
@@ -219,7 +227,7 @@ fn relationship_value(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
     local: &[u8],
-) -> Option<String> {
+) -> Option<Reference> {
     for attribute in element.checked_attributes().flatten() {
         if attribute.key.local_name().as_ref() != local {
             continue;
@@ -230,7 +238,10 @@ fn relationship_value(
             return attribute
                 .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
                 .ok()
-                .map(std::borrow::Cow::into_owned);
+                .map(|id| Reference {
+                    key: attribute.key.as_ref().into(),
+                    id: id.into_owned(),
+                });
         }
     }
     None

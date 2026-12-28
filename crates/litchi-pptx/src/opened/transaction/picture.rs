@@ -23,6 +23,7 @@ pub(super) const MAX_DESCRIPTION_BYTES: usize = 64 * 1024;
 
 /// The first attribute whose local name is `local` (any prefix) of a raw
 /// start tag: its value span, its qualified name and its whole span.
+#[cfg(feature = "equation")]
 pub(super) fn attribute_value(
     tag: &[u8],
     local: &[u8],

@@ -306,7 +306,7 @@ impl Edit {
             || site
                 .objects
                 .iter()
-                .any(|o| !o.embedded || o.relationship.as_deref() != Some(rid))
+                .any(|o| !o.embedded || o.relationship.as_ref().is_none_or(|r| r.id != rid))
         {
             return Err(unsupported());
         }
@@ -366,15 +366,16 @@ impl Edit {
             if let Some(file) = content {
                 let new_id = attach_file(&mut candidate, &slide, file, conformance)?;
                 for branch in &site.objects {
-                    replace_relation(&mut splice, xml, &branch.tag, b"id", &new_id)?;
+                    let attr = branch.relationship.as_ref().ok_or_else(unsupported)?;
+                    replace_relation(&mut splice, xml, &branch.tag, &attr.key, &new_id)?;
                 }
                 retired.push(rid);
                 changed = true;
             }
             let (ext, mime, bytes) = preview_data(preview)?;
             let previous = match obj.blips.as_slice() {
-                [(tag, Some(id))] => {
-                    let rel = owner.rels().get(id).ok_or_else(unsupported)?;
+                [(tag, Some(reference))] => {
+                    let rel = owner.rels().get(&reference.id).ok_or_else(unsupported)?;
                     if rel.is_external()
                         || rel.reltype() != conformance_image_relationship(conformance)
                     {
@@ -384,7 +385,7 @@ impl Edit {
                         .working
                         .get_part(&rel.target_partname()?)
                         .map_err(|_| unsupported())?;
-                    Some((tag, id, part))
+                    Some((tag, reference, part))
                 },
                 [] if memchr::memmem::find(&xml[obj.element.clone()], b":pic").is_none() => None,
                 _ => return Err(unsupported()),
@@ -415,9 +416,9 @@ impl Edit {
                     bytes,
                     conformance_image_relationship(conformance),
                 )?;
-                if let Some((tag, image_id, _)) = previous {
-                    replace_relation(&mut splice, xml, tag, b"embed", &new_id)?;
-                    retired.push(image_id);
+                if let Some((tag, reference, _)) = previous {
+                    replace_relation(&mut splice, xml, tag, &reference.key, &new_id)?;
+                    retired.push(reference.id.as_str());
                 } else {
                     let (x, y) = site.offset.unwrap_or_default();
                     let (cx, cy) = site.extent.ok_or_else(unsupported)?;
@@ -464,7 +465,7 @@ fn replace_relation(
     key: &[u8],
     id: &str,
 ) -> Result<()> {
-    let (span, _, _) = super::picture::attribute_value(&xml[tag.clone()], key)
+    let span = super::picture::unqualified_value(&xml[tag.clone()], key)
         .ok_or_else(|| invalid("missing OLE relationship"))?;
     splice.replace(tag.start + span.start..tag.start + span.end, id);
     Ok(())

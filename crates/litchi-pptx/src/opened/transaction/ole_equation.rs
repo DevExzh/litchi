@@ -548,7 +548,10 @@ impl Edit {
         candidate.get_part_mut(&embedding)?.set_blob(object);
         // The preview: replaced in place when it is a PNG only this frame
         // shows, otherwise a new part the blips name.
-        let preview_id = kept.blips.iter().find_map(|(_, embed)| embed.clone());
+        let preview_id = kept
+            .blips
+            .iter()
+            .find_map(|(_, embed)| embed.as_ref().map(|r| r.id.clone()));
         let preview_part = match &preview_id {
             Some(id) => target(&candidate, &selected.part_name, id)?,
             None => None,

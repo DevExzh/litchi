@@ -293,3 +293,26 @@ fn an_explicit_program_survives_the_source_in_both_key_orders() {
         changes.reverse();
     }
 }
+
+#[test]
+fn relationship_edits_preserve_vendor_attributes_with_the_same_local_name() {
+    let file = edit_slide(&add(&slide(), TEXT), |xml| {
+        *xml = xml
+            .replace(
+                "<p:oleObj ",
+                r#"<p:oleObj xmlns:vnd="urn:vendor" vnd:id="keep-id" "#,
+            )
+            .replace("<a:blip ", r#"<a:blip vnd:embed="keep-embed" "#);
+    });
+    let (uri, bytes) = workbook();
+    let changed = file
+        .set(OBJECT, Props::from_wire([("src", uri.as_str())]))
+        .unwrap();
+    let reopened = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(value(&reopened, "fileSize"), bytes.len().to_string());
+    assert_eq!(value(&reopened, "contentType"), XLSX);
+    edit_slide(&reopened, |xml| {
+        assert!(xml.contains(r#"vnd:id="keep-id""#));
+        assert!(xml.contains(r#"vnd:embed="keep-embed""#));
+    });
+}
