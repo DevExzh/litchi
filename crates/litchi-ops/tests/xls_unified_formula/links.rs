@@ -232,18 +232,7 @@ fn shifting_inputs_keeps_future_functions_and_name_bindings() {
     insert.kind = Some("cell".into());
     insert.parent = Some("/Data/A1:B1".into());
     insert.props = Some(Props::new().with(Key::wire("shift"), "down"));
-    let shifted = source.apply(insert);
-    if litchi_ops::schema(FileFormat::Xls)
-        .element_named("cell")
-        .unwrap()
-        .property(Key::wire("shift"))
-        .is_none()
-    {
-        assert_eq!(shifted.unwrap_err().code(), Code::UnsupportedProperty);
-        assert_eq!(source.to_bytes().unwrap(), before);
-        return;
-    }
-    let commit = shifted.unwrap();
+    let commit = source.apply(insert).unwrap();
     let reopened = open_bytes(commit.file().to_bytes().unwrap()).unwrap();
     assert_eq!(text(&reopened, "/Data/B2"), "10");
     for (path, _) in cases {
