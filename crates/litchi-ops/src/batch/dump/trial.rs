@@ -137,10 +137,28 @@ fn refused(
             }
         },
     }
+    refused_best_effort(blank, items, ranks, single)
+}
+
+fn refused_best_effort(
+    blank: &File,
+    items: &Items,
+    ranks: &[u32],
+    single: &mut Option<bool>,
+) -> Option<Option<usize>> {
     if *single == Some(false) {
         return None;
     }
     let at = best_effort(blank, &mut items.iter())?;
+    // The DOCX import flushes the entire required prefix before it runs.
+    // A failure there already tells us what replay without the import does.
+    #[cfg(feature = "docx")]
+    if matches!(blank, File::Docx(_))
+        && let Some((1, prefix)) = ranks.split_last()
+        && prefix.iter().all(|&rank| rank == 0)
+    {
+        return at.is_none_or(|i| i >= prefix.len()).then_some(at);
+    }
     let required = &mut items.iter().zip(ranks).filter(|(_, rank)| **rank == 0);
     let single =
         single.get_or_insert_with(|| best_effort(blank, &mut required.map(|r| r.0)).is_none());
@@ -159,6 +177,25 @@ fn best_effort(
             .position(|result| matches!(result, ItemResult::Failed(_)))
             .map(Some),
     }
+}
+
+#[cfg(all(test, feature = "docx"))]
+#[test]
+fn a_failed_docx_prefix_is_not_retried_without_its_import() {
+    let blank = create(FileFormat::Docx).unwrap();
+    // Missing the parent. Best effort has already seen the failure
+    // before it reaches the optional import.
+    let items = vec![
+        super::meta(),
+        BatchItem::new("add"),
+        crate::format::docx::stories::Stories::descriptor(),
+    ];
+    let mut separate = None;
+    assert_eq!(
+        refused_best_effort(&blank, &items, &[0, 0, 1], &mut separate),
+        None
+    );
+    assert_eq!(separate, None, "the required items ran twice");
 }
 
 #[cfg(all(test, feature = "xlsx"))]
