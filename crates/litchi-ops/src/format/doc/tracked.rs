@@ -8,6 +8,12 @@ use super::{Doc, marks::visible};
 use crate::Result;
 
 impl Doc {
+    pub(super) fn has_deletion(&self, range: CpRange) -> bool {
+        let ranges = self.parsed().deleted_ranges();
+        let first = ranges.partition_point(|r| r.end() <= range.start());
+        ranges.get(first).is_some_and(|r| r.start() < range.end())
+    }
+
     /// Split a visible interval around deleted runs. The returned positions
     /// are relative to the stored paragraph. An insertion beside a deletion
     /// goes after it.
@@ -51,8 +57,7 @@ impl Doc {
             return Ok(None);
         };
         let range = block.cp_range();
-        let first = ranges.partition_point(|r| r.end() <= range.start());
-        if ranges.get(first).is_none_or(|r| r.start() >= range.end()) {
+        if !self.has_deletion(range) {
             return Ok(None);
         }
         let raw = reader.text_in_range(range);
@@ -123,10 +128,9 @@ pub(super) fn paragraph_text(p: &Paragraph) -> Result<Cow<'_, str>> {
 pub(crate) fn cell_text<'a>(doc: &Doc, cell: &'a Cell) -> Result<Cow<'a, str>> {
     let ranges = doc.parsed().deleted_ranges();
     if ranges.is_empty()
-        || cell.cp_range().is_some_and(|range| {
-            let first = ranges.partition_point(|r| r.end() <= range.start());
-            ranges.get(first).is_none_or(|r| r.start() >= range.end())
-        })
+        || cell
+            .cp_range()
+            .is_some_and(|range| !doc.has_deletion(range))
     {
         return Ok(Cow::Borrowed(cell.text()?));
     }

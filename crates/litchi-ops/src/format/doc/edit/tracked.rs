@@ -23,6 +23,24 @@ pub(super) fn replace(
             .replace_displayed_paragraph(slot, new)
             .map_err(|e| text_error(e, props));
     };
+    replace_visible(doc, range, new, &mut |from, to, text| {
+        if from == to {
+            edit.insert_run(slot, from, text)
+        } else {
+            edit.replace_text(slot.span(from, to), text)
+        }
+        .map_err(|e| text_error(e, props))
+    })
+}
+
+/// The body uses paragraph-relative offsets. Other stories translate the
+/// same offsets to absolute CPs at the point of writing.
+pub(super) fn replace_visible(
+    doc: &Doc,
+    range: litchi_doc::CpRange,
+    new: &str,
+    write: &mut dyn FnMut(u32, u32, &str) -> Result<()>,
+) -> Result<()> {
     let reader = doc.parsed();
     let old = reader.current_text_in_range(range);
     let old = litchi_doc::parts::text::display_text_breaks(&old);
@@ -50,17 +68,9 @@ pub(super) fn replace(
         units(&old[..old.len() - suffix]),
     );
     let replacement = &new[prefix..new.len() - suffix];
-    if let [(start, end)] = spans.as_slice()
-        && start == end
-    {
-        return edit
-            .insert_run(slot, *start, replacement)
-            .map_err(|e| text_error(e, props));
-    }
     // Later spans first. The replacement takes the first visible span's formatting.
     for (i, (from, to)) in spans.into_iter().enumerate().rev() {
-        edit.replace_text(slot.span(from, to), if i == 0 { replacement } else { "" })
-            .map_err(|e| text_error(e, props))?;
+        write(from, to, if i == 0 { replacement } else { "" })?;
     }
     Ok(())
 }

@@ -274,3 +274,6 @@ fn warning_keeps_the_other_property_in_either_order() {
         }
     }
 }
+
+#[path = "doc_tracked_text/stories.rs"]
+mod stories;
