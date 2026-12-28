@@ -54,6 +54,8 @@ pub(crate) fn write(
         fonts: HashMap::new(),
         pictures: HashMap::new(),
         next_shape: 0,
+        source_slides: &source.actions.source_slides,
+        output_slide: 0,
         tips: std::mem::take(&mut source.media.screen_tips),
         sounds: sounds::Sounds::new(&mut source.media),
     };
@@ -308,6 +310,8 @@ struct Writer<'d, 'r, 'o> {
     builder: Builder,
     fonts: HashMap<String, u16>,
     next_shape: usize,
+    source_slides: &'d [usize],
+    output_slide: usize,
     tips: HashMap<ClickSite, String>,
     sounds: sounds::Sounds<'d>,
     pictures: HashMap<usize, Option<litchi_ppt::writer::PictureId>>,
@@ -568,8 +572,10 @@ impl Writer<'_, '_, '_> {
             }
             let mut targets = HashMap::new();
             self.next_shape = 0;
+            self.output_slide = index;
+            let source = self.source_slides.get(index).copied().unwrap_or(index);
             for shape in &slide.shapes {
-                let location = self.drawing_location(ShapeContainer::Slide(index));
+                let location = self.drawing_location(ShapeContainer::Slide(source));
                 let before = self
                     .builder
                     .slide_shape_count(number)
@@ -999,8 +1005,7 @@ impl Writer<'_, '_, '_> {
         let xfrm = shape.xfrm.map(|xfrm| space.apply(xfrm));
         if xfrm.is_none() {
             self.missing_links(shape, location)?;
-        }
-        if !matches!(shape.kind, ShapeKind::Group { .. }) {
+        } else if !matches!(shape.kind, ShapeKind::Group { .. } | ShapeKind::Table(_)) {
             self.frame_losses(shape, location, false)?;
         }
         match &shape.kind {
@@ -1061,6 +1066,7 @@ impl Writer<'_, '_, '_> {
                     )?;
                     return Ok(());
                 };
+                self.frame_losses(shape, location, false)?;
                 converted.set_frame(self.group_frame(shape, site));
                 for (column, width) in table.columns.iter().enumerate() {
                     let _ = converted.set_column_width(column, emu_to_points(*width).max(1));
@@ -1070,13 +1076,11 @@ impl Writer<'_, '_, '_> {
                     let _ = converted.set_row_height(row, emu_to_points(*height).max(1));
                     for (column, cell) in cells.iter().enumerate() {
                         if column >= columns || cell.grid_span == 0 || cell.row_span == 0 {
-                            if losses::linked(&cell.text) {
-                                self.recorder.unmapped(
-                                    Category::Hyperlinks,
-                                    location,
-                                    "omitted table cell hyperlink",
-                                )?;
-                            }
+                            self.missing_text(
+                                &cell.text,
+                                location,
+                                "omitted table cell hyperlink",
+                            )?;
                             continue;
                         }
                         self.cell_losses(cell, location)?;
@@ -1387,9 +1391,9 @@ impl Writer<'_, '_, '_> {
         }
         let site = match location {
             Location::Shape {
-                container: ShapeContainer::Slide(slide),
+                container: ShapeContainer::Slide(_),
                 index,
-            } => ClickSite::shape(slide, index as u32),
+            } => ClickSite::shape(self.output_slide, index as u32),
             _ => ClickSite::shape(usize::MAX, shape.id),
         };
         if let Some(body) = &shape.text {
@@ -1780,7 +1784,7 @@ impl Writer<'_, '_, '_> {
                         self.recorder.unmapped(
                             Category::Hyperlinks,
                             location,
-                            "text hyperlink range",
+                            &format!("text hyperlink range {link:?}"),
                         )?;
                     }
                 }

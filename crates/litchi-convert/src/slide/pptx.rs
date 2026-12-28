@@ -39,6 +39,7 @@ pub(super) fn read(
     record_deck(&deck, recorder)?;
     Ok(authoring::SourceDeck {
         media,
+        actions,
         ..deck.into()
     })
 }
@@ -82,6 +83,7 @@ pub(super) fn assemble(
     let authoring::SourceDeck {
         mut deck,
         media,
+        actions: _,
         document_summary,
         thumbnail,
     } = source;

@@ -16,23 +16,40 @@ impl Writer<'_, '_, '_> {
         Location::Shape { container, index }
     }
 
-    pub(super) fn missing_links(&mut self, shape: &Shape, location: Location) -> Result<()> {
-        if shape.click.is_some() || shape.text.as_ref().is_some_and(linked) {
-            self.recorder
-                .unmapped(Category::Hyperlinks, location, "omitted drawing hyperlink")?;
-        }
-        match &shape.kind {
-            ShapeKind::Table(table)
-                if table
-                    .rows
-                    .iter()
-                    .any(|(_, cells)| cells.iter().any(|c| linked(&c.text))) =>
-            {
+    pub(super) fn missing_text(
+        &mut self,
+        body: &TextBody,
+        location: Location,
+        what: &str,
+    ) -> Result<()> {
+        for run in body.paragraphs.iter().flat_map(|p| &p.runs) {
+            if let Some(link) = &run.props.link {
                 self.recorder.unmapped(
                     Category::Hyperlinks,
                     location,
-                    "omitted table cell hyperlink",
+                    &format!("{what} {link:?}"),
                 )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn missing_links(&mut self, shape: &Shape, location: Location) -> Result<()> {
+        if let Some(link) = &shape.click {
+            self.recorder.unmapped(
+                Category::Hyperlinks,
+                location,
+                &format!("omitted drawing hyperlink {link:?}"),
+            )?;
+        }
+        if let Some(body) = &shape.text {
+            self.missing_text(body, location, "omitted text hyperlink")?;
+        }
+        match &shape.kind {
+            ShapeKind::Table(table) => {
+                for cell in table.rows.iter().flat_map(|(_, cells)| cells) {
+                    self.missing_text(&cell.text, location, "omitted table cell hyperlink")?;
+                }
             },
             ShapeKind::Group { children, .. } => {
                 for child in children {
@@ -101,18 +118,20 @@ impl Writer<'_, '_, '_> {
                     .unmapped(Category::Shapes, location, &format!("{kind} {name}"))?;
             }
         }
-        if shape.click.is_some() && has_frame {
+        let Some(link) = &shape.click else {
+            return Ok(());
+        };
+        if has_frame {
             // PowerPoint may discard the frame action on import even when
             // the ClientData is present, while keeping all child actions.
             self.recorder.degraded(
                 Category::Hyperlinks,
                 location,
                 crate::Reason::UnmappedSourceItem {
-                    name: format!("PowerPoint may discard the {kind} hyperlink on save"),
+                    name: format!("PowerPoint may discard the {kind} hyperlink on save ({link:?})"),
                 },
             )?;
-        }
-        if media && let Some(link) = &shape.click {
+        } else if media {
             // The PPT frame needs the media action to play on click.
             let name = shape.name.as_deref().unwrap_or("media");
             self.recorder.unmapped(
@@ -120,11 +139,12 @@ impl Writer<'_, '_, '_> {
                 location,
                 &format!("{name} (click action {link:?})"),
             )?;
-        } else if shape.click.is_some()
-            && (flattened || matches!(shape.kind, ShapeKind::Chart(_) | ShapeKind::Opaque { .. }))
-        {
-            self.recorder
-                .unmapped(Category::Hyperlinks, location, &format!("{kind} hyperlink"))?;
+        } else {
+            self.recorder.unmapped(
+                Category::Hyperlinks,
+                location,
+                &format!("{kind} hyperlink {link:?}"),
+            )?;
         }
         Ok(())
     }
@@ -135,8 +155,7 @@ impl Writer<'_, '_, '_> {
         location: Location,
     ) -> Result<()> {
         if cell.text.is_empty() && linked(&cell.text) {
-            self.recorder
-                .unmapped(Category::Hyperlinks, location, "empty table cell hyperlink")?;
+            self.missing_text(&cell.text, location, "empty table cell hyperlink")?;
         }
         if cell.text.props != BodyProps::default() && !cell.text.is_empty() {
             self.recorder
@@ -168,8 +187,7 @@ impl Writer<'_, '_, '_> {
                 .unmapped(Category::Shapes, location, "shrink text to fit")?;
         }
         if body.is_empty() && linked(body) {
-            self.recorder
-                .unmapped(Category::Hyperlinks, location, "empty text hyperlink")?;
+            self.missing_text(body, location, "empty text hyperlink")?;
         }
         Ok(())
     }

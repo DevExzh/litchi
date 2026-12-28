@@ -98,6 +98,7 @@ fn read_deck(
         slide_parts: Vec::new(),
         show_ids: HashMap::new(),
         next_shape: 0,
+        output_slide: 0,
         table_styles: None,
     };
     let mut deck = reader.deck(used_layouts_only)?;
@@ -172,6 +173,7 @@ struct Reader<'p> {
     slide_parts: Vec<String>,
     show_ids: HashMap<u32, Option<usize>>,
     next_shape: usize,
+    output_slide: usize,
     table_styles: Option<table_style::Styles>,
 }
 
@@ -458,6 +460,7 @@ impl Reader<'_> {
             };
             let name = &slide.name;
             retained.push(index);
+            self.output_slide = deck.slides.len();
             let output = deck.slides.len();
             self.media.read_slide(self.opc, name, output, &slide.root);
             let (master, layout, mut inherited) = slide_layouts[index]
@@ -477,7 +480,7 @@ impl Reader<'_> {
                 Some(tree) => self.tree(
                     tree,
                     name,
-                    Container::Slide(output),
+                    Container::Slide(index),
                     Some(&inherited),
                     context,
                 )?,
@@ -812,10 +815,10 @@ impl Reader<'_> {
         };
         let site = match location {
             Location::Shape {
-                container: Container::Slide(index),
+                container: Container::Slide(_),
                 ..
             } => Some(ClickSite::shape(
-                index,
+                self.output_slide,
                 if self.actions.is_some() {
                     ordinal as u32
                 } else {
@@ -1078,12 +1081,12 @@ impl Reader<'_> {
                             .map(|body| {
                                 let site = match location {
                                     Location::Shape {
-                                        container: Container::Slide(slide),
+                                        container: Container::Slide(_),
                                         index,
                                     } => Some(ClickSite {
                                         cell: Some((converted.rows.len(), cells.len())),
                                         ..ClickSite::shape(
-                                            slide,
+                                            self.output_slide,
                                             if self.actions.is_some() {
                                                 index as u32
                                             } else {

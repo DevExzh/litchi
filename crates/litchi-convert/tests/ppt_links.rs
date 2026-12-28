@@ -215,7 +215,7 @@ fn a_lost_group_property_has_a_name_and_strict_mode_refuses() {
     ] {
         assert!(
             result.report.findings().iter().any(
-                |f| matches!(&f.reason, Reason::UnmappedSourceItem {name} if name == expected)
+                |f| matches!(&f.reason, Reason::UnmappedSourceItem {name} if name.starts_with(expected))
             ),
             "{expected}"
         );
@@ -271,7 +271,7 @@ fn empty_and_covered_cells_report_their_unwritable_links() {
     for expected in ["empty table cell hyperlink", "omitted table cell hyperlink"] {
         assert!(
             result.report.findings().iter().any(
-                |f| matches!(&f.reason, Reason::UnmappedSourceItem {name} if name == expected)
+                |f| matches!(&f.reason, Reason::UnmappedSourceItem {name} if name.starts_with(expected))
             ),
             "{expected}"
         );

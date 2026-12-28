@@ -7,6 +7,7 @@ pub(crate) use litchi_pptx::authoring::*;
 pub(crate) struct SourceDeck {
     pub deck: Deck,
     pub media: MediaAssets,
+    pub actions: DrawingActions,
     pub thumbnail: Option<super::metadata::Thumbnail>,
     pub document_summary: Option<litchi_ole_common::property_set::Stream>,
 }
@@ -16,6 +17,7 @@ impl From<Deck> for SourceDeck {
         Self {
             deck,
             media: Default::default(),
+            actions: Default::default(),
             document_summary: None,
             thumbnail: None,
         }

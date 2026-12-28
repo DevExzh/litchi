@@ -47,28 +47,30 @@ impl Reader<'_> {
         if self.media.shared.is_none() {
             return;
         }
-        if props
-            .child("hlinkHover")
-            .or_else(|| props.child("hlinkMouseOver"))
-            .is_some_and(is_link)
-        {
-            self.issue(Subject::Hyperlinks, Effect::NotRead, location);
+        for event in &props.children {
+            let trigger = match event.name.as_str() {
+                "hlinkHover" | "hlinkMouseOver" => "hover",
+                "hlinkClick" if link.is_none() => "click",
+                _ => continue,
+            };
+            if is_link(event) {
+                let id = event.attr("r:id").unwrap_or_default();
+                let rel = self.target(owner, id);
+                let address = rel.as_ref().map_or(id, |(url, ..)| url);
+                let action = event.attr("action").unwrap_or_default();
+                let at = if site.is_some_and(|s| s.run.is_some()) {
+                    "text"
+                } else {
+                    "shape"
+                };
+                self.lost_action(location, format!("{at} {trigger} {action} {address}"));
+            }
         }
-        let Some(click) = props.child("hlinkClick") else {
+        let Some(click) = props.child("hlinkClick").filter(|_| link.is_some()) else {
             return;
         };
-        if link.is_none() {
-            if is_link(click) {
-                let id = click.attr("r:id").unwrap_or_default();
-                let target = self.target(owner, id);
-                let value = target.as_ref().map_or(id, |(target, ..)| target);
-                let action = click.attr("action").unwrap_or_default();
-                self.lost_action(location, format!("unresolved click {action} {value}"));
-            }
-            return;
-        }
         if let Some(tip) = click.attr("tooltip").filter(|tip| !tip.is_empty()) {
-            if let (Some(shared), Some(site), Some(_)) = (&mut self.media.shared, site, link) {
+            if let (Some(shared), Some(site)) = (&mut self.media.shared, site) {
                 shared.screen_tips.insert(site, tip.to_owned());
             } else {
                 self.issue(Subject::ScreenTips, Effect::NotRead, location);

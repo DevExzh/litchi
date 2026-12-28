@@ -71,12 +71,17 @@ impl Reader<'_> {
                 positions[source] = Some(output);
             }
             for (slide, &source) in deck.slides.iter_mut().zip(&retained) {
-                self.remap_shapes(&mut slide.shapes, Container::Slide(source), &positions);
+                self.remap_shapes(
+                    &mut slide.shapes,
+                    Container::Slide(source),
+                    &positions,
+                    &mut 0,
+                );
             }
             for (i, master) in deck.masters.iter_mut().enumerate() {
-                self.remap_shapes(&mut master.shapes, Container::Master(i), &positions);
+                self.remap_shapes(&mut master.shapes, Container::Master(i), &positions, &mut 0);
                 for (j, layout) in master.layouts.iter_mut().enumerate() {
-                    self.remap_shapes(&mut layout.shapes, Container::Layout(j), &positions);
+                    self.remap_shapes(&mut layout.shapes, Container::Layout(j), &positions, &mut 0);
                 }
             }
             for show in &mut deck.custom_shows {
@@ -107,9 +112,14 @@ impl Reader<'_> {
         shapes: &mut [Shape],
         container: Container,
         positions: &[Option<usize>],
+        next: &mut usize,
     ) {
-        for (index, shape) in shapes.iter_mut().enumerate() {
-            let location = Location::Shape { container, index };
+        for shape in shapes {
+            let location = Location::Shape {
+                container,
+                index: *next,
+            };
+            *next += 1;
             let mut remap = |click: &mut Option<Link>| {
                 if let Some(Link::Slide(target)) = click {
                     if let Some(output) = positions[*target] {
@@ -139,7 +149,7 @@ impl Reader<'_> {
             }
             match &mut shape.kind {
                 ShapeKind::Group { children, .. } => {
-                    self.remap_shapes(children, container, positions)
+                    self.remap_shapes(children, container, positions, next)
                 },
                 ShapeKind::Table(table) => {
                     for (_, cells) in &mut table.rows {

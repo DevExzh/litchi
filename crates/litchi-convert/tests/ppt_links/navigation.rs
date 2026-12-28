@@ -217,3 +217,35 @@ fn link_free_box_keeps_its_name_description_visibility_and_transform() {
     assert!(bounds.flip_v);
     assert_eq!(bounds.rotation, 180 * 60000);
 }
+
+#[test]
+fn each_loss_names_one_owner_and_target() {
+    use litchi_convert::{Location, ShapeContainer};
+    let hover = binary("hover");
+    let losses: Vec<_> = hover.report.findings_in(Category::Hyperlinks).collect();
+    assert_eq!(losses.len(), 2);
+    for f in &losses {
+        assert_eq!(
+            f.location,
+            Location::Shape {
+                container: ShapeContainer::Slide(0),
+                index: 0
+            }
+        );
+        assert!(f.to_string().contains("hover"));
+    }
+    assert!(
+        losses
+            .iter()
+            .any(|f| f.to_string().contains("mailto:demo@example.org"))
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|f| f.to_string().contains("https://example.org"))
+    );
+    let nested = binary("nested");
+    let losses: Vec<_> = nested.report.findings_in(Category::Hyperlinks).collect();
+    assert_eq!(losses.len(), 3);
+    assert_ne!(losses[0].location, losses[1].location);
+}

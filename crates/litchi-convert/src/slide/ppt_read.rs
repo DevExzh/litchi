@@ -374,6 +374,7 @@ pub(crate) fn read(
     Ok(super::model::SourceDeck {
         deck,
         media: reader.media,
+        actions: Default::default(),
         document_summary,
         thumbnail,
     })
