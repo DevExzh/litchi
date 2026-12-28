@@ -86,6 +86,30 @@ impl Xlsx {
         Ok(self.features_of(sheet, kind)?.len())
     }
 
+    /// Verify that the projected properties recreate this anchor. Dump
+    /// supplies an embedded data URI, never a path from the source file.
+    pub(in crate::format::xlsx) fn can_add_object(
+        &self,
+        pic: bool,
+        props: &Props<'_>,
+        at: Placement,
+    ) -> bool {
+        let parent = Parent {
+            sheet: 0,
+            reference: None,
+        };
+        if pic {
+            return self
+                .picture_spec(&parent, props, &SemanticLimits::default(), Some(0))
+                .is_ok_and(|(spec, _)| spec.placement == at);
+        }
+        self.shape_spec(&parent, props, Some(0)).is_ok_and(|spec| {
+            spec.placement == at
+                && !spec.geometry.is_empty()
+                && spec.geometry.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+    }
+
     fn shape_spec(
         &self,
         parent: &Parent,

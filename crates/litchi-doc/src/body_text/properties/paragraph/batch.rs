@@ -141,6 +141,12 @@ impl Layouts {
         Ok(Some(true))
     }
 
+    /// Whether the last paragraph lies in several pieces, which have to be
+    /// written together.
+    pub(crate) fn is_divided(&self) -> bool {
+        self.spans.len() > 1
+    }
+
     pub(crate) fn publish_direct(&mut self, edit: &mut Edit) -> Result<()> {
         if self.operations > 0 {
             edit.editor.commit().map_err(Error::Invalid)?;

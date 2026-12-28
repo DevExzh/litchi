@@ -1,4 +1,6 @@
 //! Strict command admission over the shared immutable coordinator.
+#[cfg(feature = "odp")]
+mod odp;
 #[cfg(feature = "ods")]
 mod ods;
 
@@ -6,6 +8,8 @@ mod ods;
 mod doc;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(feature = "docx")]
+pub(super) use docx::permits_stories;
 #[cfg(feature = "ppt")]
 mod ppt;
 #[cfg(feature = "doc")]
@@ -16,6 +20,7 @@ mod pptx;
 mod rtf;
 #[cfg(any(feature = "xls", feature = "xlsx"))]
 mod shift;
+mod stream;
 mod text;
 mod warnings;
 #[cfg(feature = "xls")]
@@ -389,467 +394,6 @@ impl File {
         self.preflight_batch()?;
         self.batch_stream(&mut items.into_iter().map(Into::into).enumerate(), options)
     }
-
-    #[inline(never)]
-    fn batch_stream<'i>(
-        &self,
-        source: &mut dyn Iterator<Item = (usize, BatchItem<'i>)>,
-        options: &Options,
-    ) -> Result<BatchCommit> {
-        let Options {
-            mode,
-            unsupported,
-            edit: edit_options,
-        } = *options;
-        let limits = edit_options.semantic_limits_value();
-        let coalesce = mode == BatchMode::Atomic;
-        let mut results = Vec::new();
-        #[cfg(not(feature = "xlsx"))]
-        let mut items = source.peekable();
-        let mut execute = |edit: &mut Edit| {
-            let results = &mut results;
-            #[cfg(feature = "xlsx")]
-            let mut items = xlsx::Input::new(source);
-            #[cfg(feature = "xlsb")]
-            let mut groups = xlsb::Groups::default();
-            #[cfg(feature = "pptx")]
-            let mut appends = pptx::Appends::default();
-            #[cfg(feature = "docx")]
-            let mut lists = None;
-            loop {
-                #[cfg(any(feature = "xlsb", feature = "pptx"))]
-                let next = match self {
-                    #[cfg(feature = "xlsb")]
-                    File::Xlsb(_) => groups.next(&mut items, edit, options, results)?,
-                    #[cfg(feature = "pptx")]
-                    File::Pptx(_) if coalesce => appends.next(&mut items, edit, limits, results)?,
-                    _ => items.next(),
-                };
-                #[cfg(not(any(feature = "xlsb", feature = "pptx")))]
-                let next = items.next();
-                let Some((index, item)) = next else { break };
-                #[cfg(feature = "ppt")]
-                edit.advance_ppt_removals()?;
-                #[cfg(any(feature = "docx", feature = "xls", feature = "xlsx"))]
-                let mut item = item;
-                if index >= limits.max_operations() {
-                    // Resolve an earlier deferred native failure before
-                    // attributing a later wire-item limit failure.
-                    edit.flush_pending()?;
-                    return Err(Error::from(TransactionError::Limit {
-                        kind: LimitKind::Operations,
-                        observed: index.checked_add(1).unwrap_or(usize::MAX),
-                        maximum: limits.max_operations(),
-                    })
-                    .with_item(index));
-                }
-                results.try_reserve(1).map_err(|source| {
-                    Error::from(TransactionError::Allocation { source }).with_item(index)
-                })?;
-                let verb = Verb::for_file(self, &item);
-                #[cfg(feature = "ods")]
-                if verb == Verb::Add
-                    && matches!(self, File::Ods(_))
-                    && ods::group(&mut items, &item, edit, options, results)?
-                {
-                    continue;
-                }
-                #[cfg(feature = "xls")]
-                if verb == Verb::Add
-                    && matches!(self, File::Xls(_))
-                    && xls::group(&mut items, &mut item, edit, options, results)?
-                {
-                    continue;
-                }
-                #[cfg(feature = "xlsx")]
-                if matches!(self, File::Xlsx(_))
-                    && (matches!(verb, Verb::Remove | Verb::Add)
-                        || mode == BatchMode::BestEffort
-                        || item
-                            .path
-                            .as_deref()
-                            .is_some_and(|p| p.ends_with(']') || p.contains(':')))
-                    && items.try_group(&mut item, edit, options, results)?
-                {
-                    continue;
-                }
-                // Consecutive sets share style allocation. Keep such groups
-                // together even when an earlier run appended children.
-                if verb == Verb::Set
-                    && edit.appending_odt()
-                    && items
-                        .peek()
-                        .is_some_and(|(_, next)| Verb::of(next) == Verb::Set)
-                {
-                    edit.flush_pending()?;
-                }
-                if index != 0 && verb == Verb::Meta && item.doc_fonts.is_some() {
-                    edit.flush_pending()?;
-                    return Err(invalid("DOC font records must be in the first batch item")
-                        .with_item(index));
-                }
-                #[cfg(feature = "doc")]
-                if matches!(self, File::Doc(_))
-                    && doc::candidate(&item)
-                    && items.peek().is_some_and(|(_, next)| doc::candidate(next))
-                {
-                    edit.flush_pending()?;
-                    let mut group = vec![item];
-                    while let Some((_, next)) = items
-                        .next_if(|(n, next)| *n < limits.max_operations() && doc::candidate(next))
-                    {
-                        group.push(next);
-                    }
-                    doc::apply(edit, &group, options, results)?;
-                    continue;
-                }
-                #[cfg(feature = "docx")]
-                if index == 0 && verb == Verb::Meta && matches!(self, File::Docx(_)) {
-                    lists = Some(docx::Lists::default());
-                } else if let Some(lists) = &mut lists {
-                    if item.command == "import"
-                        && item.kind.as_deref() == Some("wordStories")
-                        && let File::Docx(doc) = self
-                    {
-                        edit.flush_pending()?;
-                        edit.wire_item = Some(index);
-                        let result = docx::stories(doc, edit, &item, lists)
-                            .map_err(|error| error.with_item(index));
-                        results.push(match result {
-                            Ok(applied) => ItemResult::Applied(applied),
-                            Err(error) if mode == BatchMode::Atomic || fatal(&error) => {
-                                return Err(error);
-                            },
-                            Err(error) => ItemResult::Failed(error),
-                        });
-                        continue;
-                    }
-                    if docx::candidate(&item) {
-                        let mut group = vec![item];
-                        while let Some((_, next)) = items.next_if(|(n, next)| {
-                            *n < limits.max_operations() && docx::candidate(next)
-                        }) {
-                            group.push(next);
-                        }
-                        lists.apply(edit, &group, options, results)?;
-                        continue;
-                    }
-                    lists.observe(&item);
-                    lists.rename(&mut item);
-                }
-                #[cfg(feature = "docx")]
-                if matches!(self, File::Docx(_))
-                    && docx::independent(&item, verb)
-                    && items
-                        .peek()
-                        .is_some_and(|(_, next)| docx::independent(next, verb))
-                {
-                    let mut group = vec![item];
-                    while let Some((_, mut next)) = items.next_if(|(n, next)| {
-                        // Release the first pass as soon as a second one starts.
-                        *n < limits.max_operations()
-                            && docx::independent(next, verb)
-                            && (verb != Verb::Set || next.path != group[0].path)
-                    }) {
-                        if let Some(lists) = &mut lists {
-                            lists.observe(&next);
-                            lists.rename(&mut next);
-                        }
-                        group.push(next);
-                    }
-                    docx::apply(edit, verb, &group, options, results)?;
-                    continue;
-                }
-                #[cfg(feature = "rtf")]
-                if verb == Verb::Add
-                    && (edit.rtf_replay
-                        || coalesce && matches!(self, File::Rtf(_)) && rtf::paragraph_add(&item))
-                {
-                    let mut group = vec![item];
-                    while let Some((_, next)) = items.next_if(|(n, next)| {
-                        *n < limits.max_operations()
-                            && Verb::of(next) == Verb::Add
-                            && (edit.rtf_replay || rtf::paragraph_add(next))
-                    }) {
-                        group.push(next);
-                    }
-                    rtf::publish(edit, &group, options, results)?;
-                    continue;
-                }
-                #[cfg(feature = "rtf")]
-                if coalesce
-                    && unsupported == Unsupported::Warn
-                    && matches!(self, File::Rtf(_))
-                    && rtf::candidate(&item)
-                {
-                    edit.flush_pending()?;
-                    let mut group = vec![item];
-                    while let Some((_, next)) = items
-                        .next_if(|(n, next)| *n < limits.max_operations() && rtf::candidate(next))
-                    {
-                        group.push(next);
-                    }
-                    rtf::apply(edit, &group, results)?;
-                    continue;
-                }
-                #[cfg(feature = "ppt")]
-                if matches!(self, File::Ppt(_))
-                    && let Some(mut group) = ppt::Group::start(&item)
-                {
-                    group.push(item);
-                    while let Some((_, next)) = items
-                        .next_if(|(n, next)| *n < limits.max_operations() && group.admits(next))
-                    {
-                        group.push(next);
-                    }
-                    group.apply(edit, options, index, results)?;
-                    continue;
-                }
-                #[cfg(feature = "pptx")]
-                if coalesce
-                    && matches!(self, File::Pptx(_))
-                    && !appends.buffered()
-                    && pptx::candidate(&item, verb)
-                    && items
-                        .peek()
-                        .is_some_and(|(_, next)| pptx::candidate(next, verb))
-                    && edit.starts_pptx_shapes(&item)
-                {
-                    let mut group = vec![item];
-                    while let Some((_, next)) = items.next_if(|(n, next)| {
-                        *n < limits.max_operations() && pptx::candidate(next, verb)
-                    }) {
-                        group.push(next);
-                    }
-                    pptx::apply(edit, verb, &group, unsupported, index, results)?;
-                    continue;
-                }
-                if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
-                    let command = match admit(verb, &item, self.format()) {
-                        Ok(command) => command,
-                        Err(error) => {
-                            edit.flush_pending()?;
-                            return Err(error.with_item(index));
-                        },
-                    };
-                    let BatchOp::Add { parent, node } = command else {
-                        unreachable!("add admission returned a different command")
-                    };
-                    let staged = edit.coalesce_add(parent, node, index);
-                    match staged {
-                        Ok(Some(path)) => {
-                            results.push(ItemResult::Applied(Applied {
-                                path: Some(Box::new(path)),
-                                changed: true,
-                                warnings: Box::default(),
-                                found: 0,
-                            }));
-                            continue;
-                        },
-                        Ok(None) => {},
-                        Err(error) if error.item().is_some() => return Err(error),
-                        Err(error) => return Err(error.with_item(index)),
-                    }
-                }
-                // An atomic batch first offers a `set` or a `remove` to the
-                // pending native run; an item the run declines falls through
-                // to its own isolated dispatch.
-                let joined = match verb {
-                    #[cfg(feature = "ppt")]
-                    Verb::Remove if coalesce && matches!(self, File::Ppt(_)) => {
-                        edit.flush_pending()?;
-                        let BatchOp::Remove { target } =
-                            admit(verb, &item, self.format()).map_err(|e| e.with_item(index))?
-                        else {
-                            unreachable!()
-                        };
-                        Some(
-                            edit.remove_ppt(target, index)
-                                .map_err(|e| e.with_item(index))?,
-                        )
-                    },
-                    #[cfg(feature = "docx")]
-                    Verb::Move if coalesce && matches!(self, File::Docx(_)) => {
-                        let command = match admit(verb, &item, self.format()) {
-                            Ok(command) => command,
-                            Err(error) => {
-                                edit.flush_pending()?;
-                                return Err(error.with_item(index));
-                            },
-                        };
-                        let BatchOp::Move { path, to } = command else {
-                            unreachable!("move admission returned a different command")
-                        };
-                        edit.reorder_docx(&path, Some(&to), index)
-                            .map_err(|error| {
-                                if error.item().is_some() {
-                                    error
-                                } else {
-                                    error.with_item(index)
-                                }
-                            })?
-                    },
-                    Verb::Set if coalesce => {
-                        let (path, props) = match set_fields(&item) {
-                            Ok(fields) => fields,
-                            Err(error) => {
-                                // A previous deferred native failure precedes a
-                                // malformed following command in wire order.
-                                edit.flush_pending()?;
-                                return Err(error.with_item(index));
-                            },
-                        };
-                        match edit.coalesce_set(path, props, index) {
-                            Ok(joined) => joined,
-                            // A closing prior run already carries its originating
-                            // wire index. Do not reattribute it to the next item.
-                            Err(error) if error.item().is_some() => return Err(error),
-                            // Keep the remaining keys in this native run if possible.
-                            Err(error)
-                                if unsupported == Unsupported::Warn
-                                    && (error.code() == Code::UnsupportedProperty
-                                        || warnings::box_text_refusal(self.format(), &error)
-                                        || warnings::formula_refusal(self.format(), &error)
-                                        || style_warning(&item, self.format(), &error)
-                                            .is_some()) =>
-                            {
-                                if let Some(applied) = warnings::retry_join(
-                                    self.format(),
-                                    edit,
-                                    path,
-                                    props,
-                                    index,
-                                    error,
-                                )? {
-                                    results.push(ItemResult::Applied(applied));
-                                    continue;
-                                }
-                                None
-                            },
-                            Err(error) => {
-                                edit.flush_pending()?;
-                                return Err(error.with_item(index));
-                            },
-                        }
-                    },
-                    Verb::Remove
-                        if coalesce
-                            && (item.props.is_none()
-                                || !matches!(
-                                    self.format(),
-                                    Some(FileFormat::Xls | FileFormat::Xlsx)
-                                )) =>
-                    {
-                        let path = match remove_fields(&item) {
-                            Ok(path) => path,
-                            Err(error) => {
-                                // A previous deferred native failure precedes a
-                                // malformed following command in wire order.
-                                edit.flush_pending()?;
-                                return Err(error.with_item(index));
-                            },
-                        };
-                        edit.coalesce_remove(path, index).map_err(|error| {
-                            // A closing prior run already carries its
-                            // originating wire index. Do not reattribute it
-                            // to the next item.
-                            if error.item().is_some() {
-                                error
-                            } else {
-                                error.with_item(index)
-                            }
-                        })?
-                    },
-                    Verb::Set
-                    | Verb::Remove
-                    | Verb::Meta
-                    | Verb::Add
-                    | Verb::Move
-                    | Verb::Swap
-                    | Verb::Import
-                    | Verb::ReadOnly
-                    | Verb::Unknown => None,
-                };
-                if let Some(changed) = joined {
-                    results.push(ItemResult::Applied(Applied {
-                        path: None,
-                        changed,
-                        #[cfg(feature = "ppt")]
-                        warnings: warnings::animations(edit, index, true).collect(),
-                        #[cfg(not(feature = "ppt"))]
-                        warnings: Box::default(),
-                        found: 0,
-                    }));
-                    continue;
-                }
-                edit.flush_pending()?;
-                #[cfg(feature = "docx")]
-                {
-                    edit.wire_item = Some(index);
-                }
-                match apply_item(self.format(), edit, verb, &item, unsupported, index)
-                    .map_err(|error| error.with_item(index))
-                {
-                    Ok(applied) => {
-                        #[cfg(feature = "odp")]
-                        if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
-                            edit.odp_replay = true;
-                        }
-                        #[cfg(feature = "odt")]
-                        if index == 0 && verb == Verb::Meta {
-                            edit.odt_replay = true;
-                        }
-                        #[cfg(feature = "rtf")]
-                        if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {
-                            edit.rtf_replay = true;
-                        }
-                        #[cfg(feature = "doc")]
-                        if index == 0
-                            && verb == Verb::Meta
-                            && let File::Doc(doc) = self
-                        {
-                            edit.doc_replay = doc.is_replay_template()?;
-                        }
-                        results.push(ItemResult::Applied(applied));
-                    },
-                    // Metadata changes interpretation of the whole payload. It
-                    // is never safe to skip a bad declaration and continue
-                    // replay.
-                    Err(error)
-                        if mode == BatchMode::Atomic || verb == Verb::Meta || fatal(&error) =>
-                    {
-                        return Err(error);
-                    },
-                    Err(error) => results.push(ItemResult::Failed(error)),
-                }
-            }
-            // A coalesced run reports some items' changes at its commit.
-            edit.flush_pending()?;
-            for (index, changed) in edit.take_reported() {
-                if let Some(ItemResult::Applied(applied)) = results.get_mut(index) {
-                    applied.changed = changed;
-                }
-            }
-            Ok(())
-        };
-        let commit = self.edit_group(edit_options, coalesce, |edit| {
-            let outcome = execute(edit);
-            // A later command may itself fail because a link has just
-            // lost its target. Report the earlier unresolved removal.
-            #[cfg(feature = "ppt")]
-            edit.check_ppt_removals()?;
-            outcome
-        });
-        let commit = commit.map_err(|error| warnings::skipped_before(error, &mut results))?;
-        let diagnostics = *commit.diagnostics();
-        let (file, patch, ()) = commit.into_parts();
-        Ok(BatchCommit {
-            file,
-            patch,
-            diagnostics,
-            results,
-        })
-    }
 }
 
 /// The verb of a batch item: its `command` string, classified once per item
@@ -871,6 +415,12 @@ pub(super) enum Verb {
 impl Verb {
     fn for_file(file: &File, item: &BatchItem<'_>) -> Self {
         match Self::of(item) {
+            #[cfg(feature = "xlsx")]
+            Self::Import
+                if matches!(file, File::Xlsx(_)) && item.kind.as_deref() == Some("cells") =>
+            {
+                Self::Import
+            },
             Self::Import if file.format() != Some(FileFormat::Numbers) => Self::ReadOnly,
             verb => verb,
         }
@@ -921,6 +471,15 @@ pub enum BatchOp<'a> {
     /// A v2 DOC replay declaration with a base64-encoded font table.
     #[cfg(feature = "doc")]
     DocFonts(&'a str),
+    /// Import a sparse XLSX worksheet block. Property names start with
+    /// the address, for example `A1.value` or `B1.font.bold`.
+    #[cfg(feature = "xlsx")]
+    ImportCells {
+        /// Target worksheet.
+        path: PathArg<'a>,
+        /// Cell assignments grouped by address.
+        props: &'a Props<'a>,
+    },
     /// Import inline CSV at a Numbers table or cell with default inference.
     #[cfg(feature = "numbers")]
     Import {
@@ -969,6 +528,8 @@ impl fmt::Debug for BatchOp<'_> {
         // Paths and values are authored input; name only the operation.
         let name = match self {
             Self::DumpVersion => "DumpVersion",
+            #[cfg(feature = "xlsx")]
+            Self::ImportCells { .. } => "ImportCells",
             #[cfg(feature = "doc")]
             Self::DocFonts(_) => "DocFonts",
             #[cfg(feature = "numbers")]
@@ -1001,6 +562,8 @@ impl Edit {
     pub fn apply(&mut self, op: BatchOp<'_>) -> Result<Option<Path<'static>>> {
         match op {
             BatchOp::DumpVersion => {},
+            #[cfg(feature = "xlsx")]
+            BatchOp::ImportCells { path, props } => self.import_xlsx_cells(path, props)?,
             #[cfg(feature = "doc")]
             BatchOp::DocFonts(data) => self.initialize_doc_fonts(data)?,
             #[cfg(feature = "numbers")]
@@ -1084,7 +647,10 @@ fn admit_on<'a>(
             if item.from.is_some() && item.kind.is_some() {
                 return Err(invalid("add accepts either type or from"));
             }
-            if item.from.is_some() && !(cfg!(feature = "ods") && format == Some(FileFormat::Ods)) {
+            if item.from.is_some()
+                && !(cfg!(feature = "ods") && format == Some(FileFormat::Ods)
+                    || cfg!(feature = "pptx") && format == Some(FileFormat::Pptx))
+            {
                 return Err(pending("add-from copying is not integrated"));
             }
             let parent = aliases(
@@ -1104,13 +670,22 @@ fn admit_on<'a>(
             };
             let at = placement(item, false)?;
             let node = NewNode::wire(kind);
+            #[cfg(feature = "pptx")]
+            let node = match (format, item.from.as_deref()) {
+                (Some(FileFormat::Pptx), Some(path)) => NewNode::copy_from(path),
+                _ => node,
+            };
             let node = match &props {
                 Some(std::borrow::Cow::Borrowed(props)) => node.with_props(*props)?,
                 Some(std::borrow::Cow::Owned(props)) => node.with_props(props.clone())?,
                 None => node,
             };
             #[cfg(feature = "ods")]
-            let node = node.with_copy_source(item.from.as_deref());
+            let node = node.with_copy_source(
+                item.from
+                    .as_deref()
+                    .filter(|_| format == Some(FileFormat::Ods)),
+            );
             Ok(BatchOp::Add {
                 parent: PathArg::parse(parent)?,
                 node: node.at(at),
@@ -1143,6 +718,17 @@ fn admit_on<'a>(
             Ok(BatchOp::Swap {
                 first: PathArg::parse(first)?,
                 second: PathArg::parse(second)?,
+            })
+        },
+        #[cfg(feature = "xlsx")]
+        Verb::Import if item.kind.as_deref() == Some("cells") => {
+            fields(item, &["path", "type", "props"])?;
+            Ok(BatchOp::ImportCells {
+                path: PathArg::parse(required(item.path.as_deref(), "import requires path")?)?,
+                props: item
+                    .props
+                    .as_ref()
+                    .ok_or_else(|| missing("import requires cell properties"))?,
             })
         },
         #[cfg(feature = "numbers")]

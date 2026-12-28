@@ -46,6 +46,7 @@ pub(crate) use edit::integral_distance;
 pub(crate) use edit::numbering::{Target as ListTarget, replay};
 pub(crate) use marks_write::contents::PLACEHOLDER as CONTENTS_PLACEHOLDER;
 pub(crate) use marks_write::section::{replay_section, section_name};
+pub(crate) use marks_write::table::replay_border;
 pub(crate) use metadata::{Settings, replay_document};
 pub(crate) use nav::Nav;
 pub use node::Node;

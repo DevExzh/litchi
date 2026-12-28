@@ -40,7 +40,7 @@ impl<'a> Properties<'a> {
             let attr = super::graphic::OUTLINE
                 .get(index - super::registry::OUTLINE_START)?
                 .0;
-            return super::graphic::outline::read(file, style.graphic.as_ref()?, attr);
+            return super::graphic::outline::read(file, style.graphic.as_ref()?, attr, key);
         }
         if index >= CROP_START {
             return style.crop(index - CROP_START).map(Value::Text);

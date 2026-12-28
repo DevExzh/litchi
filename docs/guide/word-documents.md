@@ -167,9 +167,26 @@ DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
 or footer, address its paragraph directly, for example
 `/header[1]/p[1]/shape[1]` or `/footer[1]/p[1]/ole[1]`. A DOCX revision
 exposes its integer `id`, `type`, `author` and `date` when present.
+`query revision` returns one node per live XML marker in the main story,
+including text boxes. It omits changes in headers, footers, notes and
+comments. Word can group several markers into one item in its Revisions
+collection. For paragraph marks, the metadata also appears as `paraMarkIns.author`, `paraMarkIns.date`
+and `paraMarkIns.id`, or with the `paraMarkDel` prefix. Section, table, row
+and cell formatting changes use `sectPrChange`, `tblPrChange`, `trPrChange`
+and `tcPrChange` respectively with the same three suffixes. Their prefixed
+IDs preserve the XML spelling. `revision.beforeLost` is true when replaying
+the current formatting alone would lose previous settings.
 
-Set `action` to `accept` or `reject` on `/revision[N]` to review one
-DOCX change, or on `/revision` to review the main story atomically.
+Set `action` or `revision.action` to `accept` or `reject` on `/revision[N]`
+to review one DOCX change, or on `/revision` to review the main story atomically.
+The `nativePath` of an addressable marker, such as `/body/p[2]/ins[1]`,
+works with `get` and as a review target in single commands, batches and
+transactions. Keep the XML names and their casing exactly
+as returned. Read the path again after edits that shift positions.
+For example, `query revision[@author=Ada][@type=del]` finds Ada's deletions.
+Setting `revision.action=reject` on `/revision[@author=Ada][@type=del]`
+rejects them together. Both author filters ignore case. A single `get` by
+author still requires a unique, exact match.
 Removing a paragraph mark joins adjacent paragraphs in the same story. The
 join keeps the first paragraph's formatting if it retains any content. If the
 first paragraph is fully removed, the following paragraph keeps its own formatting.
@@ -641,10 +658,11 @@ object also removes its file and picture, unless something else uses them.
 Replay the entire batch, starting with its version declaration, on a newly
 created DOCX. Keep the final `import` item of type `wordStories` together
 with the preceding commands. It inserts the WordprocessingML blocks that
-hold fields, bookmarks, controls, links, pictures, embedded objects and
-shapes at their original positions. It also carries headers, footers,
-notes and comments with their formatting and references. Several references
-to the same media part share one payload.
+hold fields, bookmarks, controls, smart tags, links, pictures, embedded
+objects, shapes and nested tables at their original positions. Tracked
+changes retain their authors, dates and deleted text. The import also
+carries headers, footers, notes and comments with their formatting and
+references. Several references to the same media part share one payload.
 
 Schema and capabilities reports identify this batch-only item as
 `batchReplay`. The separate `import` verb describes worksheet import.
@@ -673,7 +691,8 @@ the whole item.
 Best effort can still apply independent commands. If related content is
 unreadable, unsupported or exceeds 4 MiB, 128 package parts or the replay
 budget, the dump warns and uses ordinary text and formatting commands
-for those blocks. Charts and SmartArt diagrams are omitted.
+for affected blocks. That fallback omits runs in deletions and at the
+source of moves. Charts and SmartArt diagrams are omitted.
 
 ## DOC and DOCX section breaks
 

@@ -40,6 +40,18 @@ pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
     list_add(item).is_some()
 }
 
+/// Check the same prefix as replay, after the dump version declaration.
+/// List definitions have their own admission path.
+pub(in crate::batch) fn permits_stories(items: &[BatchItem<'_>]) -> bool {
+    let mut lists = Lists::default();
+    for item in items.iter().skip(1) {
+        if !candidate(item) {
+            lists.observe(item);
+        }
+    }
+    !lists.occupied
+}
+
 impl Lists {
     // Only the ordinary commands emitted before the final story item may
     // precede it. A staged story, section edit or second import is not a

@@ -320,3 +320,6 @@ mod discovery;
 mod history;
 #[path = "docx_story_dumps/payloads.rs"]
 mod payloads;
+
+#[path = "docx_story_dumps/body.rs"]
+mod body;
