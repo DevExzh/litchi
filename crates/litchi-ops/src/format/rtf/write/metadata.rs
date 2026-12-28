@@ -252,11 +252,12 @@ fn stage(
         },
         Member::Number(member) => {
             let number = number(name, value)?;
-            if current.is_some_and(|info| info.version == number) {
-                return Ok(());
-            }
-            if root && number.is_some_and(|n| !(1..32767).contains(&n)) {
-                return Err(wrong_kind(name, "a revision number from 1 to 32766"));
+            // Word opens a file with \version31682 at revision 1.
+            if member == InfoNumber::Version
+                && number.is_some_and(|n| !(1..=31681).contains(&n))
+                && current.is_none_or(|info| info.version != number)
+            {
+                return Err(wrong_kind(name, "a revision number from 1 to 31681"));
             }
             edit.set_number(member, number)
                 .map_err(|error| native(error, name))?;
@@ -309,7 +310,12 @@ pub(super) fn set(
     for (i, (key, value)) in props.iter().enumerate() {
         let name = key.as_str();
         let field = if root { seen[i] } else { member(name, false)? };
-        stage(&mut edit, name, value, field, current)?;
+        let original = if field == Member::Number(InfoNumber::Version) {
+            Some(file.document().info())
+        } else {
+            current
+        };
+        stage(&mut edit, name, value, field, original)?;
     }
     let native = edit.commit().map_err(|error| {
         if root && let litchi_rtf::edit::Error::Refused(reason) = &error {

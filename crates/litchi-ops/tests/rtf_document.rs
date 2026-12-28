@@ -180,7 +180,7 @@ fn word_limits_and_warning_retries_are_independent_of_key_order() {
     let title = format!("{}😀", "a".repeat(253));
     let source = open_bytes(SOURCE).unwrap().set("/",wire_props!{
         "title"=>title.clone(),"description"=>"D".repeat(256),
-        "created"=>"1900-01-02T01:00:00+01:00","modified"=>"2411-12-31T23:59:00Z","revisionNumber"=>32766
+        "created"=>"1900-01-02T01:00:00+01:00","modified"=>"2411-12-31T23:59:00Z","revisionNumber"=>31681
     }).unwrap();
     assert_eq!(root(&source)["title"], title);
     assert_eq!(root(&source)["created"], "1900-01-02T00:00:00Z");
@@ -278,5 +278,30 @@ fn unicode_document_info_reaches_conversions() {
         let meta = open_bytes(output).unwrap().metadata().unwrap().unwrap();
         assert_eq!(meta.title.as_deref(), Some("Report 中"), "{target:?}");
         assert_eq!(meta.author.as_deref(), Some("Anna Ł"), "{target:?}");
+    }
+}
+
+#[test]
+fn word_revision_boundary_limits_writes_but_not_reads() {
+    let file = open_bytes(br"{\rtf1{\info{\version32000}}Body}").unwrap();
+    assert_eq!(root(&file)["revisionNumber"], "32000");
+    assert_eq!(file.dump().unwrap().warnings().len(), 1);
+    let changed = file
+        .set("/", wire_props! {"revisionNumber"=>31681})
+        .unwrap();
+    assert_eq!(root(&changed)["revisionNumber"], "31681");
+    for path in ["/", "/metadata"] {
+        let same = file
+            .set(path, wire_props! {"revisionNumber"=>32000})
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+        for n in [31682, 32000, 32766] {
+            let error = changed
+                .set(path, wire_props! {"title"=>"New", "RevisionNumber"=>n})
+                .unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue);
+            assert_eq!(error.property_wire(), Some("RevisionNumber"));
+            assert!(error.to_string().contains("31681"));
+        }
     }
 }
