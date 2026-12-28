@@ -41,7 +41,14 @@ mod omissions;
 mod pivots;
 #[cfg(feature = "xlsx")]
 mod sorts;
-#[cfg(any(feature = "doc", feature = "docx", feature = "odt", feature = "xlsx"))]
+#[cfg(any(
+    feature = "doc",
+    feature = "docx",
+    feature = "odt",
+    feature = "ods",
+    feature = "pptx",
+    feature = "xlsx"
+))]
 mod trial;
 #[cfg(feature = "xlsb")]
 mod xlsb;

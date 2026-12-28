@@ -447,36 +447,23 @@ pub(crate) fn eval_mround(
             "MROUND expects 2 arguments (number, multiple)".to_string(),
         ));
     }
-    let number_val = evaluate_expression(ctx, current_sheet, &args[0])?;
-    let multiple_val = evaluate_expression(ctx, current_sheet, &args[1])?;
-    let number = match to_number(&number_val) {
-        Some(n) => n,
-        None => return Ok(CellValue::Error("MROUND number is not numeric".to_string())),
-    };
-    let multiple = match to_number(&multiple_val) {
-        Some(n) => n,
-        None => {
-            return Ok(CellValue::Error(
-                "MROUND multiple is not numeric".to_string(),
-            ));
-        },
-    };
-    if multiple.abs() < EPS {
-        return Ok(CellValue::Error(
-            "MROUND multiple cannot be zero".to_string(),
-        ));
+    let mut params = [0.0; 2];
+    if let Some(error) =
+        crate::engine::fill_numeric_inputs(ctx, current_sheet, args, &mut params, false)?
+    {
+        return Ok(error);
     }
-    if number.is_sign_positive() != multiple.is_sign_positive() && number != 0.0 {
-        return Ok(CellValue::Error(
-            "MROUND requires number and multiple to share the same sign".to_string(),
-        ));
+    let [number, multiple] = params;
+    if multiple == 0.0 || number == 0.0 {
+        return Ok(CellValue::Int(0));
     }
-    let quotient = number / multiple;
-    let rounded = if quotient == 0.0 {
-        0.0
-    } else {
-        round_away_from_zero(quotient)
-    };
+    if number.is_sign_positive() != multiple.is_sign_positive() {
+        return Ok(CellValue::Error("#NUM!".into()));
+    }
+    // Decimal halves can be just below the binary midpoint. Excel's
+    // tolerance is absolute in quotient units, even for large quotients.
+    let quotient = (number / multiple).abs();
+    let rounded = quotient.trunc() + f64::from(quotient.fract() >= 0.5 - 5e-15);
     let result = rounded * multiple;
     Ok(number_result(result))
 }
@@ -994,9 +981,8 @@ mod tests {
         let args = vec![num_expr(10.0), num_expr(3.0)];
         let result = eval_mround(ctx, "Sheet1", &args).unwrap();
         match result {
-            // Implementation rounds 10 to 12 for multiple 3 (rounds away from zero)
-            CellValue::Int(v) => assert_eq!(v, 12),
-            CellValue::Float(v) => assert!((v - 12.0).abs() < 1e-9),
+            CellValue::Int(v) => assert_eq!(v, 9),
+            CellValue::Float(v) => assert!((v - 9.0).abs() < 1e-9),
             _ => panic!("Expected numeric result"),
         }
     }
@@ -1008,7 +994,7 @@ mod tests {
         let args = vec![num_expr(10.0), num_expr(-3.0)];
         let result = eval_mround(ctx, "Sheet1", &args).unwrap();
         match result {
-            CellValue::Error(e) => assert!(e.contains("same sign")),
+            CellValue::Error(e) => assert_eq!(e, "#NUM!"),
             _ => panic!("Expected Error result"),
         }
     }

@@ -18,8 +18,12 @@ mod cell_values;
 mod docx_shapes;
 #[path = "cli/merge_onto_template.rs"]
 mod merge_onto_template;
+#[path = "cli/odp.rs"]
+mod odp;
 #[path = "cli/ppt_chart.rs"]
 mod ppt_chart;
+#[path = "cli/ppt_navigation.rs"]
+mod ppt_navigation;
 #[path = "cli/xls_cell_runs.rs"]
 mod xls_cell_runs;
 #[path = "cli/xls_picture.rs"]

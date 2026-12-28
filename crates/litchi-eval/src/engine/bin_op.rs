@@ -1,26 +1,48 @@
-use litchi_core::sheet::CellValue;
+use litchi_core::sheet::{CellValue, Result};
 
 use super::super::parser::BinaryOp;
 use super::{to_number, to_text};
+
+/// Numeric conversion uses the same regional currency as DOLLAR.
+#[derive(Clone, Copy, Default)]
+pub(super) struct NumberContext {
+    pub(super) date1904: bool,
+    pounds: bool,
+}
+
+impl From<super::EvalCtx<'_>> for NumberContext {
+    fn from(ctx: super::EvalCtx<'_>) -> Self {
+        Self {
+            date1904: ctx.is_1904_date_system(),
+            pounds: ctx.current_country_code() == Some(44),
+        }
+    }
+}
+
+impl NumberContext {
+    pub(super) fn currency(self) -> &'static str {
+        if self.pounds { "£" } else { "$" }
+    }
+}
 
 pub(crate) fn eval_binary_op(
     op: BinaryOp,
     left: CellValue,
     right: CellValue,
-    date1904: bool,
-) -> CellValue {
+    context: NumberContext,
+) -> Result<CellValue> {
     // A spreadsheet error operand propagates, the left one first.
     if let CellValue::Error(error) = &left {
-        return CellValue::Error(error.clone());
+        return Ok(CellValue::Error(error.clone()));
     }
     if let CellValue::Error(error) = &right {
-        return CellValue::Error(error.clone());
+        return Ok(CellValue::Error(error.clone()));
     }
-    match op {
+    Ok(match op {
         BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
-            let (Some(ln), Some(rn)) = (arithmetic(&left, date1904), arithmetic(&right, date1904))
+            let (Some(ln), Some(rn)) = (arithmetic(&left, context)?, arithmetic(&right, context)?)
             else {
-                return CellValue::Error("#VALUE!".to_string());
+                return Ok(CellValue::Error("#VALUE!".to_string()));
             };
 
             let result = match op {
@@ -29,14 +51,14 @@ pub(crate) fn eval_binary_op(
                 BinaryOp::Mul => ln * rn,
                 BinaryOp::Div => {
                     if rn == 0.0 {
-                        return CellValue::Error("#DIV/0!".to_string());
+                        return Ok(CellValue::Error("#DIV/0!".to_string()));
                     }
                     ln / rn
                 },
                 _ => unreachable!(),
             };
             if !result.is_finite() {
-                return CellValue::Error("#NUM!".to_string());
+                return Ok(CellValue::Error("#NUM!".to_string()));
             }
 
             // For now, always return a Float result. We can refine this later to
@@ -46,62 +68,149 @@ pub(crate) fn eval_binary_op(
         BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Gt | BinaryOp::Ge | BinaryOp::Lt | BinaryOp::Le => {
             eval_comparison(op, left, right)
         },
-    }
+    })
 }
 
 /// An arithmetic operand as Excel coerces it: a blank is 0, a boolean 1 or
 /// 0, and recognized numeric, time and date text become numbers.
-pub(super) fn arithmetic(value: &CellValue, date1904: bool) -> Option<f64> {
-    match value {
+pub(super) fn arithmetic(value: &CellValue, context: NumberContext) -> Result<Option<f64>> {
+    Ok(match value {
         CellValue::Empty => Some(0.0),
         CellValue::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
-        CellValue::String(text) => text
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .or_else(|| formatted_number(text))
-            .filter(|n| n.is_finite())
-            .or_else(|| super::date_time::serial_from_text(text, date1904)),
+        CellValue::String(text) => numeric_text(text, context)?,
         other => to_number(other),
-    }
+    })
 }
 
-/// Numeric text in the default US English format: an optional sign, an
-/// optional leading dollar sign, thousands separators in groups of three
-/// and an optional trailing percent sign, as in `-$1,234.5` or `50%`.
-fn formatted_number(text: &str) -> Option<f64> {
-    let text = text.trim();
-    let (text, divisor) = match text.strip_suffix('%') {
-        Some(rest) => (rest.trim_end(), 100.0),
-        None => (text, 1.0),
-    };
-    let (negative, text) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let text = text.strip_prefix('$').unwrap_or(text);
-    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
-    let mut groups = whole.split(',');
-    let first = groups.next()?;
-    let grouped = whole.contains(',');
-    let digits = |group: &str| group.bytes().all(|b| b.is_ascii_digit());
-    if first.is_empty() && fraction.is_empty()
-        || !digits(first)
-        || grouped && (first.is_empty() || first.len() > 3)
-        || !groups.all(|group| group.len() == 3 && digits(group))
-        || !digits(fraction)
-        || whole.is_empty() && fraction.is_empty()
+pub(super) fn numeric_text(text: &str, context: NumberContext) -> Result<Option<f64>> {
+    parse_number(text, context).map_err(|_| crate::UNSUPPORTED_FORMULA)
+}
+
+pub(super) fn parse_number(
+    text: &str,
+    context: NumberContext,
+) -> std::result::Result<Option<f64>, super::date_time::MonthDay> {
+    // Excel trims only ordinary spaces. Other whitespace stays part of
+    // the cell text, including nonbreaking spaces from pasted values.
+    let text = text.trim_matches(' ');
+    // Numeric criteria can scan the same text column thousands of times.
+    // Only digits, numeric prefixes or month names can start a number.
+    if let Some(first) = text.as_bytes().first()
+        && first.is_ascii_alphabetic()
+        && (text.len() > 14
+            || !matches!(
+                first.to_ascii_lowercase(),
+                b'j' | b'f' | b'm' | b'a' | b's' | b'o' | b'n' | b'd'
+            ))
     {
+        return Ok(None);
+    }
+    if let Some(n) = known_number(text, context) {
+        return Ok(Some(n));
+    }
+    if let Some(date) = super::date_time::MonthDay::parse(text) {
+        return Err(date);
+    }
+    Ok(None)
+}
+
+fn known_number(text: &str, context: NumberContext) -> Option<f64> {
+    match text.as_bytes().first()? {
+        b'0'..=b'9' | b'.' | b'+' | b'-' | b'(' | b'%' => {},
+        _ if text.starts_with(context.currency()) || text.starts_with('€') => {},
+        b if b.is_ascii_alphabetic()
+            && text.len() <= 14
+            && text.ends_with(|c: char| c.is_ascii_digit()) =>
+        {
+            return super::date_time::serial_from_text(text, context.date1904);
+        },
+        _ => return None,
+    }
+    if let Ok(n) = text.parse::<f64>() {
+        return n.is_finite().then_some(n);
+    }
+    if text.contains(['/', ':', '-', ' '])
+        && !text.chars().any(|c| c != ' ' && c.is_whitespace())
+        && let Some(serial) = super::date_time::serial_from_text(text, context.date1904)
+    {
+        return Some(serial);
+    }
+    formatted_number(text, context).filter(|n| n.is_finite())
+}
+
+fn formatted_number(mut text: &str, context: NumberContext) -> Option<f64> {
+    // A single sign (including accounting parentheses) can go on either
+    // side of the currency symbol. Percent and currency are exclusive.
+    let mut negative = false;
+    let mut signed = false;
+    let mut currency = false;
+    let mut percent = text.ends_with('%');
+    if percent {
+        text = text[..text.len() - 1].trim_end_matches(' ');
+    }
+    loop {
+        match text.as_bytes().first()? {
+            b'+' | b'-' if !signed => {
+                signed = true;
+                negative = text.starts_with('-');
+                text = &text[1..];
+            },
+            b'(' if !signed => {
+                signed = true;
+                negative = true;
+                text = text[1..].strip_suffix(')')?.trim_matches(' ');
+            },
+            b'%' if !percent && !currency => {
+                percent = true;
+                text = text[1..].trim_start_matches(' ');
+            },
+            _ if !currency && !percent => {
+                let Some(rest) = text
+                    .strip_prefix(context.currency())
+                    .or_else(|| text.strip_prefix('€'))
+                else {
+                    break;
+                };
+                currency = true;
+                text = rest.trim_start_matches(' ');
+            },
+            _ => break,
+        }
+    }
+    if !currency
+        && !percent
+        && let Some(rest) = text.strip_suffix('%')
+    {
+        text = rest.trim_end_matches(' ');
+        percent = true;
+    }
+    if !matches!(text.as_bytes().first()?, b'0'..=b'9' | b'.') {
         return None;
     }
-    let mut plain = String::with_capacity(text.len());
-    plain.extend(whole.chars().filter(|c| *c != ','));
-    if !fraction.is_empty() {
-        plain.push('.');
-        plain.push_str(fraction);
-    }
-    let value = plain.parse::<f64>().ok()? / divisor;
-    Some(if negative { -value } else { value })
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let n = if let Some((whole, fraction)) = text.split_once(' ') {
+        let (num, den) = fraction.split_once('/')?;
+        if !digits(whole) || !digits(num) || !digits(den) {
+            return None;
+        }
+        whole.parse::<f64>().ok()? + num.parse::<f64>().ok()? / den.parse::<f64>().ok()?
+    } else if text.contains(',') {
+        let end = text.find(['.', 'e', 'E']).unwrap_or(text.len());
+        let mut groups = text[..end].split(',');
+        let first = groups.next()?;
+        if first.len() > 3
+            || !digits(first)
+            || !groups.all(|s| s.len() == 3 && digits(s))
+            || text[end..].contains(',')
+        {
+            return None;
+        }
+        text.replace(',', "").parse::<f64>().ok()?
+    } else {
+        text.parse::<f64>().ok()?
+    };
+    let n = if negative { -n } else { n };
+    Some(if percent { n / 100.0 } else { n })
 }
 
 /// Compare at 15 significant decimal digits. A fixed tolerance would
@@ -157,7 +266,7 @@ fn eval_comparison(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue
                 l.partial_cmp(r).unwrap_or(Ordering::Equal)
             }
         },
-        (Key::Text(l), Key::Text(r)) => l.cmp(r),
+        (Key::Text(l), Key::Text(r)) => super::criteria::text_cmp(l, r),
         (Key::Bool(l), Key::Bool(r)) => l.cmp(r),
         _ => rank(&lk).cmp(&rank(&rk)),
     };
@@ -180,7 +289,7 @@ mod tests {
     use litchi_core::sheet::CellValue;
 
     fn eval_binary_op(op: BinaryOp, left: CellValue, right: CellValue) -> CellValue {
-        super::eval_binary_op(op, left, right, false)
+        super::eval_binary_op(op, left, right, Default::default()).unwrap()
     }
 
     #[test]
