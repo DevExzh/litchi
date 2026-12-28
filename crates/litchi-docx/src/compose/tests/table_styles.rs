@@ -131,3 +131,19 @@ fn direct_run_and_cell_properties_override_the_active_region_only() {
     );
     assert_eq!(b.color.flatten().unwrap().g, 0x34);
 }
+
+#[test]
+fn repeating_headers_and_spans_use_the_physical_row_and_cell_positions() {
+    let style = r#"<w:tblStylePr w:type="band1Horz"><w:tcPr><w:shd w:val="clear" w:fill="000011"/></w:tcPr></w:tblStylePr>
+        <w:tblStylePr w:type="band2Horz"><w:tcPr><w:shd w:val="clear" w:fill="000022"/></w:tcPr></w:tblStylePr>
+        <w:tblStylePr w:type="lastCol"><w:tcPr><w:shd w:val="clear" w:fill="000033"/></w:tcPr></w:tblStylePr>"#;
+    let row = r#"<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p/></w:tc>
+        <w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p/></w:tc></w:tr>"#;
+    let body = row.repeat(3) + &row.replace("<w:tblHeader/>", "");
+    let (t, lost) = table(style, r#"<w:tblLook w:val="0500"/>"#, &body);
+    assert!(lost.is_empty(), "{lost:?}");
+    for (row, blue) in t.rows.iter().zip([0x22, 0x22, 0x22, 0x11]) {
+        let shade = |c: usize| row.cells[c].props.shading.unwrap().fill.unwrap().b;
+        assert_eq!([shade(0), shade(1)], [blue, 0x33]);
+    }
+}
