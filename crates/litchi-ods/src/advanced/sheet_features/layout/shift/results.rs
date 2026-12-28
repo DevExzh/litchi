@@ -340,7 +340,16 @@ impl Results {
                     let function = token.to_ascii_uppercase();
                     formula_text = matches!(function.as_str(), "FORMULA" | "FORMULATEXT");
                     call = sensitivity(&function, rows);
-                    if matches!(call, Offset | Indirect) {
+                    // SUMIF and AVERAGEIF project the criteria rectangle from
+                    // the first cell of their third argument. Like OFFSET,
+                    // they can read outside every explicit reference.
+                    if matches!(call, Offset | Indirect)
+                        || matches!(function.rsplit('.').next(), Some("SUMIF" | "AVERAGEIF"))
+                    {
+                        if self.moved {
+                            pending.push(index);
+                            break;
+                        }
                         dynamic.push(index);
                     }
                     if (moved || named)
@@ -477,7 +486,14 @@ impl Results {
             return Ok(());
         }
         self.inserted_data = added.iter().any(|row| !row.cells.is_empty());
-        self.moved |= self.inserted_data;
+        // INDIRECT can resolve a name that grew below the last stored row.
+        self.moved |= self.inserted_data
+            || self.names.values().any(|&i| {
+                let name = &self.formulas[i];
+                edits
+                    .get(name.edit)
+                    .is_some_and(|(r, _)| r.start == grid.spans[name.span].start)
+            });
         let mut inputs = Vec::new();
         let mut links = HashMap::new();
         let mut pending = Vec::new();

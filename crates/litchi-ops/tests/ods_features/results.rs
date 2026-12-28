@@ -333,3 +333,60 @@ fn only_direct_arguments_ignore_implicit_intersection() {
         );
     }
 }
+
+#[test]
+fn conditional_aggregates_can_read_beyond_their_last_argument() {
+    let names = r#"<table:named-expressions><table:named-expression table:name="Totals" table:base-cell-address="$Data.$A$1" table:expression="of:=SUMIF([$Refs.$A$2:.$A$7];&quot;&gt;3&quot;;[$Data.$A$1])"/></table:named-expressions>"#;
+    let mut refs = format!(
+        "<table:table-row>{}{}{}{}{}</table:table-row>",
+        cell("SUMIF([.A2:.A7];&quot;&gt;3&quot;;[Data.A1])", 15),
+        cell("AVERAGEIF([.A2:.A7];&quot;&gt;3&quot;;[Data.B1:.B2])", 50),
+        cell("SUMIF([.A2:.D2];&quot;&gt;1&quot;;[Data.A1])", 15),
+        cell("Totals+1", 16),
+        cell("[.A1]+1", 16)
+    );
+    refs.push_str(&format!(
+        "<table:table-row>{}{}{}{}</table:table-row>",
+        cell("", 1),
+        cell("", 2),
+        cell("", 3),
+        cell("", 4)
+    ));
+    for i in 2..=6 {
+        refs.push_str(&format!(
+            "<table:table-row>{}</table:table-row>",
+            cell("", i)
+        ));
+    }
+    let file = sheet(&refs, names);
+    for kind in ["row", "col"] {
+        let changed = file
+            .add("/Data", NewNode::wire(kind).at(pos(1)))
+            .must()
+            .file;
+        for col in 'A'..='E' {
+            assert_eq!(
+                cache(&changed, &format!("/Refs/{col}1")),
+                None,
+                "{kind} {col}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_readers_notice_a_name_that_grows_beyond_the_stored_data() {
+    let names = r#"<table:named-expressions><table:named-range table:name="LongArea" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$1:.$A$40"/></table:named-expressions>"#;
+    let refs = format!(
+        "<table:table-row>{}{}</table:table-row>",
+        cell("ROWS(INDIRECT(&quot;LongArea&quot;))", 40),
+        cell("[.A1]+1", 41)
+    );
+    let changed = sheet(&refs, names)
+        .add("/Data", NewNode::wire("row").at(pos(19)))
+        .must()
+        .file;
+    assert!(part(&changed, "content.xml").contains("$A$41"));
+    assert_eq!(cache(&changed, "/Refs/A1"), None);
+    assert_eq!(cache(&changed, "/Refs/B1"), None);
+}
