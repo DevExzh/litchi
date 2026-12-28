@@ -3,7 +3,7 @@
 
 use super::super::{NodeEdit, Replacement, layout, normalize_tag, start_tag_range};
 use super::{Body, Kind, Node, Range, Result, Splice, invalid};
-use super::{Ns, scope::Destination, xml};
+use super::{Ns, xml};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -41,49 +41,6 @@ impl Moves {
         Some((at, usize::MAX))
     }
 
-    fn destination(&self, at: usize, out: &[Splice]) -> Destination {
-        let i = self.blocks.partition_point(|b| b.0 <= at);
-        if i > 0 {
-            let (start, end, dest, base) = self.blocks[i - 1];
-            if at < end && dest != 0 {
-                let splice = &out[dest - 1].range;
-                // A nonempty replacement with a prefix before the copy
-                // expands an empty parent. Its own declarations apply.
-                let inside = !splice.is_empty() && base != 0;
-                let target = splice.start + usize::from(inside);
-                return Destination {
-                    at,
-                    copy: Some((start, target)),
-                };
-            }
-        }
-        Destination { at, copy: None }
-    }
-
-    // A marker can change scope even when the pair stays in order.
-    fn moved(
-        &self,
-        body: Body<'_>,
-        out: &[Splice],
-        range: Range<usize>,
-        update: Option<Splice>,
-    ) -> Option<Splice> {
-        let dest = self.destination(range.start, out);
-        if dest.copy.is_none() {
-            return update;
-        }
-        let mut bytes = body.content()[range.clone()].to_owned();
-        if let Some(edit) = update {
-            bytes.replace_range(..edit.range.len(), &edit.bytes);
-        }
-        dest.carry(body, range.clone(), &mut bytes);
-        Some(Splice {
-            range,
-            bytes,
-            start_tag: false,
-        })
-    }
-
     fn deleted(&self, n: Node<'_>, out: &[Splice], edits: &BTreeMap<u32, NodeEdit>) -> bool {
         self.position(n.range().start, out).is_none()
             && (matches!(
@@ -116,7 +73,7 @@ impl Moves {
                 break;
             }
             if !self.deleted(next, out, edits) {
-                name = next.comment_name();
+                name = next.raw_attribute(Ns::Office, "name");
                 break;
             }
             parent = next;
@@ -147,13 +104,27 @@ impl Moves {
         body: Body<'_>,
         edits: &BTreeMap<u32, NodeEdit>,
         out: &mut Vec<Splice>,
+        removed_ends: &mut [Range<usize>],
     ) -> Result<()> {
         if self.blocks.is_empty()
-            || (body.tree().comment_ends.is_empty() && !body.content().contains("annotation"))
+            || (body.tree().comment_ends.is_empty()
+                && !body.content().contains("annotation-end")
+                && !body.content().contains(":parent-name"))
         {
             return Ok(());
         }
         self.blocks.sort_unstable();
+        if body.has_rebound_prefixes() {
+            // Keep the original removals and copies only if the actual
+            // endpoints survive together. Never try to relocate one.
+            removed_ends.sort_unstable_by_key(|r| r.start);
+            return super::namespaces::check_ranges(body, |at| {
+                if removed_ends.binary_search_by_key(&at, |r| r.start).is_ok() {
+                    return None;
+                }
+                self.position(at, out)
+            });
+        }
         let mut changes = Vec::new();
         for note in body.nodes().filter(|n| n.kind() == Kind::Annotation) {
             if self.deleted(note, out, edits) {
@@ -161,7 +132,7 @@ impl Moves {
             }
             let updated = self.reparent(note, out, edits);
             let Some((_, end)) = note.comment_end() else {
-                changes.extend(self.moved(body, out, note.range(), updated));
+                changes.extend(updated);
                 continue;
             };
             let start = note.range();
@@ -175,8 +146,7 @@ impl Moves {
                 && a < b
                 && !moved_point
             {
-                changes.extend(self.moved(body, out, start, updated));
-                changes.extend(self.moved(body, out, end, None));
+                changes.extend(updated);
                 continue;
             }
             // Keep the marker in the untouched block. If both moved,
@@ -186,11 +156,7 @@ impl Moves {
             if let Some(change) = updated {
                 pair.replace_range(..change.range.len(), &change.bytes);
             }
-            let dest = self.destination(if keep_end { end.start } else { start.start }, out);
-            dest.carry(body, start.clone(), &mut pair);
-            let mut close = body.content()[end.clone()].to_owned();
-            dest.carry(body, end.clone(), &mut close);
-            pair.push_str(&close);
+            pair.push_str(&body.content()[end.clone()]);
             if a.is_some() {
                 changes.push(Splice {
                     range: start,

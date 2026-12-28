@@ -28,7 +28,6 @@ pub(super) fn text<'a>(node: Node<'a>) -> Result<Cow<'a, str>> {
         content,
         &mut out,
         preceding_space(node),
-        Some(node),
     )?;
     Ok(Cow::Owned(out))
 }
@@ -56,7 +55,7 @@ pub(super) fn text_of(prefixes: &Prefixes, root: Kind, content: &str) -> Result<
         return Ok(content.to_owned());
     }
     let mut out = String::new();
-    walk(prefixes, root, content, &mut out, true, None)?;
+    walk(prefixes, root, content, &mut out, true)?;
     Ok(out)
 }
 
@@ -89,27 +88,12 @@ pub(super) fn skipped(root: Kind, ns: Ns, local: &[u8]) -> bool {
     }
 }
 
-impl Node<'_> {
-    /// Resolve aliases unknown to the root only for markers and their contents.
-    pub(super) fn scoped_marker<'t>(self, tag: &'t BytesStart<'_>) -> Option<(Ns, &'t [u8])> {
-        let name = tag.name();
-        if self.kind() != Kind::Annotation
-            && !matches!(tag.local_name().as_ref(), b"annotation" | b"annotation-end")
-        {
-            return None;
-        }
-        let start = tag.as_ptr() as usize - self.body.content().as_ptr() as usize - 1;
-        self.body.comment_element(start, name.into_inner())
-    }
-}
-
 fn walk(
     prefixes: &Prefixes,
     root: Kind,
     content: &str,
     out: &mut String,
     last_space: bool,
-    node: Option<Node<'_>>,
 ) -> Result<()> {
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(false);
@@ -174,9 +158,7 @@ fn walk(
             continue;
         }
         let name = tag.name();
-        let resolved = prefixes
-            .resolve(name.as_ref())
-            .or_else(|| node?.scoped_marker(&tag));
+        let resolved = prefixes.resolve(name.as_ref());
         if let Some((ns, local)) = resolved
             && separates_spaces(ns, local)
         {
@@ -283,27 +265,17 @@ pub(super) fn child_element_text<'a>(node: Node<'a>, ns: Ns, local: &str) -> Opt
     reader.config_mut().check_end_names = false;
     let mut depth = 0usize;
     let mut capture: Option<String> = None;
-    let matches = |tag: &BytesStart<'_>| {
-        if node.kind() != Kind::Annotation {
-            return prefixes.is(tag.name().as_ref(), ns, local);
-        }
-        tag.local_name().as_ref() == local.as_bytes()
-            && node.body.comment_element(
-                tag.as_ptr() as usize - node.body.content().as_ptr() as usize - 1,
-                tag.name().as_ref(),
-            ) == Some((ns, local.as_bytes()))
-    };
     loop {
         let event = reader.read_event().ok()?;
         match event {
             Event::Start(tag) => {
-                if depth == 0 && capture.is_none() && matches(&tag) {
+                if depth == 0 && capture.is_none() && prefixes.is(tag.name().as_ref(), ns, local) {
                     capture = Some(String::new());
                 }
                 depth += 1;
             },
             Event::Empty(tag) => {
-                if depth == 0 && capture.is_none() && matches(&tag) {
+                if depth == 0 && capture.is_none() && prefixes.is(tag.name().as_ref(), ns, local) {
                     return Some(Cow::Borrowed(""));
                 }
             },

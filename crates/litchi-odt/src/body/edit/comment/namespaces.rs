@@ -83,3 +83,61 @@ fn rebound(xml: &str, prefixes: &xml::Prefixes) -> bool {
     }
     false
 }
+
+/// For structural edits in an unusual document, the root-based index
+/// cannot prove which endpoints will be deleted. Check expanded names
+/// against the proposed splices without exposing any inferred ranges.
+pub(super) fn check_ranges(
+    body: Body<'_>,
+    position: impl Fn(usize) -> Option<(usize, usize)>,
+) -> Result<()> {
+    use litchi_core::edit::{Refusal, RefusalKind};
+    use quick_xml::name::ResolveResult;
+    let refusal = || {
+        litchi_core::Error::Refused(Refusal::new(
+            RefusalKind::UnsupportedContent,
+            "odt.comment.range",
+            "this ODT document gives namespace prefixes a second meaning",
+        ))
+    };
+    let office = |ns: ResolveResult<'_>| matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == Ns::Office.uri().as_bytes());
+    let xml = body.content();
+    let mut reader = quick_xml::NsReader::from_str(xml);
+    let mut starts = std::collections::HashMap::new();
+    loop {
+        let tag = match reader.read_event().map_err(|_| refusal())? {
+            Event::Start(t) | Event::Empty(t) => t,
+            Event::Eof => return Ok(()),
+            _ => continue,
+        };
+        let end = match tag.local_name().as_ref() {
+            b"annotation" => false,
+            b"annotation-end" => true,
+            _ => continue,
+        };
+        let resolver = reader.resolver();
+        if !office(resolver.resolve_element(tag.name()).0) {
+            continue;
+        }
+        let at = tag.as_ptr() as usize - xml.as_ptr() as usize - 1;
+        for attr in tag.attributes().with_checks(false) {
+            let attr = attr.map_err(|_| refusal())?;
+            let (ns, key) = resolver.resolve_attribute(attr.key);
+            if key.as_ref() != b"name" || !office(ns) {
+                continue;
+            }
+            let name = xml::unescape(std::str::from_utf8(&attr.value).map_err(|_| refusal())?);
+            let here = position(at);
+            if !end {
+                starts.insert(name.into_owned(), here);
+            } else if let Some(start) = starts.remove(name.as_ref()) {
+                match (start, here) {
+                    (None, None) => {},
+                    (Some(a), Some(b)) if a < b && (a.1 == usize::MAX) == (b.1 == usize::MAX) => {},
+                    _ => return Err(refusal()),
+                }
+            }
+            break;
+        }
+    }
+}

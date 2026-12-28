@@ -6,7 +6,6 @@ use super::{
 };
 mod anchors;
 mod namespaces;
-mod scope;
 pub(super) mod structure;
 pub(in crate::body) use anchors::{Index, RunIndex};
 use std::ops::Range;
@@ -120,7 +119,10 @@ impl<'a> Node<'a> {
     /// The initials of the author of a comment.
     #[must_use]
     pub fn initials(self) -> Option<std::borrow::Cow<'a, str>> {
-        if self.kind() != Kind::Annotation || !self.xml().contains("initials") {
+        if self.kind() != Kind::Annotation
+            || !self.xml().contains("initials")
+            || self.body().has_rebound_prefixes()
+        {
             return None;
         }
         INITIALS
@@ -130,7 +132,7 @@ impl<'a> Node<'a> {
 
     fn field(self, ns: Ns, local: &str) -> Option<(&'a str, &'a str)> {
         let tag = self.start_tag();
-        if !tag.contains(local) {
+        if !tag.contains(local) || self.body().has_rebound_prefixes() {
             return None;
         }
         xml::attributes(tag).find(|(key, _)| self.body().prefixes().is(key.as_bytes(), ns, local))

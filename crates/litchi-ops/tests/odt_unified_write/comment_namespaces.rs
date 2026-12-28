@@ -159,3 +159,64 @@ fn repeated_bindings_and_foreign_extensions_are_ordinary() {
     let updated = file.batch(&[item], BatchMode::Atomic).unwrap().into_file();
     check(&updated, C, &[("text", "New"), ("done", "true")]);
 }
+
+const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+const Q: &str = "/body/p[2]";
+
+fn remove(path: &str) -> BatchItem<'_> {
+    let mut item = BatchItem::new("remove");
+    item.path = Some(path.into());
+    item
+}
+
+#[test]
+fn a_rebound_end_never_survives_alone() {
+    for alias in ["meta", "dc", "j"] {
+        let file = source(&format!(
+            r#"<text:p>a{NOTE}b</text:p><text:p xmlns:{alias}="{OFFICE}">c<{alias}:annotation-end {alias}:name="9"/>d</text:p>"#
+        ));
+        assert!(prop(&file, C, "range").is_none());
+        for path in [P, C, Q] {
+            refused(&file, remove(path), "range");
+        }
+        let mut item = BatchItem::new("move");
+        item.path = Some(Q.into());
+        item.index = Some(0);
+        refused(&file, item, "range");
+        let error = file.swap(P, Q).unwrap_err();
+        assert_eq!(error.property_wire(), Some("range"));
+    }
+}
+
+#[test]
+fn local_state_must_not_travel_to_the_other_endpoint() {
+    let note = NOTE.replace("office:name=", r#"j:resolved="true" office:name="#);
+    let file = source(&format!(
+        r#"<text:p xmlns:j="{EXT}">a{note}b</text:p><text:p>c{END}d</text:p>"#
+    ));
+    for path in [P, Q] {
+        refused(&file, remove(path), "range");
+    }
+    let removed = file.remove(C).unwrap();
+    let raw = String::from_utf8(removed.to_bytes().unwrap()).unwrap();
+    assert!(!raw.contains("annotation"));
+}
+
+#[test]
+fn legacy_removals_outside_a_range_or_including_both_ends_still_work() {
+    let file = source(&format!(
+        r#"<text:p xmlns:x="urn:foreign">a{NOTE}b{END}</text:p><text:p>other</text:p>"#
+    ));
+    check(&file.remove(P).unwrap(), P, &[("text", "other")]);
+    check(&file.remove(Q).unwrap(), C, &[("text", "Old")]);
+}
+
+#[test]
+fn rebound_start_is_not_paired_by_its_root_spelling() {
+    let file = source(&format!(
+        r#"<text:p xmlns:office="urn:foreign">{NOTE}</text:p><text:p>c{END}d</text:p>"#
+    ));
+    for key in ["id", "parentId", "range", "runEnd", "endParagraph"] {
+        assert!(prop(&file, C, key).is_none(), "{key}");
+    }
+}

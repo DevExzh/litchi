@@ -132,7 +132,12 @@ pub(crate) fn finish(
     operations: usize,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let native = edit.commit().map_err(odf_error)?;
+    let native = edit.commit().map_err(|error| match error {
+        litchi_odf_common::Error::Refused(ref r) if r.operation() == "odt.comment.range" => {
+            comment::rebound("range")
+        },
+        error => odf_error(error),
+    })?;
     let changed = native.diagnostics().changed();
     let (package, patch) = native.into_parts();
     let snapshot_bytes = if changed { package.as_bytes().len() } else { 0 };
