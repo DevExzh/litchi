@@ -75,18 +75,14 @@ impl Pptx {
             return Ok(None);
         };
         if self.0.zoom_targets.get().is_none() {
-            let positions = self
-                .slide_catalog()?
-                .into_iter()
-                .map(|s| (s.slide_id(), s.position() + 1))
-                .collect();
-            let _ = self.0.zoom_targets.set(positions);
+            let mut slides = self.slide_catalog()?;
+            litchi_core::private::sort_by_key(&mut slides, |s| s.slide_id());
+            let _ = self.0.zoom_targets.set(slides);
         }
-        Ok(self
-            .0
-            .zoom_targets
-            .get()
-            .and_then(|index| index.get(&id).copied()))
+        Ok(self.0.zoom_targets.get().and_then(|slides| {
+            let index = slides.binary_search_by_key(&id, |s| s.slide_id()).ok()?;
+            Some(slides[index].position() + 1)
+        }))
     }
 }
 
@@ -328,7 +324,12 @@ impl Pptx {
         for group in targets.chunk_by(|a, b| a.0 == b.0) {
             let slide = group[0].0;
             if group[0].1.is_some() {
-                let ids = group.iter().filter_map(|(_, id)| *id).collect();
+                let mut ids = std::collections::BTreeSet::new();
+                for &(_, id) in group {
+                    if let Some(id) = id {
+                        ids.insert(id);
+                    }
+                }
                 edit.edit_slide_zooms(slide, &ids, change)
             } else {
                 edit.append_slide_zooms(slide, change.map_or(&[], std::slice::from_ref))

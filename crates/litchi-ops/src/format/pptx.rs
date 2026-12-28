@@ -354,7 +354,7 @@ struct PptxState {
     unsigned_promotion: OnceLock<Mutex<Option<Arc<pptx::Package>>>>,
     /// Office Math of the last slide selected on this immutable revision.
     equations: Mutex<Option<Arc<equations::Index>>>,
-    zoom_targets: OnceLock<std::collections::HashMap<u32, usize>>,
+    zoom_targets: OnceLock<Vec<SlideDescriptor>>,
     /// The last table a coalesced cell batch read on this handle: its slide,
     /// scene position and cells, so a batch's first plan and
     /// its run read the table once.

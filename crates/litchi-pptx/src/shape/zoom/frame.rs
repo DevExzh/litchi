@@ -108,7 +108,7 @@ pub(crate) fn list(xml: &[u8]) -> Box<[Frame]> {
         frames.push(s.frame);
         Ok(())
     });
-    frames.sort_unstable_by_key(|f| f.id);
+    litchi_core::private::sort_by_key(&mut frames, |f| f.id);
     frames.into_boxed_slice()
 }
 

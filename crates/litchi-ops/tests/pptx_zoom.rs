@@ -544,3 +544,35 @@ fn copies_have_independent_zoom_identifiers() {
     assert_ne!(ids[0], ids[1]);
     assert_eq!(get(&copy, "/slide[4]/zoom[1]", "target"), "2");
 }
+
+#[test]
+fn slide_creation_id_at_the_end_of_a_formatted_slide() {
+    let source = rewrite_slide(&deck(), 2, |s| {
+        format!("{}\n", s.replace("</p:cSld>", "<p:extLst/></p:cSld>"))
+    });
+    let added = source
+        .add(SOURCE, NewNode::wire("zoom").prop(Key::wire("target"), 2))
+        .unwrap()
+        .file;
+    let dest = slide_xml(&added, 2);
+    assert_eq!(dest.matches("<p:extLst").count(), 1);
+    let id = dest
+        .split_once("creationId")
+        .unwrap()
+        .1
+        .split_once("val=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    assert!(slide_xml(&added, 1).contains(&format!("cId=\"{id}\"")));
+    let duplicate = rewrite_slide(&added, 2, |s| {
+        s.replace("</p:cSld>", "<p:extLst/></p:cSld>")
+    });
+    assert!(
+        duplicate
+            .add(SOURCE, NewNode::wire("zoom").prop(Key::wire("target"), 2))
+            .is_err()
+    );
+}

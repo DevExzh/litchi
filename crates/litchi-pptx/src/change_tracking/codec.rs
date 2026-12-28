@@ -1,5 +1,7 @@
 //! Bounded, range-preserving XML codec for `MS-PPTX` 2.2.9.
 
+pub(super) mod creation;
+
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -180,7 +182,7 @@ pub(super) fn set_shape_with_limits(
     set_source(xml, Owner::Shape, id, &source)
 }
 
-pub(super) fn set_source(xml: &[u8], owner: Owner, id: Id, source: &Source) -> Result<Vec<u8>> {
+fn set_source(xml: &[u8], owner: Owner, id: Id, source: &Source) -> Result<Vec<u8>> {
     if source.id == Some(id) {
         return Ok(xml.to_vec());
     }
@@ -273,7 +275,7 @@ fn remove_source(xml: &[u8], source: &Source) -> Result<Vec<u8>> {
     replace(xml, range, &[])
 }
 
-pub(super) fn read(xml: &[u8], owner: Owner) -> Result<Source> {
+fn read(xml: &[u8], owner: Owner) -> Result<Source> {
     read_at(xml, owner, None)
 }
 
