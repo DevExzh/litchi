@@ -15,6 +15,9 @@
 //!   Litchi requires one.
 //! - `remove` deletes the picture (the ordinary shape removal).
 
+mod details;
+pub(super) use details::{Details, Recent};
+
 use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_pptx::media_parts::{Kind as MediaKind, Summary};
@@ -79,14 +82,6 @@ pub(super) fn items(
             Item::Tree(TreeItem::in_container(container, kind, handle, ordinal))
         })
         .collect())
-}
-
-/// The trim value of a media picture: `start` or `end`, milliseconds.
-pub(super) fn trim(tree: &TreeItem, start: bool) -> Result<Option<String>> {
-    Ok(summary(&tree.handle)?
-        .and_then(|summary| summary.trim)
-        .and_then(|trim| if start { trim.start } else { trim.end })
-        .map(|offset| offset.as_str().to_owned()))
 }
 
 /// How the slide plays a media picture.
@@ -265,7 +260,7 @@ impl Pptx {
                 .with_property_wire(entry.spec.name));
             }
             assigned |= bit;
-            entry.prepare(Operation::Add, value, |setter, scalar| {
+            let prepared = entry.prepare(Operation::Add, value, |setter, scalar| {
                 match (setter, scalar) {
                     (MediaSetter::Playback(key), value) => {
                         // As OfficeCLI's `add`: a volume of at most 1 is a
@@ -298,7 +293,8 @@ impl Pptx {
                     _ => {},
                 }
                 Ok(())
-            })?;
+            });
+            prepared.map_err(|e| super::write::property_error(e, key.as_str()))?;
         }
         let src = src.ok_or_else(|| {
             error(Code::MissingProperty, "media requires a src").with_property_wire("src")

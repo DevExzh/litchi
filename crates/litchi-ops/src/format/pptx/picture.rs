@@ -90,7 +90,7 @@ impl Pptx {
                 .with_property_wire(entry.spec.name));
             }
             assigned |= bit;
-            entry.prepare(Operation::Add, value, |setter, scalar| {
+            let prepared = entry.prepare(Operation::Add, value, |setter, scalar| {
                 match (setter, scalar) {
                     (PictureSetter::Click(key), scalar) => click.stage(key, scalar, limits)?,
                     (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
@@ -127,7 +127,8 @@ impl Pptx {
                     _ => unreachable!("picture property coercion"),
                 }
                 Ok(())
-            })?;
+            });
+            prepared.map_err(|e| super::write::property_error(e, key.as_str()))?;
         }
         let (spelling, src) = src.ok_or_else(|| {
             error(Code::MissingProperty, "pictures require a src").with_property_wire("src")
@@ -278,7 +279,7 @@ impl Pptx {
                 .with_property_wire(entry.spec.name));
             }
             assigned |= bit;
-            entry.prepare(Operation::Set, value, |setter, scalar| {
+            let prepared = entry.prepare(Operation::Set, value, |setter, scalar| {
                 match (setter, scalar) {
                     (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
                     (PictureSetter::Effect(key), value) => effects.stage(key, value)?,
@@ -300,7 +301,8 @@ impl Pptx {
                     _ => {},
                 }
                 Ok(())
-            })?;
+            });
+            prepared.map_err(|e| super::write::property_error(e, key.as_str()))?;
         }
         if geometry.iter().all(Option::is_none)
             && drawing == Default::default()

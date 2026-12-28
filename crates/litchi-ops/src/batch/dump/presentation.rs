@@ -514,11 +514,14 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
             if shape.kind() == ElementKind::Picture {
                 let address = format!("{path}/picture[{}]", picture_count + 1);
                 let picture = shape.as_pptx();
-                let props = out.props(
+                let format = shape.view().format()?;
+                let format = format.for_pptx_dump(ElementKind::Picture, &mut omitted.paint);
+                let props = out.props_from(
                     &shape,
                     ElementKind::Picture,
                     Command::Add,
                     &["zorder", "cropLeft", "cropTop", "cropRight", "cropBottom"],
+                    Some(format),
                 );
                 if let Ok(mut props) = props
                     && drawings::picture(&shape, &mut props, &mut omitted).is_some()

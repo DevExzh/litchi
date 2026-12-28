@@ -77,6 +77,44 @@ fn with_picture(eager: bool) -> File {
 }
 
 #[test]
+fn an_embedded_picture_keeps_its_details_when_also_linked() {
+    let bytes = with_picture(false).to_bytes().unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    let part = package.get_part_mut(&name).unwrap();
+    part.rels_mut().add_relationship(
+        litchi_opc::constants::relationship_type::IMAGE.into(),
+        "https://example.test/image.png".into(),
+        "linked".into(),
+        true,
+    );
+    let xml = String::from_utf8(part.blob().to_vec()).unwrap();
+    assert!(xml.contains("r:embed="));
+    let both = xml.replace("r:embed=", r#"r:link="linked" r:embed="#);
+    let competing = both.replace("<a:blip ", "<a:blip/><a:blip ");
+    assert_ne!(both, competing);
+    for (changed, expected) in [
+        (both, Some("13")),
+        (xml.replace("r:embed=", "r:link="), None),
+        (competing, None),
+    ] {
+        package
+            .get_part_mut(&name)
+            .unwrap()
+            .set_blob(changed.into_bytes());
+        let bytes = litchi_opc::PackageWriter::to_bytes(&package).unwrap();
+        for eager in [false, true] {
+            let file = open(&bytes, eager);
+            assert_eq!(prop(&file, PICTURE, "fileSize").as_deref(), expected);
+            assert_eq!(
+                prop(&file, PICTURE, "contentType").as_deref(),
+                expected.map(|_| "image/png")
+            );
+        }
+    }
+}
+
+#[test]
 fn picture_frames_are_set() {
     for eager in [false, true] {
         let file = with_picture(eager);
@@ -147,7 +185,18 @@ fn the_image_is_replaced_and_the_old_one_dropped() {
                 props! { litchi_ops::Key::wire("src") => png(b"second"), litchi_ops::Key::wire("link") => "https://example.com" },
             )
             .unwrap();
+        assert_eq!(prop(&file, PICTURE, "fileSize").as_deref(), Some("13"));
+        assert_eq!(prop(&replaced, PICTURE, "fileSize").as_deref(), Some("14"));
         let replaced = reopen(&replaced, eager);
+        assert_eq!(prop(&replaced, PICTURE, "fileSize").as_deref(), Some("14"));
+        assert_eq!(
+            prop(&replaced, PICTURE, "mediaType").as_deref(),
+            Some("picture")
+        );
+        assert_eq!(
+            prop(&replaced, PICTURE, "contentType").as_deref(),
+            Some("image/png")
+        );
         let media = media(&replaced);
         assert_eq!(media.len(), 1);
         assert!(media[0].ends_with(b"second"));
@@ -309,5 +358,36 @@ fn missing_shared_picture_names_the_supplied_key() {
         let error = open(&fixture(), false).add("/slide[1]", node).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(error.property_wire(), Some("SrC"));
+    }
+}
+
+#[test]
+fn a_restored_slide_resolves_its_restored_image() {
+    let source = reopen(&with_picture(false), false);
+    let removed = source.edit(|edit| edit.remove("/slide[1]")).unwrap();
+    let reopened = reopen(removed.file(), false);
+    let restored = removed.patch().inverse().apply(&reopened).unwrap();
+    assert_eq!(prop(&restored, PICTURE, "fileSize").as_deref(), Some("13"));
+}
+
+#[test]
+fn the_same_relationship_name_on_two_slides_is_local_to_each_slide() {
+    let file = with_picture(false)
+        .add("/", NewNode::wire("slide"))
+        .unwrap()
+        .file
+        .add(
+            "/slide[2]",
+            NewNode::wire("picture").prop(litchi_ops::Key::wire("src"), png(b"second")),
+        )
+        .unwrap()
+        .file;
+    let file = reopen(&file, false);
+    for (path, expected) in [
+        (PICTURE, "13"),
+        ("/slide[2]/picture[1]", "14"),
+        (PICTURE, "13"),
+    ] {
+        assert_eq!(prop(&file, path, "fileSize").as_deref(), Some(expected));
     }
 }
