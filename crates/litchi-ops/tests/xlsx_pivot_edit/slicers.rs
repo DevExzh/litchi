@@ -287,3 +287,30 @@ fn buttons_follow_the_pivot_or_the_sorted_shared_values() {
     );
     assert_eq!(buttons(&file, 2), [0, 1, 3, 2]);
 }
+
+#[test]
+fn bare_pivot_name_resolves_on_the_host_before_equality() {
+    let first = PIVOT.replace("\"position\":", "\"name\":\"Sales\",\"position\":");
+    let second = first
+        .replace("Sales", "Other")
+        .replace("/Report", "/Sheet1")
+        .replace("B2", "H9");
+    let add = ADD.replace("\"parent\":\"/Report\"", "\"parent\":\"/Sheet1\"");
+    let f = run(&sales(), &format!("[{first},{second},{add}]"));
+    let f = markup::edited(
+        &f,
+        &[("/xl/pivotTables/pivotTable2.xml", &|s| {
+            s.replace("Other", "Sales")
+        })],
+    );
+    let path = "/Sheet1/slicer[1]";
+    let changed = f
+        .set(path, props! {Key::wire("pivotTable")=>"Sales"})
+        .unwrap();
+    let cache = parts(&changed, "slicerCache").pop().unwrap();
+    assert!(part(&changed, &cache).contains("tabId=\"1\""));
+    let same = changed
+        .set(path, props! {Key::wire("source")=>"Sales"})
+        .unwrap();
+    assert!(same.to_bytes().unwrap() == changed.to_bytes().unwrap());
+}

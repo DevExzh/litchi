@@ -97,10 +97,6 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<(Commit, super::Path<'static>)> {
-        let current = existing.and_then(|f| match &f.data {
-            Data::Slicer(control) => control.binding.as_ref()?.pivot_table.as_deref(),
-            _ => None,
-        });
         let mut keys = [None; PROPS.len()];
         let mut change = Change::default();
         let mut pivot = None;
@@ -134,7 +130,6 @@ impl Xlsx {
                     (4, Some(Scalar::Int(n))) if (1..=i64::from(i32::MAX)).contains(&n) => {
                         change.row_height = Some(n as u32)
                     },
-                    (5, Some(Scalar::Text(v))) if Some(v) == current => {},
                     (5, Some(Scalar::Text(v))) => pivot = Some(self.slicer_source(sheet, v)?),
                     (6, Some(Scalar::Text(v))) => field = Some(v.to_owned()),
                     (9, Some(Scalar::Text(v))) => change.style = Some(v.to_owned()),
