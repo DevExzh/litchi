@@ -224,6 +224,35 @@ fn an_automatic_start_leaves_the_other_effects_alone() {
 }
 
 #[test]
+fn picture_kind_survives_damaged_playback_trim() {
+    for (kind, src, key, side) in [
+        ("video", MP4, "trimStart", "st"),
+        ("audio", MP3, "trimEnd", "end"),
+    ] {
+        let file = presentation()
+            .add("/slide[1]", media(kind, src, &[(key, "100")]))
+            .unwrap()
+            .file;
+        let bytes = file.to_bytes().unwrap();
+        let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+        let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+        let part = package.get_part_mut(&name).unwrap();
+        let xml = std::str::from_utf8(part.blob()).unwrap();
+        let damaged = xml.replace(&format!(r#"{side}="100""#), &format!(r#"{side}="abc""#));
+        assert_ne!(xml, damaged);
+        part.set_blob(damaged.into_bytes());
+        let file = open_bytes(litchi_opc::PackageWriter::to_bytes(&package).unwrap()).unwrap();
+        let path = "/slide[1]/picture[1]";
+        assert_eq!(value(&file, path, "mediaType").as_deref(), Some(kind));
+        assert_eq!(value(&file, path, "fileSize").as_deref(), Some("70"));
+        let selector = format!("picture[mediaType={kind}]");
+        let mut matches = file.query(selector.as_str()).unwrap();
+        assert!(matches.next().unwrap().is_ok());
+        assert!(file.get(&format!("/slide[1]/{kind}[1]")).is_err());
+    }
+}
+
+#[test]
 fn a_powerpoint_clip_keeps_its_click_sequence() {
     let file = data("poi/test-data/slideshow/EmbeddedVideo.pptx");
     assert_eq!(values(&file, VIDEO)[..3], some(["80", "", ""]));
@@ -344,6 +373,129 @@ fn each_of_many_clips_reads_its_own_playback() {
         assert_eq!(prop(node, "volume").as_deref(), Some(volume));
         for key in ["autoPlay", "loop"] {
             assert_eq!(prop(node, key).as_deref() == Some("true"), i % 2 == 0);
+        }
+    }
+}
+
+#[test]
+fn a_picture_describes_the_poster_and_media_describes_the_clip() {
+    let deck = with_video(&[])
+        .add("/slide[1]", media("audio", MP3, &[]))
+        .unwrap()
+        .file;
+    for file in [deck.clone(), open_bytes(deck.to_bytes().unwrap()).unwrap()] {
+        for (path, kind, content, size) in [
+            ("/slide[1]/picture[1]", "video", "image/png", "70"),
+            ("/slide[1]/image[2]", "audio", "image/png", "70"),
+            (VIDEO, "video", "video/mp4", "24"),
+            ("/slide[1]/audio[1]", "audio", "audio/mpeg", "10"),
+            ("/slide[1]/media[2]", "audio", "audio/mpeg", "10"),
+        ] {
+            assert_eq!(
+                ["mediaType", "contentType", "fileSize", "relId"]
+                    .map(|key| value(&file, path, key)),
+                some([kind, content, size, ""]),
+                "{path}"
+            );
+        }
+        for query in [
+            "picture[mediaType=video]",
+            "video[fileSize=24]",
+            "audio[contentType='audio/mpeg']",
+        ] {
+            assert_eq!(
+                file.query(query)
+                    .unwrap()
+                    .collect::<litchi_ops::Result<Vec<_>>>()
+                    .unwrap()
+                    .len(),
+                1,
+                "{query}"
+            );
+        }
+    }
+}
+
+#[test]
+fn powerpoint_video_size_is_the_uncompressed_part_length() {
+    let file = data("poi/test-data/slideshow/EmbeddedVideo.pptx");
+    assert_eq!(value(&file, VIDEO, "fileSize").as_deref(), Some("101799"));
+    assert_eq!(
+        value(&file, "/slide[1]/picture[1]", "fileSize").as_deref(),
+        Some("65215")
+    );
+}
+
+#[test]
+fn master_pictures_use_the_masters_relationships() {
+    let file = data("microsoft-office/powerpoint/powerpoint-master-motion.pptx");
+    let picture = "/slidemaster[1]/picture[1]";
+    assert_eq!(value(&file, picture, "fileSize").as_deref(), Some("56393"));
+}
+
+#[test]
+fn a_powerpoint_svg_can_be_the_only_embedded_image() {
+    let file = data("microsoft-office/powerpoint/powerpoint-modern-media.pptx");
+    let picture = "/slide[5]/picture[1]";
+    assert_eq!(
+        value(&file, picture, "contentType").as_deref(),
+        Some("image/svg+xml")
+    );
+    assert_eq!(value(&file, picture, "fileSize").as_deref(), Some("418"));
+}
+
+#[test]
+fn external_media_does_not_borrow_the_posters_type_or_size() {
+    let file = data("poi/test-data/slideshow/EmbeddedVideo.pptx");
+    let bytes = file.to_bytes().unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let slide = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    let links = package.get_part_mut(&slide).unwrap().rels_mut();
+    for id in ["rId1", "rId2"] {
+        let original = links.remove(id).unwrap();
+        links.add_relationship(
+            original.reltype().into(),
+            "https://example.test/clip.mp4".into(),
+            id.into(),
+            true,
+        );
+    }
+    let mut out = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut out)).unwrap();
+    let file = open_bytes(out).unwrap();
+    assert_eq!(value(&file, VIDEO, "mediaType").as_deref(), Some("video"));
+    assert_eq!(value(&file, VIDEO, "contentType"), None);
+    assert_eq!(value(&file, VIDEO, "fileSize"), None);
+}
+
+#[test]
+fn a_read_only_picture_detail_warns_under_its_original_spelling() {
+    let file = with_video(&[]);
+    let path = "/slide[1]/picture[1]";
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(Props::from_wire([("FiLeSize", "100"), ("alt", "Poster")]));
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let saved = file.apply_with(&item, &options).unwrap();
+    assert_eq!(saved.value().warnings[0].property_wire(), Some("FiLeSize"));
+    assert_eq!(value(saved.file(), path, "alt").as_deref(), Some("Poster"));
+}
+
+#[test]
+fn clip_details_are_read_only_on_all_media_paths() {
+    let file = with_video(&[])
+        .add("/slide[1]", media("audio", MP3, &[]))
+        .unwrap()
+        .file;
+    for path in [VIDEO, "/slide[1]/audio[1]", "/slide[1]/media[1]"] {
+        for key in ["FiLeSize", "contentType", "mediaType"] {
+            let error = set(&file, path, &[(key, "1")]).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some(key));
+            assert_eq!(
+                error.message(),
+                "the property is not writable by this operation"
+            );
         }
     }
 }

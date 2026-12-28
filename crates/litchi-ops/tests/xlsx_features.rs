@@ -169,8 +169,10 @@ fn note_fonts_and_rich_runs() {
             Some("Alice: check")
         );
         let runs = get("/Sheet1/comment[2]", "runs").unwrap();
-        // JSON object ordering depends on serde_json's feature set; the
-        // stored text and formatting values are the public contract.
+        assert!(
+            runs.starts_with(r##"[{"bold":true,"color":"#0000FF","##),
+            "{runs}"
+        );
         let runs: serde_json::Value = serde_json::from_str(&runs).unwrap();
         assert_eq!(runs.as_array().unwrap().len(), 2);
         assert_eq!(runs[0]["text"], "Alice:");
@@ -467,6 +469,7 @@ fn conditional_formats_of_every_kind() {
     for eager in [false, true] {
         let file = reopen(&file, eager);
         assert_eq!(file.query("cf").unwrap().count(), rules.len() + 1);
+        data_bars::check_rule_replay(&file, rules.len() + 1);
         assert_eq!(
             prop(&file, "/Sheet1/cf[1]", "type").as_deref(),
             Some("cellIs")

@@ -1,0 +1,240 @@
+//! Check the cost of the scalar replay, including the best-effort grouping.
+use super::{BatchItem, Key, Out, Props, SemanticLimits, history, trial};
+use crate::{BatchMode, File, create, open_bytes};
+use litchi_core::FileFormat;
+use std::io::{Cursor, Read as _, Write as _};
+
+fn workbook(count: usize, columns: usize, style: fn(usize, usize) -> bool, links: usize) -> File {
+    use std::fmt::Write as _;
+    let mut body = String::from("<sheetData>");
+    for row in 1..=count / columns {
+        write!(body, r#"<row r="{row}">"#).unwrap();
+        for col in 0..columns {
+            let attribute = if style(row, col) { r#" s="1""# } else { "" };
+            let letter = (b'A' + col as u8) as char;
+            // The mixed ten-column grid alternates strings and numbers.
+            if columns == 10 && col % 2 == 0 {
+                write!(body, r#"<c r="{letter}{row}"{attribute} t="inlineStr"><is><t>hello world</t></is></c>"#).unwrap();
+                continue;
+            }
+            let value = if columns == 1 { row } else { row * col };
+            write!(
+                body,
+                r#"<c r="{letter}{row}"{attribute}><v>{value}</v></c>"#
+            )
+            .unwrap();
+        }
+        body.push_str("</row>");
+    }
+    body.push_str("</sheetData>");
+    if links > 0 {
+        body.push_str("<hyperlinks>");
+        for i in 1..=links {
+            write!(body, r#"<hyperlink ref="A{i}" location="Sheet1!B{i}"/>"#).unwrap();
+        }
+        body.push_str("</hyperlinks>");
+    }
+    let bytes = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    let mut src = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut dst = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..src.len() {
+        let mut part = src.by_index(i).unwrap();
+        let mut xml = String::new();
+        part.read_to_string(&mut xml).unwrap();
+        let name = part.name().unwrap();
+        match name.as_ref() {
+            "xl/styles.xml" => {
+                let xf = r#"<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#;
+                xml = xml
+                    .replace(r#"<cellXfs count="1">"#, r#"<cellXfs count="2">"#)
+                    .replace("</cellXfs>", &format!("{xf}</cellXfs>"));
+            },
+            "xl/worksheets/sheet1.xml" => xml = xml.replace("<sheetData/>", &body),
+            _ => {},
+        }
+        dst.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        dst.write_all(xml.as_bytes()).unwrap();
+    }
+    open_bytes(dst.finish().unwrap().into_inner()).unwrap()
+}
+
+#[test]
+fn formatted_grid_does_not_run_a_trial() {
+    for (source, commands) in [
+        (workbook(1600, 8, |_, _| true, 0), 1602),
+        (workbook(1600, 10, |_, col| col % 3 == 0, 0), 1602),
+        (workbook(1600, 10, |_, col| col % 3 == 0, 1), 1603),
+        (workbook(2400, 8, |row, col| row == 1 || col == 0, 0), 2402),
+    ] {
+        trial::REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        assert_eq!(dump.items().len(), commands);
+        assert_eq!(trial::REPLAYS.get(), 0);
+    }
+}
+
+#[test]
+fn hyperlink_grid_does_not_run_a_trial() {
+    let source = workbook(4000, 1, |_, _| false, 300);
+    trial::REPLAYS.set(0);
+    let dump = source.dump().unwrap();
+    assert_eq!(dump.items().len(), 4302);
+    assert_eq!(trial::REPLAYS.get(), 0);
+}
+
+fn check_charge(items: &[BatchItem<'static>], tight: bool) {
+    let bound = history::estimate(items);
+    let blank = create(FileFormat::Xlsx).unwrap();
+    for (mode, estimate) in [
+        (BatchMode::Atomic, bound.atomic),
+        (BatchMode::BestEffort, bound.best),
+    ] {
+        let commit = blank.batch(items, mode).unwrap();
+        let actual = commit.diagnostics().snapshot_bytes();
+        assert!(estimate >= actual, "{mode:?} {estimate} < {actual}");
+        if tight {
+            assert!(
+                estimate <= 2 * actual,
+                "{mode:?} {estimate} > twice {actual}"
+            );
+        }
+    }
+}
+
+#[test]
+fn history_covers_the_native_patches_and_endpoints() {
+    for name in [
+        "date1904-breaks",
+        "interaction-print",
+        "conditional-drawings",
+        "formula-owners",
+    ] {
+        let path = format!(
+            "{}/../../test-data/microsoft-office/excel/excel-{name}.xlsx",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let file = open_bytes(std::fs::read(path).unwrap()).unwrap();
+        check_charge(file.dump().unwrap().items(), false);
+    }
+    // Exercise each grouping boundary without making the ordinary test
+    // suite replay hundreds of megabytes of history for each layout.
+    for file in [
+        workbook(200, 8, |_, _| true, 0),
+        workbook(200, 10, |_, col| col % 3 == 0, 0),
+        workbook(200, 8, |row, col| row == 1 || col == 0, 0),
+        workbook(200, 1, |_, _| false, 40),
+    ] {
+        check_charge(file.dump().unwrap().items(), true);
+    }
+    for axis in ["col", "row"] {
+        let mut out = Out::new(FileFormat::Xlsx);
+        for n in 1..=50 {
+            let key = if axis == "row" { "height" } else { "width" };
+            out.set(
+                &format!("/sheet[1]/{axis}[{n}]"),
+                Props::new().with(Key::wire(key), 12 + n % 3),
+            );
+        }
+        check_charge(&out.items, true);
+    }
+}
+
+#[test]
+fn only_modes_over_the_limit_are_tried() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    out.set("/sheet[1]/A1", Props::new().with(Key::wire("value"), 1));
+    let limit = SemanticLimits::default().max_snapshot_bytes();
+    for (atomic, best, trials) in [
+        (limit, limit, 0),
+        (limit + 1, limit, 1),
+        (limit, limit + 1, 1),
+        (limit + 1, limit + 1, 2),
+    ] {
+        trial::REPLAYS.set(0);
+        let bound = history::Bound {
+            atomic,
+            best,
+            publication: false,
+        };
+        assert!(bound.check(&out) == Some(trial::Modes::Both));
+        assert_eq!(trial::REPLAYS.get(), trials);
+    }
+}
+
+#[test]
+fn rows_after_their_cells_cannot_share_the_preceding_edit() {
+    for gap in [1, 2, 31, 32, 33] {
+        let mut out = Out::new(FileFormat::Xlsx);
+        for row in 1..=8 {
+            for column in 0..gap {
+                let at = litchi_sheet::Column::new(column).unwrap().a1();
+                out.set(
+                    &format!("/sheet[1]/{at}{row}"),
+                    Props::new().with(Key::wire("value"), 123),
+                );
+            }
+            out.set(
+                &format!("/sheet[1]/row[{row}]"),
+                Props::new().with(Key::wire("height"), 22),
+            );
+        }
+        check_charge(&out.items, false);
+    }
+}
+
+#[test]
+fn a_theme_does_not_force_a_full_scalar_grid_into_blocks() {
+    let limit = SemanticLimits::default().max_operations();
+    for cells in [limit - 2, limit - 1] {
+        let source = workbook(cells, 1, |_, _| false, 0)
+            .set(
+                "/",
+                Props::new().with(Key::wire("theme.color.accent1"), "#123456"),
+            )
+            .unwrap();
+        trial::REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        assert_eq!(dump.items().len(), limit);
+        assert_eq!(trial::REPLAYS.get(), 0);
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.to_string().contains("XLSX theme")),
+            cells == limit - 1
+        );
+    }
+}
+
+#[test]
+fn a_chart_on_a_formatted_grid_does_not_run_a_trial() {
+    for cells in [8, 1600] {
+        let file = workbook(cells, 8, |_, _| true, 0)
+            .add(
+                "/Sheet1",
+                crate::NewNode::wire("chart")
+                    .prop(Key::wire("chartType"), "funnel")
+                    .prop(Key::wire("data"), "A:3,2,1"),
+            )
+            .unwrap()
+            .file;
+        trial::REPLAYS.set(0);
+        let dump = file.dump().unwrap();
+        assert_eq!(dump.items().len(), cells + 3);
+        assert_eq!(dump.items().last().unwrap().kind.as_deref(), Some("chart"));
+        assert_eq!(trial::REPLAYS.get(), 0);
+    }
+}
+
+#[test]
+fn chart_history_includes_companion_parts_in_later_endpoints() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    for _ in 0..30 {
+        out.add(
+            "/sheet[1]",
+            crate::ElementKind::Chart,
+            Props::from_wire([("chartType", "funnel"), ("data", "A:3,2,1")]),
+        );
+    }
+    check_charge(&out.items, false);
+}

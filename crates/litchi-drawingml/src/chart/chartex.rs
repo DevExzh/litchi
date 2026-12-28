@@ -31,7 +31,9 @@
 //! # Ok::<(), litchi_drawingml::Error>(())
 //! ```
 
+mod area;
 mod formatting;
+pub use area::Settings;
 pub use formatting::TextSettings;
 
 use std::fmt::{self, Write as _};
@@ -261,7 +263,13 @@ fn write_data(xml: &mut BoundedXml, spec: &Spec, index: usize, series: &Series) 
         write_level_text(xml, spec.categories());
         xml.push_str("</cx:strDim>");
     }
-    xml.push_str(r#"<cx:numDim type="val">"#);
+    xml.push_str(
+        if matches!(spec.variant().kind, Kind::Treemap | Kind::Sunburst) {
+            r#"<cx:numDim type="size">"#
+        } else {
+            r#"<cx:numDim type="val">"#
+        },
+    );
     if let Some(formula) = spec.reference(index + 1, 1, series.values.len()) {
         let _ = write!(xml, "<cx:f>{}</cx:f>", Escaped(&formula));
     }
@@ -509,6 +517,9 @@ pub(crate) fn write_with_limits(
         formatting::title(&mut xml, spec, true, title);
     }
     xml.push_str("<cx:plotArea><cx:plotAreaRegion>");
+    if let Some(settings) = spec.extended_settings() {
+        area::write_plot(&mut xml, &settings.plot)?;
+    }
     for (index, series) in spec.series().iter().enumerate() {
         write_series(&mut xml, spec, index, series);
     }
@@ -535,7 +546,11 @@ pub(crate) fn write_with_limits(
             u8::from(spec.appearance().legend_overlay.unwrap_or(false))
         );
     }
-    xml.push_str("</cx:chart></cx:chartSpace>");
+    xml.push_str("</cx:chart>");
+    if let Some(settings) = spec.extended_settings() {
+        area::write(&mut xml, &settings.chart)?;
+    }
+    xml.push_str("</cx:chartSpace>");
     xml.finish()
 }
 
@@ -1188,7 +1203,7 @@ fn read_data(node: &Node, limits: Limits, total_points: &mut usize) -> Result<Da
     }
     if let Some(dimension) = node
         .all("numDim")
-        .find(|dimension| dimension.attribute("type") == Some("val"))
+        .find(|dimension| matches!(dimension.attribute("type"), Some("val" | "size")))
     {
         data.value_formula = dimension.child("f").map(|f| f.text.clone());
         if let Some(level) = dimension.child("lvl") {
@@ -1355,6 +1370,7 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
         spec = spec.with_title(title);
     }
     formatting::read(&mut spec, chart, plot_area);
+    area::read(&mut spec, &root, region);
     let data_of = |node: &Node| {
         let id = node
             .child("dataId")

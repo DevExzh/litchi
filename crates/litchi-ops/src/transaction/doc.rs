@@ -8,6 +8,55 @@ pub(crate) type Report<'a> =
     dyn FnMut(bool, Option<crate::path::Path<'static>>, Vec<crate::Error>) + 'a;
 
 impl Edit {
+    /// Fold a run of paragraph appends into the charge for its two
+    /// boundary patches. The isolated run can retry from its original
+    /// compound file if the ordinary saves exhaust the history budget.
+    pub(crate) fn doc_history(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        let start = self.snapshot_bytes;
+        self.isolated(|edit| {
+            run(edit)?;
+            if let Some(last) = &edit.steps.last
+                && let super::Leaf::Ends(pair) = &last.leaf
+                && let super::Leaf::Doc(first) = &pair.0
+                && let crate::format::doc::StepPatch::Primary(first) = first.as_ref()
+            {
+                edit.snapshot_bytes = start
+                    .saturating_add(crate::format::doc::patch_snapshot_bytes(first))
+                    .saturating_add(last.snapshot_bytes);
+                edit.steps.count = 1;
+            }
+            Ok(())
+        })
+        .map(|_| ())
+    }
+
+    /// Each replay setting already has its own rollback point. Fold its
+    /// charge as we go, without retaining the parsed document at the start
+    /// of the group. Steps keeps the original and latest endpoints for undo.
+    pub(crate) fn doc_replay_formatting(
+        &mut self,
+        items: &[BatchItem<'_>],
+        mut apply: impl FnMut(&mut Self, &BatchItem<'_>) -> crate::Result<()>,
+    ) -> crate::Result<()> {
+        let start = self.steps.count;
+        let mut first = None;
+        for item in items {
+            apply(self, item)?;
+            if self.steps.count == start + 1 {
+                first.get_or_insert(self.snapshot_bytes);
+            } else if let Some(first) = first
+                && let Some(last) = &self.steps.last
+            {
+                self.snapshot_bytes = first.saturating_add(last.snapshot_bytes);
+                self.steps.count = start + 1;
+            }
+        }
+        Ok(())
+    }
+
     /// Return the successfully staged prefix, or None to retry a failed
     /// publication with the ordinary item-by-item dispatcher.
     pub(crate) fn doc_settings(

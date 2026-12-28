@@ -3284,6 +3284,24 @@
           "set": true,
           "get": true
         },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "src": {
           "type": "string",
           "constraint": {
@@ -3292,13 +3310,6 @@
           "add": true,
           "set": true,
           "get": false
-        }
-      },
-      "propertyGaps": {
-        "mediaType": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "a picture node does not report its media kind; read /slide[N]/video[N] or audio[N]"
         }
       },
       "predicates": {
@@ -4279,6 +4290,7 @@
     {
       "format": "pptx",
       "element": "chart",
+      "note": "Waterfall, funnel, boxWhisker, histogram, pareto, treemap and sunburst support chartFill, plotFill, chartborder, plotborder and title font, size, color and bold. Border readback applies to these extended charts. Other chart settings depend on the family and available axes.",
       "parent": [
         "slide",
         "group",
@@ -4973,13 +4985,13 @@
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "plotborder": {
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         },
         "roundedCorners": {
           "type": "bool",
@@ -7679,6 +7691,24 @@
           "set": true,
           "get": true
         },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "src": {
           "type": "string",
           "constraint": {
@@ -7848,6 +7878,24 @@
           "set": true,
           "get": true
         },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "src": {
           "type": "string",
           "constraint": {
@@ -8015,6 +8063,24 @@
           "type": "bool",
           "add": true,
           "set": true,
+          "get": true
+        },
+        "mediaType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
           "get": true
         },
         "src": {

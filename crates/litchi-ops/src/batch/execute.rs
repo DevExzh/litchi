@@ -1,4 +1,8 @@
 //! Strict command admission over the shared immutable coordinator.
+#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf"))]
+mod best_effort;
+#[cfg(any(feature = "doc", feature = "pptx", feature = "rtf"))]
+mod buffer;
 #[cfg(feature = "odp")]
 mod odp;
 #[cfg(feature = "ods")]
@@ -274,6 +278,9 @@ impl File {
     /// group. If the whole group fails at a known item, the coordinator
     /// retries the preceding items together and dispatches that item alone.
     /// A second failure or a group limit resumes ordinary execution.
+    /// Best effort also groups DOC body paragraph commands and direct
+    /// PPTX shape edits. A refused publication retries shorter groups in
+    /// order, so later paths see only successful edits.
     /// PPTX batches group distinct direct shape text and geometry sets.
     /// Repeated shapes and selectors close the group.
     /// RTF dump replay groups consecutive additions. Best effort keeps
@@ -396,6 +403,14 @@ impl File {
     }
 }
 
+fn report_changes(edit: &mut Edit, results: &mut [ItemResult]) {
+    for (index, changed) in edit.take_reported() {
+        if let Some(ItemResult::Applied(applied)) = results.get_mut(index) {
+            applied.changed = changed;
+        }
+    }
+}
+
 /// The verb of a batch item: its `command` string, classified once per item
 /// (ASCII case-insensitively, without trimming).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -415,6 +430,12 @@ pub(super) enum Verb {
 impl Verb {
     fn for_file(file: &File, item: &BatchItem<'_>) -> Self {
         match Self::of(item) {
+            #[cfg(feature = "xlsx")]
+            Self::Import
+                if matches!(file, File::Xlsx(_)) && item.kind.as_deref() == Some("cells") =>
+            {
+                Self::Import
+            },
             Self::Import if file.format() != Some(FileFormat::Numbers) => Self::ReadOnly,
             verb => verb,
         }
@@ -465,6 +486,15 @@ pub enum BatchOp<'a> {
     /// A v2 DOC replay declaration with a base64-encoded font table.
     #[cfg(feature = "doc")]
     DocFonts(&'a str),
+    /// Import a sparse XLSX worksheet block. Property names start with
+    /// the address, for example `A1.value` or `B1.font.bold`.
+    #[cfg(feature = "xlsx")]
+    ImportCells {
+        /// Target worksheet.
+        path: PathArg<'a>,
+        /// Cell assignments grouped by address.
+        props: &'a Props<'a>,
+    },
     /// Import inline CSV at a Numbers table or cell with default inference.
     #[cfg(feature = "numbers")]
     Import {
@@ -513,6 +543,8 @@ impl fmt::Debug for BatchOp<'_> {
         // Paths and values are authored input; name only the operation.
         let name = match self {
             Self::DumpVersion => "DumpVersion",
+            #[cfg(feature = "xlsx")]
+            Self::ImportCells { .. } => "ImportCells",
             #[cfg(feature = "doc")]
             Self::DocFonts(_) => "DocFonts",
             #[cfg(feature = "numbers")]
@@ -545,6 +577,8 @@ impl Edit {
     pub fn apply(&mut self, op: BatchOp<'_>) -> Result<Option<Path<'static>>> {
         match op {
             BatchOp::DumpVersion => {},
+            #[cfg(feature = "xlsx")]
+            BatchOp::ImportCells { path, props } => self.import_xlsx_cells(path, props)?,
             #[cfg(feature = "doc")]
             BatchOp::DocFonts(data) => self.initialize_doc_fonts(data)?,
             #[cfg(feature = "numbers")]
@@ -690,6 +724,17 @@ pub(super) fn admit<'a>(
             Ok(BatchOp::Swap {
                 first: PathArg::parse(first)?,
                 second: PathArg::parse(second)?,
+            })
+        },
+        #[cfg(feature = "xlsx")]
+        Verb::Import if item.kind.as_deref() == Some("cells") => {
+            fields(item, &["path", "type", "props"])?;
+            Ok(BatchOp::ImportCells {
+                path: PathArg::parse(required(item.path.as_deref(), "import requires path")?)?,
+                props: item
+                    .props
+                    .as_ref()
+                    .ok_or_else(|| missing("import requires cell properties"))?,
             })
         },
         #[cfg(feature = "numbers")]

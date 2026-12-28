@@ -116,7 +116,7 @@ struct OwnerFrame {
 
 #[derive(Debug)]
 struct Profile {
-    namespaces: Vec<(String, String)>,
+    namespaces: HashMap<String, String>,
     pml: String,
     dml: String,
     relationship: String,
@@ -206,15 +206,8 @@ pub(crate) fn read_owner(xml: &[u8]) -> Result<Owner> {
                 if is_dml_namespace(&namespace) && dml_namespace.is_none() {
                     dml_namespace = Some(namespace.clone());
                 }
-                if relationship_namespace.is_none()
-                    && namespaces
-                        .values()
-                        .any(|value| value == REL || value == REL_STRICT)
-                {
-                    relationship_namespace = namespaces
-                        .values()
-                        .find(|value| **value == REL || **value == REL_STRICT)
-                        .cloned();
+                if relationship_namespace.is_none() {
+                    relationship_namespace = relationship_binding(&namespaces);
                 }
                 let inherited = if kind == FrameKind::Alternate && parent == Some(FrameKind::Owner)
                 {
@@ -274,15 +267,8 @@ pub(crate) fn read_owner(xml: &[u8]) -> Result<Owner> {
                 if is_dml_namespace(&namespace) && dml_namespace.is_none() {
                     dml_namespace = Some(namespace.clone());
                 }
-                if relationship_namespace.is_none()
-                    && namespaces
-                        .values()
-                        .any(|value| value == REL || value == REL_STRICT)
-                {
-                    relationship_namespace = namespaces
-                        .values()
-                        .find(|value| **value == REL || **value == REL_STRICT)
-                        .cloned();
+                if relationship_namespace.is_none() {
+                    relationship_namespace = relationship_binding(&namespaces);
                 }
                 if kind == FrameKind::Alternate && parent == Some(FrameKind::Owner) {
                     return Err(Error::Invalid(
@@ -367,7 +353,7 @@ pub(crate) fn read_owner(xml: &[u8]) -> Result<Owner> {
     let insert_owner = insert_owner
         .ok_or_else(|| Error::Invalid("zoom owner has no PresentationML spTree or grpSp".into()))?;
     let profile = Profile {
-        namespaces: all_namespaces.into_iter().collect(),
+        namespaces: all_namespaces,
         pml: pml_namespace.unwrap_or_else(|| PML.to_owned()),
         dml: dml_namespace.unwrap_or_else(|| DML.to_owned()),
         relationship: relationship_namespace.unwrap_or_else(|| REL.to_owned()),
@@ -385,6 +371,15 @@ pub(crate) fn read_owner(xml: &[u8]) -> Result<Owner> {
         dml_namespace: profile.dml,
         relationship_namespace: profile.relationship,
     })
+}
+
+fn relationship_binding(namespaces: &HashMap<String, String>) -> Option<String> {
+    // Zoom output uses the r prefix. Prefer its binding when both dialects occur.
+    namespaces
+        .iter()
+        .filter(|(_, uri)| *uri == REL || *uri == REL_STRICT)
+        .min_by_key(|(prefix, _)| (prefix.as_str() != "r", *prefix))
+        .map(|(_, uri)| uri.clone())
 }
 
 fn classify_owner_frame(namespace: &str, local: &str, parent: Option<FrameKind>) -> FrameKind {
@@ -1492,18 +1487,14 @@ fn validate_unknown<'a>(values: impl Iterator<Item = &'a Vec<u8>>) -> Result<()>
 pub(crate) fn write_zoom(value: &Zoom, owner: &Owner) -> Result<Vec<u8>> {
     validate_zoom(value)?;
     let profile = Profile {
-        namespaces: owner
-            .namespaces
-            .iter()
-            .map(|(prefix, uri)| (prefix.clone(), uri.clone()))
-            .collect(),
+        namespaces: owner.namespaces.clone(),
         pml: owner.pml_namespace.clone(),
         dml: owner.dml_namespace.clone(),
         relationship: owner.relationship_namespace.clone(),
     };
     let mut xml = String::with_capacity(4096);
     xml.push_str("<mc:AlternateContent");
-    write_namespace_profile(&mut xml, &profile)?;
+    write_namespace_profile(&mut xml, profile)?;
     xml.push('>');
     match value {
         Zoom::Section(value) => {
@@ -1669,17 +1660,13 @@ fn write_unknown_choices(xml: &mut String, values: &[Vec<u8>]) -> Result<()> {
     Ok(())
 }
 
-fn write_namespace_profile(xml: &mut String, profile: &Profile) -> Result<()> {
-    let mut namespaces = profile
-        .namespaces
-        .iter()
-        .filter(|(prefix, _)| prefix != "xml" && prefix != "xmlns" && prefix != "z")
-        .cloned()
-        .collect::<HashMap<_, _>>();
+fn write_namespace_profile(xml: &mut String, profile: Profile) -> Result<()> {
+    let mut namespaces = profile.namespaces;
+    namespaces.retain(|prefix, _| !matches!(prefix.as_str(), "xml" | "xmlns" | "z"));
     namespaces.insert("mc".into(), MC.into());
-    namespaces.insert("p".into(), profile.pml.clone());
-    namespaces.insert("a".into(), profile.dml.clone());
-    namespaces.insert("r".into(), profile.relationship.clone());
+    namespaces.insert("p".into(), profile.pml);
+    namespaces.insert("a".into(), profile.dml);
+    namespaces.insert("r".into(), profile.relationship);
     namespaces.insert("p166".into(), MAIN.into());
     namespaces.insert("psez".into(), SECTION_NS.into());
     namespaces.insert("pslz".into(), SLIDE_NS.into());
