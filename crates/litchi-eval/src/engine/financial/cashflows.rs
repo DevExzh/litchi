@@ -432,15 +432,19 @@ pub(crate) fn eval_xnpv(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
     let mut dates = Vec::new();
 
     for v in values_range.values {
-        if let Some(n) = to_number(&v) {
-            cash_flows.push(n);
-        } else {
-            cash_flows.push(0.0);
+        match v {
+            CellValue::Error(_) => return Ok(v),
+            CellValue::String(_) => return Ok(CellValue::Error("#VALUE!".into())),
+            _ => cash_flows.push(to_number(&v).unwrap_or(0.0)),
         }
     }
 
     for v in dates_range.values {
         if let Some(n) = to_number(&v) {
+            let n = n.trunc();
+            if dates.first().is_some_and(|first| n < *first) {
+                return Ok(CellValue::Error("#NUM!".into()));
+            }
             dates.push(n);
         } else {
             return Ok(CellValue::Error(
@@ -839,8 +843,7 @@ pub(crate) fn eval_mirr(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) ->
         if matches!(value, CellValue::Error(_)) {
             return Ok(value);
         }
-        let Some(rate) = crate::engine::bin_op::arithmetic(&value, ctx.is_1904_date_system())
-        else {
+        let Some(rate) = crate::engine::bin_op::arithmetic(&value, ctx.into())? else {
             return Ok(CellValue::Error("#VALUE!".into()));
         };
         *slot = rate;
@@ -892,20 +895,21 @@ pub(crate) fn eval_fvschedule(
         ));
     }
 
-    let principal = match number_arg(ctx, current_sheet, &args[0])? {
-        Some(v) => v,
-        None => return Ok(CellValue::Error("#VALUE!".to_string())),
-    };
-
-    let mut result = principal;
-    for_each_value_in_expr(ctx, current_sheet, &args[1], |val| {
-        if let Some(rate) = to_number(val) {
-            result *= 1.0 + rate;
-        }
-        Ok(())
-    })?;
-
-    Ok(CellValue::Float(result))
+    let mut result = 0.0;
+    if let Some(error) = crate::engine::fill_numeric_inputs(
+        ctx,
+        current_sheet,
+        &args[..1],
+        std::slice::from_mut(&mut result),
+        false,
+    )? {
+        return Ok(error);
+    }
+    let error =
+        crate::engine::aggregate::sum::series_numbers(ctx, current_sheet, &args[1], |rate| {
+            result *= 1.0 + rate
+        })?;
+    Ok(error.unwrap_or(CellValue::Float(result)))
 }
 
 pub(crate) fn eval_dollarde(
