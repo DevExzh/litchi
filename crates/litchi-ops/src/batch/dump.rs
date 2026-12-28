@@ -334,6 +334,10 @@ impl File {
         if let Some(keep_anchors) = docx::publish(&mut out) {
             return self.dump_with(doc_styles, keep_anchors.then_some(0));
         }
+        #[cfg(feature = "docx")]
+        if let File::Docx(doc) = self {
+            docx::locale(&mut out, doc)?;
+        }
         Ok(Dump {
             items: out.items,
             warnings: out.warnings,

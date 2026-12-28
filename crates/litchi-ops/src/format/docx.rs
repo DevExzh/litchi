@@ -138,7 +138,7 @@ pub(crate) static FIELD_ALIASES: &[crate::registry::PropAlias] =
 pub(crate) const FORM_ALIASES: &[crate::registry::PropAlias] =
     &marks::write::forms::TABLE.prop_aliases();
 pub(crate) mod merge;
-mod metadata;
+pub(crate) mod metadata;
 mod nav;
 mod nested;
 mod node;

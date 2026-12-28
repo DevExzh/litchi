@@ -215,7 +215,7 @@ fn entries<'n>(node: &'n Node<'_>, runs: bool) -> Result<Format<'n>> {
                 .para_id()
                 .map(|id| format!("{:08X}", id.get())),
         },
-        Value::Run(run) => Props::Run(Box::new(run.direct_properties()?)),
+        Value::Run(run) => Props::Run(Box::new(run.properties_and_field_dirty()?)),
         Value::Hyperlink(link) => {
             // OfficeCLI reads the formatting of the first run that holds a
             // `w:t`.
@@ -343,7 +343,7 @@ fn entries<'n>(node: &'n Node<'_>, runs: bool) -> Result<Format<'n>> {
                     .as_ref()
                     .is_some_and(|mark| mark.invalid_properties().next().is_some())
         },
-        Props::Run(props) => props.invalid_properties().next().is_some(),
+        Props::Run(props) => props.0.invalid_properties().next().is_some(),
         Props::Hyperlink { first, .. } => first
             .as_ref()
             .is_some_and(|run| run.invalid_properties().next().is_some()),
@@ -448,7 +448,7 @@ pub(crate) enum Props<'a> {
         /// Validated native identifier, available only to raw query access.
         id: Option<String>,
     },
-    Run(Box<direct::Run>),
+    Run(Box<(direct::Run, Option<bool>)>),
     Hyperlink {
         link: &'a InlineHyperlink,
         /// The direct properties of the link's first run that holds text.
@@ -508,7 +508,8 @@ impl<'a> Props<'a> {
                 },
                 _ => paragraph_value(props, id.as_deref(), index),
             },
-            Self::Run(props) => run(props, index),
+            Self::Run(props) if index == R_DIRTY => props.1.map(NodeValue::Bool),
+            Self::Run(props) => run(&props.0, index),
             Self::Hyperlink { link, first } => hyperlink(link, first.as_deref(), index),
             Self::Table(table) => table_value(table, index),
             Self::Row(props) => row(props, index),
@@ -688,10 +689,12 @@ impl<'a> DocumentProps<'a> {
 }
 
 fn default_value<'a>(props: &DocumentProps<'_>, index: usize) -> Option<NodeValue<'a>> {
-    let name = DOCUMENT_PROPS
-        .get(index)?
-        .name
-        .strip_prefix("docDefaults.")?;
+    let key = DOCUMENT_PROPS.get(index)?.name;
+    let name = if key == "locale" {
+        key
+    } else {
+        key.strip_prefix("docDefaults.")?
+    };
     let defaults = props
         .defaults
         .get_or_init(|| {
@@ -709,6 +712,7 @@ fn default_value<'a>(props: &DocumentProps<'_>, index: usize) -> Option<NodeValu
     let p = &defaults.paragraph;
     // Unlike run.font.latin, the two Latin slots read independently even when equal.
     match name {
+        "locale" => run(r, R_LANG_LATIN),
         "font" => text_of(r.fonts.as_ref()?.ascii.as_ref()),
         "font.eastAsia" => run(r, R_FONT_EA),
         "font.hAnsi" => text_of(r.fonts.as_ref()?.h_ansi.as_ref()),
@@ -1032,6 +1036,7 @@ pub(super) fn paragraph_value<'a>(
 // Run
 // ---------------------------------------------------------------------------
 
+const R_DIRTY: usize = index_of(RUN_PROPS, "dirty");
 const R_FONT_LATIN: usize = index_of(RUN_PROPS, "font.latin");
 const R_FONT_ASCII: usize = index_of(RUN_PROPS, "font.ascii");
 const R_FONT_HANSI: usize = index_of(RUN_PROPS, "font.hAnsi");

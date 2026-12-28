@@ -30,9 +30,10 @@ enum Group {
 }
 
 fn group(key: &str) -> Group {
-    if key
-        .get(.."docDefaults.".len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("docDefaults."))
+    if key.eq_ignore_ascii_case("locale")
+        || key
+            .get(.."docDefaults.".len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("docDefaults."))
     {
         Group::Defaults
     } else if super::settings::lookup(key).is_some() {
@@ -153,8 +154,26 @@ impl Docx {
             .map(|catalog| catalog.document_defaults())
             .transpose()?
             .unwrap_or_default();
+        let mut locale = false;
         for (key, value) in props.iter() {
             let name = key.as_str();
+            if name.eq_ignore_ascii_case("locale") {
+                if locale {
+                    return Err(Error::new(
+                        Code::InvalidArgument,
+                        "assign the default language only once",
+                    )
+                    .with_property_wire(name));
+                }
+                locale = true;
+                if value.as_text().is_some_and(|s| !valid_locale(s)) {
+                    return Err(Error::new(
+                        Code::InvalidValue,
+                        "expected a language tag or hexadecimal language identifier",
+                    )
+                    .with_property_wire(name));
+                }
+            }
             let (_, entry) = DOCUMENT_REGISTRY.resolve(name).map_err(|error| {
                 error
                     .with_property_wire(name.to_owned())
@@ -291,5 +310,33 @@ fn native(error: litchi_docx::metadata::Error) -> Error {
             metadata::native_error(error, FileFormat::Docx)
         },
         error => Error::from(error),
+    }
+}
+
+pub(crate) fn valid_locale(text: &str) -> bool {
+    if text.len() == 4 && text.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return true;
+    }
+    let mut parts = text.split('-');
+    let first = parts.next().unwrap_or_default();
+    text.len() <= 255
+        && ((2..=8).contains(&first.len()) || (first.eq_ignore_ascii_case("x") && text.len() > 1))
+        && first.bytes().all(|c| c.is_ascii_alphabetic())
+        && parts.all(|p| (1..=8).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_alphanumeric()))
+}
+
+impl Docx {
+    pub(crate) fn dump_locale(&self) -> Result<Option<String>> {
+        let Some(styles) = super::parts::styles(self)? else {
+            return Ok(None);
+        };
+        if memchr::memmem::find(styles.xml(), b"lang").is_none() {
+            return Ok(None);
+        }
+        Ok(styles
+            .document_defaults()?
+            .run
+            .language
+            .and_then(|l| l.latin))
     }
 }

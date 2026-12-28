@@ -679,6 +679,7 @@ crate::registry::registry! {
     crate::registry::Entry::read(PropSpec::new("extended.totalTime", ValueType::Int)),
     // ECMA-376 §17.3.2.26 gives theme references precedence over explicit
     // faces. Editing explicit names leaves theme bindings intact.
+    default_property("locale", RUN_PROPS[index_of(RUN_PROPS, "lang.latin")], Setter::RunLanguageLatin),
     default_property("docDefaults.font", RUN_PROPS[index_of(RUN_PROPS, "font.latin")], Setter::RunFontLatin),
     default_property("docDefaults.font.eastAsia", RUN_PROPS[index_of(RUN_PROPS, "font.ea")], Setter::RunFontEastAsia),
     default_property("docDefaults.font.hAnsi", RUN_PROPS[index_of(RUN_PROPS, "font.hAnsi")], Setter::RunFontHAnsi),
@@ -983,6 +984,7 @@ crate::registry::registry! {
     writable("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty, true),
     writable("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty, true),
     write_only("text", ValueType::Text, Setter::RunText),
+    crate::registry::Entry::read(PropSpec::new("dirty", ValueType::Bool)),
     } aliases { "shd" => "shading" }
 }
 

@@ -757,3 +757,31 @@ fn long_quoted_runs_need_no_character_walk_until_the_xml_token_is_full() {
         assert!(check_run_size(&run));
     }
 }
+
+/// Add the language last, so an optional default never displaces body content.
+pub(super) fn locale(out: &mut Out, doc: &crate::format::docx::Docx) -> Result<()> {
+    let locale = match doc.dump_locale() {
+        Ok(None) => return Ok(()),
+        Ok(Some(locale)) => locale,
+        Err(e) if e.code() == Code::IoError => return Err(e),
+        Err(_) => {
+            warn(
+                out,
+                "dump skipped unreadable DOCX default language".to_owned(),
+            );
+            return Ok(());
+        },
+    };
+    let count = out.items.len();
+    if crate::format::docx::metadata::valid_locale(&locale)
+        && count < crate::transaction::SemanticLimits::default().max_operations()
+    {
+        out.set("/", crate::Props::new().with(Key::wire("locale"), locale));
+        if history::fits(&mut out.items, count, 64 * 1024, Selection::Independent) {
+            return Ok(());
+        }
+        out.items.truncate(count);
+    }
+    warn(out, "dump skipped the DOCX default language".to_owned());
+    Ok(())
+}
