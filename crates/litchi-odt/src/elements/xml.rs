@@ -19,6 +19,22 @@ pub(crate) const META_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns
 const MAX_INLINE_TEXT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SPACE_COUNT: usize = 1_000_000;
 
+/// Smallest unsupported local name, with namespace as the tie breaker.
+/// An empty namespace list checks all namespaces.
+pub(crate) fn unexpected_attribute<'a>(
+    attributes: &'a std::collections::HashMap<(String, String), String>,
+    allowed: &[(&str, &str)],
+    namespaces: &[&str],
+) -> Option<&'a (String, String)> {
+    attributes
+        .keys()
+        .filter(|(ns, name)| {
+            (namespaces.is_empty() || namespaces.contains(&ns.as_str()))
+                && !allowed.contains(&(ns.as_str(), name.as_str()))
+        })
+        .min_by_key(|(ns, name)| (name, ns))
+}
+
 pub(crate) fn is_bound(namespace: &ResolveResult<'_>, expected: &[u8]) -> bool {
     matches!(namespace, ResolveResult::Bound(Namespace(uri)) if *uri == expected)
 }

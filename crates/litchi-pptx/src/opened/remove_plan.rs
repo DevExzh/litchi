@@ -570,6 +570,7 @@ pub(crate) fn removal_layout_edge(
     relationships: &litchi_opc::Relationships,
 ) -> Result<&litchi_opc::Relationship> {
     let mut layout = None;
+    let mut invalid_jump = false;
     for relationship in relationships.iter() {
         if relationship.is_external() {
             continue;
@@ -588,13 +589,15 @@ pub(crate) fn removal_layout_edge(
             continue;
         }
         if crate::parts::is_relationship_type(relationship.reltype(), rt::SLIDE, "slide") {
-            if relationship.target_query().is_some() || relationship.target_fragment().is_some() {
-                return refusal(
-                    SlideRemovalRefusal::AmbiguousTopology,
-                    "a slide jump of the selected slide contains a query or fragment",
-                );
-            }
+            invalid_jump |=
+                relationship.target_query().is_some() || relationship.target_fragment().is_some();
         }
+    }
+    if invalid_jump {
+        return refusal(
+            SlideRemovalRefusal::AmbiguousTopology,
+            "a slide jump of the selected slide contains a query or fragment",
+        );
     }
     layout.map_or_else(
         || {

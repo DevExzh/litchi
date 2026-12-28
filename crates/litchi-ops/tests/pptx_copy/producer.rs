@@ -558,3 +558,100 @@ fn restricted_presentation_lists_name_the_cause() {
         assert!(error.message().contains(reason), "{error}");
     }
 }
+
+#[test]
+fn cross_deck_copy_compacts_the_destination_relationships() {
+    use litchi_pptx::{Package, builder::Builder};
+    let mut builder = Builder::new().unwrap();
+    builder.presentation().unwrap().add_slide().unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let source = Package::from_reader(bytes.as_slice()).unwrap();
+    let name = "ppt/_rels/presentation.xml.rels";
+    let renamed = open_bytes(bytes)
+        .unwrap()
+        .set(
+            "/slide[1]",
+            litchi_ops::Props::new().with(Key::wire("name"), "Destination"),
+        )
+        .unwrap();
+    let deck = rewrite(&renamed, name, |links| {
+        links.replace("</Relationships>", "<!--retain--></Relationships>")
+    });
+    let opc =
+        litchi_opc::OpcPackage::from_bytes(&deck.to_bytes().unwrap(), Default::default()).unwrap();
+    let input = litchi_opc::PackageWriter::to_bytes(&opc).unwrap();
+    let destination = Package::from_reader(input.as_slice()).unwrap();
+    let plan = destination
+        .opened_presentation()
+        .unwrap()
+        .plan_cross_slide_copy(&source.opened_presentation().unwrap(), 0, 0, 1)
+        .unwrap();
+    let copied = destination
+        .apply_cross_slide_copy(&source, plan.patch())
+        .unwrap();
+    let after = open_bytes(copied.package().to_bytes().unwrap()).unwrap();
+    let links = member(&after, name);
+    assert!(!links.contains("<!--retain-->"));
+    assert_eq!(links.matches("Target=\"slides/").count(), 2);
+    let restored = copied
+        .package()
+        .apply_cross_slide_copy(&source, &plan.patch().inverse())
+        .unwrap();
+    assert!(restored.package().to_bytes().unwrap() == input);
+}
+
+#[test]
+fn copy_names_the_first_missing_dependency_by_relationship_id() {
+    let source = rewrite(&super::deck(), "ppt/slides/_rels/slide1.xml.rels", |xml| {
+        let edge = |id, name| {
+            format!(
+                r#"<Relationship Id="rId{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/absent{name}.xml"/>"#
+            )
+        };
+        xml.replace(
+            "</Relationships>",
+            &format!("{}{}</Relationships>", edge(111, "A"), edge(109, "Z")),
+        )
+    });
+    let bytes = source.to_bytes().unwrap();
+    for _ in 0..24 {
+        let file = open_bytes(bytes.clone()).unwrap();
+        for named in [false, true] {
+            let mut copy = NewNode::copy_from("/slide[1]");
+            if named {
+                copy = copy.prop(Key::wire("name"), "Review");
+            }
+            let err = file.add("/", copy).unwrap_err();
+            assert!(
+                err.message().contains("absentZ.xml"),
+                "{err} {}",
+                err.message()
+            );
+        }
+        let items = super::commands(r#"[{"command":"add","parent":"/","from":"/slide[1]"}]"#);
+        let err = file.batch(items, super::BatchMode::Atomic).unwrap_err();
+        assert!(err.message().contains("absentZ.xml"), "{}", err.message());
+    }
+}
+
+#[test]
+fn source_copy_uses_the_first_layout_in_file_order() {
+    use litchi_core::OwnedSource;
+    let source = rewrite(&super::deck(), "ppt/slides/_rels/slide1.xml.rels", |xml| {
+        let extra = r#"<Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/absent.xml"/>"#;
+        xml.replace("</Relationships>", &format!("{extra}</Relationships>"))
+    });
+    let bytes = source.to_bytes().unwrap();
+    for _ in 0..16 {
+        let deck = litchi_pptx::source::Package::from_read_at(std::sync::Arc::new(
+            OwnedSource::new(bytes.clone()),
+        ))
+        .unwrap();
+        // The first link selects the registered layout. Publication must
+        // still report the dangling target of the second link.
+        assert!(matches!(
+            deck.copy_selected(0, 1, None, 64 << 20),
+            Err(litchi_pptx::Error::Opc(litchi_opc::OpcError::PartNotFound(name))) if name.contains("absent.xml")
+        ));
+    }
+}
