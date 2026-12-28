@@ -153,3 +153,17 @@ fn validation_definitions_use_the_table_namespace_even_under_a_rebinding() {
         }
     }
 }
+
+#[test]
+fn removing_a_validation_keeps_another_sheets_aliased_binding() {
+    let definition = r#"<table:content-validations><table:content-validation table:name="Shared" table:condition="of:cell-content-is-whole-number()"/></table:content-validations>"#;
+    let row = r#"<table:table-row><table:table-cell table:content-validation-name="Shared"/></table:table-row>"#;
+    let base = super::structure::input("", definition, row, "", "");
+    let xml = part(&base,"content.xml").replace("<table:table-row/>", &format!(r#"<table:table-row><t:table-cell xmlns:t="{TABLENS}" xmlns:table="urn:other" t:content-validation-name='Shared'/></table:table-row>"#));
+    let file = packed(&xml).must();
+    let result = file.remove("/S/dataValidation[1]").must();
+    assert_eq!(
+        super::prop(&result, "/Other/dataValidation[1]", "ref").as_deref(),
+        Some("A1")
+    );
+}

@@ -2306,9 +2306,14 @@ pub(crate) fn set_validation(
 }
 
 fn used_elsewhere(xml: &str, spans: &[Span], table: usize, name: &str) -> bool {
-    let needle = format!("table:content-validation-name=\"{}\"", escape_xml(name));
-    let table_span = &spans[table];
-    xml[..table_span.start].contains(&needle) || xml[table_span.end..].contains(&needle)
+    let owner = &spans[table];
+    spans.iter().enumerate().any(|(i, span)| {
+        (span.start < owner.start || span.start >= owner.end)
+            && span.namespace.as_deref() == Some(TABLE)
+            && matches!(span.local.as_str(), "table-cell" | "covered-table-cell")
+            && attributes::field(xml, spans, i, "table:content-validation-name")
+                .is_ok_and(|value| value.as_deref() == Some(name))
+    })
 }
 
 /// Remove the validation at `index` of a sheet: its bindings, and its
