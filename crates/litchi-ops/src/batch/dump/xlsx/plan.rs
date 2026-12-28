@@ -2,7 +2,7 @@
 //! original sequence, including the items rejected by the first trial.
 use super::{
     BatchItem, EXTENSION, HIDDEN, LINKED, Label, NAMES, Out, PREFIX, RULES, Sheets, TABLES,
-    USED_TABLES, blocks, extent, order, place, trial,
+    USED_TABLES, order, trial,
 };
 
 pub(super) struct Plan<'a> {
@@ -79,14 +79,7 @@ impl Plan<'_> {
                 super::unlabelled(item),
             )
         };
-        let count = if item.kind.as_deref() == Some("cells") {
-            blocks::count(item)
-        } else {
-            extent(item)
-        };
-        self.sheets
-            .skipped
-            .count_ranked(order, sheet, what, count, &|| place(item));
+        self.sheets.skipped.command(order, sheet, what, item);
     }
 }
 

@@ -2,7 +2,7 @@
 //! additional content, including empty strings and hidden names.
 use super::{
     BatchItem, EXTENSION, Key, LINKED, Label, NAMES, Out, PREFIX, RULES, SemanticLimits, Sheets,
-    TABLES, blocks, extent, fallback, order, place, sheet_number, trial,
+    TABLES, blocks, fallback, order, sheet_number, trial,
 };
 use litchi_sheet::Cell;
 use std::collections::{HashMap, HashSet};
@@ -184,6 +184,7 @@ pub(super) fn extend(
     let mut rules = Vec::new();
     let mut cells = Vec::new();
     let mut empty = Vec::new();
+    let mut anchored = HashSet::new();
     let mut kept = HashMap::new();
     let mut other = HashMap::new();
     for item in &core.items {
@@ -195,6 +196,9 @@ pub(super) fn extend(
                     .any(|(k, _)| matches!(k.as_str(), "value" | "formula" | "runs"))
             });
             kept.insert(at, content);
+            if let Some(area) = field(item, "merge") {
+                anchored.insert((at.0, area));
+            }
         } else if let Some(target) = key(item) {
             other.insert(target, (item, std::cell::Cell::new(false)));
         }
@@ -293,6 +297,21 @@ pub(super) fn extend(
                 continue;
             }
             if let Some(label) = label {
+                // The scalar trial may have folded individual ranges
+                // into their anchors. Never add or report those twice.
+                if label.what == "merged ranges"
+                    && !anchored.is_empty()
+                    && let Some(list) = field(&item, "merge")
+                {
+                    let rest: Vec<_> = list
+                        .split(',')
+                        .filter(|area| !anchored.contains(&(label.sheet, *area)))
+                        .collect();
+                    if rest.is_empty() {
+                        continue;
+                    }
+                    item.props = Some(crate::Props::new().with(Key::wire("merge"), rest.join(",")));
+                }
                 let referenced_table = label.what == TABLES
                     && field(&item, "name").is_some_and(|n| tables.contains(&n.to_uppercase()));
                 if label.name.is_some_and(|n| used[n]) || referenced_table {
@@ -388,16 +407,9 @@ impl Additions<'_> {
             if let Some(label) = label {
                 self.sheets.unnamed.extend(label.name);
             }
-            let n = if item.kind.as_deref() == Some("cells") {
-                blocks::count(&item)
-            } else {
-                extent(&item)
-            };
             // These commands preceded any tail already omitted while
             // collecting the sheet, so their addresses come first.
-            self.sheets
-                .skipped
-                .count_ranked(tag as u32, sheet, what, n, &|| place(&item));
+            self.sheets.skipped.command(tag as u32, sheet, what, &item);
         }
     }
 
