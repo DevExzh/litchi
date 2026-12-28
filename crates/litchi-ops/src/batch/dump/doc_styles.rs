@@ -18,6 +18,7 @@ pub(super) fn emit(
         return Ok(());
     };
     let mut references = Vec::new();
+    let mut template_priority = false;
     // The first style and key that the replay will not have.
     let mut skipped = None;
     let mut skip = |style, key| {
@@ -66,6 +67,7 @@ pub(super) fn emit(
                 .as_ref()
                 .is_none_or(|p| p.linked_style.is_none() && p.priority == 0)
         {
+            template_priority |= s.post_2000.is_some();
             continue;
         }
         let id = style_id(&node)?;
@@ -152,6 +154,13 @@ pub(super) fn emit(
             known.push(id.clone());
             references.push((s, id));
         }
+    }
+    // Any priority extends all template slots with zero. Preserve the
+    // extended prefix even when neither template has other assignments.
+    if template_priority && references.is_empty() {
+        let mut props = Props::new();
+        props.push(Key::wire("uiPriority"), 0_i64);
+        out.set("/styles/Normal", props);
     }
     for (s, id) in references {
         let mut props = Props::new();

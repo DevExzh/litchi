@@ -88,6 +88,16 @@ fn priority_extends_short_prefixes_and_flags_alone_survive_dump() {
 }
 
 #[test]
+fn zero_priority_alone_survives_template_replay() {
+    let blank = create(FileFormat::Doc).unwrap();
+    let result = blank.apply(set(NORMAL, &[("uiPriority", "0")])).unwrap();
+    let dump = result.file().dump().unwrap();
+    let back = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    check(back.file(), NORMAL, "uiPriority", "0");
+    assert_eq!(back.file().dump().unwrap().items(), dump.items());
+}
+
+#[test]
 fn direct_settings_are_staged_and_reversible() {
     let blank = create(FileFormat::Doc).unwrap();
     let props = [
