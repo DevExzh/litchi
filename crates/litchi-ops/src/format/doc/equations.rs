@@ -188,9 +188,9 @@ fn source<'a>(props: &'a Props<'_>, limits: &SemanticLimits) -> Result<Source<'a
             })
         };
         let source = match key.as_str() {
-            "latex" => Source::Latex(text()?),
-            "omml" => Source::Omml(text()?),
-            "mtef" => Source::Mtef(text()?),
+            name if name.eq_ignore_ascii_case("latex") => Source::Latex(text()?),
+            name if name.eq_ignore_ascii_case("omml") => Source::Omml(text()?),
+            name if name.eq_ignore_ascii_case("mtef") => Source::Mtef(text()?),
             other => {
                 return Err(error(
                     Code::UnsupportedProperty,
@@ -346,7 +346,10 @@ impl Doc {
             return Ok(None);
         };
         limit(LimitKind::Operations, 1, limits.max_operations())?;
-        let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
+        if !cfg!(feature = "equation") {
+            return Err(crate::format::equation::disabled(props));
+        }
+        let props = crate::format::equation::inputs(props, FileFormat::Doc)?;
         let source = source(&props, limits)?;
         let start = start_cp(&node)?;
         #[cfg(feature = "equation")]
@@ -354,6 +357,11 @@ impl Doc {
             let Item::Equation(equation) = node.item() else {
                 return Err(error(Code::PathNotFound, "the DOC equation is gone"));
             };
+            // Re-encoding reported LaTeX can lose native formatting. Keep
+            // the original stream and preview when the source is unchanged.
+            if matches!(source, Source::Latex(text) if equation.latex.as_deref() == Some(text)) {
+                return self.publish(self.native_edit(limits)?, 1, limits).map(Some);
+            }
             // The object keeps its kind: write the version and product of the
             // MTEF it holds.
             let info = self
@@ -390,7 +398,11 @@ impl Doc {
                 .with_suggestion("an equation keeps its kind; remove it and add the new one instead"));
             }
             let mut edit = self.native_edit(limits)?;
-            edit.set_equation(start, &content)?;
+            if self.reader()?.equation_native(equation.storage_id)
+                != Some(content.equation().equation_native())
+            {
+                edit.set_equation(start, &content)?;
+            }
             self.publish(edit, 1, limits).map(Some)
         }
         #[cfg(not(feature = "equation"))]
@@ -423,7 +435,10 @@ impl Doc {
                 "DOC equations are added to ordinary main-story paragraphs",
             ));
         };
-        let props = crate::format::equation::inputs(node.props(), cfg!(feature = "equation"))?;
+        if !cfg!(feature = "equation") {
+            return Err(crate::format::equation::disabled(node.props()));
+        }
+        let props = crate::format::equation::inputs(node.props(), FileFormat::Doc)?;
         let source = source(&props, limits)?;
         let paragraph = parent
             .native_paragraph()?
@@ -482,7 +497,7 @@ impl Doc {
                 Source::Latex(_) | Source::Omml(_) => litchi_doc::EquationKind::MathType,
             };
             let mut edit = self.native_edit(limits)?;
-            edit.insert_equation(position, offset, kind, &content)?;
+            edit.insert_equation(self.slot(position)?, offset, kind, &content)?;
             let path = Path::from_steps([
                 Step::new("body"),
                 Step::new("p").with(Predicate::Index(position)),

@@ -33,6 +33,8 @@ mod ppt;
 mod pptx;
 mod refresh;
 mod steps;
+#[cfg(feature = "xls")]
+mod xls;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
@@ -612,6 +614,8 @@ struct Savepoint {
 /// closure; no partial commit can escape. Dropping or unwinding discards it.
 /// Reads observe successful changes staged so far.
 pub struct Edit {
+    #[cfg(feature = "ppt")]
+    ppt_removals: Option<Box<litchi_ppt::package::edit::SlideRemovals>>,
     identity: Arc<()>,
     /// A v2 batch starting from the canonical blank DOC can register fonts.
     #[cfg(feature = "doc")]
@@ -622,6 +626,9 @@ pub struct Edit {
     /// Runs from a dump are independent even after a publication barrier.
     #[cfg(feature = "rtf")]
     pub(crate) rtf_replay: bool,
+    /// Document defaults in ODT dumps are independent script declarations.
+    #[cfg(feature = "odt")]
+    pub(crate) odt_replay: bool,
     /// As with a coalesced run, report a final story failure at the
     /// first item in the group requiring readback.
     #[cfg(feature = "docx")]
@@ -749,6 +756,8 @@ impl File {
                 // keeps the same signed disposition on that leaf, while the
                 // outer wrapper remains the immutable transaction endpoint.
                 current: transaction_owner(self),
+                #[cfg(feature = "ppt")]
+                ppt_removals: None,
                 #[cfg(feature = "docx")]
                 story_first: None,
                 #[cfg(feature = "docx")]
@@ -757,6 +766,8 @@ impl File {
                 doc_replay: false,
                 #[cfg(feature = "rtf")]
                 rtf_replay: false,
+                #[cfg(feature = "odt")]
+                odt_replay: false,
                 #[cfg(feature = "odp")]
                 odp_replay: false,
                 steps: Steps::default(),
@@ -979,7 +990,11 @@ impl Edit {
             );
             #[cfg(feature = "doc")]
             let doc_replay = self.doc_replay;
-            self.execute(|file| match file {
+            #[cfg(feature = "odt")]
+            let odt_replay = self.odt_replay;
+            #[cfg(feature = "ppt")]
+            let removals = self.ppt_removals.take();
+            let result = self.execute(|file| match file {
                 #[cfg(feature = "doc")]
                 File::Doc(handle) => wrap_doc(
                     handle,
@@ -1027,6 +1042,7 @@ impl Edit {
                         props,
                         &operation_limits,
                         remaining_snapshot,
+                        removals.as_deref(),
                     )?,
                     (),
                 ),
@@ -1051,7 +1067,7 @@ impl Edit {
                 #[cfg(feature = "odt")]
                 File::Odt(handle) | File::Oth(handle) | File::Odm(handle) => wrap_odt(
                     handle,
-                    handle.set_with_limits(target, props, &operation_limits)?,
+                    handle.set_with_limits(target, props, &operation_limits, odt_replay)?,
                     (),
                 ),
 
@@ -1073,7 +1089,12 @@ impl Edit {
                 ),
                 #[allow(unreachable_patterns)]
                 _ => Err(pending()),
-            })
+            });
+            #[cfg(feature = "ppt")]
+            {
+                self.ppt_removals = removals;
+            }
+            result
         })();
         result.map_err(|error| self.poison(error, index))
     }
@@ -2729,17 +2750,17 @@ impl Edit {
                 };
                 (node, handle) = (replanned, current);
             }
-            match &mut self.pending {
+            let changed = match &mut self.pending {
                 RunState::Keynote(run) => run.stage_set(node, _props, _index)?,
                 _ => {
                     let mut run = crate::format::iwork::keynote::Run::new(&handle, &self.limits);
                     let staged = run.stage_set(node, _props, _index);
                     self.begin(RunState::Keynote(run))?;
-                    staged?;
+                    staged?
                 },
-            }
+            };
             self.operations += 1;
-            return Ok(Some(true));
+            return Ok(Some(changed));
         }
         // Closure edits cannot look ahead to distinguish a single
         // paragraph format from a group of sets sharing one style.
@@ -4594,7 +4615,7 @@ struct StreamFingerprint {
 
 fn stream_fingerprint(file: &File) -> Result<StreamFingerprint> {
     let mut sink = DigestSink::default();
-    let bytes = file.write_to(&mut sink)?;
+    let bytes = file.publish(&mut sink)?;
     debug_assert_eq!(bytes, sink.bytes);
     Ok(StreamFingerprint {
         bytes,

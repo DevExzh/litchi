@@ -46,8 +46,6 @@ pub(in crate::advanced::sheet_features) fn within(
     } else {
         "table:number-columns-repeated"
     };
-    let repeat = super::fields::name(xml, spans, run.span, repeat)?
-        .ok_or_else(|| super::invalid_error("missing repeat count"))?;
     let tag = &xml[span.start..span.tag_end];
     let body = &xml[span.tag_end..span.end];
     let mut plain = String::new();
@@ -115,7 +113,7 @@ pub(in crate::advanced::sheet_features) fn within(
     };
     add(n, 1, &raw, &rest);
     add(n + 1, run.repeat - (n - first) - 1, tag, &plain);
-    let markup = run_markup(xml, span, run.first, run.repeat, &repeat, &parts)?;
+    let markup = run_markup(xml, span, run.first, run.repeat, repeat, &parts)?;
     Ok((span.start..span.end, runs::split_markup(markup)?))
 }
 
@@ -125,6 +123,7 @@ pub(in crate::advanced::sheet_features) fn insert(
     table: usize,
     (row, col): (u32, u32),
     element: String,
+    moving: Option<usize>,
 ) -> Result<Splice> {
     if row >= MAX_ROWS || col >= MAX_COLUMNS {
         return invalid("the anchor is outside the worksheet");
@@ -135,6 +134,17 @@ pub(in crate::advanced::sheet_features) fn insert(
         .map(|r| cell_runs(xml, spans, r.span))
         .transpose()?
         .unwrap_or_default();
+    if let Some(frame) = moving {
+        let owner = containing(&cells, col)
+            .map(|c| c.span)
+            .or_else(|| r.map(|r| r.span))
+            .unwrap_or(table);
+        if !same_bindings(xml, spans, frame, owner) {
+            return Err(litchi_core::Error::Unsupported(
+                "moving the drawing would change or lose an XML namespace binding".into(),
+            ));
+        }
+    }
     let after = |runs: &[RowRun]| runs.last().map_or(0, |r| r.first.saturating_add(r.repeat));
     let bind = |markup| super::bind(markup, xml, "table", super::TABLE);
     let mut markup = String::new();
@@ -193,10 +203,14 @@ pub(crate) fn relocate(
     };
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
-    let at = *drawing_spans(&xml, &spans, sheet, kind)?
+    let frames = drawing_spans(&xml, &spans, sheet, kind)?;
+    let loc = frames
         .get(index)
         .ok_or_else(|| invalid_error("ODS drawing is missing"))?;
-    let span = &spans[at];
+    if loc.role == super::Role::Preview {
+        return Err(litchi_core::Error::Unsupported(super::PREVIEW.into()));
+    }
+    let span = &spans[loc.span];
     if !span
         .parent
         .is_some_and(|i| is_element(&spans[i], TABLE, "table-cell"))
@@ -205,37 +219,15 @@ pub(crate) fn relocate(
             "cannot detach a grouped picture".into(),
         ));
     }
-    // A binding on a source cell or row disappears on relocation. Carry
-    // these declarations with the frame, respecting nearer declarations.
-    let mut inherited = std::collections::BTreeMap::new();
-    let mut parent = span.parent;
-    while let Some(i) = parent.filter(|&i| i != table) {
-        let owner = &spans[i];
-        if xml[owner.start..owner.tag_end].contains("xmlns") {
-            for (prefix, uri) in crate::advanced::root_namespace_bindings(&xml, &spans, i)? {
-                inherited.entry(prefix).or_insert(uri);
-            }
-        }
-        parent = owner.parent;
-    }
-    let raw = &xml[span.start..span.end];
-    let markup = if inherited.is_empty() {
-        raw.to_owned()
-    } else {
-        let declared = crate::advanced::root_namespace_bindings(&xml, &spans, at)?
-            .into_iter()
-            .map(|(p, _)| p)
-            .collect();
-        crate::advanced::bind_fragment_namespaces(raw, &inherited, &declared)?
-    };
-    let insertion = insert(&xml, &spans, table, cell, markup.clone())?;
+    let markup = xml[span.start..span.end].to_owned();
+    let insertion = insert(&xml, &spans, table, cell, markup.clone(), Some(loc.span))?;
     if insertion.0.contains(&span.start) {
         // Both changes occupy a single repeated cell or row. Split its
         // content after detaching the frame, then publish one replacement.
         let mut detached = xml.clone();
         detached.replace_range(span.start..span.end, "");
         let detached_spans = super::scan(&detached)?;
-        let mut moved = insert(&detached, &detached_spans, table, cell, markup)?;
+        let mut moved = insert(&detached, &detached_spans, table, cell, markup, None)?;
         moved.0.end += span.end - span.start;
         return splice_sheet(source, vec![moved], limit);
     }
@@ -244,4 +236,71 @@ pub(crate) fn relocate(
         vec![(span.start..span.end, Vec::new()), insertion],
         limit,
     )
+}
+
+// Compare the expanded names that would be written. Local declarations
+// on the fragment move with it, including declarations on nested elements.
+fn same_bindings(xml: &str, spans: &[Span], frame: usize, destination: usize) -> bool {
+    use quick_xml::{
+        Reader,
+        events::Event,
+        name::{NamespaceResolver, QName, ResolveResult},
+    };
+    let scope = |parent: Option<usize>| {
+        let mut scope = NamespaceResolver::default();
+        let chain: Vec<usize> = std::iter::successors(parent, |&i| spans[i].parent).collect();
+        for i in chain.into_iter().rev() {
+            let s = &spans[i];
+            let raw = &xml[s.start..s.tag_end];
+            if raw.contains("xmlns") {
+                let (Event::Start(tag) | Event::Empty(tag)) =
+                    Reader::from_str(raw).read_event().ok()?
+                else {
+                    return None;
+                };
+                scope.push(&tag).ok()?;
+            }
+        }
+        Some(scope)
+    };
+    let span = &spans[frame];
+    let (Some(mut old), Some(mut new)) = (scope(span.parent), scope(Some(destination))) else {
+        return false;
+    };
+    let mut reader = Reader::from_str(&xml[span.start..span.end]);
+    loop {
+        let Ok(event) = reader.read_event() else {
+            return false;
+        };
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                if old.push(&tag).is_err() || new.push(&tag).is_err() {
+                    return false;
+                }
+                let same = |name: QName<'_>, element| {
+                    let uri = old.resolve(name, element).0;
+                    !matches!(uri, ResolveResult::Unknown(_)) && uri == new.resolve(name, element).0
+                };
+                if !same(tag.name(), true)
+                    || !tag.attributes().with_checks(false).all(|a| {
+                        a.is_ok_and(|a| {
+                            crate::advanced::is_namespace_declaration(a.key.as_ref())
+                                || same(a.key, false)
+                        })
+                    })
+                {
+                    return false;
+                }
+                if !empty {
+                    continue;
+                }
+            },
+            Event::End(_) => {},
+            Event::Eof => return true,
+            _ => continue,
+        }
+        old.pop();
+        new.pop();
+    }
 }

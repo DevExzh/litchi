@@ -91,7 +91,7 @@ fn picture_dump_shares_one_payload_across_sheets() {
 }
 
 #[test]
-fn missing_picture_data_is_omitted_without_hiding_the_next_image() {
+fn missing_picture_data_cannot_renumber_the_next_image() {
     let file=super::structure::input("","",r#"<table:shapes><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" draw:name="Broken"><draw:image/></draw:frame></table:shapes>"#,"","")
     .add("/S",NewNode::wire("picture").prop(Key::wire("src"),PNG).prop(Key::wire("name"),"Good")).must().file;
     assert_eq!(
@@ -103,10 +103,20 @@ fn missing_picture_data_is_omitted_without_hiding_the_next_image() {
             .count(),
         1
     );
-    assert_eq!(
-        prop(&replay(&file), "/S/picture[1]", "name").as_deref(),
-        Some("Good")
-    );
+    for (index, name) in [(1, "Broken"), (2, "Good")] {
+        assert_eq!(
+            file.dump()
+                .must()
+                .warnings()
+                .iter()
+                .map(ToString::to_string)
+                .filter(|w| w.contains(&format!("{name:?}"))
+                    && w.contains(&format!("/sheet[1]/picture[{index}]")))
+                .count(),
+            1
+        );
+    }
+    assert_eq!(replay(&file).query("picture").must().count(), 0);
 }
 
 #[test]
@@ -186,4 +196,74 @@ fn chart_previews_do_not_trigger_picture_replay() {
             .iter()
             .any(|item| item.kind.as_deref() == Some("picture"))
     );
+}
+
+#[test]
+fn picture_budget_never_changes_existing_grid_commands() {
+    let styles = r#"<style:style xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" style:name="Fancy" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>"#;
+    let row = format!(
+        r#"<table:table-row><table:table-cell table:style-name="Fancy" office:value-type="string"><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">{}</text:p></table:table-cell></table:table-row>"#,
+        "X".repeat(25000)
+    );
+    let grid = super::structure::input(styles, "", &row.repeat(75), "", "");
+    let original = grid.dump().must();
+    let book = grid
+        .add(
+            "/S",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("cropLeft"), 20),
+        )
+        .must()
+        .file;
+    let dump = book.dump().must();
+    assert_eq!(dump.items().len(), original.items().len() + 1);
+    assert_eq!(&dump.items()[..original.items().len()], original.items());
+    let blank = litchi_ops::create(litchi_core::FileFormat::Ods).must();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let after = blank.batch(dump.items(), mode).must().into_file();
+        assert_eq!(prop(&after, "/S/A75", "font.bold").as_deref(), Some("true"));
+        assert_eq!(
+            prop(&after, "/S/picture[1]", "cropLeft").as_deref(),
+            Some("20")
+        );
+    }
+}
+
+#[test]
+fn pictures_beyond_the_grid_budget_are_counted() {
+    let row = r#"<table:table-row><table:table-cell office:value-type="string"><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">hello</text:p></table:table-cell></table:table-row>"#;
+    let styles = r#"<style:style xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" style:name="Bold" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style>"#;
+    let styled = row.replace(
+        "office:value-type=",
+        r#"table:style-name="Bold" office:value-type="#,
+    );
+    for rows in [row.repeat(9997), styled.repeat(700)] {
+        let grid = super::structure::input(styles, "", &rows, "", "");
+        let main = grid.dump().must();
+        assert!(matches!(main.items().len(), 703 | 10000));
+        let mut book = grid;
+        for name in ["First", "Second"] {
+            book = book
+                .add(
+                    "/S",
+                    NewNode::wire("picture")
+                        .prop(Key::wire("src"), PNG)
+                        .prop(Key::wire("name"), name),
+                )
+                .must()
+                .file;
+        }
+        let dump = book.dump().must();
+        assert_eq!(dump.items(), main.items());
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.to_string().contains("2 ODS pictures")
+                    && w.to_string().contains("First")
+                    && w.to_string().contains("/sheet[1]/picture[1]")),
+            "{:?}",
+            dump.warnings()
+        );
+    }
 }

@@ -1392,6 +1392,7 @@ fn set_cells_with_limits(
     let mut patches = Vec::new();
     let mut renamed = Vec::new();
     let key = cell::value_key(props);
+    let inferred = props.cell_number().map(|(number, _)| number);
     patches
         .try_reserve(grouped.len())
         .map_err(|_| allocation("XLSB cell write patches"))?;
@@ -1420,6 +1421,12 @@ fn set_cells_with_limits(
             Some(_) => Headers::read(file, sheet)?,
             None => None,
         };
+        let formats = if inferred.is_some() && assignments.format.number_format.is_none() {
+            let book = super::projection(&package)?;
+            book.grid(sheet)?.map(|grid| (book, grid))
+        } else {
+            None
+        };
         for target in targets {
             let mut value = match assignments.retype {
                 Some(cell_type) => {
@@ -1432,10 +1439,16 @@ fn set_cells_with_limits(
                                 target.reference,
                                 None,
                                 &assignments,
+                                key,
                             )?;
                             continue;
                         },
                     }
+                },
+                None if let Some(number) = inferred
+                    && !content::text_format(&assignments, formats.as_ref(), target.reference) =>
+                {
+                    Some(NativeScalar::Number(number))
                 },
                 None => assignments.value.clone(),
             };
@@ -1445,7 +1458,7 @@ fn set_cells_with_limits(
                 let code = assignments.format.number_format.as_deref();
                 headers.take(file, target.reference, value.as_mut(), code, key)?;
             }
-            apply_cell_assignments(&mut edit, target.reference, value, &assignments)?;
+            apply_cell_assignments(&mut edit, target.reference, value, &assignments, key)?;
         }
         if let Some(headers) = headers {
             headers.check(key)?;
@@ -1520,6 +1533,7 @@ fn apply_cell_assignments(
     reference: Reference,
     value: Option<NativeScalar>,
     assignments: &CellAssignments,
+    key: Option<&str>,
 ) -> Result<()> {
     // The fonts of the runs start from the font of the cell.
     let rich = matches!(value, Some(NativeScalar::Rich(_)));
@@ -1538,7 +1552,7 @@ fn apply_cell_assignments(
     }
     if let Some(formula) = assignments.formula.as_deref() {
         edit.set_formula_text(reference, formula)
-            .map_err(|error| caller_value_error(error, "formula"))?;
+            .map_err(|error| caller_value_error(error, key.unwrap_or("formula")))?;
     }
     if rich { Ok(()) } else { format(edit) }
 }
@@ -1546,8 +1560,13 @@ fn apply_cell_assignments(
 /// Classify a leaf refusal of a caller-supplied value: invalid text is
 /// `invalid_value` on the property; other failures keep their class.
 #[cold]
-fn caller_value_error(error: litchi_xlsb::package::PackageError, property: &'static str) -> Error {
+fn caller_value_error(error: litchi_xlsb::package::PackageError, property: &str) -> Error {
     match error {
+        litchi_xlsb::package::PackageError::UnsupportedFunction(_) => {
+            Error::new(Code::UnsupportedProperty, error.to_string())
+                .with_format(FileFormat::Xlsb)
+                .with_property_wire(property)
+        },
         litchi_xlsb::package::PackageError::InvalidFormula(_)
         | litchi_xlsb::package::PackageError::InvalidCellReference(_) => Error::new(
             Code::InvalidValue,

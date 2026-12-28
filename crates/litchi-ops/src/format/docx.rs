@@ -155,6 +155,7 @@ pub(crate) mod settings;
 mod shape;
 mod smartart;
 mod spec;
+pub(crate) mod stories;
 mod story;
 mod structure;
 mod theme;
@@ -275,17 +276,19 @@ impl DocxOwner {
     /// through unchecked: the step's closing check observes a change made
     /// before or during the read, and its error wins.
     pub(crate) fn finish<T>(&self, result: Result<T>) -> Result<T> {
-        if crate::path::fence::is_active(self.fence_key()) {
-            return normalize_transaction_limit(result);
-        }
-        self.ensure_current()?;
-        normalize_transaction_limit(result)
+        self.check_source()?;
+        result.map_err(normalize_transaction_limit)
     }
 
     /// Validate every retained source before or after a public read; inside
     /// a fenced step of this owner, the step's own check covers it.
+    #[inline(never)]
     pub(crate) fn check_source(&self) -> Result<()> {
-        self.finish(Ok(()))
+        if crate::path::fence::is_active(self.fence_key()) {
+            Ok(())
+        } else {
+            self.ensure_current()
+        }
     }
 
     /// Validate every retained source, whether or not a fenced step is
@@ -311,8 +314,10 @@ impl DocxOwner {
 /// `ProjectedXmlBytes`.  The unified transaction exposes that same charge as
 /// `SnapshotBytes`, so the facade keeps one error vocabulary even when lazy
 /// leaf admission rejects the source before a native step is published.
-fn normalize_transaction_limit<T>(result: Result<T>) -> Result<T> {
-    result.map_err(|error| match error.leaf() {
+#[cold]
+#[inline(never)]
+fn normalize_transaction_limit(error: Error) -> Error {
+    match error.leaf() {
         Source::DocxTransaction(litchi_docx::document::Error::Limit {
             kind: litchi_docx::document::LimitKind::ProjectedXmlBytes,
             observed,
@@ -323,7 +328,7 @@ fn normalize_transaction_limit<T>(result: Result<T>) -> Result<T> {
             maximum: *maximum,
         }),
         _ => error,
-    })
+    }
 }
 
 impl Docx {

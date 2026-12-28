@@ -129,6 +129,121 @@ pub struct Style {
     pub show_last_column: Option<bool>,
 }
 
+/// The calculation displayed in a PivotTable data field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Display {
+    #[default]
+    Normal,
+    PercentOfTotal,
+    PercentOfRow,
+    PercentOfCol,
+    RunningTotal,
+    Index,
+    Difference,
+    PercentDifference,
+}
+
+impl Display {
+    /// SpreadsheetML spelling of the calculation.
+    pub fn xml(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::PercentOfTotal => "percentOfTotal",
+            Self::PercentOfRow => "percentOfRow",
+            Self::PercentOfCol => "percentOfCol",
+            Self::RunningTotal => "runTotal",
+            Self::Index => "index",
+            Self::Difference => "difference",
+            Self::PercentDifference => "percentDiff",
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn parse(value: &str) -> Option<Self> {
+        use Display::*;
+        [
+            Normal,
+            PercentOfTotal,
+            PercentOfRow,
+            PercentOfCol,
+            RunningTotal,
+            Index,
+            Difference,
+            PercentDifference,
+        ]
+        .into_iter()
+        .find(|mode| mode.xml() == value)
+    }
+
+    #[doc(hidden)]
+    pub fn relative(self) -> bool {
+        matches!(
+            self,
+            Self::RunningTotal | Self::Difference | Self::PercentDifference
+        )
+    }
+}
+
+/// Order of the row and column labels, or of the outer rows by the first measure.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    #[default]
+    Manual,
+    Ascending,
+    Descending,
+    CustomAscending,
+    CustomDescending,
+    ValueAscending,
+    ValueDescending,
+}
+
+impl Order {
+    #[doc(hidden)]
+    pub fn custom(self) -> bool {
+        !matches!(self, Self::Ascending | Self::Descending)
+    }
+
+    #[doc(hidden)]
+    pub fn by_value(self) -> bool {
+        matches!(self, Self::ValueAscending | Self::ValueDescending)
+    }
+
+    #[doc(hidden)]
+    pub fn direction(self) -> SortType {
+        match self {
+            Self::Manual => SortType::Manual,
+            Self::Ascending | Self::CustomAscending | Self::ValueAscending => SortType::Ascending,
+            _ => SortType::Descending,
+        }
+    }
+}
+
+/// Optional changes to the order and selection of axis members.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Selection {
+    /// The axis order. Manual clears automatic sorting.
+    pub order: Option<Order>,
+    /// Rank outer row labels by the first measure, including ties.
+    pub top_n: Option<u32>,
+    /// Remove a stored top filter.
+    pub clear_top: bool,
+    /// A row field, comparison and one or two operands separated by colons.
+    pub label_filter: Option<String>,
+    #[doc(hidden)]
+    pub saved: Option<Caption>,
+}
+
+/// Preserve separate operands even when they contain wire delimiters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct Caption {
+    pub column: String,
+    pub op: usize,
+    pub first: String,
+    pub second: String,
+}
+
 /// Report form shared by the view and its axis fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
@@ -148,6 +263,8 @@ pub struct Settings {
     pub col_grand_totals: Option<bool>,
     pub grand_total_caption: Option<String>,
     pub layout: Option<Layout>,
+    /// Merge and center outer item labels.
+    pub merge_labels: Option<bool>,
     /// Insert a blank row after each group of the outermost row field.
     pub blank_rows: Option<bool>,
     /// Default subtotal for the outer row field, or the outer column field
@@ -156,13 +273,24 @@ pub struct Settings {
     /// Apply a default subtotal to every row and column field on edit.
     pub default_subtotal: Option<bool>,
     /// Repeat outer item labels, or turn off repetition on both axes.
+    /// When reading, absent for field-specific repeat settings.
     pub repeat_labels: Option<bool>,
+    /// Repeated labels include those of inner fields.
+    pub repeat_inner: bool,
 }
 
 /// A pivot view with display settings and cache-backed field names.
 #[derive(Debug, Clone, Default)]
 pub struct Report {
     pub table: PivotTable,
+    /// How each measure is displayed.
+    pub displays: Vec<Display>,
+    /// Whether all data-field calculations are recognized.
+    pub displays_known: bool,
+    /// Whether the report has item selections, groups or a page layout
+    /// that cannot be expressed by a new worksheet report.
+    pub custom_items: bool,
+    pub selection: Selection,
     pub settings: Settings,
     /// Refresh policy if the table has a readable cache.
     pub refresh_on_load: Option<bool>,
@@ -182,8 +310,30 @@ pub struct Report {
     pub number_formats: Vec<Option<u32>>,
 }
 
+impl Report {
+    /// Whether one sort direction and scope describe the entire report.
+    pub fn uniform_sort(&self) -> bool {
+        let Some((name, direction)) = self.sorted_fields.first() else {
+            return true;
+        };
+        if self.selection.order.is_some_and(Order::by_value) {
+            self.sorted_fields.len() == 1
+                && self
+                    .table
+                    .row_fields
+                    .first()
+                    .is_some_and(|row| row.field_name == *name)
+        } else {
+            self.sorted_fields.len() == self.table.row_fields.len() + self.table.column_fields.len()
+                && self.sorted_fields.iter().all(|(_, sort)| sort == direction)
+        }
+    }
+}
+
+mod bound;
 pub mod cache;
 mod calculate;
+mod display;
 pub mod fields;
 pub mod keep;
 
@@ -305,7 +455,11 @@ impl AxisType {
 
 mod grid;
 mod reference;
+mod selection;
 pub use reference::Reference;
+#[doc(hidden)]
+pub use selection::LABELS;
+pub use selection::LabelFilter;
 mod source;
 mod view;
 use crate::{Cell as Address, Rect};
@@ -359,6 +513,9 @@ pub struct Create {
     pub filters: Vec<String>,
     pub values: Vec<(String, Subtotal)>,
     pub settings: Settings,
+    /// Calculations in measure order. An empty list keeps the existing calculations.
+    pub displays: Vec<Display>,
+    pub selection: Selection,
     pub show_drill: Option<bool>,
 }
 
@@ -383,20 +540,35 @@ impl Create {
                 ));
             }
         }
-        for (key, option) in [
-            ("blankRows", self.settings.blank_rows),
-            ("repeatLabels", self.settings.repeat_labels),
-        ] {
-            if option.is_some() {
-                return Err(unsupported(key, "this setting requires an existing report"));
-            }
-        }
         if self.settings.subtotals.is_some() && self.settings.default_subtotal.is_some() {
             return Err(bad("subtotals", "use subtotals or defaultSubtotal"));
         }
 
         Ok(())
     }
+
+    /// Whether the request names the fields on the axes of a report. `same`
+    /// compares two names.
+    pub fn same_axes(&self, table: &PivotTable, same: fn(&str, &str) -> bool) -> bool {
+        let axis = |new: &[String], old: &[PivotFieldRole]| {
+            new.len() == old.len()
+                && (new.iter().zip(old)).all(|(new, old)| same(new.trim(), old.field_name.trim()))
+        };
+        axis(&self.rows, &table.row_fields)
+            && axis(&self.cols, &table.column_fields)
+            && axis(&self.filters, &table.filter_fields)
+    }
+
+    /// Whether the request names the fields and measures of a report.
+    pub fn same_fields(&self, table: &PivotTable, same: fn(&str, &str) -> bool) -> bool {
+        self.same_axes(table, same)
+            && self.values.len() == table.data_fields.len()
+            && (self.values.iter().zip(&table.data_fields)).all(|((name, subtotal), old)| {
+                same(name.trim(), old.field_name.trim())
+                    && subtotal.to_pivot_value_function() == old.function
+            })
+    }
+
     /// Starting cell including report filters.
     pub fn anchor(&self, sheet: usize, source: &Source) -> Result<Address> {
         let anchor = match self.position {

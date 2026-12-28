@@ -169,10 +169,20 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
         && exported.target != litchi_core::FileFormat::Xlsb
         && !args.upgrade_biff8;
     let warnings = exported.report.xlsb_warnings().chain(
-        show_pivots
-            .then(|| exported.report.findings_in(Category::Pivots))
-            .into_iter()
-            .flatten()
+        exported
+            .report
+            .findings()
+            .iter()
+            .filter(|f| {
+                (show_pivots && f.category == Category::Pivots)
+                    || (matches!(
+                        exported.target,
+                        litchi_core::FileFormat::Xls | litchi_core::FileFormat::Xlsx
+                    ) && matches!(
+                        f.category,
+                        Category::DataValidation | Category::ConditionalFormatting
+                    ) && f.reason == litchi_ops::conversion::Reason::FormulaNotTranslatable)
+            })
             .map(|finding| (finding, 1)),
     );
     let findings_retained = exported.report.findings().len();
@@ -233,7 +243,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
 
 /// `--prop key=value` assignments, parsed by `litchi-ops`.
 fn props(assignments: &[String]) -> Result<Props<'_>> {
-    Props::from_props(litchi_ops::props::wire_entries(assignments))
+    Props::from_cli(assignments)
 }
 
 /// The command-channel options a `--unsupported` policy selects.
@@ -311,17 +321,29 @@ fn node_output<'a, W: Write>(
     std::io::BufWriter::with_capacity(if buffered { 8192 } else { 0 }, out)
 }
 
+fn view_warning(file: &File) {
+    if let File::Pages(owner) | File::Keynote(owner) | File::Numbers(owner) = file
+        && let Some(warning) = owner.view_warning()
+    {
+        render::warnings(std::slice::from_ref(warning));
+    }
+}
+
 fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.file)?;
     let node = file.get(args.path.as_str())?;
     let mut out = node_output(out, Some(&node));
     let view = node.view_with(ViewOptions::default().depth(args.depth));
     if json {
+        if let Some(iwork) = node.as_iwork() {
+            iwork.preflight_view(view.options())?;
+        }
         render::view_json(&mut out, &view)?;
     } else {
         render::node_text(&mut out, &view, 0)?;
     }
     out.flush().map_err(|error| render::io(&error))?;
+    view_warning(&file);
     Ok(exit::OK)
 }
 
@@ -335,6 +357,13 @@ fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
     let nodes = matches.collect::<Result<Vec<_>>>()?;
     let mut out = node_output(out, nodes.first());
     if json {
+        if matches!(&file, File::Pages(_) | File::Keynote(_) | File::Numbers(_)) {
+            for node in &nodes {
+                if let Some(iwork) = node.as_iwork() {
+                    iwork.preflight_view(options)?;
+                }
+            }
+        }
         render::nodes_json(&mut out, &nodes, options)?;
     } else {
         for node in &nodes {
@@ -343,6 +372,7 @@ fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
         writeln!(out, "{} matches", nodes.len()).map_err(|error| render::io(&error))?;
     }
     out.flush().map_err(|error| render::io(&error))?;
+    view_warning(&file);
     Ok(exit::OK)
 }
 

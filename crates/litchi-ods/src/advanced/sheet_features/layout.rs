@@ -396,6 +396,7 @@ pub(crate) fn set(
             && super::drawing::anchor::objects(&spans, run.span)
                 .next()
                 .is_some()
+            && super::drawing::standard_prefixes(&xml)
         {
             super::drawing::anchor::within(
                 &xml,

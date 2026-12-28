@@ -46,9 +46,6 @@ pub(super) fn batch(
         );
     }
     let mut edits = grid.plan(Change::InsertRows(&at))?;
-    let blank = |count, filtered| {
-        blank(count, filtered).map(|text| sf::bind(text, xml, "table", sf::TABLE))
-    };
     let refs = edits.len();
     let mut rest = &at[..];
     for r in rows {

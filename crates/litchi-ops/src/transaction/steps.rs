@@ -287,7 +287,12 @@ impl Steps {
                 }
             },
             #[cfg(feature = "pptx")]
-            Leaf::Pptx(pair) => Ok(!pair.source.same_content(&pair.target)?),
+            Leaf::Pptx(pair) => {
+                // A later step can cancel the edits that filled the source batch.
+                let resumed =
+                    self.count > 1 && matches!(&last.after, File::Pptx(after) if after.resumed());
+                Ok(!pair.source.same_content(&pair.target, resumed)?)
+            },
             #[cfg(feature = "docx")]
             Leaf::Docx(parts) => {
                 Ok(parts.changed() || docx_metadata_changed(&last.before, &last.after)?)

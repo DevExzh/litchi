@@ -34,6 +34,7 @@ use super::spec::Kind;
 use super::write::{StepPatch, WriteCommit};
 use super::{Nav, Xls};
 use crate::error::{Code, Error, Result, refusal_code};
+use crate::format::workbook::rule_formula;
 use crate::new_node::NewNode;
 use crate::placement::Placement as NodePlacement;
 use crate::props::Props;
@@ -174,6 +175,16 @@ impl Xls {
         })
     }
 
+    /// Commit one leaf edit and publish it. Every feature write ends here.
+    #[inline(never)]
+    fn commit_features(
+        &self,
+        edit: sf::edit::Edit,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        self.publish_features(edit.commit().map_err(native)?, limits)
+    }
+
     pub(super) fn feature_edit(&self, maximum: usize) -> Result<sf::edit::Edit> {
         self.preflight_snapshot_bytes(
             maximum,
@@ -190,11 +201,13 @@ macro_rules! publish {
     ($file:expr, $limits:expr, |$edit:ident| $body:expr) => {{
         let mut $edit = $file.feature_edit($limits.max_snapshot_bytes())?;
         let value = { $body };
-        let commit = $edit.commit().map_err(native)?;
-        ($file.publish_features(commit, $limits)?, value)
+        ($file.commit_features($edit, $limits)?, value)
     }};
 }
 
+mod cell_link;
+pub(super) use cell_link::visible_label;
+mod dropdown;
 pub(super) mod filter;
 #[path = "name_write.rs"]
 mod name_write;
@@ -834,46 +847,6 @@ fn hyperlink(
 }
 
 impl Xls {
-    pub(super) fn set_cell_link(
-        &self,
-        sheet: usize,
-        at: litchi_xls::cell_values::Reference,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<WriteCommit> {
-        use super::spec::{CellKey, LINK_TABLE};
-        let mut target = None;
-        let mut tooltip = None;
-        let mut staged = 0usize;
-        for (key, _, arg) in admit(&LINK_TABLE, Operation::Set, props)? {
-            let text = arg.text().unwrap_or_default();
-            staged = staged
-                .saturating_add(text.len())
-                .saturating_add(size_of::<String>());
-            if staged > limits.max_staged_bytes() {
-                return Err(super::write::staged_limit(
-                    staged,
-                    limits.max_staged_bytes(),
-                ));
-            }
-            match key {
-                CellKey::Link => target = Some(text),
-                CellKey::Tooltip => tooltip = Some(text),
-                _ => {
-                    return Err(error(
-                        Code::InvalidArgument,
-                        "set hyperlink properties separately",
-                    ));
-                },
-            }
-        }
-        let (commit, ()) = publish!(self, limits, |edit| {
-            edit.set_cell_link(sheet, at, target.as_deref(), tooltip.as_deref())
-                .map_err(native)?;
-        });
-        Ok(commit)
-    }
-
     fn add_hyperlink(
         &self,
         parent: &Parent,
@@ -1977,9 +1950,33 @@ struct CfRequest {
     style: CfStyle,
 }
 
-fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
+fn cf_request(
+    edit: rule_formula::Edit<'_>,
+    props: &Props<'_>,
+    previous: Option<&Feature>,
+) -> Result<CfRequest> {
     let mut request = CfRequest::default();
-    for (key, name, arg) in admit(&features::CF_TABLE, operation, props)? {
+    let operation = edit.operation();
+    let admitted = admit(&features::CF_TABLE, operation, props)?;
+    for ((key, name, arg), (wire, _)) in admitted.into_iter().zip(props.iter()) {
+        if let Arg::Text(value) = &arg
+            && rule_formula::conditional(
+                FileFormat::Xls,
+                edit,
+                wire.as_str(),
+                name,
+                value,
+                None,
+                &|| {
+                    previous.and_then(|feature| match &feature.data {
+                        Data::Cf(cf) => features::cf_value(cf, key),
+                        _ => None,
+                    })
+                },
+            )?
+        {
+            continue;
+        }
         let text = || arg.text().unwrap_or_default();
         let color = || arg_color(name, &arg, ColorContext::Spreadsheet);
         match key {
@@ -2528,6 +2525,13 @@ impl CfState {
 }
 
 impl Xls {
+    fn rule_sheet(&self, sheet: usize) -> String {
+        super::owner::SheetHandle::at(self, sheet)
+            .ok()
+            .flatten()
+            .map_or_else(|| format!("sheet[{}]", sheet + 1), |h| h.name().to_owned())
+    }
+
     fn add_cf(
         &self,
         parent: &Parent,
@@ -2535,7 +2539,11 @@ impl Xls {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<(WriteCommit, Path<'static>)> {
-        let mut request = cf_request(Operation::Add, props)?;
+        let mut request = cf_request(
+            rule_formula::Edit::Add(&|| self.rule_sheet(parent.sheet)),
+            props,
+            None,
+        )?;
         let kind = match (
             request.kind.take(),
             implied.filter(|implied| !implied.is_empty()),
@@ -2615,7 +2623,11 @@ impl Xls {
             });
             return Ok(commit);
         }
-        let request = cf_request(Operation::Set, props)?;
+        let request = cf_request(
+            rule_formula::Edit::Set(&|| self.rule_sheet(sheet), feature.index),
+            props,
+            Some(feature),
+        )?;
         let index = feature.index as usize;
         // Ranges alone: the rules keep their bytes.
         let only_ranges = props.iter().all(|(key, _)| {
@@ -2764,8 +2776,17 @@ impl DvState {
         }
     }
 
-    fn apply(&mut self, props: &Props<'_>, operation: Operation) -> Result<()> {
-        for (key, name, arg) in admit(&features::VALIDATION_TABLE, operation, props)? {
+    fn apply(
+        &mut self,
+        file: &Xls,
+        sheet: usize,
+        props: &Props<'_>,
+        edit: rule_formula::Edit<'_>,
+        previous: [Option<&str>; 2],
+    ) -> Result<()> {
+        let operation = edit.operation();
+        let admitted = dropdown::admit_fields(file, sheet, props, operation)?;
+        for (key, name, arg) in admitted {
             let text = || arg.text().unwrap_or_default();
             match key {
                 ValidationKey::Choices => {
@@ -2833,8 +2854,10 @@ impl DvState {
                         })?;
                 },
                 ValidationKey::InCellDropdown => self.dropdown = arg.flag(),
+                ValidationKey::ShowDropDown => self.dropdown = !arg.flag(),
             }
         }
+        rule_formula::validation(FileFormat::Xls, edit, props, self.kind, previous)?;
         for (formula, key) in [(&self.formula1, "formula1"), (&self.formula2, "formula2")] {
             if formula
                 .as_deref()
@@ -2967,7 +2990,13 @@ impl Xls {
             error_title: None,
             error: None,
         };
-        state.apply(props, Operation::Add)?;
+        state.apply(
+            self,
+            parent.sheet,
+            props,
+            rule_formula::Edit::Add(&|| self.rule_sheet(parent.sheet)),
+            [None; 2],
+        )?;
         let existing = self.features_of(parent.sheet, Kind::DataValidation)?;
         if existing.iter().any(|feature| match &feature.data {
             Data::Validation(held, _) => overlaps(&held.ranges, &state.ranges),
@@ -3003,7 +3032,22 @@ impl Xls {
             ));
         };
         let mut state = DvState::of(current);
-        state.apply(props, Operation::Set)?;
+        state.apply(
+            self,
+            sheet,
+            props,
+            rule_formula::Edit::Set(&|| self.rule_sheet(sheet), feature.index),
+            [current.formula1.as_deref(), current.formula2.as_deref()],
+        )?;
+        if state.dropdown != current.suppress_dropdown
+            && props.iter().all(|(k, _)| {
+                k.eq_ignore_ascii_case("showDropDown") || k.eq_ignore_ascii_case("inCellDropdown")
+            })
+        {
+            let edit = self.feature_edit(limits.max_snapshot_bytes())?;
+            let commit = self.publish_features(edit.commit().map_err(native)?, limits)?;
+            return Ok(commit);
+        }
         if let Some(items) = state.choices {
             let (commit, ()) = publish!(self, limits, |edit| edit
                 .set_validation_choices(sheet, &current.ranges, &items)
@@ -3289,7 +3333,10 @@ fn equation_input(
     operation: Operation,
     limits: &SemanticLimits,
 ) -> Result<(Option<EquationContent>, Option<String>)> {
-    let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
+    if !cfg!(feature = "equation") {
+        return Err(crate::format::equation::disabled(props));
+    }
+    let props = crate::format::equation::inputs(props, FileFormat::Xls)?;
     let mut content = None;
     let mut anchor = None;
     for (key, name_key, arg) in admit(&features::EQUATION_TABLE, operation, &props)? {

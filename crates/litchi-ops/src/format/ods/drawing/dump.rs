@@ -1,5 +1,4 @@
-//! Emit pictures after the cells and layout, charging both snapshots of
-//! each independent picture edit. Never put a local file path in a dump.
+//! Emit pictures after the grid in reference order. Never dump a local file path.
 use crate::{
     Key, Props,
     format::ods::{
@@ -10,9 +9,21 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use litchi_odf_common::media::authoring::Format;
-use litchi_ods::document::Resource;
+use litchi_ods::{advanced::sheet_features::drawing::Role, document::Resource};
 
-type Sink<'a> = dyn FnMut(usize, Option<Props<'static>>, Option<(u32, &'static str)>) + 'a;
+pub(crate) enum PictureItem {
+    Add(u32, Props<'static>),
+    Limit {
+        count: usize,
+        index: u32,
+        name: String,
+    },
+    Grouped(u32, String),
+    /// An ordinary picture that replay cannot restore at its position.
+    Omitted(u32, String),
+    Warning(u32, &'static str),
+    Unsupported,
+}
 
 #[derive(Default)]
 pub(crate) struct Pictures {
@@ -25,7 +36,7 @@ impl Pictures {
         let file = node.file();
         if let Some(layout) = file.layout_index() {
             let (count, _) = layout.drawing_counts(index - 1);
-            if count != 0 {
+            if count != 0 && file.standard_drawings() {
                 self.sheets.push((file.clone(), index, count));
             }
         }
@@ -35,120 +46,150 @@ impl Pictures {
     }
 
     #[cold]
-    pub(crate) fn emit(
-        mut self,
-        mut slots: usize,
-        mut remaining: usize,
-        mut bytes: usize,
-        send: &mut Sink<'_>,
-    ) {
+    pub(crate) fn emit(mut self, send: &mut dyn FnMut(usize, PictureItem) -> bool) {
+        let mut full = false;
         for (file, sheet, count) in std::mem::take(&mut self.sheets) {
-            // Bound all repeated parsing and publication by the same replay budget.
-            let xml = file.format_xml().map_or(usize::MAX, str::len);
-            let cost = bytes.max(xml).saturating_mul(count).saturating_mul(2);
-            if cost > remaining || count > slots {
-                send(sheet, None, None);
+            if full {
+                send(
+                    sheet,
+                    PictureItem::Limit {
+                        count,
+                        index: 1,
+                        name: String::new(),
+                    },
+                );
                 continue;
             }
-            remaining -= cost;
             let Ok(frames) = features::list(&file, (sheet - 1) as u32, Kind::Picture) else {
-                send(sheet, None, None);
+                send(sheet, PictureItem::Unsupported);
                 continue;
             };
-            let mut skip = frames.len() != count;
+            let mut skip = false;
+            let mut emitted = 0;
+            let mut last = None;
             let mut offset = None;
             let mut crop_warning = false;
             let mut names = std::collections::HashSet::new();
-            for feature in &frames {
+            'frames: for feature in &frames {
                 let Data::Drawing(frame) = &feature.data else {
                     continue;
                 };
                 let d = &frame.drawing;
-                if frame.format.iter().any(|(k, _)| *k == super::A::Clip)
-                    && frame.image.crop(&file, d, &frame.format).is_none()
-                {
-                    if !crop_warning {
-                        send(sheet, None, Some((feature.index + 1, "unreadable crop")));
-                        crop_warning = true;
+                if frame.role == Role::Nested {
+                    send(
+                        sheet,
+                        PictureItem::Grouped(feature.index + 1, d.name.clone().unwrap_or_default()),
+                    );
+                    continue;
+                }
+                'picture: {
+                    // Page frames precede cells on replay, and cells are ordered
+                    // by row then column. No later picture may fill a gap or
+                    // insert itself ahead of an already emitted picture.
+                    if feature.index != emitted || frame.role == Role::Preview || d.cell < last {
+                        skip = true;
+                        break 'picture;
                     }
-                    continue;
-                }
-                if offset.is_none() && frame.has_offsets() {
-                    offset = Some((feature.index + 1, "intra-cell offsets"));
-                }
-                let Some(name) = d
-                    .name
-                    .as_deref()
-                    .filter(|s| !s.is_empty() && names.insert(*s))
-                else {
-                    skip = true;
-                    continue;
-                };
-                let text = name.len()
-                    + d.title.as_ref().map_or(0, String::len)
-                    + d.description.as_ref().map_or(0, String::len);
-                let mut props = Props::new();
-                if text > 65536 || !frame.usable(&file) || slots == 0 {
-                    skip = true;
-                    continue;
-                }
-                for (i, key) in feature.table().iter().enumerate() {
-                    if key.access.add
-                        && !matches!(
-                            key.name,
-                            "src" | "cropBottom" | "cropLeft" | "cropRight" | "cropTop"
-                        )
-                        && let Some(v) = feature.value(&file, i)
+                    if frame.format.iter().any(|(k, _)| *k == super::A::Clip)
+                        && frame.image.crop(&file, d, &frame.format).is_none()
                     {
-                        let value = v.to_string();
-                        if key.name == "shadow"
-                            && value != "none"
-                            && !value.strip_prefix('#').is_some_and(|s| {
-                                s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit())
-                            })
-                        {
-                            skip = true;
-                            continue;
+                        if !crop_warning {
+                            send(
+                                sheet,
+                                PictureItem::Warning(feature.index + 1, "unreadable crop"),
+                            );
+                            crop_warning = true;
                         }
-                        props.push(Key::wire(key.name), value);
+                        break 'picture;
                     }
-                }
-                let Some(path) = d.image.as_deref() else {
-                    skip = true;
-                    continue;
-                };
-                let path = path.strip_prefix("./").unwrap_or(path);
-                if path.starts_with("ObjectReplacements/") {
-                    continue;
-                }
-                let Some(n) = frame.image.size.and_then(|v| usize::try_from(v).ok()) else {
-                    skip = true;
-                    continue;
-                };
-                let growth = 4096
-                    + text * 6
-                    + if self.members.iter().any(|(r, _)| r.path() == path) {
-                        0
-                    } else {
-                        n.min(4 * 1024 * 1024)
+                    if offset.is_none() && frame.has_offsets() {
+                        offset = Some((feature.index + 1, "intra-cell offsets"));
+                    }
+                    let Some(name) = d
+                        .name
+                        .as_deref()
+                        .filter(|s| !s.is_empty() && names.insert(*s))
+                    else {
+                        skip = true;
+                        break 'picture;
                     };
-                let cost = bytes.saturating_add(growth).saturating_mul(2);
-                if n > 3 * 1024 * 1024 - 8192 || cost > remaining {
-                    skip = true;
-                    continue;
+                    let text = name.len()
+                        + d.title.as_ref().map_or(0, String::len)
+                        + d.description.as_ref().map_or(0, String::len);
+                    let mut props = Props::new();
+                    if text > 65536 || !frame.usable(&file) {
+                        skip = true;
+                        break 'picture;
+                    }
+                    for (i, key) in feature.table().iter().enumerate() {
+                        if key.access.add
+                            && !matches!(
+                                key.name,
+                                "src" | "cropBottom" | "cropLeft" | "cropRight" | "cropTop"
+                            )
+                            && let Some(v) = feature.value(&file, i)
+                        {
+                            let value = v.to_string();
+                            if key.name == "shadow"
+                                && value != "none"
+                                && !value.strip_prefix('#').is_some_and(|s| {
+                                    s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit())
+                                })
+                            {
+                                skip = true;
+                                continue;
+                            }
+                            props.push(Key::wire(key.name), value);
+                        }
+                    }
+                    let Some(path) = d.image.as_deref() else {
+                        skip = true;
+                        break 'picture;
+                    };
+                    let path = path.strip_prefix("./").unwrap_or(path);
+                    if path.starts_with("ObjectReplacements/") {
+                        continue 'frames;
+                    }
+                    let Some(n) = frame.image.size.and_then(|v| usize::try_from(v).ok()) else {
+                        skip = true;
+                        break 'picture;
+                    };
+                    if n > 3 * 1024 * 1024 - 8192 {
+                        skip = true;
+                        break 'picture;
+                    }
+                    let Some(src) = self.source(&file, path) else {
+                        skip = true;
+                        break 'picture;
+                    };
+                    props.push(Key::wire("src"), src);
+                    if !send(sheet, PictureItem::Add(feature.index + 1, props)) {
+                        full = true;
+                        send(
+                            sheet,
+                            PictureItem::Limit {
+                                count: frames.len() - feature.index as usize,
+                                index: feature.index + 1,
+                                name: name.to_owned(),
+                            },
+                        );
+                        break 'frames;
+                    }
+                    emitted += 1;
+                    last = d.cell;
+                    continue 'frames;
                 }
-                let Some(src) = self.source(&file, path) else {
-                    skip = true;
-                    continue;
-                };
-                props.push(Key::wire("src"), src);
-                remaining -= cost;
-                slots -= 1;
-                bytes += growth;
-                send(sheet, Some(props), None);
+                if frame.role != Role::Preview {
+                    send(
+                        sheet,
+                        PictureItem::Omitted(feature.index + 1, d.name.clone().unwrap_or_default()),
+                    );
+                }
             }
-            if (skip && !crop_warning) || offset.is_some() {
-                send(sheet, None, offset);
+            if let Some((index, reason)) = offset {
+                send(sheet, PictureItem::Warning(index, reason));
+            } else if skip && !crop_warning {
+                send(sheet, PictureItem::Unsupported);
             }
         }
     }

@@ -44,6 +44,7 @@ enum Kind {
     Cell,
     ListItem,
     Text,
+    ImageParent,
     Other,
 }
 
@@ -783,7 +784,7 @@ fn parse_impl(
                 match kind {
                     Kind::Root => {},
                     Kind::Body | Kind::Workbook | Kind::DdeLink | Kind::DdeCache => {},
-                    Kind::Other | Kind::ListItem => {
+                    Kind::Other | Kind::ImageParent | Kind::ListItem => {
                         if current_cell
                             .as_ref()
                             .is_some_and(|cell| cell.open_hyperlink.is_some())
@@ -1004,7 +1005,7 @@ fn parse_impl(
                             )?;
                         }
                     },
-                    Kind::Other | Kind::ListItem => {
+                    Kind::Other | Kind::ImageParent | Kind::ListItem => {
                         if current_cell
                             .as_ref()
                             .is_some_and(|cell| cell.open_hyperlink.is_some())
@@ -1120,6 +1121,7 @@ fn parse_impl(
                     | Kind::DdeCache
                     | Kind::Text
                     | Kind::Other
+                    | Kind::ImageParent
                     | Kind::ListItem => {},
                 }
                 let _ = element;
@@ -1756,7 +1758,7 @@ impl WorksheetHandler {
                 match kind {
                     Kind::Root => {},
                     Kind::Body | Kind::Workbook | Kind::DdeLink | Kind::DdeCache => {},
-                    Kind::Other | Kind::ListItem => {
+                    Kind::Other | Kind::ImageParent | Kind::ListItem => {
                         if namespace == NamespaceKind::Table {
                             self.column_header(local.as_ref(), element, resolver, decoder, true);
                         } else {
@@ -2012,7 +2014,7 @@ impl WorksheetHandler {
                             )?;
                         }
                     },
-                    Kind::Other | Kind::ListItem => {
+                    Kind::Other | Kind::ImageParent | Kind::ListItem => {
                         if namespace == NamespaceKind::Table {
                             self.column_header(local.as_ref(), element, resolver, decoder, false);
                         } else {
@@ -2134,7 +2136,7 @@ impl WorksheetHandler {
                     | Kind::DdeLink
                     | Kind::DdeCache
                     | Kind::Text => {},
-                    Kind::Other | Kind::ListItem => {
+                    Kind::Other | Kind::ImageParent | Kind::ListItem => {
                         if self.column_depth > self.stack.len() {
                             self.end_band();
                             self.column_depth = self.stack.len();

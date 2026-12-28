@@ -333,10 +333,10 @@ impl<'f> Node<'f> {
             .iter()
             .flat_map(|row| &row.cells)
             .any(|cell| cell.has_hyperlinks() || matches!(cell.merge, Merge::Span { .. }));
-        let drawings = self
-            .file
-            .layout_index()
-            .is_some_and(|idx| idx.drawing_counts(self.sheet_position() as usize).1);
+        let drawings = self.file.layout_index().is_some_and(|idx| {
+            let (pictures, shapes) = idx.drawing_counts(self.sheet_position() as usize);
+            shapes || pictures != 0 && !self.file.standard_drawings()
+        });
         Ok(match (self.dump_omits_layout()?, features, drawings) {
             (true, true, true) => {
                 Some("ODS row and column layout, links, merged spans and drawings")

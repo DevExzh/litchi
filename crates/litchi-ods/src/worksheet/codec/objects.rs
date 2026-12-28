@@ -1,6 +1,6 @@
 //! Embedded objects and drawings recorded during the worksheet pass.
 
-use super::{LayoutIndex, WorksheetHandler, XLINK_NAMESPACE};
+use super::{Kind, LayoutIndex, WorksheetHandler, XLINK_NAMESPACE};
 use crate::model::protection::optional_attribute_resolved;
 use litchi_odf_common::{constants, namespace as ns};
 use quick_xml::{
@@ -68,6 +68,13 @@ impl WorksheetHandler {
                                     .starts_with("ObjectReplacements/")
                             }))
                     {
+                        // Alternative representations in the same frame
+                        // occupy one picture position.
+                        match self.stack.last_mut() {
+                            Some(Kind::ImageParent) => return,
+                            Some(owner @ Kind::Other) => *owner = Kind::ImageParent,
+                            _ => {},
+                        }
                         sheet.pictures = sheet.pictures.saturating_add(1);
                     } else {
                         sheet.drawings = true;
@@ -146,7 +153,7 @@ impl LayoutIndex {
             .is_some_and(|s| s.drawings || s.pictures != 0)
     }
 
-    /// Number of image elements and whether the sheet also contains shapes.
+    /// Number of picture frames and whether the sheet also contains shapes.
     #[must_use]
     pub fn drawing_counts(&self, sheet: usize) -> (usize, bool) {
         self.sheets

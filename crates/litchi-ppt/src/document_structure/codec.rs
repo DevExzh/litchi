@@ -81,3 +81,18 @@ pub(crate) fn encode_record(record: &Record, force_children: bool) -> Result<Vec
     bytes.extend_from_slice(&payload);
     Ok(bytes)
 }
+
+/// Earlier writers appended the external objects after the slide lists.
+/// Keep all other children in their original relative order.
+pub(super) fn place_external_objects(document: &mut Record) {
+    let children = &mut document.children;
+    if let Some(objects) = children
+        .iter()
+        .position(|r| r.record_type == RecordType::ExObjList)
+        && let Some(environment) = children[..objects]
+            .iter()
+            .position(|r| r.record_type == RecordType::Environment)
+    {
+        children[environment..=objects].rotate_right(1);
+    }
+}

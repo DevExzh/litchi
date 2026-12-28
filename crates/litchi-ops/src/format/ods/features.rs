@@ -193,9 +193,7 @@ impl Feature {
         match &self.data {
             Data::Hyperlink(link) => hyperlink_value(link, *HYPERLINK_KEYS.get(index)?),
             Data::Drawing(frame) => match self.kind {
-                Kind::Picture => {
-                    picture_value(&frame.drawing, &frame.format, file, &frame.image, index)
-                },
+                Kind::Picture => picture_value(frame, file, index),
                 _ => shape_value(
                     &frame.drawing,
                     &frame.format,
@@ -404,15 +402,23 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
         .name;
     file.cache().features(sheets.len(), sheet as usize, || {
         let xml = file.format_xml()?;
-        let (mut data, formats) =
-            sf::drawing::read_with_maps(xml, name, xml.contains(":map") && file.maps_allowed())
-                .map_err(super::core_error)?;
+        let (mut data, formats) = sf::drawing::read_with_roles_and_maps(
+            xml,
+            name,
+            xml.contains(":map") && file.maps_allowed(),
+        )
+        .map_err(super::core_error)?;
         let mut drawings: [Vec<Data>; 2] = Default::default();
         let mut source = Default::default();
-        for (mut drawing, format) in data.drawings.drain(..).zip(formats) {
-            let image = super::drawing::Image::read(file, &mut drawing, &format, &mut source);
+        for (mut drawing, (role, format)) in data.drawings.drain(..).zip(formats) {
+            let image = if role != sf::drawing::Role::Preview && file.standard_drawings() {
+                super::drawing::Image::read(file, &mut drawing, &format, &mut source)
+            } else {
+                Default::default()
+            };
             drawings[usize::from(drawing.kind == DrawingKind::Picture)].push(Data::Drawing(
                 Arc::new(super::drawing::Frame {
+                    role,
                     drawing,
                     format,
                     image,

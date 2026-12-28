@@ -11,7 +11,7 @@
 //! for cell, shared, array, defined-name, validation and conditional-format
 //! formulas alike.
 
-use classes::Slot;
+use litchi_sheet::formula::classes::Slot;
 use litchi_sheet::formula::functions::{self, Biff8Function, Class};
 use litchi_sheet::formula::{
     BinaryOp, CellRef, Constant, ErrorValue, Expr, Function, NameRef, Reference, SheetScope,
@@ -280,7 +280,8 @@ fn decode_with_origin(
 }
 
 mod choose;
-mod classes;
+#[cfg(test)]
+mod class_tests;
 pub(crate) mod legacy;
 mod operators;
 pub(crate) mod rule;

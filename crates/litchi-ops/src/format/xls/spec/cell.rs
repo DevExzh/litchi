@@ -14,6 +14,9 @@ pub(crate) enum CellKey {
     Type,
     Formula,
     CachedValue,
+    Evaluated,
+    ArrayFormula,
+    ArrayRef,
     Empty,
     Bold,
     Italic,
@@ -60,10 +63,13 @@ pub(crate) enum CellKey {
 }
 
 /// Each [`CellKey`] with its shared workbook property name, in table order.
-static CELL_KEYS: [(CellKey, &str); 46] = [
+static CELL_KEYS: [(CellKey, &str); 49] = [
     (CellKey::Type, "type"),
     (CellKey::Formula, "formula"),
     (CellKey::CachedValue, "cachedValue"),
+    (CellKey::Evaluated, "evaluated"),
+    (CellKey::ArrayFormula, "arrayformula"),
+    (CellKey::ArrayRef, "arrayref"),
     (CellKey::Empty, "empty"),
     (CellKey::Bold, "font.bold"),
     (CellKey::Italic, "font.italic"),
@@ -137,22 +143,37 @@ const fn workbook_cell_prop(name: &str) -> PropSpec {
     panic!("XLS cell key is not a shared workbook cell property")
 }
 
-pub(in crate::format::xls) const LINK_TABLE: Table<CellKey, 2, 0> = Table::new(
+pub(in crate::format::xls) static LINK_TABLE: Table<CellKey, 3, 2> = Table::new(
     [
         Entry {
             spec: PropSpec::new("link", ValueType::Text),
-            access: Access::Set(CellKey::Link),
+            access: Access::SetAndAdd(CellKey::Link),
             constraint: Constraint::None,
             clear: true,
         },
         Entry {
             spec: PropSpec::new("tooltip", ValueType::Text),
-            access: Access::Set(CellKey::Tooltip),
+            access: Access::SetAndAdd(CellKey::Tooltip),
+            constraint: Constraint::None,
+            clear: true,
+        },
+        Entry {
+            spec: PropSpec::new("display", ValueType::Text),
+            access: Access::SetAndAdd(CellKey::Display),
             constraint: Constraint::None,
             clear: true,
         },
     ],
-    [],
+    [
+        Alias {
+            name: "screentip",
+            entry: 1,
+        },
+        Alias {
+            name: "url",
+            entry: 0,
+        },
+    ],
 );
 
 pub(in crate::format::xls) fn has_link(props: &crate::Props<'_>) -> bool {
@@ -169,6 +190,7 @@ const fn cell_props() -> [PropSpec; CELL_KEYS.len()] {
             CellKey::Runs => PropSpec::new("runs", ValueType::Text),
             CellKey::Link => LINK_TABLE.readable()[0],
             CellKey::Tooltip => LINK_TABLE.readable()[1],
+            CellKey::Display => LINK_TABLE.readable()[2],
             _ => shared_cell_prop(CELL_KEYS[index].1),
         };
         index += 1;
@@ -196,6 +218,7 @@ pub(crate) enum CellSetter {
     Locked,
     FormulaHidden,
     Value,
+    Type,
     Clear,
     Reference,
     QuotePrefix,
@@ -259,7 +282,7 @@ const fn aggregate(name: &'static str, setter: CellSetter) -> Entry<CellSetter> 
     }
 }
 
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 46, 7> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 47, 7> = Table::new(
     [
         Entry {
             spec: write_only("value", ValueType::Scalar),
@@ -350,6 +373,7 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 46, 7> = Table::new(
             constraint: Constraint::None,
             clear: false,
         },
+        crate::format::workbook::cell_type::assignment(CellSetter::Type),
         Entry {
             spec: PropSpec::new("merge", ValueType::Scalar),
             access: Access::SetAndAdd(CellSetter::Merge),

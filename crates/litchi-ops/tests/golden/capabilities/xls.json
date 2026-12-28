@@ -417,7 +417,7 @@
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -573,8 +573,8 @@
             "Date",
             "Unknown"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -584,6 +584,24 @@
           "get": true
         },
         "cachedValue": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "evaluated": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "arrayformula": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "arrayref": {
           "type": "string",
           "add": false,
           "set": false,
@@ -930,19 +948,19 @@
         },
         "display": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "link": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1129,6 +1147,25 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "value": {
+          "type": "scalar",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date",
+            "error"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       }
     },
@@ -1154,13 +1191,13 @@
       "properties": {
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1186,6 +1223,12 @@
           "type": "int",
           "add": false,
           "set": true,
+          "get": false
+        },
+        "cols": {
+          "type": "int",
+          "add": true,
+          "set": false,
           "get": false
         }
       },
@@ -1223,13 +1266,13 @@
       "properties": {
         "width": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1268,6 +1311,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -1392,7 +1441,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -1419,13 +1468,13 @@
         "scope": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "comment": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "volatile": {
@@ -2570,6 +2619,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "showDropDown": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         },
         "choices": {
           "type": "list",
@@ -3812,30 +3867,6 @@
       "reason": "text, outline and cell statistics cover ordinary worksheets; chart and macro payloads remain unprojected"
     },
     {
-      "subject": "property",
-      "element": "cell",
-      "key": "evaluated",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLS adapter has no formula evaluator or stable cached-result admission flag"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "arrayformula",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "array-formula metadata is not projected by the Package read bridge"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "arrayref",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "array-formula ranges are not projected by the Package read bridge"
-    },
-    {
       "subject": "operation",
       "verb": "create",
       "element": "workbook",
@@ -3861,6 +3892,24 @@
       "code": "unsupported_capability",
       "followUp": "CreateOptions::metadata (OLE property sets)",
       "reason": "initial metadata is written to the OLE property sets; identifier, hyperlink_base and unzoned timestamps have no property-set slot and are refused rather than dropped"
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "conditionalFormatting",
+      "context": "rule-formulas",
+      "code": "unsupported_capability",
+      "followUp": "Use a cell reference or a defined name for the rule operand.",
+      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "dataValidation",
+      "context": "rule-formulas",
+      "code": "unsupported_capability",
+      "followUp": "Use a cell reference or a defined name for the rule operand.",
+      "reason": "Conditional formatting and data validation reject array constants and reference operations that prevent Excel from opening the workbook."
     },
     {
       "subject": "operation",
@@ -3941,7 +3990,7 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "XLS formula and name rewriting for axis shifts",
-      "reason": "row and column insertion requires an explicit position and takes no properties; workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns"
+      "reason": "workbooks whose formulas, names, tables or array/shared formulas the native axis shift cannot rewrite are refused, and deletion is limited to empty rows and columns"
     },
     {
       "subject": "view",

@@ -34,18 +34,71 @@ fn modify(file: &File, update: impl FnOnce(&str) -> String) -> File {
 }
 
 #[test]
-fn previews_are_never_pictures() {
+fn direct_previews_retain_their_legacy_picture_positions() {
     let file = litchi_ops::open(format!(
         "{}/../../test-data/odf/charts/shared-axis.ods",
         env!("CARGO_MANIFEST_DIR")
     ))
     .must();
     assert_eq!(file.query("chart").must().count(), 1);
-    assert_eq!(file.query("picture").must().count(), 0);
+    assert_eq!(file.query("picture").must().count(), 1);
     let path = "/sheet[1]/picture[1]";
-    assert!(file.get(path).is_err());
+    assert_eq!(prop(&file, path, "src"), None);
     assert!(file.remove(path).is_err());
-    assert!(file.set(path, props! {Key::wire("src")=>PNG}).is_err());
+    let mut file = file;
+    for name in ["First", "Second"] {
+        let added = file
+            .add("/sheet[1]", picture().prop(Key::wire("name"), name))
+            .must();
+        assert_eq!(
+            prop(&added.file, &added.path.to_string(), "name").as_deref(),
+            Some(name)
+        );
+        file = added.file;
+    }
+    assert_eq!(
+        prop(&file, "/sheet[1]/picture[2]", "name").as_deref(),
+        Some("First")
+    );
+    let removed = file.remove("/sheet[1]/picture[2]").must();
+    assert_eq!(
+        prop(&removed, "/sheet[1]/picture[2]", "name").as_deref(),
+        Some("Second")
+    );
+    assert_eq!(removed.query("chart").must().count(), 1);
+    for (key, value) in [
+        ("Image", PNG),
+        ("crop.l", "12"),
+        ("Y", "3"),
+        ("WiDtH", "10"),
+        ("RoTation", "45"),
+        ("Contrast", "12"),
+        ("Title", "Title"),
+    ] {
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(
+            litchi_ops::Props::new()
+                .with(Key::wire("name"), "New")
+                .with(Key::wire(key), value),
+        );
+        let e = file.apply(&item).unwrap_err();
+        assert_eq!(e.code(), Code::UnsupportedProperty, "{e}");
+        assert_eq!(e.property_wire(), Some(key));
+        assert!(e.to_string().contains("preview"), "{e}");
+        let ok = file
+            .apply_with(
+                &item,
+                &litchi_ops::batch::Options::new()
+                    .unsupported(litchi_ops::batch::Unsupported::Warn),
+            )
+            .must();
+        assert_eq!(prop(ok.file(), path, "name").as_deref(), Some("New"));
+    }
+}
+
+#[test]
+fn nested_objects_are_not_extra_pictures() {
     for owner in [
         "object",
         "object-ole",
@@ -150,12 +203,19 @@ const SHAPE: &str = "/Sheet1/shape[1]";
 
 pub(super) fn repeated(rows: u32, cols: u32, objects: &str) -> File {
     modify(&anchored(), |xml| {
-        let mut xml = xml.to_owned();
+        let mut xml = xml.replacen(
+            "office:version=",
+            r#"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" office:version="#,
+            1,
+        );
         let row = xml.rfind("<table:table-row").unwrap() + "<table:table-row".len();
         xml.insert_str(row, &format!(r#" table:number-rows-repeated="{rows}""#));
         let cell = xml.find("<table:table-cell><draw:frame ").unwrap();
         xml.insert_str(cell + "<table:table-cell>".len(), objects);
-        xml.insert_str(cell+"<table:table-cell".len(),&format!(r#" table:number-columns-repeated="{cols}" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0""#));
+        xml.insert_str(
+            cell + "<table:table-cell".len(),
+            &format!(r#" table:number-columns-repeated="{cols}""#),
+        );
         xml
     })
 }
@@ -678,285 +738,6 @@ fn unknown_clip_refuses_replacement_and_warns_at_its_path() {
     );
 }
 
-fn assert_drawing_namespaces(book: &File) {
-    use quick_xml::{NsReader, events::Event, name::ResolveResult};
-    let xml = part(book, "content.xml");
-    let mut reader = NsReader::from_str(&xml);
-    loop {
-        let (ns, event) = reader.read_resolved_event().unwrap();
-        assert!(!matches!(ns, ResolveResult::Unknown(_)));
-        match event {
-            Event::Start(tag) | Event::Empty(tag) => {
-                let mut names = Vec::new();
-                for attr in tag.attributes() {
-                    let attr = attr.unwrap();
-                    if attr.key.as_ref().starts_with(b"xmlns") {
-                        continue;
-                    }
-                    let (uri, local) = reader.resolver().resolve_attribute(attr.key);
-                    assert!(!matches!(uri, ResolveResult::Unknown(_)), "{:?}", attr.key);
-                    assert!(
-                        !names.contains(&(uri.clone(), local)),
-                        "duplicate {:?} on {:?}",
-                        attr.key,
-                        tag.name()
-                    );
-                    names.push((uri, local));
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-}
-
-fn aliased_drawings() -> File {
-    let file = workbook()
-        .set("/Sheet1/H12", props! {Key::wire("value")=>1})
-        .must()
-        .add(
-            "/Sheet1",
-            picture()
-                .prop(Key::wire("anchor"), "C3:E6")
-                .prop(Key::wire("name"), "Photo")
-                .prop(Key::wire("alt"), "View")
-                .prop(Key::wire("cropLeft"), 20)
-                .prop(Key::wire("rotation"), 30),
-        )
-        .must()
-        .file
-        .add(
-            "/Sheet1",
-            NewNode::wire("shape")
-                .prop(Key::wire("anchor"), "C3:E6")
-                .prop(Key::wire("name"), "Box")
-                .prop(Key::wire("rotation"), 30),
-        )
-        .must()
-        .file;
-    modify(&file, |s| {
-        let mut s = s
-            .replace(
-                "office:version=",
-                r#"xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="#,
-            )
-            .replace(" table:end-", " t:end-");
-        for (prefix, alias) in [
-            ("draw", "d"),
-            ("svg", "v"),
-            ("fo", "f"),
-            ("style", "s"),
-            ("xlink", "l"),
-        ] {
-            s = s
-                .replace(&format!("xmlns:{prefix}="), &format!("xmlns:{alias}="))
-                .replace(&format!("{prefix}:"), &format!("{alias}:"))
-                .replace(
-                    &format!("xmlns:{alias}:1.0"),
-                    &format!("xmlns:{prefix}:1.0"),
-                );
-        }
-        s
-    })
-}
-
-#[test]
-fn renamed_drawing_attributes_survive_read_edit_and_replay() {
-    let file = aliased_drawings();
-    assert_drawing_namespaces(&file);
-    for (path, kind, name) in [(PIC, "picture", "Photo"), (SHAPE, "shape", "Box")] {
-        assert_eq!(file.query(kind).must().count(), 1);
-        assert_eq!(prop(&file, path, "name").as_deref(), Some(name));
-        assert_eq!(prop(&file, path, "rotation").as_deref(), Some("30"));
-        assert_eq!(prop(&file, path, "width").as_deref(), Some("3"));
-        let same = file
-            .set(
-                path,
-                props! {Key::wire("name")=>name, Key::wire("rotation")=>30},
-            )
-            .must();
-        assert_eq!(same.to_bytes().must(), file.to_bytes().must());
-        let changed=file.set(path,props!{Key::wire("name")=>"New",Key::wire("alt")=>"After",Key::wire("width")=>4,Key::wire("rotation")=>45}).must();
-        assert_drawing_namespaces(&changed);
-        for (k, v) in [
-            ("name", "New"),
-            ("alt", "After"),
-            ("width", "4"),
-            ("rotation", "45"),
-        ] {
-            assert_eq!(prop(&changed, path, k).as_deref(), Some(v), "{path} {k}");
-        }
-        let moved = changed
-            .set(path, props! {Key::wire("X")=>3,Key::wire("rotation")=>0})
-            .must();
-        assert_drawing_namespaces(&moved);
-        assert_eq!(prop(&moved, path, "x").as_deref(), Some("3"));
-        let removed = moved.remove(path).must();
-        assert_drawing_namespaces(&removed);
-        assert_eq!(removed.query(kind).must().count(), 0);
-    }
-    assert_eq!(prop(&file, PIC, "cropLeft").as_deref(), Some("20"));
-    let changed=file.set(PIC,props!{Key::wire("cropLeft")=>40, Key::wire("title")=>"Changed",Key::wire("brightness")=>10}).must();
-    assert_drawing_namespaces(&changed);
-    assert_eq!(prop(&changed, PIC, "cropLeft").as_deref(), Some("40"));
-    let added = changed
-        .add(
-            "/Sheet1",
-            picture()
-                .prop(Key::wire("anchor"), "F7:G9")
-                .prop(Key::wire("name"), "More"),
-        )
-        .must()
-        .file;
-    assert_drawing_namespaces(&added);
-    let replay = workbook()
-        .batch(added.dump().must().items(), BatchMode::Atomic)
-        .must()
-        .into_file();
-    assert_drawing_namespaces(&replay);
-    assert_eq!(prop(&replay, PIC, "cropLeft").as_deref(), Some("40"));
-    assert_eq!(prop(&replay, PIC, "anchorMode").as_deref(), Some("twoCell"));
-}
-
-#[test]
-fn renamed_end_markers_and_image_links_follow_grid_changes() {
-    let file = aliased_drawings();
-    let at = |i| litchi_ops::Placement::Position(litchi_core::Position::new(i));
-    let shifted = file
-        .add("/Sheet1", NewNode::wire("row").at(at(0)))
-        .must()
-        .file;
-    assert_drawing_namespaces(&shifted);
-    assert_eq!(
-        part(&shifted, "content.xml").matches("Sheet1.F8").count(),
-        2
-    );
-    let wider = file
-        .add("/Sheet1", NewNode::wire("col").at(at(3)))
-        .must()
-        .file;
-    assert_drawing_namespaces(&wider);
-    assert_eq!(part(&wider, "content.xml").matches("Sheet1.G7").count(), 2);
-    assert_eq!(
-        part(&wider, "content.xml")
-            .matches(r#"v:width="6.773333cm""#)
-            .count(),
-        2
-    );
-    let renamed = file
-        .set("/Sheet1", props! {Key::wire("name")=>"Other"})
-        .must();
-    assert_eq!(part(&renamed, "content.xml").matches("Other.F7").count(), 2);
-    let mut copy = litchi_ops::BatchItem::new("add");
-    copy.parent = Some("/".into());
-    copy.from = Some("/Sheet1".into());
-    copy.props = Some(litchi_ops::Props::from_wire([("name", "Copy")]));
-    let copy = file.apply(copy).must().into_file();
-    assert_drawing_namespaces(&copy);
-    assert_eq!(part(&copy, "content.xml").matches("Copy.F7").count(), 2);
-    let kept = copy.remove("/Sheet1/row[3]").must();
-    assert!(part(&kept, "META-INF/manifest.xml").contains("image/png"));
-    let removed = kept.remove("/Copy/col[C]").must();
-    assert!(!part(&removed, "META-INF/manifest.xml").contains("image/png"));
-}
-
-#[test]
-fn row_and_cell_prefixes_keep_the_same_drawing_origins() {
-    let file = modify(&anchored(), |s| {
-        s.replace("xmlns:table=", "xmlns:tt=")
-            .replace("table:", "tt:")
-            .replace("xmlns:tt:1.0", "xmlns:table:1.0")
-    });
-    assert_drawing_namespaces(&file);
-    assert_eq!(prop(&file, PIC, "x").as_deref(), Some("2"));
-    let moved = file
-        .set(PIC, props! {Key::wire("x")=>5, Key::wire("y")=>8})
-        .must();
-    assert_drawing_namespaces(&moved);
-    let row = moved
-        .add(
-            "/Sheet1",
-            NewNode::wire("row").at(litchi_ops::Placement::Position(litchi_core::Position::new(
-                0,
-            ))),
-        )
-        .must()
-        .file;
-    assert_drawing_namespaces(&row);
-    let renamed = row
-        .set("/Sheet1", props! {Key::wire("name")=>"Moved"})
-        .must();
-    assert_eq!(
-        prop(&renamed, "/Moved/picture[1]", "y").as_deref(),
-        Some("9")
-    );
-}
-
-#[test]
-fn relocation_retains_local_drawing_namespaces() {
-    let file = modify(&anchored(), |s| {
-        s.replace(
-            "<table:table-cell><draw:frame",
-            r#"<table:table-cell xmlns:local="http://www.w3.org/1999/xlink"><draw:frame"#,
-        )
-        .replace(" xlink:href=", " local:href=")
-    });
-    assert_drawing_namespaces(&file);
-    let moved = file
-        .set(PIC, props! {Key::wire("x")=>7,Key::wire("y")=>5})
-        .must();
-    assert_drawing_namespaces(&moved);
-    assert_eq!(prop(&moved, PIC, "src"), prop(&file, PIC, "src"));
-}
-
-#[test]
-fn changing_drawing_labels_keeps_their_language_and_prefix() {
-    let source = modify(&aliased_drawings(), |xml| {
-        xml.replace("<v:desc>", r#"<v:desc xml:lang="fr">"#)
-            .replace("</v:desc>", r#"</v:desc><v:title xml:lang="en"/>"#)
-    });
-    let changed = source
-        .set(
-            PIC,
-            props! {Key::wire("alt")=>"Été",Key::wire("title")=>"A & B"},
-        )
-        .must();
-    assert_drawing_namespaces(&changed);
-    let xml = part(&changed, "content.xml");
-    assert!(
-        xml.contains(r#"<v:desc xml:lang="fr">Été</v:desc>"#),
-        "{xml}"
-    );
-    assert!(
-        xml.contains(r#"<v:title xml:lang="en">A &amp; B</v:title>"#),
-        "{xml}"
-    );
-}
-
-#[test]
-fn foreign_bindings_do_not_capture_new_drawing_fields() {
-    let file = modify(&workbook(), |s| {
-        s.replace("office:version=",r#"xmlns:draw="urn:foreign" xmlns:svg="urn:foreign" xmlns:style="urn:foreign" xmlns:fo="urn:foreign" office:version="#)
-    });
-    let added = file
-        .add(
-            "/Sheet1",
-            picture()
-                .prop(Key::wire("rotation"), 30)
-                .prop(Key::wire("cropLeft"), 20)
-                .prop(Key::wire("alt"), "View"),
-        )
-        .must()
-        .file;
-    assert_drawing_namespaces(&added);
-    for (key, value) in [("rotation", "30"), ("cropLeft", "20"), ("alt", "View")] {
-        assert_eq!(prop(&added, PIC, key).as_deref(), Some(value), "{key}");
-    }
-    let changed = added.set(PIC, props! {Key::wire("cropLeft")=>40}).must();
-    assert_drawing_namespaces(&changed);
-    assert_eq!(prop(&changed, PIC, "cropLeft").as_deref(), Some("40"));
-}
-
 #[test]
 fn shape_alt_precedes_text_and_geometry_as_in_excel() {
     let book = workbook()
@@ -978,4 +759,125 @@ fn shape_alt_precedes_text_and_geometry_as_in_excel() {
     let shape = xml.split_once("<draw:custom-shape").unwrap().1;
     assert!(shape.find("</svg:desc>").unwrap() < shape.find("<text:p").unwrap());
     assert!(shape.find("</svg:desc>").unwrap() < shape.find("<draw:enhanced-geometry").unwrap());
+}
+
+#[test]
+fn aliased_repeats_do_not_change_the_layout_splitter() {
+    let rows = r#"<table:table-row xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" t:number-rows-repeated="3"><table:table-cell office:value-type="float" office:value="1"/></table:table-row><table:table-row table:number-rows-repeated="6"/>"#;
+    let book = super::structure::input("", "", rows, "", "");
+    for row in 1..=3 {
+        for (key, value) in [("height", "40pt"), ("hidden", "true")] {
+            let after = book
+                .set(
+                    format!("/S/row[{row}]").as_str(),
+                    props! {Key::wire(key)=>value},
+                )
+                .must();
+            let xml = part(&after, "content.xml");
+            assert_eq!(xml.matches("t:number-rows-repeated").count(), 1, "{xml}");
+            assert_eq!(xml.matches("office:value=\"1\"").count(), 1);
+        }
+    }
+}
+
+#[test]
+fn unusual_prefixes_keep_legacy_reads_and_refuse_new_properties() {
+    let original = anchored()
+        .set(PIC, props! {Key::wire("cropLeft")=>20})
+        .must();
+    let file = modify(&original, |s| {
+        s.replace("office:version=",r#"xmlns:aa="http://www.w3.org/1999/xlink" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="#)
+        .replace(" xlink:href="," aa:href=").replace(" table:end-"," t:end-")
+        .replace(" fo:clip=",r#" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" f:clip="#)
+        .replace("</table:table>",r#"<table:table-row><table:table-cell xmlns:aa="urn:other"/></table:table-row></table:table>"#)
+    });
+    for key in ["src", "fileSize", "cropLeft", "crop", "contentType"] {
+        assert_eq!(prop(&file, PIC, key), None, "{key}");
+    }
+    assert_eq!(prop(&file, PIC, "anchorMode").as_deref(), Some("oneCell"));
+    let before = file.to_bytes().must();
+    for (key, value) in [
+        ("X", "0"),
+        ("Y", "3"),
+        ("WiDtH", "4"),
+        ("crop.r", "10"),
+        ("RoTation", "30"),
+        ("Image", PNG),
+        ("Brightness", "12"),
+    ] {
+        let e = file
+            .set(
+                PIC,
+                props! {Key::wire("name")=>"After",Key::wire(key)=>value},
+            )
+            .unwrap_err();
+        assert_eq!(e.code(), Code::UnsupportedProperty, "{e}");
+        assert_eq!(e.property_wire(), Some(key));
+        assert!(e.to_string().contains("unusual namespace prefixes"), "{e}");
+        assert_eq!(file.to_bytes().must(), before);
+    }
+    let renamed = file.set(PIC, props! {Key::wire("name")=>"After"}).must();
+    assert_eq!(prop(&renamed, PIC, "name").as_deref(), Some("After"));
+    let error = file
+        .add("/Sheet1", picture().prop(Key::wire("Anchor"), "J3:L5"))
+        .unwrap_err();
+    assert_eq!(error.property_wire(), Some("Anchor"));
+}
+
+#[test]
+fn conflicting_table_binding_cannot_hide_new_cells_or_end_markers() {
+    let file = modify(&anchored(), |s| {
+        s.replace("xmlns:table=", "xmlns:t=")
+            .replace("table:", "t:")
+            .replace("xmlns:t:1.0", "xmlns:table:1.0")
+            .replace(
+                "office:version=",
+                r#"xmlns:table="urn:foreign" office:version="#,
+            )
+    });
+    assert_eq!(prop(&file, PIC, "x").as_deref(), Some("2"));
+    let before = file.to_bytes().must();
+    for kind in ["row", "col"] {
+        let e = file
+            .add(
+                "/Sheet1",
+                NewNode::wire(kind).at(litchi_ops::Placement::Position(
+                    litchi_core::Position::new(0),
+                )),
+            )
+            .unwrap_err();
+        assert!(e.to_string().contains("unusual namespace prefixes"), "{e}");
+    }
+    let err = file
+        .set("/Sheet1", props! {Key::wire("NaMe")=>"Other"})
+        .unwrap_err();
+    assert_eq!(err.property_wire(), Some("NaMe"));
+    assert!(
+        err.to_string().contains("unusual namespace prefixes"),
+        "{err}"
+    );
+    let err = file
+        .set(PIC, props! {Key::wire("X")=>6, Key::wire("Y")=>8})
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(file.to_bytes().must(), before);
+}
+
+#[path = "picture_frames/numbering.rs"]
+mod numbering;
+#[path = "picture_frames/relocation.rs"]
+mod relocation;
+
+#[test]
+fn alternative_images_share_one_position_in_dump_warnings() {
+    let file = modify(&anchored(), |s| {
+        s.replace(
+            "</draw:frame>",
+            r#"<draw:image xlink:href="./Pictures/image1.png"/></draw:frame>"#,
+        )
+    });
+    let package = litchi_ods::document::Package::from_bytes(&file.to_bytes().must()).unwrap();
+    let index = package.workbook().unwrap();
+    assert_eq!(file.query("picture").must().count(), 1);
+    assert_eq!(index.layout_index().drawing_counts(0).0, 1);
 }

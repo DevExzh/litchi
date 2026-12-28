@@ -228,17 +228,20 @@ images = ["dep:litchi-imgconv"]
 # and `yaml` writes document properties as YAML front matter; each mirrors
 # the facade feature of the same name, which turns it on.
 markdown = ["dep:base64", "dep:flate2", "dep:litchi-markdown"]
-# The CLI needs Word math rendering without enabling equation editing in other formats.
+# Word math for Markdown and DOCX LaTeX input.
 markdown-equations = [
     "dep:litchi-equation",
     "litchi-doc?/equation",
     "litchi-docx?/equation",
 ]
+# Office Math in slide text, including the PowerPoint fallback. OLE
+# equation objects require the full equation feature.
+pptx-math = ["dep:litchi-equation", "litchi-pptx?/equation"]
 equation = [
     "dep:base64",
     "markdown-equations",
+    "pptx-math",
     "litchi-ppt?/equation",
-    "litchi-pptx?/equation",
     "litchi-xls?/equation",
     "litchi-xlsx?/equation",
 ]

@@ -136,13 +136,21 @@ pub(super) fn media_type(path: &str) -> Option<&'static str> {
 }
 
 pub(super) fn picture_value<'a>(
-    drawing: &'a sf::Drawing,
-    format: &'a sf::drawing::Format,
+    frame: &'a drawing::Frame,
     file: &Ods,
-    image: &drawing::Image,
     index: usize,
 ) -> Option<Value<'a>> {
+    let drawing = &frame.drawing;
+    let image = &frame.image;
+    let format = &frame.format;
     let key = *PICTURE_KEYS.get(index)?;
+    if matches!(
+        key,
+        PictureKey::Src | PictureKey::Brightness | PictureKey::Contrast | PictureKey::Hyperlink
+    ) && (frame.role == sf::drawing::Role::Preview || !file.standard_drawings())
+    {
+        return None;
+    }
     match key {
         PictureKey::Name => drawing.name.as_deref().map(text),
         PictureKey::Alt => drawing.description.as_deref().map(text),

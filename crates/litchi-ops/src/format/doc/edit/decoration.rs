@@ -192,6 +192,65 @@ pub(super) fn shade(wire: &str) -> Result<Shading> {
     })
 }
 
+/// Line spacing and rule share a single LSPD operand. Resolve the two
+/// keys before staging either, in both direct and grouped edits.
+pub(in crate::format::doc) fn spacing(layout: &mut Vec<V>, props: &Props<'_>) -> Result<()> {
+    use litchi_doc::parts::pap::LineSpacingType as Rule;
+    if layout.len() < 2 {
+        return Ok(());
+    }
+    for (before, name) in [(true, "spaceBeforeLines"), (false, "spaceAfterLines")] {
+        let Some(lines) = layout.iter().find_map(|v| match *v {
+            V::SpaceBeforeLines(n) if before => Some(n),
+            V::SpaceAfterLines(n) if !before => Some(n),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some((index, twips)) = layout.iter().enumerate().find_map(|(i, v)| match *v {
+            V::SpaceBefore(n) if before => Some((i, n)),
+            V::SpaceAfter(n) if !before => Some((i, n)),
+            _ => None,
+        }) else {
+            continue;
+        };
+        if twips != V::line_space_twips(lines) {
+            let points = if before { "spaceBefore" } else { "spaceAfter" };
+            let key = props
+                .iter()
+                .filter(|(k, _)| k.eq_ignore_ascii_case(name) || k.eq_ignore_ascii_case(points))
+                .nth(1)
+                .map_or(name, |(k, _)| k.as_str());
+            return Err(unsupported(
+                key,
+                "line units conflict with the requested paragraph spacing",
+            ));
+        }
+        layout.remove(index);
+    }
+    let Some(i) = layout.iter().position(|v| matches!(v, V::LineSpacing(..))) else {
+        return Ok(());
+    };
+    let Some(j) = layout.iter().position(|v| matches!(v, V::LineRule(_))) else {
+        return Ok(());
+    };
+    if let (V::LineSpacing(n, mode), V::LineRule(rule)) = (layout[i], layout[j]) {
+        if mode.is_some() != (rule == Rule::Multiple) {
+            let key = props
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("lineRule"))
+                .map_or("lineRule", |(k, _)| k.as_str());
+            return Err(unsupported(
+                key,
+                "lineRule conflicts with the units of lineSpacing",
+            ));
+        }
+        layout[i] = V::LineSpacing(n, Some(rule));
+        layout.remove(j);
+    }
+    Ok(())
+}
+
 fn property_index(name: &str) -> Option<usize> {
     PARAGRAPH_PROPS
         .iter()
@@ -205,6 +264,49 @@ pub(super) fn parse(name: &str, value: &PropValue<'_>) -> Result<Option<V>> {
     let key = PARAGRAPH_PROPS[index].name;
     let text = || value.as_text().ok_or_else(|| invalid("expected text", key));
     Ok(Some(match index {
+        23 => {
+            let n = super::super::metadata::defaults::spacing(value, name)?;
+            V::LineSpacing(
+                n.unsigned_abs(),
+                (n > 0).then_some(litchi_doc::parts::pap::LineSpacingType::Multiple),
+            )
+        },
+        67..=72 => {
+            let n = marks_write::int(value, name)?;
+            if matches!(index, 67 | 68) && i32::try_from(n).is_err() {
+                return Err(invalid(
+                    "paragraph spacing exceeds the Word integer range",
+                    key,
+                ));
+            }
+            let n = i16::try_from(if index == 70 { n.saturating_neg() } else { n })
+                .map_err(|_| unsupported(name, "paragraph value exceeds the DOC range"))?;
+            if index <= 68 && !(-20..=31680).contains(&n)
+                || index == 69 && n < 0
+                || index == 70 && n > 0
+            {
+                return Err(unsupported(name, "paragraph value exceeds the DOC range"));
+            }
+            match index {
+                67 => V::SpaceBeforeLines(n),
+                68 => V::SpaceAfterLines(n),
+                69 | 70 => V::FirstLineChars(n),
+                71 => V::LeftChars(n),
+                _ => V::RightChars(n),
+            }
+        },
+        73 | 74 => {
+            let crate::value::ValueType::Token(tokens) = PARAGRAPH_PROPS[index].ty else {
+                unreachable!()
+            };
+            let bad = || invalid("unknown DOC paragraph token", key);
+            let n = tokens.index(text()?).ok_or_else(bad)?;
+            if index == 73 {
+                V::TextAlignment((n as u16).try_into().map_err(|_| bad())?)
+            } else {
+                V::TextboxTightWrap((n as u8).try_into().map_err(|_| bad())?)
+            }
+        },
         25..=30 | 53..=58 => V::Border(
             (if index < 31 { index - 25 } else { index - 53 }) as u8,
             border(text()?, key)?,
@@ -334,6 +436,24 @@ pub(in crate::format::doc) fn read(
         },
         64 => Value::Bool(p.use_page_setup_settings?),
         65 => Value::Bool(p.adjust_right_indent?),
+        67 => Value::Int(p.space_before_lines?.into()),
+        68 => Value::Int(p.space_after_lines?.into()),
+        69 => Value::Int(p.indent_first_line_chars.filter(|&v| v >= 0)?.into()),
+        70 => Value::Int(-i64::from(p.indent_first_line_chars.filter(|&v| v < 0)?)),
+        71 => Value::Int(p.indent_left_chars?.into()),
+        72 => Value::Int(p.indent_right_chars?.into()),
+        73 | 74 => {
+            let crate::value::ValueType::Token(tokens) = PARAGRAPH_PROPS[index].ty else {
+                return None;
+            };
+            Value::Token(
+                tokens.values()[if index == 73 {
+                    p.font_align? as usize
+                } else {
+                    p.text_box_tight_wrap? as usize
+                }],
+            )
+        },
         _ => return None,
     })
 }
@@ -344,7 +464,7 @@ pub(in crate::format::doc) fn check_keys(props: &Props<'_>) -> Result<()> {
     if props.len() < 2 {
         return Ok(());
     }
-    let mut seen = [None; 11];
+    let mut seen = [None; 23];
     for (key, _) in props.iter() {
         let Some(index) = property_index(key.as_str()) else {
             continue;
@@ -357,6 +477,15 @@ pub(in crate::format::doc) fn check_keys(props: &Props<'_>) -> Result<()> {
             33 | 60 => &mut seen[8..9],
             59 => &mut seen[6..9],
             64 | 65 => &mut seen[index - 55..=index - 55],
+            23 | 24 => &mut seen[index - 12..=index - 12],
+            2 => &mut seen[13..14],
+            67 | 68 => &mut seen[index - 46..=index - 46],
+            3 => &mut seen[14..15],
+            4 | 71 => &mut seen[15..16],
+            5 | 72 => &mut seen[16..17],
+            6 | 34 | 69 | 70 => &mut seen[17..18],
+            73 | 74 => &mut seen[index - 55..=index - 55],
+            i if i == PARAGRAPH_PROPS.len() - 1 => &mut seen[20..21],
             _ => continue,
         };
         for slot in slots {
@@ -421,7 +550,7 @@ pub(in crate::format::doc) fn layout_error(
         for (key, _) in props.iter() {
             if matches!(
                 property_index(key.as_str()),
-                Some(25..=30 | 32..=33 | 53..=65)
+                Some(23 | 25..=30 | 32..=33 | 53..=65 | 67..=74)
             ) {
                 return Error::new(Code::UnsupportedProperty, reason.to_string())
                     .with_format(litchi_core::FileFormat::Doc)

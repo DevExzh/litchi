@@ -880,6 +880,30 @@ mod tests {
 
     #[cfg(feature = "pages")]
     #[test]
+    fn pages_root_preflight_builds_tables_only_in_the_tree_it_will_render() {
+        let file = open("pages/body-table-catalog-native.pages");
+        let File::Pages(handle) = &file else {
+            unreachable!("Pages fixture");
+        };
+        let root = file.get("/").expect("root");
+        let root = root.as_iwork().expect("iWork node");
+        let options = crate::node::ViewOptions::default();
+        root.preflight_view(options.depth(0)).expect("shallow view");
+        assert!(handle.0.full.get().is_none());
+        assert_eq!(states(&file), ["-", "-"]);
+
+        root.preflight_view(options.depth(6)).expect("deep view");
+        let initial = handle.0.tree.get().expect("initial tree");
+        for part in &initial.parts {
+            if let super::Part::Contents(table) = part {
+                assert!(table.built.get().is_none());
+            }
+        }
+        assert_eq!(states(&file), ["table", "table"]);
+    }
+
+    #[cfg(feature = "pages")]
+    #[test]
     fn pages_body_tables_build_when_a_read_reaches_them() {
         let file = open("pages/body-table-catalog-native.pages");
         assert!(text(&file, "/body/p[1]").is_some());

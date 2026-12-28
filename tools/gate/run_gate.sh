@@ -107,7 +107,9 @@ row clippy-ops-no-encryption "cargo clippy -q -p litchi-ops --features '$FEATURE
 for f in "${SUBS[@]}"; do
     row "clippy-ops-${f:-none}" "cargo clippy -q -p litchi-ops --no-default-features ${f:+--features $f} --lib -- -D warnings"
 done
-row tests-ops "$CHUNKED -p litchi-ops --all-features"
+# With litchi-core, whose tests turn on `preserve_order` of serde_json, as in
+# the workspace build of the CI.
+row tests-ops "$CHUNKED -p litchi-core -p litchi-ops --all-features"
 row tests-facade "$CHUNKED -p litchi --all-features && cargo test -q -p litchi --doc"
 row tests-core "$CHUNKED -p litchi-core --all-features"
 row clippy-leaves "cargo clippy -q $LEAF --all-targets --all-features -- -D warnings"

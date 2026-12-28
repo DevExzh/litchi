@@ -1956,12 +1956,10 @@ pub(crate) fn copy_sheet(
         if copy_at.is_none() {
             return grid.publish(source, change, edits, max_output);
         }
-        let key = attribute_field(&xml, &spans, selected, TABLE, "name", true)?
-            .ok_or_else(|| invalid_error("missing sheet name"))?;
         lexical_attribute_value_range(
             &xml,
             spans[selected].start..spans[selected].tag_end,
-            key.as_bytes(),
+            b"table:name",
         )?
     } else {
         audit_sheet_copy(&package, &xml, &spans, spreadsheet, selected)?
