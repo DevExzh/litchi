@@ -519,3 +519,91 @@ fn appending_to_an_ordered_slide_needs_no_renumbering() {
         .unwrap();
     assert!(xml(&result.file).contains(&body));
 }
+
+#[test]
+fn move_and_swap_choose_link_ranges_together() {
+    let a = drawing("A", None);
+    let b = drawing("B", None);
+    let c = drawing("C", Some(2));
+    let path = "/slide[2]/shape[1]";
+    let other = "/slide[2]/shape[2]";
+    for left in ["<!-- producer -->", "", "bare"] {
+        for right in ["<!-- producer -->", "", "bare"] {
+            let wrap = |id: &str, gap: &str, drawing: &str| {
+                if gap == "bare" {
+                    drawing.to_owned()
+                } else {
+                    format!(
+                        r#"<d:a xlink:href="https://example.net/{id}" xlink:type="simple">{gap}{drawing}</d:a>"#
+                    )
+                }
+            };
+            let first = wrap("left", left, &a);
+            let second = wrap("right", right, &b);
+            let pair = format!("{first}{second}");
+            let file = page(&format!("{pair}{c}"));
+            let opaque = left.starts_with('<') || right.starts_with('<');
+            let expected = if opaque {
+                format!("{}{}", wrap("left", left, &b), wrap("right", right, &a))
+            } else {
+                format!("{second}{first}")
+            };
+            let result = file.edit(|tx| tx.swap(path, other)).unwrap();
+            assert!(xml(result.file()).contains(&expected), "{left:?} {right:?}");
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(result.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                file.to_bytes().unwrap()
+            );
+            for (source, destination) in [
+                (path, Placement::after(other).unwrap()),
+                (other, Placement::before(path).unwrap()),
+            ] {
+                let moved = file.move_to(source, destination);
+                if opaque {
+                    // Native movement cannot leave an empty link or insert a second child.
+                    assert!(moved.is_err());
+                } else {
+                    let moved = moved.unwrap();
+                    let raw = xml(&moved);
+                    assert!(raw.find("name=\"B\"") < raw.find("name=\"A\""));
+                }
+            }
+            let removed = file.remove("/slide[2]/shape[3]").unwrap();
+            assert!(xml(&removed).contains(&pair));
+            let added = file
+                .add(
+                    "/slide[2]",
+                    NewNode::wire("shape")
+                        .prop(Key::wire("width"), "2cm")
+                        .prop(Key::wire("height"), "1cm"),
+                )
+                .unwrap();
+            assert!(xml(&added.file).contains(&pair));
+            let grouped = file.apply(group("G", "1,2"));
+            assert_eq!(grouped.is_ok(), left == "bare" && right == "bare");
+        }
+    }
+}
+
+#[test]
+fn grouping_bare_drawings_leaves_opaque_neighboring_links_in_place() {
+    let links = format!(
+        r#"<d:a xlink:href="https://example.net/" xlink:type="simple"><!-- a -->{}</d:a><d:a xlink:href="https://example.org/" xlink:type="simple">{}</d:a>"#,
+        drawing("A", Some(1)),
+        drawing("B", Some(0))
+    );
+    let file = page(&format!(
+        "{links}{}{}",
+        drawing("C", None),
+        drawing("D", None)
+    ));
+    let edited = file.apply(group("G", "3,4")).unwrap();
+    assert!(xml(edited.file()).contains(&links));
+    assert_eq!(tree(edited.file()), "A,B,G(C,D)");
+}

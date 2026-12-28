@@ -12,6 +12,25 @@ impl super::Scene {
 }
 
 impl<'a> Planner<'a> {
+    // The two splice ranges must have the same boundary convention. If
+    // the list was unsafe to normalize, keep the original native slots
+    // for both the source and its anchor, including on a swap.
+    fn pair(
+        &self,
+        objects: &[Object],
+        a: &Object,
+        b: &Object,
+    ) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
+        if self.scene.can_reorder(self.xml, objects)
+            && let (Some(left), Some(right)) =
+                (a.drawing_range(self.xml), b.drawing_range(self.xml))
+        {
+            (left, right)
+        } else {
+            (a.range(), b.range())
+        }
+    }
+
     pub(super) fn reorder(&mut self, source: &[Object], order: &[usize]) -> Result<()> {
         let mut used = vec![false; source.len()];
         if source.len() != order.len() {
@@ -83,12 +102,7 @@ impl<'a> Planner<'a> {
         if to == from {
             return Ok(());
         }
-        let moved = object
-            .drawing_range(self.xml)
-            .unwrap_or_else(|| object.range());
-        let anchor = objects[to]
-            .drawing_range(self.xml)
-            .unwrap_or_else(|| objects[to].range());
+        let (moved, anchor) = self.pair(objects, object, &objects[to]);
         let at = if to > from { anchor.end } else { anchor.start };
         self.push(moved.clone(), Fragment::Delete);
         self.push(at..at, Fragment::Relocated(moved));
@@ -108,9 +122,11 @@ impl<'a> Planner<'a> {
         if first == second {
             return Ok(());
         }
-        let range = |o: &Object| o.drawing_range(self.xml).unwrap_or_else(|| o.range());
-        let left = range(self.object(first)?);
-        let right = range(self.object(second)?);
+        let (left, right) = self.pair(
+            self.objects(first)?,
+            self.object(first)?,
+            self.object(second)?,
+        );
         self.push(left.clone(), Fragment::Relocated(right.clone()));
         self.push(right, Fragment::Relocated(left));
         Ok(())

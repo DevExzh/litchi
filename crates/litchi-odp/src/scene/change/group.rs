@@ -169,9 +169,8 @@ impl Planner<'_> {
         let opening = xml.len();
         let mut ranges = Vec::with_capacity(members.len());
         for &i in members {
-            let range = objects[i]
-                .drawing_range(self.xml)
-                .ok_or_else(|| unsupported("cannot relocate a partial drawing hyperlink"))?;
+            // can_reparent established that every member is unwrapped.
+            let range = objects[i].range();
             xml.push_str(&self.xml[range.clone()]);
             ranges.push(range.clone());
             if i != top {
@@ -180,8 +179,7 @@ impl Planner<'_> {
         }
         xml.push_str(&format!("</{draw}:g>"));
         self.push(
-            last.drawing_range(self.xml)
-                .ok_or_else(|| unsupported("cannot relocate a partial drawing hyperlink"))?,
+            last.range(),
             Fragment::Group(Box::new(GroupMarkup {
                 xml,
                 opening,

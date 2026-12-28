@@ -82,12 +82,17 @@ pub(super) fn add(
         unreachable!("group addition")
     };
     let objects = file.scene()?.pages()[page].objects();
-    let order = super::stack::effective(&mut objects.iter(), &[]);
+    let normalize = parent.scene().can_reorder(file.content_xml()?, objects);
+    let order = if normalize {
+        super::stack::effective(&mut objects.iter(), &[])
+    } else {
+        (0..objects.len()).collect()
+    };
     let mut before = Vec::new();
     let mut positions = vec![0; objects.len()];
     for (rank, &i) in order.iter().enumerate() {
         positions[i] = rank;
-        if objects[i].z_index().is_some() {
+        if normalize && objects[i].z_index().is_some() {
             // Explicit positions belong to the old list. Both the new group
             // and its members will now use their own XML order.
             before.push(super::stack::index(page, i, None));

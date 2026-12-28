@@ -97,9 +97,7 @@ pub(super) fn normalize(scene: &super::Scene, xml: &str, plan: &mut super::Plan)
             }
             let objects = siblings(scene, list);
             let mut inverse = Vec::new();
-            if objects.iter().any(|o| o.z_index().is_some())
-                && (inner.is_some() || scene.can_reorder(xml, objects))
-            {
+            if objects.iter().any(|o| o.z_index().is_some()) && scene.can_reorder(xml, objects) {
                 let order = effective(&mut objects.iter(), &[]);
                 inverse.resize(objects.len(), 0);
                 for (slot, &i) in order.iter().enumerate() {
