@@ -483,7 +483,8 @@ the replay limits.
 | Property | Value |
 |---|---|
 | `firstSheet` | Zero-based position of the leftmost tab. The active tab stays unchanged. |
-| `theme.color.accent1` through `theme.color.accent6` | Opaque RGB colour such as `#1177AA` |
+| `theme.color.dk1`, `lt1`, `dk2`, `lt2`, `accent1` through `accent6` | Opaque RGB colour such as `#1177AA` |
+| `theme.font.major.latin`, `theme.font.minor.latin` | Heading and body typefaces. Use `eastAsia` in place of `latin` for East Asian text. |
 | `theme.color.hlink`, `theme.color.folHlink` | Opaque RGB colours for unvisited and visited links |
 | `extended.application` | Producing application name |
 | `extended.pages`, `extended.words`, `extended.characters` | Producer-reported counts from 0 through 2147483647 |
@@ -495,14 +496,16 @@ workbooks, the application-properties part must already exist to set
 `extended.*` statistics. Setting the iteration count or threshold leaves
 `calc.iterate` unchanged.
 
-Editing a theme requires an existing, uniquely owned theme whose eight
-slots use direct RGB colours without transforms. Changing a slot changes
-the colour displayed everywhere it is referenced, including in cell styles,
+The first theme edit on a workbook without a theme starts from Excel 2024's
+default colours and its Aptos Display and Aptos Narrow fonts. Earlier Excel
+versions can display different defaults for a workbook without a theme.
+For example, `litchi set book.xlsx / --prop
+theme.color.accent1=1177AA --prop theme.font.major.latin=Georgia` changes
+the first accent and the heading font. Existing themes must have a single
+owner. Colours must be direct RGB values or system colours with a stored RGB
+value. Changing a slot affects every reference to it, including cell styles,
 charts, drawings and `&K` header and footer codes. The references stay intact.
-
-A new XLSX workbook has no theme. A batch dump checks for a theme part
-without opening it and warns when it skips the palette. Read the workbook
-properties directly to inspect its colours.
+A dump includes readable theme colours and typefaces.
 
 The dump omits default iteration and precision values. When these are the
 only workbook settings to restore, their command goes immediately after
@@ -534,11 +537,16 @@ names before formulas and validations that use them.
 
 ## XLSX worksheet layout
 
-Use a separate `set` on a worksheet such as `/sheet[1]` for any combination
-of these write-only properties. A dump does not include them yet.
+Set these properties together on a worksheet such as `/sheet[1]`.
+For example, `litchi set book.xlsx /Sheet1 --prop orientation=landscape
+--prop paperSize=9 --prop fitToPage=1x0 --prop margin.left=0.5in` prints
+on landscape A4 paper, one page wide and as many pages tall as needed.
+Sheet protection restricts editing. It does not encrypt the file.
 
 | Property | Value |
 |---|---|
+| `paperSize` | Excel paper code such as 1 for Letter or 9 for A4 |
+| `fitToPage` | Width and height in pages, each from 0 to 32767. Zero leaves an axis unconstrained. Use `0x1` to fit one page tall, `true` for `1x1`, or `false` or `none` to disable fitting. Both `x` and `X` separate the counts. |
 | `direction` | `ltr` or `rtl` for the direction of the sheet view |
 | `gridlines`, `headings` | Booleans controlling on-screen gridlines and row and column labels |
 | `margin.left`, `margin.right`, `margin.top`, `margin.bottom`, `margin.header`, `margin.footer` | Inches, from zero up to but excluding 49 |

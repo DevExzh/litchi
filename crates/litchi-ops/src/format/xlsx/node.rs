@@ -1208,8 +1208,7 @@ impl<'f> Node<'f> {
         })
     }
 
-    /// A dump targets a blank workbook, so only the presence of a theme
-    /// matters. Neither the theme data nor the colour slots are needed.
+    /// A present theme whose slots cannot be read needs a dump warning.
     pub(crate) fn workbook_dump_props(&self) -> Result<(Format<'_>, bool)> {
         self.file.0.owner.finish(|| {
             let theme = match &self.file.0.owner {
@@ -1217,7 +1216,7 @@ impl<'f> Node<'f> {
                 XlsxOwner::Eager(p) => p.has_theme(),
             }
             .unwrap_or(false);
-            Ok((self.props_unfenced(None, false)?, theme))
+            Ok((self.props_unfenced(None, theme)?, theme))
         })
     }
 

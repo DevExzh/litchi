@@ -30,7 +30,8 @@ mod pictures;
 pub use pictures::{PictureFormat, PictureFrame, Pictures};
 mod read;
 mod stream;
-pub(crate) use stream::repair_legacy_index;
+pub(crate) use encode::{cond_fmt_header, ref8};
+pub(crate) use stream::{record, repair_legacy_index};
 
 use crate::Package;
 

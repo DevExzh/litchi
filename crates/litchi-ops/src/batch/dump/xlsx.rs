@@ -149,6 +149,8 @@ struct Pending {
 #[derive(Default)]
 pub(super) struct Sheets {
     freeze: Option<litchi_sheet::Cell>,
+    fitting: bool,
+    page_on_add: bool,
     protect: Vec<usize>,
     items: Vec<Pending>,
     columns: Vec<Band>,
@@ -341,6 +343,7 @@ impl Sheets {
         // topLeftCell follows scrolling. Only the splits count frozen
         // rows and columns, even when the origin is absent or far away.
         self.freeze = None;
+        self.fitting = view.active_xlsx_fit();
         self.panes = false;
         self.breaks = false;
         if let Some(filter) = view.xlsx_filter().filter(|f| !f.columns().is_empty()) {
@@ -406,6 +409,28 @@ impl Sheets {
 
     fn add(&mut self, index: usize, what: &'static str, kind: ElementKind, props: Props<'static>) {
         self.push(index, what, Some(kind), props);
+    }
+
+    pub(super) fn theme(&mut self, props: Props<'static>) {
+        let mut direct = Props::new();
+        let mut colors = 0;
+        for (key, value) in props {
+            if key.as_str().starts_with("theme.font.") {
+                if !value.as_text().is_some_and(|v| {
+                    litchi_xlsx::workbook::settings::theme::validate_typeface(0, v).is_ok()
+                }) {
+                    self.skipped.note(0, "theme fonts");
+                    continue;
+                }
+            } else if key.as_str().starts_with("theme.color.") {
+                colors += 1;
+            }
+            direct.push(key, value);
+        }
+        if colors < 12 {
+            self.skipped.note(0, "unreadable palette entries");
+        }
+        self.set(0, "theme", direct);
     }
 
     #[cold]
@@ -487,7 +512,14 @@ impl Sheets {
                 {
                     self.skipped.note(index, "header or footer");
                 },
-                "orientation" | "header" | "footer" => print.push(k, v),
+                "fitToPage" if !self.fitting => {
+                    self.skipped.note(index, "inactive fitToPage dimensions")
+                },
+                "paperSize" | "fitToPage" if index > 1 => {
+                    self.page_on_add = true;
+                    create.push(k, v);
+                },
+                "orientation" | "header" | "footer" | "paperSize" | "fitToPage" => print.push(k, v),
                 "freeze" => {
                     if let Some(at) = self.freeze.take() {
                         settings.push(k, at.a1());
@@ -555,6 +587,29 @@ impl Sheets {
         if !pivots.is_empty() {
             self.omit_pivot_merges(pivots);
         }
+        // An extra edit per sheet would retain the growing workbook twice
+        // more. Only split the page keys off when even the sheet creations
+        // and grid alone approach the limit and need an optional fallback.
+        if self.page_on_add && order::core_near(&out.items) {
+            let mut sheet = 1;
+            for item in &mut out.items {
+                if item.kind.as_deref() == Some("sheet")
+                    && let Some(props) = &mut item.props
+                {
+                    sheet += 1;
+                    let mut page = Props::new();
+                    props.retain(&mut |k, v| {
+                        if let Some(name) = ["paperSize", "fitToPage"].into_iter().find(|n| *n == k)
+                        {
+                            page.push(Key::wire(name), v.clone());
+                            return false;
+                        }
+                        true
+                    });
+                    self.set(sheet, "print settings", page);
+                }
+            }
+        }
         for (index, kind, props) in out.xlsx_drawings.items.drain(..) {
             self.add(
                 index,
@@ -608,6 +663,7 @@ impl Sheets {
                     out.add("/", ElementKind::NamedRange, pending.props);
                 },
                 Some(kind) => out.add(&format!("/sheet[{sheet}]"), kind, pending.props),
+                None if sheet == 0 => out.set("/", pending.props),
                 None => out.set(&format!("/sheet[{sheet}]"), pending.props),
             }
         }
