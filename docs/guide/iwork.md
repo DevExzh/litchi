@@ -164,9 +164,10 @@ in extracted text alone does not establish that the original is empty.
 Whole-file text and Markdown show a formula's saved result when available,
 including a saved empty string. Otherwise they show the expression. You can
 read a Pages or Keynote cell's expression separately with the read-only
-`formula` property. Check that property before editing a Pages cell.
-Setting `text` can replace a formula with literal text even when the new
-text matches the displayed result.
+`formula` property. Setting `text` to the displayed result leaves the
+formula and its saved result intact. To replace the formula explicitly,
+set `value` with the intended scalar type. For example, a JSON string
+`"5.5"` writes literal text and a JSON number `5.5` writes a number.
 
 An error marker can have no accompanying message. In that case, the text
 identifies the failing expression, for example `ERROR: =(1/0)`. In a
