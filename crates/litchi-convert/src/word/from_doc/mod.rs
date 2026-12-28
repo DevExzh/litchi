@@ -255,7 +255,7 @@ struct Reader<'d, 'r, 'o> {
     comment_refs: HashMap<u32, usize>,
     /// The first character position of each footnote, endnote and comment
     /// text, by index; `None` for an empty one.
-    note_starts: [Vec<Option<u32>>; 3],
+    note_ranges: [Vec<Option<(u32, u32)>>; 3],
     /// For each header and footer kind, the section whose story the last
     /// converted section shows.
     header_sources: [Option<usize>; 6],
@@ -295,7 +295,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             footnote_refs: HashMap::new(),
             endnote_refs: HashMap::new(),
             comment_refs: HashMap::new(),
-            note_starts: Default::default(),
+            note_ranges: Default::default(),
             header_sources: [None; 6],
             marks: BTreeMap::new(),
             comment_tails: BTreeMap::new(),
@@ -361,9 +361,9 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 for (index, note) in notes.iter().enumerate() {
                     self.footnote_refs.insert(note.reference_position, index);
                 }
-                self.note_starts[NoteStory::Footnote.slot()] = notes
+                self.note_ranges[NoteStory::Footnote.slot()] = notes
                     .iter()
-                    .map(|note| text_start(&note.paragraphs))
+                    .map(|note| text_range(&note.paragraphs))
                     .collect();
                 self.model.footnotes = vec![Default::default(); notes.len()];
             },
@@ -374,9 +374,9 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 for (index, note) in notes.iter().enumerate() {
                     self.endnote_refs.insert(note.reference_position, index);
                 }
-                self.note_starts[NoteStory::Endnote.slot()] = notes
+                self.note_ranges[NoteStory::Endnote.slot()] = notes
                     .iter()
-                    .map(|note| text_start(&note.paragraphs))
+                    .map(|note| text_range(&note.paragraphs))
                     .collect();
                 self.model.endnotes = vec![Default::default(); notes.len()];
             },
@@ -384,9 +384,9 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
         }
         match self.document.comments() {
             Ok(comments) => {
-                self.note_starts[NoteStory::Comment.slot()] = comments
+                self.note_ranges[NoteStory::Comment.slot()] = comments
                     .iter()
-                    .map(|comment| text_start(&comment.paragraphs))
+                    .map(|comment| text_range(&comment.paragraphs))
                     .collect();
                 self.read_comment_anchors(&comments)?;
                 for comment in &comments {
@@ -866,11 +866,11 @@ impl NoteStory {
 }
 
 /// The character position a note's or comment's text starts at.
-fn text_start(paragraphs: &[litchi_doc::Paragraph]) -> Option<u32> {
-    paragraphs
-        .first()
-        .and_then(litchi_doc::Paragraph::cp_range)
-        .map(|range| range.start())
+fn text_range(paragraphs: &[litchi_doc::Paragraph]) -> Option<(u32, u32)> {
+    Some((
+        paragraphs.first()?.cp_range()?.start(),
+        paragraphs.last()?.cp_range()?.end(),
+    ))
 }
 
 fn section_props(section: &litchi_doc::section::Section) -> SectionProps {

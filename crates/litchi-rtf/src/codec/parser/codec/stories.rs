@@ -541,6 +541,31 @@ impl<'a> Parser<'a> {
         Ok(decoded)
     }
 
+    fn note_format(
+        &mut self,
+        first: &mut Option<Formatting>,
+        fonts: &mut Vec<(u32, u16)>,
+    ) -> crate::Result<()> {
+        let mut format = self.current_state()?.formatting;
+        if let Some(initial) = first {
+            let previous = fonts.last().map_or(initial.font_ref, |v| v.1);
+            if previous != format.font_ref {
+                // The note body byte limit is well below the u32 range.
+                fonts.push((self.current_note_buffer.len() as u32, format.font_ref));
+            }
+            // Font changes are retained separately. Compare the remaining
+            // properties with the first run as for other mixed stories.
+            format.font_ref = initial.font_ref;
+        }
+        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
+            first,
+            format,
+            &self.mixed_story_baselines,
+            self.token_offset(self.pos),
+        );
+        Ok(())
+    }
+
     /// Parse footnote or endnote content.
     pub(super) fn parse_note(&mut self, is_footnote: bool) -> crate::Result<()> {
         self.text_provenance.cell_marks |= self.current_state().is_ok_and(|s| s.in_table);
@@ -561,6 +586,7 @@ impl<'a> Parser<'a> {
         self.current_note_drawing_order.clear();
         self.current_note_story_events.clear();
         let mut first_formatting = None;
+        let mut fonts = Vec::new();
         let mut line_breaks = Vec::new();
         let mut reference = String::from(if is_footnote { "1" } else { "i" });
         let mut explicit_reference = false;
@@ -577,7 +603,7 @@ impl<'a> Parser<'a> {
                     break;
                 },
                 Token::OpenBrace => {
-                    self.parse_note_group(&mut first_formatting, &mut line_breaks)?;
+                    self.parse_note_group(&mut first_formatting, &mut line_breaks, &mut fonts)?;
                 },
                 Token::Control(ControlWord::FootnoteNumber(n)) => {
                     self.pos += 1;
@@ -586,12 +612,7 @@ impl<'a> Parser<'a> {
                 },
                 Token::Control(ControlWord::Tab) => {
                     self.pos += 1;
-                    self.text_provenance.mixed_story_formatting |= observe_story_formatting(
-                        &mut first_formatting,
-                        self.current_state()?.formatting,
-                        &self.mixed_story_baselines,
-                        self.token_offset(self.pos),
-                    );
+                    self.note_format(&mut first_formatting, &mut fonts)?;
                     self.current_note_buffer.push(b'\t');
                 },
                 Token::Control(control @ (ControlWord::Par | ControlWord::Line)) => {
@@ -612,12 +633,7 @@ impl<'a> Parser<'a> {
                 Token::Text(_) | Token::Control(ControlWord::Unicode(_)) => {
                     let decoded = self.parse_story_text_run()?;
                     if !decoded.is_empty() {
-                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
-                            &mut first_formatting,
-                            self.current_state()?.formatting,
-                            &self.mixed_story_baselines,
-                            self.token_offset(self.pos),
-                        );
+                        self.note_format(&mut first_formatting, &mut fonts)?;
                     }
                     self.current_note_buffer
                         .extend_from_slice(decoded.as_bytes());
@@ -626,12 +642,7 @@ impl<'a> Parser<'a> {
                     self.pos += 1;
                     let value = control_symbol_text(control).unwrap_or_default();
                     if !value.is_empty() {
-                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
-                            &mut first_formatting,
-                            self.current_state()?.formatting,
-                            &self.mixed_story_baselines,
-                            self.token_offset(self.pos),
-                        );
+                        self.note_format(&mut first_formatting, &mut fonts)?;
                     }
                     self.current_note_buffer.extend_from_slice(value.as_bytes());
                 },
@@ -696,6 +707,9 @@ impl<'a> Parser<'a> {
         self.note_text_bytes = aggregate;
         let index = self.notes.len();
         self.record_note_source(index, close_token);
+        if !fonts.is_empty() {
+            self.text_provenance.note_fonts.insert(index, fonts);
+        }
         if !line_breaks.is_empty() {
             self.text_provenance.note_lines.insert(index, line_breaks);
         }
@@ -713,6 +727,7 @@ impl<'a> Parser<'a> {
         &mut self,
         first_formatting: &mut Option<Formatting>,
         line_breaks: &mut Vec<usize>,
+        fonts: &mut Vec<(u32, u16)>,
     ) -> crate::Result<()> {
         self.reject_non_body_custom_xml_markup_group()?;
         if self.is_root_drawing_group() {
@@ -749,15 +764,12 @@ impl<'a> Parser<'a> {
                     self.states.pop();
                     return Ok(());
                 },
-                Some(Token::OpenBrace) => self.parse_note_group(first_formatting, line_breaks)?,
+                Some(Token::OpenBrace) => {
+                    self.parse_note_group(first_formatting, line_breaks, fonts)?
+                },
                 Some(Token::Control(ControlWord::Tab)) => {
                     self.pos += 1;
-                    self.text_provenance.mixed_story_formatting |= observe_story_formatting(
-                        first_formatting,
-                        self.current_state()?.formatting,
-                        &self.mixed_story_baselines,
-                        self.token_offset(self.pos),
-                    );
+                    self.note_format(first_formatting, fonts)?;
                     self.current_note_buffer.push(b'\t');
                 },
                 Some(Token::Control(control @ (ControlWord::Par | ControlWord::Line))) => {
@@ -778,12 +790,7 @@ impl<'a> Parser<'a> {
                 Some(Token::Text(_) | Token::Control(ControlWord::Unicode(_))) => {
                     let decoded = self.parse_story_text_run()?;
                     if !decoded.is_empty() {
-                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
-                            first_formatting,
-                            self.current_state()?.formatting,
-                            &self.mixed_story_baselines,
-                            self.token_offset(self.pos),
-                        );
+                        self.note_format(first_formatting, fonts)?;
                     }
                     self.current_note_buffer
                         .extend_from_slice(decoded.as_bytes());
@@ -791,12 +798,7 @@ impl<'a> Parser<'a> {
                 Some(Token::Control(control)) if control_symbol_text(control).is_some() => {
                     let value = control_symbol_text(control).unwrap_or_default();
                     if !value.is_empty() {
-                        self.text_provenance.mixed_story_formatting |= observe_story_formatting(
-                            first_formatting,
-                            self.current_state()?.formatting,
-                            &self.mixed_story_baselines,
-                            self.token_offset(self.pos),
-                        );
+                        self.note_format(first_formatting, fonts)?;
                     }
                     self.current_note_buffer.extend_from_slice(value.as_bytes());
                     self.pos += 1;

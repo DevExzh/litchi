@@ -67,6 +67,8 @@ pub(crate) struct TextProvenance {
     /// Non-default character format at each field opening, indexed in completion order.
     pub(crate) field_formats: std::collections::BTreeMap<usize, crate::Formatting>,
     pub(crate) field_lines: std::collections::BTreeMap<usize, Vec<usize>>,
+    /// UTF-8 offsets of font changes relative to each note's first visible run.
+    pub(crate) note_fonts: std::collections::BTreeMap<usize, Vec<(u32, u16)>>,
     pub(crate) note_lines: std::collections::BTreeMap<usize, Vec<usize>>,
     /// Body text offset of each picture opened directly in the main story.
     pub(crate) pictures: Vec<InlinePicture>,
