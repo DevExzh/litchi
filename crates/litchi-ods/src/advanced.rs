@@ -723,6 +723,7 @@ pub(crate) fn edit_logical_rows(
         .is_some_and(|x| x.contains(":map") && x.contains(":base-cell-address"))
         || spans.iter().any(|s| {
             is_element(s, STYLE, "map")
+                || sheet_features::drawing::grid_object(s)
                 || is_element(s, CALCEXT, "conditional-formats")
                 || is_element(s, TABLE, "table")
                     && xml[s.start..s.tag_end].contains("table:print-ranges")
@@ -1824,6 +1825,7 @@ pub(crate) fn move_sheet(
     if package.package().has_file("settings.xml")?
         || spans.iter().any(|s| {
             is_element(s, TABLE, "database-ranges")
+                || sheet_features::drawing::grid_object(s)
                 || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
         })
     {
@@ -1941,6 +1943,7 @@ pub(crate) fn copy_sheet(
         || package.styles_xml().is_some_and(|x| x.contains(":map"))
         || spans.iter().any(|s| {
             is_element(s, TABLE, "database-ranges")
+                || sheet_features::drawing::grid_object(s)
                 || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
                 || copy_at.is_none()
                     && (is_element(s, STYLE, "map")
@@ -2022,11 +2025,13 @@ pub(crate) fn copy_sheet(
     if !mapped {
         return splice_content(source, insertion..insertion, replacement, max_output);
     }
-    if let Some((range, tag)) = grid.copied_title(destination_name)? {
-        // The sheet name has changed length. The tail of the table has not.
-        let end = replacement.len() - (selected_span.end - range.end);
-        replacement.splice(end - range.len()..end, tag);
+    // Titles and end markers use offsets in the original table. Apply
+    // them together, before either replacement changes the fragment length.
+    if let Some(title) = grid.copied_title(destination_name)? {
+        let at = edits.partition_point(|(range, _)| range.start < title.0.start);
+        edits.insert(at, title);
     }
+    grid.copy_anchors(&mut edits, &mut replacement)?;
     let replacement = sheet_features::layout::compact(
         String::from_utf8(replacement).map_err(|_| invalid_error("invalid ODS sheet encoding"))?,
     )?;
