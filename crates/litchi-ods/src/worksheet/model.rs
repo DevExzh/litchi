@@ -837,6 +837,14 @@ impl Sheet {
         &mut self,
         changes: Vec<(usize, usize, Cell)>,
     ) -> Result<()> {
+        self.set_cells_in_runs(changes, true)
+    }
+
+    pub(crate) fn set_cells_in_runs(
+        &mut self,
+        changes: Vec<(usize, usize, Cell)>,
+        compact: bool,
+    ) -> Result<()> {
         let mut touched_rows = Vec::with_capacity(changes.len());
         let mut changes = changes.into_iter().peekable();
         let mut row_cursor = 0usize;
@@ -875,7 +883,10 @@ impl Sheet {
         for row_index in touched_rows {
             compact_cells(&mut self.rows[row_index].cells)?;
         }
-        compact_rows(&mut self.rows)
+        if compact {
+            compact_rows(&mut self.rows)?;
+        }
+        Ok(())
     }
 }
 

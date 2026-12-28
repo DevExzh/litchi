@@ -1433,8 +1433,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         {
             true
         },
-        // PowerPoint derives a table's size from its grid, so only its
-        // position is writable through the frame.
+        // Width and height resize the grid along with the frame.
         "table"
             if matches!(
                 property,
@@ -1442,6 +1441,8 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                     | "x"
                     | "y"
                     | "alt"
+                    | "width"
+                    | "height"
                     | "colWidths"
                     | "rowHeight"
                     | "border.horizontal"

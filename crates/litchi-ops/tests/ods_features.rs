@@ -6,6 +6,8 @@
 
 #[path = "ods_features/drawing.rs"]
 mod drawing;
+#[path = "ods_features/maps.rs"]
+mod maps;
 #[path = "ods_features/picture_dump.rs"]
 mod picture_dump;
 #[path = "ods_features/picture_frames.rs"]
