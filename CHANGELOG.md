@@ -942,7 +942,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Excel now displays the tiles and rings of treemap and sunburst charts. Editing a chart created by an earlier version repairs its numeric dimension.
+- Excel now displays the tiles and rings of treemap and sunburst charts. Editing or replaying these charts in XLSX and XLSB repairs the numeric dimension used by earlier versions.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
