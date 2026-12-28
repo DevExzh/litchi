@@ -196,15 +196,27 @@ pub(in crate::chart::edit) fn group_style(
         }
         if let Some(labels) = labels {
             let group_labels = p.child(group, "dLbls")?;
-            let mut targets = vec![group_labels];
-            for series in p.doc.children(group, b"ser", C) {
-                if let Some(id) = p.doc.child(series, b"dLbls", C)? {
+            let mut targets = Vec::new();
+            for i in p.doc.direct(group) {
+                let node = p.doc.node(i);
+                if i == group_labels {
+                    targets.push(i);
+                } else if node.local == b"ser"
+                    && p.doc.matches_namespace(node, C)
+                    && let Some(id) = p.doc.child(i, b"dLbls", C)?
+                {
                     targets.push(id);
                 }
             }
             // Work backwards because inserting a leaf shifts later siblings.
-            targets.sort_unstable();
             for id in targets.into_iter().rev() {
+                if !(labels.value || labels.category || labels.series || labels.percent)
+                    && p.doc.child(id, b"delete", C)?.is_some()
+                {
+                    // An explicit deletion must not turn into an empty label container.
+                    p.val(id, "delete", "1")?;
+                    continue;
+                }
                 p.remove(id, "delete")?;
                 if let Some(pos) = labels.position {
                     p.val(id, "dLblPos", pos.xml_value())?;

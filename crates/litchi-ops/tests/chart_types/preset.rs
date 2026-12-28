@@ -359,3 +359,18 @@ fn rejected_companions_name_the_explicit_assignment() {
         );
     }
 }
+
+#[test]
+fn preset_reapplication_keeps_explicit_label_deletion() {
+    let node = column()
+        .prop(Key::wire("dataLabels"), "none")
+        .prop(keys::chart::PRESET, "magazine");
+    let added = ok(workbook().add("/Sheet1", node));
+    let path = added.path.to_string();
+    let again = ok(added.file.set(
+        &path,
+        Props::from_wire([("preset", "magazine"), ("dataLabels", "none")]),
+    ));
+    assert_eq!(prop(&again, &path, "dataLabels").as_deref(), Some("none"));
+    assert!(again.to_bytes().unwrap() == added.file.to_bytes().unwrap());
+}
