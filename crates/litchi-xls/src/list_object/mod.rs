@@ -44,3 +44,21 @@ pub use model::{
 pub use table_metadata::TableFlags;
 
 pub(crate) use package::{ListObjectCollector, feature_header_record};
+
+/// Read the name from the fixed prefix before any column continuations.
+pub(crate) fn feature_name(payload: &[u8], kind: u16) -> crate::Result<String> {
+    codec::parse_string(payload, 99, kind, "table name").map(|(name, _)| name)
+}
+
+/// A movable range has no linked columns, saved filter criteria or total formulas.
+pub(crate) fn simple_range(payload: &[u8], kind: u16) -> bool {
+    let mut fields = Vec::new();
+    payload.get(35..39) == Some(&[0; 4])
+        && ListObject::parse_fields(payload, kind, Some(&mut fields)).is_ok_and(|table| {
+            table
+                .columns()
+                .iter()
+                .all(|c| c.total_aggregation() == ListTotalAggregation::None)
+                && fields.iter().all(|f| f[4] - f[3] <= 6)
+        })
+}
