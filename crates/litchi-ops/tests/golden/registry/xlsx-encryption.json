@@ -5217,11 +5217,11 @@
       "element": "slicer",
       "parent": "sheet",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -5231,8 +5231,8 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "cache": {
@@ -5243,14 +5243,64 @@
         },
         "caption": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "columnCount": {
           "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rowHeight": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pivotTable": {
+          "type": "string",
+          "aliases": [
+            "pivot",
+            "source",
+            "tableName"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "field": {
+          "type": "string",
+          "aliases": [
+            "column"
+          ],
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "pivotCacheId": {
+          "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "itemCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "style": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "position": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         }
       },

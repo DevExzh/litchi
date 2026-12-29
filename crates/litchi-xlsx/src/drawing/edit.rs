@@ -306,7 +306,7 @@ fn worksheet_uri(package: &Package, sheet: usize) -> Result<PackURI> {
 /// it.
 #[derive(Debug)]
 pub struct Edit {
-    staged: Staged,
+    pub(crate) staged: Staged,
 }
 
 impl Edit {
@@ -323,13 +323,13 @@ impl Edit {
 
     /// The worksheet's drawing part, created (with its relationship and the
     /// worksheet's `drawing` element) when it has none.
-    fn drawing(&mut self, sheet: usize) -> Result<PackURI> {
+    pub(crate) fn drawing(&mut self, sheet: usize) -> Result<PackURI> {
         self.drawing_for(sheet)
     }
 
     // A drawing relationship alone does not prove that the worksheet
     // actually selects that drawing in the branch a reader will render.
-    fn checked_drawing(&self, sheet: usize) -> Result<PackURI> {
+    pub(crate) fn checked_drawing(&self, sheet: usize) -> Result<PackURI> {
         let worksheet = self.staged.worksheet(sheet)?;
         let package = self.staged.opc();
         let bytes = self.staged.blob(&worksheet)?;
