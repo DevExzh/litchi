@@ -7,19 +7,53 @@ pub(super) fn sources(
     source: &Package,
     script_edit: bool,
 ) -> Result<Vec<OrdinaryRunSource>, Error> {
-    // Keep the ordinary insertion constraints on unmodeled or positioned
-    // content. Paragraph styles and generic fields have no editable text
-    // of their own on the body's run axis.
-    let isolated = source.tables().is_empty()
-        && source.objects().is_empty()
-        && source.pictures().is_empty()
-        && source.shapes().is_empty()
-        && source.revisions().is_empty()
-        && source.annotations().is_empty()
-        && source.notes().is_empty()
-        && source.model().math_zones().is_empty()
-        && source.model().form_fields().is_empty();
-    mapped_run_sources(source, script_edit || isolated)
+    if !script_edit && !source.revisions().is_empty() {
+        return Err(Error::unsupported_source(
+            "resolve tracked changes before editing RTF runs",
+        ));
+    }
+    mapped_run_sources(source, None)
+}
+
+/// Table membership is inherited by formatting groups. Row definitions
+/// alone do not put text in a cell. The reader enters one on \intbl or
+/// a nested table level and restores body text on \pard.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CellScope {
+    in_table: bool,
+    nested: bool,
+}
+
+impl CellScope {
+    pub(super) fn skip(&mut self, token: &crate::lexer::Token<'_>) -> bool {
+        use crate::lexer::{ControlWord as C, Token};
+        match token {
+            Token::Control(C::Pard) => *self = Self::default(),
+            Token::Control(C::InTable) => self.in_table = true,
+            Token::Control(C::TableNestingLevel(level)) => self.nested = level.unwrap_or(1) >= 2,
+            _ => {},
+        }
+        self.in_table || self.nested
+    }
+}
+
+/// The byte offset of each run within the story, including intervening
+/// line breaks, which take a byte but have no run ordinal.
+pub(super) fn positions(
+    p: crate::text::Paragraph<'_>,
+) -> impl Iterator<Item = (usize, crate::text::Run<'_>)> {
+    let mut at = p.text_range().start;
+    p.inlines().filter_map(move |item| match item {
+        crate::text::Inline::Text(run) => {
+            let start = at;
+            at += run.text().len();
+            Some((start, run))
+        },
+        crate::text::Inline::Break(_) => {
+            at += 1;
+            None
+        },
+    })
 }
 
 pub(super) fn verify(before: &Package, after: &Package) -> Result<(), Error> {

@@ -311,7 +311,7 @@ impl Edit {
             .iter()
             .any(|(_, _, effect, _)| !effect.new.is_empty())
         {
-            edit::mapped_run_sources(&source, true).ok()
+            edit::mapped_run_sources(&source, None).ok()
         } else {
             None
         };

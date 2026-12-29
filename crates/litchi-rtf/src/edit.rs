@@ -3355,39 +3355,23 @@ impl Edit {
         paragraph_run_offsets
             .try_reserve_exact(paragraph_runs.len())
             .map_err(|_error| Error::Write("could not reserve run offsets".to_string()))?;
-        for runs in &paragraph_runs {
+        for (paragraph, runs) in paragraphs.iter().zip(&paragraph_runs) {
             let mut offsets = Vec::new();
             offsets
                 .try_reserve_exact(runs.len().saturating_add(1))
                 .map_err(|_error| Error::Write("could not reserve run offsets".to_string()))?;
-            offsets.push(0);
-            let mut offset = 0usize;
-            for run in runs {
-                offset = offset
-                    .checked_add(run.text().len())
-                    .ok_or(Error::InputTooLarge {
-                        observed: usize::MAX,
-                        limit: self.source.limits().max_input_bytes(),
-                    })?;
-                offsets.push(offset);
+            let mut end = paragraph.text_range().end;
+            for (start, run) in run_fields::positions(*paragraph) {
+                offsets.push(start);
+                end = start + run.text().len();
             }
+            offsets.push(end);
             paragraph_run_offsets.push(offsets);
         }
-        let mut paragraph_starts = Vec::new();
-        paragraph_starts
-            .try_reserve_exact(paragraphs.len())
-            .map_err(|_error| Error::Write("could not reserve paragraph offsets".to_string()))?;
-        let mut paragraph_offset = 0usize;
-        for paragraph in &paragraphs {
-            paragraph_starts.push(paragraph_offset);
-            paragraph_offset = paragraph_offset
-                .checked_add(paragraph.len())
-                .and_then(|value| value.checked_add(1))
-                .ok_or(Error::InputTooLarge {
-                    observed: usize::MAX,
-                    limit: self.source.limits().max_input_bytes(),
-                })?;
-        }
+        let paragraph_starts = paragraphs
+            .iter()
+            .map(|p| p.text_range().start)
+            .collect::<Vec<_>>();
         let empty_paragraphs = paragraph_runs.iter().map(Vec::is_empty).collect::<Vec<_>>();
         let empty_paragraph_formats = if empty_paragraphs.iter().any(|empty| *empty) {
             empty_paragraph_boundary_formats(&self.source, &paragraph_starts, &empty_paragraphs)?
@@ -3416,25 +3400,13 @@ impl Edit {
                     count: runs.len(),
                 });
             }
-            let run_offset = *paragraph_run_offsets
+            let body_offset = *paragraph_run_offsets
                 .get(paragraph_index)
                 .and_then(|offsets| offsets.get(run_index))
                 .ok_or(Error::RunInsertionOutOfRange {
                     paragraph: paragraph_index,
                     run: run_index,
                     count: runs.len(),
-                })?;
-            let body_offset = paragraph_starts
-                .get(paragraph_index)
-                .copied()
-                .ok_or(Error::ParagraphOutOfRange {
-                    position: paragraph_index,
-                    count: paragraph_starts.len(),
-                })?
-                .checked_add(run_offset)
-                .ok_or(Error::InputTooLarge {
-                    observed: usize::MAX,
-                    limit: self.source.limits().max_input_bytes(),
                 })?;
             let inherited = if insertion.plain {
                 run_format::plain(&self.source)
@@ -5929,31 +5901,13 @@ fn ordinary_run_insertion_source_offsets(
     source: &Package,
     operations: &[Operation],
 ) -> Result<Vec<usize>, Error> {
-    // Replay appends runs one paragraph at a time. Content already
-    // written elsewhere does not change this paragraph's insertion point.
-    let mut paragraph_run_counts = Vec::with_capacity(source.paragraph_count());
-    let mut targets = operations.iter().peekable();
-    let mut append = !source.list_overrides().is_empty();
-    for (i, p) in source.body().paragraphs().enumerate() {
-        let count = p.runs().count();
-        paragraph_run_counts.push(count);
-        while let Some(Operation::RunInsert { paragraph, run, .. }) = targets.peek() {
-            if *paragraph != i {
-                break;
-            }
-            let raw = p.format().raw();
-            append &= *run == count
-                && (count == 0
-                    || (raw.paragraph_style.is_none() && raw.legacy_numbering.is_none()));
-            targets.next();
-        }
-    }
-    let source_runs = if append && targets.peek().is_none() {
-        mapped_run_sources(source, true)?
-    } else {
-        ordinary_run_source_map(source)?
-    };
-    let paragraph_boundaries = ordinary_run_paragraph_source_boundaries(source)?;
+    let paragraph_run_counts = source
+        .body()
+        .paragraphs()
+        .map(|p| p.runs().count())
+        .collect::<Vec<_>>();
+    let mut paragraph_boundaries = Vec::new();
+    let source_runs = mapped_run_sources(source, Some(&mut paragraph_boundaries))?;
     let mut offsets = Vec::new();
     offsets
         .try_reserve_exact(operations.len())
@@ -6126,6 +6080,7 @@ fn commit_body_run_insertions(
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
     let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
+    run_fields::verify(&edit.source, &snapshot)?;
     validate_run_insert_candidate(&edit.source, &snapshot, &edit.operations)?;
     Ok(Commit::new(
         edit.source,
@@ -8344,30 +8299,18 @@ fn ordinary_run_group_is_destination(
     )
 }
 
-/// Proves source ranges for the borrowed ordinary-body run axis.
-///
-/// The map keeps all original bytes between the mapped visible tokens. The
-/// lexer deliberately reports the source span of an escaped character (for
-/// example `\\{`) while returning its one-character semantic value; keeping
-/// those two widths separate is what lets a run splice retain escaped and
-/// hexadecimal text. Unicode controls are handled together with their RTF
-/// fallback tokens. Visible inline structure, binary data, and dependent
-/// destinations still fail closed because they have no ordinary run byte
-/// range that this operation can safely address.
-fn ordinary_run_source_map(source: &Package) -> Result<Vec<OrdinaryRunSource>, Error> {
-    mapped_run_sources(source, false)
-}
-
+/// Map text and empty paragraph marks on the same token stream, keeping
+/// source offsets in the reader's transport until the mapping is complete.
 fn mapped_run_sources(
     source: &Package,
-    paragraph_style: bool,
+    boundaries: Option<&mut Vec<usize>>,
 ) -> Result<Vec<OrdinaryRunSource>, Error> {
-    scan_run_sources(source, paragraph_style, false)
+    scan_run_sources(source, boundaries, false)
 }
 
 fn scan_run_sources(
     source: &Package,
-    paragraph_style: bool,
+    mut boundaries: Option<&mut Vec<usize>>,
     inline_anchor: bool,
 ) -> Result<Vec<OrdinaryRunSource>, Error> {
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
@@ -8378,79 +8321,46 @@ fn scan_run_sources(
             "run-format editing refuses compressed RTF",
         ));
     }
-    if !paragraph_style
-        && (!source.tables().is_empty()
-            || !source.fields().is_empty()
-            || !source.objects().is_empty()
-            || !source.pictures().is_empty()
-            || !source.shapes().is_empty()
-            || !source.revisions().is_empty()
-            || !source.annotations().is_empty()
-            || !source.notes().is_empty()
-            || !source.model().form_fields().is_empty())
-    {
-        return Err(Error::unsupported_source(
-            "run-format editing refuses dependent body destinations or review content",
-        ));
-    }
-    if !inline_anchor
-        && source
-            .body()
-            .inlines()
-            .any(|inline| matches!(inline, crate::text::Inline::Break(crate::text::Break::Line)))
-    {
-        return Err(Error::unsupported_source(
-            "run-format editing refuses inline line breaks",
-        ));
-    }
     // The model's compact span cache starts at the first literal token. It
     // cannot cover a leading Unicode control or a grouped run, so always use
     // the destination-aware scanner here; it keeps root defaults in scope and
     // skips header/opaque groups while retaining every body source byte.
     let transport = run_transport(source_bytes)?;
     let source_bytes = transport.as_ref().map_or(source_bytes, String::as_bytes);
-    let body_span = ordinary_run_body_source_span(source_bytes, source.text(), source.options())?;
-    if body_span.start > body_span.end || body_span.end > source_bytes.len() {
-        return Err(Error::unsupported_source(
-            "ordinary run source span is malformed",
-        ));
-    }
-    let body_bytes = source_bytes
-        .get(body_span.clone())
-        .ok_or(Error::unsupported_source(
-            "ordinary run source span is outside the source",
-        ))?;
-    let body_input = std::str::from_utf8(body_bytes)
+    let body_input = std::str::from_utf8(source_bytes)
         .map_err(|_error| Error::unsupported_source("ordinary run source is not UTF-8"))?;
     let paragraphs = source.body().paragraphs().collect::<Vec<_>>();
-    if !paragraph_style {
-        for paragraph in &paragraphs {
-            let raw = paragraph.format().raw();
-            if raw.paragraph_style.is_some()
-                || raw.list_override.is_some()
-                || raw.list_level.is_some()
-                || raw.legacy_numbering.is_some()
-            {
-                return Err(Error::unsupported_source(
-                    "run-format editing refuses dependent style or list references",
-                ));
-            }
-        }
-    }
     let paragraph_runs = paragraphs
         .iter()
         .map(|paragraph| paragraph.runs().collect::<Vec<_>>())
         .collect::<Vec<_>>();
     let arena = Bump::new();
     let mut lexer = crate::lexer::Lexer::new_with_limits(body_input, &arena, source.limits())
-        .with_leniency(source.options().leniency_value());
-    let (tokens, spans) = lexer.tokenize_with_spans()?;
+        .for_document(source.options().leniency_value());
+    let (mut tokens, mut spans) = lexer.tokenize_with_spans()?;
     if tokens.len() != spans.len() {
         return Err(Error::Internal(
             "ordinary run source token map is inconsistent",
         ));
     }
 
+    // Use the parser's token indices for the structural paragraph mark
+    // after a table. Neither this mark nor a cell's own marks advance the
+    // body paragraph index.
+    if !matches!(tokens.first(), Some(crate::lexer::Token::OpenBrace))
+        || !matches!(tokens.pop(), Some(crate::lexer::Token::CloseBrace))
+    {
+        return Err(Error::unsupported_source("missing RTF root boundary"));
+    }
+    let root_end = spans.pop().ok_or(Error::PatchConflict)?.start;
+    let mut separators = source
+        .model()
+        .text_provenance()
+        .table_starts
+        .iter()
+        .filter_map(|table| table.separator)
+        .peekable();
+    let mut cell = run_fields::CellScope::default();
     let mut result = Vec::new();
     result
         .try_reserve_exact(source.body().runs().count())
@@ -8468,44 +8378,29 @@ fn scan_run_sources(
     let mut detached = run_fields::Detached::default();
     let mut text_offset = 0usize;
     let mut suffix_start = None;
-    let mut token_index = 0usize;
+    let mut token_index = 1usize;
     while token_index < tokens.len() {
         let token = tokens
             .get(token_index)
             .ok_or(Error::unsupported_source("ordinary run token disappeared"))?;
-        let relative_span = spans.get(token_index).ok_or(Error::unsupported_source(
-            "ordinary run token span disappeared",
-        ))?;
-        let absolute_span = relative_span
-            .start
-            .checked_add(body_span.start)
-            .and_then(|start| {
-                relative_span
-                    .end
-                    .checked_add(body_span.start)
-                    .map(|end| start..end)
-            })
-            .ok_or(Error::InputTooLarge {
-                observed: usize::MAX,
-                limit: source.limits().max_input_bytes(),
-            })?;
+        let absolute_span = spans.get(token_index).ok_or(Error::PatchConflict)?.clone();
         let current_text_offset = text_offset;
         text_offset = 0;
         let ignored_before = ignored_group_depth;
         match token {
             crate::lexer::Token::OpenBrace => {
-                text_state_stack.push((unicode_skip, encoding));
+                text_state_stack.push((unicode_skip, encoding, cell));
                 if ignored_before != 0
-                    || (ordinary_run_group_is_destination(&tokens, token_index)
-                        && !(paragraph_style
-                            && detached.opens(&tokens, token_index, text_state_stack.len())))
+                    || ((ordinary_run_group_is_destination(&tokens, token_index)
+                        || marks::inline::holds_no_text(source_bytes.get(absolute_span.end..)))
+                        && !detached.opens(&tokens, token_index, text_state_stack.len()))
                 {
                     ignored_group_depth = ignored_group_depth.saturating_add(1);
                 }
             },
             crate::lexer::Token::CloseBrace => {
                 detached.close(text_state_stack.len());
-                (unicode_skip, encoding) = text_state_stack.pop().ok_or(
+                (unicode_skip, encoding, cell) = text_state_stack.pop().ok_or(
                     Error::unsupported_source("ordinary run source has an unmatched closing group"),
                 )?;
                 if ignored_before != 0 {
@@ -8515,7 +8410,9 @@ fn scan_run_sources(
             _ => {},
         }
         if ignored_before != 0
-            || (matches!(token, crate::lexer::Token::OpenBrace) && ignored_group_depth != 0)
+            || ignored_group_depth != 0
+            || separators.next_if_eq(&token_index).is_some()
+            || cell.skip(token)
         {
             token_index = token_index.saturating_add(1);
             continue;
@@ -8654,7 +8551,7 @@ fn scan_run_sources(
                                     spans.get(fallback_cursor).ok_or(Error::unsupported_source(
                                         "ordinary Unicode fallback span disappeared",
                                     ))?;
-                                let raw = body_bytes
+                                let raw = source_bytes
                                     .get(fallback_span.clone())
                                     .ok_or(Error::PatchConflict)?;
                                 let consumed = run_fields::fallback_prefix(
@@ -8662,16 +8559,13 @@ fn scan_run_sources(
                                     remaining_fallback,
                                     prefix_bytes,
                                 )?;
-                                partial_fallback_end = Some(
-                                    fallback_span
-                                        .start
-                                        .checked_add(consumed)
-                                        .and_then(|end| end.checked_add(body_span.start))
-                                        .ok_or(Error::InputTooLarge {
+                                partial_fallback_end =
+                                    Some(fallback_span.start.checked_add(consumed).ok_or(
+                                        Error::InputTooLarge {
                                             observed: usize::MAX,
                                             limit: source.limits().max_input_bytes(),
-                                        })?,
-                                );
+                                        },
+                                    )?);
                                 suffix_start = partial_fallback_end;
                                 text_offset = prefix_bytes;
                                 break;
@@ -8698,16 +8592,7 @@ fn scan_run_sources(
                 let end_span = spans.get(end_index).ok_or(Error::unsupported_source(
                     "ordinary Unicode span disappeared",
                 ))?;
-                let end = partial_fallback_end
-                    .unwrap_or_else(|| end_span.end.saturating_add(body_span.start));
-                visible_span = relative_span
-                    .start
-                    .checked_add(body_span.start)
-                    .map(|start| start..end)
-                    .ok_or(Error::InputTooLarge {
-                        observed: usize::MAX,
-                        limit: source.limits().max_input_bytes(),
-                    })?;
+                visible_span = absolute_span.start..partial_fallback_end.unwrap_or(end_span.end);
                 let decoded = String::from_utf16_lossy(&units);
                 visible = Some(decoded);
                 token_index = if partial_fallback_end.is_some() {
@@ -8728,6 +8613,9 @@ fn scan_run_sources(
                         "ordinary run source paragraph ended inside a run",
                     ));
                 }
+                if let Some(marks) = &mut boundaries {
+                    marks.push(absolute_span.start);
+                }
                 paragraph = paragraph.saturating_add(1);
                 position = paragraphs
                     .get(paragraph)
@@ -8744,9 +8632,7 @@ fn scan_run_sources(
             crate::lexer::Token::Control(crate::lexer::ControlWord::UnicodeSkip(value)) => {
                 unicode_skip = (*value).max(0) as usize;
             },
-            crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
-                if inline_anchor && run_offset == 0 =>
-            {
+            crate::lexer::Token::Control(crate::lexer::ControlWord::Line) if run_offset == 0 => {
                 position += 1
             },
             crate::lexer::Token::Control(crate::lexer::ControlWord::Line)
@@ -8846,15 +8732,7 @@ fn scan_run_sources(
                 position += expected.len();
                 // An unconsumed token suffix belongs to the next visible run.
                 let anchor = if inline_anchor && text_offset == 0 {
-                    run_boundary::after(
-                        &tokens,
-                        &spans,
-                        token_index + 1,
-                        end - body_span.start,
-                        position,
-                        &mut ends,
-                    )
-                    .map(|at| at + body_span.start)
+                    run_boundary::after(&tokens, &spans, token_index + 1, end, position, &mut ends)
                 } else {
                     Some(end)
                 };
@@ -8893,6 +8771,14 @@ fn scan_run_sources(
             "ordinary run source map does not cover the complete body story",
         ));
     }
+    if let Some(marks) = boundaries {
+        if final_unterminated_paragraph {
+            marks.push(root_end);
+        }
+        if let Some(view) = transport.as_deref() {
+            byte_offsets(view, &mut marks.iter_mut())?;
+        }
+    }
     if let Some(view) = transport.as_deref() {
         byte_offsets(
             view,
@@ -8902,95 +8788,6 @@ fn scan_run_sources(
         )?;
     }
     Ok(result)
-}
-
-/// Returns one exact source insertion offset for every ordinary body
-/// paragraph. A non-empty paragraph uses its run source range instead; these
-/// offsets are needed for empty paragraphs, whose only native boundary is the
-/// literal `\\par` control (or the end of the body for an unterminated final
-/// paragraph).
-fn ordinary_run_paragraph_source_boundaries(source: &Package) -> Result<Vec<usize>, Error> {
-    let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
-        "snapshot has no exact RTF source",
-    ))?;
-    if crate::compressed::is_compressed_rtf(source_bytes) {
-        return Err(Error::unsupported_source(
-            "run insertion refuses compressed RTF",
-        ));
-    }
-    let transport = run_transport(source_bytes)?;
-    let source_bytes = transport.as_ref().map_or(source_bytes, String::as_bytes);
-    let body_span = ordinary_run_body_source_span(source_bytes, source.text(), source.options())?;
-    let body_bytes = source_bytes
-        .get(body_span.clone())
-        .ok_or(Error::unsupported_source(
-            "ordinary run source span is outside the source",
-        ))?;
-    let body_input = std::str::from_utf8(body_bytes)
-        .map_err(|_error| Error::unsupported_source("ordinary run source is not UTF-8"))?;
-    let arena = Bump::new();
-    let mut lexer = crate::lexer::Lexer::new_with_limits(body_input, &arena, source.limits())
-        .with_leniency(source.options().leniency_value());
-    let (tokens, spans) = lexer.tokenize_with_spans()?;
-    let mut boundaries = Vec::new();
-    boundaries
-        .try_reserve_exact(source.paragraph_count())
-        .map_err(|_error| Error::Write("could not reserve run paragraph boundaries".to_string()))?;
-    let mut ignored_group_depth = 0usize;
-    let mut paragraph = 0usize;
-    for (index, (token, relative_span)) in tokens.iter().zip(&spans).enumerate() {
-        let absolute_span = relative_span
-            .start
-            .checked_add(body_span.start)
-            .and_then(|start| {
-                relative_span
-                    .end
-                    .checked_add(body_span.start)
-                    .map(|end| start..end)
-            })
-            .ok_or(Error::InputTooLarge {
-                observed: usize::MAX,
-                limit: source.limits().max_input_bytes(),
-            })?;
-        let ignored_before = ignored_group_depth;
-        match token {
-            crate::lexer::Token::OpenBrace => {
-                if ignored_before != 0 || ordinary_run_group_is_destination(&tokens, index) {
-                    ignored_group_depth = ignored_group_depth.saturating_add(1);
-                }
-            },
-            crate::lexer::Token::CloseBrace => {
-                if ignored_before != 0 {
-                    ignored_group_depth = ignored_group_depth.saturating_sub(1);
-                }
-            },
-            _ => {},
-        }
-        if ignored_before != 0
-            || (matches!(token, crate::lexer::Token::OpenBrace) && ignored_group_depth != 0)
-        {
-            continue;
-        }
-        if matches!(
-            token,
-            crate::lexer::Token::Control(crate::lexer::ControlWord::Par)
-        ) {
-            boundaries.push(absolute_span.start);
-            paragraph = paragraph.saturating_add(1);
-        }
-    }
-    if paragraph < source.paragraph_count() {
-        boundaries.push(body_span.end);
-    }
-    if ignored_group_depth != 0 || boundaries.len() != source.paragraph_count() {
-        return Err(Error::unsupported_source(
-            "ordinary run paragraph source boundaries do not cover the body story",
-        ));
-    }
-    if let Some(view) = transport.as_deref() {
-        byte_offsets(view, &mut boundaries.iter_mut())?;
-    }
-    Ok(boundaries)
 }
 
 fn run_control_symbol_text(control: &crate::lexer::ControlWord<'_>) -> Option<&'static str> {
@@ -11771,18 +11568,9 @@ fn ordinary_run_text_spans(
         .paragraphs()
         .nth(terminal_paragraph)
         .map_or(0, |paragraph| paragraph.runs().count().saturating_sub(1));
-    let mut body_position = 0usize;
     let mut requested_index = 0usize;
     for (paragraph_index, paragraph) in source.body().paragraphs().enumerate() {
-        let paragraph_end =
-            body_position
-                .checked_add(paragraph.len())
-                .ok_or(Error::InputTooLarge {
-                    observed: usize::MAX,
-                    limit: usize::MAX,
-                })?;
-        let mut run_start = body_position;
-        for (run_index, run) in paragraph.runs().enumerate() {
+        for (run_index, (run_start, run)) in run_fields::positions(paragraph).enumerate() {
             let run_end = run_start
                 .checked_add(run.text().len())
                 .ok_or(Error::InputTooLarge {
@@ -11816,16 +11604,7 @@ fn ordinary_run_text_spans(
                 ));
                 requested_index = requested_index.saturating_add(1);
             }
-            run_start = run_end;
         }
-        let terminated = source.text().as_bytes().get(paragraph_end) == Some(&b'\n');
-        body_position =
-            paragraph_end
-                .checked_add(usize::from(terminated))
-                .ok_or(Error::InputTooLarge {
-                    observed: usize::MAX,
-                    limit: usize::MAX,
-                })?;
     }
     if let Some((paragraph, run, _)) = requested.get(requested_index).copied() {
         if paragraph >= source.paragraph_count() {

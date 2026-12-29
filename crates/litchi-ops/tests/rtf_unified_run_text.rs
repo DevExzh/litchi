@@ -366,7 +366,7 @@ fn unchanged_text_preserves_protected_source_and_atomic_save_origin() {
 }
 
 #[test]
-fn structural_text_and_dependent_sources_are_explicit_atomic_refusals() {
+fn structural_text_is_refused_but_existing_line_breaks_are_preserved() {
     let source = open_bytes(INPUT).unwrap();
     for value in ["first\nsecond", "first\r\nsecond"] {
         let error = source
@@ -391,16 +391,13 @@ fn structural_text_and_dependent_sources_are_explicit_atomic_refusals() {
     {
         let input = br"{\rtf1\ansi First\line second}".as_slice();
         let source = open_bytes(input).unwrap();
-        assert_eq!(
-            source
-                .set(
-                    "/body/p[1]/r[1]",
-                    props! {litchi_ops::Key::wire("text")=>"new"}
-                )
-                .unwrap_err()
-                .code(),
-            Code::UnsupportedCapability
-        );
+        let changed = source
+            .set(
+                "/body/p[1]/r[1]",
+                props! {litchi_ops::Key::wire("text")=>"new"},
+            )
+            .unwrap();
+        assert_eq!(text(&changed, "/body/p[1]"), "new\nsecond");
         assert_eq!(source.to_bytes().unwrap(), input);
     }
     assert_eq!(source.to_bytes().unwrap(), INPUT);
@@ -409,7 +406,7 @@ fn structural_text_and_dependent_sources_are_explicit_atomic_refusals() {
 #[test]
 fn exact_noops_bypass_changed_source_closure_after_target_validation() {
     let plain = br"{\rtf1\ansi Text}";
-    let mut inputs = vec![br"{\rtf1\ansi Text\line tail}".to_vec()];
+    let mut inputs = Vec::new();
     for lzfu in [false, true] {
         inputs.push(
             litchi_rtf::transport::compress(

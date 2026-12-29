@@ -189,7 +189,7 @@ impl InlinePlaces {
             return self.leading(paragraph, 0);
         }
         if self.runs.is_none() {
-            let sources = scan_run_sources(&self.package, true, true).ok()?;
+            let sources = scan_run_sources(&self.package, None, true).ok()?;
             let bytes = self.package.source_bytes()?;
             let ascii = bytes.is_ascii();
             let (mut previous, mut extra) = (0, 0);

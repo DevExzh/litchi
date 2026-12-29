@@ -119,8 +119,7 @@ pub(super) fn slot(index: u16) -> Option<NonZeroU16> {
 /// A patch is resolved against the immutable native paragraph/run axis and
 /// published as one atomic source transaction. The native closure preserves
 /// omitted facets, unrelated run and paragraph properties, and retained
-/// metadata; sources with inline breaks or dependent destinations are refused
-/// before changed publication.
+/// metadata, including inline line breaks and neighboring destinations.
 ///
 /// ```rust,no_run
 /// use litchi_core::Position;

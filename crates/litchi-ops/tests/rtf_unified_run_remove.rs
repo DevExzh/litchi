@@ -245,10 +245,8 @@ fn mixed_targets_misses_and_dependent_sources_refuse_atomically() {
     {
         let input = br"{\rtf1 Text\line tail}".as_slice();
         let source = open_bytes(input).unwrap();
-        assert_eq!(
-            source.remove("/body/p[1]/r[1]").unwrap_err().code(),
-            Code::UnsupportedCapability
-        );
+        let changed = source.remove("/body/p[1]/r[1]").unwrap();
+        assert_eq!(changed.to_bytes().unwrap(), br"{\rtf1 \line tail}");
         assert_eq!(source.to_bytes().unwrap(), input);
     }
     let input = br"{\rtf1\readprot Text}";

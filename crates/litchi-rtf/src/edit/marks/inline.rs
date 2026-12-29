@@ -115,7 +115,7 @@ struct Scope {
 
 /// Whether the group whose `{` precedes `after` holds no text of the body:
 /// another destination, a generated list marker or an equation.
-fn holds_no_text(after: Option<&[u8]>) -> bool {
+pub(in crate::edit) fn holds_no_text(after: Option<&[u8]>) -> bool {
     let after = after.unwrap_or_default().trim_ascii_start();
     opens_destination(after)
         || [

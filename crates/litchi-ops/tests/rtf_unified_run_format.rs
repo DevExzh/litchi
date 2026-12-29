@@ -474,20 +474,17 @@ fn protection_and_origin_are_preserved_for_run_format_publication() {
 }
 
 #[test]
-fn unsupported_source_closures_are_typed_atomic_refusals() {
-    {
-        let input = br"{\rtf1\ansi First\line second}".as_slice();
-        let source = open_bytes(input).unwrap();
-        let err = source
-            .set(
-                "/body/p[1]/r[1]",
-                props! {litchi_ops::Key::wire("bold")=>true},
-            )
-            .unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedCapability);
-        assert!(matches!(err.leaf(), Source::RtfEdit(_)));
-        assert_eq!(source.to_bytes().unwrap(), input);
-    }
+fn formatting_before_a_line_break_does_not_leak() {
+    let input = br"{\rtf1\ansi First\line second}".as_slice();
+    let source = open_bytes(input).unwrap();
+    let changed = source
+        .set(
+            "/body/p[1]/r[1]",
+            props! {litchi_ops::Key::wire("bold")=>true},
+        )
+        .unwrap();
+    assert_eq!(changed.query("r[bold=true]").unwrap().count(), 1);
+    assert_eq!(source.to_bytes().unwrap(), input);
 }
 
 #[test]
