@@ -478,3 +478,32 @@ fn permission_numbers_are_checked_before_the_mark_is_staged() {
     }
     commit_and_check(&base, edit);
 }
+
+#[test]
+fn fragment_refusals_carry_the_physical_paragraph_position() {
+    let doc = snapshot(
+        r#"<w:p/><w:p/><w:p><w:hyperlink w:anchor="target">
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:t>Result</w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r></w:hyperlink></w:p>"#,
+    );
+    let paragraph = ElementPath::new([ElementStep::Paragraph(Position::new(2))]);
+    let link = paragraph.child(ElementStep::Hyperlink(Position::new(0)));
+    let result = Position::new(1);
+    for error in [
+        doc.movable_range(&paragraph, Some(result)).unwrap_err(),
+        doc.adjacent_run_slot(&paragraph, RunAnchor::Before(result))
+            .unwrap_err(),
+        doc.hyperlink_run_slot(&link, Some(result)).unwrap_err(),
+    ] {
+        assert!(
+            matches!(
+                error,
+                Error::Refused {
+                    position: 2,
+                    reason: Refusal::FieldInterior
+                }
+            ),
+            "{error}"
+        );
+    }
+}

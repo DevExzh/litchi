@@ -37,7 +37,7 @@ impl Pptx {
         let (target, id, bytes) = package
             .copy_selected(from, to, drawing, limits.max_snapshot_bytes())
             .ok()??;
-        let after = self.adopt_owner(PptxOwner::Source(target), false);
+        let after = self.adopt_owner(PptxOwner::Source(target), None);
         let target = after.editable_owner().ok()?;
         Some((
             Commit::new(after, source.clone(), target, Proof::Copied(bytes), 1),

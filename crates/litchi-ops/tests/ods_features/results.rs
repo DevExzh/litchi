@@ -1,0 +1,560 @@
+//! Cached OpenFormula results travel with the same splices as their references.
+
+use super::{File, Must, NewNode, part, prop, structure::packed};
+use litchi_ops::{BatchItem, BatchMode, Placement};
+
+fn cell(formula: &str, n: u32) -> String {
+    let f = if formula.is_empty() {
+        String::new()
+    } else {
+        format!(r#" table:formula="of:={formula}""#)
+    };
+    format!(
+        r#"<table:table-cell{f} office:value-type="float" office:value="{n}" calcext:value-type="float"><text:p>{n}</text:p></table:table-cell>"#
+    )
+}
+
+fn sheet(refs: &str, names: &str) -> File {
+    let rows = (1..=6)
+        .map(|i| {
+            format!(
+                "<table:table-row>{}{}{}{}</table:table-row>",
+                cell("", i),
+                cell("", 10 * i),
+                cell("ROW()", i),
+                cell("COLUMN()", 4)
+            )
+        })
+        .collect::<String>();
+    packed(&format!(r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="Data"><table:table-column table:number-columns-repeated="4"/>{rows}</table:table><table:table table:name="Refs">{refs}</table:table>{names}</office:spreadsheet></office:body></office:document-content>"#)).must()
+}
+
+fn pos(i: usize) -> Placement<'static> {
+    Placement::Position(litchi_core::Position::new(i))
+}
+
+fn cache(file: &File, path: &str) -> Option<String> {
+    prop(file, path, "cachedValue")
+}
+
+#[test]
+fn lookups_and_dimensions_clear_while_direct_sums_keep_their_display() {
+    let stable = cell("SUM([Data.A1:.A6])", 21).replace(">21<", ">21.00<");
+    let refs = format!(
+        "<table:table-row>{}{}{}{}{stable}</table:table-row>",
+        cell("MATCH(4;[Data.A1:.A6];0)", 4),
+        cell("INDEX([Data.A1:.A6];4)", 4),
+        cell("ROWS([Data.A1:.A6])", 6),
+        cell("COUNTBLANK([Data.A1:.A6])", 0)
+    );
+    let file = sheet(&refs, "");
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(2)))
+        .must()
+        .file;
+    for path in ["/Refs/A1", "/Refs/B1", "/Refs/C1", "/Refs/D1", "/Data/C4"] {
+        assert_eq!(cache(&changed, path), None, "{path}");
+    }
+    let xml = part(&changed, "content.xml");
+    assert!(xml.contains(&stable.replace("A6", "A7")));
+    assert!(xml.contains(&cell("COLUMN()", 4)));
+    assert!(xml.contains(r#"table:formula="of:=MATCH(4;[Data.A1:.A7];0)""#));
+    let cut = file.remove("/Data/row[3]").must();
+    assert_eq!(cache(&cut, "/Refs/A1"), None);
+    assert_eq!(cache(&cut, "/Refs/B1"), None);
+    assert_eq!(cache(&cut, "/Refs/E1"), None);
+    let moved = file.move_to("/Data/row[1]", pos(4)).must();
+    assert_eq!(cache(&moved, "/Refs/A1"), None);
+}
+
+#[test]
+fn indirect_reads_names_intersections_and_chains_lose_both_caches() {
+    let names = r#"<table:named-expressions><table:named-expression table:name="NOff" table:base-cell-address="$Data.$A$1" table:expression="of:=OFFSET([$Data.$B$1];4;0)"/><table:named-range table:name="Values" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$2:.$A$6"/></table:named-expressions>"#;
+    let refs = format!(
+        "<table:table-row>{}{}{}{}</table:table-row><table:table-row>{}{}{}{}</table:table-row>",
+        cell("[.B1]+1", 51),
+        cell("SUM(NOff)", 50),
+        cell("INDIRECT(&quot;Data.B5&quot;)", 50),
+        cell("SUM([.A1:.C1])", 151),
+        cell("[Data.A2:.A6]*1", 2),
+        cell("ABS(Values)", 2),
+        cell("ROW([Data.A2])", 2),
+        cell("SUM(Values)", 20)
+    );
+    let file = sheet(&refs, names);
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(1)))
+        .must()
+        .file;
+    for path in [
+        "/Refs/A1", "/Refs/B1", "/Refs/C1", "/Refs/D1", "/Refs/A2", "/Refs/B2",
+    ] {
+        assert_eq!(cache(&changed, path), None, "{path}");
+    }
+    let xml = part(&changed, "content.xml");
+    assert!(!xml.contains("151"));
+    assert!(xml.contains(&cell("SUM(Values)", 20)));
+    assert_eq!(cache(&changed, "/Refs/C2"), None);
+}
+
+#[test]
+fn column_changes_matrix_followers_and_repeated_cells() {
+    let matrix=cell("TRANSPOSE([Data.A1:.D1])",1).replace(" table:formula",r#" table:number-matrix-columns-spanned="1" table:number-matrix-rows-spanned="4" table:formula"#);
+    let repeats = cell("COLUMNS([$Data.$A$1:.$D$1])", 4).replace(
+        " table:formula",
+        r#" table:number-columns-repeated="3" table:formula"#,
+    );
+    let refs = format!(
+        r#"<table:table-row>{matrix}{}</table:table-row><table:table-row>{}</table:table-row><table:table-row>{}</table:table-row><table:table-row>{}</table:table-row><table:table-row table:number-rows-repeated="3">{repeats}</table:table-row>"#,
+        cell("[.A2]+1", 11),
+        cell("", 10),
+        cell("", 1),
+        cell("", 4)
+    );
+    let file = sheet(&refs, "");
+    let changed = file
+        .add("/Data", NewNode::wire("col").at(pos(1)))
+        .must()
+        .file;
+    let xml = part(&changed, "content.xml");
+    let refs = xml.split("table:name=\"Refs\"").nth(1).unwrap();
+    assert!(!refs.contains(">10<") && !refs.contains(">11<"), "{refs}");
+    assert!(refs.contains("number-rows-repeated=\"3\""));
+    assert_eq!(cache(&changed, "/Refs/C7"), None);
+    assert_eq!(cache(&changed, "/Data/E1"), None);
+    assert_eq!(cache(&file.remove("/Data/col[C]").must(), "/Data/C1"), None);
+}
+
+#[test]
+fn ordered_inserts_match_single_edits_and_undo_exactly() {
+    let file = sheet(
+        &format!(
+            "<table:table-row>{}{}</table:table-row>",
+            cell("INDEX([Data.A1:.A6];4;1)", 4),
+            cell("[.A1]+1", 5)
+        ),
+        "",
+    );
+    let add = |i| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/Data".into());
+        item.kind = Some("row".into());
+        item.index = Some(i);
+        item
+    };
+    // The first insert makes INDEX select text, the second selects a blank.
+    let original = part(&file, "content.xml").replacen(
+        &cell("", 3),
+        r#"<table:table-cell office:value-type="string"><text:p>text</text:p></table:table-cell>"#,
+        1,
+    );
+    let file = packed(&original).must();
+    let items = [1, 3].map(add);
+    let mut single = file.clone();
+    for item in items.clone() {
+        single = single.apply(item).must().file().clone();
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let group = file.batch(items.clone(), mode).must();
+        assert_eq!(
+            part(group.file(), "content.xml"),
+            part(&single, "content.xml")
+        );
+        assert_eq!(cache(group.file(), "/Refs/A1"), None);
+        assert_eq!(
+            group
+                .patch()
+                .inverse()
+                .apply(group.file())
+                .must()
+                .to_bytes()
+                .must(),
+            file.to_bytes().must()
+        );
+    }
+}
+
+#[test]
+fn a_changed_result_on_an_interior_sheet_reaches_a_three_dimensional_sum() {
+    let other = format!("<table:table-row>{}</table:table-row>", cell("", 5));
+    let refs = format!(
+        "{other}</table:table><table:table table:name=\"Mid\"><table:table-row>{}</table:table-row></table:table><table:table table:name=\"More\">{other}<table:table-row>{}{}</table:table-row>",
+        cell("INDEX([Data.A1:.A6];4;1)", 4),
+        cell("SUM([Refs.A1:More.A1])", 14),
+        cell("[.A2]+1", 15)
+    );
+    let file = sheet(&refs, "");
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(2)))
+        .must()
+        .file;
+    assert_eq!(cache(&changed, "/Mid/A1"), None);
+    assert_eq!(cache(&changed, "/More/A2"), None);
+    assert_eq!(cache(&changed, "/More/B2"), None);
+}
+
+#[test]
+fn a_relative_name_and_a_repeated_lookup_cannot_share_an_assumed_value() {
+    let names = r#"<table:named-expressions><table:named-expression table:name="Prior" table:base-cell-address="$Data.$A$2" table:expression="of:=[$Data.A1]"/></table:named-expressions>"#;
+    let repeated = cell("INDEX([Data.A1:.A6];4;1)", 4).replace(
+        " table:formula",
+        r#" table:number-columns-repeated="2" table:formula"#,
+    );
+    let refs = format!(
+        "<table:table-row>{repeated}</table:table-row><table:table-row table:number-rows-repeated=\"3\"/><table:table-row>{}</table:table-row>",
+        cell("Prior+1", 5)
+    );
+    let file = sheet(&refs, names);
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(2)))
+        .must()
+        .file;
+    for path in ["/Refs/A1", "/Refs/B1", "/Refs/A5"] {
+        assert_eq!(cache(&changed, path), None, "{path}");
+    }
+}
+
+#[test]
+fn compound_calls_never_publish_a_partial_result() {
+    let refs = format!(
+        "<table:table-row>{}{}{}</table:table-row>",
+        cell("ROWS([Data.A1:.A5])*COLUMNS([Data.A1:.C1])", 15),
+        cell("ROWS([Data.A1:.A9])/ROWS([Data.B1:.B3])", 3),
+        cell("[.A1]+1", 16)
+    );
+    let file = sheet(&refs, "");
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(1)))
+        .must()
+        .file;
+    for path in ["/Refs/A1", "/Refs/B1", "/Refs/C1"] {
+        assert_eq!(cache(&changed, path), None, "{path}");
+    }
+    let xml = part(&changed, "content.xml");
+    let refs = xml.split("table:name=\"Refs\"").nth(1).unwrap();
+    assert!(
+        !refs.contains("office:value") && !refs.contains("<text:p>"),
+        "{refs}"
+    );
+}
+
+#[test]
+fn formatted_results_lose_both_representations_and_retain_styles() {
+    let decimal = cell("INDEX([Data.A1:.A6];4)", 4)
+        .replace(">4<", ">4.00<")
+        .replace(
+            " table:formula",
+            r#" table:style-name="decimals" table:formula"#,
+        );
+    let units = cell("MATCH(1;[$Data.$A$1:.$A$6];0)", 1)
+        .replace(">1<", ">001 pcs<")
+        .replace(
+            " table:formula",
+            r#" table:style-name="units" table:formula"#,
+        );
+    let still = cell("ROW()", 1).replace(" office:value=", "   office:value=");
+    let file = sheet(
+        &format!("<table:table-row>{decimal}{units}{still}</table:table-row>"),
+        "",
+    );
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(2)))
+        .must()
+        .file;
+    for path in ["/Refs/A1", "/Refs/B1"] {
+        assert_eq!(cache(&changed, path), None, "{path}");
+    }
+    let xml = part(&changed, "content.xml");
+    for style in ["decimals", "units"] {
+        assert!(xml.contains(&format!(r#"table:style-name="{style}""#)));
+    }
+    assert!(!xml.contains("001 pcs") && !xml.contains("4.00"));
+    assert!(xml.contains(&still));
+    let moved = file
+        .add("/Refs", NewNode::wire("row").at(pos(0)))
+        .must()
+        .file;
+    assert_eq!(cache(&moved, "/Refs/C2"), None);
+}
+
+#[test]
+fn reading_an_updated_formula_is_different_from_reading_its_value() {
+    let shown = r#"<table:table-cell table:formula="of:=FORMULA([.A1])" office:value-type="string" office:string-value="=Data.A4"><text:p>=Data.A4</text:p></table:table-cell>"#;
+    let refs = format!(
+        "<table:table-row>{}{shown}{}{}</table:table-row>",
+        cell("[Data.A4]", 4),
+        cell("LEN([.B1])", 8),
+        cell("[.A1]+1", 5)
+    );
+    let file = sheet(&refs, "");
+    let changed = file
+        .add("/Data", NewNode::wire("row").at(pos(2)))
+        .must()
+        .file;
+    assert_eq!(cache(&changed, "/Refs/A1").as_deref(), Some("4"));
+    assert_eq!(cache(&changed, "/Refs/B1"), None);
+    assert_eq!(cache(&changed, "/Refs/C1"), None);
+    assert_eq!(cache(&changed, "/Refs/D1").as_deref(), Some("5"));
+    assert!(!part(&changed, "content.xml").contains("=Data.A4"));
+}
+
+#[test]
+fn only_direct_arguments_ignore_implicit_intersection() {
+    let names = r#"<table:named-expressions><table:named-range table:name="NR" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$B$2:.$B$6"/></table:named-expressions>"#;
+    let forms = [
+        ("SUM([Data.$B$2:.$B$6]*1)", 40),
+        ("MAX(1;[Data.B2:.B6]+0)", 40),
+        ("AND([Data.B2:.B6]&gt;35)", 1),
+        ("SUM(NR+1)", 41),
+        ("PRODUCT(-[Data.B2:.B6])*(-1)", 40),
+        ("SUMSQ(2*[Data.B2:.B6])", 6400),
+        ("MEDIAN([Data.B2:.B6]%)*100", 40),
+        ("COLUMNS([Data.B2:.B6]+1)", 0),
+        ("[.A4]+1", 41),
+    ];
+    let cells = forms.map(|(f, n)| cell(f, n)).concat();
+    let direct = cell("SUM([Data.B2:.B6])", 200);
+    let refs = format!(
+        r#"<table:table-row table:number-rows-repeated="3"/><table:table-row>{cells}{direct}</table:table-row>"#
+    );
+    let file = sheet(&refs, names);
+    for (sheet, row) in [("/Data", 4), ("/Refs", 5)] {
+        let changed = file.add(sheet, NewNode::wire("row").at(pos(0))).must().file;
+        for col in 'A'..='I' {
+            assert_eq!(
+                cache(&changed, &format!("/Refs/{col}{row}")),
+                None,
+                "{sheet} {col}"
+            );
+        }
+        assert_eq!(
+            cache(&changed, &format!("/Refs/J{row}")).as_deref(),
+            Some("200")
+        );
+    }
+}
+
+#[test]
+fn conditional_aggregates_can_read_beyond_their_last_argument() {
+    let names = r#"<table:named-expressions><table:named-expression table:name="Totals" table:base-cell-address="$Data.$A$1" table:expression="of:=SUMIF([$Refs.$A$2:.$A$7];&quot;&gt;3&quot;;[$Data.$A$1])"/></table:named-expressions>"#;
+    let mut refs = format!(
+        "<table:table-row>{}{}{}{}{}</table:table-row>",
+        cell("SUMIF([.A2:.A7];&quot;&gt;3&quot;;[Data.A1])", 15),
+        cell("AVERAGEIF([.A2:.A7];&quot;&gt;3&quot;;[Data.B1:.B2])", 50),
+        cell("SUMIF([.A2:.D2];&quot;&gt;1&quot;;[Data.A1])", 15),
+        cell("Totals+1", 16),
+        cell("[.A1]+1", 16)
+    );
+    refs.push_str(&format!(
+        "<table:table-row>{}{}{}{}</table:table-row>",
+        cell("", 1),
+        cell("", 2),
+        cell("", 3),
+        cell("", 4)
+    ));
+    for i in 2..=6 {
+        refs.push_str(&format!(
+            "<table:table-row>{}</table:table-row>",
+            cell("", i)
+        ));
+    }
+    let file = sheet(&refs, names);
+    for kind in ["row", "col"] {
+        let changed = file
+            .add("/Data", NewNode::wire(kind).at(pos(1)))
+            .must()
+            .file;
+        for col in 'A'..='E' {
+            assert_eq!(
+                cache(&changed, &format!("/Refs/{col}1")),
+                None,
+                "{kind} {col}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_readers_notice_a_name_that_grows_beyond_the_stored_data() {
+    let names = r#"<table:named-expressions><table:named-range table:name="LongArea" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$1:.$A$40"/></table:named-expressions>"#;
+    let refs = format!(
+        "<table:table-row>{}{}</table:table-row>",
+        cell("ROWS(INDIRECT(&quot;LongArea&quot;))", 40),
+        cell("[.A1]+1", 41)
+    );
+    let changed = sheet(&refs, names)
+        .add("/Data", NewNode::wire("row").at(pos(19)))
+        .must()
+        .file;
+    assert!(part(&changed, "content.xml").contains("$A$41"));
+    assert_eq!(cache(&changed, "/Refs/A1"), None);
+    assert_eq!(cache(&changed, "/Refs/B1"), None);
+}
+
+#[test]
+fn lookup_reads_beyond_a_short_result_vector_and_invalidates_its_dependents() {
+    let mut refs = format!(
+        "<table:table-row>{}{}{}{}{}</table:table-row>",
+        cell("LOOKUP(6;[.A2:.A7];[Data.B1:.B2])", 60),
+        cell("[.A1]+1", 61),
+        cell("LOOKUP(2;[.A2:.A3];[Data.B1:.B2])", 20),
+        cell("LOOKUP(5;[.A2:.A7])", 5),
+        cell("SUM(LOOKUP(4;[.A2:.D2];[Data.A1:.B1]))", 4)
+    );
+    refs.push_str(&format!(
+        "<table:table-row>{}{}{}{}</table:table-row>",
+        cell("", 1),
+        cell("", 2),
+        cell("", 3),
+        cell("", 4)
+    ));
+    for n in 2..=6 {
+        refs.push_str(&format!(
+            "<table:table-row>{}</table:table-row>",
+            cell("", n)
+        ));
+    }
+    let file = sheet(&refs, "");
+    for (kind, index, path) in [("row", 3, "/Refs/A1"), ("col", 2, "/Refs/E1")] {
+        let changed = file
+            .add("/Data", NewNode::wire(kind).at(pos(index)))
+            .must()
+            .file;
+        assert_eq!(cache(&changed, path), None, "{kind}");
+        if kind == "row" {
+            assert_eq!(cache(&changed, "/Refs/B1"), None);
+        }
+        assert_eq!(cache(&changed, "/Refs/C1").as_deref(), Some("20"));
+        assert_eq!(cache(&changed, "/Refs/D1").as_deref(), Some("5"));
+    }
+}
+
+const SALES: &str = r#"<table:database-ranges><table:database-range table:name="Sales" table:target-range-address="Data.A3:Data.C8"/></table:database-ranges>"#;
+
+fn sales(formulas: &str, names: &str) -> File {
+    let data = (1..=12)
+        .map(|i| {
+            format!(
+                "<table:table-row>{}{}{}</table:table-row>",
+                cell("", i),
+                cell("", 10 * i),
+                cell("", 100 * i)
+            )
+        })
+        .collect::<String>();
+    let original = part(&sheet("", ""), "content.xml");
+    let (header, _) = original.split_once("<table:table-row>").unwrap();
+    packed(&format!(r#"{header}{data}</table:table><table:table table:name="Refs"><table:table-row>{formulas}</table:table-row></table:table>{names}{SALES}</office:spreadsheet></office:body></office:document-content>"#)).must()
+}
+
+#[test]
+fn database_ranges_are_absolute_inputs_across_sheets() {
+    let formulas = [
+        cell("ROWS(Sales)", 6),
+        cell("SUM(sAlEs)", 3663),
+        cell("COUNTBLANK(SALES)", 0),
+        cell("INDEX(Sales;4;1)", 6),
+        cell("VLOOKUP(5;Sales;3;0)", 500),
+        cell("[.A1]*2", 12),
+        cell("Total+1", 3664),
+        cell("COLUMNS($$Sales)", 3),
+    ]
+    .concat();
+    let names = r#"<table:named-expressions><table:named-expression table:name="Total" table:base-cell-address="$Data.$A$1" table:expression="of:=SUM(Sales)"/></table:named-expressions>"#;
+    let file = sales(&formulas, names);
+    let inserted = file
+        .add("/Data", NewNode::wire("row").at(pos(4)))
+        .must()
+        .file;
+    let xml = part(&inserted, "content.xml");
+    assert!(xml.contains("Data.A3:Data.C9"));
+    assert!(xml.contains(&cell("SUM(sAlEs)", 3663)));
+    assert!(xml.contains(&cell("Total+1", 3664)));
+    for col in ['A', 'C', 'D', 'E', 'F'] {
+        assert_eq!(cache(&inserted, &format!("/Refs/{col}1")), None, "{col}");
+    }
+    let removed = file.remove("/Data/row[5]").must();
+    for col in ['A', 'B', 'D', 'E', 'F', 'G'] {
+        assert_eq!(cache(&removed, &format!("/Refs/{col}1")), None, "{col}");
+    }
+    let wide = file
+        .add("/Data", NewNode::wire("col").at(pos(1)))
+        .must()
+        .file;
+    for col in ['C', 'E', 'H'] {
+        assert_eq!(cache(&wide, &format!("/Refs/{col}1")), None, "{col}");
+    }
+    assert_eq!(cache(&wide, "/Refs/A1").as_deref(), Some("6"));
+}
+
+#[test]
+fn local_then_global_definitions_shadow_database_names() {
+    let local = r#"<table:named-expressions><table:named-range table:name="sALes" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$1:.$A$2"/></table:named-expressions>"#;
+    let other = format!(
+        r#"</table:table-row>{local}</table:table><table:table table:name="Third"><table:table-row>{}"#,
+        cell("ROWS(SALES)", 6) + &cell("ROWS(Refs.Sales)", 2) + &cell("ROWS('refs'.SALES)", 2)
+    );
+    let f = sales(&(cell("ROWS(Sales)", 2) + &other), "");
+    let out = f.add("/Data", NewNode::wire("row").at(pos(4))).must().file;
+    assert_eq!(cache(&out, "/Refs/A1").as_deref(), Some("2"));
+    assert_eq!(cache(&out, "/Third/A1"), None);
+    assert_eq!(cache(&out, "/Third/B1").as_deref(), Some("2"));
+    assert_eq!(cache(&out, "/Third/C1").as_deref(), Some("2"));
+
+    let f = sales(&cell("ROWS(Sales)", 2), local);
+    let out = f.add("/Data", NewNode::wire("row").at(pos(4))).must().file;
+    assert_eq!(cache(&out, "/Refs/A1").as_deref(), Some("2"));
+    let f = sales(
+        &cell("Sales", 7),
+        r#"<table:named-expressions><table:named-expression table:name="SALES" table:base-cell-address="$Data.$A$1" table:expression="of:=7"/></table:named-expressions>"#,
+    );
+    let out = f.remove("/Data/row[5]").must();
+    assert_eq!(cache(&out, "/Refs/A1").as_deref(), Some("7"));
+}
+
+#[test]
+fn deleting_the_last_database_row_invalidates_column_counts_too() {
+    let source = sales(&cell("COLUMNS(Sales)", 3), "");
+    let xml = part(&source, "content.xml").replace("Data.A3:Data.C8", "Data.A3:Data.C3");
+    let out = packed(&xml).must().remove("/Data/row[3]").must();
+    assert_eq!(cache(&out, "/Refs/A1"), None);
+    assert!(!part(&out, "content.xml").contains("table:name=\"Sales\""));
+}
+
+#[test]
+fn unresolved_names_and_labels_expire_but_literals_do_not() {
+    let names = r#"<table:named-expressions><table:named-expression table:name="Through" table:base-cell-address="$Data.$A$1" table:expression="of:=SUM(Missing)"/></table:named-expressions>"#;
+    let unsafe_inputs = [
+        cell("SUM(Missing)", 9),
+        cell("Through+1", 10),
+        cell("'Quarterly sales'", 9),
+        cell("[.A1]+1", 10),
+        cell("Other.Unknown", 1),
+        cell("IFERROR(#REF!;Mystery)", 9),
+        cell("IFERROR(#MYSTERY!;9)", 9),
+        cell("IFERROR(#N/AnotherName;9)", 9),
+    ]
+    .concat();
+    let stable = [
+        cell("IF(TRUE;1;FALSE)", 1),
+        cell("LEN(&quot;Quarterly sales&quot;)", 15),
+        cell("LOG10 (100)", 2),
+        cell("IFERROR(#N/A;9)", 9),
+        cell("IFERROR(#DIV/0!;9)", 9),
+        cell("IFERROR(#REF!;9)", 9),
+        cell("IFERROR(#NAME?;9)", 9),
+        cell("IFERROR(#VALUE!;9)", 9),
+        cell("IFERROR(#NUM!;9)", 9),
+        cell("IFERROR(#NULL!;9)", 9),
+    ]
+    .concat();
+    let file = sales(&(unsafe_inputs + &stable), names);
+    let out = file
+        .add("/Data", NewNode::wire("row").at(pos(4)))
+        .must()
+        .file;
+    for col in 'A'..='H' {
+        assert_eq!(cache(&out, &format!("/Refs/{col}1")), None, "{col}");
+    }
+    assert!(part(&out, "content.xml").contains(&stable));
+}
