@@ -179,7 +179,8 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
                 "hyperlink",
                 &["url=https://example.org", "text=Link"],
             );
-            insert(&link, "/body/p[1]/hyperlink[1]", element, &["text=Nested"])
+            insert(&link, "/body/p[1]/hyperlink[1]", element, &["text=Nested"]).unwrap();
+            insert(&wrapped(), p, element, &["text=Nested"])
         },
         (_, _, "complex-leaf-content") => {
             let marked = add(&b, p, "bookmark", &["name=Start"]);
@@ -189,14 +190,17 @@ fn word(f: &File, (verb, element, context): Operation) -> Result<()> {
         ("move", "paragraph/run", "wrapped-or-unproven-selection") => {
             wrapped().move_to(p, Placement::End).map(drop)
         },
-        ("remove", "paragraph/run", "wrapped-or-unproven-selection")
-        | ("swap", "paragraph/run", "nested-or-unproven-selection") => {
+        ("swap", "paragraph/run", "nested-or-unproven-selection") => {
+            structural(&wrapped(), verb, p, "/body/p[2]")
+        },
+        ("remove", "paragraph/run", "wrapped-or-unproven-selection") => {
             let table = add(
                 &b,
                 "/body",
                 "table",
                 &["rows=2", "cols=2", "data=a,b;context,d"],
             );
+            structural(&table, "swap", cell, p).unwrap();
             structural(&table, verb, cell, p)
         },
         _ => panic!("DOCX {element} {verb} {context}"),
