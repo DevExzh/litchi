@@ -52,8 +52,11 @@ impl<'a> Parser<'a> {
                 ));
             },
             ControlWord::Par | ControlWord::Line => {
-                let structural_table_boundary =
-                    self.finalize_table_before_non_table_body_content(true)?;
+                // A \par can close the table. A \line belongs to the
+                // following paragraph even when it is its first character.
+                let structural_table_boundary = self
+                    .finalize_table_before_non_table_body_content(true)?
+                    && matches!(control, ControlWord::Par);
                 if structural_table_boundary
                     && let Some(table) = self.text_provenance.table_starts.last_mut()
                 {

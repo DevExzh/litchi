@@ -420,3 +420,18 @@ fn a_run_that_cannot_be_located_does_not_make_the_document_corrupt() {
         );
     }
 }
+
+#[test]
+fn a_line_after_the_table_is_not_a_table_separator() {
+    let input = br"{\rtf1\ansi\trowd\cellx1000\pard\intbl Cell\cell\row\pard A\line B\par}";
+    let source = open_bytes(input.as_slice()).unwrap();
+    let file = source.remove("/body/p[1]/r[1]").unwrap();
+    assert_eq!(text(&file, "/body/p[1]"), "\nB");
+    let next = file
+        .set("/body/p[1]/r[1]", wire_props! {"text"=>"Next"})
+        .unwrap();
+    assert_eq!(
+        text(&open_bytes(next.to_bytes().unwrap()).unwrap(), "/body/p[1]"),
+        "\nNext"
+    );
+}
