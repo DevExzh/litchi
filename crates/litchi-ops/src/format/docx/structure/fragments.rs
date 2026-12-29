@@ -11,8 +11,8 @@ use super::super::{
     write::{Commit, WorkEdit},
 };
 use super::{new_run, resolve_path};
-use crate::{NewNode, Placement, Result};
-use litchi_core::{Position, selector::Path};
+use crate::{Error, NewNode, Placement, Result};
+use litchi_core::{FileFormat, Position, selector::Path};
 use litchi_docx::document::{ElementPath, RunAnchor, Snapshot};
 use litchi_ooxml_common::mce::InScopeNamespaces;
 use std::ops::Range;
@@ -69,6 +69,20 @@ fn compatible_scopes(
     true
 }
 
+/// Report the visible path, which also identifies the containing cell or
+/// control when several paragraphs share the same physical ordinal.
+#[cold]
+fn at_target(node: &Node<'_>, error: litchi_docx::document::Error) -> Error {
+    let litchi_docx::document::Error::Refused { reason, .. } = error else {
+        return error.into();
+    };
+    Error::new(
+        crate::error::refusal_code(reason.kind()),
+        format!("Cannot edit {} because {reason}", node.canonical_path()),
+    )
+    .with_format(FileFormat::Docx)
+}
+
 impl Fragment {
     fn of(node: &Node<'_>) -> Result<Self> {
         match node.kind {
@@ -94,8 +108,10 @@ impl Fragment {
         }
     }
 
-    fn range(&self, source: &Snapshot) -> Result<Range<usize>> {
-        Ok(source.movable_range(&self.paragraph, self.run)?)
+    fn range(&self, source: &Snapshot, node: &Node<'_>) -> Result<Range<usize>> {
+        source
+            .movable_range(&self.paragraph, self.run)
+            .map_err(|e| at_target(node, e))
     }
 }
 
@@ -114,7 +130,7 @@ impl Docx {
         let a = Fragment::of(left)?;
         let b = Fragment::of(right)?;
         self.change_main(editor, budget, 1, |xml, _, source, _| {
-            let left = a.range(source)?;
+            let left = a.range(source, left)?;
             if a == b {
                 return Ok(xml.clone());
             }
@@ -125,10 +141,10 @@ impl Docx {
                 } else {
                     RunAnchor::After(ordinal)
                 };
-                let (at, _) = source.adjacent_run_slot(&b.paragraph, anchor)?;
+                let (at, _) = source.adjacent_run_slot(&b.paragraph, anchor).map_err(|e| at_target(right, e))?;
                 (at..at, Vec::new())
             } else {
-                let right = b.range(source)?;
+                let right = b.range(source, right)?;
                 (right.clone(), xml[right].to_vec())
             };
             let scope = |at| {
@@ -159,7 +175,7 @@ impl Docx {
         self.change_main(editor, budget, nodes.len(), |xml, _, source, _| {
             let mut edits = Vec::with_capacity(nodes.len());
             for node in nodes {
-                edits.push((Fragment::of(node)?.range(source)?, Vec::new()));
+                edits.push((Fragment::of(node)?.range(source, node)?, Vec::new()));
             }
             edits.sort_unstable_by_key(|(range, _)| range.start);
             edits.dedup_by_key(|(range, _)| range.start);
@@ -203,14 +219,20 @@ impl Docx {
         let commit = self.change_main(editor, budget, 1, |xml, _, source, _| {
             let (offset, inserted) = match at {
                 RunAnchor::After(run) if parent.kind == Kind::Paragraph => {
-                    source.after_paragraph_run(&path, run)?
+                    source.after_paragraph_run(&path, run)
                 },
-                _ => source.adjacent_run_slot(&path, at)?,
-            };
+                _ => source.adjacent_run_slot(&path, at),
+            }
+            .map_err(|e| at_target(anchor, e))?;
             ordinal = inserted;
             splice(
                 xml,
-                vec![(offset..offset, source.standalone_run(&run)?)],
+                vec![(
+                    offset..offset,
+                    source
+                        .standalone_run(&run)
+                        .map_err(|e| at_target(anchor, e))?,
+                )],
                 budget,
             )
         })?;
@@ -251,9 +273,10 @@ impl Docx {
         let run = new_run(node.props(), self.covers_fill(node.props(), &paragraph)?)?;
         let mut edit = WorkEdit::from(editor)?;
         let ordinal = match &mut edit {
-            WorkEdit::Eager(edit) => edit.insert_hyperlink_run(&path, index, &run)?,
-            WorkEdit::Source(edit) => edit.insert_hyperlink_run(&path, index, &run)?,
-        };
+            WorkEdit::Eager(edit) => edit.insert_hyperlink_run(&path, index, &run),
+            WorkEdit::Source(edit) => edit.insert_hyperlink_run(&path, index, &run),
+        }
+        .map_err(|e| at_target(link, e))?;
         Ok((
             edit.commit(self)?,
             path_with(&paragraph, Some((Kind::Run, ordinal))),

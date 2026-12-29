@@ -2,10 +2,10 @@
 //! ordinal is resolved by the same parser that builds the run selection,
 //! over the exact XML that will be spliced.
 
-use super::super::RunAnchor;
+use super::super::{RunAnchor, refused};
 use super::{
     ElementPath, ElementStep, NewRun, Position, Refusal, Removal, Result, Snapshot, bindings_at,
-    container_children, inside_complex_field, invalid, not_found, paragraph_dependencies, refusal,
+    container_children, inside_complex_field, invalid, not_found, paragraph_dependencies,
     run_dependencies, run_markup, spliced,
 };
 use std::ops::Range;
@@ -22,13 +22,14 @@ impl Snapshot {
         paragraph: &ElementPath,
         run: Option<Position>,
     ) -> Result<Range<usize>> {
-        if !matches!(paragraph.steps().last(), Some(ElementStep::Paragraph(_))) {
+        let Some(&ElementStep::Paragraph(position)) = paragraph.steps().last() else {
             return Err(not_found());
-        }
+        };
+        let refusal = refused(position);
         let xml = self.xml_bytes();
         let Some(ordinal) = run else {
             let range = self.element_range(paragraph)?;
-            self.check_field_boundary(range.start)?;
+            self.check_field_boundary(position, range.start)?;
             let inherited = bindings_at(xml, range.start)?;
             paragraph_dependencies(&xml[range.clone()], &inherited)
                 .refuse(Removal::Move)
@@ -41,7 +42,7 @@ impl Snapshot {
             .map_err(super::Error::Document)?
             .ok_or_else(|| refusal(Refusal::ComplexContent))?;
         let span = start + run.start..start + run.end;
-        self.check_field_boundary(span.start)?;
+        self.check_field_boundary(position, span.start)?;
         run_dependencies(&xml[span.clone()], &bindings_at(xml, span.start)?).map_err(refusal)?;
         Ok(span)
     }
@@ -58,12 +59,12 @@ impl Snapshot {
         Ok((range.start, view))
     }
 
-    fn check_field_boundary(&self, at: usize) -> Result<()> {
+    fn check_field_boundary(&self, position: Position, at: usize) -> Result<()> {
         let xml = self.xml_bytes();
         if xml.windows(b"fldChar".len()).any(|part| part == b"fldChar")
-            && inside_complex_field(xml, at, &[]).map_err(refusal)?
+            && inside_complex_field(xml, at, &[]).map_err(refused(position))?
         {
-            return Err(refusal(Refusal::FieldInterior));
+            return Err(refused(position)(Refusal::FieldInterior));
         }
         Ok(())
     }
@@ -79,6 +80,9 @@ impl Snapshot {
         index: Option<Position>,
     ) -> Result<(Option<Position>, Position)> {
         let Some((paragraph, ElementStep::Hyperlink(_))) = hyperlink.split_last() else {
+            return Err(not_found());
+        };
+        let Some(&ElementStep::Paragraph(position)) = paragraph.steps().last() else {
             return Err(not_found());
         };
         let link = self.element_range(hyperlink)?;
@@ -103,7 +107,7 @@ impl Snapshot {
                         continue;
                     }
                     if remaining == 0 {
-                        self.check_field_boundary(*at)?;
+                        self.check_field_boundary(position, *at)?;
                         return Ok((Some(Position::new(child)), Position::new(ordinal)));
                     }
                     while runs.next_if(|&offset| offset < *end).is_some() {
@@ -113,10 +117,10 @@ impl Snapshot {
                 }
             }
             if remaining != 0 {
-                return Err(refusal(Refusal::RunNotFound));
+                return Err(refused(position)(Refusal::RunNotFound));
             }
         }
-        self.check_field_boundary(link.end)?;
+        self.check_field_boundary(position, link.end)?;
         Ok((None, Position::new(ordinal + runs.count())))
     }
 
@@ -152,6 +156,9 @@ impl Snapshot {
         anchor: RunAnchor,
         paragraph_after: bool,
     ) -> Result<(usize, Position)> {
+        let Some(&ElementStep::Paragraph(owner)) = paragraph.steps().last() else {
+            return Err(not_found());
+        };
         let (start, view) = self.raw_paragraph(paragraph)?;
         let (RunAnchor::Before(ordinal) | RunAnchor::After(ordinal)) = anchor else {
             return Err(not_found());
@@ -159,13 +166,13 @@ impl Snapshot {
         let (span, after) = view
             .structural_run(ordinal, paragraph_after)
             .map_err(super::Error::Document)?
-            .ok_or_else(|| refusal(Refusal::ComplexContent))?;
+            .ok_or_else(|| refused(owner)(Refusal::ComplexContent))?;
         let (at, position) = if matches!(anchor, RunAnchor::After(_)) {
             (start + span.end, after)
         } else {
             (start + span.start, ordinal)
         };
-        self.check_field_boundary(at)?;
+        self.check_field_boundary(owner, at)?;
         Ok((at, position))
     }
 

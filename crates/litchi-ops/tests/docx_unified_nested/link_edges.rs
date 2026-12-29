@@ -202,3 +202,45 @@ fn indexed_insertion_does_not_split_wrapped_runs() {
     assert!(saved.contains(&first) && saved.contains(&last));
     assert!(saved.contains(">N</w:t></w:r><w:customXml>"));
 }
+
+#[test]
+fn fragment_refusals_identify_the_selected_paragraph() {
+    let field = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    let xml = document(&format!(
+        "<w:p>{}</w:p><w:p/><w:p>{}</w:p>",
+        run("A"),
+        link(field)
+    ));
+    let file = open(false, package(&xml));
+    let result = "/body/p[3]/r[3]";
+    for err in [
+        file.swap("/body/p[1]/r[1]", result).unwrap_err(),
+        file.swap(result, "/body/p[1]/r[1]").unwrap_err(),
+        file.add(
+            "/body/p[3]",
+            add_run().at(Placement::before(result).unwrap()),
+        )
+        .unwrap_err(),
+        file.add(
+            "/body/p[3]/hyperlink[1]",
+            add_run().at(Placement::Position(litchi_core::Position::new(2))),
+        )
+        .unwrap_err(),
+    ] {
+        assert!(err.message().contains("/body/p[3]"), "{err}");
+        assert!(err.message().contains("complex field"), "{err}");
+        assert!(!err.message().contains("insertion point"), "{err}");
+    }
+    let nested = document(&format!(
+        "<w:p>{}</w:p><w:sdt><w:sdtContent><w:p>{}</w:p></w:sdtContent></w:sdt>",
+        run("A"),
+        link(field)
+    ));
+    let error = open(false, package(&nested))
+        .swap("/body/p[1]/r[1]", "/body/sdt[1]/p[1]/r[3]")
+        .unwrap_err();
+    assert!(
+        error.message().contains("/body/sdt[1]/p[1]/r[3]"),
+        "{error}"
+    );
+}
