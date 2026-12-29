@@ -141,11 +141,14 @@ fn additional_style_controls_reach_runs() {
 #[test]
 fn warn_retries_only_representable_properties() {
     use litchi_ops::batch::{Options, Unsupported};
-    let f = open_bytes(br"{\rtf1{\stylesheet{\*\cs3\additive Ink;}}\pard Text\par}".as_slice())
-        .unwrap();
+    let f = open_bytes(
+        br"{\rtf1{\stylesheet{\s1 Base;}{\*\cs3\additive Ink;}}\pard Text\par}".as_slice(),
+    )
+    .unwrap();
     let options = Options::new().unsupported(Unsupported::Warn);
     for (path, key, value_) in [
         ("/styles/Ink", "aLiGn", "right"),
+        ("/styles/Ink", "nAmE", "Base"),
         ("/body/p[1]/r[1]", "RsTyLe", "Missing"),
     ] {
         let mut item = litchi_ops::BatchItem::new("set");
@@ -263,5 +266,23 @@ fn inherited_defaults_are_not_frozen_or_ignored() {
             changed.set(path, set(new)).unwrap().to_bytes().unwrap(),
             changed.to_bytes().unwrap()
         );
+    }
+}
+
+#[test]
+fn replay_groups_styled_body_paragraphs() {
+    let mut bytes = String::from(r"{\rtf1\ansi{\stylesheet{\s1\b Display;}}");
+    bytes.push_str(&r"{\pard\s1\b paragraph\par}".repeat(700));
+    bytes.push('}');
+    let f = open_bytes(bytes.as_bytes()).unwrap();
+    let dump = f.dump().unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let replay = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert_eq!(replay.diagnostics().commits(), 2);
+        assert_eq!(replay.file().text().unwrap(), f.text().unwrap());
+        assert_eq!(value(replay.file(), "/body/p[700]", "style"), "Display");
     }
 }

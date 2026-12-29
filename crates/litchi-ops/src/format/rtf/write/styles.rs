@@ -76,7 +76,7 @@ pub(super) fn set(
     )?;
     let name = name.filter(|n| *n != style.name);
     if let Some(name) = name {
-        check_name(file, name, Some(index))?;
+        check_name(file, &props, name, Some(index))?;
     }
     // Conditional definitions can share a name. Never change an
     // ambiguous style, and check every matching role before a no-op.
@@ -139,13 +139,17 @@ pub(crate) fn valid_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-fn check_name(file: &Rtf, name: &str, except: Option<usize>) -> Result<()> {
+fn check_name(file: &Rtf, props: &Props<'_>, name: &str, except: Option<usize>) -> Result<()> {
+    let key = props
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("name"))
+        .map_or("name", |(k, _)| k.as_str());
     if !valid_name(name) {
         return Err(Error::new(
             Code::InvalidValue,
             "choose a nonnumeric RTF style name without path separators or semicolons",
         )
-        .with_property_wire("name"));
+        .with_property_wire(key));
     }
     if file
         .package()
@@ -155,7 +159,7 @@ fn check_name(file: &Rtf, name: &str, except: Option<usize>) -> Result<()> {
         .any(|(i, s)| Some(i) != except && s.name.eq_ignore_ascii_case(name))
     {
         return Err(appearance::unsupported(
-            "name",
+            key,
             "choose a unique RTF style name",
         ));
     }
@@ -290,7 +294,7 @@ pub(super) fn add(
     let name = name.ok_or_else(|| {
         Error::new(Code::MissingProperty, "supply an RTF style name").with_property_wire("name")
     })?;
-    check_name(file, name, None)?;
+    check_name(file, props, name, None)?;
     bound(
         LimitKind::StagedBytes,
         tables
