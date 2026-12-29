@@ -195,7 +195,11 @@ pub(super) fn revision_kind(revision: &Revision) -> &'static str {
     }
 }
 
-pub(super) fn revision_value(revision: &Revision, index: usize) -> Option<Value<'_>> {
+pub(super) fn revision_value<'a>(
+    doc: &'a super::Doc,
+    revision: &'a Revision,
+    index: usize,
+) -> Option<Value<'a>> {
     match index {
         0 => Some(Value::Text(Cow::Borrowed(revision_kind(revision)))),
         1 => Some(Value::Text(Cow::Borrowed(&revision.author))),
@@ -205,6 +209,9 @@ pub(super) fn revision_value(revision: &Revision, index: usize) -> Option<Value<
         3 => Some(Value::Int(i64::from(revision.start_cp))),
         4 => Some(Value::Int(i64::from(revision.end_cp))),
         5 => revision.move_pair_id.map(|id| Value::Int(i64::from(id))),
+        7 => Some(Value::Text(litchi_doc::parts::text::display_text_breaks(
+            doc.parsed().revision_text(revision),
+        ))),
         _ => None,
     }
 }
