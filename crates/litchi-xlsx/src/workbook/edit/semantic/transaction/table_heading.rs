@@ -22,7 +22,7 @@ fn refused(reason: &'static str) -> Error {
 
 #[cold]
 fn formula() -> Error {
-    refused("a table heading is text and cannot hold a formula")
+    refused(litchi_sheet::table_heading::FORMULA)
 }
 
 /// The visible heading row of one table.
@@ -128,7 +128,7 @@ impl Headings {
             .enumerate()
             .any(|(other, key)| other != i && key == name)
         {
-            return Err(refused("another column of the table already has this name"));
+            return Err(refused(litchi_sheet::table_heading::DUPLICATE));
         }
         if *name == key(&heading.source[i]) {
             return Ok(());
@@ -341,12 +341,7 @@ fn caption(content: Option<&Content>) -> Result<String> {
 }
 
 fn checked(text: &str) -> Result<String> {
-    if text.is_empty() {
-        return Err(refused("a table heading cannot be empty"));
-    }
-    if text.encode_utf16().count() > 255 {
-        return Err(refused("a table heading has at most 255 characters"));
-    }
+    litchi_sheet::table_heading::check(text).map_err(refused)?;
     Ok(text.to_owned())
 }
 

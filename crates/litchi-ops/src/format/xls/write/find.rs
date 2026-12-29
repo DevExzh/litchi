@@ -50,6 +50,7 @@ pub(crate) fn find_replace(
     file: &Xls,
     target: &TargetArg<'_>,
     spec: &Spec<'_>,
+    props: &crate::Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Vec<WriteCommit>, usize)> {
     file.check_source()?;
@@ -90,7 +91,8 @@ pub(crate) fn find_replace(
         let cells = read(file, &scopes)?;
         let runs = runs(&cells);
         let (changes, matches) = surface::find(&runs, spec, replacement, FileFormat::Xls, limits)?;
-        Ok((commit(file, &cells, changes, limits)?, matches))
+        let key = super::table_cells::key(props);
+        Ok((commit(file, &cells, changes, Some(key), limits)?, matches))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Xls));
     file.check_source()?;
@@ -117,7 +119,7 @@ pub(crate) fn merge(
         if changes.is_empty() {
             return Ok((Vec::new(), summary));
         }
-        Ok((commit(file, &cells, changes, limits)?, summary))
+        Ok((commit(file, &cells, changes, None, limits)?, summary))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Xls));
     file.check_source()?;
@@ -205,6 +207,7 @@ fn commit(
     file: &Xls,
     cells: &[TextCell],
     changes: Vec<Change>,
+    key: Option<&str>,
     limits: &SemanticLimits,
 ) -> Result<Vec<WriteCommit>> {
     let mut assignments = Vec::with_capacity(changes.len());
@@ -243,7 +246,9 @@ fn commit(
             .editable_package_for_write_with_snapshot_limit(remaining)?
             .edit()
             .map_err(native_edit_error)?;
+        let mut tables = super::table_cells::Changes::default();
         for (sheet, reference, text) in chunk {
+            tables.track(&base, *sheet, *reference)?;
             edit.set_value(
                 Selector::Position(Position::new(*sheet)),
                 *reference,
@@ -252,7 +257,11 @@ fn commit(
             .map_err(native_edit_error)?;
         }
         let native = edit.commit().map_err(native_edit_error)?;
-        commits.push(finish_commit(&base, native, chunk.len(), &chunk_limits)?);
+        commits.push(tables.finish(
+            finish_commit(&base, native, chunk.len(), &chunk_limits)?,
+            key,
+            &chunk_limits,
+        )?);
     }
     Ok(commits)
 }
