@@ -267,3 +267,25 @@ fn refusals_explain_the_obstacle_and_dump_counts_omissions() {
         dump.warnings()
     );
 }
+
+#[test]
+fn renamed_workbook_uses_the_office_main_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("renamed.dat");
+    let bytes = blank().to_bytes().unwrap();
+    std::fs::write(&file, &bytes).unwrap();
+    let book = blank()
+        .add(
+            "/Sheet1",
+            NewNode::wire("ole").prop(Key::wire("src"), file.to_str().unwrap()),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(prop(&book, PATH, "progId"), "Excel.Sheet.12");
+    assert_eq!(prop(&book, PATH, "embedExt"), "xlsx");
+    assert_eq!(prop(&book, PATH, "oleKind"), "package");
+    let copy = blank()
+        .batch(book.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(content(copy.file()), bytes);
+}

@@ -137,7 +137,7 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
         let name = std::path::Path::new(name.as_deref()?);
         Some(name.extension()?.to_str()?.to_ascii_lowercase())
     });
-    let office = OFFICE.iter().find(|office| match (&extension, &stated) {
+    let mut office = OFFICE.iter().find(|office| match (&extension, &stated) {
         (Some(extension), _) => office.0 == extension,
         (None, Some(stated)) => office.3.eq_ignore_ascii_case(stated),
         (None, None) => false,
@@ -150,7 +150,11 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
         && (format == FileFormat::Xlsx
             || (format == FileFormat::Pptx && hints.package != Some(true)));
     let (bytes, package) = if probe {
-        slide_archive(bytes)
+        let (bytes, detected) = office_archive(bytes);
+        if format == FileFormat::Xlsx && hints.extension.is_none() {
+            office = detected.or(office);
+        }
+        (bytes, detected.is_some())
     } else {
         let package = !(format == FileFormat::Xlsx && compound)
             && hints
@@ -230,7 +234,7 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
 
 /// Use the same source-backed catalog as opening an in-memory document.
 /// An unrelated part with an Office content type is not the main document.
-fn slide_archive(bytes: Vec<u8>) -> (Vec<u8>, bool) {
+fn office_archive(bytes: Vec<u8>) -> (Vec<u8>, Option<&'static Office>) {
     use std::sync::Arc;
 
     let shared = Arc::new(bytes);
@@ -239,10 +243,23 @@ fn slide_archive(bytes: Vec<u8>) -> (Vec<u8>, bool) {
         Default::default(),
         Default::default(),
     )
-    .is_ok_and(|package| {
-        package.main_document_part().is_ok_and(|part| {
-            crate::detect::ooxml::format_for_main_content_type(part.content_type()).is_some()
-        })
+    .ok()
+    .and_then(|package| {
+        let part = package.main_document_part().ok()?;
+        let ty = part.content_type();
+        crate::detect::ooxml::format_for_main_content_type(ty)?;
+        // A ZIP part's media type omits the main-part suffix. Macro-enabled
+        // packages use .12 instead, with a distinct Word template spelling.
+        let ty = ty.to_ascii_lowercase();
+        let stem = ty.trim_end_matches("+xml").trim_end_matches(".main");
+        let stem = if stem.ends_with("macroenabledtemplate") {
+            stem.trim_end_matches("template")
+        } else {
+            stem
+        };
+        OFFICE
+            .iter()
+            .find(|o| o.3.trim_end_matches(".12").eq_ignore_ascii_case(stem))
     });
     (Arc::unwrap_or_clone(shared), office)
 }
