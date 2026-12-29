@@ -25,18 +25,60 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
     if certainly_fits(&out.items) {
         return;
     }
-    let mut ranks = vec![0; out.items.len()];
-    ranks[at] = 1;
+    // A contents dump gives settings, marks and the outline one shared
+    // trial budget, in that priority order. Ordinary dumps keep their order.
+    if let Some(plan) = &mut out.marks.contents {
+        plan.settings = Some((at, required));
+    } else {
+        settle_tail(out, out.items.len(), out.items.len(), Some((at, required)));
+    }
+}
+
+/// Reserve the body first. Do not replay a long sequence of individual
+/// package rewrites just to see if another heading fits. Keep the proven
+/// prefix and leave the existing comments and breaks their usual trial.
+pub(in crate::batch::dump::odt) fn settle_tail(
+    out: &mut Out,
+    required: usize,
+    outline: usize,
+    settings: Option<(usize, usize)>,
+) {
+    if out.items.len() == required && settings.is_none() {
+        return;
+    }
+    let limit = SemanticLimits::default().max_operations();
+    out.items.truncate(limit.max(required));
+    let budget = estimate(&mut out.items.iter());
+    if budget.prefix == out.items.len() && settings.is_none() {
+        return;
+    }
+    if budget.publications > REPLAY_WINDOW {
+        out.items.truncate(outline.max(budget.prefix));
+    }
+    let keep = required.max(budget.prefix);
+    if keep >= out.items.len() && settings.is_none() {
+        return;
+    }
+    let mut ranks = vec![0; keep];
     let mut removed = None;
+    if let Some((at, _)) = settings {
+        ranks[at] = 1;
+    }
+    let first = 1 + u32::from(settings.is_some());
+    ranks.extend(first..first + (out.items.len() - keep) as u32);
     trial::settle(
         out.format,
         &mut out.items,
         &mut ranks,
         true,
         &|items, _| retained(items),
-        &mut |_, _, item| removed = Some(item),
+        &mut |_, rank, item| {
+            if rank == 1 && settings.is_some() {
+                removed = Some(item);
+            }
+        },
     );
-    if let Some(mut item) = removed {
+    if let (Some(mut item), Some((at, required))) = (removed, settings) {
         if required > 0 {
             if let Some(props) = &mut item.props {
                 let mut i = 0;
@@ -55,28 +97,6 @@ pub(super) fn append_settings(out: &mut Out, settings: Props<'static>, root_set:
     }
 }
 
-/// Earlier commands, including any document settings that fit, are required.
-/// The new suffix is in dependency order. Keep a replayable prefix
-/// under the same trial policy as other optional dump content.
-pub(in crate::batch::dump::odt) fn settle_tail(out: &mut Out, required: usize) {
-    let limit = SemanticLimits::default().max_operations();
-    // settle cuts the optional suffix at the wire limit before any trial.
-    let near = !certainly_fits(&out.items[..out.items.len().min(limit)]);
-    if !near && out.items.len() <= limit {
-        return;
-    }
-    let mut ranks = vec![0; required];
-    ranks.extend(1..=(out.items.len() - required) as u32);
-    trial::settle(
-        out.format,
-        &mut out.items,
-        &mut ranks,
-        near,
-        &|items, _| retained(items),
-        &mut |_, _, _| {},
-    );
-}
-
 /// The wire item limit counts the declaration. Staging applies within an
 /// edit, so charging all the payloads together also covers grouped appends.
 fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
@@ -89,6 +109,19 @@ fn certainly_fits(items: &[BatchItem<'static>]) -> bool {
 /// a separate formatting step on a paragraph or table. Only small,
 /// compatible adds join a window in both replay modes.
 fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
+    estimate(items).bytes
+}
+
+#[derive(Default)]
+struct Estimate {
+    bytes: usize,
+    prefix: usize,
+    publications: usize,
+}
+
+fn estimate(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> Estimate {
+    let limits = SemanticLimits::default();
+    let mut budget = Estimate::default();
     // The empty package is under 2 KiB. Keep room for the first styles,
     // namespace declarations, archive headers and compression variation.
     const EMPTY: usize = 6144;
@@ -106,6 +139,7 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
         // A different parent kind can require an isolated add before the
         // next native run. Charge both, also at a best-effort buffer edge.
         if group.is_none() || group != previous || window == REPLAY_WINDOW {
+            budget.publications += 1;
             total = total.saturating_add(file.saturating_mul(2));
         }
         window = if group.is_none() {
@@ -166,12 +200,12 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             // Both markers and their name, metadata and paragraph. A large
             // field may also hit the XML event or patch limit after escaping.
             // Only a trial can clear it, even in an otherwise tiny document.
-            Some("toc" | "heading") if payload > 64 * 1024 => return usize::MAX,
+            Some("toc" | "heading") if payload > 64 * 1024 => usize::MAX,
             Some("toc") => 6144 + 16 * payload,
             Some("heading") => 64,
             Some("bookmark") if group.is_some() => 64,
             Some("hyperlink") if group.is_some() => 256 + 128 * count.saturating_sub(2),
-            Some("comment") if payload > 64 * 1024 => return usize::MAX,
+            Some("comment") if payload > 64 * 1024 => usize::MAX,
             Some("comment") => 160 + 48 * count,
             // A standalone break set creates a derived paragraph style.
             None if matches!(props, [(key, _)] if matches!(key.as_str(), "breakBefore" | "breakAfter")) => {
@@ -205,13 +239,16 @@ fn retained(items: &mut dyn Iterator<Item = &BatchItem<'static>>) -> usize {
             payload.saturating_add(payload / 4)
         };
         file = file.saturating_add(overhead).saturating_add(bytes);
+        budget.bytes = if file > limits.max_staged_bytes() {
+            usize::MAX
+        } else {
+            total.saturating_add(file.saturating_mul(2))
+        };
+        if budget.bytes <= limits.max_snapshot_bytes() {
+            budget.prefix += 1;
+        }
     }
-    total = total.saturating_add(file.saturating_mul(2));
-    if file > SemanticLimits::default().max_staged_bytes() {
-        usize::MAX
-    } else {
-        total
-    }
+    budget
 }
 
 #[cfg(test)]

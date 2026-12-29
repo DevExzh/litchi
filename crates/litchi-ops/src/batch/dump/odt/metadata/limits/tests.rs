@@ -404,3 +404,28 @@ fn formatted_outlines_share_the_replay_budget() {
         check_charge(&blank, dump.items(), expected);
     }
 }
+
+#[test]
+fn an_uncertain_comment_and_outline_share_the_trial_budget() {
+    use crate::batch::dump::trial::REPLAYS;
+    let blank = create(FileFormat::Odt).unwrap();
+    let commands = json!([
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Body"}},
+        {"command":"add","parent":"/body/p[1]","type":"comment","props":{"text":"&".repeat(80_000)}},
+        {"command":"add","parent":"/body","type":"heading","props":{"text":"Header","level":1}},
+        {"command":"add","parent":"/body","type":"toc","props":{"title":"Contents"}}
+    ]);
+    let wire = serde_json::to_vec(&commands).unwrap();
+    let items = from_bytes(&wire, &SourceLimits::default()).unwrap();
+    let file = blank.batch(&items, BatchMode::Atomic).unwrap().into_file();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert!(REPLAYS.get() <= 2, "{} trials", REPLAYS.get());
+    for kind in ["comment", "heading", "toc"] {
+        assert!(
+            dump.items().iter().any(|i| i.kind.as_deref() == Some(kind)),
+            "{kind}"
+        );
+    }
+    check_charge(&blank, dump.items(), "combined");
+}

@@ -1258,7 +1258,6 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
         odt::marks::finish(out);
-        odt::toc::finish(out);
     }
     Ok(())
 }

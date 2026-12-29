@@ -242,7 +242,7 @@ pub(in crate::batch::dump) fn defer_break(
 /// Every reply depends only on an earlier comment, so any prefix is valid.
 pub(in crate::batch::dump) fn finish(out: &mut Out) {
     if out.marks.comments.is_empty() && out.marks.breaks.is_empty() {
-        return;
+        return super::toc::finish(out, out.items.len());
     }
     // A flattened native list inserts paragraphs in the replay. Shift
     // absolute range endpoints past all list paragraphs preceding them.
@@ -277,15 +277,15 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
         let kind = if column { "column" } else { "page" };
         out.set(&path, Props::new().with(crate::Key::wire(key), kind));
     }
-    super::metadata::limits::settle_tail(out, before);
-    if requested > count && out.items.len() - before < requested {
+    super::toc::finish(out, before);
+    if requested > count && out.items.len().saturating_sub(before) < requested {
         warn(
             out,
             8192,
             "dump skipped ODT breaks to stay within the replay limits",
         );
     }
-    if out.items.len() - before < count {
+    if out.items.len().saturating_sub(before) < count {
         warn(
             out,
             64,

@@ -10,6 +10,8 @@ pub(in crate::batch::dump) struct Plan {
     indexes: Vec<(Range<usize>, Props<'static>, usize)>,
     pending: Vec<BatchItem<'static>>,
     bookmarks: Vec<BatchItem<'static>>,
+    // The optional document set and the number of its required keys.
+    pub(super) settings: Option<(usize, usize)>,
     headings: usize,
     anchor: usize,
     omit_cache: bool,
@@ -248,9 +250,9 @@ impl Plan {
     }
 }
 
-pub(in crate::batch::dump) fn finish(out: &mut Out) {
+pub(super) fn finish(out: &mut Out, required: usize) {
     let Some(mut plan) = out.marks.contents.take() else {
-        return;
+        return metadata::limits::settle_tail(out, required, out.items.len(), None);
     };
     while let Some((_, props, ordinal)) = plan.indexes.pop() {
         if props.get(Key::wire("count")).is_some() {
@@ -264,8 +266,8 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
     plan.pending.append(&mut plan.bookmarks);
     let count = plan.pending.len();
     out.items.extend(plan.pending);
-    metadata::limits::settle_tail(out, before);
-    let kept = out.items.len() - before;
+    metadata::limits::settle_tail(out, required, before, plan.settings);
+    let kept = out.items.len().saturating_sub(before);
     for &(toc, heading) in plan.origins.iter().skip(kept) {
         if toc != 0 {
             skipped(&mut out.warnings, toc);
