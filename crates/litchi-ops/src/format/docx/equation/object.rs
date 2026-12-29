@@ -296,11 +296,8 @@ pub(in super::super) fn unavailable() -> Error {
 
 impl Node<'_> {
     pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
-        let (id, name) = match &self.value {
-            Value::Picture(pic) => (
-                pic.original_embed(),
-                Some(pic.name()).filter(|n| n.contains('.')),
-            ),
+        let id = match &self.value {
+            Value::Picture(pic) => pic.original_embed(),
             Value::Mark(mark) => {
                 let super::super::marks::MarkValue::Ole(object) = mark.as_ref() else {
                     return Ok(None);
@@ -314,7 +311,7 @@ impl Node<'_> {
                 let Some(id) = object.ole_r_id() else {
                     return Ok(None);
                 };
-                (id, None)
+                id
             },
             _ => return Ok(None),
         };
@@ -333,8 +330,6 @@ impl Node<'_> {
             |p| p.related_part_payload(part.as_deref(), id),
             |p| p.related_part_payload(part.as_deref(), id),
         )?;
-        Ok(bytes.map(|b| {
-            crate::extract::Content::new(Arc::unwrap_or_clone(b), name.or(target.as_deref()))
-        }))
+        Ok(bytes.map(|b| crate::extract::Content::new(Arc::unwrap_or_clone(b), target.as_deref())))
     }
 }

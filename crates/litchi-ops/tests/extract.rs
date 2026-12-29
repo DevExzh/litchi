@@ -395,3 +395,24 @@ fn native_svg_with_or_without_fallback_in_office_xml() {
         }
     }
 }
+
+#[test]
+fn drawing_labels_are_not_file_names() {
+    for label in ["Abb. 3", "setup.exe", "photo.jpg"] {
+        let doc = patch_part("word/word-visual-objects.docx", |name, b| {
+            if name != "word/document.xml" {
+                return b;
+            }
+            let mut s = String::from_utf8(b).unwrap();
+            let (i, _) = s.match_indices("<wp:docPr").next().unwrap();
+            let i = i + s[i..].find("name=\"").unwrap() + 6;
+            let j = i + s[i..].find('"').unwrap();
+            s.replace_range(i..j, label);
+            s.into_bytes()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        doc.extract("picture[1]", dir.path(), Overwrite::Refuse)
+            .unwrap();
+        assert!(dir.path().join("image1.jpg").is_file(), "{label}");
+    }
+}

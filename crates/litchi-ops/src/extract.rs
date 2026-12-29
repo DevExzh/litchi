@@ -165,12 +165,19 @@ impl Content {
     }
 
     fn filename(&self, node: &Node<'_>) -> String {
-        if let Some(name) = self.name.as_deref().and_then(basename) {
+        let ext = self.kind.unwrap_or_else(|| extension(&self.bytes));
+        if let Some(name) = self.name.as_deref().and_then(basename)
+            && (node.kind() != ElementKind::Picture
+                || name.rsplit_once('.').is_some_and(|(_, suffix)| {
+                    suffix.eq_ignore_ascii_case(ext)
+                        || (ext == "jpg" && suffix.eq_ignore_ascii_case("jpeg"))
+                        || (ext == "tif" && suffix.eq_ignore_ascii_case("tiff"))
+                }))
+        {
             return name;
         }
         let path = node.path().to_string();
         let stem = path.trim_start_matches('/').replace('/', "-");
-        let ext = self.kind.unwrap_or_else(|| extension(&self.bytes));
         format!("{}.{ext}", basename(&stem).as_deref().unwrap_or("embedded"))
     }
 }
@@ -205,7 +212,8 @@ fn extension(bytes: &[u8]) -> &'static str {
         _ if bytes.starts_with(b"\xd7\xcd\xc6\x9a") || bytes.starts_with(&[1, 0, 9, 0]) => "wmf",
         _ if bytes.get(40..44) == Some(b" EMF") => "emf",
         _ if bytes.starts_with(b"%PDF-") => "pdf",
-        _ if bytes.starts_with(b"<svg") => "svg",
+        _ if bytes.starts_with(b"VCLMTF") || bytes.starts_with(b"SVGDI") => "svm",
+        _ if memchr::memmem::find(&bytes[..bytes.len().min(4096)], b"<svg").is_some() => "svg",
         _ if bytes.starts_with(litchi_core::detection::utils::ZIP_SIGNATURE) => "zip",
         _ => "bin",
     }
@@ -305,7 +313,13 @@ pub(crate) fn damaged(error: impl std::fmt::Display) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::basename;
+    use super::{basename, extension};
+
+    #[test]
+    fn vector_file_types_include_starview_and_xml_prologs() {
+        assert_eq!(extension(b"VCLMTF"), "svm");
+        assert_eq!(extension(b"<?xml version='1.0'?><svg/>"), "svg");
+    }
 
     #[test]
     fn keep_one_safe_component() {
