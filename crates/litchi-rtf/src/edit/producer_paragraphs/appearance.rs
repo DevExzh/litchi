@@ -55,8 +55,9 @@ impl ParagraphAppearance {
     ) -> Result<Vec<u8>, Error> {
         let (after, _) = self.apply(source, p, None)?;
         let mut resets = Vec::new();
-        self.layout.style_resets(&mut resets);
-        if self.alignment == Some(crate::Alignment::Left) {
+        self.layout
+            .style_resets(ParagraphLayout::from_raw(p), &mut resets);
+        if self.alignment == Some(crate::Alignment::Left) && p.alignment == crate::Alignment::Left {
             resets.extend_from_slice(br"\ql");
         }
         if !resets.is_empty() {

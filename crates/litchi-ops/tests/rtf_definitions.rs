@@ -244,3 +244,24 @@ fn existing_list_and_vendor_content_survive() {
         assert!(String::from_utf8_lossy(&out.to_bytes().unwrap()).contains(r"\pnseclvl1\pnucrm"));
     }
 }
+
+#[test]
+fn inherited_defaults_are_not_frozen_or_ignored() {
+    let src = br"{\rtf1{\stylesheet{\s1\qc\b\li360 Base;}{\s2\sbasedon1 Child;}}\pard Text\par}";
+    let f = open_bytes(src.as_slice()).unwrap();
+    for (key, old, new) in [
+        ("align", "center", "left"),
+        ("bold", "true", "false"),
+        ("indent", "18pt", "0pt"),
+    ] {
+        let path = "/styles/Child";
+        let set = |v| Props::from_wire([(key, v)]);
+        assert_eq!(f.set(path, set(old)).unwrap().to_bytes().unwrap(), src);
+        let changed = f.set(path, set(new)).unwrap();
+        assert_eq!(value(&changed, path, key), new);
+        assert_eq!(
+            changed.set(path, set(new)).unwrap().to_bytes().unwrap(),
+            changed.to_bytes().unwrap()
+        );
+    }
+}

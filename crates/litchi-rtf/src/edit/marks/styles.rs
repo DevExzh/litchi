@@ -88,7 +88,7 @@ impl Package {
                 mask |= property.bit();
             }
         }
-        if expected == *style && prior == mask {
+        if expected == *style && prior == mask && controls.is_empty() {
             return Ok(Commit::new(self.clone(), self.clone(), 1, Vec::new()));
         }
         edit::ensure_changed_publication_allowed(self)?;

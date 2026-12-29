@@ -946,11 +946,7 @@ impl<'a> Props<'a> {
                             72 => (P::ListLevel, 12),
                             _ => return None,
                         };
-                        paragraph_value(
-                            doc,
-                            litchi_rtf::text::ParagraphFormat::retained(paragraph(key)?),
-                            i,
-                        )
+                        paragraph_value(doc, ParagraphFormat::retained(paragraph(key)?), i)
                     },
                 }
             },

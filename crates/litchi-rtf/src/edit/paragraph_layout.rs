@@ -350,20 +350,57 @@ impl ParagraphLayoutPatch {
 
     // A zero in a style overrides an inherited value, even if the local
     // paragraph model already holds zero.
-    pub(super) fn style_resets(self, out: &mut Vec<u8>) {
+    pub(super) fn style_resets(self, before: ParagraphLayout, out: &mut Vec<u8>) {
         for (reset, word) in [
-            (self.space_before == Some(0), r"\sb0"),
-            (self.space_after == Some(0), r"\sa0"),
-            (self.left_indent == Some(0), r"\li0"),
-            (self.right_indent == Some(0), r"\ri0"),
-            (self.first_line_indent == Some(FirstLine::Exact(0)), r"\fi0"),
-            (self.keep_together == Some(false), r"\keep0"),
-            (self.keep_with_next == Some(false), r"\keepn0"),
-            (self.page_break_before == Some(false), r"\pagebb0"),
-            (self.widow_control == Some(false), r"\nowidctlpar"),
-            (self.automatic_before == Some(false), r"\sbauto0"),
-            (self.automatic_after == Some(false), r"\saauto0"),
-            (self.contextual_spacing == Some(false), r"\contextualspace0"),
+            (
+                self.space_before == Some(0) && before.space_before == 0,
+                r"\sb0",
+            ),
+            (
+                self.space_after == Some(0) && before.space_after == 0,
+                r"\sa0",
+            ),
+            (
+                self.left_indent == Some(0) && before.left_indent == 0,
+                r"\li0",
+            ),
+            (
+                self.right_indent == Some(0) && before.right_indent == 0,
+                r"\ri0",
+            ),
+            (
+                self.first_line_indent == Some(FirstLine::Exact(0))
+                    && before.first_line_indent == 0,
+                r"\fi0",
+            ),
+            (
+                self.keep_together == Some(false) && !before.keep_together,
+                r"\keep0",
+            ),
+            (
+                self.keep_with_next == Some(false) && !before.keep_with_next,
+                r"\keepn0",
+            ),
+            (
+                self.page_break_before == Some(false) && !before.page_break_before,
+                r"\pagebb0",
+            ),
+            (
+                self.widow_control == Some(false) && !before.widow_control,
+                r"\nowidctlpar",
+            ),
+            (
+                self.automatic_before == Some(false) && !before.automatic_before,
+                r"\sbauto0",
+            ),
+            (
+                self.automatic_after == Some(false) && !before.automatic_after,
+                r"\saauto0",
+            ),
+            (
+                self.contextual_spacing == Some(false) && !before.contextual_spacing,
+                r"\contextualspace0",
+            ),
         ] {
             if reset {
                 out.extend_from_slice(word.as_bytes());

@@ -35,7 +35,6 @@ pub(super) fn set(
             .with_format(FileFormat::Rtf)
     };
     let (index, _) = matches.next().ok_or_else(ambiguous)?;
-    // An inherited match still needs an explicit local declaration.
     let package = &file.0.package;
     let local = |property| {
         package
@@ -67,7 +66,11 @@ pub(super) fn set(
         file,
         &props,
         style.is_character_style(),
-        false,
+        Some(super::super::Props::Style {
+            doc: file,
+            style,
+            position: Position::new(index),
+        }),
         current,
         &mut tables,
     )?;
@@ -163,7 +166,7 @@ fn parse<'a>(
     file: &Rtf,
     props: &'a Props<'_>,
     character: bool,
-    adding: bool,
+    existing: Option<super::super::Props<'_>>,
     current: Resources<'_>,
     tables: &mut RunTables,
 ) -> Result<(Option<&'a str>, Option<ParagraphAppearance>, RunFormatPatch)> {
@@ -187,7 +190,7 @@ fn parse<'a>(
             ));
         }
         seen |= 1 << i;
-        if !(if adding {
+        if !(if existing.is_none() {
             field.access.add
         } else {
             field.access.set
@@ -196,6 +199,19 @@ fn parse<'a>(
                 wire,
                 "choose a writable RTF style property",
             ));
+        }
+        // A value read through the parent is already effective. Do not
+        // freeze it in the child. Keep dependent controls together.
+        if props.len() == 1
+            && let Some(before) = existing.as_ref().and_then(|s| s.get(i))
+            && matches!(
+                value.with_coerced(field.ty, |v| Ok(
+                    v.is_some_and(|v| crate::node::Value::from(v) == before)
+                )),
+                Ok(true)
+            )
+        {
+            continue;
         }
         if i == 0 {
             name = Some(value.as_text().ok_or_else(|| {
@@ -267,7 +283,7 @@ pub(super) fn add(
         file,
         props,
         character,
-        true,
+        None,
         Resources::default(),
         &mut tables,
     )?;
