@@ -290,9 +290,10 @@ drawings, including charts with no further dependencies. If another sheet
 uses one of those parts or the sheet owns a table, detach it in Excel first.
 
 For a 3-D reference such as `SUM(Jan:Mar!A1)`, inserting a tab between
-the endpoints includes it in the sum. Moving a tab outside the span
-excludes it. Removing an endpoint shortens the span to the remaining
-tabs. Excel recalculates affected references when it opens the workbook.
+the endpoints includes it in the sum. Moving an interior tab outside the span excludes it. Moving an
+endpoint normally moves the boundary with it. If it crosses the other
+endpoint, its former neighbor becomes the new boundary. Removing an
+endpoint shortens the span to the remaining tabs. Excel recalculates affected references when it opens the workbook.
 
 Removing a sheet leaves references to its cells in formulas and workbook
 names as `#REF!`, with the original addresses. Unused local names and print

@@ -3867,11 +3867,12 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
         positions,
         &removed,
         &remaining,
-        catalog_len,
+        &mut names,
         &workbook.formula_context,
         &bundle_records,
         workbook.raw_limits_value(),
     )?;
+    names.resolve(workbook)?;
     let tabs = workbook.sheets().collect::<Vec<_>>();
     let titles = tabs
         .iter()
@@ -3892,11 +3893,12 @@ fn apply_sheet_removal(workbook: &mut Workbook, positions: &[usize]) -> Result<b
             .content_type()
             .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_EXTENDED_PROPERTIES)
         {
-            if let Some(output) = litchi_ooxml_common::xml::sheet_name::remove_titles(
+            if let Some(output) = litchi_ooxml_common::xml::sheet_name::remove_titles_with_names(
                 workbook.package.get_part(part.partname())?.blob(),
                 &title_refs,
                 positions,
-                excel_name_eq,
+                &excel_name_eq,
+                &|title| names.title(title),
             )? {
                 replacements.push((part.partname().clone(), output));
             }
@@ -4223,7 +4225,12 @@ fn reject_surviving_binary_sheet_dependencies(
                         "sheet removal requires a disposition for a surviving worksheet extension or formula-group record",
                     ));
                 },
-                kind::D_VAL | kind::BEGIN_CF_RULE | kind::CFVO => {
+                kind::D_VAL
+                | kind::BEGIN_CF_RULE
+                | kind::CFVO
+                | kind::D_VAL14
+                | kind::BEGIN_CF_RULE14
+                | kind::CFVO14 => {
                     names.retain_rule(record.kind(), record.payload(), raw_limits)?;
                 },
                 kind::H_LINK => {
@@ -4484,11 +4491,12 @@ fn rewrite_workbook_remove(
     positions: &[usize],
     removed: &[bool],
     remaining: &[usize],
-    catalog_len: usize,
+    names: &mut super::names::Scoped,
     context: &crate::package::formula::Context,
     bundle_records: &[crate::package::records::BundleSheetRecord],
     raw_limits: crate::raw::Limits,
 ) -> Result<Vec<u8>> {
+    let catalog_len = removed.len();
     let mut bundle_count = 0usize;
     let mut bundle = BundleBlockState::Before;
     for item in Records::new(source, raw_limits) {
@@ -4526,6 +4534,9 @@ fn rewrite_workbook_remove(
                     "edit",
                     "sheet removal cannot detach an unknown record interspersed with BrtBundleSh records",
                 ));
+            },
+            kind::NAME => {
+                check_name_formula(record.payload(), removed, context, raw_limits, names)?
             },
             k if catalog::supported(k) => {},
             _other => {
@@ -4657,7 +4668,6 @@ fn rewrite_workbook_record_remove(
             }
         },
         kind::NAME => {
-            check_name_formula(payload, removed, context, raw_limits)?;
             if payload.len() < 9 {
                 return Err(Error::InvalidLength {
                     expected: 9,
@@ -4715,12 +4725,11 @@ fn check_name_formula(
     removed: &[bool],
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
+    names: &mut super::names::Scoped,
 ) -> Result<()> {
     let definition =
         crate::named_ranges::parse(payload, raw_limits).map_err(map_named_range_error)?;
-    let Some(formula) = definition.formula.as_deref() else {
-        return Ok(());
-    };
+    let formula = definition.formula.as_deref().unwrap_or_default();
     let scope = definition
         .sheet_id
         .map(|sheet| {
@@ -4732,6 +4741,13 @@ fn check_name_formula(
     let tokens = Parser::new(formula, raw_limits)
         .parse()
         .map_err(map_formula_error)?;
+    let deleted = match tokens.as_slice() {
+        [Token::CellRef3d { sheet_index, .. } | Token::AreaRef3d { sheet_index, .. }] => {
+            name_formula_xti_removed(context, *sheet_index, removed, scope)?
+        },
+        _ => false,
+    };
+    names.declaration(&tokens, deleted);
     check_formula_targets(tokens, removed, context, scope)
 }
 
@@ -4840,14 +4856,9 @@ fn name_formula_xti_removed(
                     "defined-name same-sheet XTI index has invalid endpoints",
                 ));
             }
-            let Some(scope) = scope else {
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
-                    "sheet removal requires a disposition for a workbook-scoped same-sheet defined-name formula",
-                ));
-            };
-            Ok(removed.get(scope).copied().unwrap_or(false))
+            // Excel retains BrtSupSame and its -2 endpoints when a referenced
+            // local name becomes a workbook name. It has no fixed tab then.
+            Ok(scope.is_some_and(|tab| removed[tab]))
         },
         crate::package::formula::SupportingLink::ExternalWorkbook(_)
         | crate::package::formula::SupportingLink::AddIn => Ok(false),
@@ -7577,7 +7588,7 @@ mod bundle_collection_order_tests {
             &positions,
             &removed,
             &remaining,
-            catalog_len,
+            &mut crate::cell_values::names::Scoped::default(),
             &context,
             &records,
             Limits::DEFAULT,

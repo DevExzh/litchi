@@ -33,13 +33,18 @@ fn referenced_local_names_survive_unused_names_and_later_operands_shift_once() {
         ("Another", Some(0)),
         ("Later", None),
     ] {
-        builder.add_named_range(NamedRange::new(name.to_owned(), scope).with_formula(vec![
-            litchi_xlsb::ptg_types::PTG_INT,
-            42,
-            0,
-        ]));
+        let formula = NamedRange::area3d_formula(u32::from(name == "Local"), 0, 1, 2, 2).unwrap();
+        builder.add_named_range(NamedRange::new(name.to_owned(), scope).with_formula(formula));
     }
-    let source = builder.build().unwrap();
+    let mut opc = builder.build().unwrap().opc_package().clone();
+    let app = litchi_opc::PackURI::new("/docProps/app.xml").unwrap();
+    let part = opc.get_part_mut(&app).unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap()
+        .replace(r#"size="2""#, r#"size="4""#)
+        .replace("</vt:vector></HeadingPairs>", "<vt:variant><vt:lpstr>Named Ranges</vt:lpstr></vt:variant><vt:variant><vt:i4>2</vt:i4></vt:variant></vt:vector></HeadingPairs>")
+        .replace("</vt:vector></TitlesOfParts>", "<vt:lpstr>Old!Unused</vt:lpstr><vt:lpstr>Old!Local</vt:lpstr></vt:vector></TitlesOfParts>");
+    part.set_blob(xml.into_bytes());
+    let source = litchi_xlsb::Package::from_opc(opc).unwrap();
     let mut edit = source.edit().unwrap();
     edit.remove_sheet("Old").unwrap();
     let commit = edit.commit().unwrap();
@@ -51,6 +56,9 @@ fn referenced_local_names_survive_unused_names_and_later_operands_shift_once() {
             ("Later".to_owned(), u32::MAX)
         ]
     );
+    let xml = std::str::from_utf8(after.opc_package().get_part(&app).unwrap().blob()).unwrap();
+    assert!(xml.contains(r#"<TitlesOfParts><vt:vector size="2" baseType="lpstr"><vt:lpstr>Keep</vt:lpstr><vt:lpstr>Local</vt:lpstr></vt:vector>"#), "{xml}");
+    assert_eq!(xml.matches("<vt:i4>1</vt:i4>").count(), 2);
     let stream = after
         .opc_package()
         .get_part(&sheet_part(after, "Keep"))
@@ -76,5 +84,56 @@ fn referenced_local_names_survive_unused_names_and_later_operands_shift_once() {
     assert_eq!(
         undo.package().to_bytes().unwrap(),
         source.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn promotion_preserves_the_same_sheet_link_across_later_deletions() {
+    use super::{extern_sheet_entries, replace_workbook, rewrite_records};
+    let mut builder = Builder::new();
+    let mut keep = builder::Worksheet::new("Keep");
+    keep.set_cell_formula_binary(
+        0,
+        0,
+        CellValue::Float(0.0),
+        litchi_xlsb::ParsedFormula {
+            rgce: vec![0x43, 1, 0, 0, 0],
+            rgcb: Vec::new(),
+        },
+        false,
+        0,
+    );
+    builder.add_worksheet(keep);
+    builder.add_worksheet(builder::Worksheet::new("Owner"));
+    builder.add_worksheet(builder::Worksheet::new("Other"));
+    builder.add_named_range(
+        NamedRange::new("Local".to_owned(), Some(1))
+            .with_formula(vec![0x3a, 5, 0, 7, 0, 0, 0, 5, 0]),
+    );
+    let source = replace_workbook(&builder.build().unwrap(), |bytes, output| {
+        *output = rewrite_records(bytes, |k, p, writer| {
+            if k == kind::EXTERN_SHEET {
+                writer.write_record(kind::SUP_SAME, &[]).unwrap();
+                let mut links = p.to_vec();
+                links[..4].copy_from_slice(&6u32.to_le_bytes());
+                for n in [1i32, -2, -2] {
+                    links.extend(n.to_le_bytes());
+                }
+                writer.write_record(k, &links).unwrap();
+            } else {
+                writer.write_record(k, p).unwrap();
+            }
+        });
+    });
+    let mut e = source.edit().unwrap();
+    e.remove_sheet("Owner").unwrap();
+    let after = e.commit().unwrap().into_package();
+    assert_eq!(named_range_scopes(&after), [("Local".to_owned(), u32::MAX)]);
+    assert_eq!(extern_sheet_entries(&after)[5], (1, -2, -2));
+    let mut e = after.edit().unwrap();
+    e.remove_sheet("Other").unwrap();
+    assert_eq!(
+        extern_sheet_entries(e.commit().unwrap().package())[5],
+        (1, -2, -2)
     );
 }

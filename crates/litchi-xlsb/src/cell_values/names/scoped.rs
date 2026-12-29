@@ -4,9 +4,13 @@ use super::{
     Error, NameScope, OpcPackage, Result, Splice, Workbook, apply_splices, index, kind, records,
 };
 use crate::formula::Token;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+#[derive(Default)]
 pub(in crate::cell_values) struct Scoped {
+    dependencies: Vec<Vec<usize>>,
+    deleted: Vec<bool>,
+    titles: HashMap<String, bool>,
     owned: Vec<bool>,
     live: Vec<bool>,
 }
@@ -16,14 +20,15 @@ impl Scoped {
         let entries = book.formula_context.name_bindings.entries();
         let owned = |i: usize| matches!(entries[i].scope, NameScope::Sheet(tab) if removed[tab]);
         if !(0..entries.len()).any(owned) {
-            return Self {
-                owned: Vec::new(),
-                live: Vec::new(),
-            };
+            return Self::default();
         }
         let owned: Vec<_> = (0..entries.len()).map(owned).collect();
         let live = owned.iter().map(|removed| !removed).collect();
-        Self { owned, live }
+        Self {
+            owned,
+            live,
+            ..Self::default()
+        }
     }
 
     pub(in crate::cell_values) fn retain_references(&mut self, tokens: &[Token]) {
@@ -60,23 +65,24 @@ impl Scoped {
         Ok(())
     }
 
-    pub(in crate::cell_values) fn prune(
-        mut self,
-        book: &Workbook,
-        package: &mut OpcPackage,
-    ) -> Result<()> {
-        if self.live.is_empty() {
-            return Ok(());
+    pub(in crate::cell_values) fn declaration(&mut self, tokens: &[Token], deleted: bool) {
+        self.deleted.push(deleted);
+        if !self.live.is_empty() {
+            self.dependencies
+                .push(tokens.iter().filter_map(Token::name_ordinal).collect());
         }
-        // A surviving name can reference a local name through other names.
-        // Walk each declaration once, including in a cycle.
-        let entries = book.defined_name_entries()?;
-        if entries.len() != self.live.len() {
+    }
+
+    pub(in crate::cell_values) fn resolve(&mut self, book: &Workbook) -> Result<()> {
+        let entries = book.formula_context.name_bindings.entries();
+        if entries.len() != self.deleted.len() {
             return Err(Error::InvalidFormat("defined-name catalog length changed"));
         }
-        let mut pending: Vec<_> = (0..entries.len()).filter(|&i| self.live[i]).collect();
+        // A surviving name can reach local names through other names.
+        // Visit each declaration at most once, even in a cycle.
+        let mut pending: Vec<_> = (0..self.live.len()).filter(|&i| self.live[i]).collect();
         while let Some(i) = pending.pop() {
-            for &index in &entries[i].dependencies {
+            for &index in &self.dependencies[i] {
                 if let Some(live) = self.live.get_mut(index)
                     && !*live
                 {
@@ -85,7 +91,57 @@ impl Scoped {
                 }
             }
         }
+        for (i, entry) in entries.iter().enumerate() {
+            if self.deleted[i] || self.owned.get(i) == Some(&true) {
+                let title = match entry.scope {
+                    NameScope::Workbook => entry.spelling.clone(),
+                    NameScope::Sheet(tab) => format!(
+                        "{}!{}",
+                        book.formula_context.worksheet_names[tab], entry.spelling
+                    ),
+                };
+                self.titles.insert(
+                    title.to_lowercase(),
+                    self.live.get(i) == Some(&true) && !self.deleted[i],
+                );
+            }
+        }
+        Ok(())
+    }
 
+    /// Excel omits broken ranges from the extended properties, and lists
+    /// promoted ranges without the sheet qualifier.
+    pub(in crate::cell_values) fn title<'a>(&self, text: &'a str) -> Option<&'a str> {
+        if self.titles.is_empty() {
+            return Some(text);
+        }
+        let (key, bare) = match text.rsplit_once('!') {
+            Some((sheet, name))
+                if sheet.starts_with('\'') && sheet.ends_with('\'') && sheet.len() >= 2 =>
+            {
+                (
+                    format!("{}!{name}", sheet[1..sheet.len() - 1].replace("''", "'"))
+                        .to_lowercase(),
+                    name,
+                )
+            },
+            Some((_, name)) => (text.to_lowercase(), name),
+            None => (text.to_lowercase(), text),
+        };
+        self.titles
+            .get(&key)
+            .map_or(Some(text), |&keep| keep.then_some(bare))
+    }
+
+    pub(in crate::cell_values) fn prune(
+        self,
+        book: &Workbook,
+        package: &mut OpcPackage,
+    ) -> Result<()> {
+        if self.live.is_empty() {
+            return Ok(());
+        }
+        let entries = book.formula_context.name_bindings.entries();
         let part = package.main_document_part()?;
         let stream = part.blob();
         let limits = book.raw_limits_value();
@@ -98,8 +154,8 @@ impl Scoped {
         let mut edits = Vec::new();
         let mut occupied: HashSet<_> = entries
             .iter()
-            .filter(|entry| entry.scope.is_none())
-            .map(|entry| entry.name.to_lowercase())
+            .filter(|entry| entry.scope == NameScope::Workbook)
+            .map(|entry| entry.spelling.to_lowercase())
             .collect();
         let mut next = 0u32;
         let mut map = Vec::with_capacity(entries.len());
@@ -115,9 +171,8 @@ impl Scoped {
             }
             if self.owned[i] {
                 // Excel keeps a referenced local name at workbook scope.
-                let table = &book.formula_context.name_bindings;
-                let binding = &table.entries()[i];
-                if entries[i].built_in
+                let binding = &entries[i];
+                if binding.builtin.is_some()
                     || binding.kind.is_procedure()
                     || !occupied.insert(binding.spelling.to_lowercase())
                 {
