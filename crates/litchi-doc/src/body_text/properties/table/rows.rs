@@ -4,7 +4,7 @@ use super::{
 };
 use crate::body_text::{has_structural_content, stories};
 use crate::parts::tap::CellMergeStatus;
-use crate::tracked_revision::{StorySlot, StoryText};
+use crate::tracked_revision::{RevisionEditor, Splices, StorySlot, StoryText};
 use crate::{CpRange, Row, Table};
 use litchi_core::Position;
 
@@ -63,12 +63,35 @@ impl Edit {
         self.refuse_tracked(range.start, range.end)
     }
 
+    fn splice_rows(
+        &mut self,
+        mut editor: RevisionEditor,
+        range: CpRange,
+        text: &StoryText,
+    ) -> Result<()> {
+        self.ensure_structural_capacity()?;
+        let added = text.len().map_err(Error::Invalid)? as usize;
+        self.ensure_replacement_capacity(added)?;
+        let mut work = Splices::default();
+        editor
+            .splice_story(
+                &mut work,
+                StorySlot::Main,
+                0,
+                (range.start, range.end),
+                text,
+            )
+            .map_err(stories::anchored)?;
+        self.adopt_stories(editor, work, added)
+    }
+
     pub(crate) fn remove_table_rows(&mut self, rows: &[Row]) -> Result<()> {
         let first = self.row_range(rows.first().ok_or(COMPLEX)?)?;
         let last = self.row_range(rows.last().ok_or(COMPLEX)?)?;
         let range = first.cover(last);
         self.check_row_content(range)?;
-        self.splice((range.start, range.end), &StoryText::default())
+        let editor = self.editor.table_candidate().map_err(Error::Invalid)?;
+        self.splice_rows(editor, range, &StoryText::default())
     }
 
     pub(crate) fn remove_table_row(&mut self, row: &Row) -> Result<()> {
@@ -100,7 +123,8 @@ impl Edit {
         }) {
             return Err(Error::Refused(Refusal::VerticallyMergedRow));
         }
-        self.check_row_content(CpRange { start: at, end: at })?;
+        let insertion = CpRange { start: at, end: at };
+        self.check_row_content(insertion)?;
         let source = copy.unwrap_or(template);
         if source.cells_slice().iter().any(|c| {
             c.properties()
@@ -119,24 +143,25 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::NestedTable));
         }
+        let editor = self.editor.table_candidate().map_err(Error::Invalid)?;
         let text = if copy.is_some() {
             if !cells.is_empty() {
                 return Err(INVALID);
             }
             self.ensure_replacement_capacity(r.len() as usize)?;
             self.check_row_content(r)?;
-            self.editor.capture_row(r).map_err(stories::anchored)?
+            editor.capture_row(r).map_err(stories::anchored)?
         } else {
             self.refuse_tracked(r.start, r.end)?;
             self.new_row_text(source, r, cells)?
         };
         if values.is_empty() {
-            return self.splice((at, at), &text);
+            return self.splice_rows(editor, insertion, &text);
         }
         // A formatting failure must also roll back the insertion. The new
         // mark is located by the actual number of UTF-16 units written.
         let mut candidate = self.clone();
-        candidate.splice((at, at), &text)?;
+        candidate.splice_rows(editor, insertion, &text)?;
         let mut inserted = source.clone();
         inserted.set_cp_range(CpRange::new(at, at + text.len().map_err(Error::Invalid)?));
         candidate.set_rows(&[inserted], None, values)?;

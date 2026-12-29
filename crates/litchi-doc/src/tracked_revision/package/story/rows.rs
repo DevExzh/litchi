@@ -16,6 +16,21 @@ impl StoryText {
 }
 
 impl RevisionEditor {
+    /// PlcfTch caches table delimiters. Its old boundaries are obsolete
+    /// after a structural edit and are not anchors ([MS-DOC] 2.8.29).
+    pub(crate) fn table_candidate(&self) -> Result<Self> {
+        let mut candidate = self.clone();
+        if let Some(t) = candidate.cp_tables.iter_mut().find(|t| t.index == PLCFTCH) {
+            *t = super::super::undefined_table_char_cache(self.main_ccp)?;
+        } else if candidate.stale_table_char_cache {
+            candidate
+                .cp_tables
+                .push(super::super::undefined_table_char_cache(self.main_ccp)?);
+            candidate.stale_table_char_cache = false;
+        }
+        Ok(candidate)
+    }
+
     /// A main-story field has its own PLC, separate from the story-relative
     /// field tables of notes and headers.
     pub(crate) fn capture_row(&self, range: CpRange) -> Result<StoryText> {
@@ -32,7 +47,9 @@ impl RevisionEditor {
     /// of a range belonging to the previous paragraph may also be there.
     pub(crate) fn row_dependency(&self, range: CpRange) -> Option<&'static str> {
         for table in &self.cp_tables {
-            if table.index == PLCFFLD_MOM || super::super::advisory::is_advisory(table.index) {
+            if matches!(table.index, PLCFFLD_MOM | PLCFTCH)
+                || super::super::advisory::is_advisory(table.index)
+            {
                 continue;
             }
             let mut starts = table.cps.iter().take(table.cps.len().saturating_sub(1));
@@ -59,8 +76,7 @@ impl RevisionEditor {
                             }
                     })
             } else {
-                let include_start =
-                    !matches!(table.index, PLCFSED | PLCFTCH | PLCFBKL | PLCFATNBKL);
+                let include_start = !matches!(table.index, PLCFSED | PLCFBKL | PLCFATNBKL);
                 starts.any(|&cp| range.contains(cp) && (include_start || cp != range.start))
             };
             if hit {
@@ -70,7 +86,7 @@ impl RevisionEditor {
                     PLCFBKF | PLCFBKL => "bookmark",
                     40 => "drawing",
                     PLCFSED => "section break",
-                    _ => "anchored range",
+                    _ => "position-dependent record",
                 });
             }
         }

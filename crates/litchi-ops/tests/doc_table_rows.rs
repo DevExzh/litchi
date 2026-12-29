@@ -290,3 +290,17 @@ fn bookmark_ending_at_the_row_mark_is_not_detached() {
     assert!(err.to_string().contains("bookmark"));
     assert!(file.to_bytes().unwrap() == source.to_bytes().unwrap());
 }
+
+#[test]
+fn word_table_character_cache_does_not_anchor_the_row() {
+    let bytes = include_bytes!("../../../test-data/ole/doc/FloatingPictures.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let text = cell(&file, 1);
+    let copy = file
+        .add(TABLE, NewNode::copy_from(FIRST).at(Placement::Start))
+        .unwrap()
+        .file;
+    assert_eq!(cell(&copy, 1), text);
+    let removed = copy.remove(FIRST).unwrap();
+    assert_eq!(cell(&removed, 1), text);
+}
