@@ -24,7 +24,7 @@ use crate::compose::model::{
     HeaderFooterSet, HorizontalFrom, ImageData, Inline, LevelAlignment, LevelSuffix, LevelText,
     ListDefinition, ListInstance, ListKind, ListLevel, Note, NoteKind, NumberFormat, Paragraph,
     Picture, Protection, Revision, RevisionKind, Row, RunProps, Section, Settings, Style,
-    StyleKind, Table, TableProps, VerticalFrom, Wrap,
+    StyleKind, Table, VerticalFrom, Wrap,
 };
 use crate::compose::model::{CompositionResources, ImageKind};
 use crate::compose::notice::{Aspect, Cause, Notice, Place, Recorder, StoryKind};
@@ -143,7 +143,8 @@ fn read_document(
         comments: HashMap::new(),
         paragraphs: HashMap::new(),
         reported: Vec::new(),
-        conditional_styles: Vec::new(),
+        table_styles: table_look::Styles::default(),
+        table_text: table_look::TextResolver::new(package),
         conditional_tables: 0,
         mirrored: false,
         #[cfg(feature = "equation")]
@@ -154,8 +155,11 @@ fn read_document(
     }
     let parts = reader.related_parts(&main);
     let bytes = |kind| parts.get(kind).and_then(|part| reader.part_bytes(part));
-    if let Some(theme) = bytes("theme") {
-        reader.ids.theme = theme::ThemeFonts::read(theme, bytes("settings"));
+    let (theme, settings) = (bytes("theme"), bytes("settings"));
+    reader.table_text.theme = theme;
+    reader.table_text.settings = settings;
+    if let Some(theme) = theme {
+        reader.ids.theme = theme::ThemeFonts::read(theme, settings);
     }
     let styles = parts.get("styles").and_then(|part| reader.part_tree(part));
     let styles = styles.as_ref().map(|tree| tree.root());
@@ -252,11 +256,11 @@ struct Reader<'p, 'r> {
     equation_limits: EquationLimits,
     /// (category, reason) pairs already reported once per document.
     reported: Vec<(Aspect, Cause)>,
-    /// The parts of a table that each style formats apart, if any does.
-    conditional_styles: Vec<u16>,
+    table_styles: table_look::Styles,
+    table_text: table_look::TextResolver<'p>,
     /// Whether the margins of even pages are those of odd ones exchanged.
     mirrored: bool,
-    /// The tables that show such a part.
+    /// Tables with conditional formatting outside the model.
     conditional_tables: u32,
 }
 
@@ -390,11 +394,13 @@ impl<'p> Reader<'p, '_> {
                     .and_then(|other| self.ids.styles.get(other).copied())
                     .filter(|other| *other != index)
             };
-            let parts = table_look::parts(style);
-            if parts != 0 {
-                self.conditional_styles.resize(self.ids.styles.len(), 0);
-                self.conditional_styles[index] = parts;
-            }
+            let is_default = matches!(style.attr("default"), Some("1" | "true" | "on"));
+            let table = (kind == StyleKind::Table).then(|| {
+                let mut table = props::table(style.child("tblPr"), &self.ids);
+                self.table_styles
+                    .insert(index, style, is_default, &mut table, &self.table_text);
+                table
+            });
             let mut paragraph = props::paragraph(style.child("pPr"), &self.ids);
             paragraph.style = None;
             let mut run = props::run(style.child("rPr"), &self.ids);
@@ -407,7 +413,7 @@ impl<'p> Reader<'p, '_> {
                 based_on: reference("basedOn"),
                 next: reference("next"),
                 linked: reference("link"),
-                is_default: matches!(style.attr("default"), Some("1" | "true" | "on")),
+                is_default,
                 hidden: style.child("hidden").is_some(),
                 semi_hidden: style.child("semiHidden").is_some(),
                 unhide_when_used: style.child("unhideWhenUsed").is_some(),
@@ -418,8 +424,7 @@ impl<'p> Reader<'p, '_> {
                     .and_then(|value| value.parse().ok()),
                 run,
                 paragraph,
-                table: (kind == StyleKind::Table)
-                    .then(|| props::table(style.child("tblPr"), &self.ids)),
+                table,
             });
         }
         self.model.styles = model_styles
@@ -863,49 +868,9 @@ impl<'p> Reader<'p, '_> {
         })
     }
 
-    /// Whether a table style or one of its parents formats some of the
-    /// `shown` parts apart.
-    fn conditional(&self, mut style: Option<usize>, shown: u16) -> bool {
-        for _ in 0..64 {
-            let Some(index) = style else { break };
-            if self.conditional_styles.get(index).copied().unwrap_or(0) & shown != 0 {
-                return true;
-            }
-            style = self
-                .model
-                .styles
-                .get(index)
-                .and_then(|style| style.based_on);
-        }
-        false
-    }
-
-    /// The space between the cells of a table with these properties.
-    fn cell_spacing(&self, table: &TableProps) -> i32 {
-        let mut spacing = table.cell_spacing;
-        let mut style = table.style;
-        for _ in 0..64 {
-            let Some(parent) = style.and_then(|index| self.model.styles.get(index)) else {
-                break;
-            };
-            spacing = spacing.or(parent.table.as_ref().and_then(|table| table.cell_spacing));
-            style = parent.based_on;
-        }
-        spacing.unwrap_or(0)
-    }
-
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
-        let props = props::table(node.child("tblPr"), &self.ids);
-        if !self.conditional_styles.is_empty()
-            && self.conditional(props.style, table_look::shown(node.child("tblPr")))
-        {
-            self.conditional_tables = self.conditional_tables.saturating_add(1);
-        }
-        if self.conditional(props.style, table_look::CELLS) {
-            self.ids
-                .unread
-                .note(Aspect::Tables, "table style cell and row formatting");
-        }
+        let properties = node.child("tblPr");
+        let props = self.table_defaults(properties);
         let grid = node
             .child("tblGrid")
             .map(|grid| {
@@ -916,13 +881,9 @@ impl<'p> Reader<'p, '_> {
             .unwrap_or_default();
         let row_nodes = row_nodes(node);
         let mut rows = Vec::with_capacity(row_nodes.len());
-        for row in row_nodes {
-            let spacing = row
-                .child("trPr")
-                .and_then(|row| props::twips_width(row.child("tblCellSpacing")));
-            if spacing.is_some_and(|own| own != self.cell_spacing(&props)) {
-                self.ids.unread.note(Aspect::Tables, "row cell spacing");
-            }
+        let mut layout = None;
+        for &row in &row_nodes {
+            self.check_row_layout(row, &props, &mut layout);
             let cell_nodes = cell_nodes(row);
             let mut cells = Vec::with_capacity(cell_nodes.len());
             for cell in cell_nodes {
@@ -936,6 +897,7 @@ impl<'p> Reader<'p, '_> {
                 cells,
             });
         }
+        self.apply_table_style(properties, &props, &row_nodes, &mut rows);
         Ok(Table { props, grid, rows })
     }
 
@@ -1234,6 +1196,12 @@ impl<'p> Reader<'p, '_> {
                                 .note(Aspect::CharacterFormatting, "custom note mark");
                         }
                         inlines.push(Inline::NoteReference { kind, index, props });
+                    } else if matches!(context.story, StoryKind::Header | StoryKind::Footer) {
+                        self.recorder.dropped(
+                            Aspect::FootnotesEndnotes,
+                            location,
+                            Cause::Unreadable,
+                        )?;
                     }
                 },
                 "footnoteRef" => inlines.push(Inline::NoteMark {

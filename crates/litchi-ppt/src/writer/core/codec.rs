@@ -384,6 +384,8 @@ pub(super) fn convert_shape_to_escher_with_sound_mapping(
         shadow_opacity,
         shadow_type,
         extra_properties: shape.options.text_properties(),
+        name: shape.options.name.clone(),
+        description: shape.options.description.clone(),
     }
 }
 
@@ -461,6 +463,11 @@ pub(super) fn interaction_for_hyperlink(
             InteractionJump::LastSlide,
             InteractionLinkTarget::LastSlide,
         ),
+        HyperlinkTarget::LastSlideViewed => (
+            InteractionAction::Jump,
+            InteractionJump::LastSlideViewed,
+            InteractionLinkTarget::Nil,
+        ),
         HyperlinkTarget::EndShow => (
             InteractionAction::Jump,
             InteractionJump::EndShow,
@@ -493,6 +500,7 @@ impl Builder {
         ppt10_font_records: &[Vec<u8>],
         modify_password: Option<&[u8]>,
     ) -> Result<Vec<u8>, WriteError> {
+        let ppt9 = self.hyperlinks.screen_tips()?;
         let ppt11 = super::super::smart_tags::build_document_binary_tag(&self.smart_tags)?;
         Ok(
             super::super::records::create_docinfo_list_container_with_extensions(
@@ -505,7 +513,7 @@ impl Builder {
                 },
                 ppt10_font_records.iter().map(Vec::as_slice),
                 modify_password,
-                ppt11.as_deref(),
+                [ppt9.as_deref(), ppt11.as_deref()].into_iter().flatten(),
             )?,
         )
     }

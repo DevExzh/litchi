@@ -960,6 +960,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX conversions to DOC, RTF and ODT preserve table styles’ cell shading, borders, margins, vertical alignment, bold, italics, theme colours and font size. Strict conversion reports circular styles and row layout differences.
 - XLSX formulas, defined names and filtered chart ranges follow cells moved by `--shift up` or `--shift left`. Shifts preserve table headers, totals and at least one data row, check rules across worksheets and request recalculation on open.
 - Shifting XLS cells, rows or columns now marks affected lookups, dynamic references, implicit intersections and their dependents for recalculation across sheets. This includes cells beyond the written result range of `SUMIF`, `AVERAGEIF` and `LOOKUP`. Unrelated `OFFSET` formulas keep their stored results.
 - On PPTX slides with equations, embedded objects, zooms, 3D models or ink, you can now add, format, move, group and remove other drawings without changing those objects.
@@ -970,6 +971,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODG and ODC additions reject repeated properties and report invalid keys in input order. PPTX theme edits prefer the first master’s theme among competing links. Undoing slide removal after reopening restores unused SmartArt declarations.
 - XLS formulas keep array expressions inside `AGGREGATE`, and XLS and XLSB accept seven or eight arguments for `ODDLYIELD`.
 - ODS layout edits and page breaks preserve local XML prefixes without leaving empty break styles. LibreOffice Calc applies changed validation formulas from the first cell in the range, and damaged validation rules no longer block unrelated edits. Picture batches handle repeated rows and cells together, so dumps can retain more pictures for replay.
+- PPTX and PPT conversions keep links, screen tips and slide actions on text boxes, placeholders, pictures, grouped shapes and table cell text. PPTX slides and links survive changes to XML namespace prefixes. Converting to PPT preserves drawing names and warns about missing destinations, omitted custom show members, lost drawing properties and clicks PowerPoint may discard on whole groups or tables.
 - DOC paragraphs can be aligned, spaced and indented after their text has changed, including in files saved by earlier versions. When a list or another setting prevents a paragraph change, the error names the property and the reason.
 - Changing a chart series color keeps marker-only scatter plots disconnected and colors the visible band on 3D line charts.
 - XLSX sheets now place a new AutoFilter before an existing sort, so filter and display changes can be saved together.
