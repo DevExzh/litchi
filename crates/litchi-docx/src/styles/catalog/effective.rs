@@ -42,6 +42,9 @@ pub struct Resolved<'a> {
     pub bold: Option<(bool, Source<'a>)>,
     /// Italic.
     pub italic: Option<(bool, Source<'a>)>,
+    pub(crate) bold_cs: Option<(bool, Source<'a>)>,
+    pub(crate) italic_cs: Option<(bool, Source<'a>)>,
+    pub(crate) size_cs: Option<properties::HalfPoints>,
     /// Single strikethrough.
     pub strike: Option<(bool, Source<'a>)>,
     /// All capitals.
@@ -92,20 +95,23 @@ impl<'a> Resolved<'a> {
 
     // A style toggles only what differs from the document defaults.
     // The whole basedOn chain (including table regions) forms one layer.
-    fn toggles(&self, defaults: &Run) -> [bool; 4] {
+    fn toggles(&self, defaults: &Run) -> [bool; 6] {
         [
             (self.bold, defaults.bold),
             (self.italic, defaults.italic),
+            (self.bold_cs, defaults.bold_complex_script),
+            (self.italic_cs, defaults.italic_complex_script),
             (self.caps, defaults.caps),
             (self.strike, defaults.strike),
         ]
         .map(|(v, default)| v.is_some_and(|(on, _)| on) ^ default.unwrap_or(false))
     }
 
-    fn run(&mut self, r: &'a Run, src: Source<'a>, theme: &'a Theme, base: [bool; 4]) {
+    fn run(&mut self, r: &'a Run, src: Source<'a>, theme: &'a Theme, base: [bool; 6]) {
         if let Some(v) = r.size {
             self.size = Some((v, src));
         }
+        self.size_cs = r.size_complex_script.or(self.size_cs);
         if let Some(v) = r.color {
             self.color = Some((theme.color(v), src));
         }
@@ -121,6 +127,8 @@ impl<'a> Resolved<'a> {
         for ((slot, value), previous) in [
             (&mut self.bold, r.bold),
             (&mut self.italic, r.italic),
+            (&mut self.bold_cs, r.bold_complex_script),
+            (&mut self.italic_cs, r.italic_complex_script),
             (&mut self.caps, r.caps),
             (&mut self.strike, r.strike),
         ]
@@ -327,7 +335,7 @@ impl Resolver {
             &self.defaults.run,
             Source::Defaults,
             &self.theme,
-            [false; 4],
+            [false; 6],
         );
         out
     }
@@ -349,14 +357,14 @@ impl Resolver {
         {
             return Resolved::default();
         }
-        let (Some(chain), Some(character)) = (
-            self.chain(p.style.as_deref(), Type::Paragraph),
-            self.chain(r.and_then(|r| r.style.as_deref()), Type::Character),
+        let Some(chain) = self.text_layers(
+            &mut out,
+            p.style.as_deref(),
+            r.and_then(|r| r.style.as_deref()),
+            numbers,
         ) else {
             return Resolved::default();
         };
-        self.apply(&mut out, chain, numbers);
-        self.apply(&mut out, character, None);
         // An explicitly applied list overrides the paragraph style's spacing
         // and alignment. Direct paragraph properties still win.
         if let Some(num) = p.numbering {
@@ -364,9 +372,22 @@ impl Resolver {
         }
         out.paragraph(p, Source::Direct);
         if let Some(r) = r {
-            out.run(r, Source::Direct, &self.theme, [false; 4]);
+            out.run(r, Source::Direct, &self.theme, [false; 6]);
         }
         out
+    }
+
+    fn text_layers<'a>(
+        &'a self,
+        out: &mut Resolved<'a>,
+        paragraph: Option<&str>,
+        character: Option<&str>,
+        numbers: Option<&Numbering>,
+    ) -> Option<&'a [usize]> {
+        let chain = self.chain(paragraph, Type::Paragraph)?;
+        self.apply(out, chain, numbers);
+        self.apply(out, self.chain(character, Type::Character)?, None);
+        Some(chain)
     }
 
     fn numbering(

@@ -1,114 +1,117 @@
-//! Conditional run properties sit below paragraph and character styles.
+//! Use the query reader's style cascade for the fields a table contributes.
+//! Leave unrelated fields and direct run formatting alone.
 
-use super::super::{dom::Node, props};
-use crate::compose::{Block, Inline, Style};
+use super::super::dom::Node;
+use crate::compose::{Block, Inline, RunProps, Style};
+use crate::properties::HexColor;
+use crate::styles::catalog::effective::Resolver;
 use litchi_core::RGBColor;
+use std::cell::OnceCell;
+use std::sync::Arc;
 
 #[derive(Default, Clone, Copy, PartialEq)]
-pub(super) struct Text {
-    bold: Option<bool>,
-    italic: Option<bool>,
-    bold_cs: Option<bool>,
-    italic_cs: Option<bool>,
-    size: Option<u16>,
-    size_cs: Option<u16>,
-    color: Option<Option<RGBColor>>,
-}
+pub(super) struct Text(u8);
+
+static FIELDS: [&str; 7] = ["b", "i", "bCs", "iCs", "sz", "szCs", "color"];
 
 impl Text {
     pub(super) fn read(node: Node<'_>) -> Self {
-        Self {
-            bold: props::toggle(node, "b"),
-            italic: props::toggle(node, "i"),
-            bold_cs: props::toggle(node, "bCs"),
-            italic_cs: props::toggle(node, "iCs"),
-            size: node.child_val("sz").and_then(|v| v.parse().ok()),
-            size_cs: node.child_val("szCs").and_then(|v| v.parse().ok()),
-            color: props::color(node.child_val("color")),
+        let mut fields = 0;
+        for child in node.elements() {
+            if let Some(i) = FIELDS.iter().position(|&n| child.name() == n) {
+                fields |= 1 << i;
+            }
         }
+        Self(fields)
     }
 
     pub(super) fn overlay(&mut self, over: &Self) {
-        self.bold = over.bold.or(self.bold);
-        self.italic = over.italic.or(self.italic);
-        self.bold_cs = over.bold_cs.or(self.bold_cs);
-        self.italic_cs = over.italic_cs.or(self.italic_cs);
-        self.size = over.size.or(self.size);
-        self.size_cs = over.size_cs.or(self.size_cs);
-        self.color = over.color.or(self.color);
+        self.0 |= over.0;
     }
-}
 
-/// Cache which properties the styles above the table already set.
-#[derive(Default)]
-pub(in crate::compose::read) struct Overrides {
-    pub(in crate::compose::read) default_paragraph: Option<usize>,
-    known: Vec<Option<Text>>,
-}
-
-impl Overrides {
-    fn of(&mut self, styles: &[Style], index: Option<usize>) -> Text {
-        let Some(index) = index else {
-            return Text::default();
-        };
-        if self.known.is_empty() {
-            self.known.resize(styles.len(), None);
-        }
-        *self.known[index].get_or_insert_with(|| {
-            let mut mask = Text::default();
-            let mut next = Some(index);
-            for _ in 0..64 {
-                let Some(s) = next.and_then(|i| styles.get(i)) else {
-                    break;
-                };
-                let p = &s.run;
-                mask.overlay(&Text {
-                    bold: p.bold,
-                    italic: p.italic,
-                    bold_cs: p.bold_cs,
-                    italic_cs: p.italic_cs,
-                    size: p.size,
-                    size_cs: p.size_cs,
-                    color: p.color,
-                });
-                next = s.based_on;
+    fn apply(self, props: &RunProps, run: &mut RunProps) {
+        macro_rules! inherit {
+            ($($bit:literal => $field:ident),*) => {
+                $(if self.0 & (1<<$bit)!=0 {
+                    run.$field = run.$field.or(props.$field);
+                })*
             }
-            mask
-        })
+        }
+        inherit!(0=>bold,1=>italic,2=>bold_cs,3=>italic_cs,4=>size,5=>size_cs,6=>color);
+    }
+}
+
+pub(in crate::compose::read) struct TextResolver<'p> {
+    package: &'p crate::Package,
+    pub(in crate::compose::read) theme: Option<&'p [u8]>,
+    pub(in crate::compose::read) settings: Option<&'p [u8]>,
+    resolver: OnceCell<Option<Box<Resolver>>>,
+}
+
+pub(super) struct Cached {
+    key: (u16, Option<usize>, Option<usize>),
+    props: RunProps,
+}
+
+impl<'p> TextResolver<'p> {
+    pub(in crate::compose::read) fn new(package: &'p crate::Package) -> Self {
+        Self {
+            package,
+            theme: None,
+            settings: None,
+            resolver: OnceCell::new(),
+        }
     }
 
-    pub(super) fn apply(&mut self, text: Text, blocks: &mut [Block], styles: &[Style]) {
-        if text == Text::default() {
-            return;
-        }
+    pub(super) fn apply(
+        &self,
+        blocks: &mut [Block],
+        styles: &[Style],
+        table: Option<usize>,
+        (regions, fields): (u16, Text),
+        last: &mut Option<Cached>,
+    ) -> bool {
+        let Some(resolver) = self.resolver.get_or_init(|| {
+            let catalog = self.package.style_catalog().ok()??;
+            Some(Box::new(Resolver::new(
+                Some(Arc::new(catalog)),
+                self.theme,
+                self.settings,
+            )))
+        }) else {
+            return false;
+        };
+        let id = |index: Option<usize>| index.and_then(|i| styles.get(i)).map(|s| s.id.as_str());
         for block in blocks {
             let Block::Paragraph(p) = block else { continue };
-            let paragraph = self.of(styles, p.props.style.or(self.default_paragraph));
             for run in p.inlines.iter_mut().filter_map(Inline::run_properties_mut) {
-                let mut mask = paragraph;
-                mask.overlay(&self.of(styles, run.style));
-                if mask.bold.is_none() {
-                    run.bold = run.bold.or(text.bold);
+                let key = (regions, p.props.style, run.style);
+                if last.as_ref().is_none_or(|prior| prior.key != key) {
+                    let Some(props) =
+                        resolver.table_text(id(table), regions, id(p.props.style), id(run.style))
+                    else {
+                        return false;
+                    };
+                    let props = RunProps {
+                        bold: props.bold.map(|v| v.0),
+                        italic: props.italic.map(|v| v.0),
+                        bold_cs: props.bold_cs.map(|v| v.0),
+                        italic_cs: props.italic_cs.map(|v| v.0),
+                        size: props.size.and_then(|v| u16::try_from(v.0.0).ok()),
+                        size_cs: props.size_cs.and_then(|v| u16::try_from(v.0).ok()),
+                        color: props.color.map(|(v, _)| match v {
+                            HexColor::Rgb([r, g, b]) => Some(RGBColor { r, g, b }),
+                            HexColor::Auto => None,
+                        }),
+                        ..Default::default()
+                    };
+                    *last = Some(Cached { key, props });
                 }
-                if mask.italic.is_none() {
-                    run.italic = run.italic.or(text.italic);
-                }
-                if mask.bold_cs.is_none() {
-                    run.bold_cs = run.bold_cs.or(text.bold_cs);
-                }
-                if mask.italic_cs.is_none() {
-                    run.italic_cs = run.italic_cs.or(text.italic_cs);
-                }
-                if mask.size.is_none() {
-                    run.size = run.size.or(text.size);
-                }
-                if mask.size_cs.is_none() {
-                    run.size_cs = run.size_cs.or(text.size_cs);
-                }
-                if mask.color.is_none() {
-                    run.color = run.color.or(text.color);
+                if let Some(last) = last {
+                    fields.apply(&last.props, run);
                 }
             }
         }
+        true
     }
 }

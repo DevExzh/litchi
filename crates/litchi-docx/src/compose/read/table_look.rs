@@ -3,8 +3,8 @@
 mod regions;
 mod text;
 
-pub(super) use text::Overrides;
 use text::Text;
+pub(super) use text::TextResolver;
 
 use super::dom::Node;
 use super::props::{self, enabled};
@@ -87,10 +87,10 @@ impl Format {
                 _ => enabled(n),
             });
         }
+        if let Some(run) = part.child("rPr") {
+            format.text = Text::read(run);
+        }
         if conditional {
-            if let Some(run) = part.child("rPr") {
-                format.text = Text::read(run);
-            }
             format.lost |= part.elements().any(|p| match p.name() {
                 "trPr" | "tcPr" => false,
                 "rPr" => p.elements().any(|v| {
@@ -173,7 +173,10 @@ impl Styles {
         let mut entry = Box::<Definition>::default();
         let own = &mut entry.own;
         own.bands.read(node.child("tblPr"));
-        if node.child("tcPr").is_some() || node.child("trPr").is_some() {
+        if node.child("tcPr").is_some()
+            || node.child("trPr").is_some()
+            || node.child("rPr").is_some()
+        {
             own.add(0, &Format::read(node, false));
         }
         for part in node.children_named("tblStylePr") {
@@ -295,6 +298,7 @@ impl Reader<'_, '_> {
         let table_fill = table.shading.or(style.table_fill);
         let (mut whole, mut conditional) = (false, style.unknown);
         let height = rows.len();
+        let mut last = None;
         for (r, (row, node)) in rows.iter_mut().zip(nodes).enumerate() {
             let exceptions = node.child("tblPrEx");
             if style.layers.is_empty() && exceptions.is_none() {
@@ -312,10 +316,12 @@ impl Reader<'_, '_> {
                     let edges = [r == 0, c == 0, r + 1 == height, c + 1 == width];
                     fmt.borders = fmt.borders.for_cell(TableBorders::default(), edges);
                 }
+                let mut active = 0;
                 for &(region, mut layer) in &style.layers {
                     let Some(edges) = horizontal.edges(vertical, region) else {
                         continue;
                     };
+                    active |= 1 << region;
                     if layer.lost {
                         whole |= region == 0;
                         conditional |= region != 0;
@@ -323,8 +329,15 @@ impl Reader<'_, '_> {
                     layer.borders = layer.borders.for_cell(TableBorders::default(), edges);
                     fmt.overlay(&layer);
                 }
-                self.table_text
-                    .apply(fmt.text, &mut cell.blocks, &self.model.styles);
+                if fmt.text != Text::default() {
+                    conditional |= !self.table_text.apply(
+                        &mut cell.blocks,
+                        &self.model.styles,
+                        table.style,
+                        (active, fmt.text),
+                        &mut last,
+                    );
+                }
                 let direct = &mut cell.props;
                 direct.borders = direct.borders.over(fmt.borders);
                 direct.margins = direct.margins.over(fmt.margins);

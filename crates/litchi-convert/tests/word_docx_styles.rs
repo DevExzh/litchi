@@ -433,3 +433,46 @@ fn inherited_table_fill_and_borders_survive_conversion() {
         }
     }
 }
+
+#[test]
+fn default_table_size_is_not_reapplied_after_resolving_the_cell() {
+    let mut doc = Document::default();
+    doc.styles.push(Style {
+        is_default: true,
+        table: Some(TableProps::default()),
+        run: RunProps {
+            size: Some(36),
+            ..Default::default()
+        },
+        ..style("DefaultTable", StyleKind::Table)
+    });
+    doc.body.push(Block::Table(Table {
+        grid: vec![2000],
+        rows: vec![Row {
+            cells: vec![Cell {
+                props: CellProps {
+                    grid_span: 1,
+                    ..Default::default()
+                },
+                blocks: vec![text("probe", ParaProps::default())],
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    let input = compose::write(&doc).unwrap().package.to_bytes().unwrap();
+    let rtf = String::from_utf8(
+        convert(&input, FileFormat::Rtf, &Options::new())
+            .unwrap()
+            .output,
+    )
+    .unwrap();
+    let controls = rtf
+        .split_once(" probe")
+        .unwrap()
+        .0
+        .rsplit_once("\\pard")
+        .unwrap()
+        .1;
+    assert!(!controls.contains("\\fs36"), "{controls}");
+}

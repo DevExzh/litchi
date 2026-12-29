@@ -230,3 +230,52 @@ fn whole_table_is_not_a_cell_region() {
     assert!(props.borders.is_empty());
     assert_eq!(props.shading.unwrap().fill.unwrap().r, 255);
 }
+
+#[test]
+fn table_runs_follow_style_toggles_and_normal_size() {
+    let styles = format!(
+        r#"<w:styles {NAMESPACE}>
+        <w:style w:type="table" w:styleId="T"><w:rPr><w:b/></w:rPr><w:tblStylePr w:type="firstRow"><w:rPr><w:i/><w:sz w:val="44"/></w:rPr></w:tblStylePr></w:style>
+        <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:sz w:val="24"/></w:rPr></w:style>
+        <w:style w:type="paragraph" w:styleId="P"><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:i w:val="0"/></w:rPr></w:style>
+        <w:style w:type="character" w:styleId="C"><w:rPr><w:i/></w:rPr></w:style></w:styles>"#
+    );
+    let doc = format!(
+        r#"<w:document {NAMESPACE}><w:body><w:tbl><w:tblPr><w:tblStyle w:val="T"/></w:tblPr>
+        <w:tr><w:tc><w:p><w:pPr><w:pStyle w:val="P"/></w:pPr>
+        <w:r><w:t>A</w:t></w:r><w:r><w:rPr><w:rStyle w:val="C"/></w:rPr><w:t>B</w:t></w:r>
+        <w:r><w:rPr><w:b/><w:sz w:val="18"/></w:rPr><w:t>C</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#
+    );
+    for (mode, size) in [(14, 44), (15, 24)] {
+        let settings = format!(
+            r#"<w:settings {NAMESPACE}><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat></w:settings>"#
+        );
+        let package = with_parts(
+            &sample(),
+            &[
+                ("/word/styles.xml", styles.clone()),
+                ("/word/document.xml", doc.clone()),
+                ("/word/settings.xml", settings),
+            ],
+        );
+        let (doc, lost) = compose::read(&package).unwrap();
+        assert!(lost.is_empty(), "{lost:?}");
+        let Block::Table(t) = &doc.body[0] else {
+            panic!("table")
+        };
+        let Block::Paragraph(p) = &t.rows[0].cells[0].blocks[0] else {
+            panic!("paragraph")
+        };
+        for (r, want) in
+            p.inlines
+                .iter()
+                .zip([(false, true, size), (false, false, size), (true, true, 18)])
+        {
+            let r = r.run_properties().unwrap();
+            assert_eq!(
+                (r.bold, r.italic, r.size),
+                (Some(want.0), Some(want.1), Some(want.2))
+            );
+        }
+    }
+}

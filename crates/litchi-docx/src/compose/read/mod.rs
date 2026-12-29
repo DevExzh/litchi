@@ -144,7 +144,7 @@ fn read_document(
         paragraphs: HashMap::new(),
         reported: Vec::new(),
         table_styles: table_look::Styles::default(),
-        table_text: table_look::Overrides::default(),
+        table_text: table_look::TextResolver::new(package),
         conditional_tables: 0,
         mirrored: false,
         #[cfg(feature = "equation")]
@@ -155,8 +155,11 @@ fn read_document(
     }
     let parts = reader.related_parts(&main);
     let bytes = |kind| parts.get(kind).and_then(|part| reader.part_bytes(part));
-    if let Some(theme) = bytes("theme") {
-        reader.ids.theme = theme::ThemeFonts::read(theme, bytes("settings"));
+    let (theme, settings) = (bytes("theme"), bytes("settings"));
+    reader.table_text.theme = theme;
+    reader.table_text.settings = settings;
+    if let Some(theme) = theme {
+        reader.ids.theme = theme::ThemeFonts::read(theme, settings);
     }
     let styles = parts.get("styles").and_then(|part| reader.part_tree(part));
     let styles = styles.as_ref().map(|tree| tree.root());
@@ -254,7 +257,7 @@ struct Reader<'p, 'r> {
     /// (category, reason) pairs already reported once per document.
     reported: Vec<(Aspect, Cause)>,
     table_styles: table_look::Styles,
-    table_text: table_look::Overrides,
+    table_text: table_look::TextResolver<'p>,
     /// Whether the margins of even pages are those of odd ones exchanged.
     mirrored: bool,
     /// Tables with conditional formatting outside the model.
@@ -394,8 +397,6 @@ impl<'p> Reader<'p, '_> {
             let is_default = matches!(style.attr("default"), Some("1" | "true" | "on"));
             if kind == StyleKind::Table {
                 self.table_styles.insert(index, style, is_default);
-            } else if kind == StyleKind::Paragraph && is_default {
-                self.table_text.default_paragraph.get_or_insert(index);
             }
             let mut paragraph = props::paragraph(style.child("pPr"), &self.ids);
             paragraph.style = None;
