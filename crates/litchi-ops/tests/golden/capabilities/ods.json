@@ -3775,7 +3775,7 @@
       "context": "producer-table-markup",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "renames refuse references from formulas or named ranges, drawings, forms and protection"
+      "reason": "renames refuse unsupported reference owners, forms and protection"
     },
     {
       "subject": "operation",
@@ -3793,7 +3793,7 @@
       "context": "logical-row-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "row shifts refuse dependent formulas, merges, drawings, annotations and unsupported range owners"
+      "reason": "row shifts refuse unsupported references, merges, annotations and unsupported range owners"
     },
     {
       "subject": "operation",
@@ -3802,7 +3802,7 @@
       "context": "logical-column-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "column shifts refuse dependent formulas, merges, drawings, annotations and unsupported range owners"
+      "reason": "column shifts refuse unsupported references, merges, annotations and unsupported range owners"
     },
     {
       "subject": "operation",

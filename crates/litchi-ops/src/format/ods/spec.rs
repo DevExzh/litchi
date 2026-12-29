@@ -926,7 +926,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "set",
         "sheet",
         "producer-table-markup",
-        "renames refuse references from formulas or named ranges, drawings, forms and protection",
+        "renames refuse unsupported reference owners, forms and protection",
     ),
     operation_gap(
         "move",
@@ -938,13 +938,13 @@ pub(crate) static WRITE_GAPS: [GapSpec; 12] = [
         "add",
         "row",
         "logical-row-shift",
-        "row shifts refuse dependent formulas, merges, drawings, annotations and unsupported range owners",
+        "row shifts refuse unsupported references, merges, annotations and unsupported range owners",
     ),
     operation_gap(
         "add",
         "col",
         "logical-column-shift",
-        "column shifts refuse dependent formulas, merges, drawings, annotations and unsupported range owners",
+        "column shifts refuse unsupported references, merges, annotations and unsupported range owners",
     ),
     operation_gap(
         "set",
