@@ -162,3 +162,35 @@ fn appending_across_drawing_clusters_preserves_native_grid_units() {
         package.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn added_table_cells_explicitly_disable_fill_without_changing_builder_defaults() {
+    use litchi_ppt::odraw::{Kind, prop::Id};
+
+    let package = source();
+    let mut edit = package.edit().unwrap();
+    let target = edit
+        .append_table(
+            Position::new(0),
+            (0, 0),
+            &[800, 800],
+            &[320],
+            vec!["Tea".into(), String::new()],
+        )
+        .unwrap();
+    edit.change_table(target, InsertRow(Position::new(1)))
+        .unwrap();
+    let commit = edit.commit().unwrap();
+    let reopened = Package::from_bytes(commit.patch().after()).unwrap();
+    let reader = reopened.presentation().unwrap();
+    let slide = reader.slide_at(0).unwrap().unwrap();
+    let drawing = slide.officeart_drawing().unwrap().unwrap();
+    let mut tables = drawing.shapes().iter().filter(|s| s.kind() == Kind::Table);
+    for (count, fill) in [(9, None), (4, Some(0x0010_0000))] {
+        let table = tables.next().expect("original and appended tables");
+        assert_eq!(table.children().len(), count);
+        for cell in table.children() {
+            assert_eq!(cell.props().get_int(Id::NoFillHitTest), fill);
+        }
+    }
+}

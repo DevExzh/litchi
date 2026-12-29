@@ -70,8 +70,16 @@ pub enum CellBorderSide {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
+enum CellFill {
+    #[default]
+    Inherited,
+    None,
+    Solid(u32),
+}
+
+#[derive(Debug, Clone, Copy, Default)]
 struct CellStyle {
-    fill_color: Option<u32>,
+    fill: CellFill,
     borders: [Option<CellBorder>; 4],
 }
 
@@ -280,7 +288,7 @@ impl Table {
         color: u32,
     ) -> Result<(), WriteError> {
         let style = self.cell_style_mut(row, column)?;
-        style.fill_color = Some(color);
+        style.fill = CellFill::Solid(color);
         Ok(())
     }
 
@@ -443,6 +451,12 @@ impl PositionedTable {
             }
         }
         table.cells = cells;
+        // PowerPoint can paint an unspecified fill white even when the
+        // slide supplies white text. Let the slide show through new cells.
+        table.styles.fill(CellStyle {
+            fill: CellFill::None,
+            ..CellStyle::default()
+        });
         Some(Self {
             x: emu(origin.0.into()),
             y: emu(origin.1.into()),
@@ -693,10 +707,14 @@ fn build_cell_container(
     cell.add_data(&anchor.build()?);
 
     let mut properties = Vec::new();
-    if let Some(color) = style.fill_color {
-        properties.push(EscherProperty::new(0x0180, 0));
-        properties.push(EscherProperty::new(0x0181, color));
-        properties.push(EscherProperty::new(0x01BF, 0x0018_0018));
+    match style.fill {
+        CellFill::Inherited => {},
+        CellFill::None => properties.push(EscherProperty::new(0x01BF, 0x0010_0000)),
+        CellFill::Solid(color) => {
+            properties.push(EscherProperty::new(0x0180, 0));
+            properties.push(EscherProperty::new(0x0181, color));
+            properties.push(EscherProperty::new(0x01BF, 0x0018_0018));
+        },
     }
     let border = style.borders[0].filter(|_| style.uniform());
     if let Some(border) = border {
