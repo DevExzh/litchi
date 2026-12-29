@@ -545,3 +545,67 @@ fn xlsx_normalizes_space_padded_numbers_and_utc_designators() {
         assert_eq!(read(&written, A, "text"), expected);
     }
 }
+
+fn legacy_xlsx_date(raw: &str, sheets: usize) -> File {
+    use litchi_opc::{OpcPackage, PackURI};
+    let mut file = create(Xlsx).unwrap();
+    for i in 2..=sheets {
+        file = file
+            .add(
+                "/",
+                NewNode::wire("sheet").prop(Key::wire("name"), format!("Tab{i}")),
+            )
+            .unwrap()
+            .file;
+    }
+    let mut package =
+        OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default()).unwrap();
+    for index in (1..=sheets).step_by(2) {
+        let part = package
+            .get_part_mut(&PackURI::new(format!("/xl/worksheets/sheet{index}.xml")).unwrap())
+            .unwrap();
+        part.set_blob(format!(r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="d"><v>{raw}</v></c></row></sheetData></worksheet>"#).into_bytes());
+    }
+    open_bytes(litchi_opc::PackageWriter::to_bytes(&package).unwrap()).unwrap()
+}
+
+#[test]
+fn xlsx_date_warnings_name_the_first_last_and_only_sheet() {
+    for count in [1, 3] {
+        let file = legacy_xlsx_date("2024-03-05T14:30:60", count);
+        let dump = file.dump().unwrap();
+        let warnings: Vec<_> = dump
+            .warnings()
+            .iter()
+            .map(|w| w.message())
+            .filter(|s| s.contains("XLSX date types"))
+            .collect();
+        assert_eq!(warnings.len(), count.div_ceil(2));
+        assert!(warnings[0].ends_with("/sheet[1]"));
+        if count == 3 {
+            assert!(warnings[1].ends_with("/sheet[3]"));
+        }
+    }
+}
+
+#[test]
+fn ods_date_warning_names_the_affected_sheet() {
+    let flat = br#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        office:mimetype="application/vnd.oasis.opendocument.spreadsheet" office:version="1.3">
+        <office:body><office:spreadsheet><table:table table:name="Data">
+        <table:table-row><table:table-cell office:value-type="date" office:date-value="2024-03-05">
+        <text:p>5 March</text:p></table:table-cell></table:table-row></table:table>
+        <table:table table:name="Next"><table:table-row/></table:table>
+        </office:spreadsheet></office:body></office:document>"#;
+    let dump = open_bytes(flat.to_vec()).unwrap().dump().unwrap();
+    let warnings: Vec<_> = dump
+        .warnings()
+        .iter()
+        .map(|w| w.message())
+        .filter(|s| s.contains("ODS date or time types"))
+        .collect();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].ends_with("/sheet[1]"), "{warnings:?}");
+}

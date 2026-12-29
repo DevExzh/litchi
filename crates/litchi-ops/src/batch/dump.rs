@@ -2600,6 +2600,14 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     {
         out.skip_sheet_format(index, "ODS rich text formatting");
     }
+    #[cfg(feature = "xlsb")]
+    if xlsb_layout {
+        out.warnings.push(Error::new(
+            Code::UnsupportedProperty,
+            format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
+        ));
+    }
+    sheet::rows_and_cells(out, sheet, index, separate)?;
     #[cfg(any(feature = "ods", feature = "xlsx"))]
     if std::mem::take(&mut out.omitted_date_types) {
         out.skip_sheet_format(
@@ -2611,14 +2619,6 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             },
         );
     }
-    #[cfg(feature = "xlsb")]
-    if xlsb_layout {
-        out.warnings.push(Error::new(
-            Code::UnsupportedProperty,
-            format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
-        ));
-    }
-    sheet::rows_and_cells(out, sheet, index, separate)?;
     #[cfg(feature = "xlsx")]
     if std::mem::take(&mut out.omitted_arrays) {
         out.skip_sheet_format(
