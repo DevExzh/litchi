@@ -4,6 +4,8 @@ mod read;
 pub(super) use read::replayable;
 mod rebuild;
 mod remove;
+mod slicer;
+pub(crate) use slicer::positions;
 mod tree;
 mod uses;
 

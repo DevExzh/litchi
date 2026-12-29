@@ -141,7 +141,7 @@ impl<'f> Node<'f> {
     }
 
     /// A child of `self` addressed by `item`, at `name[ordinal]`.
-    pub(super) fn child(&self, item: Item, name: &'static str, ordinal: Option<usize>) -> Self {
+    pub(crate) fn child(&self, item: Item, name: &'static str, ordinal: Option<usize>) -> Self {
         let mut steps = Vec::with_capacity(self.steps.len() + 1);
         steps.extend_from_slice(&self.steps);
         steps.push(match ordinal {
