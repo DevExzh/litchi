@@ -526,7 +526,7 @@ impl Document {
         if let Some(table) = &pap_bin_table {
             tolerance.append(table.tolerance_report());
         }
-        record_unresolved_revision_authors(
+        let (has_revisions, deletions) = revision_marks(
             &revision_authors,
             chp_bin_table.as_ref(),
             pap_bin_table.as_ref(),
@@ -625,6 +625,8 @@ impl Document {
             mail_merge,
             subdocuments,
             revision_authors,
+            has_revisions,
+            deletions,
             associated_strings,
             list_names,
             list_templates,
@@ -749,13 +751,14 @@ impl Document {
 /// Record, once per index, each revision-mark author index the direct CHPX
 /// and PAPX properties name that `SttbfRMark` does not hold. Paragraphs read
 /// such a mark with an empty author.
-fn record_unresolved_revision_authors(
+fn revision_marks(
     authors: &RevisionAuthorTable,
     characters: Option<&ChpBinTable>,
     paragraphs: Option<&PapBinTable>,
     tolerance: &mut ToleranceReport,
-) {
+) -> (bool, Box<[crate::CpRange]>) {
     let mut indexes = Vec::new();
+    let mut deletions = Vec::new();
     for run in characters.map(ChpBinTable::stored_runs).unwrap_or_default() {
         let properties = &run.properties;
         if properties.is_revision_inserted == Some(true) {
@@ -763,6 +766,10 @@ fn record_unresolved_revision_authors(
         }
         if properties.is_revision_deleted == Some(true) {
             indexes.push(properties.deletion_author_index.unwrap_or(0));
+            deletions.push(crate::CpRange {
+                start: run.start_cp,
+                end: run.end_cp,
+            });
         }
         if properties.has_formatting_revision == Some(true) {
             indexes.push(properties.formatting_revision_author_index.unwrap_or(0));
@@ -789,12 +796,14 @@ fn record_unresolved_revision_authors(
             );
         }
     }
+    let has_revisions = !indexes.is_empty();
     indexes.retain(|index| authors.get(*index).is_none());
     indexes.sort_unstable();
     indexes.dedup();
     for index in indexes {
         tolerance.record(AuxiliaryTableDefect::RevisionMarkAuthorResolution, index);
     }
+    (has_revisions, deletions.into_boxed_slice())
 }
 
 /// Read one optional FIB-pointed auxiliary table, degrading a parse failure

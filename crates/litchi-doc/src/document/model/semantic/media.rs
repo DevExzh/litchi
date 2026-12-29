@@ -265,12 +265,12 @@ impl Document {
         entries
             .iter()
             .map(|entry| {
-                let raw = self
-                    .0
-                    .text_extractor
-                    .text_at_range(story_start + entry.start_cp, story_start + entry.end_cp);
+                let raw = self.current_text_in_range(crate::CpRange {
+                    start: story_start + entry.start_cp,
+                    end: story_start + entry.end_cp,
+                });
                 // The range of each text box ends with a trailing CR.
-                let text = raw.strip_suffix('\r').unwrap_or(raw);
+                let text = raw.strip_suffix('\r').unwrap_or(&raw);
                 let header_kind = if in_header_story {
                     self.0
                         .header_shape_anchors
