@@ -48,3 +48,24 @@ fn a_defined_name_cannot_shadow_a_table() {
         .unwrap_err();
     assert_eq!(e.property_wire(), Some("NaMe"));
 }
+
+#[test]
+fn numeric_cells_become_text_when_the_table_is_created() {
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .import(
+            "/Sheet1",
+            b"2020,2021\n",
+            &litchi_ops::import::Options::csv(),
+        )
+        .unwrap();
+    for explicit in [false, true] {
+        let mut add = NewNode::wire("table").prop(Key::wire("ref"), "A1:B3");
+        if explicit {
+            add = add.prop(Key::wire("columns"), "2020,2021");
+        }
+        let result = file.file().add("/Sheet1", add).unwrap();
+        assert_eq!(read(&result, TABLE, "columns"), "2020,2021");
+        assert_eq!(read(&result, "/Sheet1/B1", "type"), "SharedString");
+    }
+}

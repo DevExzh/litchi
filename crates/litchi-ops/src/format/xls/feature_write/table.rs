@@ -147,7 +147,25 @@ fn headings(
     for (i, c) in (area.first_column..=area.last_column).enumerate() {
         let column = old.and_then(|t| t.columns().get(i));
         let cell = grid.get_cell(area.first_row.into(), c.into());
-        let shown = cell.and_then(|v| v.value().as_str()).unwrap_or("");
+        let displayed;
+        let shown = match cell {
+            Some(v)
+                if header
+                    && !v.is_formula()
+                    && !matches!(v.value(), CellValue::String(_) | CellValue::Empty) =>
+            {
+                let formats = grid.formatting();
+                let code = crate::view::sheet::display::xls(formats, v.xf_index());
+                displayed = litchi_sheet::number_format::display(
+                    v.value(),
+                    code,
+                    formats.date_system() == litchi_xls::DateSystem::Excel1904,
+                )
+                .to_string();
+                displayed.as_str()
+            },
+            _ => cell.and_then(|v| v.value().as_str()).unwrap_or(""),
+        };
         let mut caption = supplied
             .next()
             .unwrap_or_else(|| {
@@ -177,7 +195,7 @@ fn headings(
         }
         if header
             && (requested.is_some() || !same || old.is_some_and(|t| !t.has_header_row()))
-            && shown != caption
+            && cell.and_then(|v| v.value().as_str()) != Some(caption.as_str())
         {
             if same && requested.is_none() && !shown.is_empty() {
                 return Err(unsupported(
@@ -185,12 +203,10 @@ fn headings(
                     "clear the header cells before restoring the table headings",
                 ));
             }
-            if cell.is_some_and(|v| {
-                v.is_formula() || !matches!(v.value(), CellValue::String(_) | CellValue::Empty)
-            }) {
+            if cell.is_some_and(|v| v.is_formula()) {
                 return Err(unsupported(
                     column_key,
-                    "the table header would overwrite a formula or non-text value",
+                    "the table header would overwrite a formula",
                 ));
             }
             headings.push((c, caption.clone()));
