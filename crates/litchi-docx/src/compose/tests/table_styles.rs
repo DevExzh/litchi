@@ -32,7 +32,13 @@ fn automatic_fill_clears_inherited_colour_without_adding_an_empty_cell_record() 
     assert_eq!(plain.rows[0].cells[0].props.shading, None);
     let background = r#"<w:shd w:val="clear" w:fill="00FF00"/>"#;
     let (painted, _) = table(clear, background, row);
-    assert_eq!(painted.rows[0].cells[0].props.shading.unwrap().fill, None);
+    assert_eq!(
+        painted.rows[0].cells[0]
+            .props
+            .shading
+            .or(painted.props.shading),
+        None
+    );
 }
 
 #[test]
