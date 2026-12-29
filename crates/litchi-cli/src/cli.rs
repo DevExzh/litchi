@@ -231,7 +231,13 @@ pub(crate) struct Position {
 pub(crate) struct Create {
     /// The file to create.
     pub(crate) file: PathBuf,
-    /// The document type (docx, xlsx, pptx, ...); defaults to the extension.
+    /// Create a document from a DOTX, DOTM, XLTX, XLTM, POTX or POTM template.
+    #[arg(long, value_name = "TEMPLATE", conflicts_with_all = ["kind","strict"])]
+    pub(crate) from: Option<PathBuf>,
+    /// Request Strict OOXML (unsupported, litchi writes Transitional).
+    #[arg(long)]
+    pub(crate) strict: bool,
+    /// The document or template type (docx, xltx, pot, ...). Defaults to the extension.
     #[arg(long = "type", value_name = "TYPE")]
     pub(crate) kind: Option<String>,
     /// Replace an existing file instead of refusing it.

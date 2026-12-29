@@ -267,28 +267,70 @@ fn position<'a>(item: &mut BatchItem<'a>, position: &'a cli::Position) {
     item.before = position.before.as_deref().map(Into::into);
 }
 
+fn missing_type() -> Error {
+    Error::new(
+        Code::MissingArgument,
+        "give the file a supported document or template extension",
+    )
+    .with_suggestion("or pass --type, for example --type docx")
+}
+
 fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
-    let format = match &args.kind {
-        Some(kind) => formats::parse(kind)?,
-        None => formats::of_path(&args.file).ok_or_else(|| {
-            Error::new(
-                Code::MissingArgument,
-                "the document type is neither given nor implied by the extension",
-            )
-            .with_suggestion("pass --type, for example --type docx")
-        })?,
-    };
-    // As OfficeCLI does, a path without an extension gains the type's.
+    use litchi_ops::{Conformance, CreateOptions, Flavor};
     let mut path = args.file.clone();
+    let extension = path.extension().and_then(|s| s.to_str());
+    let (file, kind) = if let Some(source) = &args.from {
+        let (file, required) = File::from_template(source)?;
+        if extension.is_some_and(|ext| !ext.eq_ignore_ascii_case(required)) {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                format!("this template creates a .{required} file, use a .{required} destination"),
+            ));
+        }
+        (file, required)
+    } else {
+        let format = match &args.kind {
+            Some(name) => formats::parse(name)?,
+            None => formats::of_path(&path).ok_or_else(missing_type)?,
+        };
+        let name = args
+            .kind
+            .as_deref()
+            .or(extension)
+            .ok_or_else(missing_type)?;
+        let name = name.strip_prefix('.').unwrap_or(name);
+        let template = Flavor::template_for_extension(name);
+        if let Some(ext) = extension
+            && !ext.eq_ignore_ascii_case(name)
+            && (template.is_some() || Flavor::template_for_extension(ext).is_some())
+        {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                format!("--type {name} conflicts with the .{ext} destination"),
+            ));
+        }
+        let flavor = template.map_or(Flavor::Document, |(_, flavor)| flavor);
+        let mut options = CreateOptions::new().flavor(flavor);
+        if args.strict {
+            options = options.conformance(Conformance::Strict);
+        }
+        let kind = if flavor == Flavor::Document {
+            formats::name(format)
+        } else {
+            name
+        };
+        (litchi_ops::create_with(format, &options)?, kind)
+    };
+    let kind = kind.to_ascii_lowercase();
     if path.extension().is_none() {
-        path.set_extension(formats::name(format));
+        path.set_extension(&kind);
     }
     let overwrite = if args.force {
         Overwrite::Replace
     } else {
         Overwrite::Refuse
     };
-    let saved = litchi_ops::create(format)?.save_with(
+    let saved = file.save_with(
         SaveTo::Path(&path),
         &crate::limits::save_options().overwrite(overwrite),
     )?;
@@ -297,7 +339,7 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
             out,
             &serde_json::json!({
                 "path": saved.path.display().to_string(),
-                "type": formats::name(format),
+                "type": kind,
                 "bytes": saved.bytes,
             }),
         )?;

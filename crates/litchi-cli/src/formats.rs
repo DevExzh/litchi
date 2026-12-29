@@ -40,13 +40,14 @@ pub(crate) fn parse(name: &str) -> Result<FileFormat> {
         .iter()
         .find(|(candidate, _)| candidate.eq_ignore_ascii_case(bare))
         .map(|&(_, format)| format)
+        .or_else(|| litchi_ops::Flavor::template_for_extension(bare).map(|(format, _)| format))
         .ok_or_else(|| {
             Error::new(
                 Code::InvalidArgument,
                 format!("unknown document type `{name}`"),
             )
             .with_suggestion(
-                "use one of doc, docx, ppt, pptx, xls, xlsx, xlsb, rtf, odt, ods, odp, odg, \
+                "use one of doc, docx, dot, dotx, dotm, ppt, pptx, pot, potx, potm, xls, xlsx, xlt, xltx, xltm, xlsb, rtf, odt, ods, odp, odg, \
                      odc, odf, odi, odm, oth, odb, pages, key, numbers",
             )
         })
