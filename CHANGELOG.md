@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Save pictures and embedded files by path or selector with `litchi get --save`, Rust’s `File::extract` or Python’s `File.extract`.
+- `litchi get --save`, Rust’s `File::extract` and Python’s `File.extract` save original pictures and embedded files, report skipped matches and limit the total output.
 - DOC users can remove list instances and definitions without renumbering unrelated paragraphs. Nested labels stay visible in Word when every upper level restarts the list.
 - `litchi create` makes Word, Excel and PowerPoint templates, and `create --from` starts a document from an Office XML template while preserving its content and any VBA project.
 - ODP and FODP slides accept new shapes, pictures, connectors and groups at a drawing index or immediately before or after another drawing.
