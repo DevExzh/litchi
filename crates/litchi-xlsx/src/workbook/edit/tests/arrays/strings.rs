@@ -154,3 +154,34 @@ fn pivot_invalidates_shared_strings_on_another_sheet() {
         ));
     }
 }
+
+#[test]
+fn a_shared_result_on_the_array_formula_itself_is_counted() {
+    let source = shared_results("A2:A3");
+    let sheet = source.inner.sheets[1].part_uri.clone();
+    let mut opc = source.opc().clone();
+    let part = opc.get_part_mut(&sheet).unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap();
+    let changed = xml
+        .replace(r#"r="B1" t="str""#, r#"r="B1" t="s""#)
+        .replace("<v>Alice</v>", "<v>0</v>")
+        .replace(r#"ref="B1:B2""#, r#"ref="B1""#)
+        .replace(r#"<row r="2"><c r="B2" t="s"><v>1</v></c></row>"#, "");
+    assert_ne!(changed, xml);
+    part.set_blob(changed.into_bytes());
+    let source = Package::from_opc(opc).unwrap();
+    let (commit, _) = source
+        .sort_rows_with_diagnostics(
+            0,
+            Some(Rect::from_a1("A2:B3").unwrap()),
+            &[(ColumnIndex::from_a1("A").unwrap(), true)],
+            Some(false),
+            EditOptions::default(),
+        )
+        .unwrap();
+    let after = commit.into_package();
+    assert_eq!(
+        strings(&after),
+        strings(&source).replace("count=\"3\"", "count=\"2\"")
+    );
+}

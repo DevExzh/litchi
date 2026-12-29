@@ -5,7 +5,8 @@
 use super::{
     Action, Address, Cell, Payload, Rect, Result, SheetActions, Workbook, Worksheet, WorksheetKind,
 };
-use crate::formula::Kind;
+use crate::cell::Value;
+use crate::formula::{Cache, Kind};
 use litchi_sheet::formula::{Expr, Function, SheetScope, Target, text};
 use std::collections::BTreeMap;
 
@@ -122,7 +123,13 @@ impl<'a> Inputs<'a> {
                     if matches!(cell.cell, Cell::Value(_))
                         || cell.address == entry.address && formula.cached().is_some()
                     {
-                        result.removes_shared_strings |= cell.shared_string.is_some();
+                        // A formula does not record how its text result is stored.
+                        result.removes_shared_strings |= cell.shared_string.is_some()
+                            || matches!(
+                                &cell.cell,
+                                Cell::Formula(formula)
+                                    if matches!(formula.cached().map(Cache::value), Some(Value::Text(_)))
+                            );
                         cells.push(cell.address);
                     }
                 }
