@@ -92,6 +92,33 @@ impl Bindings<'_> {
 }
 
 impl super::Node<'_> {
+    pub(crate) fn dump_array(&self) -> crate::Result<Option<(usize, litchi_xlsx::Rect, String)>> {
+        use super::{CellSource, CellState, Item};
+        use litchi_xlsx::{Cell, Rect, formula::Kind};
+        let Some(CellState::Stored(Cell::Formula(f))) = self.cell_state()? else {
+            return Ok(None);
+        };
+        if !matches!(f.kind(), Kind::Array { .. }) {
+            return Ok(None);
+        }
+        if let Some(area) = f.kind().result_range()
+            && let Item::Cell(cell) = self.item()
+            && area.start() == cell.at
+            && super::super::write::array::fits_dump(area, f.text())
+            && !super::super::write::dump::external(f.text())
+            && let CellSource::Record { grid, .. } | CellSource::Grid(grid) = &cell.source
+            && !grid.cells(Rect::single(cell.at))?.has_cell_metadata()
+        {
+            let ready = area == Rect::single(cell.at) || f.cached().is_none();
+            #[cfg(feature = "eval")]
+            let ready = ready || crate::calc::array::plan(f.text(), area).is_some();
+            if ready {
+                return Ok(Some((self.sheet_position() + 1, area, f.text().to_owned())));
+            }
+        }
+        Ok(None)
+    }
+
     /// Merges and hyperlinks have their own commands. Project only local
     /// cell formatting, without scanning the merge list on each record.
     pub(crate) fn dump_format(&self) -> crate::Result<super::Format<'_>> {
@@ -747,5 +774,51 @@ impl super::Node<'_> {
                     .ok(),
                 )
             })
+    }
+}
+
+impl super::Xlsx {
+    /// Compare the original sparse records with the proposed replay. Missing
+    /// caches have no value to preserve, even on an uncached array anchor.
+    pub(crate) fn same_array_values(
+        &self,
+        copy: &Self,
+        checks: &[(usize, litchi_xlsx::Rect, String)],
+    ) -> crate::Result<bool> {
+        use litchi_xlsx::Cell;
+        fn value(cell: &Cell) -> Option<&litchi_xlsx::Value> {
+            match cell {
+                Cell::Formula(f) => f.cached().map(|cache| cache.value()),
+                Cell::Value(v) => Some(v),
+                _ => None,
+            }
+        }
+        for group in checks.chunk_by(|a, b| a.0 == b.0) {
+            let sheet = group[0].0 - 1;
+            let Some(original) = super::SheetHandle::at(self, sheet)? else {
+                return Ok(false);
+            };
+            let Some(after) = super::SheetHandle::at(copy, sheet)? else {
+                return Ok(false);
+            };
+            let original = original.grid()?;
+            let after = after.grid()?;
+            for &(_, area, _) in group {
+                for (at, cell) in original.cells(area)? {
+                    let actual = after.record(at)?.and_then(value);
+                    // Do not turn a missing cache into explicit empty text.
+                    // ISBLANK can observe this distinction after replay.
+                    match value(cell) {
+                        Some(expected) if actual != Some(expected) => return Ok(false),
+                        None if matches!(actual,Some(litchi_xlsx::Value::Text(t)) if t.is_empty()) =>
+                        {
+                            return Ok(false);
+                        },
+                        _ => {},
+                    }
+                }
+            }
+        }
+        Ok(true)
     }
 }

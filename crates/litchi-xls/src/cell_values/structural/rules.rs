@@ -607,7 +607,11 @@ fn patch_ref_whole(range: &mut [u8], shift: AxisShift, margin: u16, _what: &str)
         None => Err(Error::refused(
             RefusalKind::UnsupportedOperation,
             "edit cells",
-            "a row/column shift through this range would split it",
+            if margin == 1 {
+                "a row/column shift would split a data table"
+            } else {
+                "a row/column shift through this range would split it"
+            },
         )),
     }
 }
@@ -710,9 +714,8 @@ pub(super) fn patch_table_inputs(payload: &mut [u8], shift: AxisShift) -> Result
     for (deleted, row_offset, column_offset, used) in
         [(0x0010, 8, 10, true), (0x0020, 12, 14, two_variable)]
     {
-        let row = binary::read_u16_le_at(payload, row_offset)?;
         let column = binary::read_u16_le_at(payload, column_offset)?;
-        if !used || flags & deleted != 0 || row == 0xffff || column == 0xffff {
+        if !used || flags & deleted != 0 || column == 0xffff {
             continue;
         }
         let offset = match shift {

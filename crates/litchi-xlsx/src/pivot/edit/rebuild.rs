@@ -178,6 +178,7 @@ impl Package {
         } else {
             xml
         };
+        let changed_cells = !cells.is_empty();
         let xml = rewrite(xml, target.name(), cells)?;
         stage.replace_blob(
             &owner,
@@ -215,6 +216,11 @@ impl Package {
         )?;
         crate::source_limits::validate_xml_limits(&xml, stage.opc().read_limits())?;
         stage.replace_blob(&pivot.uri, xml)?;
+        if changed_cells {
+            let mut affected = grid.areas;
+            affected.extend(pivot.areas());
+            crate::workbook::edit::arrays::invalidate_region(book, &mut stage, sheet, &affected)?;
+        }
         recalculate(&mut stage, book)?;
         Ok(Commit::new(stage.commit()?))
     }
