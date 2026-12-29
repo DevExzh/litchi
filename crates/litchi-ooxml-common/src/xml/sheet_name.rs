@@ -2170,6 +2170,20 @@ enum HeadingGroupStage<'a> {
     },
 }
 
+fn check_title_categories(heading_pairs: &[InsertHeadingPair]) -> Result<()> {
+    // Excel may list chart sheets in a separate group. Such titles need
+    // not follow tab order, even in a well-formed workbook.
+    if heading_pairs.iter().any(|pair| {
+        !matches!(
+            pair.label.trim(),
+            "Sheet" | "Worksheets" | "Named Range" | "Named Ranges"
+        )
+    }) {
+        return Err(Error::Blocked(BlockReason::UnmodeledReference));
+    }
+    Ok(())
+}
+
 fn validate_insert_layout<F>(
     title_vector: &InsertVector,
     heading_vector: &InsertVector,
@@ -2182,16 +2196,7 @@ fn validate_insert_layout<F>(
 where
     F: Fn(&str, &str) -> bool,
 {
-    // Category names are extensible. A valid category outside the modeled
-    // catalog/named-range layout is unsupported, not evidence of corruption.
-    if heading_pairs.iter().any(|pair| {
-        !matches!(
-            pair.label.trim(),
-            "Sheet" | "Worksheets" | "Named Range" | "Named Ranges"
-        )
-    }) {
-        return Err(Error::Blocked(BlockReason::UnmodeledReference));
-    }
+    check_title_categories(heading_pairs)?;
     if title_vector
         .base_type
         .as_deref()
@@ -2501,6 +2506,10 @@ where
         )));
     }
     if !equivalent(actual, expected) {
+        // Only inspect the heading groups when the catalog prefix differs.
+        if let Some(metadata) = scan_insert_metadata(content)? {
+            check_title_categories(&metadata.heading_pairs)?;
+        }
         return Err(invalid(format!(
             "extended-properties catalog title {index} does not match the source catalog"
         )));

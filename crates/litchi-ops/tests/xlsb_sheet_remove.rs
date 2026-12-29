@@ -535,3 +535,27 @@ fn sheet_removal_collects_its_comments_and_vml() {
         );
     }
 }
+
+#[test]
+fn separate_chart_title_groups_are_unsupported_for_catalog_edits() {
+    for bytes in [
+        &include_bytes!("../../../test-data/microsoft-office/excel/excel-pivot-controls.xlsb")[..],
+        &include_bytes!(
+            "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+        )[..],
+    ] {
+        let file = open_owner(bytes, false);
+        for error in [
+            file.add(
+                "/",
+                NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+            )
+            .unwrap_err(),
+            file.move_to(FIRST, litchi_ops::Placement::End).unwrap_err(),
+            file.swap(FIRST, SECOND).unwrap_err(),
+        ] {
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
+        }
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
