@@ -170,7 +170,8 @@ fn moved(
     let to = Address::at(dest, from.column().get())?;
     opening(xml, cell.span.start, cell.tag_end, to.a1(), out)?;
     let mut pos = cell.tag_end;
-    if let crate::cell::View::Stored(Cell::Formula(f)) = sheet.cell(from)? {
+    let stored = sheet.cell(from)?;
+    if let crate::cell::View::Stored(Cell::Formula(f)) = stored {
         let mut found = false;
         for span in cell.primary.as_slice() {
             let bytes = &xml[span.start..span.end];
@@ -190,6 +191,33 @@ fn moved(
         if !found {
             return Err(refused("cannot translate the stored formula"));
         }
+    }
+    let date = match stored {
+        crate::cell::View::Stored(Cell::Value(value)) => Some(value),
+        crate::cell::View::Stored(Cell::Formula(f)) => f.cached().map(crate::formula::Cache::value),
+        _ => None,
+    };
+    if let Some(crate::Value::Date(value)) = date
+        && let std::borrow::Cow::Owned(normal) = value.excel_text().map_err(|_| {
+            refused("the moved date must be a valid local or UTC time without a numeric offset")
+        })?
+    {
+        let span = cell
+            .primary
+            .as_slice()
+            .last()
+            .ok_or_else(|| refused("missing date value"))?;
+        let bytes = &xml[span.start..span.end];
+        let mut reader = quick_xml::Reader::from_reader(bytes);
+        if !matches!(reader.read_event(), Ok(Event::Start(tag)) if tag.local_name().as_ref() == b"v")
+            || span.start < pos
+        {
+            return Err(refused("unexpected date markup"));
+        }
+        out.extend_from_slice(&xml[pos..span.start + reader.buffer_position() as usize]);
+        out.extend_from_slice(normal.as_bytes());
+        pos =
+            span.start + memchr::memrchr(b'<', bytes).ok_or_else(|| refused("missing date end"))?;
     }
     out.extend_from_slice(&xml[pos..cell.span.end]);
     Ok(())

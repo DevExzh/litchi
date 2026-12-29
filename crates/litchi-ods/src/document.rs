@@ -2174,6 +2174,38 @@ impl Edit {
         self.ensure_cell_format_with(base, cell, text, &[], None)
     }
 
+    /// Add a display format to an ODF date or clock with no existing data style.
+    /// Leave producer styles that cannot be reproduced intact.
+    ///
+    /// # Errors
+    /// Returns an error for malformed styles or an unsafe style splice.
+    #[doc(hidden)]
+    pub fn ensure_date_format(
+        &mut self,
+        base: Option<&str>,
+        code: &str,
+    ) -> FamilyResult<Option<String>> {
+        if let Some(name) = base {
+            let xml = self.package.content_xml();
+            let formats = crate::advanced::CellFormats::read(
+                xml,
+                self.package.styles_xml(),
+                self.before.xml_limits,
+            )?;
+            if !formats.accepts_date_format(xml, name)? {
+                return Ok(None);
+            }
+        }
+        self.ensure_cell_format_with(
+            base,
+            &Default::default(),
+            &Default::default(),
+            &[],
+            Some(code),
+        )
+        .map(Some)
+    }
+
     /// Derive an automatic style with additional native ODF attribute values.
     ///
     /// # Errors

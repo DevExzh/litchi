@@ -115,29 +115,38 @@ fn scan(book: &Workbook, target: &Worksheet, text: &str, plain: &[usize]) -> Res
                 Some(Value::Text(s)) if !s.as_str().is_empty() => Item::String(s.as_str().into()),
                 Some(Value::Bool(b)) => Item::Boolean(*b),
                 Some(Value::Error(e)) => Item::Error(e.as_str().into()),
-                Some(Value::Date(d)) => {
-                    let time = if d.contains('T') { "" } else { "T00:00:00" };
-                    Item::DateTime(format!("{}{time}", d.as_str()))
-                },
-                Some(Value::Number(n)) => {
-                    let Some(n) = n.as_f64() else {
-                        input.unavailable()?;
-                        continue;
+                Some(v @ (Value::Date(_) | Value::Number(_))) => {
+                    let scalar = match v {
+                        Value::Date(d) => serial(d, book.date_system()),
+                        Value::Number(n) => n.as_f64(),
+                        _ => unreachable!(),
                     };
-                    if let Some(style) = sheet.style(at)? {
+                    if let Some(n) = scalar
+                        && let Some(style) = sheet.style(at)?
+                    {
                         let format = style.format()?;
                         let number = format.number_format();
-                        input.number(
-                            n,
-                            style.raw(),
-                            crate::style::cell_format::raw::number_format_id(&number),
-                            number.code().unwrap_or("General"),
-                            number.is_date_time(),
-                            plain,
-                        )?;
+                        if number.is_date_time() || matches!(v, Value::Number(_)) {
+                            input.number(
+                                n,
+                                style.raw(),
+                                crate::style::cell_format::raw::number_format_id(&number),
+                                number.code().unwrap_or("General"),
+                                number.is_date_time(),
+                                plain,
+                            )?;
+                            continue;
+                        }
+                    }
+                    if let Value::Date(d) = v {
+                        let time = if d.contains('T') { "" } else { "T00:00:00" };
+                        Item::DateTime(format!("{}{time}", d.as_str()))
+                    } else if let Some(n) = scalar {
+                        Item::Number(n)
+                    } else {
+                        input.unavailable()?;
                         continue;
                     }
-                    Item::Number(n)
                 },
                 _ => Item::Missing,
             };
@@ -145,4 +154,18 @@ fn scan(book: &Workbook, target: &Worksheet, text: &str, plain: &[usize]) -> Res
         }
     }
     Ok(input.finish()?)
+}
+
+/// Excel's pivot cache uses the same numeric dates and style as the sheet.
+fn serial(date: &crate::cell::Date, system: DateSystem) -> Option<f64> {
+    use litchi_core::metadata::{OffsetDateTime, Timestamp, WallTime};
+    let clock = WallTime::date(date)
+        .or_else(|| OffsetDateTime::parse(date).map(|d| d.local))
+        .or_else(|| Timestamp::parse_exact(date).map(Timestamp::clock))?;
+    let seconds = clock.unix_seconds()?;
+    litchi_sheet::number_format::serial(
+        seconds.div_euclid(86_400),
+        seconds.rem_euclid(86_400) as f64 + f64::from(clock.nanosecond) / 1e9,
+        system == DateSystem::Excel1904,
+    )
 }

@@ -80,6 +80,8 @@ use litchi_eval::FormulaEvaluator;
 use crate::path::IntoPath;
 use crate::{Code, File, Result};
 
+#[cfg(feature = "xlsx")]
+pub(crate) mod array;
 mod attempts;
 #[cfg(feature = "xlsb")]
 mod outdated;
@@ -700,6 +702,8 @@ struct Sheet {
     cells: HashMap<(u32, u32), CellValue>,
     #[cfg(feature = "xlsx")]
     result_ranges: Option<Box<litchi_xlsx::formula::ResultRanges>>,
+    #[cfg(feature = "xlsx")]
+    pending_array: Option<litchi_xlsx::Rect>,
     /// Formula cells in row-major order, zero-based.
     formulas: Vec<(u32, u32, Stored)>,
     dimensions: Option<(u32, u32, u32, u32)>,
@@ -721,7 +725,7 @@ impl Sheet {
         // The anchor itself has an expression the engine can check.
         ranges
             .containing(at)
-            .is_some_and(|range| range.start() != at)
+            .is_some_and(|range| range.start() != at && Some(range) != self.pending_array)
     }
 }
 
@@ -915,6 +919,8 @@ impl<'f> Grid<'f> {
             cells,
             #[cfg(feature = "xlsx")]
             result_ranges,
+            #[cfg(feature = "xlsx")]
+            pending_array: None,
             formulas,
             dimensions,
         })

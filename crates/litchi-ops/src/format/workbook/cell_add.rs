@@ -38,11 +38,8 @@ fn disagree(format: FileFormat, message: &'static str) -> Error {
         .with_format(format)
 }
 
-/// `ref` (or `address`) and the other properties.
-pub(crate) fn split_ref<'a>(
-    format: FileFormat,
-    node: &'a NewNode<'_>,
-) -> Result<(Option<Address>, Props<'a>)> {
+/// A cell uses a grid address instead of an insertion index.
+pub(crate) fn validate_placement(format: FileFormat, node: &NewNode<'_>) -> Result<()> {
     if matches!(node.placement(), Some(Placement::Position(_))) {
         return Err(
             Error::new(Code::InvalidArgument, "a cell cannot be placed by index")
@@ -50,9 +47,32 @@ pub(crate) fn split_ref<'a>(
                 .with_suggestion("use `ref` or a cell path to specify the address"),
         );
     }
+    Ok(())
+}
+
+/// `ref` (or `address`) and the other properties.
+pub(crate) fn split_ref<'a>(
+    format: FileFormat,
+    node: &'a NewNode<'_>,
+) -> Result<(Option<Address>, Props<'a>)> {
+    validate_placement(format, node)?;
+    let (reference, rest) = take_ref(format, node.props())?;
+    let address = reference
+        .map(|text| {
+            let cell = CellRef::parse(text).ok_or_else(|| bad_ref(format))?;
+            Address::at(cell.row(), cell.column()).map_err(|_| bad_ref(format))
+        })
+        .transpose()?;
+    Ok((address, rest))
+}
+
+pub(crate) fn take_ref<'a>(
+    format: FileFormat,
+    props: &'a Props<'_>,
+) -> Result<(Option<&'a str>, Props<'a>)> {
     let mut reference = None;
     let mut rest = Props::new();
-    for (key, value) in node.props().iter() {
+    for (key, value) in props.iter() {
         if key.as_str().eq_ignore_ascii_case("ref") || key.as_str().eq_ignore_ascii_case("address")
         {
             if reference.is_some() {
@@ -66,8 +86,7 @@ pub(crate) fn split_ref<'a>(
             let PropValue::Text(text) = value else {
                 return Err(bad_ref(format));
             };
-            let cell = CellRef::parse(text.trim()).ok_or_else(|| bad_ref(format))?;
-            reference = Some(Address::at(cell.row(), cell.column()).map_err(|_| bad_ref(format))?);
+            reference = Some(text.trim());
             continue;
         }
         rest.push(key.reborrow(), value.reborrow());
