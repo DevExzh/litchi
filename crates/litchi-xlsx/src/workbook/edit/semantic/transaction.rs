@@ -3395,7 +3395,22 @@ impl Edit {
                 .ok_or_else(|| invalid("worksheet effect target disappeared"))?;
             for address in addresses {
                 let mut row = None;
-                let stored = source.store_for_edit(address, &mut row)?.entry(address);
+                let store = source.store_for_edit(address, &mut row)?;
+                if let Some(action) = actions.cells.get(&address)
+                    && (matches!(action, Action::Remove)
+                        || action
+                            .payload()
+                            .is_some_and(|p| !matches!(p, Payload::Cache(_))))
+                    && let Some(area) = store.array_at(address)?
+                    && actions.array_edit != Some(area)
+                {
+                    return Err(Error::EditBlocked {
+                        sheet: source.name().to_owned(),
+                        address,
+                        reason: EditBlock::GroupFormula,
+                    });
+                }
+                let stored = store.entry(address);
                 let source_cell = stored.map(|value| &value.cell);
                 let source_style = stored.and_then(|value| value.style);
                 let source_format = source_style

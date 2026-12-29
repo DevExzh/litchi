@@ -338,3 +338,31 @@ fn a_failed_disjoint_set_does_not_change_the_previous_cache_or_item_order() {
         Some("7")
     );
 }
+
+#[test]
+fn native_bulk_assignment_checks_followers_before_pruning() {
+    let file = inputs()
+        .set(
+            "/Sheet1/B1:B2",
+            props! {Key::wire("arrayformula")=>"A1:A2*2"},
+        )
+        .unwrap();
+    let original = litchi_xlsx::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let limited =
+        litchi_xlsx::workbook::EditOptions::default().with_max_retained_bytes(64 * 1024 * 1024);
+    for mut edit in [
+        original.edit().unwrap(),
+        original.edit_with_options(limited).unwrap(),
+    ] {
+        let mut sheet = edit.sheet("Sheet1").unwrap().unwrap();
+        sheet.set("A2", 99).unwrap();
+        sheet.set("B2", 10).unwrap();
+        assert!(matches!(
+            edit.commit(),
+            Err(litchi_xlsx::Error::EditBlocked {
+                reason: litchi_xlsx::EditBlock::GroupFormula,
+                ..
+            })
+        ));
+    }
+}

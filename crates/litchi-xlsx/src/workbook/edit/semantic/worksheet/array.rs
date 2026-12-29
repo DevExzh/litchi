@@ -7,6 +7,15 @@ use litchi_core::edit::RefusalKind;
 use std::collections::btree_map::Entry;
 
 impl Sheet<'_> {
+    // Bounded setters otherwise erase an equal value before the transaction
+    // can distinguish a range edit from a partial scalar assignment.
+    pub(super) fn array_member(&self, at: Address) -> Result<bool> {
+        let Some(sheet) = self.edit.base.sheet(self.position)? else {
+            return Ok(false);
+        };
+        Ok(sheet.array_at(at)?.is_some())
+    }
+
     /// Stage one classic array or clear its entire output. Results are in
     /// row-major order, or empty when calculation is deferred to Excel.
     /// The caller supplies a bounded rectangle in an isolated edit.
