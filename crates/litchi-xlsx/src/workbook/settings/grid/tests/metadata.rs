@@ -272,3 +272,26 @@ fn remote_rules_check_every_relative_target_without_moving_the_rule() {
         assert!(remote(&one, "A2", true).unwrap().contains(&one));
     }
 }
+
+#[test]
+fn sheet_span_only_blocks_a_cut_that_would_move_its_target() {
+    let package = crate::Package::from_bytes(include_bytes!(
+        "../../../../../../../test-data/ooxml/defined-names/chart-usershape.xlsx"
+    ))
+    .unwrap();
+    let ctx = super::super::markup::Context {
+        book: package.workbook_ref(),
+        index: 0,
+        catalog: vec!["Data", "Other"],
+    };
+    let shift = Shift {
+        context: Some(&ctx),
+        ..cut("B3", true)
+    };
+    let check = |input| Shift::formula(input, "Data", Some(false), &[(shift, Default::default())]);
+    for formula in ["SUM(Data:Other!A9)", "SUM(Other:Data!B1:B2)"] {
+        assert_eq!(check(formula).unwrap(), None);
+    }
+    assert!(check("SUM(Other:Data!B6)").is_err());
+    assert!(check("SUM(Data:Other!B2:B4)").is_err());
+}

@@ -209,13 +209,22 @@ impl Shift<'_> {
                         .iter()
                         .any(|s| crate::sheet::equivalent(s, name))
                 };
+                // A span cannot have one new address on only one sheet.
+                // Test the operand itself before refusing an unrelated cut.
+                let includes = super::markup::references_sheet(
+                    &reference.scope,
+                    &ctx.book.inner.sheets,
+                    ctx.index,
+                );
                 blocked |= !known(a)
                     || !known(b)
-                    || super::markup::references_sheet(
-                        &reference.scope,
-                        &ctx.book.inner.sheets,
-                        ctx.index,
-                    );
+                    || includes
+                        && steps.iter().any(|(shift, offset)| {
+                            let mut probe = reference.target;
+                            offset.rule.is_some()
+                                || !shift.adjust(&mut probe)
+                                || probe != reference.target
+                        });
                 return;
             }
             // A relative defined name denotes an offset at its caller, not a
