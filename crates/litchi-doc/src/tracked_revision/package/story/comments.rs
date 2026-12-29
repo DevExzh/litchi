@@ -22,6 +22,18 @@ fn xst(value: &str, out: &mut Vec<u8>) {
     out.extend(value.encode_utf16().flat_map(u16::to_le_bytes));
 }
 
+fn write_descriptor(record: &mut [u8], patch: &CommentUpdate<'_>, owner: Option<u16>) {
+    if let Some(initials) = patch.initials {
+        let mut units = Vec::new();
+        xst(initials, &mut units);
+        record[..20].fill(0);
+        record[..units.len()].copy_from_slice(&units);
+    }
+    if let Some(owner) = owner {
+        record[20..22].copy_from_slice(&owner.to_le_bytes());
+    }
+}
+
 enum Bookmark {
     Insert(CpRange),
     Remove(u32),
@@ -133,6 +145,166 @@ impl RevisionEditor {
         Ok(tag)
     }
 
+    /// A fresh replay with one section has no intervening positions to
+    /// shift. Write all marks as one physical run, then interleave its
+    /// pieces with the original text in a single pass over the CLX.
+    pub(crate) fn restore_annotations(
+        &mut self,
+        work: &mut Splices,
+        comments: &[(CpRange, CommentUpdate<'_>)],
+        body: &StoryText,
+        mut bounds: Vec<u32>,
+    ) -> Result<()> {
+        if self.document_mark().is_some()
+            || self
+                .cp_tables
+                .iter()
+                .any(|t| t.index != super::super::PLCFSED || t.cps.len() != 2)
+            || self
+                .table_slice(crate::parts::saved_selection::FIB_INDEX_WSS)?
+                .is_some()
+        {
+            return Err(corrupted("comment marks need individual position updates"));
+        }
+        self.place_marks(work, comments)?;
+        self.create_story(work, COMMENT, 0)?;
+        let origin = self.main_ccp;
+        self.splice_story(work, COMMENT, 0, (origin, origin), body)?;
+        bounds.push(body.len()? + 3);
+        Self::put_story_bounds(work, COMMENT, bounds);
+        self.annotation_tables(work, comments, origin + body.len()? + 2)
+    }
+
+    fn place_marks(
+        &mut self,
+        work: &mut Splices,
+        comments: &[(CpRange, CommentUpdate<'_>)],
+    ) -> Result<()> {
+        let count = comments.len() as u32;
+        let original = read_units(&self.word, &self.pieces, 0, self.main_ccp)?;
+        for (range, _) in comments {
+            for cp in [range.start(), range.end()] {
+                if original
+                    .get(cp as usize)
+                    .is_none_or(|c| (0xdc00..=0xdfff).contains(c))
+                {
+                    return Err(corrupted("invalid comment boundary"));
+                }
+            }
+        }
+        let mut marks = StoryText::default();
+        for _ in comments {
+            marks.annotation_mark();
+        }
+        self.splice_story(work, StorySlot::Main, 0, (0, 0), &marks)?;
+        let mut pieces = std::mem::take(&mut self.pieces).into_iter();
+        let mut marker = pieces
+            .next()
+            .ok_or_else(|| corrupted("missing comment marks"))?;
+        let mut next = comments.iter().peekable();
+        let mut left = count;
+        for mut part in pieces {
+            part.start -= left;
+            while let Some((range, _)) = next.peek() {
+                let at = range.end() + count - left;
+                if at >= part.end - left {
+                    break;
+                }
+                if part.start < at {
+                    let mut before = part.clone();
+                    before.end = at;
+                    self.pieces.push(before);
+                    part.fc += (at - part.start) * if part.unicode { 2 } else { 1 };
+                }
+                marker.start = at;
+                marker.end = at + 1;
+                self.pieces.push(marker.clone());
+                marker.fc += 2;
+                part.start = at + 1;
+                left -= 1;
+                next.next();
+            }
+            part.end -= left;
+            self.pieces.push(part);
+        }
+        if left != 0 {
+            return Err(corrupted("unplaced comment marks"));
+        }
+        crate::tracked_revision::codec::normalize_piece_cps(&self.pieces)
+    }
+
+    fn annotation_tables(
+        &mut self,
+        work: &mut Splices,
+        comments: &[(CpRange, CommentUpdate<'_>)],
+        terminal: u32,
+    ) -> Result<()> {
+        let mut owners = std::collections::HashMap::new();
+        let mut names = Vec::new();
+        let mut tags = Vec::new();
+        let mut extra = Vec::new();
+        let mut refs = Vec::new();
+        let mut records = vec![0; 30 * comments.len()];
+        let mut starts = Vec::new();
+        let mut ends = Vec::new();
+        let mut links = Vec::new();
+        for (i, (range, patch)) in comments.iter().enumerate() {
+            let author = patch.author.unwrap_or_default();
+            let id = owners.len() as u16;
+            let owner = owners.entry(author).or_insert_with(|| {
+                xst(author, &mut names);
+                id
+            });
+            let record = &mut records[i * 30..i * 30 + 30];
+            write_descriptor(record, patch, Some(*owner));
+            let at = range.end() + i as u32;
+            refs.push(at);
+            let tag = if range.is_empty() {
+                u32::MAX
+            } else {
+                let id = tags.len() as u32 + 1;
+                links.extend_from_slice(&(id - 1).to_le_bytes());
+                tags.push(Tag::new(TagId::new(id)));
+                starts.push(range.start() + i as u32);
+                ends.push(at);
+                id
+            };
+            record[26..].copy_from_slice(&tag.to_le_bytes());
+            extra.extend_from_slice(&pack_dttm(patch.date)?.to_le_bytes());
+            extra.extend_from_slice(&[0; 14]);
+        }
+        work.blocks.push((OWNERS, names));
+        if comments.iter().any(|(_, p)| p.date.is_some()) {
+            work.blocks.push((EXTRA, extra));
+        }
+        refs.push(terminal);
+        self.cp_tables.push(super::CpTable {
+            index: PLCFANDREF,
+            cps: refs,
+            records,
+        });
+        if !tags.is_empty() {
+            let tags = bookmarks::Tags::try_new(tags)?;
+            work.blocks.push((
+                bookmarks::FIB_INDEX,
+                tags.to_bytes(&crate::package::SourceLimits::default())?,
+            ));
+            starts.push(self.main_ccp + 2);
+            ends.push(self.main_ccp + 2);
+            self.cp_tables.push(super::CpTable {
+                index: PLCFATNBKF,
+                cps: starts,
+                records: links,
+            });
+            self.cp_tables.push(super::CpTable {
+                index: PLCFATNBKL,
+                cps: ends,
+                records: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn add_annotation(
         &mut self,
         work: &mut Splices,
@@ -214,15 +386,7 @@ impl RevisionEditor {
             .records
             .get_mut(index * 30..index * 30 + 30)
             .ok_or_else(|| corrupted("missing comment reference"))?;
-        if let Some(initials) = patch.initials {
-            let mut units = Vec::new();
-            xst(initials, &mut units);
-            record[..20].fill(0);
-            record[..units.len()].copy_from_slice(&units);
-        }
-        if let Some(owner) = owner {
-            record[20..22].copy_from_slice(&owner.to_le_bytes());
-        }
+        write_descriptor(record, patch, owner);
         if added || patch.date.is_some() {
             self.annotation_dates(work, index, n, if added { 1 } else { 0 }, patch.date)?;
         }

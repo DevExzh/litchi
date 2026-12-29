@@ -70,6 +70,44 @@ fn paragraphs(text: &str, body: &mut StoryText) -> Result<()> {
 }
 
 impl Edit {
+    pub(crate) fn restore_comments(
+        &mut self,
+        comments: &[(CpRange, CommentUpdate<'_>)],
+    ) -> Result<()> {
+        if comments.is_empty() {
+            return Ok(());
+        }
+        if comments.len() > crate::parts::annotation_bookmarks::MAX_ENTRIES
+            || comments
+                .windows(2)
+                .any(|pair| pair[0].0.end() > pair[1].0.start())
+        {
+            return Err(Error::Refused(Refusal::AnchoredContent));
+        }
+        self.ensure_operations(comments.len())?;
+        let mut body = StoryText::default();
+        let mut bounds = vec![0];
+        for (_, patch) in comments {
+            patch.validate(self)?;
+            if patch.author.is_none() {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            body.annotation_mark();
+            paragraphs(patch.text.unwrap_or_default(), &mut body)?;
+            bounds.push(body.len().map_err(Error::Invalid)?);
+        }
+        let added = body.len().map_err(Error::Invalid)? as usize + comments.len();
+        self.ensure_replacement_capacity(added)?;
+        let mut candidate = self.editor.clone();
+        let mut work = Splices::default();
+        candidate
+            .restore_annotations(&mut work, comments, &body, bounds)
+            .map_err(anchored)?;
+        self.adopt_stories(candidate, work, added)?;
+        self.auxiliary_operations += comments.len() - 1;
+        Ok(())
+    }
+
     pub(crate) fn insert_comment(
         &mut self,
         range: CpRange,

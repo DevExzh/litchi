@@ -8,6 +8,21 @@ use litchi_core::Position;
 
 #[allow(private_bounds)]
 impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Restore ordered comment ranges together during replay of a fresh document.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the marks require separate position updates.
+    #[doc(hidden)]
+    pub fn restore_comments(
+        &mut self,
+        comments: &[(CpRange, body_text::CommentUpdate<'_>)],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .restore_comments(comments)
+            .map_err(Error::from)
+    }
+
     /// Add a comment on a main-story range and return its position in
     /// reference order. An empty range creates a point comment.
     ///

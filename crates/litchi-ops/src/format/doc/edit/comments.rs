@@ -268,11 +268,62 @@ pub(in crate::format::doc) fn add(
     let index = edit
         .insert_comment(span, fields)
         .map_err(|e| named(e, props))?;
-    let path = Path::from_steps([
+    Ok((parent.doc.publish(edit, 1, limits)?, path(index)))
+}
+
+fn path(index: Position) -> Path<'static> {
+    Path::from_steps([
         Step::new("comments"),
         Step::new("comment").with(Predicate::Index(index)),
-    ]);
-    Ok((parent.doc.publish(edit, 1, limits)?, path))
+    ])
+}
+
+impl super::Doc {
+    /// A dump appends the comments in reference order. Each distinct
+    /// paragraph still has its original offsets until its mark is added.
+    pub(crate) fn comment_group(
+        &self,
+        items: &[crate::BatchItem<'_>],
+        limits: &SemanticLimits,
+        report: &mut crate::transaction::DocReport<'_>,
+    ) -> Option<(Option<WriteCommit>, usize)> {
+        self.check_source_for_write().ok()?;
+        if self.parsed().has_tracked_changes() || self.parsed().comment_count() != 0 {
+            return None;
+        }
+        let mut comments = Vec::new();
+        let mut room = limits.max_staged_bytes();
+        let mut last = None;
+        for item in items {
+            let Some((index, props)) = item.doc_comment() else {
+                break;
+            };
+            if last.is_some_and(|i| i >= index.get()) {
+                return None;
+            }
+            let (fields, anchor) = parse(props, true, limits).ok()?;
+            if anchor.paragraph.is_some() || anchor.run_start.is_some() || anchor.run_end.is_some()
+            {
+                return None;
+            }
+            room = room.checked_sub(fields.text.map_or(0, str::len))?;
+            self.slot(index).ok()?;
+            let range = anchor.resolve(&Node::paragraph(self, index)).ok()?;
+            comments.push((range, fields));
+            last = Some(index.get());
+        }
+        let count = comments.len();
+        if count < 2 {
+            return None;
+        }
+        let mut edit = self.native_edit(limits).ok()?;
+        edit.restore_comments(&comments).ok()?;
+        let commit = self.publish(edit, count, limits).ok()?;
+        for i in 0..count {
+            report(true, Some(path(Position::new(i))), Vec::new());
+        }
+        Some((Some(commit), count))
+    }
 }
 
 fn named(e: litchi_doc::package::edit::Error, props: &Props<'_>) -> Error {

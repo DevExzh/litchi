@@ -303,3 +303,92 @@ fn replay_omits_deleted_reference_marks_without_losing_adjacent_comments() {
         assert_eq!(comments(replay.file()).len(), count);
     }
 }
+
+fn annotated(n: u32) -> File {
+    use litchi_doc::writer::{CommentEntry, ParagraphItem};
+    let mut b = litchi_doc::Builder::new();
+    for i in 0..n {
+        let at = 6 * i;
+        let mut entry = CommentEntry::new(
+            at + 4,
+            format!("Note {i}"),
+            format!("Author {}", i % 3),
+            "A",
+        );
+        if i % 3 != 0 {
+            entry = entry.with_range(at, at + 4);
+        }
+        let mark = b.add_comment_with_mark(entry, Default::default());
+        b.add_paragraph_items(
+            vec![
+                ParagraphItem::Text("Text".into(), Default::default()),
+                ParagraphItem::Reference(mark),
+            ],
+            Default::default(),
+        )
+        .unwrap();
+    }
+    open_bytes(b.build().unwrap().to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn replay_publishes_ordered_comments_together() {
+    for n in [16, 1000] {
+        let file = annotated(n);
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.items()
+                .iter()
+                .filter(|i| i.kind.as_deref() == Some("comment"))
+                .count(),
+            n as usize
+        );
+        let blank = create(FileFormat::Doc).unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = blank.batch(dump.items(), mode).unwrap();
+            assert!(
+                replay.diagnostics().commits() < 10,
+                "{mode:?} saved {} times",
+                replay.diagnostics().commits()
+            );
+            assert_eq!(ranges(replay.file()), ranges(&file));
+            assert_eq!(comments(replay.file()), comments(&file));
+            assert!(
+                replay
+                    .patch()
+                    .inverse()
+                    .apply(replay.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == blank.to_bytes().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn comment_replay_falls_back_once_at_the_original_item() {
+    let json=br#"[
+        {"command":"meta","dumpVersion":2},
+        {"command":"set","path":"/body/p[1]","props":{"text":"A"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"B"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"C"}},
+        {"command":"add","parent":"/body/p[1]","type":"comment","props":{"author":"Ann","text":"First"}},
+        {"command":"add","parent":"/body/p[2]","type":"comment","props":{"author":"Ben","text":"Wrong","end":99}},
+        {"command":"add","parent":"/body/p[3]","type":"comment","props":{"author":"Ann","text":"Last"}}
+    ]"#;
+    let ops = batch::from_bytes(json, &batch::SourceLimits::default()).unwrap();
+    let file = create(FileFormat::Doc).unwrap();
+    let refused = file.batch(&ops, BatchMode::Atomic).unwrap_err();
+    assert_eq!(
+        (refused.item(), refused.code()),
+        (Some(5), Code::InvalidValue)
+    );
+    let result = file.batch(&ops, BatchMode::BestEffort).unwrap();
+    assert!(matches!(result.value()[5], ItemResult::Failed(_)));
+    assert_eq!(
+        ranges(result.file()),
+        [(1, Some(0), Some(1)), (6, Some(5), Some(6))]
+    );
+}
