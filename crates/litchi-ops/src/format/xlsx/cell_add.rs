@@ -166,13 +166,12 @@ impl Xlsx {
     }
 }
 
-/// The first column of `row` without a stored record (OfficeCLI's
-/// auto-assign).
+/// The first column without a record or an array owner.
 fn first_empty(parent: &Node<'_>, row: u32) -> Result<Address> {
     let grid = parent_grid(parent)?;
     for column in 0..=LAST_COLUMN {
         let at = Address::at(row, column).map_err(super::children::coordinate)?;
-        if grid.record(at)?.is_none() {
+        if grid.record(at)?.is_none() && grid.array_at(at)?.is_none() {
             return Ok(at);
         }
     }

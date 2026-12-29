@@ -1,6 +1,6 @@
 //! Array ownership and cache consistency across cell edit paths.
 use super::*;
-use litchi_ops::import::Options;
+use litchi_ops::{BatchItem, Props, import::Options};
 
 #[test]
 fn delimited_import_checks_even_equal_followers_before_formatting() {
@@ -26,6 +26,47 @@ fn delimited_import_checks_even_equal_followers_before_formatting() {
                 err.message()
             );
             assert_eq!(book.to_bytes().unwrap(), before);
+        }
+    }
+}
+fn set(at: &'static str, key: &'static str, value: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(at.into());
+    item.props = Some(Props::new().with(Key::wire(key), value));
+    item
+}
+
+#[test]
+fn automatic_cell_placement_skips_unstored_followers() {
+    for expression in ["2+2", "TRANSPOSE(A2:A4)"] {
+        let first = set("/Sheet1/A1:C1", "arrayformula", expression);
+        let mut add = BatchItem::new("add");
+        add.kind = Some("cell".into());
+        add.parent = Some("/Sheet1".into());
+        for key in ["bold", "value"] {
+            add.props = Some(if key == "bold" {
+                Props::new().with(Key::wire(key), true)
+            } else {
+                Props::new().with(Key::wire(key), "tail")
+            });
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let copy = create(FileFormat::Xlsx)
+                    .unwrap()
+                    .batch([first.clone(), add.clone()], mode)
+                    .unwrap();
+                let target = copy.file().get("/Sheet1/D1").unwrap();
+                if key == "bold" {
+                    assert!(
+                        target
+                            .view()
+                            .format()
+                            .unwrap()
+                            .any(|f| f.key() == "font.bold" && f.value().to_string() == "true")
+                    );
+                } else {
+                    assert_eq!(target.view().text().unwrap().as_deref(), Some("tail"));
+                }
+            }
         }
     }
 }

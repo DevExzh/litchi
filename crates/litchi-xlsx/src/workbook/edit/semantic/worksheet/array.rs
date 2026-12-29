@@ -130,14 +130,19 @@ impl crate::Worksheet {
         if matches!(self.data.scalar_rows.get(), Some(Some(_))) {
             return Ok(None);
         }
-        let store = self.store_for_cell(at)?;
-        let Some(index) = &store.arrays else {
+        self.store_for_cell(at)?.array_at(at)
+    }
+}
+
+impl crate::cell::Store {
+    pub(crate) fn array_at(&self, at: Address) -> Result<Option<Rect>> {
+        let Some(index) = &self.arrays else {
             return Ok(None);
         };
         if let Some(index) = index.get() {
             return Ok(index.containing(at));
         }
-        let areas = store.entries().iter().filter_map(|entry| {
+        let areas = self.entries().iter().filter_map(|entry| {
             let Cell::Formula(f) = &entry.cell else {
                 return None;
             };
