@@ -309,3 +309,18 @@ fn dg_container_accounts_for_table_shapes() {
     let table_groups = spgr.find_all(RecordKind::SpgrContainer).unwrap();
     assert_eq!(table_groups.len(), 1);
 }
+
+#[test]
+fn added_table_outlines_follow_the_slide_line_colour() {
+    use litchi_odraw::prop::Id;
+    let grid = PositionedTable::grid((0, 0), &[800, 800], &[320], vec!["X".into(), String::new()])
+        .unwrap();
+    let bytes = build_table_spgr_container(&grid, 11).unwrap();
+    let shape = parse_emitted_group(&bytes);
+    assert_eq!(shape.children().len(), 2);
+    for cell in shape.children() {
+        assert_eq!(cell.props().get_int(Id::LineColor), Some(0x0800_0001));
+        assert_eq!(cell.props().get_int(Id::LineWidth), Some(12_700));
+        assert_eq!(cell.props().get_int(Id::NoLineDrawDash), Some(0x0018_0018));
+    }
+}

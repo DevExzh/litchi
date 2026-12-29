@@ -453,9 +453,13 @@ impl PositionedTable {
         table.cells = cells;
         // PowerPoint can paint an unspecified fill white even when the
         // slide supplies white text. Let the slide show through new cells.
+        let outline = CellBorder {
+            color: super::ShapeColor::scheme_line().to_rgbx(),
+            width_pt: 1,
+        };
         table.styles.fill(CellStyle {
             fill: CellFill::None,
-            ..CellStyle::default()
+            borders: [Some(outline); 4],
         });
         Some(Self {
             x: emu(origin.0.into()),
