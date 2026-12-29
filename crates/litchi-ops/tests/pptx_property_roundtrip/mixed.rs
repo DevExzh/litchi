@@ -333,6 +333,21 @@ fn removing_the_last_ole_frame_keeps_the_slide_bytes_around_it() {
             set(SHAPE, "fill", "112233"),
         ],
     );
+    let mut picture = BatchItem::new("add");
+    picture.parent = Some("/slide[1]".into());
+    picture.kind = Some("picture".into());
+    picture.props = Some(Props::from_wire([(
+        "src",
+        "data:image/png;base64,iVBORw0KGgo=",
+    )]));
+    check_commands(
+        &input,
+        &[
+            picture,
+            remove("/slide[1]/ole[1]"),
+            set(SHAPE, "fill", "112233"),
+        ],
+    );
 }
 
 #[test]
@@ -352,6 +367,43 @@ fn an_activex_preview_is_not_a_reference_to_the_new_drawing() {
         &[set(SHAPE, "fill", "112233"), remove(SHAPE)],
     );
     assert_eq!(slide_xml(&before), slide_xml(&after));
+}
+
+#[test]
+fn a_mixed_text_edit_keeps_the_callers_patch_limit() {
+    let (bytes, _) = deck();
+    let limits = litchi_ops::transaction::SemanticLimits::builder()
+        .max_snapshot_bytes(1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let options = litchi_ops::EditOptions::new().semantic_limits(limits);
+    for file in owners(&bytes) {
+        let refused = file
+            .edit_with_options(options, |edit| {
+                edit.set(SECOND, Props::from_wire([("text", "Too large")]))
+            })
+            .unwrap_err();
+        assert_eq!(refused.code(), Code::LimitExceeded);
+        assert!(file.to_bytes().unwrap() == bytes);
+    }
+}
+
+#[test]
+fn a_control_without_a_shape_id_outside_a_fallback_is_ambiguous() {
+    let (bytes, _) = deck();
+    let bytes = edit_part(&bytes, SLIDE, |xml| {
+        replace(
+            xml,
+            "</p:spTree>",
+            r#"</p:spTree><p:controls><p:control name="Unresolved"/></p:controls>"#,
+        )
+    });
+    for file in owners(&bytes) {
+        let error = file.remove("/slide[1]/connector[1]").unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert!(error.message().contains("ActiveX"), "{error}");
+    }
 }
 
 #[test]

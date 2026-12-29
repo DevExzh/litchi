@@ -540,7 +540,6 @@ impl Pptx {
         let mut targets = Vec::new();
         let mut seen = HashSet::new();
         let mut requires_opened_text = false;
-        let mut mixed_text = false;
         let mut append = |node: super::Node<'_>| -> Result<()> {
             let Item::Tree(tree) = node.item() else {
                 return Err(error(
@@ -609,13 +608,13 @@ impl Pptx {
             targets.try_reserve(1).map_err(allocation)?;
             seen.try_reserve(1).map_err(allocation)?;
             seen.insert(target);
-            // Keep a mixed slide on its source editor so later removals
-            // and edits preserve the same XML as separate commands.
+            // The positional source patch proves edits to existing text slots.
+            // Paragraph creation/removal and selected MCE shapes use the
+            // opened owner's reversible part patch.
             if let Some(new_text) = text {
                 let old = tree.handle.view().text().unwrap_or_default();
-                let mixed = tree.handle.scene().is_rewritten();
-                mixed_text |= mixed;
-                requires_opened_text |= !mixed && needs_body_edit(old, new_text);
+                requires_opened_text |=
+                    tree.handle.scene().is_rewritten() || needs_body_edit(old, new_text);
             }
             requires_opened_text |= values
                 .format
@@ -658,12 +657,15 @@ impl Pptx {
         } else {
             self.editable_owner()?
         };
+        let native_source = if requires_opened_text {
+            Editable::Eager(self.eager_base(&source)?)
+        } else {
+            source.clone()
+        };
         let mut operations = 0;
         let native_limit = native_snapshot_budget(limits);
-        let staged = if let Editable::Source(package) = &source
-            && !requires_opened_text
-        {
-            let result = (|| -> Result<_> {
+        let (target, proof, changed) = match &native_source {
+            Editable::Source(package) => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(native_error)?;
@@ -697,22 +699,10 @@ impl Pptx {
                 }
                 let (target, patch) = edit.commit()?.into_parts();
                 let changed = !patch.is_noop();
-                Ok((Editable::Source(target), Proof::Source(patch), changed))
-            })();
-            if mixed_text && result.is_err() {
-                operations = 0;
-                None
-            } else {
-                Some(result?)
-            }
-        } else {
-            None
-        };
-        let (target, proof, changed) = match staged {
-            Some(done) => done,
-            None => {
-                let mut edit = self
-                    .eager_base(&source)?
+                (Editable::Source(target), Proof::Source(patch), changed)
+            },
+            Editable::Eager(package) => {
+                let mut edit = package
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(native_error)?;
                 if has_geometry {

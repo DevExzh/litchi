@@ -149,6 +149,18 @@ impl Pptx {
                 }
                 let (target, patch) = edit.commit()?.into_parts();
                 let changed = !patch.is_noop();
+                if changed
+                    && let Some(commit) = self.after_last_block(
+                        &source,
+                        package,
+                        &target,
+                        &patch,
+                        operations,
+                        native_limit,
+                    )
+                {
+                    return Ok(commit);
+                }
                 (
                     Editable::Eager(Arc::new(target)),
                     Proof::Eager(patch),
@@ -165,6 +177,59 @@ impl Pptx {
             self.clone()
         };
         Ok(Commit::new(after, source, target, proof, operations))
+    }
+
+    // A prior eager operation on a mixed slide kept its original whitespace.
+    // Once the last block leaves, the eager writer would compact that slide
+    // on the next edit. Resume source editing as a separate command would.
+    // A retained archive must fit the same snapshot budget as a slide copy.
+    fn after_last_block(
+        &self,
+        source: &Editable,
+        before: &litchi_pptx::Package,
+        after: &litchi_pptx::Package,
+        patch: &litchi_pptx::opened::Patch,
+        operations: usize,
+        budget: usize,
+    ) -> Option<Commit> {
+        if self.origin().is_none() && self.0.source_guard.is_none() {
+            return None;
+        }
+        let old = before.opc().ok()?;
+        let new = after.opc().ok()?;
+        let lost_block = patch.resources().any(|name| {
+            new.part_metadata(name).is_some_and(|part| {
+                part.content_type() == litchi_opc::constants::content_type::PML_SLIDE
+            }) && old.get_part(name).is_ok_and(|part| {
+                memchr::memmem::find(part.blob(), b"AlternateContent").is_some()
+                    && litchi_ooxml_common::mce::mentions_namespace(part.blob())
+            }) && new
+                .get_part(name)
+                .is_ok_and(|part| memchr::memmem::find(part.blob(), b"AlternateContent").is_none())
+        });
+        if !lost_block {
+            return None;
+        }
+        let bytes = after.to_bytes().ok()?;
+        let charge = bytes.len();
+        if charge > budget {
+            return None;
+        }
+        let options = litchi_pptx::OpenOptions::default().source_limits(self.0.ooxml_limits);
+        let target = litchi_pptx::SourceBackedPresentation::from_read_at_with_options(
+            Arc::new(litchi_core::OwnedSource::new(bytes)),
+            options,
+        )
+        .ok()?;
+        let next = self.adopt_owner(super::PptxOwner::Source(target), false);
+        let target = next.editable_owner().ok()?;
+        Some(Commit::new(
+            next,
+            source.clone(),
+            target,
+            Proof::Copied(charge),
+            operations,
+        ))
     }
 
     fn admit_remove_owner(&self) -> Result<()> {
