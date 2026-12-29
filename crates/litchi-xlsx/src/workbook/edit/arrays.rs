@@ -40,6 +40,7 @@ pub(super) fn invalidate(book: &Workbook, edits: &mut Edits, names: bool) -> Res
 struct Inputs<'a> {
     book: &'a Workbook,
     edits: &'a Edits,
+    moved: Option<(usize, &'a [Rect])>,
     remaining: usize,
 }
 
@@ -48,6 +49,7 @@ impl<'a> Inputs<'a> {
         Self {
             book,
             edits,
+            moved: None,
             remaining: 1_048_576,
         }
     }
@@ -167,6 +169,11 @@ impl<'a> Inputs<'a> {
 
     fn range(&mut self, sheet: &Worksheet, area: Rect, depth: usize) -> Result<bool> {
         let pending = self.edits.get(&sheet.position());
+        if self.moved.is_some_and(|(position, ranges)| {
+            position == sheet.position() && ranges.iter().any(|&r| crate::merge::overlaps(r, area))
+        }) {
+            return Ok(true);
+        }
         // An uncached producer can cover a reference without having a cell there.
         if pending
             .and_then(|s| s.array_edit)
@@ -195,4 +202,40 @@ impl<'a> Inputs<'a> {
         }
         Ok(false)
     }
+}
+
+/// Structural writers splice worksheet records outside the cell editor.
+/// They already guard the changed rectangle and request recalculation.
+pub(crate) fn invalidate_region(
+    book: &Workbook,
+    staged: &mut crate::part_edit::Staged,
+    position: usize,
+    moved: &[Rect],
+) -> Result<bool> {
+    let edits = Edits::new();
+    let mut inputs = Inputs::new(book, &edits);
+    inputs.moved = Some((position, moved));
+    let stale = inputs.stale()?;
+    let changed = !stale.is_empty();
+    for (position, cells) in stale {
+        let Some(sheet) = book.sheet(position)? else {
+            continue;
+        };
+        let uri = sheet.part_uri();
+        let changes: BTreeMap<_, _> = cells
+            .into_iter()
+            .map(|at| {
+                (
+                    at,
+                    Action::Update {
+                        payload: Some(Payload::Cache(None)),
+                        style: None,
+                    },
+                )
+            })
+            .collect();
+        let xml = crate::raw::worksheet::edit::rewrite(staged.blob(uri)?, sheet.name(), changes)?;
+        staged.replace_blob(uri, xml)?;
+    }
+    Ok(changed)
 }

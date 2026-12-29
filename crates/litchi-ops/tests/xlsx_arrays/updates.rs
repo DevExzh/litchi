@@ -199,3 +199,43 @@ fn input_edits_reach_ordinary_formulas_and_names_without_rewriting_formula_marku
     let wb = std::str::from_utf8(published.get_part(&main).unwrap().blob()).unwrap();
     assert!(wb.contains("fullCalcOnLoad="));
 }
+
+#[test]
+fn sorting_inputs_clears_only_affected_arrays() {
+    let book = inputs()
+        .set(
+            "/Sheet1/B1:B2",
+            props! {Key::wire("arrayformula")=>"A1:A2*2"},
+        )
+        .unwrap()
+        .set("/Sheet1/C1", props! {Key::wire("arrayformula")=>"2+2"})
+        .unwrap();
+    let sorted = book
+        .set("/Sheet1/A1:A2", props! {Key::wire("sort")=>"A desc"})
+        .unwrap();
+    assert_eq!(prop(&sorted, "cachedValue"), None);
+    assert_eq!(
+        sorted
+            .get("/Sheet1/C1")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("4")
+    );
+    assert_eq!(
+        sorted
+            .get("/Sheet1/A1")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("5")
+    );
+    assert!(
+        book.set("/Sheet1/B1:B2", props! {Key::wire("sort")=>"B desc"})
+            .is_err()
+    );
+}

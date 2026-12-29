@@ -229,6 +229,20 @@ impl Package {
                 raw::recalc::invalidate(workbook.as_deref().unwrap_or(main.blob()))?,
             )?;
             crate::workbook::edit::drop_chain(book, &mut staged)?;
+            if let Change::Cells { area, up } = change {
+                let (bottom, right) = area.end();
+                let moved = Rect::new(
+                    area.start(),
+                    if up { ROWS } else { bottom },
+                    if up { right } else { COLUMNS },
+                )?;
+                crate::workbook::edit::arrays::invalidate_region(
+                    book,
+                    &mut staged,
+                    sheet,
+                    &[moved],
+                )?;
+            }
         }
         Ok(crate::opc::Commit::new(staged.commit()?))
     }
