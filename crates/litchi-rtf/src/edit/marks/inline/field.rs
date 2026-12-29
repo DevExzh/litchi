@@ -6,6 +6,25 @@ use crate::edit::{RunFormatPatch, RunTables, encoded_run_format_controls};
 use std::collections::HashSet;
 
 impl InlineObject {
+    /// A new label does not belong to the hidden text beside it. Keep
+    /// the reset inside fldrslt so it cannot affect the following run.
+    pub(super) fn show_link_label(&mut self) {
+        if let Expected::Field {
+            code,
+            format,
+            result_at,
+            ..
+        } = &self.expected
+            && format.as_ref().is_none_or(|p| p.hidden().is_none())
+            && matches!(
+                crate::field::parse_field_code(code),
+                crate::ParsedFieldCode::Hyperlink(_)
+            )
+        {
+            self.bytes.splice(*result_at..*result_at, *br"\v0 ");
+        }
+    }
+
     /// Encode the supplied instruction and cached result without evaluation.
     ///
     /// # Errors
@@ -27,12 +46,18 @@ impl InlineObject {
         let mut bytes = br"{\field{\*\fldinst \uc1 ".to_vec();
         bytes.extend_from_slice(escape(code).as_bytes());
         bytes.extend_from_slice(br"}{\fldrslt ");
+        let result_at = bytes.len();
         bytes.extend_from_slice(format);
         crate::edit::destination_splice::encode_text(&text, false, &mut bytes)?;
         bytes.extend_from_slice(b"}}");
         Ok(Self::new(
             bytes,
-            Expected::Field(code.to_owned(), text, patch),
+            Expected::Field {
+                code: code.to_owned(),
+                text,
+                format: patch,
+                result_at,
+            },
         ))
     }
 }
