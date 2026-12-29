@@ -96,6 +96,39 @@ pub(super) struct Results {
 }
 
 impl Results {
+    pub(super) fn database(
+        &mut self,
+        span: usize,
+        edit: usize,
+        name: &str,
+        owner: &str,
+        (r, c, y, x): sf::Rect,
+    ) {
+        // Database names are workbook-wide. A target has fixed coordinates
+        // even when Calc writes it without dollar signs.
+        let slot = self.formulas.len();
+        let std::collections::hash_map::Entry::Vacant(entry) =
+            self.names.entry((0, name.to_lowercase()))
+        else {
+            return;
+        };
+        entry.insert(slot);
+        self.formulas.push(Formula {
+            span,
+            edit,
+            at: Area::default(),
+            matrix: false,
+            text: format!(
+                "[{}.${}${}:.${}${}]",
+                sf::quoted_sheet(owner),
+                sf::column_letters(c),
+                r + 1,
+                sf::column_letters(x),
+                y + 1
+            ),
+        });
+    }
+
     pub(super) fn collect(
         &mut self,
         grid: &Grid<'_>,
@@ -453,6 +486,14 @@ impl Results {
                     expressions.add(area, index);
                 }
                 let position = stack.iter().any(|frame| matches!(frame.0, Position | Cell));
+                let (lo, hi) = (area.lo[d], area.hi[d]);
+                let pair = change.range(lo, hi);
+                // Removing the only line in a database deletes its name.
+                // Even a reader of the opposite dimension loses its input.
+                if area.sheet == self.target && pair.is_none() {
+                    pending.push(index);
+                    continue;
+                }
                 if kind == OtherAxis {
                     continue;
                 }
@@ -468,8 +509,6 @@ impl Results {
                     continue;
                 }
                 let translated = self.touched(area, change);
-                let (lo, hi) = (area.lo[d], area.hi[d]);
-                let pair = change.range(lo, hi);
                 let resized = translated && pair.is_none_or(|(a, b)| b - a != hi - lo);
                 let reorder = translated
                     && lo != hi

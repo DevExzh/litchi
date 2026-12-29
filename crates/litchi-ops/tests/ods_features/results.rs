@@ -428,3 +428,93 @@ fn lookup_reads_beyond_a_short_result_vector_and_invalidates_its_dependents() {
         assert_eq!(cache(&changed, "/Refs/D1").as_deref(), Some("5"));
     }
 }
+
+const SALES: &str = r#"<table:database-ranges><table:database-range table:name="Sales" table:target-range-address="Data.A3:Data.C8"/></table:database-ranges>"#;
+
+fn sales(formulas: &str, names: &str) -> File {
+    let data = (1..=12)
+        .map(|i| {
+            format!(
+                "<table:table-row>{}{}{}</table:table-row>",
+                cell("", i),
+                cell("", 10 * i),
+                cell("", 100 * i)
+            )
+        })
+        .collect::<String>();
+    let original = part(&sheet("", ""), "content.xml");
+    let (header, _) = original.split_once("<table:table-row>").unwrap();
+    packed(&format!(r#"{header}{data}</table:table><table:table table:name="Refs"><table:table-row>{formulas}</table:table-row></table:table>{names}{SALES}</office:spreadsheet></office:body></office:document-content>"#)).must()
+}
+
+#[test]
+fn database_ranges_are_absolute_inputs_across_sheets() {
+    let formulas = [
+        cell("ROWS(Sales)", 6),
+        cell("SUM(sAlEs)", 3663),
+        cell("COUNTBLANK(SALES)", 0),
+        cell("INDEX(Sales;4;1)", 6),
+        cell("VLOOKUP(5;Sales;3;0)", 500),
+        cell("[.A1]*2", 12),
+        cell("Total+1", 3664),
+        cell("COLUMNS($$Sales)", 3),
+    ]
+    .concat();
+    let names = r#"<table:named-expressions><table:named-expression table:name="Total" table:base-cell-address="$Data.$A$1" table:expression="of:=SUM(Sales)"/></table:named-expressions>"#;
+    let file = sales(&formulas, names);
+    let inserted = file
+        .add("/Data", NewNode::wire("row").at(pos(4)))
+        .must()
+        .file;
+    let xml = part(&inserted, "content.xml");
+    assert!(xml.contains("Data.A3:Data.C9"));
+    assert!(xml.contains(&cell("SUM(sAlEs)", 3663)));
+    assert!(xml.contains(&cell("Total+1", 3664)));
+    for col in ['A', 'C', 'D', 'E', 'F'] {
+        assert_eq!(cache(&inserted, &format!("/Refs/{col}1")), None, "{col}");
+    }
+    let removed = file.remove("/Data/row[5]").must();
+    for col in ['A', 'B', 'D', 'E', 'F', 'G'] {
+        assert_eq!(cache(&removed, &format!("/Refs/{col}1")), None, "{col}");
+    }
+    let wide = file
+        .add("/Data", NewNode::wire("col").at(pos(1)))
+        .must()
+        .file;
+    for col in ['C', 'E', 'H'] {
+        assert_eq!(cache(&wide, &format!("/Refs/{col}1")), None, "{col}");
+    }
+    assert_eq!(cache(&wide, "/Refs/A1").as_deref(), Some("6"));
+}
+
+#[test]
+fn local_then_global_definitions_shadow_database_names() {
+    let local = r#"<table:named-expressions><table:named-range table:name="sALes" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$1:.$A$2"/></table:named-expressions>"#;
+    let other = format!(
+        r#"</table:table-row>{local}</table:table><table:table table:name="Third"><table:table-row>{}"#,
+        cell("ROWS(SALES)", 6)
+    );
+    let f = sales(&(cell("ROWS(Sales)", 2) + &other), "");
+    let out = f.add("/Data", NewNode::wire("row").at(pos(4))).must().file;
+    assert_eq!(cache(&out, "/Refs/A1").as_deref(), Some("2"));
+    assert_eq!(cache(&out, "/Third/A1"), None);
+
+    let f = sales(&cell("ROWS(Sales)", 2), local);
+    let out = f.add("/Data", NewNode::wire("row").at(pos(4))).must().file;
+    assert_eq!(cache(&out, "/Refs/A1").as_deref(), Some("2"));
+    let f = sales(
+        &cell("Sales", 7),
+        r#"<table:named-expressions><table:named-expression table:name="SALES" table:base-cell-address="$Data.$A$1" table:expression="of:=7"/></table:named-expressions>"#,
+    );
+    let out = f.remove("/Data/row[5]").must();
+    assert_eq!(cache(&out, "/Refs/A1").as_deref(), Some("7"));
+}
+
+#[test]
+fn deleting_the_last_database_row_invalidates_column_counts_too() {
+    let source = sales(&cell("COLUMNS(Sales)", 3), "");
+    let xml = part(&source, "content.xml").replace("Data.A3:Data.C8", "Data.A3:Data.C3");
+    let out = packed(&xml).must().remove("/Data/row[3]").must();
+    assert_eq!(cache(&out, "/Refs/A1"), None);
+    assert!(!part(&out, "content.xml").contains("table:name=\"Sales\""));
+}

@@ -140,8 +140,8 @@ impl Grid<'_> {
             return invalid("ODS sheet edit cannot update scripts or event listeners");
         }
         let mut edits = Vec::new();
-        self.databases(change, &mut edits)?;
         if matches!(change, Change::Drop) {
+            self.databases(change, &mut edits, None)?;
             self.removal(&mut edits)?;
         } else {
             let parent = self.spans[self.table]
@@ -181,6 +181,11 @@ impl Grid<'_> {
             && xml.contains("table:formula")
             && sf::map_namespaces(xml, None))
         .then(results::Results::default);
+        // Register database ranges first so explicit definitions win even
+        // when they appear before the database catalog in the document.
+        if parent.is_some() {
+            self.databases(change, edits, results.as_mut())?;
+        }
         for (index, s) in spans.iter().enumerate() {
             if parent.is_some_and(|i| s.start >= spans[i].end) {
                 break;

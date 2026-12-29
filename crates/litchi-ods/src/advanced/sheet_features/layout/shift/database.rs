@@ -13,7 +13,12 @@ pub(super) fn replace(tag: &str, key: &str, value: &str) -> Result<String> {
 }
 
 impl Grid<'_> {
-    pub(super) fn databases(&self, change: Change<'_>, edits: &mut Vec<Splice>) -> Result<()> {
+    pub(super) fn databases(
+        &self,
+        change: Change<'_>,
+        edits: &mut Vec<Splice>,
+        mut results: Option<&mut super::results::Results>,
+    ) -> Result<()> {
         let Self {
             xml, spans, table, ..
         } = *self;
@@ -49,7 +54,18 @@ impl Grid<'_> {
                 }
                 return invalid("unsupported ODS database-range address");
             };
+            // The filter and its field edits may precede the target tag.
+            // Register the original bounds at that tag's own splice index.
+            let mut register = |edit| -> Result<()> {
+                if let Some(tracker) = results.as_deref_mut()
+                    && let Some(name) = attribute(xml, s, b"table:name")?
+                {
+                    tracker.database(i, edit, &name, &owner, rect);
+                }
+                Ok(())
+            };
             if owner != self.sheet {
+                register(edits.len())?;
                 if !matches!(change, Change::Copy(_) | Change::Reorder) {
                     self.side_ranges(i, change, false, edits)?;
                 }
@@ -104,6 +120,7 @@ impl Grid<'_> {
                             clear.push((rect.0, rect.2));
                         }
                         self.side_ranges(i, change, true, edits)?;
+                        register(edits.len())?;
                         if (first, last) != (lo, hi) {
                             if rows {
                                 (rect.0, rect.2) = (first, last);
@@ -117,6 +134,7 @@ impl Grid<'_> {
                             put(edits, s.start..s.tag_end, out);
                         }
                     } else {
+                        register(edits.len())?;
                         clear.push((rect.0, rect.2));
                         put(edits, s.start..s.end, String::new());
                     }
