@@ -125,3 +125,31 @@ fn native_annotation_removal_accepts_the_same_slide_text() {
     assert!(presentation.annotations().unwrap().is_empty());
     assert!(presentation.content_xml().contains(&text));
 }
+
+#[test]
+fn an_oversized_comment_is_named_and_other_content_replays() {
+    let max = litchi_odf_common::GeneratedXmlLimits::default().max_token_bytes();
+    let source = deck("Keep", &"c".repeat(max + 1))
+        .replace("</office:annotation>",r#"</office:annotation><office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Pat</dc:creator><text:p>After</text:p></office:annotation>"#);
+    let [file, _] = presentations(&source);
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("comment"))
+    );
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for mode in MODES {
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        assert!(
+            replay
+                .value()
+                .iter()
+                .all(|i| matches!(i, ItemResult::Applied(_)))
+        );
+        assert!(xml(replay.file()).contains(">Keep<"));
+        check(replay.file(), super::FIRST, "notes", "Speak");
+        check(replay.file(), COMMENT, "text", "After");
+        assert!(replay.file().get("/slide[2]/comment[2]").is_err());
+    }
+}

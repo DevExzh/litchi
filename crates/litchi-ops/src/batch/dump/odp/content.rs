@@ -116,10 +116,21 @@ impl Content {
                 skipped = true;
                 continue;
             };
+            let text = info.body_text();
+            let initials = info.initials();
+            // An unpublishable comment must not cost later slides or notes
+            // their place in the replay. Each body line is a separate paragraph.
+            if oversized(&author, false)
+                || initials.as_deref().is_some_and(|s| oversized(s, false))
+                || oversized(&text, true)
+            {
+                skipped = true;
+                continue;
+            }
             let mut props = Props::new();
             put(&mut props, "author", author.into());
-            put(&mut props, "text", info.body_text().into());
-            if let Some(initials) = info.initials() {
+            put(&mut props, "text", text.into());
+            if let Some(initials) = initials {
                 put(&mut props, "initials", initials.into());
             }
             if let Some(date) = info.date() {
@@ -317,6 +328,16 @@ impl Content {
         }
         out.items.len() >= required
     }
+}
+
+// The XML audit counts escaped references as separate tokens.
+fn oversized(value: &str, body: bool) -> bool {
+    let limit = litchi_odf_common::GeneratedXmlLimits::default().max_token_bytes();
+    value.len() > limit
+        && value
+            .as_bytes()
+            .split(|b| matches!(*b, b'&' | b'<' | b'>' | b'"' | b'\'') || body && *b == b'\n')
+            .any(|part| part.len() > limit)
 }
 
 fn link(run: &litchi_odp::scene::Run) -> Option<&str> {
