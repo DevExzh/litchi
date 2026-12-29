@@ -1,4 +1,4 @@
-//! Coalesce row insertions and conditional formats on one worksheet.
+//! Coalesce row, picture and conditional format additions on one worksheet.
 
 use super::{
     Applied, BatchItem, BatchMode, Edit, ItemResult, NewNode, PathArg, Placement, Position, Result,
@@ -30,26 +30,34 @@ pub(super) fn group(
     options: &super::Options,
     results: &mut Vec<ItemResult>,
 ) -> Result<bool> {
-    if let Some(sheet) = condition(item)
+    if let Some(key) = feature(item)
         && let Some((i, next)) = items.peek()
         && *i < options.edit.semantic_limits_value().max_operations()
-        && condition(next) == Some(sheet)
-        && let Ok(parent) = PathArg::parse(sheet)
+        && feature(next) == Some(key)
+        && let Ok(parent) = PathArg::parse(key.0)
     {
         let limits = options.edit.semantic_limits_value();
         edit.flush_pending()?;
         let mut group = vec![item.clone()];
-        while group.len() < 4096
-            && group.len() < limits.max_staged_bytes() / size_of::<BatchItem<'_>>()
-            && let Some((_, next)) =
-                items.next_if(|(i, n)| *i < limits.max_operations() && condition(n) == Some(sheet))
+        let mut staged = 0usize;
+        while (key.1 || group.len() < 4096)
+            && staged < limits.max_staged_bytes()
+            && items
+                .peek()
+                .is_some_and(|(i, n)| *i < limits.max_operations() && feature(n) == Some(key))
+            && let Some((_, next)) = items.next()
         {
+            staged = staged.saturating_add(if key.1 {
+                picture_bytes(next.props.as_ref())
+            } else {
+                size_of::<BatchItem<'_>>()
+            });
             group.push(next);
         }
         results
             .try_reserve(group.len())
             .map_err(|source| TransactionError::Allocation { source })?;
-        conditions(edit, &parent, &group, options, results)?;
+        features(edit, &parent, &group, options, results)?;
         return Ok(true);
     }
     let Some((parent, at)) = candidate(item) else {
@@ -121,19 +129,46 @@ fn apply(
     Ok(())
 }
 
-fn condition<'a>(item: &'a BatchItem<'_>) -> Option<&'a str> {
+// The leading item is already held by the caller. Only subsequent
+// items count against the extra storage retained for a retry.
+pub(in crate::batch) fn picture_bytes(props: Option<&crate::Props<'_>>) -> usize {
+    let mut staged = size_of::<BatchItem<'_>>();
+    if let Some(props) = props {
+        for (_, value) in props.iter() {
+            staged = staged.saturating_add(value.as_text().map_or(0, str::len));
+        }
+    }
+    staged
+}
+
+fn feature<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, bool)> {
     let kind = item.kind.as_deref()?;
+    let picture = kind.eq_ignore_ascii_case("picture");
+    let parent = item.parent.as_deref().or(item.path.as_deref())?;
+    // A cell parent can differ on every picture. The adapter resolves
+    // every complete path and verifies sheet identity before publication.
+    let sheet = if picture {
+        parent
+            .match_indices('/')
+            .nth(1)
+            .map_or(parent, |(at, _)| &parent[..at])
+    } else {
+        parent
+    };
     (Verb::of(item) == Verb::Add
-        && ["cellIs", "cf", "formulaCF"]
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(kind))
+        && (picture
+            || ["cellIs", "cf", "formulaCF"]
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(kind)))
         && item.props.is_some()
-        && fields(item, &["parent", "type", "props"]).is_ok())
-    .then_some(item.parent.as_deref()?)
+        && (item.parent.is_some() != item.path.is_some())
+        && (picture || item.parent.is_some())
+        && fields(item, &["parent", "path", "type", "props"]).is_ok())
+    .then_some((sheet, picture))
 }
 
 #[cold]
-fn conditions(
+fn features(
     edit: &mut Edit,
     parent: &PathArg<'_>,
     items: &[BatchItem<'_>],
@@ -152,9 +187,11 @@ fn conditions(
             }));
             return Ok(());
         }
+        // Retry two nonempty disjoint ranges only after an actual refusal.
+        // At most n single writes and n - 1 group attempts for n pictures.
         let (left, right) = items.split_at(items.len() / 2);
-        conditions(edit, parent, left, options, results)?;
-        return conditions(edit, parent, right, options, results);
+        features(edit, parent, left, options, results)?;
+        return features(edit, parent, right, options, results);
     }
     let index = results.len();
     match super::apply_item(

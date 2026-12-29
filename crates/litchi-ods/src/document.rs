@@ -15,6 +15,7 @@ mod chart;
 mod conditional;
 use crate::advanced::sheet_features::maps::Projection;
 mod drawing;
+pub use drawing::PictureBatch;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
