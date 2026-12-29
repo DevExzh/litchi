@@ -10,7 +10,7 @@ use super::dom;
 /// The Latin, East Asian and complex-script fonts of the major and minor
 /// theme fonts.
 #[derive(Default)]
-pub(super) struct ThemeFonts([[Option<String>; 3]; 2]);
+pub(crate) struct ThemeFonts([[Option<String>; 3]; 2]);
 
 fn east_asian_script(language: &str) -> Option<&'static str> {
     let language = language.to_ascii_lowercase();
@@ -53,7 +53,7 @@ fn element<'x>(part: &'x [u8], name: &str) -> Option<dom::Tree<'x>> {
 impl ThemeFonts {
     /// Reads the font scheme of the theme part `theme`, for the languages in
     /// the `w:themeFontLang` of the part `settings`.
-    pub(super) fn read(theme: &[u8], settings: Option<&[u8]>) -> Self {
+    pub(crate) fn read(theme: &[u8], settings: Option<&[u8]>) -> Self {
         let Some(theme) = element(theme, "fontScheme") else {
             return Self::default();
         };
@@ -87,13 +87,41 @@ impl ThemeFonts {
         }))
     }
 
+    /// Resolve the same slots from an already decoded DrawingML theme.
+    pub(crate) fn from_set(
+        set: &litchi_drawingml::theme::FontSet,
+        languages: [Option<&str>; 2],
+    ) -> Self {
+        let scripts = [
+            None,
+            languages[0].and_then(east_asian_script),
+            languages[1].and_then(complex_script),
+        ];
+        Self([set.major(), set.minor()].map(|face| {
+            let names = [&face.latin, &face.east_asian, &face.complex_script];
+            std::array::from_fn(|i| {
+                let value = if names[i].is_empty() {
+                    let script = scripts[i]?;
+                    &face
+                        .scripts
+                        .iter()
+                        .find(|font| font.code.as_str() == script)?
+                        .typeface
+                } else {
+                    names[i]
+                };
+                (!value.is_empty()).then(|| value.clone())
+            })
+        }))
+    }
+
     /// Whether the document has no theme fonts, so that no slot resolves.
-    pub(super) fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.0.iter().flatten().all(Option::is_none)
     }
 
     /// The font of an `ST_Theme` slot such as `minorHAnsi`.
-    pub(super) fn font(&self, slot: &str) -> Option<&str> {
+    pub(crate) fn font(&self, slot: &str) -> Option<&str> {
         let (fonts, script) = match slot.strip_prefix("major") {
             Some(script) => (&self.0[0], script),
             None => (&self.0[1], slot.strip_prefix("minor")?),

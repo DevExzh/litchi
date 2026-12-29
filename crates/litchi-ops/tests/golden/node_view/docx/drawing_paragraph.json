@@ -11,7 +11,17 @@
     "styleName": "Normal (Web)",
     "align": "justify",
     "spaceAfter": "12pt",
-    "spaceAfterAuto": false
+    "spaceAfterAuto": false,
+    "effective.size": "12pt",
+    "effective.size.src": "/styles/a",
+    "effective.font.ascii": "Times New Roman",
+    "effective.font.ascii.src": "/docDefaults",
+    "effective.font.eastAsia": "Times New Roman",
+    "effective.font.eastAsia.src": "/docDefaults",
+    "effective.font.hAnsi": "Times New Roman",
+    "effective.font.hAnsi.src": "/docDefaults",
+    "effective.font.cs": "Times New Roman",
+    "effective.font.cs.src": "/docDefaults"
   },
   "children": [
     {

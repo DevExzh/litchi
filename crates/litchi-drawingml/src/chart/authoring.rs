@@ -57,6 +57,8 @@ use crate::color::{Argb, Rgb};
 use crate::line::PresetDash;
 use crate::{Error, Result};
 
+mod layout;
+pub use layout::Layouts;
 mod names;
 mod read;
 mod workbook;
@@ -520,6 +522,7 @@ pub struct Spec {
     series_references: Vec<(usize, String, Option<String>)>,
     /// The cells that series take their names from.
     name_cells: names::Cells,
+    layouts: Option<Box<Layouts>>,
 }
 
 const CHART_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
@@ -570,6 +573,7 @@ impl Spec {
             categories: Vec::new(),
             series: Vec::new(),
             legend: Some(LegendPosition::Bottom),
+            layouts: None,
             category_axis_title: None,
             value_axis_title: None,
             binding: Binding::Literal,
@@ -1851,6 +1855,7 @@ impl Spec {
         chart.legend = self.legend.map(|position| {
             Legend::new(position).with_overlay(self.appearance.legend_overlay.unwrap_or(false))
         });
+        self.apply_layouts(&mut chart);
         chart.language = Some("en-US".into());
         chart.rounded_corners = false;
         if let Some((rot_x, rot_y, perspective)) = self.appearance.view_3d {
