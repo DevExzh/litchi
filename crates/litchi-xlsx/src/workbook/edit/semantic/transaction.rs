@@ -7026,6 +7026,7 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::TableFormulaReference(_)
         | Error::InternalLink { .. }
         | Error::TableTotalOccupied { .. }
+        | Error::GridDependency { .. }
         | Error::UnreadableFormulas { .. } => JoinNormalization::Other,
     }
 }

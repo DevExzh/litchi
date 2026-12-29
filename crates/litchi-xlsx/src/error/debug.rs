@@ -71,6 +71,7 @@ debug_variants!(
         EncryptionPolicy { operation, source },
         TableTotalOccupied { address, key },
         PivotField { key, name, reason },
+        GridDependency { part, reason },
         InternalLink { part, target },
         Limit {
             kind,

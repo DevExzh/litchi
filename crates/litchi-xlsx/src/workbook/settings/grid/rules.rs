@@ -26,12 +26,27 @@ impl Origins {
         };
     }
 
-    pub(super) fn offsets(self, after: Self) -> Offsets {
+    // A moving strip can overtake the other strips. Find the bounding
+    // corner in the new grid first, then map it back to the original.
+    pub(super) fn rebase(&mut self, shift: Shift<'_>) {
+        let Some(first) = &mut self.first else { return };
+        for (r, c) in [first, &mut self.corner] {
+            if shift.inside(*r as u32, *c as u32, *r as u32, *c as u32) {
+                let axis = if shift.rows { r } else { c };
+                if *axis >= shift.at as i32 {
+                    *axis += shift.count as i32;
+                }
+            }
+        }
+    }
+
+    pub(super) fn offsets(self, after: Self) -> Offsets<'static> {
         let difference = |a: Cell, b: Cell| (b.0 - a.0, b.1 - a.1);
         match (self.first, after.first) {
             (Some(a), Some(b)) => Offsets {
                 corner: difference(self.corner, after.corner),
                 first: difference(a, b),
+                ..Offsets::default()
             },
             _ => Offsets::default(),
         }
@@ -39,9 +54,51 @@ impl Origins {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Offsets {
+pub(super) struct Offsets<'a> {
+    pub rule: Option<&'a Coverage>,
     pub corner: Cell,
     pub first: Cell,
+    pub defined: bool,
+    pub strict: bool,
+}
+
+pub(super) struct Coverage {
+    pub before: Cell,
+    pub after: Cell,
+    pub parts: Vec<(u32, u32, u32, u32)>,
+    pub validation: bool,
+    pub stationary: bool,
+}
+
+impl Coverage {
+    fn new(old: &str, new: Option<&str>, validation: bool) -> GridResult<Self> {
+        let mut before = Origins::default();
+        let mut after = Origins::default();
+        let mut parts = Vec::new();
+        for range in old.split_ascii_whitespace() {
+            let part = litchi_sheet::formula::text::parse_range(range).ok_or(INVALID)?;
+            before.include(part.0, part.1);
+            parts.push(part);
+        }
+        for range in new.unwrap_or_default().split_ascii_whitespace() {
+            let (r, c, ..) = litchi_sheet::formula::text::parse_range(range).ok_or(INVALID)?;
+            after.include(r, c);
+        }
+        if parts.is_empty() {
+            return Err("missing rule range");
+        }
+        Ok(Self {
+            before: before.corner,
+            after: if new.is_some() {
+                after.corner
+            } else {
+                before.corner
+            },
+            stationary: new.is_none(),
+            parts,
+            validation,
+        })
+    }
 }
 
 pub(super) struct Rule {
@@ -62,10 +119,48 @@ impl Rule {
         edits: &mut Edits,
     ) -> GridResult<bool> {
         let area = xml.get(self.area.clone()).ok_or(INVALID)?;
+        // Other sheets keep every cell of the original rule, even at
+        // coordinates that would be removed on the edited sheet.
+        if change.is_none() {
+            if !self
+                .formulas
+                .iter()
+                .any(|r| xml[r.clone()].contains(['!', '&']))
+            {
+                return Ok(true);
+            }
+            if !shift.live.is_empty() {
+                return Err("worksheet metadata needs individual shifts");
+            }
+            let coverage = Coverage::new(area, None, self.validation)?;
+            let step = [(
+                shift,
+                Offsets {
+                    rule: Some(&coverage),
+                    ..Offsets::default()
+                },
+            )];
+            for range in self.formulas {
+                edits.formula(xml, range, &step, sheet, Some(false))?;
+            }
+            return Ok(true);
+        }
         if area.trim().is_empty() {
             return Err("missing rule range");
         }
+        let strips;
+        let area = if shift.band.is_some() {
+            strips = shift.split(area, true)?;
+            &strips
+        } else {
+            area
+        };
         let (new, delta) = shift.ranges(area, RangeKind::Reference)?;
+        let coverage = if shift.band.is_some() && !self.formulas.is_empty() && !new.is_empty() {
+            Some(Coverage::new(area, Some(&new), self.validation)?)
+        } else {
+            None
+        };
         let mut steps = Vec::new();
         // A previous cut may remove a reference before the anchor moves.
         // Check intermediate validation origins even if the last cut drops
@@ -91,9 +186,15 @@ impl Rule {
                 steps.push((step, offset));
             }
         } else if !new.is_empty() {
-            steps.push((shift, delta));
+            steps.push((
+                shift,
+                Offsets {
+                    rule: coverage.as_ref(),
+                    ..delta
+                },
+            ));
         }
-        if !self.validation {
+        if !self.validation || shift.band.is_some() {
             for (_, offset) in &mut steps {
                 offset.first = offset.corner;
             }

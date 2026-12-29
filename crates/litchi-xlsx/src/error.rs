@@ -297,6 +297,14 @@ pub enum Error {
     /// A structural edit would leave a formula on another sheet stale.
     #[error("{0} has a formula referencing the edited sheet")]
     TableFormulaReference(String),
+    /// A part contains a reference that cannot safely follow a cell shift.
+    #[error("{reason} in {part}")]
+    GridDependency {
+        /// Package part carrying the dependency.
+        part: String,
+        /// Why the shift cannot proceed.
+        reason: &'static str,
+    },
     /// A structural edit would leave the target of a hyperlink stale.
     #[error("cannot shift the target of the internal link {target:?} in {part}")]
     InternalLink { part: String, target: String },
