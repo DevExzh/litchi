@@ -10,7 +10,8 @@ use super::dom::Node;
 use super::props::{self, enabled};
 use super::{Aspect, Reader};
 use crate::compose::{
-    CellMargins, CellVerticalAlign, Row, Shading, ShadingPattern, Style, TableBorders, TableProps,
+    CellMargins, CellVerticalAlign, Row, Shading, ShadingPattern, Style, TableAlignment,
+    TableBorders, TableProps,
 };
 use regions::{Bands, Look, ORDER};
 
@@ -160,7 +161,7 @@ struct Definition {
 
 #[derive(Default)]
 pub(super) struct Styles {
-    pub(super) default: Option<usize>,
+    default: Option<usize>,
     entries: Vec<Option<Box<Definition>>>,
 }
 
@@ -222,6 +223,57 @@ impl Styles {
 }
 
 impl Reader<'_, '_> {
+    /// Row exceptions replace table defaults. The output formats use one
+    /// alignment and spacing for the table, so report only actual differences.
+    pub(super) fn check_row_layout(
+        &self,
+        row: Node<'_>,
+        table: &TableProps,
+        cached: &mut Option<(TableAlignment, i32)>,
+    ) {
+        let tr = row.child("trPr");
+        let exceptions = row.child("tblPrEx");
+        let property = |name| {
+            tr.and_then(|n| n.child(name))
+                .or_else(|| exceptions?.child(name))
+        };
+        let alignment = property("jc");
+        let spacing = property("tblCellSpacing");
+        if alignment.is_none() && spacing.is_none() {
+            return;
+        }
+        let (base, gap) = *cached.get_or_insert_with(|| {
+            let mut align = table.alignment;
+            let mut space = table.cell_spacing;
+            let mut style = table.style.or(self.table_styles.default);
+            for _ in 0..64 {
+                let Some(parent) = style.and_then(|i| self.model.styles.get(i)) else {
+                    break;
+                };
+                if let Some(t) = &parent.table {
+                    align = align.or(t.alignment);
+                    space = space.or(t.cell_spacing);
+                }
+                style = parent.based_on;
+            }
+            (align.unwrap_or(TableAlignment::Left), space.unwrap_or(0))
+        });
+        if let Some(a) = alignment {
+            let value = match a.attr("val") {
+                Some("center") => Some(TableAlignment::Center),
+                Some("left" | "start") => Some(TableAlignment::Left),
+                Some("right" | "end") => Some(TableAlignment::Right),
+                _ => None,
+            };
+            if value != Some(base) {
+                self.ids.unread.note(Aspect::Tables, "row alignment");
+            }
+        }
+        if spacing.is_some() && props::twips_width(spacing) != Some(gap) {
+            self.ids.unread.note(Aspect::Tables, "row cell spacing");
+        }
+    }
+
     pub(super) fn apply_table_style(
         &mut self,
         properties: Option<Node<'_>>,

@@ -24,7 +24,7 @@ use crate::compose::model::{
     HeaderFooterSet, HorizontalFrom, ImageData, Inline, LevelAlignment, LevelSuffix, LevelText,
     ListDefinition, ListInstance, ListKind, ListLevel, Note, NoteKind, NumberFormat, Paragraph,
     Picture, Protection, Revision, RevisionKind, Row, RunProps, Section, Settings, Style,
-    StyleKind, Table, TableProps, VerticalFrom, Wrap,
+    StyleKind, Table, VerticalFrom, Wrap,
 };
 use crate::compose::model::{CompositionResources, ImageKind};
 use crate::compose::notice::{Aspect, Cause, Notice, Place, Recorder, StoryKind};
@@ -865,20 +865,6 @@ impl<'p> Reader<'p, '_> {
         })
     }
 
-    /// The space between the cells of a table with these properties.
-    fn cell_spacing(&self, table: &TableProps) -> i32 {
-        let mut spacing = table.cell_spacing;
-        let mut style = table.style.or(self.table_styles.default);
-        for _ in 0..64 {
-            let Some(parent) = style.and_then(|index| self.model.styles.get(index)) else {
-                break;
-            };
-            spacing = spacing.or(parent.table.as_ref().and_then(|table| table.cell_spacing));
-            style = parent.based_on;
-        }
-        spacing.unwrap_or(0)
-    }
-
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let properties = node.child("tblPr");
         let props = props::table(properties, &self.ids);
@@ -892,13 +878,9 @@ impl<'p> Reader<'p, '_> {
             .unwrap_or_default();
         let row_nodes = row_nodes(node);
         let mut rows = Vec::with_capacity(row_nodes.len());
+        let mut layout = None;
         for &row in &row_nodes {
-            let spacing = row
-                .child("trPr")
-                .and_then(|row| props::twips_width(row.child("tblCellSpacing")));
-            if spacing.is_some_and(|own| own != self.cell_spacing(&props)) {
-                self.ids.unread.note(Aspect::Tables, "row cell spacing");
-            }
+            self.check_row_layout(row, &props, &mut layout);
             let cell_nodes = cell_nodes(row);
             let mut cells = Vec::with_capacity(cell_nodes.len());
             for cell in cell_nodes {

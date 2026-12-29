@@ -199,3 +199,23 @@ fn word_rebuilds_the_region_stamps_and_keeps_cell_fill_above_row_defaults() {
         .collect();
     assert_eq!(blue, [0x11, 0x11, 0, 0x22]);
 }
+
+#[test]
+fn row_exceptions_report_only_different_layout() {
+    for (jc, spacing, count) in [
+        ("center", 40, 0),
+        ("right", 40, 1),
+        ("center", 60, 1),
+        ("left", 0, 2),
+    ] {
+        let body = format!(
+            r#"<w:tr><w:tblPrEx><w:jc w:val="{jc}"/><w:tblCellSpacing w:w="{spacing}" w:type="dxa"/></w:tblPrEx><w:tc><w:p/></w:tc></w:tr>"#
+        );
+        let (_, lost) = table(
+            "",
+            r#"<w:jc w:val="center"/><w:tblCellSpacing w:w="40"/>"#,
+            &body,
+        );
+        assert_eq!(lost.len(), count, "{jc} {spacing} {lost:?}");
+    }
+}
