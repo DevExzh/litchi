@@ -442,3 +442,36 @@ fn stored_conditional_format_edits_replay_both_directions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn equal_picture_payloads_keep_the_requested_member() -> Result<()> {
+    use litchi_ods::{advanced::sheet_features::DrawingSpec, document::PictureBatch};
+    let source = Package::new()?;
+    let mut batch = PictureBatch::default();
+    let png = include_bytes!("../../../test-data/equations/x-squared.png");
+    for (i, path) in ["Pictures/a.png", "Pictures/b.png", "Pictures/a.png"]
+        .into_iter()
+        .enumerate()
+    {
+        let spec = DrawingSpec {
+            name: format!("Photo{i}"),
+            description: None,
+            title: None,
+            frame: [0., 0., 1., 1.],
+            end_cell: None,
+            geometry: None,
+            text: None,
+            fill: None,
+            line: None,
+            image: Some(path.to_owned()),
+        };
+        let image = Resource::new(path, "image/png", png.as_slice())?;
+        batch.push(&source, spec, Default::default(), image)?;
+    }
+    let mut edit = source.edit()?;
+    let _paths = edit.add_sheet_pictures("Sheet1", batch)?;
+    let book = edit.commit()?.package().workbook()?;
+    assert_eq!(book.content_xml().matches("Pictures/a.png").count(), 2);
+    assert_eq!(book.content_xml().matches("Pictures/b.png").count(), 1);
+    Ok(())
+}
