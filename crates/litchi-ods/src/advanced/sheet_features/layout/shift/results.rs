@@ -30,10 +30,11 @@ struct Formula {
     text: String,
 }
 
-// Three-argument LOOKUP can read past the result vector. Only direct
-// ranges of matching shape prove that the written bounds suffice.
+// LOOKUP can read past its result vector. SUMIF and AVERAGEIF always
+// use the shape of their first range starting at the third range's origin.
 #[derive(Default)]
 struct Lookup {
+    conditional: bool,
     argument: usize,
     search: Option<[u32; 2]>,
     result: Option<[u32; 2]>,
@@ -457,7 +458,14 @@ impl Results {
                 {
                     let function = token.to_ascii_uppercase();
                     let short_name = function.rsplit('.').next();
-                    lookup = (short_name == Some("LOOKUP")).then(Lookup::default);
+                    lookup = match short_name {
+                        Some("LOOKUP") => Some(Lookup::default()),
+                        Some("SUMIF" | "AVERAGEIF") => Some(Lookup {
+                            conditional: true,
+                            ..Lookup::default()
+                        }),
+                        _ => None,
+                    };
                     formula_text = matches!(function.as_str(), "FORMULA" | "FORMULATEXT");
                     call = sensitivity(&function, rows);
                     if change.rows().is_none() {
@@ -501,12 +509,7 @@ impl Results {
                             pending.push(index);
                         }
                     }
-                    // SUMIF and AVERAGEIF project the criteria rectangle from
-                    // the first cell of their third argument. Like OFFSET,
-                    // they can read outside every explicit reference.
-                    if matches!(call, Offset | Indirect)
-                        || matches!(short_name, Some("SUMIF" | "AVERAGEIF"))
-                    {
+                    if matches!(call, Offset | Indirect) {
                         if self.moved {
                             pending.push(index);
                             break;
@@ -594,7 +597,7 @@ impl Results {
                 {
                     dynamic.push(index);
                 }
-                let Some((area, last)) = self.area(f.at.sheet, addr) else {
+                let Some((mut area, last)) = self.area(f.at.sheet, addr) else {
                     // An unresolved operand may read any shifted cell.
                     pending.push(index);
                     break;
@@ -604,10 +607,17 @@ impl Results {
                     && let Some((_, _, Some(lookup))) = stack.last_mut()
                 {
                     let shape = [0, 1].map(|i| area.hi[i] - area.lo[i]);
-                    match lookup.argument {
-                        1 => lookup.search = Some(shape),
-                        2 => lookup.result = Some(shape),
-                        _ => {},
+                    if lookup.argument == usize::from(!lookup.conditional) {
+                        lookup.search = Some(shape);
+                    } else if lookup.argument == 2 {
+                        lookup.result = Some(shape);
+                        if lookup.conditional
+                            && change.rows().is_none()
+                            && let Some(size) = lookup.search
+                        {
+                            area.hi = [0, 1].map(|d| area.lo[d] + size[d]);
+                            lookup.result = Some(size);
+                        }
                     }
                 }
                 // Only a direct range argument can inherit its function's

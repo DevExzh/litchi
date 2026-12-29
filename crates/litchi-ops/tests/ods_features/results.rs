@@ -805,3 +805,47 @@ fn an_external_reference_does_not_read_the_local_grid() {
         assert_eq!(cache(edited.file(), "/Refs/C1").is_none(), at == "/Data/A1");
     }
 }
+
+#[test]
+fn conditional_sums_read_the_projected_rectangle_only() {
+    for function in ["SUMIF", "AVERAGEIF"] {
+        let sum = function == "SUMIF";
+        let total = if sum { 50 } else { 25 };
+        let refs = format!(
+            "<table:table-row>{}</table:table-row>",
+            [
+                cell(
+                    &format!("{function}([Data.A1:.A3];&quot;&gt;1&quot;;[Data.B1:.B3])"),
+                    total
+                ),
+                cell(
+                    &format!("{function}([Data.A1:.A3];&quot;&gt;1&quot;;[Data.B1])"),
+                    total
+                ),
+                cell(
+                    &format!("{function}([Data.A1:.A3];&quot;&gt;1&quot;;[Data.B1:.B6])"),
+                    total
+                ),
+                cell("[.B1]*2", total * 2),
+                cell(
+                    &format!("{function}([Data.A1:.A3];&quot;&gt;0&quot;)"),
+                    if sum { 6 } else { 2 }
+                ),
+            ]
+            .concat()
+        );
+        let file = sheet(&refs, "");
+        for at in ["/Refs/G1", "/Data/B5", "/Data/B3", "/Data/A2"] {
+            let edited = file.apply(set(at, "value", 99)).must();
+            for col in 'A'..='E' {
+                let hit = at == "/Data/A2" || at == "/Data/B3" && col != 'E';
+                let path = format!("/Refs/{col}1");
+                assert_eq!(
+                    cache(edited.file(), &path),
+                    if hit { None } else { cache(&file, &path) },
+                    "{function} {at} {path}"
+                );
+            }
+        }
+    }
+}
