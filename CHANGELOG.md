@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPTX users can add, edit, remove and replay slide zooms in drawing order, and query slide, section and summary zooms. Changing a zoom’s target replaces the old slide preview with a neutral tile and preserves custom covers.
 - DOCX, PPTX, XLSX and XLSB charts support manual plot, title and legend placement. XLSX dumps replay reproducible layouts with inline data.
 - DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
 - PPTX slides report transition speed, duration and Morph mode. Custom animation paths also appear under `d` and keep their original spelling when reapplied.
@@ -30,6 +31,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Pages, Numbers and Keynote report damaged package members through `validate` and `view issues`. Matching assignments preserve package bytes, including Numbers values after type conversion. Cell comments clear independently and JSON views warn once when omitting unreadable chart font sizes.
 - The CLI can add, edit and remove Office Math in PPTX slides and shapes. The optional `equation` feature also enables embedded equation objects and editing in XLSX, DOC, PPT and XLS.
 - DOCX users can use the native paths from `query revision` in `get`, `set` and batches, and accept or reject every change matching an author, type or ID even when IDs repeat.
+- DOCX review keeps final paragraphs, preserves range markers and the following paragraph’s formatting on joins, handles nested deletions, and keeps text before a whole-paragraph move in place.
 - DOCX dumps can replay first, even and default headers and footers, anchored notes and comments, pictures, embedded Office files, shapes, fields, bookmarks, controls and links. They report skipped content with counts and locations.
 - DOCX dumps preserve smart tags, nested tables and tracked changes, including deleted text, moves, formatting history, authors and dates.
 - XLSX dumps replay row and column bands, merges, notes, frozen panes, margins, print titles, page breaks, sheet protection, and supported filters, named ranges and validations. For external formulas, dumps warn and keep cached values when available. Best-effort batches accept long runs of plain cells.
@@ -953,6 +955,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - DOCX conversions to DOC, RTF and ODT preserve table styles’ cell shading, borders, margins, vertical alignment, bold, italics, text colour and font size.
+- Shifting XLS cells, rows or columns now marks affected lookups, dynamic references, implicit intersections and their dependents for recalculation across sheets. This includes cells beyond the written result range of `SUMIF`, `AVERAGEIF` and `LOOKUP`. Unrelated `OFFSET` formulas keep their stored results.
 - On PPTX slides with equations, embedded objects, zooms, 3D models or ink, you can now add, format, move, group and remove other drawings without changing those objects.
 - DOC text, searches and Markdown omit tracked deletions. Revision queries list changes across all stories. Nearby edits in the body, headers, footers and notes preserve deleted text. Conversion reports flag omitted text box deletions. Dumps flag omitted history and preserve fully cleared cell borders. DOC table and cell borders now default to 1.5 pt for `thick`.
 - ODF formulas open when the body of a MathML `lambda` is an interval with two endpoints.

@@ -47,6 +47,133 @@ fn stale() -> Error {
     }
 }
 
+// The low seven bytes identify the column, row and sheet (at most
+// 32 bits for a sheet index in a BIFF stream). For results without
+// String records use the high byte for a marker, the calculation bit
+// and the number of low zero bytes omitted from the little-endian value.
+// A zero high byte keeps the original layout, including old patches.
+fn save(out: &mut Vec<u8>, key: u64, value: &[u8], string: &[u8]) {
+    let mut header = key.to_le_bytes();
+    let flag = value[8] & 1;
+    if string.is_empty() {
+        let zeros = value[..8].iter().take_while(|&&n| n == 0).count();
+        header[7] = 0x80 | (zeros as u8) << 1 | flag;
+        out.extend_from_slice(&header);
+        out.extend_from_slice(&value[zeros..8]);
+    } else {
+        out.extend_from_slice(&header);
+        out.extend_from_slice(&(string.len() as u32).to_le_bytes());
+        out.extend_from_slice(&value[..8]);
+        out.push(flag);
+        out.extend_from_slice(string);
+    }
+}
+
+fn restore_value(input: &mut &[u8]) -> Result<Vec<u8>> {
+    let (header, rest) = input.split_at_checked(8).ok_or_else(stale)?;
+    let tag = header[7];
+    if tag == 0 {
+        let len = binary::read_u32_le_at(rest, 0)? as usize;
+        let (value, remaining) = rest[4..]
+            .split_at_checked(9usize.saturating_add(len))
+            .ok_or_else(stale)?;
+        *input = remaining;
+        return Ok(value.to_vec());
+    }
+    if !(0x80..=0x91).contains(&tag) {
+        return Err(stale());
+    }
+    let zeros = usize::from((tag & 0x7f) >> 1);
+    let (bytes, remaining) = rest.split_at_checked(8 - zeros).ok_or_else(stale)?;
+    *input = remaining;
+    let mut value = vec![0; 9];
+    value[zeros..8].copy_from_slice(bytes);
+    value[8] = tag & 1;
+    Ok(value)
+}
+
+// Observe the original tokens during coordinate certification, before
+// 3-D references are rewritten. Only group templates need a separate scan.
+pub(in crate::cell_values::structural) struct Scan {
+    results: results::Results,
+    band: Band,
+    depth: usize,
+}
+
+impl Scan {
+    pub(in crate::cell_values::structural) fn new(
+        bounds: &[BoundSheet],
+        tab: usize,
+        shift: AxisShift,
+    ) -> Self {
+        let (start, count, insert, _) = rules::axis(shift);
+        let end = start.saturating_add(count - 1);
+        let vertical = matches!(shift, AxisShift::Rows { .. });
+        let area = if vertical {
+            Area::new(start, 0, end, 255)
+        } else {
+            Area::new(0, start, u16::MAX, end)
+        };
+        let band = Band {
+            area,
+            vertical,
+            insert,
+        };
+        Self {
+            results: results::Results::for_axis(bounds, tab),
+            band,
+            depth: 0,
+        }
+    }
+
+    pub(in crate::cell_values::structural) fn begin(
+        &mut self,
+        i: usize,
+        rec: &RawRecord,
+        p: &[u8],
+        xti: &ExternSheets,
+    ) -> Result<()> {
+        match rec.kind {
+            0x0809 => self.depth += 1,
+            0x000a => self.depth = self.depth.saturating_sub(1),
+            _ => {},
+        }
+        if self.depth == 1 {
+            self.results.begin(i, rec, p)?;
+            if matches!(rec.kind, ARRAY | SHARED_FORMULA) {
+                let at = if rec.kind == ARRAY { 14 } else { 10 };
+                let len = usize::from(binary::read_u16_le_at(p, at - 2)?);
+                if let Some(tokens) = p.get(at..at + len) {
+                    self.results.scan(tokens, xti, self.band);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::cell_values::structural) fn anchor(&mut self, row: u16, col: u16) {
+        if self.depth == 1 {
+            self.results.anchor(row, col);
+        }
+    }
+
+    pub(in crate::cell_values::structural) fn references(
+        &mut self,
+        tokens: &[u8],
+        xti: &ExternSheets,
+    ) -> Option<crate::formula::FormulaReferences> {
+        if self.depth != 1 {
+            return crate::formula::formula_reference_spans(tokens);
+        }
+        let formula = self.results.scan(tokens, xti, self.band)?;
+        Some(crate::formula::FormulaReferences {
+            same_sheet: formula.same,
+            three_d: formula.three,
+            indirect: formula.indirect,
+        })
+    }
+}
+
 impl Caches {
     pub(in crate::cell_values::structural) fn write(
         &self,
@@ -62,8 +189,8 @@ impl Caches {
 
     pub(in crate::cell_values::structural) fn prepare(
         source: &Snapshot,
-        tab: usize,
-        shift: AxisShift,
+        scan: Scan,
+        sheet: usize,
         restore: Option<&PatchOperation>,
         records: &[RawRecord],
         bounds: &[BoundSheet],
@@ -72,66 +199,27 @@ impl Caches {
         if let Some(field) = restore.and_then(|op| op.preconditions.get("formula_results")) {
             plan.forward = record_group::decode_patch(field)?;
         }
-        if plan.forward.is_empty() && !records.iter().any(|r| r.kind == FORMULA) {
+        let Scan {
+            mut results, band, ..
+        } = scan;
+        let target = &source.inner.sheets[sheet];
+        let tab = target.workbook_index;
+        results.cells_moved = if band.vertical {
+            target.any_rows(band.area.first_row, u16::MAX)
+        } else {
+            target.any_columns(band.area.first_column as u8, u8::MAX)
+        };
+        let invalid = results.affected(band);
+        if plan.forward.is_empty() && invalid.is_empty() {
             return Ok(plan);
         }
-        let (start, count, insert, _) = rules::axis(shift);
-        let end = start.saturating_add(count - 1);
-        let vertical = matches!(shift, AxisShift::Rows { .. });
-        let area = if vertical {
-            Area::new(start, 0, end, 255)
-        } else {
-            Area::new(0, start, u16::MAX, end)
-        };
-        let band = Band {
-            area,
-            vertical,
-            insert,
-        };
+        // A translated range may now look pinned. Its edge history
+        // restores both endpoints, so it has no result to restore.
+        let restoring_edges = restore.is_some_and(|op| {
+            op.preconditions.contains_key("sheet_edges")
+                || op.preconditions.contains_key("workbook_edges")
+        });
         let bytes = &source.inner.workbook_stream;
-        let xti = extern_sheets(bytes, records)?;
-        let mut results = results::Results::for_axis(bounds);
-        let mut depth = 0usize;
-        for (i, rec) in records.iter().enumerate() {
-            match rec.kind {
-                0x0809 => depth += 1,
-                0x000a => depth = depth.saturating_sub(1),
-                _ => {},
-            }
-            if depth != 1 {
-                continue;
-            }
-            let p = &bytes[rec.start + 4..rec.end];
-            results.begin(i, rec, p)?;
-            let tokens = match rec.kind {
-                FORMULA => {
-                    let tokens = formula_tokens(p)?;
-                    if let Some((row, col)) = formula_anchor(tokens) {
-                        results.anchor(row, col);
-                        continue;
-                    }
-                    tokens
-                },
-                LBL | ARRAY | SHARED_FORMULA => {
-                    let (at, len) = match rec.kind {
-                        LBL if p.len() >= 15 => {
-                            (15 + usize::from(p[3]) * usize::from(1 + (p[14] & 1)), 4)
-                        },
-                        LBL => continue,
-                        ARRAY => (14, 12),
-                        _ => (10, 8),
-                    };
-                    let Some(tokens) = p.get(at..at + usize::from(binary::read_u16_le_at(p, len)?))
-                    else {
-                        continue;
-                    };
-                    tokens
-                },
-                _ => continue,
-            };
-            // Coordinate certification owns refusals for unsupported formulas.
-            results.scan(tokens, rec.kind, &xti, band, tab);
-        }
         let sheets: BTreeMap<_, _> = source
             .inner
             .sheets
@@ -147,7 +235,7 @@ impl Caches {
         // Rebuilding a row block can reorder a producer's Formula records.
         // Serialize in address order, which a whole-line shift preserves.
         let mut affected = Vec::new();
-        for i in results.affected(band) {
+        for i in invalid {
             let rec = &records[i];
             let p = &bytes[rec.start + 4..rec.end];
             let cell = parse_reference(p, FORMULA)?;
@@ -160,47 +248,36 @@ impl Caches {
             }) else {
                 continue;
             };
-            affected.push((sheet, cell, index, point, to, i));
+            // A preceding edit in a batch may already have invalidated
+            // this result. No cache needs saving or ordering in that case.
+            let empty = p[6..14] == results::empty() && p[14] & 1 != 0;
+            if !plan.forward.is_empty() || !empty {
+                affected.push((sheet, cell, index, point, to, i, empty));
+            }
         }
         affected.sort_unstable_by_key(|&(sheet, cell, ..)| (sheet, cell));
         let mut input = plan.forward.as_slice();
-        for (sheet, cell, index, point, to, i) in affected {
+        for (sheet, cell, index, point, to, i, empty) in affected {
             let rec = &records[i];
             let p = &bytes[rec.start + 4..rec.end];
             let key = |a: Area| {
                 ((index as u64) << 24) | (u64::from(a.first_row) << 8) | u64::from(a.first_column)
             };
-            // Already empty and flagged results need no undo bytes. On
-            // replay only entries explicitly saved for this cell are restored.
-            if p[6..14] == results::empty()
-                && p[14] & 1 != 0
-                && !input.starts_with(&key(point).to_le_bytes())
-            {
+            let saved = input.starts_with(&key(point).to_le_bytes()[..7]);
+            if !saved && (empty || restoring_edges) {
                 continue;
             }
             let value = if plan.forward.is_empty() {
                 let string = results::string_records(records, i).map_or(&[][..], |r| &bytes[r]);
-                plan.inverse.extend_from_slice(&key(to).to_le_bytes());
-                plan.inverse
-                    .extend_from_slice(&(string.len() as u32).to_le_bytes());
-                plan.inverse.extend_from_slice(&p[6..14]);
-                plan.inverse.push(p[14] & 1);
-                plan.inverse.extend_from_slice(string);
-                let mut empty = results::empty().to_vec();
-                empty.push(1);
-                empty
+                save(&mut plan.inverse, key(to), &p[6..15], string);
+                let mut value = results::empty().to_vec();
+                value.push(1);
+                value
             } else {
-                let (header, rest) = input.split_at_checked(12).ok_or_else(stale)?;
-                if header[..8] != key(point).to_le_bytes()
-                    || p[6..14] != results::empty()
-                    || p[14] & 1 == 0
-                {
+                if !saved || !empty {
                     return Err(stale());
                 }
-                let len = binary::read_u32_le_at(header, 8)? as usize;
-                let (value, remaining) = rest.split_at_checked(9 + len).ok_or_else(stale)?;
-                input = remaining;
-                value.to_vec()
+                restore_value(&mut input)?
             };
             plan.entries.insert((sheet, cell), value);
         }
@@ -263,4 +340,24 @@ pub(in crate::cell_values::structural) fn apply(
         return Err(stale());
     }
     Ok(())
+}
+
+#[test]
+fn compact_and_legacy_results_replay_together() {
+    let old = [0; 21];
+    let mut bytes = old.to_vec();
+    for (n, bits) in [0, 4f64.to_bits(), u64::MAX].into_iter().enumerate() {
+        let mut value = bits.to_le_bytes().to_vec();
+        value.push(1);
+        save(&mut bytes, n as u64, &value, &[]);
+    }
+    assert!(bytes.len() < 21 + 3 * 16);
+    let mut input = bytes.as_slice();
+    assert_eq!(restore_value(&mut input).unwrap(), [0; 9]);
+    for bits in [0, 4f64.to_bits(), u64::MAX] {
+        let restored = restore_value(&mut input).unwrap();
+        assert_eq!(restored[..8], bits.to_le_bytes());
+        assert_eq!(restored[8], 1);
+    }
+    assert!(input.is_empty());
 }
