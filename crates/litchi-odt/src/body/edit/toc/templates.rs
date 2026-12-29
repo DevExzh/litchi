@@ -7,28 +7,24 @@ fn tab(body: Body<'_>, leader: Option<char>) -> String {
     let s = p.prefix(Ns::Style);
     let t = p.prefix(Ns::Text);
     let mut tag = format!("<{t}:index-entry-tab-stop {s}:type=\"right\"/>");
+    super::super::layout::bind(&mut tag, p, &[Ns::Style]);
     set_leader(body, &mut tag, leader);
     tag
 }
 
 fn set_leader(body: Body<'_>, tag: &mut String, leader: Option<char>) {
     let p = body.prefixes();
-    if !p.is_bound(Ns::Style) && !tag.contains("xmlns:style=") {
-        tag.insert_str(
-            1 + xml::tag_name(tag).len(),
-            &format!(" xmlns:style=\"{}\"", Ns::Style.uri()),
-        );
-    }
     let value = leader.map(|c| c.to_string());
     let old = xml::attribute(tag, p, Ns::Style, "leader-char");
     if old.as_deref().filter(|s| *s != " ") != value.as_deref() {
+        super::super::layout::bind(tag, p, &[Ns::Style]);
         apply_attribute(tag, p, Ns::Style, "leader-char", value.as_deref());
     }
 }
 
-fn append(body: Body<'_>, update: &ContentsUpdate, out: &mut String) {
+fn append(body: Body<'_>, update: &ContentsUpdate, out: &mut String, defaults: bool) {
     let t = body.prefixes().prefix(Ns::Text);
-    let link = update.hyperlinks.unwrap_or(true);
+    let link = update.hyperlinks.unwrap_or(defaults);
     let mut tokens = String::new();
     if link {
         tokens.push_str(&format!("<{t}:index-entry-link-start/>"));
@@ -37,7 +33,7 @@ fn append(body: Body<'_>, update: &ContentsUpdate, out: &mut String) {
         "<{t}:index-entry-chapter/><{t}:index-entry-text/>"
     ));
     tokens.push_str(&tab(body, update.leader.unwrap_or(Some('.'))));
-    if update.page_numbers.unwrap_or(true) {
+    if update.page_numbers.unwrap_or(defaults) {
         tokens.push_str(&format!("<{t}:index-entry-page-number/>"));
     }
     if link {
@@ -61,7 +57,7 @@ pub(super) fn new_source(body: Body<'_>, update: &ContentsUpdate, out: &mut Stri
         "<{t}:table-of-content-source {t}:outline-level=\"{depth}\" {t}:use-index-marks=\"false\">"
     ));
     out.push_str(&title(t, update.title.as_deref().unwrap_or_default()));
-    append(body, update, out);
+    append(body, update, out, true);
     out.push_str(&format!("</{t}:table-of-content-source>"));
 }
 
@@ -101,6 +97,7 @@ fn tokens(body: Body<'_>, inner: &str, update: &ContentsUpdate) -> Result<String
                 tabbed = true;
                 if let Some(leader) = update.leader {
                     let mut tag = split(child).0.to_owned();
+                    super::super::layout::bind(&mut tag, p, &[Ns::Style]);
                     set_leader(body, &mut tag, leader);
                     out.push_str(&tag);
                     out.push_str(&child[split(child).0.len()..]);
@@ -163,6 +160,9 @@ pub(super) fn edit(body: Body<'_>, source: &str, update: &ContentsUpdate) -> Res
         {
             titled = true;
             if xml::unescape(content.trim()) != *value {
+                if content.contains('<') {
+                    return Err(super::entries::unsupported());
+                }
                 let mut escaped = String::new();
                 xml::escape_into(&mut escaped, value);
                 out.push_str(&wrap(open, &escaped));
@@ -180,7 +180,7 @@ pub(super) fn edit(body: Body<'_>, source: &str, update: &ContentsUpdate) -> Res
             || update.page_numbers == Some(true)
             || update.leader.is_some())
     {
-        append(body, update, &mut out);
+        append(body, update, &mut out, false);
     }
     Ok(if tag == old && out == inner {
         source.to_owned()

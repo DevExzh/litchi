@@ -26,12 +26,15 @@ pub(super) fn group(out: &mut Out, first: usize) {
         }
     }
     let paragraph = ElementKind::Paragraph.as_str();
+    // Cached index entries often alternate a bare paragraph with a link.
+    // Publish the paragraphs together even when none have direct formatting.
     if out.format != FileFormat::Odt
-        || !out.items[first..].iter().any(|item| {
-            item.kind.as_deref() == Some(paragraph)
-                && item.parent.as_deref() == Some("/body")
-                && item.props.as_ref().is_some_and(|props| !props.is_empty())
-        })
+        || out.marks.contents.is_none()
+            && !out.items[first..].iter().any(|item| {
+                item.kind.as_deref() == Some(paragraph)
+                    && item.parent.as_deref() == Some("/body")
+                    && item.props.as_ref().is_some_and(|props| !props.is_empty())
+            })
     {
         return;
     }

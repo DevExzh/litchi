@@ -139,6 +139,9 @@ pub(super) fn modify(
     props: Option<&Props<'_>>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    if props.is_none() && file.body()?.has_rebound_prefixes() {
+        return Err(super::comment::rebound("toc"));
+    }
     let settings = props
         .map(|p| settings(file, p, false).map(|pair| pair.0))
         .transpose()?;
