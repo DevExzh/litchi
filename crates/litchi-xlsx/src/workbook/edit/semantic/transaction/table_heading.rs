@@ -30,6 +30,7 @@ fn formula() -> Error {
 struct Heading {
     uri: PackURI,
     table: String,
+    id: u32,
     area: Rect,
     source: Vec<String>,
     names: Vec<String>,
@@ -66,6 +67,7 @@ fn load(base: &Workbook, position: usize) -> Vec<Heading> {
             found.push(Heading {
                 uri,
                 table: table.display_name,
+                id: table.id,
                 area,
                 keys: source.iter().map(|name| key(name)).collect(),
                 names: source.clone(),
@@ -151,6 +153,7 @@ impl Headings {
             for heading in self.on(base, position) {
                 columns.push(
                     heading.uri.as_str(),
+                    heading.id,
                     position,
                     &heading.table,
                     heading.area,

@@ -55,23 +55,7 @@ pub fn is_equation_prog_id(prog_id: &str) -> bool {
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Equation.DSMT"))
 }
 
-/// Whether `prog_id` can name a program: at most 39 letters, digits, `.`,
-/// `_` and `-`, not starting with a digit.
-///
-/// ```
-/// use litchi_docx::object::is_prog_id;
-///
-/// assert!(is_prog_id("Excel.Sheet.12"));
-/// assert!(!is_prog_id("Excel Sheet"));
-/// ```
-#[must_use]
-pub fn is_prog_id(prog_id: &str) -> bool {
-    (1..=39).contains(&prog_id.len())
-        && !prog_id.starts_with(|c: char| c.is_ascii_digit())
-        && prog_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-}
+pub use litchi_ooxml_common::embedded::is_prog_id;
 
 /// An OLE equation object of a paragraph, as its markup describes it.
 ///

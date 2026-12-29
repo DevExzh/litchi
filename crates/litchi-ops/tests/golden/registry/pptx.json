@@ -6590,7 +6590,7 @@
         "oleobject"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -6607,14 +6607,14 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6625,7 +6625,7 @@
             "minEmu": -27273042329600,
             "maxEmu": 27273042316900
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6636,7 +6636,7 @@
             "minEmu": -27273042329600,
             "maxEmu": 27273042316900
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6647,7 +6647,7 @@
             "minEmu": 1,
             "maxEmu": 27273042316900
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6658,7 +6658,7 @@
             "minEmu": 1,
             "maxEmu": 27273042316900
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -6685,6 +6685,82 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "objectType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "progId": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "relId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "aliases": [
+            "path"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "preview": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "oleKind": {
+          "type": "enum",
+          "values": [
+            "package",
+            "object"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "embedExt": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -10004,15 +10080,6 @@
       "code": "unsupported_capability",
       "followUp": "PPTX master and layout text-frame editing",
       "reason": "Slide shape text and rich formatting require an editable text body. Master and layout shapes support the native text replacement path."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "ole",
-      "context": "markup-compatibility",
-      "code": "unsupported_capability",
-      "followUp": "PPTX OLE frame editing across Choice and Fallback",
-      "reason": "OLE name, alt, x, y, width and height are read-only on slides whose drawing tree selects a markup-compatibility branch"
     },
     {
       "subject": "operation",

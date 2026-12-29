@@ -266,6 +266,18 @@ pub fn scan_source<'a>(
     Ok(entries)
 }
 
+/// Resolve a single embedded object or package without visiting other parts.
+/// Links, controls and relationships with fragments have no embedded payload.
+#[must_use]
+pub fn target(rels: &litchi_opc::Relationships, id: &str) -> Option<litchi_opc::PackURI> {
+    let rel = rels.get(id)?;
+    kind(rel.reltype())?;
+    if rel.is_external() || rel.target_query().is_some() || rel.target_fragment().is_some() {
+        return None;
+    }
+    rel.target_partname().ok()
+}
+
 fn kind(relationship: &str) -> Option<Kind> {
     match relationship {
         relationship_type::OLE_OBJECT | relationship_type::STRICT_OLE_OBJECT => Some(Kind::Object),
