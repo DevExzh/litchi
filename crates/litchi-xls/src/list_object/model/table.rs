@@ -250,3 +250,58 @@ impl ListObject {
         self.source_metadata.as_ref()
     }
 }
+
+impl ListObject {
+    /// Synchronize only the columns whose cells the command edited.
+    pub(crate) fn follow_cells(
+        &self,
+        grid: &crate::Worksheet,
+        cells: &[crate::cell_values::Reference],
+    ) -> std::result::Result<Self, &'static str> {
+        use litchi_core::sheet::Cell as _;
+        use litchi_sheet::table_heading;
+        let mut updated = self.clone();
+        for &at in cells {
+            let row = at.row();
+            let col = u16::from(at.column());
+            let Some(i) = col
+                .checked_sub(self.range.first_column())
+                .map(usize::from)
+                .filter(|i| *i < self.columns.len())
+            else {
+                return Err("missing table column");
+            };
+            let cell = grid.get_cell(row.into(), col.into());
+            if self.has_header && row == self.range.first_row() {
+                if cell.is_some_and(|c| c.is_formula()) {
+                    return Err(table_heading::FORMULA);
+                }
+                let name = cell.and_then(|c| c.value().as_str()).unwrap_or("");
+                table_heading::check(name)?;
+                updated.columns[i].name = name.to_owned();
+            } else if self.has_totals && row == self.range.last_row() {
+                let column = &mut updated.columns[i];
+                column.total_string = None;
+                column.total_formula = None;
+                column.aggregation = super::ListTotalAggregation::None;
+                if let Some(c) = cell.filter(|c| c.is_formula()) {
+                    let tokens = c
+                        .formula_bytes()
+                        .ok_or("the totals formula has no stored tokens")?;
+                    column.total_formula = Some(tokens.to_vec());
+                    column.aggregation = super::ListTotalAggregation::Custom;
+                    updated.feature_version = ListObjectFeatureVersion::Feature12;
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        if updated
+            .columns
+            .iter()
+            .any(|c| !seen.insert(crate::sheet_name::key(&c.name)))
+        {
+            return Err(table_heading::DUPLICATE);
+        }
+        Ok(updated)
+    }
+}

@@ -11,6 +11,7 @@
 
 mod codec;
 mod edit;
+pub mod embedded;
 mod model;
 mod package;
 mod patch;

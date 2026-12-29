@@ -26,6 +26,7 @@ use crate::value::Scalar;
 
 mod cell_add;
 mod shift;
+pub(super) mod table_cells;
 mod typed;
 pub(super) use cell_add::add_cell;
 mod cell_format;
@@ -314,6 +315,7 @@ pub(super) fn remove_cells(
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
     let targets = resolve_removal_targets(file, target, limits)?;
+    let mut tables = table_cells::Changes::default();
     let staged = targets
         .len()
         .checked_mul(WRITE_ENTRY_OVERHEAD)
@@ -345,6 +347,7 @@ pub(super) fn remove_cells(
         .map_err(native_edit_error)?;
     for target in targets {
         if target.present {
+            tables.track(file, target.sheet, target.reference)?;
             edit.remove_cell(
                 Selector::Position(Position::new(target.sheet)),
                 target.reference,
@@ -353,7 +356,7 @@ pub(super) fn remove_cells(
         }
     }
     let native = edit.commit().map_err(native_edit_error)?;
-    finish_commit(file, native, 1, limits)
+    tables.finish(finish_commit(file, native, 1, limits)?, None, limits)
 }
 
 fn is_sheet_property(props: &Props<'_>) -> bool {
@@ -1230,7 +1233,7 @@ const MAX_FORMULA_UNITS: usize = 8_192;
 fn invalid_formula() -> Error {
     Error::new(
         Code::InvalidValue,
-        "an XLS formula requires nonempty expression text without a leading '='",
+        "an XLS formula requires a nonempty expression with at most one leading '='",
     )
     .with_format(FileFormat::Xls)
     .with_property_wire("formula")

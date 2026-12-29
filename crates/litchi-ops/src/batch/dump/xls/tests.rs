@@ -396,3 +396,41 @@ fn retrying_pictures_without_cell_runs_warns_once_per_chart_sheet() {
         1
     );
 }
+
+#[test]
+fn one_table_after_formatted_cells_needs_no_trial_replay() {
+    use super::super::trial::REPLAYS;
+    use litchi_xls::writer::formatting::ExtendedFormat;
+    let mut writer = litchi_xls::Builder::new();
+    let sheet = writer.add_worksheet("Data").unwrap();
+    let xf = writer
+        .add_cell_format(ExtendedFormat {
+            format_index: 2,
+            ..ExtendedFormat::default()
+        })
+        .unwrap();
+    for row in 1..=1600 {
+        writer
+            .write_number_with_format(sheet, row, 0, row.into(), xf)
+            .unwrap();
+    }
+    let file = crate::open_bytes(writer.build().unwrap().to_bytes().unwrap())
+        .unwrap()
+        .add(
+            "/Data",
+            crate::NewNode::wire("table").prop(Key::wire("ref"), "A1:A1601"),
+        )
+        .unwrap();
+    REPLAYS.set(0);
+    let dump = file.dump().unwrap();
+    assert_eq!(REPLAYS.get(), 0);
+    assert!(
+        dump.items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("table"))
+            || dump
+                .warnings()
+                .iter()
+                .any(|e| e.message().contains("XLS tables at the replay limit"))
+    );
+}

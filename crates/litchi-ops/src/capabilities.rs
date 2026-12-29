@@ -2288,7 +2288,7 @@ const fn xlsb_creation_gap(
 }
 
 #[cfg(feature = "xlsx")]
-static XLSX_WRITE_GAPS: [GapSpec; 16] = [
+static XLSX_WRITE_GAPS: [GapSpec; 14] = [
     crate::format::workbook::rule_formula::gap("conditionalFormatting"),
     crate::format::workbook::rule_formula::gap("dataValidation"),
     GapSpec {
@@ -2314,16 +2314,6 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Set,
-            element: ElementKind::Column,
-            context: "unit-qualified-width-input",
-        },
-        code: Code::InvalidValue,
-        follow_up: "XLSX OfficeCLI column width input conversion",
-        reason: "Column widths cannot include measurement units, so enter a number of characters.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
             element: ElementKind::Workbook,
             context: "row-column-table-targets",
         },
@@ -2345,21 +2335,11 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
         subject: Subject::Operation {
             verb: Verb::Set,
             element: ElementKind::Cell,
-            context: "officecli-input-conventions",
-        },
-        code: Code::InvalidValue,
-        follow_up: "XLSX OfficeCLI input policy",
-        reason: "A cell formula cannot start with an equals sign, so supply the expression alone.",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Set,
-            element: ElementKind::Cell,
             context: "number-format-input-repair",
         },
         code: Code::InvalidValue,
         follow_up: "XLSX explicit number-format compatibility input policy",
-        reason: "Unbalanced quotes in a number format are invalid, so close each quoted string.",
+        reason: "Litchi can restore a missing closing quote only after a simple unit suffix.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -2377,9 +2357,9 @@ static XLSX_WRITE_GAPS: [GapSpec; 16] = [
             element: ElementKind::Cell,
             context: "border-color-without-line",
         },
-        code: Code::InvalidValue,
+        code: Code::UnsupportedProperty,
         follow_up: "XLSX explicit invisible-border color authoring policy",
-        reason: "A border color needs a visible line, so set the line style before or alongside the color.",
+        reason: "Set a visible line before or alongside its border color, or warning mode will skip the color.",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3743,7 +3723,7 @@ const fn pptx_create_gap(code: Code, context: &'static str, reason: &'static str
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 14] = [
+static PPTX_WRITE_GAPS: [GapSpec; 13] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3769,16 +3749,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 14] = [
         "unrepresentable-metadata",
         "Omit content_type, last_backup and codepage because these fields have no corresponding Office XML property.",
     ),
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Shape,
-            context: "non-append-placement",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "PPTX non-append shape placement",
-        reason: "Shapes can only be appended, so add the shape at the end of the slide and then adjust its stacking order.",
-    },
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Add,

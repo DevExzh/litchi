@@ -298,6 +298,8 @@ impl SourceRef<'_> {
 struct Item {
     plan: Plan,
     property_key: Option<Box<str>>,
+    // Text can be refused independently of a script property in the same item.
+    run_text_key: [u8; 4],
     index: usize,
 }
 
@@ -598,6 +600,10 @@ impl Run {
             .saturating_add(plan.native_operations);
         let property_key = if matches!(plan.family, Family::Appearance(_)) {
             props.as_slice().first().map(|(k, _)| Box::from(k.as_str()))
+        } else if matches!(plan.family, Family::Paragraph) && plan.text.is_some() {
+            super::formatting::text_key(props)
+                .filter(|name| *name != "text")
+                .map(Box::from)
         } else if let Target::Run { paragraph, run } = plan.target {
             let active = self
                 .source
@@ -608,7 +614,15 @@ impl Run {
         } else {
             None
         };
+        let mut run_text_key = *b"text";
+        if matches!(plan.family, Family::RunText)
+            && let Some(key) = super::formatting::text_key(props)
+            && let Ok(bytes) = key.as_bytes().try_into()
+        {
+            run_text_key = bytes;
+        }
         self.items.push(Item {
+            run_text_key,
             plan,
             index,
             property_key,
@@ -667,7 +681,8 @@ fn list_keys(props: &Props<'_>) -> bool {
 }
 
 pub(crate) fn deferred_set(props: &Props<'_>) -> bool {
-    list_keys(props)
+    super::formatting::text_key(props).is_some()
+        || list_keys(props)
         || matches!(props.as_slice(),[(key,_)] if matches!(super::appearance::field(key.as_str()), Some((10|20,_))))
         || super::scripts::key(props, 0).is_some()
 }

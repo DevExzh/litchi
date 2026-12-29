@@ -1358,7 +1358,7 @@
     {
       "crate": "litchi-ops",
       "target": "microsoft_office_native",
-      "name": "native_xlsb_formula_queries_and_scalar_crud_keep_stored_caches_on_both_owners",
+      "name": "native_xlsb_edits_preserve_independent_results_and_clear_opaque_ones",
       "fixtures": [
         "excel/excel-formula-owners.xlsb"
       ],
@@ -2199,7 +2199,7 @@
     {
       "crate": "litchi-rtf",
       "target": "microsoft_office_native_visuals",
-      "name": "native_rtf_visual_snapshots_preserve_bytes_and_refuse_ordinary_run_edits",
+      "name": "native_rtf_visual_snapshots_keep_pictures_across_ordinary_run_edits",
       "fixtures": [
         "word/word-visual-objects.rtf",
         "word/word-vector-diagram.rtf"
@@ -4664,7 +4664,7 @@
     {
       "crate": "litchi-ops",
       "target": "microsoft_office_native_calc",
-      "name": "native_scalar_edits_leave_caches_distinct_from_computed_values",
+      "name": "native_scalar_edits_recompute_invalidated_results_before_and_after_reopening",
       "fixtures": [
         "excel/excel-values-formulas-chart.xls",
         "excel/excel-values-formulas-chart.xlsx",

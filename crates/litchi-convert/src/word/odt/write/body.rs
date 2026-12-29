@@ -181,7 +181,11 @@ impl Writer<'_, '_, '_> {
                         }
                         | Inline::Symbol { .. }
                         | Inline::FieldEnd(_)
-                ) || inline_props(inline).is_some_and(|p| p.revision.is_some()))
+                ) || inline_props(inline).is_some_and(|p| {
+                    // A scalar cannot contain the span that hides this part
+                    // of a link. Keep its styled cache and report the loss.
+                    p.revision.is_some() || p.hidden == Some(true) && flow.fields.in_link()
+                }))
             {
                 flow.fields.rich_result(self, out, loc)?;
             }
