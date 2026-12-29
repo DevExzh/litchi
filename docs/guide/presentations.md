@@ -130,6 +130,8 @@ LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `bor
 Add an `ole` to a slide with a local file path or a base64 `data:` URI in
 `src` (also `path`). Word, Excel and PowerPoint files keep their native
 format, including older binary files, macro-enabled files and templates.
+For a renamed Office Open XML file, the main part identifies the program
+and file type. The frame keeps the original file name unless you set `name`.
 Other files, including ZIP archives and OpenDocument files, go inside an
 OLE Package with their file name. Supply a `preview` image for the slide
 or keep the neutral page icon. The file, preview and other properties

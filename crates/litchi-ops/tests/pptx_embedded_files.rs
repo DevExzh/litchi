@@ -527,10 +527,7 @@ fn a_zip_workbook_keeps_its_bytes_even_with_a_binary_extension() {
     use litchi_opc::constants::relationship_type::PACKAGE;
     let folder = tempfile::tempdir().unwrap();
     let (_, bytes) = workbook();
-    for (ext, id, mime) in [
-        ("xlsx", "Excel.Sheet.12", XLSX),
-        ("xls", "Excel.Sheet.8", "application/vnd.ms-excel"),
-    ] {
+    for ext in ["xlsx", "xls", "docx"] {
         let path = folder.path().join(format!("data.{ext}"));
         std::fs::write(&path, &bytes).unwrap();
         let src = path.to_str().unwrap();
@@ -538,7 +535,7 @@ fn a_zip_workbook_keeps_its_bytes_even_with_a_binary_extension() {
             .set(OBJECT, Props::from_wire([("src", src)]))
             .unwrap();
         for file in [add(&slide(), src), changed] {
-            assert_embedding(&file, &bytes, ext, id, mime, PACKAGE);
+            assert_embedding(&file, &bytes, "xlsx", "Excel.Sheet.12", XLSX, PACKAGE);
         }
     }
 }
@@ -874,17 +871,26 @@ fn office_packages_are_recognized_under_an_unrelated_name() {
     let (_, bytes) = workbook();
     std::fs::write(&path, &bytes).unwrap();
     let uri = archive_uri("application/zip", &bytes);
+    let unnamed = slide()
+        .add(
+            "/slide[1]",
+            NewNode::wire("ole").prop(Key::wire("src"), path.to_str().unwrap()),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(value(&unnamed, "name"), "book.zip");
     for src in [path.to_str().unwrap(), uri.as_str()] {
         let changed = add(&slide(), TEXT)
             .set(OBJECT, Props::from_wire([("src", src)]))
             .unwrap();
         for file in [add(&slide(), src), changed] {
+            assert_eq!(value(&file, "name"), "Costs & revenue");
             assert_embedding(
                 &file,
                 &bytes,
-                "bin",
-                "Package",
-                "application/vnd.openxmlformats-officedocument.package",
+                "xlsx",
+                "Excel.Sheet.12",
+                XLSX,
                 litchi_opc::constants::relationship_type::PACKAGE,
             );
         }

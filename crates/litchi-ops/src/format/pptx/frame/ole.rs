@@ -157,6 +157,7 @@ impl Metadata {
 pub(super) struct Input {
     content: Option<Content>,
     program: Option<String>,
+    original_name: Option<String>,
     preview: Option<Resource>,
     key: String,
 }
@@ -233,6 +234,25 @@ impl Input {
         })?;
         if let Some(file) = &input.content {
             bound(LimitKind::StagedBytes, file.content.bytes().len(), left)?;
+            // Keep the supplied basename on the frame when the native
+            // package needs a different extension for PowerPoint.
+            if matches!(operation, Operation::Add)
+                && file.content.is_package()
+                && let Some(source) = hints.source.as_deref().filter(|s| !s.starts_with("data:"))
+            {
+                let path = std::path::Path::new(source);
+                if !path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case(file.content.extension()))
+                {
+                    input.original_name = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .filter(|s| litchi_core::xml::is_xml_text(s))
+                        .map(str::to_owned);
+                }
+            }
         }
         Ok(input)
     }
@@ -345,7 +365,11 @@ impl Pptx {
         let mut native = self.native_edit(&source, limits)?;
         let (id, ordinal) = native.add_embedded_object(
             slide,
-            values.name.as_deref().unwrap_or("Object"),
+            values
+                .name
+                .as_deref()
+                .or(input.original_name.as_deref())
+                .unwrap_or("Object"),
             values.alt.flatten().as_deref(),
             (
                 x.unwrap_or(0),
