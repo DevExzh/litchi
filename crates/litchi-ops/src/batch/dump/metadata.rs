@@ -36,8 +36,21 @@ pub(super) fn emit(out: &mut Out, file: &File, _presentation: usize) {
         warn(out, "dump skipped unreadable document properties");
         return;
     };
+    // Workbook settings can already restore the producer in one edit.
+    let application_set = format == FileFormat::Xlsx
+        && props.get(Key::wire("application")).is_some()
+        && out.items.iter().rev().any(|item| {
+            item.path.as_deref() == Some("/")
+                && item
+                    .props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire("extended.application")).is_some())
+        });
     // Do not add a command to re-author the creator's own defaults.
     props.retain(&mut |key, value| {
+        if application_set && key == "application" {
+            return false;
+        }
         !matches!(
             (format, key, value.as_text()),
             (
