@@ -972,6 +972,10 @@
         },
         "align": {
           "type": "enum",
+          "aliases": [
+            "alignment",
+            "halign"
+          ],
           "values": [
             "left",
             "center",
@@ -1048,6 +1052,9 @@
         },
         "spaceBeforeAuto": {
           "type": "bool",
+          "aliases": [
+            "beforeAutospacing"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -1055,6 +1062,9 @@
         },
         "spaceAfterAuto": {
           "type": "bool",
+          "aliases": [
+            "afterAutospacing"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -1070,6 +1080,9 @@
         },
         "hangingIndent": {
           "type": "length",
+          "aliases": [
+            "hanging"
+          ],
           "unit": "emu",
           "clearable": true,
           "add": true,
@@ -1078,6 +1091,9 @@
         },
         "indent": {
           "type": "length",
+          "aliases": [
+            "leftIndent"
+          ],
           "unit": "emu",
           "clearable": true,
           "add": true,
@@ -1086,6 +1102,9 @@
         },
         "rightIndent": {
           "type": "length",
+          "aliases": [
+            "indentRight"
+          ],
           "unit": "emu",
           "clearable": true,
           "add": true,
@@ -1129,6 +1148,9 @@
         },
         "keepLines": {
           "type": "bool",
+          "aliases": [
+            "keepTogether"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -1136,6 +1158,9 @@
         },
         "pageBreakBefore": {
           "type": "bool",
+          "aliases": [
+            "break"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -1150,6 +1175,10 @@
         },
         "direction": {
           "type": "enum",
+          "aliases": [
+            "dir",
+            "bidi"
+          ],
           "values": [
             "ltr",
             "rtl"
@@ -1178,6 +1207,11 @@
         },
         "numLevel": {
           "type": "string",
+          "aliases": [
+            "ilvl",
+            "listLevel",
+            "level"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -1561,6 +1595,10 @@
         },
         "font.ea": {
           "type": "string",
+          "aliases": [
+            "font.eastAsia",
+            "font.eastAsian"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -1571,6 +1609,10 @@
         },
         "font.cs": {
           "type": "string",
+          "aliases": [
+            "font.complexScript",
+            "font.complex"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -1615,6 +1657,9 @@
         },
         "font.eaTheme": {
           "type": "enum",
+          "aliases": [
+            "font.eastAsiaTheme"
+          ],
           "values": [
             "majorEastAsia",
             "majorBidi",
@@ -1649,6 +1694,10 @@
         },
         "size.cs": {
           "type": "font-size",
+          "aliases": [
+            "font.size.cs",
+            "sizecs"
+          ],
           "unit": "pt",
           "clearable": true,
           "add": true,
@@ -1657,6 +1706,10 @@
         },
         "bold.cs": {
           "type": "bool",
+          "aliases": [
+            "font.bold.cs",
+            "boldcs"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -1664,6 +1717,10 @@
         },
         "italic.cs": {
           "type": "bool",
+          "aliases": [
+            "font.italic.cs",
+            "italiccs"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -1671,6 +1728,10 @@
         },
         "underline.color": {
           "type": "color",
+          "aliases": [
+            "underlineColor",
+            "font.underline.color"
+          ],
           "colorContext": "word",
           "clearable": true,
           "add": true,
@@ -2153,6 +2214,11 @@
         },
         "font": {
           "type": "string",
+          "aliases": [
+            "fontname",
+            "fontFamily",
+            "font.name"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -2218,6 +2284,10 @@
         },
         "lang.latin": {
           "type": "string",
+          "aliases": [
+            "lang",
+            "lang.val"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -2228,6 +2298,10 @@
         },
         "lang.ea": {
           "type": "string",
+          "aliases": [
+            "lang.eastAsia",
+            "lang.eastAsian"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -2238,6 +2312,10 @@
         },
         "lang.cs": {
           "type": "string",
+          "aliases": [
+            "lang.complexScript",
+            "lang.bidi"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -2248,6 +2326,10 @@
         },
         "size": {
           "type": "font-size",
+          "aliases": [
+            "fontSize",
+            "font.size"
+          ],
           "unit": "pt",
           "clearable": true,
           "add": true,
@@ -2256,6 +2338,9 @@
         },
         "bold": {
           "type": "bool",
+          "aliases": [
+            "font.bold"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -2263,6 +2348,9 @@
         },
         "italic": {
           "type": "bool",
+          "aliases": [
+            "font.italic"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -2270,6 +2358,9 @@
         },
         "color": {
           "type": "color",
+          "aliases": [
+            "font.color"
+          ],
           "colorContext": "word",
           "clearable": true,
           "add": true,
@@ -2278,6 +2369,9 @@
         },
         "underline": {
           "type": "enum",
+          "aliases": [
+            "font.underline"
+          ],
           "values": [
             "none",
             "single",
@@ -2326,6 +2420,11 @@
         },
         "strike": {
           "type": "bool",
+          "aliases": [
+            "strikethrough",
+            "font.strike",
+            "font.strikethrough"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -2359,6 +2458,9 @@
         },
         "caps": {
           "type": "bool",
+          "aliases": [
+            "allCaps"
+          ],
           "clearable": true,
           "add": true,
           "set": false,
@@ -2373,6 +2475,9 @@
         },
         "dstrike": {
           "type": "bool",
+          "aliases": [
+            "doubleStrike"
+          ],
           "clearable": true,
           "add": true,
           "set": false,
@@ -2444,6 +2549,9 @@
         },
         "charSpacing": {
           "type": "length",
+          "aliases": [
+            "letterSpacing"
+          ],
           "unit": "emu",
           "clearable": true,
           "add": true,
@@ -2491,6 +2599,16 @@
           "get": false
         },
         "w14reflection": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "border": {
           "type": "string",
           "constraint": {
             "notEmpty": true
@@ -2668,7 +2786,37 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "underlineColor": "underline.color",
+          "font.underline.color": "underline.color",
+          "dir": "direction",
+          "font.complexScript": "font.cs",
+          "font.complex": "font.cs",
+          "font.eastAsia": "font.ea",
+          "font.eastAsian": "font.ea",
+          "font.eastAsiaTheme": "font.eaTheme",
+          "font.bold.cs": "bold.cs",
+          "boldcs": "bold.cs",
+          "font.italic.cs": "italic.cs",
+          "italiccs": "italic.cs",
+          "font.size.cs": "size.cs",
+          "sizecs": "size.cs",
+          "tabstops": "tabs",
+          "alignment": "align",
+          "halign": "align",
+          "beforeAutospacing": "spaceBeforeAuto",
+          "afterAutospacing": "spaceAfterAuto",
+          "ilvl": "numLevel",
+          "listLevel": "numLevel",
+          "level": "numLevel",
+          "bidi": "direction",
+          "indentRight": "rightIndent",
+          "hanging": "hangingIndent",
+          "keepTogether": "keepLines",
+          "break": "pageBreakBefore",
+          "leftIndent": "indent"
+        }
       }
     },
     {
@@ -2723,6 +2871,10 @@
         },
         "font.ea": {
           "type": "string",
+          "aliases": [
+            "font.eastAsia",
+            "font.eastAsian"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -2767,6 +2919,9 @@
         },
         "font.eaTheme": {
           "type": "enum",
+          "aliases": [
+            "font.eastAsiaTheme"
+          ],
           "values": [
             "majorEastAsia",
             "majorBidi",
@@ -2813,6 +2968,10 @@
         },
         "lang.latin": {
           "type": "string",
+          "aliases": [
+            "lang",
+            "lang.val"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -2823,6 +2982,10 @@
         },
         "lang.ea": {
           "type": "string",
+          "aliases": [
+            "lang.eastAsia",
+            "lang.eastAsian"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -2833,6 +2996,10 @@
         },
         "lang.cs": {
           "type": "string",
+          "aliases": [
+            "lang.complexScript",
+            "lang.bidi"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -2843,6 +3010,10 @@
         },
         "size": {
           "type": "font-size",
+          "aliases": [
+            "fontSize",
+            "font.size"
+          ],
           "unit": "pt",
           "clearable": true,
           "add": true,
@@ -2851,6 +3022,9 @@
         },
         "bold": {
           "type": "bool",
+          "aliases": [
+            "font.bold"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -2858,6 +3032,9 @@
         },
         "italic": {
           "type": "bool",
+          "aliases": [
+            "font.italic"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -2865,6 +3042,10 @@
         },
         "font.cs": {
           "type": "string",
+          "aliases": [
+            "font.complexScript",
+            "font.complex"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -2875,6 +3056,10 @@
         },
         "size.cs": {
           "type": "font-size",
+          "aliases": [
+            "font.size.cs",
+            "sizecs"
+          ],
           "unit": "pt",
           "clearable": true,
           "add": true,
@@ -2883,6 +3068,10 @@
         },
         "bold.cs": {
           "type": "bool",
+          "aliases": [
+            "font.bold.cs",
+            "boldcs"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -2890,6 +3079,10 @@
         },
         "italic.cs": {
           "type": "bool",
+          "aliases": [
+            "font.italic.cs",
+            "italiccs"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -2897,6 +3090,9 @@
         },
         "color": {
           "type": "color",
+          "aliases": [
+            "font.color"
+          ],
           "colorContext": "word",
           "clearable": true,
           "add": true,
@@ -2905,6 +3101,9 @@
         },
         "underline": {
           "type": "enum",
+          "aliases": [
+            "font.underline"
+          ],
           "values": [
             "none",
             "single",
@@ -2953,6 +3152,10 @@
         },
         "underline.color": {
           "type": "color",
+          "aliases": [
+            "underlineColor",
+            "font.underline.color"
+          ],
           "colorContext": "word",
           "clearable": true,
           "add": true,
@@ -2961,6 +3164,11 @@
         },
         "strike": {
           "type": "bool",
+          "aliases": [
+            "strikethrough",
+            "font.strike",
+            "font.strikethrough"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -2994,6 +3202,9 @@
         },
         "caps": {
           "type": "bool",
+          "aliases": [
+            "allCaps"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -3008,6 +3219,9 @@
         },
         "dstrike": {
           "type": "bool",
+          "aliases": [
+            "doubleStrike"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -3057,6 +3271,9 @@
         },
         "direction": {
           "type": "enum",
+          "aliases": [
+            "dir"
+          ],
           "values": [
             "ltr",
             "rtl"
@@ -3090,6 +3307,10 @@
         },
         "charSpacing": {
           "type": "length",
+          "aliases": [
+            "letterSpacing",
+            "spacing"
+          ],
           "unit": "emu",
           "clearable": true,
           "add": true,
@@ -3108,6 +3329,11 @@
         },
         "font": {
           "type": "string",
+          "aliases": [
+            "fontname",
+            "fontFamily",
+            "font.name"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -3173,6 +3399,10 @@
         },
         "em": {
           "type": "enum",
+          "aliases": [
+            "emphasis",
+            "emphasisMark"
+          ],
           "values": [
             "none",
             "dot",
@@ -3450,7 +3680,42 @@
           "type"
         ],
         "aliases": {
-          "shd": "shading"
+          "font.bold": "bold",
+          "font.color": "color",
+          "font.italic": "italic",
+          "font.underline": "underline",
+          "underlineColor": "underline.color",
+          "font.underline.color": "underline.color",
+          "strikethrough": "strike",
+          "font.strike": "strike",
+          "font.strikethrough": "strike",
+          "doubleStrike": "dstrike",
+          "allCaps": "caps",
+          "dir": "direction",
+          "font.complexScript": "font.cs",
+          "font.complex": "font.cs",
+          "font.eastAsia": "font.ea",
+          "font.eastAsian": "font.ea",
+          "font.eastAsiaTheme": "font.eaTheme",
+          "font.bold.cs": "bold.cs",
+          "boldcs": "bold.cs",
+          "font.italic.cs": "italic.cs",
+          "italiccs": "italic.cs",
+          "font.size.cs": "size.cs",
+          "sizecs": "size.cs",
+          "lang": "lang.latin",
+          "lang.val": "lang.latin",
+          "lang.eastAsia": "lang.ea",
+          "lang.eastAsian": "lang.ea",
+          "lang.complexScript": "lang.cs",
+          "lang.bidi": "lang.cs",
+          "letterSpacing": "charSpacing",
+          "fontSize": "size",
+          "font.size": "size",
+          "shd": "shading",
+          "spacing": "charSpacing",
+          "emphasis": "em",
+          "emphasisMark": "em"
         }
       }
     },
@@ -3710,6 +3975,10 @@
         },
         "style": {
           "type": "string",
+          "aliases": [
+            "tableStyle",
+            "tableStyleId"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -3730,6 +3999,9 @@
         },
         "colBandSize": {
           "type": "int",
+          "aliases": [
+            "columnBandSize"
+          ],
           "constraint": {
             "min": 0,
             "max": 4294967295
@@ -3749,6 +4021,9 @@
         },
         "align": {
           "type": "enum",
+          "aliases": [
+            "alignment"
+          ],
           "values": [
             "center",
             "end",
@@ -3801,6 +4076,10 @@
         },
         "direction": {
           "type": "enum",
+          "aliases": [
+            "dir",
+            "bidi"
+          ],
           "values": [
             "ltr",
             "rtl"
@@ -3927,6 +4206,9 @@
         },
         "border.all": {
           "type": "string",
+          "aliases": [
+            "border"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -3977,6 +4259,9 @@
         },
         "border.horizontal": {
           "type": "string",
+          "aliases": [
+            "border.insideH"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -3987,6 +4272,9 @@
         },
         "border.vertical": {
           "type": "string",
+          "aliases": [
+            "border.insideV"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -4007,7 +4295,25 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "tblLook.firstRow": "firstRow",
+          "tblLook.lastRow": "lastRow",
+          "firstColumn": "firstCol",
+          "tblLook.firstColumn": "firstCol",
+          "lastColumn": "lastCol",
+          "tblLook.lastColumn": "lastCol",
+          "bandRow": "bandedRows",
+          "tblLook.bandRow": "bandedRows",
+          "bandCol": "bandedCols",
+          "tblLook.bandCol": "bandedCols",
+          "dir": "direction",
+          "bidi": "direction",
+          "alignment": "align",
+          "tableStyle": "style",
+          "tableStyleId": "style",
+          "columnBandSize": "colBandSize"
+        }
       }
     },
     {
@@ -4275,6 +4581,9 @@
         },
         "colspan": {
           "type": "int",
+          "aliases": [
+            "gridspan"
+          ],
           "constraint": {
             "min": 1,
             "max": 4096
@@ -4310,6 +4619,9 @@
         },
         "textDirection": {
           "type": "enum",
+          "aliases": [
+            "textdir"
+          ],
           "values": [
             "tb",
             "rl",
@@ -4376,6 +4688,9 @@
         },
         "border.all": {
           "type": "string",
+          "aliases": [
+            "border"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -4463,6 +4778,9 @@
         },
         "align": {
           "type": "enum",
+          "aliases": [
+            "alignment"
+          ],
           "values": [
             "left",
             "center",
@@ -4487,6 +4805,10 @@
         },
         "direction": {
           "type": "enum",
+          "aliases": [
+            "dir",
+            "bidi"
+          ],
           "values": [
             "ltr",
             "rtl"
@@ -4498,6 +4820,10 @@
         },
         "font": {
           "type": "string",
+          "aliases": [
+            "fontname",
+            "fontFamily"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -4508,6 +4834,9 @@
         },
         "size": {
           "type": "font-size",
+          "aliases": [
+            "fontSize"
+          ],
           "unit": "pt",
           "clearable": true,
           "add": false,
@@ -4683,7 +5012,16 @@
         ],
         "aliases": {
           "shd": "fill",
-          "shading": "fill"
+          "shading": "fill",
+          "fontname": "font",
+          "fontFamily": "font",
+          "fontSize": "size",
+          "alignment": "align",
+          "gridspan": "colspan",
+          "textdir": "textDirection",
+          "dir": "direction",
+          "bidi": "direction",
+          "border": "border.all"
         }
       }
     },
@@ -4975,6 +5313,9 @@
       "properties": {
         "type": {
           "type": "enum",
+          "aliases": [
+            "break"
+          ],
           "values": [
             "continuous",
             "nextColumn",
@@ -4996,6 +5337,9 @@
         },
         "pageWidth": {
           "type": "length",
+          "aliases": [
+            "width"
+          ],
           "unit": "emu",
           "add": true,
           "set": true,
@@ -5003,6 +5347,9 @@
         },
         "pageHeight": {
           "type": "length",
+          "aliases": [
+            "height"
+          ],
           "unit": "emu",
           "add": true,
           "set": true,
@@ -5069,6 +5416,9 @@
         },
         "columns": {
           "type": "int",
+          "aliases": [
+            "columns.count"
+          ],
           "constraint": {
             "min": 1,
             "max": 45
@@ -5079,6 +5429,9 @@
         },
         "columnSpace": {
           "type": "length",
+          "aliases": [
+            "columns.space"
+          ],
           "unit": "emu",
           "add": true,
           "set": true,
@@ -5098,12 +5451,19 @@
         },
         "titlePage": {
           "type": "bool",
+          "aliases": [
+            "titlepg"
+          ],
           "add": true,
           "set": true,
           "get": true
         },
         "pageNumFmt": {
           "type": "enum",
+          "aliases": [
+            "pageNumberFormat",
+            "pageNumberFmt"
+          ],
           "values": [
             "decimal",
             "upperRoman",
@@ -5176,6 +5536,10 @@
         },
         "direction": {
           "type": "enum",
+          "aliases": [
+            "dir",
+            "bidi"
+          ],
           "values": [
             "ltr",
             "rtl"
@@ -5192,6 +5556,10 @@
         },
         "pageStart": {
           "type": "int",
+          "aliases": [
+            "pageNumberStart",
+            "pageNumStart"
+          ],
           "constraint": {
             "min": 0,
             "max": 2147483647
@@ -5366,6 +5734,9 @@
         },
         "footnotePr.numFmt": {
           "type": "enum",
+          "aliases": [
+            "footnotePr.format"
+          ],
           "values": [
             "decimal",
             "upperRoman",
@@ -5437,6 +5808,9 @@
         },
         "footnotePr.numRestart": {
           "type": "enum",
+          "aliases": [
+            "footnotePr.restart"
+          ],
           "values": [
             "continuous",
             "eachSect",
@@ -5458,6 +5832,9 @@
         },
         "footnotePr.pos": {
           "type": "enum",
+          "aliases": [
+            "footnotePr.position"
+          ],
           "values": [
             "pageBottom",
             "beneath",
@@ -5469,6 +5846,9 @@
         },
         "endnotePr.numFmt": {
           "type": "enum",
+          "aliases": [
+            "endnotePr.format"
+          ],
           "values": [
             "decimal",
             "upperRoman",
@@ -5540,6 +5920,9 @@
         },
         "endnotePr.numRestart": {
           "type": "enum",
+          "aliases": [
+            "endnotePr.restart"
+          ],
           "values": [
             "continuous",
             "eachSect",
@@ -5561,6 +5944,9 @@
         },
         "endnotePr.pos": {
           "type": "enum",
+          "aliases": [
+            "endnotePr.position"
+          ],
           "values": [
             "sectEnd",
             "docEnd"
@@ -5762,7 +6148,27 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "break": "type",
+          "width": "pageWidth",
+          "height": "pageHeight",
+          "columns.count": "columns",
+          "columns.space": "columnSpace",
+          "titlepg": "titlePage",
+          "dir": "direction",
+          "bidi": "direction",
+          "pageNumberFormat": "pageNumFmt",
+          "pageNumberFmt": "pageNumFmt",
+          "pageNumberStart": "pageStart",
+          "pageNumStart": "pageStart",
+          "footnotePr.format": "footnotePr.numFmt",
+          "footnotePr.restart": "footnotePr.numRestart",
+          "footnotePr.position": "footnotePr.pos",
+          "endnotePr.format": "endnotePr.numFmt",
+          "endnotePr.restart": "endnotePr.numRestart",
+          "endnotePr.position": "endnotePr.pos"
+        }
       }
     },
     {
@@ -7953,6 +8359,10 @@
         },
         "format": {
           "type": "string",
+          "aliases": [
+            "fmt",
+            "numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -7962,6 +8372,9 @@
         },
         "text": {
           "type": "string",
+          "aliases": [
+            "lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -7988,6 +8401,10 @@
         },
         "level0.format": {
           "type": "string",
+          "aliases": [
+            "level0.fmt",
+            "level0.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -7997,6 +8414,9 @@
         },
         "level0.text": {
           "type": "string",
+          "aliases": [
+            "level0.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -8033,6 +8453,9 @@
         },
         "level0.justification": {
           "type": "enum",
+          "aliases": [
+            "level0.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -8095,6 +8518,10 @@
         },
         "level1.format": {
           "type": "string",
+          "aliases": [
+            "level1.fmt",
+            "level1.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -8104,6 +8531,9 @@
         },
         "level1.text": {
           "type": "string",
+          "aliases": [
+            "level1.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -8140,6 +8570,9 @@
         },
         "level1.justification": {
           "type": "enum",
+          "aliases": [
+            "level1.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -8202,6 +8635,10 @@
         },
         "level2.format": {
           "type": "string",
+          "aliases": [
+            "level2.fmt",
+            "level2.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -8211,6 +8648,9 @@
         },
         "level2.text": {
           "type": "string",
+          "aliases": [
+            "level2.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -8247,6 +8687,9 @@
         },
         "level2.justification": {
           "type": "enum",
+          "aliases": [
+            "level2.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -8309,6 +8752,10 @@
         },
         "level3.format": {
           "type": "string",
+          "aliases": [
+            "level3.fmt",
+            "level3.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -8318,6 +8765,9 @@
         },
         "level3.text": {
           "type": "string",
+          "aliases": [
+            "level3.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -8354,6 +8804,9 @@
         },
         "level3.justification": {
           "type": "enum",
+          "aliases": [
+            "level3.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -8416,6 +8869,10 @@
         },
         "level4.format": {
           "type": "string",
+          "aliases": [
+            "level4.fmt",
+            "level4.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -8425,6 +8882,9 @@
         },
         "level4.text": {
           "type": "string",
+          "aliases": [
+            "level4.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -8461,6 +8921,9 @@
         },
         "level4.justification": {
           "type": "enum",
+          "aliases": [
+            "level4.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -8523,6 +8986,10 @@
         },
         "level5.format": {
           "type": "string",
+          "aliases": [
+            "level5.fmt",
+            "level5.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -8532,6 +8999,9 @@
         },
         "level5.text": {
           "type": "string",
+          "aliases": [
+            "level5.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -8568,6 +9038,9 @@
         },
         "level5.justification": {
           "type": "enum",
+          "aliases": [
+            "level5.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -8630,6 +9103,10 @@
         },
         "level6.format": {
           "type": "string",
+          "aliases": [
+            "level6.fmt",
+            "level6.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -8639,6 +9116,9 @@
         },
         "level6.text": {
           "type": "string",
+          "aliases": [
+            "level6.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -8675,6 +9155,9 @@
         },
         "level6.justification": {
           "type": "enum",
+          "aliases": [
+            "level6.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -8737,6 +9220,10 @@
         },
         "level7.format": {
           "type": "string",
+          "aliases": [
+            "level7.fmt",
+            "level7.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -8746,6 +9233,9 @@
         },
         "level7.text": {
           "type": "string",
+          "aliases": [
+            "level7.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -8782,6 +9272,9 @@
         },
         "level7.justification": {
           "type": "enum",
+          "aliases": [
+            "level7.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -8844,6 +9337,10 @@
         },
         "level8.format": {
           "type": "string",
+          "aliases": [
+            "level8.fmt",
+            "level8.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -8853,6 +9350,9 @@
         },
         "level8.text": {
           "type": "string",
+          "aliases": [
+            "level8.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -8889,6 +9389,9 @@
         },
         "level8.justification": {
           "type": "enum",
+          "aliases": [
+            "level8.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -9137,6 +9640,10 @@
         },
         "format": {
           "type": "string",
+          "aliases": [
+            "fmt",
+            "numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -9146,6 +9653,9 @@
         },
         "text": {
           "type": "string",
+          "aliases": [
+            "lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -9162,6 +9672,10 @@
         },
         "level0.format": {
           "type": "string",
+          "aliases": [
+            "level0.fmt",
+            "level0.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -9171,6 +9685,9 @@
         },
         "level0.text": {
           "type": "string",
+          "aliases": [
+            "level0.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -9207,6 +9724,9 @@
         },
         "level0.justification": {
           "type": "enum",
+          "aliases": [
+            "level0.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -9269,6 +9789,10 @@
         },
         "level1.format": {
           "type": "string",
+          "aliases": [
+            "level1.fmt",
+            "level1.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -9278,6 +9802,9 @@
         },
         "level1.text": {
           "type": "string",
+          "aliases": [
+            "level1.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -9314,6 +9841,9 @@
         },
         "level1.justification": {
           "type": "enum",
+          "aliases": [
+            "level1.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -9376,6 +9906,10 @@
         },
         "level2.format": {
           "type": "string",
+          "aliases": [
+            "level2.fmt",
+            "level2.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -9385,6 +9919,9 @@
         },
         "level2.text": {
           "type": "string",
+          "aliases": [
+            "level2.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -9421,6 +9958,9 @@
         },
         "level2.justification": {
           "type": "enum",
+          "aliases": [
+            "level2.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -9483,6 +10023,10 @@
         },
         "level3.format": {
           "type": "string",
+          "aliases": [
+            "level3.fmt",
+            "level3.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -9492,6 +10036,9 @@
         },
         "level3.text": {
           "type": "string",
+          "aliases": [
+            "level3.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -9528,6 +10075,9 @@
         },
         "level3.justification": {
           "type": "enum",
+          "aliases": [
+            "level3.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -9590,6 +10140,10 @@
         },
         "level4.format": {
           "type": "string",
+          "aliases": [
+            "level4.fmt",
+            "level4.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -9599,6 +10153,9 @@
         },
         "level4.text": {
           "type": "string",
+          "aliases": [
+            "level4.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -9635,6 +10192,9 @@
         },
         "level4.justification": {
           "type": "enum",
+          "aliases": [
+            "level4.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -9697,6 +10257,10 @@
         },
         "level5.format": {
           "type": "string",
+          "aliases": [
+            "level5.fmt",
+            "level5.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -9706,6 +10270,9 @@
         },
         "level5.text": {
           "type": "string",
+          "aliases": [
+            "level5.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -9742,6 +10309,9 @@
         },
         "level5.justification": {
           "type": "enum",
+          "aliases": [
+            "level5.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -9804,6 +10374,10 @@
         },
         "level6.format": {
           "type": "string",
+          "aliases": [
+            "level6.fmt",
+            "level6.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -9813,6 +10387,9 @@
         },
         "level6.text": {
           "type": "string",
+          "aliases": [
+            "level6.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -9849,6 +10426,9 @@
         },
         "level6.justification": {
           "type": "enum",
+          "aliases": [
+            "level6.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -9911,6 +10491,10 @@
         },
         "level7.format": {
           "type": "string",
+          "aliases": [
+            "level7.fmt",
+            "level7.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -9920,6 +10504,9 @@
         },
         "level7.text": {
           "type": "string",
+          "aliases": [
+            "level7.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -9956,6 +10543,9 @@
         },
         "level7.justification": {
           "type": "enum",
+          "aliases": [
+            "level7.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -10018,6 +10608,10 @@
         },
         "level8.format": {
           "type": "string",
+          "aliases": [
+            "level8.fmt",
+            "level8.numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -10027,6 +10621,9 @@
         },
         "level8.text": {
           "type": "string",
+          "aliases": [
+            "level8.lvlText"
+          ],
           "add": true,
           "set": false,
           "get": false
@@ -10063,6 +10660,9 @@
         },
         "level8.justification": {
           "type": "enum",
+          "aliases": [
+            "level8.jc"
+          ],
           "values": [
             "left",
             "center",
@@ -10165,6 +10765,10 @@
         },
         "format": {
           "type": "string",
+          "aliases": [
+            "fmt",
+            "numFmt"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -10175,6 +10779,9 @@
         },
         "lvlText": {
           "type": "string",
+          "aliases": [
+            "text"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -10182,6 +10789,9 @@
         },
         "justification": {
           "type": "enum",
+          "aliases": [
+            "jc"
+          ],
           "values": [
             "left",
             "center",
@@ -10291,6 +10901,10 @@
         },
         "direction": {
           "type": "enum",
+          "aliases": [
+            "dir",
+            "bidi"
+          ],
           "values": [
             "ltr",
             "rtl"
@@ -10315,7 +10929,13 @@
           "style",
           "text",
           "type"
-        ]
+        ],
+        "aliases": {
+          "fmt": "format",
+          "numFmt": "format",
+          "text": "lvlText",
+          "jc": "justification"
+        }
       }
     },
     {
