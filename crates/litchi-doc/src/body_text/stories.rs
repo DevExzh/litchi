@@ -262,7 +262,8 @@ impl Edit {
         let added = text.len().map_err(Error::Invalid)? as usize;
         self.ensure_replacement_capacity(added)?;
         self.ensure_operation_capacity()?;
-        self.refuse_erasure(range.0, range.1)?;
+        // Only whole headers and footers are added or removed here.
+        self.refuse_tracked(range.0, range.1)?;
         let mut candidate = self.editor.clone();
         let mut work = Splices::default();
         let stories = story.cps.len();

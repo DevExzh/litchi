@@ -352,7 +352,7 @@
         "layout": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "master": {
@@ -473,7 +473,7 @@
         "placeholderType": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "isTitle": {
@@ -938,7 +938,7 @@
         "placeholderType": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "isTitle": {
