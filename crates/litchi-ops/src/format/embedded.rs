@@ -12,11 +12,8 @@ use litchi_ooxml_common::embedded::{OFFICE, ObjectContent};
 use crate::error::{Code, Error, Result};
 
 const OBJECT_TYPE: &str = "application/vnd.openxmlformats-officedocument.oleObject";
-/// The ProgID of a wrapped file, and its class {0003000C-0000-0000-C000-000000000046}.
+/// The ProgID of a wrapped file.
 const PACKAGE: &str = "Package";
-const PACKAGE_CLASS: [u8; 16] = [
-    0x0C, 0x00, 0x03, 0x00, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46,
-];
 
 /// Whether a file from a dump is one that [`store`] keeps as it is: of the
 /// type that its extension and content type say, and with a directory that
@@ -243,45 +240,6 @@ fn readable(bytes: &[u8], compound: bool) -> bool {
     !matches!(archive, Err(litchi_opc::OpcError::ZipError(_)))
 }
 
-/// The compound file in which Windows packages the file `name`.
 fn wrap(name: &str, bytes: &[u8]) -> Result<Vec<u8>> {
-    // The first names are in the code page of the system; the full ones
-    // follow the file as UTF-16.
-    let name: String = name.chars().filter(|c| !c.is_control()).collect();
-    let plain: String = name
-        .chars()
-        .map(|c| if c.is_ascii() { c } else { '_' })
-        .collect();
-    let too_large = || invalid("the file to embed is too large").with_property_wire("src");
-    let length = |length: usize| {
-        u32::try_from(length)
-            .map(u32::to_le_bytes)
-            .map_err(|_| too_large())
-    };
-    let mut body = Vec::with_capacity(bytes.len() + 6 * name.len() + 64);
-    body.extend_from_slice(&2_u16.to_le_bytes());
-    for _ in 0..2 {
-        body.extend_from_slice(plain.as_bytes());
-        body.push(0);
-    }
-    // The object holds a copy of the file, not a link to it.
-    body.extend_from_slice(&[0, 0, 3, 0]);
-    body.extend_from_slice(&length(plain.len() + 1)?);
-    body.extend_from_slice(plain.as_bytes());
-    body.push(0);
-    body.extend_from_slice(&length(bytes.len())?);
-    body.extend_from_slice(bytes);
-    let wide: Vec<u16> = name.encode_utf16().collect();
-    for _ in 0..3 {
-        body.extend_from_slice(&length(wide.len())?);
-        body.extend(wide.iter().flat_map(|unit| unit.to_le_bytes()));
-    }
-    let mut stream = length(body.len())?.to_vec();
-    stream.append(&mut body);
-    let mut writer = litchi_cfb::OleWriter::new();
-    writer.set_root_clsid(PACKAGE_CLASS);
-    writer.create_stream_owned(&["\u{1}Ole10Native"], stream)?;
-    let mut out = std::io::Cursor::new(Vec::new());
-    writer.write_to(&mut out)?;
-    Ok(out.into_inner())
+    Ok(litchi_cfb::OleWriter::package_file(name, bytes)?)
 }
