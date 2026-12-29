@@ -48,6 +48,9 @@
 mod catalog;
 mod children;
 mod merges;
+mod order;
+
+use order::Order;
 
 pub use super::LimitKind;
 use super::{CellFormula, Reference, TransferLimits, Value};
@@ -144,14 +147,9 @@ enum Operation {
         /// metadata-only behavior; newly staged edits use tag 7.
         dependencies: bool,
     },
-    /// Replace the complete workbook-tab order by source-catalog positions.
-    ///
-    /// The vector is a permutation in final-position order.  Keeping source
-    /// positions rather than names makes the operation stable when names are
-    /// duplicated in a lenient source image and keeps chart/dialog/macro tabs
-    /// in the same complete catalog as worksheets.
+    /// Replace the complete tab order using immutable source positions.
     ReorderSheets {
-        order: Arc<[usize]>,
+        order: Order,
     },
     /// Author one blank worksheet at a position in the currently staged
     /// complete tab catalog.  The position is replayed sequentially, so a
@@ -523,17 +521,6 @@ impl Edit {
     /// ```
     pub fn reorder_sheets(&mut self, selectors: &[Selector<'_>]) -> Result<bool> {
         self.ensure_prepared()?;
-        if self
-            .operations
-            .iter()
-            .any(|operation| !matches!(operation, Operation::ReorderSheets { .. }))
-        {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit",
-                "sheet reordering cannot be combined with other workbook operations",
-            ));
-        }
         if selectors.len() != self.catalog()?.len() {
             return Err(Error::InvalidFormat(
                 "sheet order must select every catalog tab exactly once",
@@ -569,48 +556,7 @@ impl Edit {
                 "sheet order selectors must cover the complete catalog",
             ));
         }
-        let order: Arc<[usize]> = order.into();
-        let existing = self
-            .operation_indexes
-            .get(&Selection::SheetOrder)
-            .and_then(|indexes| {
-                indexes
-                    .iter()
-                    .rev()
-                    .find_map(|index| match &self.operations[*index] {
-                        Operation::ReorderSheets { order } => Some(order),
-                        Operation::RenameSheet { .. }
-                        | Operation::SetSheetName { .. }
-                        | Operation::InsertSheet { .. }
-                        | Operation::RemoveSheets { .. }
-                        | Operation::SetSheetState { .. }
-                        | Operation::TransferCell { .. }
-                        | Operation::AddImage { .. }
-                        | Operation::TransferDrawing { .. }
-                        | Operation::SetMergedRanges { .. }
-                        | Operation::SetDefinedName { .. } => None,
-                    })
-            });
-        let identity = order
-            .iter()
-            .enumerate()
-            .all(|(position, source)| position == *source);
-        let changed = existing.map_or(!identity, |current| current.as_ref() != order.as_ref());
-        let operation = Operation::ReorderSheets { order };
-        if let Some(index) =
-            self.operation_indexes
-                .get(&Selection::SheetOrder)
-                .and_then(|indexes| {
-                    indexes.iter().rev().copied().find(|index| {
-                        matches!(self.operations[*index], Operation::ReorderSheets { .. })
-                    })
-                })
-        {
-            self.operations[index] = operation;
-        } else {
-            self.stage(operation)?;
-        }
-        Ok(changed)
+        self.stage_order(Order::Permutation(order.into()))
     }
 
     /// Author one blank worksheet at a checked complete-catalog position.
@@ -1999,13 +1945,7 @@ impl Patch {
                 Operation::RenameSheet { name, .. } | Operation::SetSheetName { name, .. } => {
                     17usize.checked_add(name.len())
                 },
-                Operation::ReorderSheets { order } => {
-                    9usize.checked_add(order.len().checked_mul(size_of::<u64>()).ok_or(
-                        Error::CapacityOverflow {
-                            resource: "workbook history reorder operation bytes",
-                        },
-                    )?)
-                },
+                Operation::ReorderSheets { order } => order.wire_len(),
                 Operation::InsertSheet { name, .. } => 18usize.checked_add(name.len()),
                 Operation::RemoveSheets { positions } => {
                     9usize.checked_add(positions.len().checked_mul(size_of::<u64>()).ok_or(
@@ -2509,7 +2449,7 @@ fn replay_workbook(
                 changed = true;
             },
             Operation::ReorderSheets { order } => {
-                changed |= apply_sheet_order(&mut workbook, order)?;
+                changed |= order.apply(&mut workbook)?;
             },
             Operation::InsertSheet {
                 catalog_position,
@@ -5249,7 +5189,11 @@ fn rewrite_volatile_dependencies_remove(
 /// Apply one complete-catalog permutation to the workbook and every modeled
 /// sheet-index dependency.  The package is edited through a replacement
 /// batch, so a refusal from any dependency leaves the source image untouched.
-fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
+fn apply_sheet_order(
+    workbook: &mut Workbook,
+    order: &[usize],
+    moved: Option<usize>,
+) -> Result<bool> {
     let catalog_len = workbook.sheets().len();
     let inverse = validate_sheet_order(order, catalog_len)?;
     if order
@@ -5270,7 +5214,7 @@ fn apply_sheet_order(workbook: &mut Workbook, order: &[usize]) -> Result<bool> {
         &workbook_source,
         order,
         &inverse,
-        catalog_len,
+        moved.or_else(|| catalog::moved_tab(&inverse)),
         &workbook.formula_context,
         raw_limits,
     )?;
@@ -5442,10 +5386,11 @@ fn rewrite_workbook_order(
     source: &[u8],
     order: &[usize],
     inverse: &[usize],
-    catalog_len: usize,
+    moved: Option<usize>,
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
 ) -> Result<Vec<u8>> {
+    let catalog_len = inverse.len();
     let mut bundle_records = Vec::new();
     bundle_records
         .try_reserve_exact(catalog_len)
@@ -5548,7 +5493,7 @@ fn rewrite_workbook_order(
             }
             continue;
         }
-        let raw = rewrite_workbook_record(raw, inverse, catalog_len, context, raw_limits)?;
+        let raw = rewrite_workbook_record(raw, inverse, moved, context, raw_limits)?;
         output.extend_from_slice(&raw);
     }
     if !inserted_bundles {
@@ -5562,7 +5507,7 @@ fn rewrite_workbook_order(
 fn rewrite_workbook_record(
     raw: &[u8],
     inverse: &[usize],
-    catalog_len: usize,
+    moved: Option<usize>,
     context: &crate::package::formula::Context,
     raw_limits: crate::raw::Limits,
 ) -> Result<Vec<u8>> {
@@ -5643,7 +5588,7 @@ fn rewrite_workbook_record(
             }
         },
         kind::EXTERN_SHEET => {
-            let rewritten = rewrite_extern_sheet_payload(payload, inverse, catalog_len, context)?;
+            let rewritten = rewrite_extern_sheet_payload(payload, inverse, moved, context)?;
             if rewritten != payload {
                 output = replace_record_payload(&output, header_len, header.len(), &rewritten)?;
             }
@@ -5656,9 +5601,10 @@ fn rewrite_workbook_record(
 fn rewrite_extern_sheet_payload(
     payload: &[u8],
     inverse: &[usize],
-    catalog_len: usize,
+    moved: Option<usize>,
     context: &crate::package::formula::Context,
 ) -> Result<Vec<u8>> {
+    let catalog_len = inverse.len();
     if payload.len() < 4 {
         return Err(Error::InvalidLength {
             expected: 4,
@@ -5685,7 +5631,6 @@ fn rewrite_extern_sheet_payload(
             found: payload.len(),
         });
     }
-    let moved = catalog::moved_tab(inverse);
     let mut output = payload.to_vec();
     for entry in 0..count {
         let offset = 4 + entry * 12;
@@ -6774,13 +6719,7 @@ fn encoded_operation_length(operation: &Operation) -> Result<usize> {
         Operation::RenameSheet { name, .. } | Operation::SetSheetName { name, .. } => {
             17usize.checked_add(name.len())
         },
-        Operation::ReorderSheets { order } => {
-            9usize.checked_add(order.len().checked_mul(size_of::<u64>()).ok_or(
-                Error::CapacityOverflow {
-                    resource: "durable workbook patch sheet order bytes",
-                },
-            )?)
-        },
+        Operation::ReorderSheets { order } => order.wire_len(),
         Operation::InsertSheet { name, .. } => 18usize.checked_add(name.len()),
         Operation::RemoveSheets { positions } => {
             9usize.checked_add(positions.len().checked_mul(size_of::<u64>()).ok_or(
@@ -6831,13 +6770,7 @@ fn encode_operation(
             push_usize(output, name.len())?;
             output.extend_from_slice(name.as_bytes());
         },
-        Operation::ReorderSheets { order } => {
-            output.push(8);
-            push_usize(output, order.len())?;
-            for position in order.iter().copied() {
-                push_usize(output, position)?;
-            }
-        },
+        Operation::ReorderSheets { order } => order.encode(output)?,
         Operation::InsertSheet {
             catalog_position,
             name,
@@ -7022,9 +6955,15 @@ fn decode_operation(data: &[u8], offset: &mut usize, raw_limits: RawLimits) -> R
                 order.push(read_next_usize(data, offset)?);
             }
             Ok(Operation::ReorderSheets {
-                order: order.into(),
+                order: Order::Permutation(order.into()),
             })
         },
+        13 => Ok(Operation::ReorderSheets {
+            order: Order::Move {
+                from: read_next_usize(data, offset)?,
+                to: read_next_usize(data, offset)?,
+            },
+        }),
         9 => {
             let catalog_position = read_next_usize(data, offset)?;
             let state = state_from_wire(read_slice(data, offset, 1)?[0])?;
@@ -7566,7 +7505,7 @@ mod bundle_collection_order_tests {
             &source,
             &reversed,
             &reversed,
-            catalog_len,
+            None,
             &context,
             Limits::DEFAULT,
         ));

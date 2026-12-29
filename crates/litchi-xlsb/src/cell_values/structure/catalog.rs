@@ -94,8 +94,8 @@ pub(super) fn publish(
     Ok(())
 }
 
-/// A single move rotates a contiguous run by one. A two-tab exchange
-/// has no unique moving tab, so it follows both endpoints like a swap.
+/// Legacy permutations carry no move direction. Keep their original replay
+/// semantics, including treating an adjacent exchange as a swap.
 pub(super) fn moved_tab(inverse: &[usize]) -> Option<usize> {
     let mut changed = inverse
         .iter()
