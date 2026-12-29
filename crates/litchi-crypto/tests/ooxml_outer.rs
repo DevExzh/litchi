@@ -145,3 +145,77 @@ fn unrepresentable_entry_is_refused_by_name_before_rekeying() {
     };
     assert!(error.to_string().contains("M!Data"));
 }
+
+#[test]
+fn outer_entries_with_unwritable_directory_fields_are_named() {
+    let limits = Limits::default();
+    let key = std::process::id().to_string();
+    let source = with_entries(
+        &encrypt(vec![13; 100], &key, Mode::Standard, &limits).unwrap(),
+        |_| {},
+    );
+    for (name, field) in [
+        ("MyData", 80),     // stream class ID
+        ("MyData", 76),     // stream child link
+        ("Foo", 120),       // storage size
+        ("Root Entry", 68), // root sibling link
+    ] {
+        let mut bytes = source.clone();
+        let prefix: Vec<_> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let entry = bytes
+            .chunks_exact_mut(128)
+            .find(|e| e.starts_with(&prefix))
+            .unwrap();
+        entry[field] ^= 1;
+        assert!(open(bytes.clone(), &key, &limits).is_ok());
+        let Err(error) = rekey(bytes, &key, &key, &limits) else {
+            panic!("the outer directory field at {name} + {field} was silently reset");
+        };
+        assert!(error.to_string().contains(name));
+    }
+}
+
+#[test]
+fn compatibility_only_supplies_a_graph_when_the_storage_is_absent() {
+    let key = std::process::id().to_string();
+    let limits = Limits {
+        allow_missing_data_spaces: true,
+        ..Limits::default()
+    };
+    let bytes = encrypt(vec![7; 128], &key, Mode::Standard, &limits).unwrap();
+    let profile = open(bytes.clone(), &key, &limits)
+        .unwrap()
+        .profile()
+        .unwrap();
+    let mut ole = outer(&bytes);
+    for present in [false, true] {
+        let mut writer = OleWriter::new();
+        for stream in ["EncryptionInfo", "EncryptedPackage"] {
+            writer
+                .create_stream_owned(&[stream], ole.open_stream(&[stream]).unwrap())
+                .unwrap();
+        }
+        if present {
+            writer
+                .create_storage(&[litchi_crypto::spaces::STORAGE])
+                .unwrap();
+        }
+        writer.create_stream(&["MyData"], b"keep").unwrap();
+        let mut sink = Cursor::new(Vec::new());
+        writer.write_to(&mut sink).unwrap();
+        let result = profile.encrypt_preserving(vec![9; 128], &key, &limits, sink.get_ref());
+        if present {
+            assert!(
+                result.is_err(),
+                "an invalid DataSpaces graph cannot be reused"
+            );
+        } else {
+            let saved = result.unwrap();
+            assert_eq!(outer(&saved).open_stream(&["MyData"]).unwrap(), b"keep");
+            assert_eq!(
+                open(saved, &key, &Limits::default()).unwrap().bytes(),
+                &[9; 128]
+            );
+        }
+    }
+}

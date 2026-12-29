@@ -142,6 +142,10 @@ pub(super) fn read_info(bytes: &[u8], limits: &Limits) -> Result<Vec<u8>> {
     Limits::bytes("compound input", bytes.len(), limits.max_input_bytes)?;
     let mut ole =
         OleFile::open(Cursor::new(bytes), cfb_limits(limits)?).map_err(map_reader_error)?;
+    read_descriptor(&mut ole, limits)
+}
+
+fn read_descriptor(ole: &mut OleFile<Cursor<&[u8]>>, limits: &Limits) -> Result<Vec<u8>> {
     let info_len = ole
         .stream_len(&["EncryptionInfo"])
         .map_err(map_reader_error)?;
@@ -174,20 +178,19 @@ pub(super) fn wrap(
     // The wrapper can preserve a schema-legal input descriptor that omits
     // Agile dataIntegrity. Public authoring never reaches this path with such
     // a descriptor: `agile::build_info` always emits authenticated metadata.
-    let mode =
-        super::profile_with_policy(info, limits, super::IntegrityPolicy::AllowUnauthenticated)?
-            .mode;
+    let profile =
+        super::profile_with_policy(info, limits, super::IntegrityPolicy::AllowUnauthenticated)?;
     let mut writer = OleWriter::new();
     stream(&mut writer, &["EncryptionInfo"], info)?;
     writer
         .create_stream_owned(&["EncryptedPackage"], encrypted)
         .map_err(map_writer_error)?;
     let has_graph = match original {
-        Some(bytes) => preserve::copy(&mut writer, bytes, limits)?,
+        Some(bytes) => preserve::copy(&mut writer, bytes, limits, profile)?,
         None => false,
     };
     if !has_graph {
-        add_graph(&mut writer, mode, limits)?;
+        add_graph(&mut writer, profile.mode, limits)?;
     }
     let mut output = Bounded::new(limits.max_output_bytes);
     if let Err(error) = writer.write_to(&mut output) {
@@ -267,26 +270,8 @@ pub(super) fn read(bytes: &[u8], limits: &Limits) -> Result<(Vec<u8>, Vec<u8>)> 
     let mut ole =
         OleFile::open(Cursor::new(bytes), cfb_limits(limits)?).map_err(map_reader_error)?;
 
-    let info_len = ole
-        .stream_len(&["EncryptionInfo"])
-        .map_err(map_reader_error)?;
-    declared_bytes("EncryptionInfo", info_len, limits.max_info_bytes)?;
-    let info = ole
-        .open_stream(&["EncryptionInfo"])
-        .map_err(map_reader_error)?;
-    let mode = super::family_mode(&info)?;
-
-    // LibreOffice has emitted otherwise valid encrypted packages without the
-    // DataSpaces storage. Retain that narrow read compatibility, but when the
-    // graph exists require the complete StrongEncryption profile.
-    let data_spaces_limits = spaces_limits(limits);
-    match spaces::inspect_ooxml(&mut ole, &data_spaces_limits)
-        .map_err(|error| map_spaces_error(&error))?
-    {
-        Some(graph) => validate_graph(&graph, mode)?,
-        None if limits.allow_missing_data_spaces => {},
-        None => return Err(malformed(MISSING_DATA_SPACES)),
-    }
+    let info = read_descriptor(&mut ole, limits)?;
+    checked_graph(&mut ole, limits, super::family_mode(&info)?)?;
 
     let encrypted_len = ole
         .stream_len(&["EncryptedPackage"])
@@ -301,6 +286,20 @@ pub(super) fn read(bytes: &[u8], limits: &Limits) -> Result<(Vec<u8>, Vec<u8>)> 
         .map_err(map_reader_error)?;
     drop(ole);
     Ok((info, encrypted))
+}
+
+fn checked_graph(ole: &mut OleFile<Cursor<&[u8]>>, limits: &Limits, mode: Mode) -> Result<bool> {
+    // LibreOffice has emitted otherwise valid encrypted packages without the
+    // DataSpaces storage. Retain that narrow read compatibility, but when the
+    // graph exists require the complete StrongEncryption profile.
+    let data_spaces_limits = spaces_limits(limits);
+    match spaces::inspect_ooxml(ole, &data_spaces_limits)
+        .map_err(|error| map_spaces_error(&error))?
+    {
+        Some(graph) => validate_graph(&graph, mode).map(|()| true),
+        None if limits.allow_missing_data_spaces => Ok(false),
+        None => Err(malformed(MISSING_DATA_SPACES)),
+    }
 }
 
 fn spaces_limits(limits: &Limits) -> spaces::Limits {

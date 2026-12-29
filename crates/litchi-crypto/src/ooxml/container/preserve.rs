@@ -5,9 +5,12 @@ use std::collections::HashSet;
 use std::io::Cursor;
 
 use litchi_cfb::consts::{STGTY_STORAGE, STGTY_STREAM};
-use litchi_cfb::{DirectoryNameKey, OleFile, OleWriter, directory_names_equal};
+use litchi_cfb::{
+    Defect, DirectoryDefect, DirectoryNameKey, OleFile, OleWriter, directory_names_equal,
+};
 
-use super::{Error, Limits, Result, STORAGE, cfb_limits, map_reader_error, spaces};
+use super::{Error, Limits, Result, cfb_limits, map_reader_error, spaces};
+use crate::ooxml::{IntegrityPolicy, Profile, profile_with_policy};
 
 fn unsupported(path: &[&str], reason: &str) -> Error {
     Error::Unsupported(format!(
@@ -44,11 +47,46 @@ fn children(
     Ok(())
 }
 
+// The CFB reader tolerates stale fields that the writer cannot reproduce.
+// Refuse these before a normalized value can replace the producer's bytes.
+fn check_directory(source: &OleFile<Cursor<&[u8]>>) -> Result<()> {
+    for repair in source.tolerance_report().iter() {
+        let reason = match repair.defect {
+            Defect::Directory(DirectoryDefect::StreamClassId) => "nonzero stream class ID",
+            Defect::Directory(DirectoryDefect::StreamChildLink) => "unexpected stream child link",
+            Defect::Directory(DirectoryDefect::StorageAllocationFields) => {
+                "unexpected storage allocation"
+            },
+            Defect::Directory(DirectoryDefect::RootEntryFields) => "invalid root directory fields",
+            _ => continue,
+        };
+        let name = source
+            .directory_entry_by_sid(repair.context)
+            .map_or("Root Entry", |entry| &entry.name);
+        return Err(unsupported(&[name], reason));
+    }
+    Ok(())
+}
+
 /// Return whether the original DataSpaces graph was copied. An admitted
 /// older file without one needs a new graph when saved.
-pub(super) fn copy(writer: &mut OleWriter, bytes: &[u8], limits: &Limits) -> Result<bool> {
+pub(super) fn copy(
+    writer: &mut OleWriter,
+    bytes: &[u8],
+    limits: &Limits,
+    profile: Profile,
+) -> Result<bool> {
     let mut source =
         OleFile::open(Cursor::new(bytes), cfb_limits(limits)?).map_err(map_reader_error)?;
+    check_directory(&source)?;
+    let info = super::read_descriptor(&mut source, limits)?;
+    if profile_with_policy(&info, limits, IntegrityPolicy::AllowUnauthenticated)? != profile {
+        return Err(unsupported(
+            &["EncryptionInfo"],
+            "encryption parameters differ",
+        ));
+    }
+    let has_graph = super::checked_graph(&mut source, limits, profile.mode)?;
     let root = source
         .root_entry()
         .ok_or_else(|| unsupported(&[], "missing root storage"))?;
@@ -114,5 +152,5 @@ pub(super) fn copy(writer: &mut OleWriter, bytes: &[u8], limits: &Limits) -> Res
             _ => return Err(unsupported(&path, "unknown directory entry type")),
         }
     }
-    Ok(source.directory_exists(&[STORAGE]))
+    Ok(has_graph)
 }
