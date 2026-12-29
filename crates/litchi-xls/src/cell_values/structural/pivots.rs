@@ -143,14 +143,12 @@ pub(super) fn shift_record(
             let last_column = binary::read_u16_le_at(payload, 33)?;
             if moved([0, last_row, 0, last_column], shift, true).0 {
                 let name = crate::list_object::feature_name(payload, kind)?;
-                return Err(blocked(
-                    if named {
-                        "the possible pivot source table"
-                    } else {
-                        "the worksheet table"
-                    },
-                    &name,
-                ));
+                let source = if named {
+                    "possible pivot source table"
+                } else {
+                    "worksheet table"
+                };
+                return Err(blocked(&format!("the {source} {name:?} on sheet"), tab));
             }
             Ok(())
         },
