@@ -162,3 +162,39 @@ fn dependent_marks_stay_together_without_blocking_other_changes() {
         }
     }
 }
+
+#[test]
+fn dense_conflicts_in_a_header_leave_the_body_and_other_stories_editable() {
+    let mark = marked("del", "<w:r><w:t>A</w:t></w:r>");
+    let paragraph = format!("<w:p>{REV}</w:p>");
+    let header = format!("{mark}{CONTROL}{}", paragraph.repeat(3)).repeat(30);
+    let file = crate::open_bytes(package_with_header(&paragraph, REV, Some(&header))).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch(&[action("accept")], mode).unwrap();
+        let crate::ItemResult::Applied(applied) = &result.value()[0] else {
+            panic!()
+        };
+        assert!(applied.changed && !applied.warnings.is_empty());
+        assert!(
+            applied
+                .warnings
+                .iter()
+                .all(|w| w.message().contains("/word/item0.xml"))
+        );
+        assert!(super::doc_xml(result.file()).contains(">new<"));
+        assert!(part(result.file(), 1).contains(">new<"));
+        let hdr = part(result.file(), 0);
+        assert_eq!(hdr.matches(&mark).count(), 30);
+        assert!(!hdr.contains(REV));
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}

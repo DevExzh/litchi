@@ -72,8 +72,9 @@ impl<'a> Review<'a> {
         // hard limit of a million revisions. Never publish an arbitrary
         // prefix when too many interdependent changes defeat isolation.
         let mut remaining = 128usize;
+        let mut unresolved = None;
         let mut pending = vec![(0..records.len(), original)];
-        while let Some((range, error)) = pending.pop() {
+        'isolate: while let Some((range, error)) = pending.pop() {
             if range.len() == 1 {
                 failed.entry(records[range.start].0).or_insert(error);
                 continue;
@@ -90,11 +91,15 @@ impl<'a> Review<'a> {
                 if subset.is_empty() {
                     continue;
                 }
-                remaining = remaining.checked_sub(1).ok_or_else(|| {
-                    Error::new(Code::LimitExceeded, format!(
-                        "Too many conflicting revisions in {part} to isolate safely. Review smaller groups by author or type."
-                    )).with_property_wire(self.key)
-                })?;
+                if remaining == 0 {
+                    // Reserve the final verification for the rest of the
+                    // story, without any unresolved paragraph joins.
+                    unresolved = Some(super::unsupported(
+                        "the review could not isolate all conflicting changes within its trial limit",
+                    ));
+                    break 'isolate;
+                }
+                remaining -= 1;
                 match plan(&subset, &mut trial) {
                     Ok(_) => {},
                     Err(e) if e.code() == Code::UnsupportedCapability => pending.push((half, e)),
@@ -105,8 +110,13 @@ impl<'a> Review<'a> {
         // Two individually safe joins can carry text across a boundary
         // together. Replan without the entire offending chain, never
         // joining results from independent probes.
-        selected.retain(|at, _| !failed.contains_key(at));
-        let mut unresolved = None;
+        selected.retain(|at, kind| {
+            let joins = matches!(
+                (kind, accept),
+                (R::ParagraphMarkDelete, true) | (R::ParagraphMarkInsert, false)
+            );
+            !(failed.contains_key(at) || unresolved.is_some() && joins)
+        });
         let after = loop {
             if selected.is_empty() {
                 break before.clone();
