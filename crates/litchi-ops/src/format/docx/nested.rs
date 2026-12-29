@@ -850,6 +850,7 @@ pub(super) fn new_table(
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let mut entry = *entry;
+        super::aliases::check_text(entry.spec.name, key.as_str(), value)?;
         let normalized = super::setters::table::input(&mut entry, value);
         entry
             .prepare(Operation::Add, &normalized, |setter, value| {
@@ -903,11 +904,7 @@ pub(super) fn new_table(
                 }
                 Ok(())
             })
-            .map_err(|error| {
-                error
-                    .with_property_wire(key.as_str().to_owned())
-                    .with_format(FileFormat::Docx)
-            })?;
+            .map_err(|error| super::structure::property_error(error, key))?;
     }
     let data_rows = data.as_ref().map(Vec::len);
     let data_columns = data
@@ -1248,6 +1245,15 @@ fn new_cell<'a>(
         let (_, entry) = super::spec::CELL_REGISTRY
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
+        // Seed these through the cell formatter as a group. Validating a
+        // single spelling first could skip it before seeing its duplicate.
+        if matches!(
+            entry.access,
+            crate::registry::Access::SetAndAdd(Setter::ParagraphDirection | Setter::TableBorderAll)
+        ) {
+            format.push(key.reborrow(), input.reborrow());
+            continue;
+        }
         let mut entry = *entry;
         let normalized = super::setters::table::input(&mut entry, input);
         entry
@@ -1282,11 +1288,7 @@ fn new_cell<'a>(
                 };
                 Ok(())
             })
-            .map_err(|error| {
-                error
-                    .with_property_wire(key.as_str().to_owned())
-                    .with_format(FileFormat::Docx)
-            })?;
+            .map_err(|error| super::structure::property_error(error, key))?;
     }
     Ok(cell)
 }

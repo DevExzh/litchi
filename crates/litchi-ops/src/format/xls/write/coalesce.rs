@@ -903,6 +903,11 @@ fn direct_target(
         );
     };
     let reference = Reference::new(row, column).map_err(native_value_error)?;
+    // Header changes also write the ListObject. Resolve them against
+    // the previous command's published captions, including duplicates.
+    if file.table_cell(node.sheet_position(), reference)?.is_some() {
+        return Ok(None);
+    }
     let (present, formula, current) = if let Some(source) = source {
         let cell = source
             .source_cell(

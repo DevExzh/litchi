@@ -216,7 +216,13 @@ impl Xls {
             }
         }
         edit.set_filter_columns(sheet, area, &columns, &hidden)
-            .map_err(|e| refusal(e, key))?;
+            .map_err(|e| {
+                let field = match &e {
+                    sf::edit::Error::Refused(r) if r.operation() == "range" => range_key,
+                    _ => key,
+                };
+                refusal(e, field)
+            })?;
         let mut commit = self.publish_features(edit.commit().map_err(native)?, limits)?;
         if unknown > 0
             && let StepPatch::Features(patch) = commit.patch

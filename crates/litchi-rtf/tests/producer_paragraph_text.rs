@@ -79,16 +79,13 @@ fn reads_eight_bit_transports_and_delimits_control_words() {
 }
 
 #[test]
-fn refuses_a_paragraph_with_a_field() {
-    // The field's result would stay visible beside the new text.
-    let source = br"{\rtf1\pard {\b x}{\field{\*\fldinst PAGE}{\fldrslt 1}}\par \pard Next\par}";
-    let error = replace_first(source, "Changed").err().unwrap();
-    let litchi_rtf::edit::Error::Refused(refusal) = error else {
-        panic!("expected a refusal, got {error:?}");
-    };
+fn replaces_text_next_to_complete_field_groups() {
+    let field = r"{\field{\*\fldinst PAGE}{\fldrslt 1}}";
+    let source = format!(r"{{\rtf1\pard {field}{{\b x}}{field}\par \pard Next\par}}");
+    let changed = replace_first(source.as_bytes(), "Changed").unwrap();
     assert_eq!(
-        refusal.kind(),
-        litchi_rtf::edit::RefusalKind::UnsupportedContent
+        changed.to_bytes().unwrap(),
+        source.replace(r"\b x", r"\b Changed").as_bytes()
     );
 }
 

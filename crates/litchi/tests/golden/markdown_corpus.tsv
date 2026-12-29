@@ -116,7 +116,7 @@ libreoffice-core/sw/qa/extras/ooxmlimport/data/tdf108545_embeddedDocxIcon.docx	7
 libreoffice-core/sw/qa/extras/ooxmlimport/data/tdf119039_bad_embedded_compound.docx	255:1a94bffc7865a8de	=	=	=	446:76f1ee28b985af8f	=
 libreoffice-core/sw/qa/extras/rtfexport/data/4010_min.rtf	241:c3be8ddbaa030956	=	237:aa13ba5b56572036	=	360:c59e9a79f27f10b4	=
 libreoffice-core/sw/qa/extras/rtfexport/data/FORMDROPDOWN.rtf	21:78e0ba7093078c22	=	=	=	228:0902709c653962c9	=
-libreoffice-core/sw/qa/extras/rtfexport/data/FWDP90_min.rtf	68:f005e552264b07de	=	=	=	135:6cd483b9587969c7	=
+libreoffice-core/sw/qa/extras/rtfexport/data/FWDP90_min.rtf	70:1deea6576838c14e	=	=	=	137:a2092fdf3fd3db2b	=
 libreoffice-core/sw/qa/extras/rtfexport/data/all_gaps_word.rtf	!ParseError	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfexport/data/btlr-cell.rtf	81:7cf9c72a81edd89e	=	=	=	117:57cf09ff9da6023d	=
 libreoffice-core/sw/qa/extras/rtfexport/data/cjklist24.rtf	460:92427f6a952a1e25	=	=	=	710:43c9f645aff960ba	=

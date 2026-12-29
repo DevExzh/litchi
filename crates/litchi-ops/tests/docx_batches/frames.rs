@@ -381,3 +381,41 @@ fn relative_frame_lengths_warn_and_apply_other_keys() {
         }
     }
 }
+
+#[test]
+fn dump_warns_once_when_replaying_a_drop_cap_will_supply_wrapping() {
+    let xml = XML.replace(
+        "<w:p>",
+        r#"<w:p><w:pPr><w:framePr w:dropCap="drop" w:lines="3"/></w:pPr>"#,
+    );
+    let source = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let dump = source.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.property_wire() == Some("framePr.wrap") && w.message().contains("around"))
+            .count(),
+        1
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let blank = litchi_ops::create(litchi_core::FileFormat::Docx).unwrap();
+        let replay = blank.batch(dump.items(), mode).unwrap();
+        assert_eq!(
+            replay
+                .file()
+                .query("p[framePr.wrap=around]")
+                .unwrap()
+                .count(),
+            2
+        );
+        assert!(
+            !replay
+                .file()
+                .dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|w| w.property_wire() == Some("framePr.wrap"))
+        );
+    }
+}

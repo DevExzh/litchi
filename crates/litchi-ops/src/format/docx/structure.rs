@@ -798,6 +798,8 @@ pub(super) fn new_paragraph_with_list(
     let mut list = None::<super::lists::Request>;
     for (key, value) in ordered(props, covers_fill) {
         if let Some((_, entry)) = PARAGRAPH_REGISTRY.lookup(key.as_str()) {
+            let input = super::aliases::normalize(key.as_str(), entry, value)?;
+            let value = &input;
             let result = match (entry.access, super::lists::list_setter(entry.access)) {
                 (_, Some(setter)) => {
                     let request = list.get_or_insert(super::lists::Request {
@@ -840,6 +842,14 @@ pub(super) fn new_paragraph_with_list(
                 key,
             )
         })?;
+        // Only canonical run keys can seed a paragraph via this fallback.
+        // The paragraph registry declares the aliases it accepts.
+        if !key.eq_ignore_ascii_case(entry.spec.name) {
+            return Err(property_error(
+                Error::new(Code::UnsupportedProperty, "use this spelling on a run"),
+                key,
+            ));
+        }
         prepare_run_entry(entry, value, &mut run, &mut has_run)
             .map_err(|error| property_error(error, key))?;
     }
@@ -882,6 +892,7 @@ pub(super) fn new_run(props: &Props<'_>, covers_fill: bool) -> Result<NewRun> {
                 key,
             )
         })?;
+        super::aliases::check_text(entry.spec.name, key.as_str(), value)?;
         prepare_run_entry(entry, value, &mut run, &mut has_text)
             .map_err(|error| property_error(error, key))?;
     }
@@ -1347,7 +1358,7 @@ pub(super) fn run_path(paragraph: Position, run: Position) -> Path<'static> {
 }
 
 pub(super) fn property_error(error: Error, key: &Key<'_>) -> Error {
-    error
+    super::aliases::value_error(error, key.as_str())
         .with_property_wire(key.as_str().to_owned())
         .with_format(FileFormat::Docx)
 }
