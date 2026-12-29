@@ -1,0 +1,489 @@
+//! Tracked deletion keeps runs and their relationships in the document until
+//! review. Select the physical runs before preparing any paragraph joins.
+
+use super::{
+    Docx, HashSet, Insertion, Kind, Node, Position, Props, Reader, Result, Snapshot,
+    element::refusal, identifiers, main_part, mark, paragraph_at, unsupported,
+};
+use crate::{
+    TargetArg,
+    format::docx::{nav, write::Commit},
+    transaction::SemanticLimits,
+};
+use litchi_core::xml::ReaderOrigin;
+use litchi_docx::{
+    BlockKind,
+    revision::{
+        RevisionType,
+        authoring::{Disposition, content_splices},
+    },
+};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
+use std::ops::Range;
+
+impl Docx {
+    pub(crate) fn remove_tracked(
+        &self,
+        target: TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        let parsed = Insertion::parse_for(props, true)?;
+        let rest = parsed.as_ref().map_or(props, |p| &p.props);
+        if let Some((key, _)) = rest.iter().next() {
+            return Err(unsupported(
+                key.as_str(),
+                "DOCX removal accepts only revision metadata",
+            ));
+        }
+        let Some(meta) = parsed.and_then(|p| p.metadata) else {
+            return self.remove_with_limits(target, limits);
+        };
+        let budget = limits.max_snapshot_bytes();
+        let nodes = self.resolve_targets(&target)?;
+        let editor = self.edit_with_snapshot_budget(budget)?;
+        let result = self.publish_main(editor, budget, nodes.len(), true, |xml, limits, doc, _| {
+            let reader = Reader::new(limits.revisions_value());
+            let revisions = reader.main_xml(xml)?;
+            let origin = ReaderOrigin::of(xml);
+            let own = revisions
+                .iter()
+                .filter(|r| r.author() == Some(&meta.author))
+                .filter_map(|r| origin.offset(r.source_offset()? as u64))
+                .collect();
+            let mut ids = identifiers(&revisions);
+            let mut first = Some(ids(meta.id.as_ref())?);
+            let mut changes = Changes {
+                attributes: &meta.attributes(doc),
+                own,
+                edits: Vec::new(),
+                deleted: HashSet::new(),
+                allocate: &mut || first.take().map_or_else(|| ids(None), Ok),
+                field: None,
+                xml,
+                ns: doc.word_namespace().as_bytes(),
+                origin,
+            };
+            let paragraphs = changes.select(self, doc, &nodes)?;
+            let mut edits = Vec::new();
+            mark::delete(
+                doc,
+                &paragraphs,
+                &changes.own,
+                changes.attributes,
+                changes.allocate,
+                &mut edits,
+                &mut changes.edits,
+            )?;
+            // Insert a new pPr before the deletion of the first run at the same offset.
+            edits.extend(changes.edits);
+            if edits.is_empty() {
+                return Err(refusal("there is no text or paragraph break to delete"));
+            }
+            let after = main_part::splice(xml, edits, budget)?;
+            let records = reader.main_xml(&after)?;
+            if !changes.deleted.is_empty() {
+                let positions: Vec<_> = records
+                    .iter()
+                    .filter(|r| {
+                        r.revision_type() == RevisionType::Delete
+                            && changes.deleted.contains(r.id())
+                    })
+                    .filter_map(|r| origin.offset(r.source_offset()? as u64))
+                    .collect();
+                if positions.len() != changes.deleted.len() {
+                    return Err(refusal("the deletion has no unambiguous source position"));
+                }
+                // Reuse the review codec's rules for Word run content and namespaces.
+                content_splices(
+                    &after,
+                    &positions,
+                    false,
+                    Disposition::Reject,
+                    limits.tracked_revisions_value(),
+                )
+                .map_err(|e| match e {
+                    litchi_docx::Error::InvalidFormat(_) => {
+                        refusal("the selected content cannot be restored by rejecting a deletion")
+                    },
+                    other => other.into(),
+                })?;
+            }
+            Ok(after)
+        });
+        self.owner().finish(result.map_err(|e| meta.refusal(e)))
+    }
+}
+
+type Edits = Vec<(Range<usize>, Vec<u8>)>;
+
+struct Changes<'a> {
+    xml: &'a [u8],
+    ns: &'a [u8],
+    origin: ReaderOrigin,
+    own: HashSet<usize>,
+    attributes: &'a str,
+    allocate: &'a mut dyn FnMut() -> Result<i64>,
+    edits: Edits,
+    deleted: HashSet<String>,
+    field: Option<(bool, usize)>,
+}
+
+fn unsupported_target() -> crate::Error {
+    refusal(
+        "track removal of direct body paragraphs or their runs, outside controls and pending deletions",
+    )
+}
+
+fn split_field() -> crate::Error {
+    refusal("select the entire field for tracked removal")
+}
+
+impl<'a> Changes<'a> {
+    fn position(&self, reader: &NsReader<&[u8]>) -> Result<usize> {
+        self.origin
+            .offset(reader.buffer_position())
+            .ok_or_else(unsupported_target)
+    }
+
+    fn select(
+        &mut self,
+        docx: &Docx,
+        doc: &Snapshot,
+        nodes: &[Node<'_>],
+    ) -> Result<Vec<(Position, bool)>> {
+        let mut targets = Vec::new();
+        for node in nodes {
+            let [body, p, rest @ ..] = node.address.steps() else {
+                return Err(unsupported_target());
+            };
+            if body.kind != Kind::Body || p.kind != Kind::Paragraph {
+                return Err(unsupported_target());
+            }
+            let run = match rest {
+                [] => None,
+                [r] if r.kind == Kind::Run => Some(r.ordinal as usize),
+                _ => return Err(unsupported_target()),
+            };
+            targets.push((p.ordinal, run));
+        }
+        targets.sort_unstable();
+        let blocks = nav::load_body(docx)?;
+        let mut reader = NsReader::from_reader(self.xml);
+        let mut paragraphs = Vec::new();
+        for group in targets.chunk_by(|a, b| a.0 == b.0) {
+            let block = blocks
+                .nth(BlockKind::Paragraph, Position::new(group[0].0 as usize))
+                .ok_or_else(unsupported_target)?;
+            let position = block.transaction_position()?;
+            let range = doc.element_range(&paragraph_at(position))?;
+            if &self.xml[range.clone()] != block.xml_bytes() {
+                return Err(unsupported_target());
+            }
+            let whole = group[0].1.is_none();
+            let mut runs = HashSet::new();
+            if !whole {
+                let paragraph = block.paragraph().ok_or_else(unsupported_target)?;
+                let mut requested = group.iter().peekable();
+                for (index, start) in paragraph.addressable_run_starts()?.enumerate() {
+                    if requested.next_if(|(_, n)| *n == Some(index)).is_some() {
+                        runs.insert(range.start + start);
+                    }
+                }
+                if requested.peek().is_some() {
+                    return Err(unsupported_target());
+                }
+            }
+            loop {
+                let at = self.position(&reader)?;
+                let e = reader.read_event().map_err(mark::bad_xml)?;
+                if at == range.start {
+                    let mut cancelled = false;
+                    if matches!(e, Event::Start(_)) {
+                        cancelled = self.contents(&mut reader, whole, &mut runs, false, 0)?;
+                    }
+                    if whole {
+                        paragraphs.push((position, cancelled));
+                    }
+                    break;
+                }
+                if at > range.start || matches!(e, Event::Eof) {
+                    return Err(unsupported_target());
+                }
+                if let Event::Start(tag) | Event::Empty(tag) = e {
+                    self.field_marker(&reader, &tag, false)?;
+                }
+            }
+            if !runs.is_empty() {
+                return Err(unsupported_target());
+            }
+        }
+        if matches!(self.field, Some((true, _))) {
+            return Err(split_field());
+        }
+        Ok(paragraphs)
+    }
+
+    fn field_marker(
+        &mut self,
+        reader: &NsReader<&[u8]>,
+        tag: &quick_xml::events::BytesStart<'_>,
+        selected: bool,
+    ) -> Result<()> {
+        if tag.local_name().as_ref() != b"fldChar" {
+            return Ok(());
+        }
+        let ns = reader.resolver().resolve_element(tag.name()).0;
+        if !matches!(&ns,ResolveResult::Bound(n) if n.as_ref()==self.ns) {
+            return Ok(());
+        }
+        if self.field.is_some_and(|(active, _)| active != selected) {
+            return Err(split_field());
+        }
+        for attr in tag.checked_attributes() {
+            let attr = attr.map_err(|_| split_field())?;
+            let (n, name) = reader.resolver().resolve_attribute(attr.key);
+            if n == ns && name.as_ref() == b"fldCharType" {
+                let value = attr
+                    .decoded_and_normalized_value(
+                        quick_xml::XmlVersion::Explicit1_0,
+                        reader.decoder(),
+                    )
+                    .map_err(|_| split_field())?;
+                match value.as_ref() {
+                    "begin" => self.field.get_or_insert((selected, 0)).1 += 1,
+                    "end" if let Some((_, depth)) = &mut self.field => {
+                        *depth -= 1;
+                        if *depth == 0 {
+                            self.field = None;
+                        }
+                    },
+                    "separate" if self.field.is_some() => {},
+                    _ if !selected => {},
+                    _ => return Err(split_field()),
+                }
+                return Ok(());
+            }
+        }
+        Err(split_field())
+    }
+
+    fn open(&mut self) -> Result<String> {
+        let id = (self.allocate)()?;
+        self.deleted.insert(id.to_string());
+        Ok(format!(r#"<w:del {} w:id="{id}">"#, self.attributes))
+    }
+
+    // A simple field cannot itself be a child of w:del. Spell it with
+    // field delimiters so rejection restores the instruction and cached runs.
+    fn simple_field(
+        &mut self,
+        reader: &mut NsReader<&'a [u8]>,
+        tag: &quick_xml::events::BytesStart<'_>,
+        at: usize,
+        empty: bool,
+    ) -> Result<()> {
+        let mut instruction = None;
+        let mut flags = String::new();
+        for attr in tag.checked_attributes() {
+            let attr = attr.map_err(|_| split_field())?;
+            let (ns, key) = reader.resolver().resolve_attribute(attr.key);
+            if !matches!(ns, ResolveResult::Bound(n) if n.as_ref()==self.ns) {
+                return Err(unsupported_target());
+            }
+            let value = attr
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Explicit1_0, reader.decoder())
+                .map_err(|_| split_field())?;
+            let text = super::escape_xml(&value);
+            match key.as_ref() {
+                b"instr" => instruction = Some(text),
+                b"dirty" => flags.push_str(&format!(r#" w:dirty="{text}""#)),
+                b"fldLock" => flags.push_str(&format!(r#" w:fldLock="{text}""#)),
+                _ => return Err(unsupported_target()),
+            }
+        }
+        let instruction = instruction.ok_or_else(split_field)?;
+        let start = self.open()?;
+        let head = format!(
+            r#"{start}<w:r><w:fldChar w:fldCharType="begin"{flags}/></w:r><w:r><w:delInstrText xml:space="preserve">{instruction}</w:delInstrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#
+        );
+        let mut end = self.position(reader)?;
+        self.edits.push((at..end, head.into_bytes()));
+        if !empty {
+            loop {
+                end = self.position(reader)?;
+                let event = reader.read_event().map_err(mark::bad_xml)?;
+                let paired = matches!(event, Event::Start(_));
+                match event {
+                    Event::End(_) => break,
+                    Event::Start(r) | Event::Empty(r)
+                        if r.local_name().as_ref() == b"r"
+                            && matches!(reader.resolver().resolve_element(r.name()).0, ResolveResult::Bound(n) if n.as_ref()==self.ns) =>
+                    {
+                        if paired {
+                            self.run(reader, true, true)?;
+                        }
+                    },
+                    Event::Text(t) if t.as_ref().iter().all(u8::is_ascii_whitespace) => {},
+                    _ => return Err(unsupported_target()),
+                }
+            }
+        }
+        self.edits.push((
+            end..self.position(reader)?,
+            br#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:del>"#.to_vec(),
+        ));
+        Ok(())
+    }
+
+    // Descend only through containers that can legally own a w:del. Return
+    // whether the entire contents were cancelled as the author's own addition.
+    fn contents(
+        &mut self,
+        reader: &mut NsReader<&'a [u8]>,
+        whole: bool,
+        runs: &mut HashSet<usize>,
+        own: bool,
+        depth: usize,
+    ) -> Result<bool> {
+        if depth > 128 {
+            return Err(unsupported_target());
+        }
+        let mut cancelled = false;
+        let mut retained = false;
+        let mut previous = None;
+        loop {
+            let at = self.position(reader)?;
+            let event = reader.read_event().map_err(mark::bad_xml)?;
+            let empty = matches!(event, Event::Empty(_));
+            let tag = match event {
+                Event::Start(e) | Event::Empty(e) => e,
+                Event::End(_) => return Ok(cancelled && !retained),
+                Event::Eof => return Err(unsupported_target()),
+                _ => continue,
+            };
+            let (ns, name) = reader.resolver().resolve_element(tag.name());
+            let local = if matches!(ns, ResolveResult::Bound(n) if n.as_ref()==self.ns) {
+                name.as_ref()
+            } else {
+                b""
+            };
+            match local {
+                b"fldSimple" if whole && !own => {
+                    self.simple_field(reader, &tag, at, empty)?;
+                    retained = true;
+                },
+                b"r" => {
+                    let selected = whole || runs.remove(&at);
+                    if self.field.is_some_and(|(active, _)| active != selected) {
+                        return Err(split_field());
+                    }
+                    let track = selected && !own;
+                    if track {
+                        if previous == Some(at) {
+                            self.edits.pop();
+                        } else {
+                            let start = self.open()?;
+                            self.edits.push((at..at, start.into_bytes()));
+                        }
+                    }
+                    if !empty {
+                        self.run(reader, selected, track)?;
+                    }
+                    let end = self.position(reader)?;
+                    if track {
+                        self.edits.push((end..end, b"</w:del>".to_vec()));
+                        previous = Some(end);
+                    }
+                    if selected && own {
+                        cancelled = true;
+                        self.edits.push((at..end, Vec::new()));
+                    } else {
+                        retained = true;
+                    }
+                },
+                b"ins" | b"hyperlink" | b"smartTag" | b"customXml" | b"dir" | b"bdo" if !empty => {
+                    let before = self.edits.len();
+                    let inserted = local == b"ins" && self.own.contains(&at);
+                    if self.contents(reader, whole, runs, inserted || own, depth + 1)? && inserted {
+                        self.edits.truncate(before);
+                        self.edits.push((at..self.position(reader)?, Vec::new()));
+                        cancelled = true;
+                    } else {
+                        retained = true;
+                    }
+                },
+                _ => {
+                    if local != b"pPr" {
+                        retained = true;
+                        if whole
+                            && !matches!(local, b"del" | b"smartTagPr" | b"customXmlPr")
+                            && !litchi_docx::revision::authoring::is_paragraph_anchor(local)
+                        {
+                            return Err(unsupported_target());
+                        }
+                    }
+                    if !empty {
+                        reader.read_to_end(tag.name()).map_err(mark::bad_xml)?;
+                    }
+                },
+            }
+        }
+    }
+
+    fn run(&mut self, reader: &mut NsReader<&'a [u8]>, selected: bool, track: bool) -> Result<()> {
+        loop {
+            let at = self.position(reader)?;
+            let event = reader.read_event().map_err(mark::bad_xml)?;
+            let empty = matches!(event, Event::Empty(_));
+            let tag = match event {
+                Event::Start(e) | Event::Empty(e) => e,
+                Event::End(_) => return Ok(()),
+                Event::Eof => return Err(unsupported_target()),
+                _ => continue,
+            };
+            self.field_marker(reader, &tag, selected)?;
+            let (ns, name) = reader.resolver().resolve_element(tag.name());
+            if selected
+                && matches!(&ns,ResolveResult::Bound(n) if n.as_ref()==self.ns)
+                && matches!(
+                    name.as_ref(),
+                    b"commentReference" | b"txbxContent" | b"ruby"
+                )
+            {
+                return Err(unsupported_target());
+            }
+            let replacement = match name.as_ref() {
+                b"t" => Some(b"delText".as_slice()),
+                b"instrText" => Some(b"delInstrText".as_slice()),
+                _ => None,
+            };
+            let start = at + 1 + tag.name().as_ref().len() - name.as_ref().len();
+            let word = matches!(ns, ResolveResult::Bound(n) if n.as_ref()==self.ns);
+            let span = if empty {
+                None
+            } else {
+                Some(reader.read_to_end(tag.name()).map_err(mark::bad_xml)?)
+            };
+            if track
+                && word
+                && let Some(new) = replacement
+            {
+                self.edits
+                    .push((start..start + name.as_ref().len(), new.to_vec()));
+                if let Some(span) = span {
+                    let end = self
+                        .origin
+                        .offset(span.end)
+                        .ok_or_else(unsupported_target)?
+                        + 1
+                        + start
+                        - at;
+                    self.edits
+                        .push((end..end + name.as_ref().len(), new.to_vec()));
+                }
+            }
+        }
+    }
+}
