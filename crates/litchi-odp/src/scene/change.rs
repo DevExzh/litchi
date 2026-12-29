@@ -197,6 +197,7 @@ fn missing(what: &str) -> Error {
 
 struct Planner<'a> {
     source: Option<&'a crate::core::OwnedPackage>,
+    annotation_limits: &'a litchi_odf_common::XmlStreamLimits,
     roles: Option<Box<placeholders::Roles>>,
     xml: &'a str,
     scene: &'a Scene,
@@ -217,7 +218,14 @@ struct Planner<'a> {
 /// Plan `changes` against `scene`, the index of `xml`.
 #[cfg(test)]
 pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan> {
-    plan_in(xml, scene, changes, None, &mut Vec::new())
+    plan_in(
+        xml,
+        scene,
+        changes,
+        None,
+        &mut Vec::new(),
+        &litchi_odf_common::XmlStreamLimits::owner_default_value(),
+    )
 }
 pub(super) fn plan_in(
     xml: &str,
@@ -225,12 +233,14 @@ pub(super) fn plan_in(
     changes: &[Change],
     source: Option<&crate::core::OwnedPackage>,
     unchanged: &mut Vec<usize>,
+    annotation_limits: &litchi_odf_common::XmlStreamLimits,
 ) -> Result<Plan> {
     if scene.len != xml.len() {
         return Err(invalid("the ODP scene does not index this content"));
     }
     let mut planner = Planner {
         source,
+        annotation_limits,
         roles: None,
         xml,
         scene,

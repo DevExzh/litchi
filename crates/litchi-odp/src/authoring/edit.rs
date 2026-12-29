@@ -1957,11 +1957,16 @@ impl Edit {
     /// authored-XML audit refuses, or a result the presentation parser
     /// rejects. A refusal leaves the transaction unchanged.
     pub fn splice_scene(&mut self, changes: &[crate::scene::Change]) -> FamilyResult<bool> {
-        self.splice_scene_reporting(changes, &mut Vec::new())
+        self.splice_scene_reporting(
+            changes,
+            &mut Vec::new(),
+            &litchi_odf_common::XmlStreamLimits::owner_default_value(),
+        )
     }
 
     /// As [`Self::splice_scene`], appending the page indices of ineffective
     /// [`crate::scene::Change::SetPageSettings`] requests in request order.
+    /// Annotation edits use the XML policy of the opened document.
     /// The report is valid only on success.
     ///
     /// # Errors
@@ -1971,6 +1976,7 @@ impl Edit {
         &mut self,
         changes: &[crate::scene::Change],
         unchanged: &mut Vec<usize>,
+        annotation_limits: &litchi_odf_common::XmlStreamLimits,
     ) -> FamilyResult<bool> {
         self.ensure_entry().map_err(PackageError::from)?;
         if changes.is_empty() {
@@ -1978,7 +1984,9 @@ impl Edit {
         }
         self.check_no_slide_order_change("scene")?;
         let package = self.content_package()?;
-        let Some(bytes) = crate::scene::apply_reporting(&package, changes, unchanged)? else {
+        let Some(bytes) =
+            crate::scene::apply_reporting(&package, changes, unchanged, annotation_limits)?
+        else {
             return Ok(false);
         };
         self.publish_content(

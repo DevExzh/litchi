@@ -454,12 +454,17 @@ impl<'a> Planner<'a> {
                     *page,
                     *index,
                     std::slice::from_ref(annotation),
+                    self.annotation_limits,
                 )?);
                 Ok(())
             },
             Change::AppendComments { page, comments } => {
                 self.edits.extend(crate::annotation::comment_splice(
-                    self.xml, *page, None, comments,
+                    self.xml,
+                    *page,
+                    None,
+                    comments,
+                    self.annotation_limits,
                 )?);
                 Ok(())
             },

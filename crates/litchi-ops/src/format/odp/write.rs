@@ -504,7 +504,7 @@ fn commit_reporting(
                         | Change::SetParagraphText { .. }
                 )
     }) {
-        edit.splice_scene_reporting(group, unchanged)
+        edit.splice_scene_reporting(group, unchanged, &file.odf_options().xml_limits_value())
             .map_err(leaf_error)?;
     }
     let styles_changed = file.is_flat()

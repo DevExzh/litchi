@@ -1,6 +1,8 @@
 //! Slide settings on shared and private drawing-page styles.
 #![cfg(feature = "odp")]
 
+#[path = "odp_slide/comment_limits.rs"]
+mod comment_limits;
 #[path = "odp_slide/comments.rs"]
 mod comments;
 #[path = "odp_slide/connectors.rs"]

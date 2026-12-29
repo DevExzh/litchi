@@ -8,13 +8,19 @@ pub(crate) fn apply_changes(
     source: &crate::core::OwnedPackage,
     changes: &[Change],
 ) -> Result<Option<Vec<u8>>> {
-    apply_reporting(source, changes, &mut Vec::new())
+    apply_reporting(
+        source,
+        changes,
+        &mut Vec::new(),
+        &litchi_odf_common::XmlStreamLimits::owner_default_value(),
+    )
 }
 
 pub(crate) fn apply_reporting(
     source: &crate::core::OwnedPackage,
     changes: &[Change],
     unchanged: &mut Vec<usize>,
+    annotation_limits: &litchi_odf_common::XmlStreamLimits,
 ) -> Result<Option<Vec<u8>>> {
     use litchi_odf_common::core::{AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication};
 
@@ -30,7 +36,14 @@ pub(crate) fn apply_reporting(
     } else {
         Scene::parse(content)?
     };
-    let mut plan = change::plan_in(content, &scene, changes, Some(source), unchanged)?;
+    let mut plan = change::plan_in(
+        content,
+        &scene,
+        changes,
+        Some(source),
+        unchanged,
+        annotation_limits,
+    )?;
     if plan.is_empty() {
         return Ok(None);
     }
