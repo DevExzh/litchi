@@ -25,7 +25,13 @@ fn reset_removes_only_the_selected_override_and_undo_is_exact() {
             .to_vec(),
     )
     .unwrap();
-    for file in [created, real] {
+    // The Word layout sample contains nested tables. Use an unmerged
+    // grid for changes to merge topology.
+    let grid = litchi_ops::open_bytes(
+        include_bytes!("../../../../test-data/ooxml/docx/table-indent.docx").to_vec(),
+    )
+    .unwrap();
+    for (file, merge_grid) in [(&created, &created), (&real, &grid)] {
         for (path, key, value) in [
             (TABLE_PATH, "style", "TableGrid"),
             (TABLE_PATH, "tblLook", "04A0"),
@@ -45,6 +51,11 @@ fn reset_removes_only_the_selected_override_and_undo_is_exact() {
             (CELL, "hmerge", "restart"),
             (CELL, "vmerge", "restart"),
         ] {
+            let file = if matches!(key, "hmerge" | "vmerge") {
+                merge_grid
+            } else {
+                file
+            };
             let props = Props::from_wire([(key, value)]);
             let set = file
                 .set(path, &props)
@@ -90,7 +101,13 @@ fn reset_removes_only_the_selected_override_and_undo_is_exact() {
 
 #[test]
 fn absent_properties_and_neighbours_survive_reset() {
-    let xml = XML.replace("<w:sectPr/>", r#"<w:tbl><w:tblPr><w:tblStyle w:val="Grid"/></w:tblPr><w:tblGrid><w:gridCol w:w="400"/></w:tblGrid><w:tr><w:trPr><w:tblHeader w:val="0"/></w:trPr><w:tc><w:p/></w:tc></w:tr><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:sectPr/>"#);
+    let xml = XML.replace(
+        "<w:sectPr/>",
+        r#"<w:tbl><w:tblPr><w:tblStyle w:val="Grid"/></w:tblPr>
+        <w:tblGrid><w:gridCol w:w="400"/></w:tblGrid>
+        <w:tr><w:trPr><w:tblHeader w:val="0"/></w:trPr><w:tc><w:p/></w:tc></w:tr>
+        <w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p/></w:tc></w:tr></w:tbl><w:sectPr/>"#,
+    );
     let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
     let cmd = items(
         r#"[{"command":"set","path":"/body/tbl[1]/tr[1]","props":{"header":null,"height":null}}]"#,
@@ -142,6 +159,54 @@ fn a_reset_cannot_compete_with_an_assignment() {
             assert_eq!(
                 error.property_wire(),
                 Some(if reversed { reset } else { key })
+            );
+        }
+    }
+}
+
+#[test]
+fn reset_preserves_unowned_xml_and_warns_on_the_wire_key() {
+    use litchi_ops::batch::{Options, Unsupported};
+
+    let xml = XML.replace("<w:sectPr/>", r#"<w:tbl><w:tblPr>
+      <w:tblStyle w:val="Grid" w:extra="style"/><w:bidiVisual w:extra="rtl"/>
+      <w:tblLook w:val="04A0" w:extra="look"/></w:tblPr>
+      <w:tblGrid><w:gridCol w:w="400"/></w:tblGrid>
+      <w:tr><w:trPr><w:trHeight w:val="40" w:extra="height"/><w:tblHeader w:extra="header"/></w:trPr>
+      <w:tc><w:tcPr><w:tcW w:type="dxa" w:w="400" w:extra="width"/></w:tcPr><w:p/></w:tc></w:tr>
+      </w:tbl><w:sectPr/>"#);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    for (path, key, valid, value) in [
+        (TABLE_PATH, "STYLE", "caption", "kept"),
+        (TABLE_PATH, "TBLLook", "caption", "kept"),
+        (TABLE_PATH, "Direction", "caption", "kept"),
+        (ROW, "HeigHT", "cantSplit", "true"),
+        (ROW, "Header", "cantSplit", "true"),
+        (CELL, "Width", "nowrap", "true"),
+    ] {
+        let mut item = litchi_ops::BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(
+            Props::new()
+                .with(Key::wire(key), PropValue::Null)
+                .with(Key::wire(valid), value),
+        );
+        let error = file.apply(&item).unwrap_err();
+        assert_eq!(error.property_wire(), Some(key), "{error}");
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let result = file.batch_with([&item], &options).unwrap();
+            let warnings = &applied(&result.value()[0]).warnings;
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].property_wire(), Some(key));
+            assert_eq!(warnings[0].code(), Code::UnsupportedProperty);
+            assert_eq!(
+                layout_value(result.file(), path, valid).as_deref(),
+                Some(value)
+            );
+            assert_eq!(
+                main_document_xml(result.file()).matches("w:extra=").count(),
+                6
             );
         }
     }
