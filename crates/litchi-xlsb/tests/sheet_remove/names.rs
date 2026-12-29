@@ -3,7 +3,27 @@
 use super::{
     Builder, CellValue, NamedRange, Records, builder, kind, named_range_scopes, sheet_part,
 };
-use litchi_opc::Part as _;
+
+fn with_titles(
+    source: litchi_xlsb::Package,
+    names: &[&str],
+) -> (litchi_xlsb::Package, litchi_opc::PackURI) {
+    let mut opc = source.opc_package().clone();
+    let app = litchi_opc::PackURI::new("/docProps/app.xml").unwrap();
+    let part = opc.get_part_mut(&app).unwrap();
+    let count = source.workbook().unwrap().sheets().len();
+    let ranges = names
+        .iter()
+        .map(|name| format!("<vt:lpstr>{name}</vt:lpstr>"))
+        .collect::<String>();
+    let xml = std::str::from_utf8(part.blob()).unwrap()
+        .replace(r#"size="2" baseType="variant""#, r#"size="4" baseType="variant""#)
+        .replace(&format!(r#"size="{count}" baseType="lpstr""#), &format!(r#"size="{}" baseType="lpstr""#, count + names.len()))
+        .replace("</vt:vector></HeadingPairs>", &format!("<vt:variant><vt:lpstr>Named Ranges</vt:lpstr></vt:variant><vt:variant><vt:i4>{}</vt:i4></vt:variant></vt:vector></HeadingPairs>", names.len()))
+        .replace("</vt:vector></TitlesOfParts>", &format!("{ranges}</vt:vector></TitlesOfParts>"));
+    part.set_blob(xml.into_bytes());
+    (litchi_xlsb::Package::from_opc(opc).unwrap(), app)
+}
 
 #[test]
 fn referenced_local_names_survive_unused_names_and_later_operands_shift_once() {
@@ -36,15 +56,7 @@ fn referenced_local_names_survive_unused_names_and_later_operands_shift_once() {
         let formula = NamedRange::area3d_formula(u32::from(name == "Local"), 0, 1, 2, 2).unwrap();
         builder.add_named_range(NamedRange::new(name.to_owned(), scope).with_formula(formula));
     }
-    let mut opc = builder.build().unwrap().opc_package().clone();
-    let app = litchi_opc::PackURI::new("/docProps/app.xml").unwrap();
-    let part = opc.get_part_mut(&app).unwrap();
-    let xml = std::str::from_utf8(part.blob()).unwrap()
-        .replace(r#"size="2""#, r#"size="4""#)
-        .replace("</vt:vector></HeadingPairs>", "<vt:variant><vt:lpstr>Named Ranges</vt:lpstr></vt:variant><vt:variant><vt:i4>2</vt:i4></vt:variant></vt:vector></HeadingPairs>")
-        .replace("</vt:vector></TitlesOfParts>", "<vt:lpstr>Old!Unused</vt:lpstr><vt:lpstr>Old!Local</vt:lpstr></vt:vector></TitlesOfParts>");
-    part.set_blob(xml.into_bytes());
-    let source = litchi_xlsb::Package::from_opc(opc).unwrap();
+    let (source, app) = with_titles(builder.build().unwrap(), &["Old!Unused", "Old!Local"]);
     let mut edit = source.edit().unwrap();
     edit.remove_sheet("Old").unwrap();
     let commit = edit.commit().unwrap();
@@ -125,10 +137,17 @@ fn promotion_preserves_the_same_sheet_link_across_later_deletions() {
             }
         });
     });
+    let (source, app) = with_titles(source, &["Owner!Local"]);
     let mut e = source.edit().unwrap();
     e.remove_sheet("Owner").unwrap();
     let after = e.commit().unwrap().into_package();
     assert_eq!(named_range_scopes(&after), [("Local".to_owned(), u32::MAX)]);
+    // Excel lists only resolved ranges here, even when it retains the declaration.
+    let xml = std::str::from_utf8(after.opc_package().get_part(&app).unwrap().blob()).unwrap();
+    assert!(
+        !xml.contains("Local") && xml.contains("<vt:i4>0</vt:i4>"),
+        "{xml}"
+    );
     assert_eq!(extern_sheet_entries(&after)[5], (1, -2, -2));
     let mut e = after.edit().unwrap();
     e.remove_sheet("Other").unwrap();
