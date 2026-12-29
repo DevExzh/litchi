@@ -1,7 +1,7 @@
 //! Reindex a DOC row's grid, descriptors, prefix arrays and cell ranges.
 //! Insertion inherits the following cell, or the last cell when appending.
 
-use super::{COMPLEX, INVALID, Result, TapParser, external, op, records_of};
+use super::{COMPLEX, Error, INVALID, Refusal, Result, TapParser, external, op, records_of};
 
 pub(super) struct Resize {
     pub at: u8,
@@ -107,7 +107,8 @@ impl Resize {
                 SPRM_T_DEF_TABLE_SHD80
                 | SPRM_T_DEF_TABLE_SHD
                 | SPRM_T_DEF_TABLE_SHD_RAW
-                | SPRM_T_CELL_BRC_TYPE | 0xd61a..=0xd61d => {
+                | SPRM_T_CELL_BRC_TYPE
+                | 0xd61a..=0xd61d => {
                     let stride = match code {
                         SPRM_T_DEF_TABLE_SHD80 => 2,
                         SPRM_T_CELL_BRC_TYPE | 0xd61a..=0xd61d => 4,
@@ -122,11 +123,12 @@ impl Resize {
                         out[start + 2] = u8::try_from(len).map_err(|_| COMPLEX)?;
                     }
                 },
+                // The old sprmTSetBrc80 (0xd620) uses the same cell range.
                 SPRM_T_DXA_COL
                 | SPRM_T_CELL_WIDTH
                 | SPRM_T_CELL_PADDING
                 | SPRM_T_SET_BRC
-                | 0xd620 // sprmTSetBrc80
+                | 0xd620
                 | SPRM_T_SET_SHD
                 | SPRM_T_TEXT_FLOW
                 | SPRM_T_VERT_ALIGN
@@ -139,7 +141,7 @@ impl Resize {
                     if a > b || b > self.count {
                         return Err(COMPLEX);
                     }
-                    range_width |= matches!(code,SPRM_T_CELL_WIDTH | SPRM_T_DXA_COL);
+                    range_width |= matches!(code, SPRM_T_CELL_WIDTH | SPRM_T_DXA_COL);
                     let pos = out.len() - bytes.len();
                     let range = [self.boundary(a), self.boundary(b)];
                     if range[0] == range[1] {
@@ -148,20 +150,21 @@ impl Resize {
                         out[pos..pos + 2].copy_from_slice(&range);
                     }
                 },
-                SPRM_T_DELETE
-                | SPRM_T_MERGE
-                | SPRM_T_SPLIT
-                | SPRM_T_VERT_MERGE
-                | SPRM_T_SET_SHD_ODD
-                | SPRM_T_DEF_TABLE_SHD2ND
-                | SPRM_T_DEF_TABLE_SHD3RD
-                | SPRM_T_DEF_TABLE_SHD2ND_RAW
-                | SPRM_T_DEF_TABLE_SHD3RD_RAW
-                | SPRM_T_SET_BRC10 | SPRM_T_DIAG_LINE | SPRM_T_DEF_TABLE10
-                | SPRM_T_PROP_RMARK
-                | SPRM_T_WALL
-                | SPRM_P_WALL => return Err(COMPLEX),
-                _ => {},
+                SPRM_T_PROP_RMARK | SPRM_T_WALL | SPRM_P_WALL => {
+                    return Err(Error::Refused(Refusal::TrackedText));
+                },
+                // Defaults and style padding always use the fixed 0..1
+                // operand, even on rows with many cells. They and the other
+                // row-wide properties do not follow cell indices.
+                _ if (code >> 10) & 7 != 5 => {},
+                _ if matches!(code & 0x1ff, 0x00..=0x05 | 0x07 | 0x0a | 0x0b | 0x0d..=0x11 | 0x13..=0x15
+                    | 0x17..=0x19 | 0x1e..=0x1f | 0x33..=0x34 | 0x3a | 0x3e | 0x60..=0x61
+                    | 0x64..=0x66 | 0x69..=0x6a | 0x79 | 0x7c..=0x7d | 0x87..=0x8a) => {},
+                _ => {
+                    return Err(Error::Refused(Refusal::TransferDependency {
+                        dependency: "table property whose cell positions cannot be shifted",
+                    }));
+                },
             }
         }
         if (insert.ok_or(COMPLEX)? || range_width)
@@ -172,6 +175,9 @@ impl Resize {
         let tap = TapParser::new(&bumpalo::Bump::new())
             .parse_tap(&out)
             .map_err(|_| COMPLEX)?;
+        if tap.cell_count != usize::from(self.boundary(self.count)) {
+            return Err(COMPLEX);
+        }
         if let Some(w) = self.width {
             let i = usize::from(self.at);
             let edges = tap.cell_boundaries.get(i..=i + 1).ok_or(COMPLEX)?;
@@ -179,9 +185,6 @@ impl Resize {
             {
                 return Err(COMPLEX);
             }
-        }
-        if tap.cell_count != usize::from(self.boundary(self.count)) {
-            return Err(COMPLEX);
         }
         Ok(out)
     }
