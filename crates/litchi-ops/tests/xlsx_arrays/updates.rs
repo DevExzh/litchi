@@ -29,10 +29,15 @@ fn delimited_import_checks_even_equal_followers_before_formatting() {
         }
     }
 }
-fn set(at: &'static str, key: &'static str, value: &'static str) -> BatchItem<'static> {
+
+fn set(
+    at: &'static str,
+    key: &'static str,
+    value: impl Into<litchi_ops::PropValue<'static>>,
+) -> BatchItem<'static> {
     let mut item = BatchItem::new("set");
     item.path = Some(at.into());
-    item.props = Some(Props::new().with(Key::wire(key), value));
+    item.props = Some(Props::new().with(Key::wire(key), value.into()));
     item
 }
 
@@ -69,4 +74,128 @@ fn automatic_cell_placement_skips_unstored_followers() {
             }
         }
     }
+}
+#[test]
+fn changing_inputs_invalidates_unchanged_arrays_in_both_orders() {
+    let book = inputs()
+        .set("/Sheet1/A2", props! {Key::wire("value")=>6})
+        .unwrap()
+        .set(
+            "/Sheet1/B1:B2",
+            props! {Key::wire("arrayformula")=>"A1:A2*2"},
+        )
+        .unwrap();
+    let mut steps = [
+        set("/Sheet1/B1:B2", "arrayformula", "A1:A2*2"),
+        set("/Sheet1/A2", "value", 99),
+    ];
+    for _ in 0..2 {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let changed = book.batch(&steps, mode).unwrap();
+            assert_eq!(prop(changed.file(), "cachedValue"), None);
+            assert_ne!(
+                changed
+                    .file()
+                    .get("/Sheet1/B2")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some("12")
+            );
+        }
+        steps.reverse();
+    }
+}
+
+#[test]
+fn rust_transaction_never_leaves_a_speculative_array_result() {
+    for expression in ["3+4", "B1+1"] {
+        let book = create(FileFormat::Xlsx).unwrap();
+        let result = book
+            .edit(|tx| {
+                tx.set("/Sheet1/B1:B2", props! {Key::wire("arrayformula")=>"C1*2"})?;
+                tx.set("/Sheet1/C1", props! {Key::wire("arrayformula")=>expression})?;
+                Ok::<_, litchi_ops::Error>(())
+            })
+            .unwrap();
+        assert_eq!(prop(result.file(), "cachedValue"), None);
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            book.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn unchanged_inputs_preserve_bytes_and_changed_inputs_reach_nested_results() {
+    let book = inputs()
+        .set("/Sheet1/C1", props! {Key::wire("arrayformula")=>"A1*2"})
+        .unwrap()
+        .set("/Sheet1/B1:B2", props! {Key::wire("arrayformula")=>"C1+1"})
+        .unwrap();
+    assert_eq!(prop(&book, "cachedValue").as_deref(), Some("7"));
+    let mut same = [
+        set("/Sheet1/B1:B2", "arrayformula", "C1+1"),
+        set("/Sheet1/A1", "value", 3),
+    ];
+    for _ in 0..2 {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let edit = book.batch(&same, mode).unwrap();
+            assert_eq!(edit.file().to_bytes().unwrap(), book.to_bytes().unwrap());
+        }
+        same.reverse();
+    }
+    let unrelated = book
+        .set("/Sheet1/E2", props! {Key::wire("value")=>9})
+        .unwrap();
+    assert_eq!(prop(&unrelated, "cachedValue"), prop(&book, "cachedValue"));
+    let changed = book
+        .set("/Sheet1/A1", props! {Key::wire("value")=>7})
+        .unwrap();
+    assert_eq!(changed.query("cell[cachedValue]").unwrap().count(), 0);
+    assert_eq!(prop(&changed, "formula").as_deref(), Some("C1+1"));
+}
+
+#[test]
+fn input_edits_reach_ordinary_formulas_and_names_without_rewriting_formula_markup() {
+    let mut opc = litchi_xlsx::Package::new().unwrap().into_plain_opc();
+    let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap();
+    let part = opc.get_part_mut(&uri).unwrap();
+    let anchor = r#"<f t="array" ref="B1:B2" aca="1">C1*2</f>"#;
+    let xml = std::str::from_utf8(part.blob()).unwrap().replace("<sheetData/>", &format!(
+        r#"<sheetData><row r="1"><c r="A1"><v>3</v></c><c r="B1">{anchor}<v>12</v></c><c r="C1"><f>Amount*2</f><v>6</v></c></row><row r="2"><c r="B2"><v>12</v></c></row></sheetData>"#
+    ));
+    part.set_blob(xml.into_bytes());
+    let main = litchi_opc::PackURI::new("/xl/workbook.xml").unwrap();
+    let workbook = opc.get_part_mut(&main).unwrap();
+    let xml = std::str::from_utf8(workbook.blob()).unwrap().replace("</sheets>", r#"</sheets><definedNames><definedName name="Amount">Sheet1!$A$1</definedName></definedNames>"#);
+    workbook.set_blob(xml.into_bytes());
+    let book = open_bytes(
+        litchi_xlsx::Package::from_opc(opc)
+            .unwrap()
+            .to_plain_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(prop(&book, "cachedValue").as_deref(), Some("12"));
+    let changed = book
+        .set("/Sheet1/A1", props! {Key::wire("value")=>5})
+        .unwrap();
+    assert_eq!(prop(&changed, "cachedValue"), None);
+    let published = litchi_xlsx::Package::from_bytes(&changed.to_bytes().unwrap())
+        .unwrap()
+        .into_plain_opc();
+    let sheet = std::str::from_utf8(published.get_part(&uri).unwrap().blob()).unwrap();
+    assert!(sheet.contains(anchor));
+    assert!(!sheet.contains("<v>12</v>"));
+    let wb = std::str::from_utf8(published.get_part(&main).unwrap().blob()).unwrap();
+    assert!(wb.contains("fullCalcOnLoad="));
 }

@@ -4150,6 +4150,11 @@ impl Edit {
         let mut svg_parts = Vec::new();
         let mut content_types = None;
         headings.lower(&base, &mut sheets, &mut parts)?;
+        needs_recalculation |= super::super::arrays::invalidate(
+            &base,
+            &mut sheets,
+            requested_defined_names.is_some(),
+        )?;
         let (styles_part_changed, projected_style_count) =
             lower_style_requests(&base, &mut sheets, &mut added, &mut parts)?;
 
@@ -6949,7 +6954,8 @@ fn payload_capture_bytes(payload: &Payload) -> usize {
         } => size_of::<Payload>()
             .saturating_add(reference.len())
             .saturating_add(formula.as_ref().map_or(0, |formula| formula.text().len())),
-        Payload::Cache(value) => size_of::<Payload>().saturating_add(value.retained_bytes()),
+        Payload::Cache(value) => size_of::<Payload>()
+            .saturating_add(value.as_ref().map_or(0, crate::Value::retained_bytes)),
         Payload::Rich(text) => text.retained_bytes(),
         Payload::Clear | Payload::ClearIfPresent => size_of::<Content>(),
     }
@@ -7165,7 +7171,8 @@ fn payload_matches_source(
             }
             Ok(sheet.rich_text(address)?.as_ref() == Some(text.as_ref()))
         },
-        Payload::Cache(value) => Ok(source.is_some_and(|current| {
+        Payload::Cache(None) => Ok(false),
+        Payload::Cache(Some(value)) => Ok(source.is_some_and(|current| {
             matches!(
                 current,
                 Cell::Formula(formula)

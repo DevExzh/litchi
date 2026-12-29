@@ -820,7 +820,9 @@ fn write_cell(output: &mut Vec<u8>, source: &[u8], cell: &CellSlot, action: &Act
         return Ok(());
     }
     match content {
-        Some(Payload::Cache(value)) => write_cache(output, source, cell, cell_name, value)?,
+        Some(Payload::Cache(value)) => {
+            write_cache(output, source, cell, cell_name, value.as_ref())?
+        },
         Some(content) => write_payload(output, cell_name, content)?,
         None => {},
     }
@@ -913,7 +915,7 @@ fn payload_type(payload: &Payload) -> Option<&'static str> {
         Payload::SharedString { .. } => Some("s"),
         Payload::Rich(_) => Some("inlineStr"),
         Payload::SharedFormula { .. } => None,
-        Payload::Cache(value) => cache_type(value),
+        Payload::Cache(value) => value.as_ref().and_then(cache_type),
         Payload::Clear | Payload::ClearIfPresent => None,
     }
 }
@@ -952,24 +954,23 @@ fn write_cache(
     source: &[u8],
     cell: &CellSlot,
     cell_name: &str,
-    value: &Value,
+    value: Option<&Value>,
 ) -> Result<()> {
-    let formula = cell
-        .primary
-        .as_slice()
-        .iter()
-        .find(|span| {
-            let bytes = &source[span.start..span.end];
-            let name_end = bytes[1..]
-                .iter()
-                .position(|byte| matches!(*byte, b' ' | b'>' | b'/' | b'\t' | b'\n' | b'\r'))
-                .map_or(bytes.len(), |offset| offset + 1);
-            let name = &bytes[1..name_end];
-            name == b"f" || name.ends_with(b":f")
-        })
-        .ok_or_else(|| invalid("a formula cache needs a stored formula"))?;
-    output.extend_from_slice(&source[formula.start..formula.end]);
-    write_result(output, cell_name, value)
+    let formula = cell.primary.as_slice().iter().find(|span| {
+        let bytes = &source[span.start..span.end];
+        let name_end = bytes[1..]
+            .iter()
+            .position(|byte| matches!(*byte, b' ' | b'>' | b'/' | b'\t' | b'\n' | b'\r'))
+            .map_or(bytes.len(), |offset| offset + 1);
+        let name = &bytes[1..name_end];
+        name == b"f" || name.ends_with(b":f")
+    });
+    if let Some(formula) = formula {
+        output.extend_from_slice(&source[formula.start..formula.end]);
+    } else if value.is_some() {
+        return Err(invalid("a formula cache needs a stored formula"));
+    }
+    value.map_or(Ok(()), |value| write_result(output, cell_name, value))
 }
 
 fn write_result(output: &mut Vec<u8>, cell_name: &str, value: &Value) -> Result<()> {

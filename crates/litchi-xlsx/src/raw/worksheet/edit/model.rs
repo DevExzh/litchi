@@ -29,7 +29,8 @@ pub(crate) enum Payload {
     },
     /// Replace the cached result of an existing formula cell, keeping its
     /// `f` element byte for byte.
-    Cache(crate::cell::Value),
+    /// None discards a stale result, including an array follower's value.
+    Cache(Option<crate::cell::Value>),
     /// Write rich text as the cell's own inline string, each run keeping
     /// its run properties.
     Rich(Box<crate::cell::RichText>),
@@ -83,7 +84,7 @@ impl Action {
 
     pub(crate) const fn cache(value: crate::cell::Value) -> Self {
         Self::Update {
-            payload: Some(Payload::Cache(value)),
+            payload: Some(Payload::Cache(Some(value))),
             style: None,
         }
     }

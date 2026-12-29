@@ -144,6 +144,17 @@ pub(super) fn validate_actions(
         }
     }
     for (address, action) in actions {
+        // Recalculation may discard derived values on a locked sheet.
+        // This internal action cannot carry an authored value or style.
+        if matches!(
+            action,
+            Action::Update {
+                payload: Some(Payload::Cache(None)),
+                style: None
+            }
+        ) {
+            continue;
+        }
         let blocked = if layout.protected {
             Some(EditBlock::ProtectedSheet)
         } else if layout.extended_validation

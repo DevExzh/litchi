@@ -980,7 +980,9 @@ impl Sheet<'_> {
             .get(&self.position)
             .and_then(|actions| actions.cells.get(&address))
             .and_then(Action::payload)
-            .is_some_and(|payload| matches!(payload, Payload::Cache(cached) if cached == &value));
+            .is_some_and(
+                |payload| matches!(payload, Payload::Cache(Some(cached)) if cached == &value),
+            );
         let pending_remove = self
             .edit
             .sheets
@@ -1034,7 +1036,7 @@ impl Sheet<'_> {
             Entry::Vacant(entry) => {
                 entry.insert(Action::cache(value));
             },
-            Entry::Occupied(mut entry) => entry.get_mut().set_payload(Payload::Cache(value)),
+            Entry::Occupied(mut entry) => entry.get_mut().set_payload(Payload::Cache(Some(value))),
         }
         Ok(self)
     }
