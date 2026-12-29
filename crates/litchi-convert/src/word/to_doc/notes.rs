@@ -8,6 +8,19 @@ use litchi_doc::writer::{
 };
 use std::sync::Arc;
 
+pub(super) fn comment_date(
+    d: crate::word::model::CommentDate,
+) -> Option<litchi_doc::ExtendedMetadata> {
+    Some(litchi_doc::ExtendedMetadata {
+        modified_at: Some(litchi_doc::DateTime::from_minute(
+            d.year, d.month, d.day, d.hour, d.minute,
+        )?),
+        depth: 0,
+        parent_index: None,
+        is_ink: false,
+    })
+}
+
 /// Each paragraph and character style pair has one base. Changing the
 /// size, colour or position of a mark does not create a new base.
 pub(super) type Formats = std::collections::HashMap<(Option<usize>, Option<usize>), Base>;
