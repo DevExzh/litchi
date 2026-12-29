@@ -993,11 +993,12 @@ impl<'a> Parser<'a> {
         }
         self.pos += 1; // `info`
         let mut plain = 0;
+        let mut remaining = ceiling::INFO_TEXT.maximum;
         while self.pos < self.tokens.len() {
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace) => {
                     self.pos += 1;
-                    if self.info_member(&mut plain)? {
+                    if self.info_member(&mut plain, &mut remaining)? {
                         continue;
                     }
                     match self.tokens.get(self.pos).cloned() {

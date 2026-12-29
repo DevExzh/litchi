@@ -94,6 +94,7 @@ pub(crate) fn import(
             .editable_package_for_write_with_snapshot_limit(remaining)?
             .edit()
             .map_err(native_edit_error)?;
+        let mut tables = super::table_cells::Changes::default();
         for field in chunk {
             let reference = Reference::new(row + field.row, column + field.column)
                 .map_err(native_value_error)?;
@@ -101,8 +102,9 @@ pub(crate) fn import(
                 .source_cell(selector(), reference)
                 .map_err(native_edit_error)?
                 .map(|cell| cell.storage() == Storage::Formula);
-            let (value, written) = match &field.value {
+            let (mut value, written) = match &field.value {
                 Value::Empty => {
+                    tables.track(&base, sheet, reference)?;
                     if stored.is_some() {
                         refuse_formula(stored)?;
                         edit.set_value(selector(), reference, NativeValue::Blank)
@@ -112,6 +114,7 @@ pub(crate) fn import(
                     continue;
                 },
                 Value::Formula(text) => {
+                    tables.track(&base, sheet, reference)?;
                     let text = table.text(text);
                     refuse_formula(stored)?;
                     if stored.is_some() {
@@ -134,18 +137,27 @@ pub(crate) fn import(
                     Written::DateAsText,
                 ),
             };
+            let constant = tables.scalar(&base, sheet, reference, &mut value)?;
+            refuse_formula(stored)?;
+            if let Some(formula) = constant {
+                edit.set_formula(selector(), reference, &formula)
+                    .map_err(formula_error)?;
+                summary.count(written);
+                continue;
+            }
             match stored {
-                Some(formula) => {
-                    refuse_formula(Some(formula))?;
-                    edit.set_value(selector(), reference, value)
-                },
+                Some(_) => edit.set_value(selector(), reference, value),
                 None => edit.insert_cell(selector(), reference, value),
             }
             .map_err(native_edit_error)?;
             summary.count(written);
         }
         let native = edit.commit().map_err(native_edit_error)?;
-        commits.push(finish_commit(&base, native, 1, &chunk_limits)?);
+        commits.push(tables.finish(
+            finish_commit(&base, native, 1, &chunk_limits)?,
+            None,
+            &chunk_limits,
+        )?);
     }
     file.check_source()?;
     Ok((commits, summary))

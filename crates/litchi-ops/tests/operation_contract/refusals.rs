@@ -162,7 +162,9 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
     };
     match (verb, element, context) {
         ("set", "run", "style-application") => change(&file, run, &["rStyle=Normal"]),
-        (_, _, "native-run-edit") => structural(&file, verb, run, "/body/p[1]/r[2]"),
+        ("move" | "swap", "run", "native-run-edit") => {
+            structural(&file, verb, run, "/body/p[2]/r[1]")
+        },
         ("get", "paragraph", "table-cell-paragraphs") => {
             grid().get(format!("{cell}/p[1]").as_str()).map(drop)
         },
@@ -171,7 +173,16 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
             &format!("{cell}/tbl[1]/tr[1]/tc[1]"),
             &["text=New"],
         ),
-        ("set", "cell", "native-source-closure") => change(&grid(), cell, &["valign=center"]),
+        ("set", "cell", "native-source-closure") => {
+            let reset = br"{\rtf1\ansi\trowd\cellx1000\pard\intbl A\par\pard\intbl B\cell\row}";
+            let text = change(&open_bytes(reset.as_slice()).unwrap(), cell, &["text=New"]);
+            let formatting = change(&grid(), cell, &["valign=center"]);
+            assert_eq!(
+                text.as_ref().unwrap_err().code(),
+                formatting.unwrap_err().code()
+            );
+            text
+        },
         ("set", "table", "native-table-structure") => {
             change(&grid(), "/body/tbl[1]", &["align=center"])
         },
@@ -204,27 +215,46 @@ fn rtf((verb, element, context): Operation) -> Result<()> {
                 change(&list, "/numbering/abstractNum[1]", &["name=New"])
             }
         },
-        (_, _, "native-source-closure") => {
-            let body = if element == "picture" {
-                br"{\rtf1\ansi\pard Lead{\pict\pngblip\picw10\pich10 89504e470d0a1a0a0000000d49484452}tail\par}".as_slice()
+        ("set" | "remove", "run", "native-source-closure") => {
+            let detached =
+                open_bytes(br"{\rtf1\ansi\pard {\fldrslt Answer} Next\par}".as_slice()).unwrap();
+            if verb == "set" {
+                change(&detached, run, &["text=New"])
             } else {
-                body.as_slice()
-            };
-            let compressed =
-                litchi_rtf::transport::compress(body, true, Default::default()).unwrap();
-            let f = open_bytes(compressed).unwrap();
-            let target = if element == "run" {
-                run
-            } else if element == "picture" {
-                "/body/p[1]/picture[1]"
-            } else {
-                "/body/p[1]"
-            };
-            match verb {
-                "add" => insert(&f, "/body", element, &["text=New"]),
-                "set" => change(&f, target, &["text=New"]),
-                _ => structural(&f, verb, target, "/body/p[2]"),
+                detached.remove(run).map(drop)
             }
+        },
+        ("set", "paragraph", "native-source-closure") => {
+            let field = br"{\rtf1\ansi\pard One{\field{\*\fldinst PAGE}{\fldrslt 42}}Two\par}";
+            change(
+                &open_bytes(field.as_slice()).unwrap(),
+                "/body/p[1]",
+                &["text=New"],
+            )
+        },
+        ("remove", "paragraph", "native-source-closure") => {
+            let unknown = br"{\rtf1\ansi\pard Text\future42 More\par Next\par}";
+            open_bytes(unknown.as_slice())
+                .unwrap()
+                .remove("/body/p[1]")
+                .map(drop)
+        },
+        ("add", "paragraph", "native-source-closure")
+        | ("swap", "body", "native-source-closure") => {
+            let unfinished =
+                open_bytes(br"{\rtf1\ansi\pard One\par\pard {\i Two}}".as_slice()).unwrap();
+            if verb == "add" {
+                insert(&unfinished, "/body", element, &["text=New"])
+            } else {
+                unfinished.swap("/body/p[1]", "/body/p[2]").map(drop)
+            }
+        },
+        ("remove", "picture", "native-source-closure") => {
+            let revised = br"{\rtf1\ansi\pard First{\revised Lead}{\i {\pict\pngblip\picw10\pich10 89504e470d0a1a0a0000000d49484452}} End\par}";
+            open_bytes(revised.as_slice())
+                .unwrap()
+                .remove("/body/p[1]/picture[1]")
+                .map(drop)
         },
         _ => panic!("RTF {element} {verb} {context}"),
     }
