@@ -9,6 +9,7 @@ use crate::lexer::{ControlWord, Token};
 use crate::model::provenance::visibility::{Styles, Visibility};
 use crate::parser::control_symbol_text;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 /// The source offsets of a paragraph of the body.
 #[derive(Debug)]
@@ -29,6 +30,8 @@ pub struct InlinePlaces {
     /// The package that the offsets belong to.
     package: Package,
     paragraphs: Vec<Paragraph>,
+    // Defer decoding other stories until an insertion needs name uniqueness.
+    other_bookmarks: OnceLock<Result<Vec<String>, Error>>,
     /// Source offsets where hidden text switches on or off, including
     /// changes on leaving a group. A paragraph mark does not reset it.
     visibility: Vec<usize>,
@@ -64,6 +67,30 @@ fn before(ends: &[usize], at: usize) -> usize {
 }
 
 impl InlinePlaces {
+    /// All names unavailable for insertion, including those in other stories.
+    ///
+    /// # Errors
+    /// Returns the source error if a name in another story cannot be decoded.
+    pub fn bookmark_names(&self) -> Result<impl Iterator<Item = &str>, Error> {
+        let other = self
+            .other_bookmarks
+            .get_or_init(|| {
+                let (_, view) = source_text(&self.package)?;
+                let arena = Bump::new();
+                Source::new(&self.package, &view, &arena)?.other_bookmarks(&self.package, &arena)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        Ok(self
+            .package
+            .model()
+            .bookmarks()
+            .bookmarks()
+            .iter()
+            .map(|m| m.name.as_ref())
+            .chain(other.iter().map(String::as_str)))
+    }
+
     /// Locate the paragraphs and the objects of a package.
     ///
     /// # Errors
@@ -87,8 +114,18 @@ impl InlinePlaces {
                 fields.get_or_insert_default().push(group.range.end);
             }
         }
-        let marks = super::super::bookmark_starts(&source);
-        let held = package.model().bookmarks().bookmarks().len();
+        let mut groups = source.groups_named(b"bkmkstart");
+        let marks = package
+            .model()
+            .bookmarks()
+            .markers
+            .iter()
+            .map(|&(at, _)| {
+                groups
+                    .find(|group| group.word_span.start == at as usize)
+                    .map(|group| group.range.end)
+            })
+            .collect();
         let notes = source
             .groups
             .iter()
@@ -137,14 +174,20 @@ impl InlinePlaces {
         Ok(Self {
             peers,
             package: package.clone(),
+            other_bookmarks: if source.groups_named(b"bkmkstart").count()
+                == package.model().bookmarks().markers.len()
+            {
+                OnceLock::from(Ok(Vec::new()))
+            } else {
+                OnceLock::new()
+            },
             paragraphs,
             visibility,
             ends: [
                 picture::ends(&source, package),
                 links,
                 fields,
-                (marks.len() == held)
-                    .then(|| marks.into_iter().map(|group| group.range.end).collect()),
+                marks,
                 (notes.len() == package.notes().len()).then_some(notes),
                 Some(breaks),
                 (comments.len() == package.annotations().len()).then_some(comments),
@@ -199,7 +242,7 @@ impl InlinePlaces {
             return self.leading(paragraph, 0);
         }
         if self.runs.is_none() {
-            let sources = scan_run_sources(&self.package, true, true).ok()?;
+            let sources = scan_run_sources(&self.package, None, true).ok()?;
             let bytes = self.package.source_bytes()?;
             let ascii = bytes.is_ascii();
             let (mut previous, mut extra) = (0, 0);
@@ -224,7 +267,7 @@ impl InlinePlaces {
                         return None;
                     }
                     position += r.text().len();
-                    if source.detached_result || source.ambiguous_anchor {
+                    if source.protection.check(true).is_err() || source.ambiguous_anchor {
                         continue;
                     }
                     let end = source.source.end;

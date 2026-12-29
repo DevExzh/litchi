@@ -938,7 +938,7 @@ impl<'a> Props<'a> {
             },
             Self::Section(section) => super::parts::section_value(&section.properties, index),
             Self::Bookmark(bookmark) => match index {
-                0 => Some(Value::Text(Cow::Borrowed(bookmark.name.as_ref()))),
+                0 | 1 => Some(Value::Text(Cow::Borrowed(bookmark.name.as_ref()))),
                 _ => None,
             },
             Self::Field(field) => super::parts::field_value(field, index),

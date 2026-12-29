@@ -56,14 +56,6 @@ pub(crate) fn add_with_limits(
         (Item::Slide(page), "group") => group::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "shape" | "textbox") => {
-            if !matches!(node.placement(), None | Some(Placement::End)) {
-                return Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "ODP text boxes are appended at the end of the slide's objects",
-                )
-                .with_format(FileFormat::Odp)
-                .with_suggestion("add without a placement, then move the shape"));
-            }
             let values = admit(file,None, Kind::Shape, node.props(), limits)?;
             let text_box = new_text_box(values.geometry, values.name, values.text.unwrap_or_default())?;
             let transform = values.placement.map_or(Ok(None), |p| p.of_new(&text_box.geometry))?;
@@ -81,7 +73,7 @@ pub(crate) fn add_with_limits(
             };
             let mut changes=vec![change];
             if let Some(area)=values.area {changes.push(*area);}
-            super::stack::add(&parent,*page,Kind::Shape,&changes,values.z_index,values.link.as_deref(),limits)
+            super::stack::add(&parent,&node,Kind::Shape,&changes,values.z_index,values.link.as_deref(),limits)
         },
         (Item::Object(_, Kind::Shape) | Item::Notes(_) | Item::Cell(..), "paragraph" | "p") => {
             let story = parent.own_story().ok_or_else(|| {

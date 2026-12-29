@@ -4,9 +4,10 @@
 
 use super::{Code, ElementKind, Error, Out, Props};
 use crate::{BatchItem, Key, format::rtf::Rtf, transaction::SemanticLimits};
-use litchi_rtf::edit::InlineObject;
 use litchi_rtf::{BodyStoryEvent as Event, ImageType, Package, Picture};
 use std::collections::HashSet;
+
+pub(in crate::batch::dump) mod bookmarks;
 
 /// The bytes that all objects may take in the one edit that replays them.
 const BUDGET: usize = 2 * 1024 * 1024;
@@ -97,6 +98,11 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         return;
     }
     let mut objects = objects(file).into_iter().peekable();
+    let mut labels = std::mem::take(&mut out.rtf_tables.labels.spans)
+        .into_iter()
+        .peekable();
+    let mut replaced = Vec::new();
+    let mut pending = Vec::new();
     let mut seen = HashSet::new();
     // The text position of a bookmark in a cell is that of the next paragraph.
     let placed = package.tables().is_empty() || !package.has_cell_marks();
@@ -153,6 +159,26 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             } else {
                 None
             };
+            let label = if let Object::Bookmark(i) = object {
+                labels.next_if(|(index, _, _)| *index == i)
+            } else {
+                None
+            };
+            if let Some((index, span, leading)) = label {
+                if let Some(mark) = raw.bookmarks().bookmarks().get(index)
+                    && placed
+                    && out.items.len() + pending.len() < max
+                    && litchi_rtf::edit::InlineObject::valid_bookmark_name(&mark.name)
+                    && seen.insert(mark.name.to_string())
+                    && let Some(remaining) = budget.checked_sub(bookmarks::charge(mark))
+                {
+                    budget = remaining;
+                    pending.push((index, span, leading, out.items.len()));
+                } else {
+                    exact = false;
+                }
+                continue;
+            }
             let at_end = at >= last_text;
             // Tables have their own run axes. An interior position in
             // such a document cannot be resolved by the body run map.
@@ -169,8 +195,12 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                         .bookmarks()
                         .bookmarks()
                         .get(i)
-                        .filter(|mark| placed && mark.content.is_empty())
-                        .and_then(|mark| bookmark(&mark.name)),
+                        .filter(|mark| {
+                            placed
+                                && mark.content.is_empty()
+                                && litchi_rtf::edit::InlineObject::valid_bookmark_name(&mark.name)
+                        })
+                        .map(bookmark),
                     Object::Picture(i) => package
                         .pictures()
                         .get(i)
@@ -272,6 +302,17 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             item.props = Some(props);
             out.items.push(item);
         }
+        if !pending.is_empty() {
+            exact &= bookmarks::settle(
+                out,
+                raw.bookmarks().bookmarks(),
+                (i, range),
+                &mut pending,
+                &mut replaced,
+                (&mut seen, &mut budget),
+                &mut links[first_link..],
+            );
+        }
         // Each object at the start goes before the ones already there.
         let added = out.items.get_mut(first..).unwrap_or_default();
         let start = added.partition_point(|item| item.index.is_some());
@@ -311,6 +352,15 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         out.warnings
             .push(Error::new(Code::UnsupportedElement, message));
     }
+    if !replaced.is_empty() {
+        let mut skip = replaced.into_iter().peekable();
+        let mut i = 0;
+        out.items.retain(|_| {
+            let keep = skip.next_if_eq(&i).is_none();
+            i += 1;
+            keep
+        });
+    }
     if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
@@ -329,11 +379,11 @@ fn push(props: &mut Props<'static>, key: &'static str, value: Option<&str>) {
     }
 }
 
-fn bookmark(name: &str) -> Option<Item> {
-    InlineObject::bookmark(name.to_owned()).ok()?;
+fn bookmark(mark: &litchi_rtf::Bookmark<'_>) -> Item {
     let mut props = Props::new();
-    push(&mut props, "name", Some(name));
-    Some((ElementKind::Bookmark, props))
+    push(&mut props, "name", Some(&mark.name));
+    push(&mut props, "text", Some(&mark.content));
+    (ElementKind::Bookmark, props)
 }
 
 fn field(package: &Package, i: usize, exact: &mut bool) -> Option<Item> {

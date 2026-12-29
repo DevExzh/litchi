@@ -119,8 +119,7 @@ pub(super) fn slot(index: u16) -> Option<NonZeroU16> {
 /// A patch is resolved against the immutable native paragraph/run axis and
 /// published as one atomic source transaction. The native closure preserves
 /// omitted facets, unrelated run and paragraph properties, and retained
-/// metadata; sources with inline breaks or dependent destinations are refused
-/// before changed publication.
+/// metadata, including inline line breaks and neighboring destinations.
 ///
 /// ```rust,no_run
 /// use litchi_core::Position;
@@ -831,6 +830,14 @@ fn map_offsets(view: &str, offsets: &mut dyn Iterator<Item = &mut usize>) -> Res
 }
 
 impl super::RunTextInsertion {
+    /// Place an insertion after the last run directly beside its text,
+    /// before trailing objects or line breaks.
+    #[must_use]
+    pub const fn beside_last_run(mut self) -> Self {
+        self.adjacent = true;
+        self
+    }
+
     /// Start the new run with scoped `\plain` defaults before applying its patch.
     #[must_use]
     pub const fn with_plain_defaults(mut self) -> Self {
