@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX pivot slicers follow the pivot’s filter and item order. You can add, edit, remove and replay them, including on reports with formatted amounts and dates.
 - PPTX users can add, edit, remove and replay slide zooms in drawing order, and query slide, section and summary zooms. Changing a zoom’s target replaces the old slide preview with a neutral tile and preserves custom covers.
 - DOCX, PPTX, XLSX and XLSB charts support manual plot, title and legend placement. XLSX dumps replay reproducible layouts with inline data.
 - DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
@@ -955,6 +956,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSX formulas, defined names and filtered chart ranges follow cells moved by `--shift up` or `--shift left`. Shifts preserve table headers, totals and at least one data row, check rules across worksheets and request recalculation on open.
 - Shifting XLS cells, rows or columns now marks affected lookups, dynamic references, implicit intersections and their dependents for recalculation across sheets. This includes cells beyond the written result range of `SUMIF`, `AVERAGEIF` and `LOOKUP`. Unrelated `OFFSET` formulas keep their stored results.
 - On PPTX slides with equations, embedded objects, zooms, 3D models or ink, you can now add, format, move, group and remove other drawings without changing those objects.
 - DOC text, searches and Markdown omit tracked deletions. Revision queries list changes across all stories. Nearby edits in the body, headers, footers and notes preserve deleted text. Conversion reports flag omitted text box deletions. Dumps flag omitted history and preserve fully cleared cell borders. DOC table and cell borders now default to 1.5 pt for `thick`.

@@ -74,7 +74,13 @@ fn scan(
     let xml = std::str::from_utf8(bytes).map_err(|_| INVALID)?;
     let mut reader = NsReader::from_reader(bytes);
     let mut edits = Edits::default();
-    let steps = [(shift, super::rules::Offsets::default())];
+    let steps = [(
+        shift,
+        super::rules::Offsets {
+            defined: workbook,
+            ..Default::default()
+        },
+    )];
     let mut depth = 0usize;
     let mut prefix = "";
     let mut pending = change.filter(|_| shift.insert);
@@ -103,6 +109,7 @@ fn scan(
     let mut breaks = false;
     let mut data = false;
     let mut formula = None;
+    let mut filter_name = None;
     let mut rule: Option<Rule> = None;
     let mut extended = false;
     let selected = change.is_some();
@@ -110,10 +117,8 @@ fn scan(
     let mut drop_at = None;
     let mut moving = None;
     let mut up = Up::default();
-    let band = match change {
-        Some(Change::Cells { area, .. }) => Some(area),
-        _ => None,
-    };
+    let band = change.and(shift.band);
+    let mut last_in_band = None;
     loop {
         let start = bytes.len() - reader.get_ref().len();
         let (ns, event) = reader.read_resolved_event().map_err(|_| INVALID)?;
@@ -135,6 +140,34 @@ fn scan(
                             .map_err(|_| "unsupported workbook alternate content")?;
                         continue;
                     }
+                    if shift.band.is_some()
+                        && !workbook
+                        && ns == guard::MC
+                        && local.as_ref() == b"AlternateContent"
+                        && !empty
+                    {
+                        let reason = "cannot check controls or OLE links in alternate content";
+                        reader.read_to_end(tag.name()).map_err(|_| reason)?;
+                        let body = &bytes[start..bytes.len() - reader.get_ref().len()];
+                        if memchr::memmem::find(body, b"controls").is_none()
+                            && (selected || memchr::memmem::find(body, b"oleObject").is_none())
+                        {
+                            return Err(reason);
+                        }
+                        shift
+                            .links(body, sheet, Some(selected))
+                            .map_err(|_| reason)?;
+                        continue;
+                    }
+                    if shift.band.is_some()
+                        && ns == guard::X14
+                        && local.as_ref() == b"dxf"
+                        && !empty
+                    {
+                        // Differential formatting contains style properties only.
+                        reader.read_to_end(tag.name()).map_err(|_| INVALID)?;
+                        continue;
+                    }
                     markup::extension(ns, local.as_ref(), workbook, empty)?;
                     foreign = true;
                 }
@@ -154,7 +187,15 @@ fn scan(
                             rule.formulas.push(from..start);
                         }
                     } else {
+                        let before = edits.0.len();
                         edits.formula(xml, from..start, &steps, sheet, local)?;
+                        if let Some(begin) = filter_name.take()
+                            && let Some((_, result)) = edits.0.get(before)
+                            && result.ends_with("!#REF!")
+                        {
+                            edits.0.truncate(before);
+                            edits.remove(begin..end);
+                        }
                     }
                     continue;
                 }
@@ -169,8 +210,15 @@ fn scan(
                             kept += 1;
                         }
                     },
+                    "protectedRanges" | "ignoredErrors" if band.is_some() => {
+                        let (begin, _, checkpoint) = group.take().ok_or(INVALID)?;
+                        if kept == 0 {
+                            edits.0.truncate(checkpoint);
+                            edits.remove(begin..end);
+                        }
+                    },
                     "mergeCells" | "dataValidations" | "hyperlinks" | "conditionalFormattings"
-                        if selected && band.is_none() =>
+                        if selected =>
                     {
                         let (begin, count, checkpoint) = group.take().ok_or(INVALID)?;
                         if kept == 0 {
@@ -192,7 +240,7 @@ fn scan(
                     },
                     "c" => {
                         if let Some((begin, address, dest)) = moving.take() {
-                            up.take(xml, begin..end, address, dest, prefix)?;
+                            up.take(xml, begin..end, address, dest, prefix, &mut edits)?;
                         }
                         if band.is_some()
                             && shift.rows
@@ -239,7 +287,7 @@ fn scan(
                 prefix = xml.get(from..from + p.as_ref().len() + 1).ok_or(INVALID)?;
             }
         }
-        if name == "calcPr" && attr.value(b"refMode")? == "R1C1" {
+        if shift.band.is_none() && name == "calcPr" && attr.value(b"refMode")? == "R1C1" {
             return Err("cannot shift R1C1 formulas");
         }
         if name == "extLst" {
@@ -250,24 +298,95 @@ fn scan(
         } else if extended && !foreign && name != "ext" && rule.is_none() {
             return Err("unsupported extension child");
         }
-        if selected && name == "sqref" && rule.is_none() && band.is_none() {
+        if selected && name == "sqref" && rule.is_none() {
             return Err("unowned extension range");
         }
 
         if name == "ext" && extended {
-            markup::uri(attr.value(b"uri")?, workbook)?;
+            let uri = attr.value(b"uri")?;
+            if !workbook
+                && shift.band.is_some()
+                && uri.eq_ignore_ascii_case(crate::sheet::sparklines::SPARKLINE_EXT_URI)
+            {
+                let reason = "cannot shift a sparkline source or location";
+                if empty {
+                    return Err(reason);
+                }
+                reader.read_to_end(tag.name()).map_err(|_| reason)?;
+                shift
+                    .links(
+                        &bytes[start..bytes.len() - reader.get_ref().len()],
+                        sheet,
+                        Some(selected),
+                    )
+                    .map_err(|_| reason)?;
+                continue;
+            }
+            if shift.band.is_some() && markup::identifiers(uri, workbook) {
+                if !empty {
+                    reader
+                        .read_to_end(tag.name())
+                        .map_err(|_| "unreadable workbook or sheet extension")?;
+                }
+                continue;
+            }
+            markup::uri(uri, workbook)?;
         }
         if !foreign && name == "ext" && !extended {
             return Err("unsupported extension");
         }
-        // Keep the element name in the refusal, including on other sheets.
+        if matches!(name, "controls" | "oleObjects") && !selected && shift.band.is_some() {
+            if empty {
+                continue;
+            }
+            let reason = if name == "controls" {
+                "cannot check worksheet control links"
+            } else {
+                "cannot shift worksheet OLE links"
+            };
+            reader.read_to_end(tag.name()).map_err(|_| reason)?;
+            shift
+                .links(
+                    &bytes[start..bytes.len() - reader.get_ref().len()],
+                    sheet,
+                    Some(false),
+                )
+                .map_err(|_| reason)?;
+            continue;
+        }
+        // Views and watches use coordinates local to their owning sheet.
         const BLOCKED: &str = "oleSize oleObjects oleObject controls controlPr objectPr \
             scenarios inputCells dataConsolidate customSheetViews customSheetView dataRef \
             webPublishItem cellWatch cellSmartTags pivotSelection";
         if name.len() >= 7
             && let Some(reason) = BLOCKED.split_ascii_whitespace().find(|&key| key == name)
         {
-            return Err(reason);
+            match name {
+                "oleSize" | "dataConsolidate" if shift.band.is_some() => {},
+                "dataRef" if shift.band.is_some() => {
+                    let reason = "cell shift may affect a data consolidation source";
+                    let source =
+                        quick_xml::escape::unescape(attr.value(b"sheet")?).map_err(|_| reason)?;
+                    let rect = Rect::from_a1(attr.value(b"ref")?).map_err(|_| reason)?;
+                    if (source.is_empty() || crate::sheet::equivalent(&source, sheet))
+                        && shift.intact(rect, reason)?
+                    {
+                        return Err(reason);
+                    }
+                },
+                "scenarios" | "inputCells" | "customSheetViews" | "customSheetView"
+                | "cellWatch" | "cellSmartTags" | "pivotSelection"
+                    if shift.band.is_some() && !selected => {},
+                "scenarios" if band.is_some() => {},
+                "cellWatch" | "inputCells" if band.is_some() => {
+                    let cell = Cell::from_a1(attr.value(b"r")?).map_err(|_| reason)?;
+                    let (r, c) = (cell.row().get(), cell.column().get());
+                    if shift.moves((r, c, r, c)) {
+                        return Err(reason);
+                    }
+                },
+                _ => return Err(reason),
+            }
         }
         if name == "row"
             && band.is_some()
@@ -276,16 +395,73 @@ fn scan(
         {
             return Err("cannot move cells between row-local XML namespaces");
         }
+        if band.is_some()
+            && !shift.live.is_empty()
+            && (matches!(
+                name,
+                "conditionalFormatting"
+                    | "dataValidation"
+                    | "mergeCell"
+                    | "autoFilter"
+                    | "sortState"
+                    | "hyperlink"
+                    | "protectedRange"
+                    | "ignoredError"
+            ) || name == "f" && !matches!(attr.value(b"t")?, "" | "normal"))
+        {
+            return Err("worksheet metadata needs individual shifts");
+        }
         if name == "f"
             && (!matches!(attr.value(b"t")?, "" | "normal")
                 || !attr.value(b"ref")?.is_empty()
                 || !attr.value(b"r1")?.is_empty()
                 || !attr.value(b"r2")?.is_empty())
         {
-            return Err("cannot shift shared, array or data-table formulas");
+            match attr.value(b"t")? {
+                "shared" if shift.band.is_some() => {
+                    // Groups that needed changes were expanded before this scan.
+                    depth += usize::from(!empty);
+                    continue;
+                },
+                "array" | "dataTable" if shift.band.is_some() => {
+                    if selected {
+                        let range = attr.span(b"ref")?;
+                        let raw = field(xml, range.clone());
+                        let area =
+                            Rect::from_a1(raw).map_err(|_| "invalid array or data-table range")?;
+                        let reason = "cell shift would split an array or data-table formula";
+                        if shift.intact(area, reason)? {
+                            let (new, _) = shift.ranges(raw, RangeKind::Cells)?;
+                            if !new.is_empty() {
+                                let moved = Rect::from_a1(&new).map_err(|_| INVALID)?;
+                                if moved.rows() != area.rows() || moved.columns() != area.columns()
+                                {
+                                    return Err(reason);
+                                }
+                                edits.replace(xml, range, new);
+                            }
+                        }
+                        if drop_at.is_none() || moving.is_some() {
+                            for key in [b"r1", b"r2"] {
+                                let span = attr.span(key)?;
+                                if !span.is_empty() {
+                                    let (new, _) =
+                                        shift.ranges(field(xml, span.clone()), RangeKind::Cells)?;
+                                    if new.is_empty() {
+                                        return Err("cell shift deletes a data-table input");
+                                    }
+                                    edits.replace(xml, span, new);
+                                }
+                            }
+                        }
+                    }
+                },
+                _ => return Err("cannot shift shared, array or data-table formulas"),
+            }
         }
         let mut remove = false;
-        if selected && band.is_none() && matches!(name, "conditionalFormatting" | "dataValidation")
+        if (selected || (!workbook && shift.band.is_some()))
+            && matches!(name, "conditionalFormatting" | "dataValidation")
         {
             if rule.is_some() {
                 return Err(INVALID);
@@ -306,7 +482,7 @@ fn scan(
             }
             continue;
         }
-        if name == "cfvo" && band.is_none() {
+        if name == "cfvo" {
             let val = attr.span(b"val")?;
             if !val.is_empty() && field(xml, val.clone()).parse::<f64>().is_err() {
                 if let Some(rule) = &mut rule {
@@ -322,8 +498,7 @@ fn scan(
         ) && (!foreign || name == "f")
             || (name == "sqref" && rule.is_some())
         {
-            if empty || band.is_some() {
-                depth += usize::from(!empty);
+            if empty {
                 continue;
             }
             let local = if workbook {
@@ -334,23 +509,34 @@ fn scan(
             } else {
                 Some(selected)
             };
-            if drop_at.is_none() {
+            if drop_at.is_none() || moving.is_some() {
+                if shift.band.is_some()
+                    && local == Some(true)
+                    && name == "definedName"
+                    && attr
+                        .value(b"name")?
+                        .eq_ignore_ascii_case("_xlnm._FilterDatabase")
+                {
+                    filter_name = Some(start);
+                }
                 formula = Some((end, local));
             }
             depth += 1;
             continue;
         }
-        if name == "hyperlink" && band.is_none() {
+        if name == "hyperlink" {
             if selected {
                 let span = attr.span(b"ref")?;
-                let (dest, _) = shift.ranges(field(xml, span.clone()), RangeKind::Reference)?;
+                let input = field(xml, span.clone());
+                let (dest, _) = shift.ranges(input, RangeKind::Reference)?;
                 remove = dest.is_empty();
                 if !remove {
                     kept += 1;
                     edits.replace(xml, span, dest);
                 }
             }
-            if !remove {
+            // Excel moves the hyperlink itself but preserves the literal destination.
+            if !remove && shift.band.is_none() {
                 let loc = attr.span(b"location")?;
                 if !loc.is_empty() {
                     edits.formula(xml, loc, &steps, sheet, Some(selected))?;
@@ -434,7 +620,14 @@ fn scan(
                         }
                     });
                     let n = if shift.rows { i } else { j };
+                    if affected && !shift.live.is_empty() && band.is_some() {
+                        last_in_band = Some(last_in_band.map_or(n, |last: u32| last.max(n)));
+                    }
                     let dest = if affected { shift.point(n) } else { Some(n) };
+                    if affected && shift.rows && !shift.cuts.is_empty() {
+                        let stop = dest.unwrap_or_else(|| shift.cuts[n as usize].position);
+                        up.visit(stop, n);
+                    }
                     if let Some(dest) = dest {
                         if n != dest {
                             cell = if shift.rows {
@@ -445,7 +638,7 @@ fn scan(
                             .map_err(|_| INVALID)?;
                             if band.is_some() && shift.rows {
                                 if empty {
-                                    up.take(xml, start..end, r, cell, prefix)?;
+                                    up.take(xml, start..end, r, cell, prefix, &mut edits)?;
                                 } else {
                                     moving = Some((start, r, cell));
                                 }
@@ -516,28 +709,34 @@ fn scan(
                     dimension = Some(attr.span(b"ref")?);
                 },
                 "mergeCells" | "dataValidations" | "hyperlinks" | "conditionalFormattings"
-                    if !empty && band.is_none() =>
+                    if !empty =>
                 {
                     group = Some((start, attr.span(b"count")?, edits.0.len()));
                     kept = 0;
                 },
+                "protectedRanges" | "ignoredErrors" if band.is_some() && !empty => {
+                    group = Some((start, start..start, edits.0.len()));
+                    kept = 0;
+                },
+                "protectedRange" | "ignoredError" if band.is_some() => {
+                    let range = attr.span(b"sqref")?;
+                    let input = field(xml, range.clone());
+                    if input.is_empty() {
+                        return Err(INVALID);
+                    }
+                    let (out, _) = shift.ranges(&shift.split(input, false)?, RangeKind::Cells)?;
+                    remove = out.is_empty();
+                    if !remove {
+                        kept += 1;
+                        edits.replace(xml, range, out);
+                    }
+                },
                 "mergeCell" => {
                     let r = attr.span(b"ref")?;
                     let rect = Rect::from_a1(field(xml, r.clone())).map_err(|_| INVALID)?;
-                    let origin = rect.start();
-                    if let Some(area) = band {
-                        let (r, c) = rect.end();
-                        if r > area.start().row().get()
-                            && c > area.start().column().get()
-                            && if shift.rows {
-                                origin.column().get() < area.end().1
-                            } else {
-                                origin.row().get() < area.end().0
-                            }
-                        {
-                            return Err("cell shift intersects a merged range");
-                        }
+                    if !shift.intact(rect, "cell shift would split a merged range")? {
                         include(&mut extent, rect);
+                        kept += 1;
                     } else if let Some(new) = shift.merge(rect, change, &mut merge_cuts)? {
                         include(&mut extent, new);
                         kept += 1;
@@ -578,12 +777,12 @@ fn scan(
                 "filterColumn" if !shift.rows && band.is_none() => {
                     return Err("cannot shift filter column indexes");
                 },
-                "tableParts" | "legacyDrawing" => {
+                "tableParts" | "legacyDrawing" if band.is_none() => {
                     return Err("unsupported drawing or table");
                 },
                 _ => {},
             }
-            if band.is_none()
+            if (band.is_none() || matches!(name, "autoFilter" | "sortState" | "sortCondition"))
                 && !remove
                 && !matches!(
                     name,
@@ -616,6 +815,33 @@ fn scan(
                             };
                             if top == shift.at {
                                 continue;
+                            }
+                        }
+                    }
+                    if let Some(cut) = band {
+                        let area = Rect::from_a1(input).map_err(|_| INVALID)?;
+                        // Straddling the data rows leaves the rectangle in place.
+                        // A partial shift through the header would split it.
+                        let crosses_header =
+                            name == "autoFilter" && cut.start().row() <= area.start().row();
+                        match shift.intact(area, "cell shift crosses part of a filter header") {
+                            Ok(true) => {},
+                            Err(reason) if crosses_header => return Err(reason),
+                            _ => continue,
+                        }
+                        if name == "autoFilter" {
+                            if cut.contains(area.start())
+                                && cut.end().0 >= area.end().0
+                                && cut.end().1 >= area.end().1
+                            {
+                                remove = true;
+                                break;
+                            }
+                            if !shift.rows
+                                && shift.at + shift.count > area.start().column().get()
+                                && !empty
+                            {
+                                return Err("cannot shift filter column indexes");
                             }
                         }
                     }
@@ -654,6 +880,16 @@ fn scan(
         depth += usize::from(!empty);
         if depth > crate::raw::worksheet::MAX_XML_DEPTH {
             return Err(INVALID);
+        }
+    }
+    if let Some(Change::DeleteBand { positions, .. }) = change {
+        // A record strictly beyond every cut except possibly the last
+        // proves that every individual command would change the sheet.
+        for (i, &pos) in positions.iter().enumerate() {
+            if last_in_band.is_none_or(|n| n < pos + i as u32 + u32::from(i + 1 < positions.len()))
+            {
+                return Err("cannot confirm that every cell shift changes the sheet");
+            }
         }
     }
     if change.is_some() && !data {

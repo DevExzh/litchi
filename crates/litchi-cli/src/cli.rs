@@ -348,6 +348,8 @@ pub(crate) struct Remove {
     #[arg(long)]
     pub(crate) shift: Option<String>,
     #[command(flatten)]
+    pub(crate) policy: Policy,
+    #[command(flatten)]
     pub(crate) output: Output,
 }
 

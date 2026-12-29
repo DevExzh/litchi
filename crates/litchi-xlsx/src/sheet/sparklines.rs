@@ -454,7 +454,7 @@ fn valid_xml_name_part(part: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
 }
 
-const SPARKLINE_EXT_URI: &str = "{05C60535-1F16-4fd2-B633-F4F36F0B64E0}";
+pub(crate) const SPARKLINE_EXT_URI: &str = "{05C60535-1F16-4fd2-B633-F4F36F0B64E0}";
 const SPARKLINE_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 const REVISION_NAMESPACE: &[u8] =
     b"http://schemas.microsoft.com/office/spreadsheetml/2015/revision2";
