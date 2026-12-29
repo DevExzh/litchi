@@ -317,6 +317,10 @@ To reset a whole element, use `plotLayout=auto`, `titleLayout=auto` or
 `legend=bottom` to `legend=top`, resets its manual layout unless you also
 supply legend coordinates in that command.
 
+In Excel, `plotArea.w=auto` also gives up the horizontal position, and
+`plotArea.h=auto` gives up the vertical position. With `legend.w=auto`,
+a small manual legend height can hide entries.
+
 Use `get` or `query` to read manual coordinates. For a manually placed plot,
 `plotArea.layoutTarget` reports `inner` for the data rectangle or `outer`
 for the area including the axis labels. New placements use `inner`.
