@@ -173,7 +173,7 @@ pub(super) fn retry_join(
                 Ok(None) => return Ok(None),
                 Err(next) => {
                     remaining = Some(rest);
-                    error = next;
+                    error = next.in_warning_mode();
                     continue;
                 },
             }
@@ -322,7 +322,7 @@ fn apply_skipping(
                 }
                 .with_matched(edit.take_matched()));
             },
-            Err(error) => wire_error(attempt, error),
+            Err(error) => wire_error(attempt, error).in_warning_mode(),
         };
         #[cfg(feature = "docx")]
         if format == Some(litchi_core::FileFormat::Docx)

@@ -185,7 +185,11 @@ run `spacing`, `spaceBefore`, `spaceAfter` and paragraph indents such as
 
 Paragraphs, including those at `/body/textbox[1]/p[1]`, accept
 `leftIndent`, `indentRight`, `hanging`, `keepTogether` and `halign`.
-Use `border=single;8;FF0000` to set all four outside edges together.
+On a paragraph, `break=newPage` sets `pageBreakBefore=true`.
+Paragraphs and cells accept `bidi=true` for right-to-left text and
+`bidi=false` for left-to-right text. With `--unsupported warn`, an
+unsupported value for a new spelling is skipped and the other settings
+still apply. Use `border=single;8;FF0000` to set all four outside edges together.
 Each edge reads back separately, for example as `border.top`.
 Tables accept `tableStyleId`, `border.insideH` and `border.insideV`.
 On a cell, `gridspan` has the same merge restrictions as `colspan`.

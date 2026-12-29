@@ -391,7 +391,12 @@ impl File {
                                 return Err(error.with_item(index));
                             },
                         };
-                        match edit.coalesce_set_with_policy(path, props, index, unsupported) {
+                        let result = edit.coalesce_set_with_policy(path, props, index, unsupported);
+                        match if unsupported == Unsupported::Warn {
+                            result.map_err(Error::in_warning_mode)
+                        } else {
+                            result
+                        } {
                             Ok(joined) => joined,
                             // A closing prior run already carries its originating
                             // wire index. Do not reattribute it to the next item.

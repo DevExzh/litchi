@@ -191,7 +191,7 @@ fn text_box_paragraphs_share_aliases_and_leave_neighbors_alone() {
 }
 
 #[test]
-fn add_only_alias_warns_by_its_wire_name_and_bad_values_still_fail() {
+fn add_only_alias_warns_and_invalid_canonical_values_still_fail() {
     use litchi_ops::batch::{Options, Unsupported};
     let file = open(false);
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
@@ -216,11 +216,11 @@ fn add_only_alias_warns_by_its_wire_name_and_bad_values_still_fail() {
             );
         }
         let invalid = items(
-            r#"[{"command":"set","path":"/body/p[1]/r[1]","props":{"font.size":"garbage","italic":true}}]"#,
+            r#"[{"command":"set","path":"/body/p[1]/r[1]","props":{"size":"garbage","italic":true}}]"#,
         );
         let error = file.apply_with(&invalid[0], &options).unwrap_err();
         assert_eq!(error.code(), Code::InvalidValue);
-        assert_eq!(error.property_wire(), Some("font.size"));
+        assert_eq!(error.property_wire(), Some("size"));
     }
 }
 
@@ -374,6 +374,115 @@ fn spacing_for_letters_belongs_to_runs_only() {
         assert_eq!(
             layout_value(saved, "/body/p[1]/r[1]", "charSpacing").as_deref(),
             Some("2pt")
+        );
+    }
+}
+
+#[test]
+fn named_page_break_and_bidi_switches_apply_on_add_and_set() {
+    let source = open(false);
+    let input = r#"[
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Added","break":"newPage","bidi":true}},
+        {"command":"set","path":"/body/p[1]","props":{"bidi":"true","Break":"newPage"}},
+        {"command":"set","path":"/body/p[2]","props":{"bidi":false}}
+    ]"#;
+    let canonical = input
+        .replace("\"newPage\"", "true")
+        .replace("\"break\"", "\"pageBreakBefore\"")
+        .replace("\"Break\"", "\"pageBreakBefore\"")
+        .replace("\"bidi\":true", "\"direction\":\"rtl\"")
+        .replace("\"bidi\":\"true\"", "\"direction\":\"rtl\"")
+        .replace("\"bidi\":false", "\"direction\":\"ltr\"");
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = source.batch(items(input), mode).unwrap();
+        let expected = source.batch(items(&canonical), mode).unwrap();
+        assert!(result.file().to_bytes().unwrap() == expected.file().to_bytes().unwrap());
+        assert_eq!(
+            result
+                .file()
+                .query("p[break=true][bidi=rtl]")
+                .unwrap()
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn warning_mode_skips_invalid_new_spellings_but_strict_mode_rejects_them() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let doc = open(false);
+    for (command, key) in [
+        (
+            r#""command":"add","parent":"/body","type":"paragraph""#,
+            "hanging",
+        ),
+        (
+            r#""command":"add","parent":"/body","type":"paragraph""#,
+            "border",
+        ),
+        (r#""command":"set","path":"/body/p[1]""#, "LeftIndent"),
+        (r#""command":"set","path":"/body/p[1]/r[1]""#, "font.size"),
+    ] {
+        let value = if key == "hanging" { "-3pt" } else { "garbage!" };
+        let json = format!(r#"[{{{command},"props":{{"{key}":"{value}","bold":true}}}}]"#);
+        let cmd = items(&json);
+        let err = doc.apply(&cmd[0]).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidValue);
+        assert_eq!(err.property_wire(), Some(key));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let edit = doc.batch_with(&cmd, &opts).unwrap();
+            let result = applied(&edit.value()[0]);
+            assert!(result.changed);
+            assert_eq!(result.warnings.len(), 1);
+            assert_eq!(result.warnings[0].property_wire(), Some(key));
+            assert_eq!(result.warnings[0].code(), Code::UnsupportedProperty);
+            assert!(edit.file().query("r[bold=true]").unwrap().count() > 0);
+        }
+    }
+}
+
+#[test]
+fn invalid_alias_values_keep_other_edits_in_a_joined_set() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let commands = items(
+        r#"[
+        {"command":"set","path":"/body/p[1]/r[1]","props":{"italic":true}},
+        {"command":"set","path":"/body/p[1]/r[1]","props":{"font.size":"bad","bold":true,"font.color":"no-such-color"}},
+        {"command":"set","path":"/body/p[1]/r[1]","props":{"font.bold":false,"font.name":"x\u0001y"}}
+    ]"#,
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let source = open(false);
+        let result = source.batch_with(&commands, &opts).unwrap();
+        let warned = &applied(&result.value()[1]).warnings;
+        assert_eq!(warned.len(), 2);
+        for key in ["font.size", "font.color"] {
+            assert!(warned.iter().any(|w| w.property_wire() == Some(key)));
+        }
+        assert_eq!(
+            applied(&result.value()[2]).warnings[0].property_wire(),
+            Some("font.name")
+        );
+        assert_eq!(
+            layout_value(result.file(), "/body/p[1]/r[1]", "italic").as_deref(),
+            Some("true")
+        );
+        assert_ne!(
+            layout_value(result.file(), "/body/p[1]/r[1]", "bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            source.to_bytes().unwrap()
         );
     }
 }

@@ -159,12 +159,19 @@ fn admit_parts<'p, 'v, 'r>(
             assigned.record(index, entry.spec.name, key.as_str())?;
         }
         // Coerce and check the value now; the staged write repeats it.
+        if entry.spec.name != "direction" {
+            super::super::aliases::check_text(entry.spec.name, key.as_str(), value)?;
+        }
         entry
             .prepare(operation, value, |_, _| Ok(()))
             .map_err(|error| {
-                error
-                    .with_property_wire(key.as_str().to_owned())
-                    .with_format(FileFormat::Docx)
+                if entry.spec.name == "direction" {
+                    error
+                        .with_property_wire(key.as_str())
+                        .with_format(FileFormat::Docx)
+                } else {
+                    super::super::structure::property_error(error, key)
+                }
             })?;
         admitted.push(Assignment {
             key: key.as_str(),

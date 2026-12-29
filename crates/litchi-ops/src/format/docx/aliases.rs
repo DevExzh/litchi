@@ -1,6 +1,7 @@
 //! DOCX spellings resolve to the same registry entry on add and set.
-use crate::registry::{Access, Alias, Entry, Table};
-use crate::{Code, Error, Result};
+use super::setters::{self, Setter};
+use crate::registry::{Access, Alias, Entry, Operation, Table};
+use crate::{Code, Error, PropValue, Result};
 
 type Pair = (&'static str, &'static str);
 
@@ -176,10 +177,7 @@ pub(super) fn character_names<'a>(
     props: &'a crate::Props<'_>,
     kind: crate::ElementKind,
 ) -> Result<Option<crate::Props<'a>>> {
-    use super::setters::{
-        ParagraphEdge::{Bottom, Left, Right, Top},
-        Setter,
-    };
+    use super::setters::ParagraphEdge::{Bottom, Left, Right, Top};
     use super::spec::{PARAGRAPH_REGISTRY, RUN_REGISTRY};
     use crate::ElementKind::{Paragraph, Run};
     if !matches!(kind, Paragraph | Run) {
@@ -219,13 +217,112 @@ pub(super) fn character_names<'a>(
                     props
                         .iter()
                         .take(i)
-                        .map(|(k, _)| (k.as_str(), crate::PropValue::Null)),
+                        .map(|(k, _)| (k.as_str(), PropValue::Null)),
                 ));
             }
         }
         if let Some(keys) = &mut names {
-            keys.push(crate::Key::wire(name), crate::PropValue::Null);
+            keys.push(crate::Key::wire(name), PropValue::Null);
         }
     }
     Ok(names)
+}
+
+// Preserve strict validation for the established aliases.
+fn optional(name: &str, wire: &str) -> bool {
+    name == "border"
+        || (!wire.eq_ignore_ascii_case(name)
+            && !matches!(
+                name,
+                "shading"
+                    | "tabs"
+                    | "fill"
+                    | "firstRow"
+                    | "lastRow"
+                    | "firstCol"
+                    | "lastCol"
+                    | "bandedRows"
+                    | "bandedCols"
+            ))
+}
+
+/// Mark only scalar failures from the new spellings. The command layer
+/// can skip them in warning mode while retaining strict validation elsewhere.
+pub(super) fn value_error(error: Error, wire: &str) -> Error {
+    if error.code() == Code::InvalidValue
+        && let Some(name) = error.property_wire()
+        && optional(name, wire)
+    {
+        error.optional_value()
+    } else {
+        error
+    }
+}
+
+/// Attribute text is otherwise checked after the edits have been combined,
+/// when the spelling of a bad value is no longer available.
+pub(super) fn check_text(name: &str, wire: &str, raw: &PropValue<'_>) -> Result<()> {
+    if optional(name, wire)
+        && let Some(text) = raw.as_text()
+        && !litchi_core::xml::is_xml_text(text)
+    {
+        return Err(Error::new(
+            Code::InvalidValue,
+            "the value contains an XML-forbidden character",
+        )
+        .with_property_wire(wire)
+        .optional_value());
+    }
+    Ok(())
+}
+
+pub(super) fn normalize<'a>(
+    wire: &str,
+    entry: &Entry<Setter>,
+    raw: &'a PropValue<'_>,
+) -> Result<PropValue<'a>> {
+    let name = entry.spec.name;
+    if !wire.eq_ignore_ascii_case(name) {
+        check_text(name, wire, raw)?;
+        match entry.access {
+            Access::SetAndAdd(Setter::ParagraphPageBreakBefore)
+                if raw
+                    .as_text()
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("newPage")) =>
+            {
+                return Ok(true.into());
+            },
+            Access::SetAndAdd(Setter::ParagraphDirection) if wire.eq_ignore_ascii_case("bidi") => {
+                let flag = match raw {
+                    PropValue::Bool(b) => Some(*b),
+                    PropValue::Int(n @ 0..=1) => Some(*n == 1),
+                    _ => raw
+                        .as_text()
+                        .and_then(|s| crate::value::parse_bool(s.trim()).ok()),
+                };
+                if let Some(rtl) = flag {
+                    return Ok(if rtl { "rtl" } else { "ltr" }.into());
+                }
+            },
+            // The stored count is unsigned. Check after conversion to
+            // twips so a tiny offset that rounds to zero keeps working.
+            Access::SetAndAdd(Setter::ParagraphHangingIndent) => {
+                entry
+                    .prepare(Operation::Set, raw, |_, value| {
+                        if let Some(crate::value::Scalar::Length(length)) = value
+                            && setters::twips(length)?.0 < 0
+                        {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "a hanging indent cannot be negative",
+                            ));
+                        }
+                        Ok(())
+                    })
+                    .map_err(|e| value_error(e, wire).with_property_wire(wire))?;
+            },
+            _ => {},
+        }
+    }
+    Ok(raw.reborrow())
 }

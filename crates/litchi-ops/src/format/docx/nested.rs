@@ -755,6 +755,7 @@ pub(super) fn new_table(
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let mut entry = *entry;
+        super::aliases::check_text(entry.spec.name, key.as_str(), value)?;
         let normalized = super::setters::table::input(&mut entry, value);
         entry
             .prepare(Operation::Add, &normalized, |setter, value| {
@@ -808,11 +809,7 @@ pub(super) fn new_table(
                 }
                 Ok(())
             })
-            .map_err(|error| {
-                error
-                    .with_property_wire(key.as_str().to_owned())
-                    .with_format(FileFormat::Docx)
-            })?;
+            .map_err(|error| super::structure::property_error(error, key))?;
     }
     let data_rows = data.as_ref().map(Vec::len);
     let data_columns = data
@@ -1154,7 +1151,11 @@ fn new_cell<'a>(
             .resolve(key.as_str())
             .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
         let mut entry = *entry;
-        let normalized = super::setters::table::input(&mut entry, input);
+        let normalized = if key.eq_ignore_ascii_case("bidi") {
+            super::aliases::normalize(key.as_str(), &entry, input)?
+        } else {
+            super::setters::table::input(&mut entry, input)
+        };
         entry
             .prepare(Operation::Add, &normalized, |setter, value| {
                 if !matches!(
@@ -1187,11 +1188,7 @@ fn new_cell<'a>(
                 };
                 Ok(())
             })
-            .map_err(|error| {
-                error
-                    .with_property_wire(key.as_str().to_owned())
-                    .with_format(FileFormat::Docx)
-            })?;
+            .map_err(|error| super::structure::property_error(error, key))?;
     }
     Ok(cell)
 }

@@ -1852,7 +1852,12 @@ fn admit_table<'a, const N: usize, const A: usize>(
             property_error(error, key)
         })?;
         let mut entry = *entry;
-        let value = if matches!(kind, TargetKind::Table | TargetKind::Cell | TargetKind::Row) {
+        let value = if matches!(kind, TargetKind::Table | TargetKind::Cell | TargetKind::Row)
+            && !matches!(
+                entry.access,
+                crate::registry::Access::SetAndAdd(Setter::ParagraphDirection)
+            ) {
+            super::aliases::check_text(entry.spec.name, key.as_str(), value)?;
             super::setters::table::input(&mut entry, value)
         } else if let crate::registry::Access::SetAndAdd(Setter::ParagraphFrame(field)) =
             entry.access
@@ -1861,7 +1866,7 @@ fn admit_table<'a, const N: usize, const A: usize>(
                 .input(value)
                 .map_err(|error| property_error(error, key))?
         } else {
-            value.reborrow()
+            super::aliases::normalize(key.as_str(), &entry, value)?
         };
         entry
             .prepare(Operation::Set, &value, |setter, value| {
@@ -1988,7 +1993,7 @@ pub(super) fn foreign_value(error: Error, entry: &Entry<Setter>, value: &PropVal
 }
 
 fn property_error(error: Error, key: &Key<'_>) -> Error {
-    error
+    super::aliases::value_error(error, key.as_str())
         .with_property_wire(key.as_str().to_owned())
         .with_format(FileFormat::Docx)
 }

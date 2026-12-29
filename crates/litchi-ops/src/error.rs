@@ -647,6 +647,10 @@ pub struct Error(Box<Inner>);
 #[derive(Clone)]
 struct Inner {
     code: Code,
+    // A recognized compatibility spelling can reject a value that ordinary
+    // warning-mode dispatch would previously have skipped with the key.
+    #[cfg(feature = "docx")]
+    optional_value: bool,
     message: Cow<'static, str>,
     suggestion: Option<Cow<'static, str>>,
     /// What the suggestion advises, as data; `None` when it has no
@@ -684,6 +688,8 @@ impl Error {
     fn build(code: Code, message: Cow<'static, str>) -> Self {
         Self(Box::new(Inner {
             code,
+            #[cfg(feature = "docx")]
+            optional_value: false,
             message,
             suggestion: None,
             remedy: None,
@@ -861,6 +867,21 @@ impl Error {
         self.0.code = code;
         self.0.suggestion = None;
         self.0.remedy = None;
+        self
+    }
+
+    #[cfg(feature = "docx")]
+    pub(crate) fn optional_value(mut self) -> Self {
+        self.0.optional_value = true;
+        self
+    }
+
+    /// Reclassify only the value failure marked by the property binder.
+    pub(crate) fn in_warning_mode(self) -> Self {
+        #[cfg(feature = "docx")]
+        if self.0.optional_value {
+            return self.caused_by_argument(Code::UnsupportedProperty);
+        }
         self
     }
 
@@ -1060,6 +1081,8 @@ impl Error {
     ) -> Self {
         Self(Box::new(Inner {
             code: class.code,
+            #[cfg(feature = "docx")]
+            optional_value: false,
             message: message.into(),
             suggestion: class.suggestion,
             remedy: class.remedy,
