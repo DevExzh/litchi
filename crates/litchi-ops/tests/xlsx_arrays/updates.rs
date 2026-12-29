@@ -313,8 +313,8 @@ fn a_failed_disjoint_set_does_not_change_the_previous_cache_or_item_order() {
     let result = inputs()
         .batch(
             [
-                set("/Sheet1/B1:B2", "arrayformula", "A1:A2*2"),
-                set("/Sheet1/D1", "formula", "=NA"),
+                set("/Sheet1/B1:B2", "arrayformula", "=A1:A2*2"),
+                set("/Sheet1/D1", "formula", "==NA"),
                 set("/Sheet1/E1", "value", "7"),
             ],
             BatchMode::BestEffort,
