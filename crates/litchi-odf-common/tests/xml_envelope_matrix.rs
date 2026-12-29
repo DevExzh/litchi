@@ -4,7 +4,7 @@ use litchi_odf_common::core::private::scan_xml;
 use litchi_odf_common::core::validate_content_document_part;
 use litchi_odf_common::{ResolvedReader, XmlStreamLimits, chart, compact_xml};
 use quick_xml::events::Event;
-use std::io::Cursor;
+use std::io::{BufReader, Cursor};
 
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const CHART: &str = "urn:oasis:names:tc:opendocument:xmlns:chart:1.0";
@@ -195,6 +195,30 @@ fn resolved_reader_document_envelope_matrix() {
             }
         },
     );
+}
+
+#[test]
+fn stream_scanner_counts_both_signatures_before_the_first_event() {
+    let xml = "\u{feff}\u{feff}\n<G/>".as_bytes();
+    let exact = XmlStreamLimits::new(xml.len() as u64, 2, 3, 1, 4).unwrap();
+    let short = XmlStreamLimits::new(xml.len() as u64 - 1, 2, 3, 1, 4).unwrap();
+    let expected = scan_xml(Cursor::new(xml), exact, |_, _| Ok(())).unwrap();
+    assert_eq!(expected.bytes(), xml.len() as u64);
+    for size in 1..=xml.len() {
+        let reader = || BufReader::with_capacity(size, Cursor::new(xml));
+        let mut spans = Vec::new();
+        let report = scan_xml(reader(), exact, |event, _| {
+            spans.push(event.span());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(report, expected, "chunk size {size}");
+        assert_eq!(spans, [6..7, 7..11, 11..11]);
+        assert!(scan_xml(reader(), short, |_, _| Ok(())).is_err());
+        let triple = "\u{feff}\u{feff}\u{feff}<G/>".as_bytes();
+        let input = BufReader::with_capacity(size, Cursor::new(triple));
+        assert!(scan_xml(input, XmlStreamLimits::default(), |_, _| Ok(())).is_err());
+    }
 }
 
 #[test]
