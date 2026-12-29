@@ -1,18 +1,19 @@
 //! Keep cached paragraphs as the required replay. After the text and its
 //! marks, restore headings and wrap those paragraphs in an outline index.
 use super::{BatchItem, Node, Out, Props, Result, metadata};
-use crate::Key;
+use crate::{Code, Error, Key};
 use litchi_odt::body::{Attribute, Kind, Parts};
 use std::ops::Range;
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Plan {
-    indexes: Vec<(Range<usize>, Props<'static>)>,
+    indexes: Vec<(Range<usize>, Props<'static>, usize)>,
     pending: Vec<BatchItem<'static>>,
     bookmarks: Vec<BatchItem<'static>>,
     headings: usize,
     anchor: usize,
-    skipped: bool,
+    seen: usize,
+    origins: Vec<(usize, usize)>,
 }
 
 fn item(kind: &'static str, props: Props<'static>) -> BatchItem<'static> {
@@ -24,19 +25,25 @@ fn item(kind: &'static str, props: Props<'static>) -> BatchItem<'static> {
 }
 
 impl Plan {
-    pub(in crate::batch::dump) fn start(node: &Node<'_>) -> Option<Box<Self>> {
+    pub(in crate::batch::dump) fn start(
+        node: &Node<'_>,
+        warnings: &mut Vec<Error>,
+    ) -> Option<Box<Self>> {
         let body = node.as_odt()?.leaf()?.body();
         if body.contents_ranges().len() == 0 {
             return None;
         }
         let mut plan = Self::default();
         let Ok(parts) = Parts::contents(body) else {
-            plan.skipped = true;
+            for ordinal in 1..=body.contents_ranges().len() {
+                skipped(warnings, ordinal);
+            }
             return Some(Box::new(plan));
         };
-        for toc in parts.view(body).tables_of_contents() {
+        for (i, toc) in parts.view(body).tables_of_contents().enumerate() {
+            let ordinal = i + 1;
             let Some(depth) = toc.outline_level().filter(|n| (1..=10).contains(n)) else {
-                plan.skipped = true;
+                skipped(warnings, ordinal);
                 continue;
             };
             let mut props = Props::new()
@@ -45,7 +52,7 @@ impl Plan {
                 .with(Key::wire("hyperlinks"), toc.links());
             if let Some(title) = toc.title() {
                 if title.len() > super::marks::MAX_TEXT {
-                    plan.skipped = true;
+                    skipped(warnings, ordinal);
                     continue;
                 }
                 props.push(Key::wire("title"), title.into_owned());
@@ -60,7 +67,13 @@ impl Plan {
             if toc.empty_cache() {
                 props.push(Key::wire("count"), 0i64);
             }
-            plan.indexes.push((toc.range(), props));
+            if !body.keeps_index_source(toc, ordinal) {
+                warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    format!("dump uses standard templates and source settings for the toc at /toc[{ordinal}] and omits custom names, protection and section styles"),
+                ));
+            }
+            plan.indexes.push((toc.range(), props, ordinal));
         }
         plan.indexes.reverse();
         Some(Box::new(plan))
@@ -72,21 +85,23 @@ impl Plan {
         node: &Node<'_>,
         paragraphs: usize,
         tables: usize,
+        warnings: &mut Vec<Error>,
     ) -> Result<bool> {
         let Some(leaf) = node.as_odt().and_then(|n| n.leaf()) else {
             return Ok(false);
         };
         let start = leaf.range().start;
-        while self.indexes.last().is_some_and(|(r, _)| r.start < start) {
-            let Some((range, mut props)) = self.indexes.pop() else {
+        while self.indexes.last().is_some_and(|(r, _, _)| r.start < start) {
+            let Some((range, mut props, ordinal)) = self.indexes.pop() else {
                 break;
             };
             if props.get(Key::wire("count")).is_some() {
+                self.origins.push((ordinal, 0));
                 self.pending.push(item("toc", props));
                 continue;
             }
             if start >= range.end || leaf.kind() != Kind::Paragraph {
-                self.skipped = true;
+                skipped(warnings, ordinal);
                 continue;
             }
             let mut count = 0i64;
@@ -100,24 +115,46 @@ impl Plan {
                 next = n.next_sibling();
             }
             if !(1..=1_000_000).contains(&count) {
-                self.skipped = true;
+                skipped(warnings, ordinal);
                 continue;
             }
             props.push(Key::wire("count"), count);
+            self.origins.push((ordinal, 0));
             self.pending.push(item("toc", props));
         }
         if leaf.kind() == Kind::Heading {
+            self.seen += 1;
             let Some(level) = leaf
                 .attribute(Attribute::OutlineLevel)
                 .and_then(|n| n.parse::<i64>().ok())
                 .filter(|n| (1..=10).contains(n))
             else {
-                return Ok(false);
+                warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    format!("dump skipped the heading at {}", node.positional_path()),
+                ));
+                return Ok(true);
             };
             let text = super::super::text(node)?;
             if text.len() > super::marks::MAX_TEXT {
-                return Ok(false);
+                warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    format!("dump skipped the heading at {}", node.positional_path()),
+                ));
+                return Ok(true);
             }
+            let lost = leaf.heading_omissions();
+            if !lost.is_empty() {
+                warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    format!(
+                        "dump kept the text and outline level of the heading at {} without its {}",
+                        node.positional_path(),
+                        lost.join(", ")
+                    ),
+                ));
+            }
+            self.origins.push((0, self.seen));
             self.pending.push(item(
                 "heading",
                 Props::new()
@@ -164,11 +201,12 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
     let Some(mut plan) = out.marks.contents.take() else {
         return;
     };
-    while let Some((_, props)) = plan.indexes.pop() {
+    while let Some((_, props, ordinal)) = plan.indexes.pop() {
         if props.get(Key::wire("count")).is_some() {
+            plan.origins.push((ordinal, 0));
             plan.pending.push(item("toc", props));
         } else {
-            plan.skipped = true;
+            skipped(&mut out.warnings, ordinal);
         }
     }
     let before = out.items.len();
@@ -176,11 +214,31 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) {
     let count = plan.pending.len();
     out.items.extend(plan.pending);
     metadata::limits::settle_tail(out, before);
-    if plan.skipped || out.items.len() - before < count {
+    let kept = out.items.len() - before;
+    for &(toc, heading) in plan.origins.iter().skip(kept) {
+        if toc != 0 {
+            skipped(&mut out.warnings, toc);
+        } else {
+            out.warnings.push(Error::new(
+                Code::UnsupportedElement,
+                format!(
+                    "dump skipped the heading at /body/h[{heading}] to stay within replay limits"
+                ),
+            ));
+        }
+    }
+    if kept < count && count > plan.origins.len() {
         metadata::warn(
             out,
-            "dump skipped ODT tables of contents or headings outside replay limits or supported layouts",
+            "dump skipped ODT heading bookmarks to stay within replay limits",
             Some("toc"),
         );
     }
+}
+
+fn skipped(warnings: &mut Vec<Error>, ordinal: usize) {
+    warnings.push(Error::new(
+        Code::UnsupportedElement,
+        format!("dump skipped the toc at /toc[{ordinal}]"),
+    ));
 }

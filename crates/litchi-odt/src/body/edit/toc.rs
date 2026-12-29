@@ -1,6 +1,7 @@
 //! Outline indexes. Only the requested source tokens and the generated
 //! results change. The surrounding document keeps its original byte ranges.
 mod entries;
+mod replay;
 mod templates;
 
 use super::{

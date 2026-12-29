@@ -1459,13 +1459,13 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     let mut warned_layout = false;
     #[cfg(feature = "odt")]
     if out.format == FileFormat::Odt {
-        out.marks.contents = odt::toc::Plan::start(body);
+        out.marks.contents = odt::toc::Plan::start(body, &mut out.warnings);
     }
     for child in children(body) {
         let child = child?;
         #[cfg(feature = "odt")]
         if let Some(plan) = &mut out.marks.contents
-            && plan.block(&child, paragraphs, tables)?
+            && plan.block(&child, paragraphs, tables, &mut out.warnings)?
         {
             continue;
         }

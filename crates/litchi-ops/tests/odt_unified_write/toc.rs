@@ -450,3 +450,43 @@ fn placements_stay_outside_indexes() {
         }
     }
 }
+
+#[test]
+fn omissions_identify_each_heading_and_index() {
+    let mut xml = String::new();
+    for n in 1..=2 {
+        xml.push_str(&format!(r#"<text:h text:outline-level="1" text:style-name="B" text:restart-numbering="true">entry<text:span text:style-name="Em">one</text:span><text:bookmark text:name="own{n}"/><office:annotation><text:p>note</text:p></office:annotation></text:h><text:table-of-content text:name="My{n}" text:protected="true" text:style-name="Sect"><text:table-of-content-source text:outline-level="3" text:index-scope="chapter" text:use-index-marks="true"><text:table-of-content-entry-template text:outline-level="1"><text:index-entry-span>prefix</text:index-entry-span></text:table-of-content-entry-template></text:table-of-content-source><text:index-body><text:p>entry</text:p></text:index-body></text:table-of-content>"#));
+    }
+    let file = document("", &xml);
+    let dump = file.dump().unwrap();
+    for n in 1..=2 {
+        for (path, lost) in [
+            (format!("/body/h[{n}]"), "formatting"),
+            (format!("/toc[{n}]"), "templates"),
+        ] {
+            assert!(
+                dump.warnings()
+                    .iter()
+                    .any(|w| w.message().contains(&path) && w.message().contains(lost)),
+                "{path} {:?}",
+                dump.warnings()
+            );
+        }
+    }
+    let blank = create(FileFormat::Odt).unwrap();
+    let plain = apply(
+        &blank,
+        &[
+            add("/body", "heading", &[("text", "Plain")]),
+            add("/body", "toc", &[]),
+        ],
+    );
+    assert!(
+        !plain
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("/body/h[") || w.message().contains("/toc["))
+    );
+}
