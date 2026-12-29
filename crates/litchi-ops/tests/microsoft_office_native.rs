@@ -155,7 +155,7 @@ fn native_xls_formula_queries_and_cell_edits_keep_array_caches_on_both_owners() 
 
 #[cfg(feature = "xlsb")]
 #[test]
-fn native_xlsb_formula_queries_and_scalar_crud_keep_stored_caches_on_both_owners() {
+fn native_xlsb_edits_preserve_independent_results_and_clear_opaque_ones() {
     let bytes =
         include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
     for mode in [SourceMode::Auto, SourceMode::Eager] {
@@ -203,7 +203,7 @@ fn native_xlsb_formula_queries_and_scalar_crud_keep_stored_caches_on_both_owners
             ("Sheet1!Z100", "42"),
             ("Sheet2!Z100", "=inert native text"),
             ("Sheet1!D103", "206"),
-            ("Sheet2!F4", "50"),
+            ("Sheet2!F4", ""),
         ] {
             assert_eq!(
                 reopened
