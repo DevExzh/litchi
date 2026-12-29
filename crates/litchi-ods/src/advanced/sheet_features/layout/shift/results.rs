@@ -322,7 +322,13 @@ impl Results {
             .strip_prefix('[')
             .and_then(|t| t.strip_suffix(']'))
             .unwrap_or(token);
-        let (name, (r, c, y, x)) = sf::parse_address(raw)?;
+        let (name, (r, c, y, x)) = if let Some(rect) = super::references::local_rect(raw) {
+            (None, rect)
+        } else {
+            #[cfg(test)]
+            OWNED_ADDRESSES.set(OWNED_ADDRESSES.get() + 1);
+            sf::parse_address(raw)?
+        };
         let sheet = match name {
             Some(n) => *self.sheets.get(&n.to_lowercase())?,
             None => sheet,
@@ -720,4 +726,24 @@ impl Grid<'_> {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static OWNED_ADDRESSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn local_dependencies_avoid_owned_address_parts() {
+    let results = Results::default();
+    OWNED_ADDRESSES.set(0);
+    for (reference, lo, hi) in [
+        ("[.A1]", [0, 0], [0, 0]),
+        ("[.$A1:.C$4]", [0, 0], [3, 2]),
+        ("[.B$8:.$A2]", [1, 0], [7, 1]),
+    ] {
+        let (area, last) = results.area(5, reference).unwrap();
+        assert_eq!((area.sheet, area.lo, area.hi, last), (5, lo, hi, 5));
+    }
+    assert_eq!(OWNED_ADDRESSES.get(), 0);
 }

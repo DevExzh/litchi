@@ -105,6 +105,38 @@ fn cells(ends: &[End<'_>]) -> Option<(Cell, Cell)> {
     (a.shape() == b.shape() && (ends.len() == 2 || a.shape() == [true; 2])).then_some((a, b))
 }
 
+/// Borrow ordinary local references for both the rewrite and its dependency
+/// scan. Leave sheet names, lists and other separators to the address parser.
+fn local_ends(raw: &str) -> Option<([End<'_>; 2], usize)> {
+    let cell = raw.strip_prefix('.')?;
+    let (a, b, n) = match cell.split_once(":.") {
+        Some((a, b)) => (a, b, 2),
+        None => (cell, cell, 1),
+    };
+    let end = |cell| End {
+        sheet: "",
+        separator: ".",
+        cell,
+    };
+    let ends = [end(a), end(b)];
+    ends[..n]
+        .iter()
+        .all(|e| {
+            e.cell
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'$')
+        })
+        .then_some((ends, n))
+}
+
+pub(super) fn local_rect(raw: &str) -> Option<sf::Rect> {
+    let (ends, n) = local_ends(raw)?;
+    let (a, b) = cells(&ends[..n])?;
+    let [r, c] = a.at;
+    let [y, x] = b.at;
+    Some((r?.min(y?), c?.min(x?), r?.max(y?), c?.max(x?)))
+}
+
 /// The length of a cell at the start of a formula fragment. A function name
 /// and a longer identifier are none.
 fn cell_length(text: &str) -> Option<usize> {
@@ -419,10 +451,17 @@ impl Grid<'_> {
                         let inner = &text[1..=n];
                         let sheet = inner.rfind('.').map_or("", |dot| &inner[..dot]);
                         let origin = chained(sheet);
-                        new = Some(format!(
-                            "[{}]",
-                            self.addresses(inner, change, origin, false)?
-                        ));
+                        new = if origin.planes
+                            && let Some((ends, n)) = local_ends(inner)
+                        {
+                            self.reference(&ends[..n], change, origin, false)?
+                                .map(|address| format!("[{address}]"))
+                        } else {
+                            Some(format!(
+                                "[{}]",
+                                self.addresses(inner, change, origin, false)?
+                            ))
+                        };
                         left = Some(owner(sheet).map_or(origin.local, |n| self.is_sheet(&n)));
                     } else {
                         left = None;
