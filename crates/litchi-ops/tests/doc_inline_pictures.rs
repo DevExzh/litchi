@@ -186,3 +186,42 @@ fn a_stored_rgb32_dib_replays_as_png() {
     );
     assert_eq!(value(&replay, PATHS[0], "format"), "png");
 }
+
+fn monochrome_bmp(width: u32, height: u32) -> String {
+    use base64::Engine as _;
+    let mut dib = vec![0; 48 + (width.div_ceil(32) * 4 * height) as usize];
+    dib[0] = 40;
+    dib[4..8].copy_from_slice(&width.to_le_bytes());
+    dib[8..12].copy_from_slice(&height.to_le_bytes());
+    dib[12] = 1;
+    dib[14] = 1;
+    dib[44..47].fill(255);
+    let mut src = String::from("data:image/bmp;base64,");
+    base64::engine::general_purpose::STANDARD.encode_string(dib, &mut src);
+    src
+}
+
+#[test]
+fn oversized_defaults_fit_the_printable_page_in_both_directions() {
+    let doc = create(FileFormat::Doc).unwrap();
+    for (w, h, width, height) in [
+        (2400, 1200, "15.24cm", "7.62cm"),
+        (1200, 2400, "11.43cm", "22.86cm"),
+    ] {
+        let src = monochrome_bmp(w, h);
+        let item = add(PATHS[0], Props::from_wire([("src", src)]));
+        let file = apply(&doc, &[item], BatchMode::Atomic);
+        assert_eq!(value(&file, PATHS[0], "width"), width);
+        assert_eq!(value(&file, PATHS[0], "height"), height);
+    }
+    let item = add(
+        PATHS[0],
+        Props::from_wire([
+            ("src", monochrome_bmp(2400, 1200)),
+            ("width", "8in".to_owned()),
+        ]),
+    );
+    let file = apply(&doc, &[item], BatchMode::Atomic);
+    assert_eq!(value(&file, PATHS[0], "width"), "20.32cm");
+    assert_eq!(value(&file, PATHS[0], "height"), "10.16cm");
+}

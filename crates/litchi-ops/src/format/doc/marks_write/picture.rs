@@ -33,8 +33,45 @@ fn percent(raw: &str, signed: bool) -> Option<i32> {
     i32::try_from((i64::from(n) * 65_536 + i64::from(n.signum()) * 50_000) / 100_000).ok()
 }
 
-fn parse<'a>(props: &'a Props<'_>, maximum: usize) -> Result<(Picture, &'a str, [i32; 4])> {
+// Only downscale when the intrinsic size overflows a PICF goal. An
+// auxiliary story can use several page layouts, so don't guess its section.
+fn fit(doc: &Doc, at: u32, w: u32, h: u32) -> Option<(u32, u32)> {
+    let sections = doc.parsed().sections();
+    let section = match sections {
+        [only] => only,
+        _ => sections.get(sections.partition_point(|s| s.end_cp <= at))?,
+    };
+    let page = section.page;
+    let m = page.margins;
+    let x = page
+        .width_twips
+        .checked_sub(m.left_twips)?
+        .checked_sub(m.right_twips)?
+        .checked_sub(m.gutter_twips)?;
+    let y = page
+        .height_twips
+        .checked_sub(m.top.distance_twips())?
+        .checked_sub(m.bottom.distance_twips())?;
+    let (x, y) = (u32::from(x).min(32767), u32::from(y).min(32767));
+    if x == 0 || y == 0 {
+        return None;
+    }
+    let (w, h) = (u64::from(w), u64::from(h));
+    Some(if u64::from(x) * h <= u64::from(y) * w {
+        (x, ((u64::from(x) * h + w / 2) / w).max(1) as u32)
+    } else {
+        (((u64::from(y) * w + h / 2) / h).max(1) as u32, y)
+    })
+}
+
+fn parse<'a>(
+    doc: &Doc,
+    at: u32,
+    props: &'a Props<'_>,
+    maximum: usize,
+) -> Result<(Picture, &'a str, [i32; 4])> {
     let mut extent = [None; 2];
+    let mut size_key = None;
     let mut alt = "";
     let mut crop = [0; 4];
     let mut src = None;
@@ -74,6 +111,7 @@ fn parse<'a>(props: &'a Props<'_>, maximum: usize) -> Result<(Picture, &'a str, 
                     return Err(invalid("DOC picture lengths must be 1 to 32767 twips", key));
                 }
                 extent[index] = Some(n as u32);
+                size_key = Some(key);
             },
             2 => {
                 alt = if value.is_null() {
@@ -135,7 +173,23 @@ fn parse<'a>(props: &'a Props<'_>, maximum: usize) -> Result<(Picture, &'a str, 
         std::borrow::Cow::Borrowed(_) => data,
         std::borrow::Cow::Owned(encoded) => encoded,
     };
-    let picture = Picture::sized(data, extent).map_err(|_| bad())?;
+    let size_error = || {
+        invalid(
+            "DOC picture dimensions must fit 1 to 32767 twips. Supply a smaller width or height, or set both dimensions",
+            size_key.unwrap_or(name),
+        )
+    };
+    let picture = if size_key.is_none() {
+        let (w, h) = Picture::bitmap_dimensions(&data).map_err(|_| bad())?;
+        let (w, h) = if w.max(h) > 32767 {
+            fit(doc, at, w, h).ok_or_else(size_error)?
+        } else {
+            (w, h)
+        };
+        Picture::from_parts(data, w, h).map_err(|_| bad())?
+    } else {
+        Picture::sized(data, extent).map_err(|_| size_error())?
+    };
     limit(
         LimitKind::StagedBytes,
         picture
@@ -159,7 +213,7 @@ impl Doc {
         }
         limit(LimitKind::Operations, 1, limits.max_operations())?;
         let at = story_text::run_place(self, parent, node.placement())?;
-        let (picture, alt, crop) = parse(node.props(), limits.max_staged_bytes())?;
+        let (picture, alt, crop) = parse(self, at, node.props(), limits.max_staged_bytes())?;
         let mut edit = self.native_edit(limits)?;
         edit.insert_inline_picture(at, &picture, alt, crop)?;
         let commit = self.publish(edit, 1, limits)?;
