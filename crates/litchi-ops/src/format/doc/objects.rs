@@ -142,8 +142,17 @@ pub(super) fn pictures<'f>(
 /// A thousandth of a percent is finer than one OfficeArt crop unit.
 pub(crate) fn crop_text(crop: [i32; 4]) -> String {
     crop.map(|edge| {
-        let n = (i64::from(edge) * 100_000 + i64::from(edge.signum()) * 32768) / 65536;
-        (n as f64 / 1000.0).to_string()
+        // Prefer hundredths when they round to the very same 16.16 edge.
+        // For instance both 10% and 10.001% encode as 6554.
+        let scaled = i64::from(edge) * 100_000;
+        let n = (scaled + scaled.signum() * 32768) / 65536;
+        let short = (n + n.signum() * 5) / 10 * 10;
+        let exact = if (scaled - short * 65536).abs() < 50_000 {
+            short
+        } else {
+            n
+        };
+        (exact as f64 / 1000.0).to_string()
     })
     .join(",")
 }

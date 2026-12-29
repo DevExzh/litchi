@@ -261,3 +261,18 @@ fn refusals_explain_picture_placement_and_values() {
     assert_eq!(err.code(), Code::UnsupportedCapability);
     assert!(err.message().contains("field"), "{err}");
 }
+
+#[test]
+fn crop_uses_the_shortest_percentage_that_keeps_the_stored_edge() {
+    let blank = create(FileFormat::Doc).unwrap();
+    for (input, expected) in [
+        ("10", "10,10,10,10"),
+        ("-10,20.2,33.33,0.003", "-10,20.2,33.33,0.003"),
+    ] {
+        let item = add(PATHS[0], Props::from_wire([("src", PNG), ("crop", input)]));
+        let file = apply(&blank, &[item], BatchMode::Atomic);
+        assert_eq!(value(&file, PATHS[0], "crop"), expected);
+        let copy = apply(&blank, file.dump().unwrap().items(), BatchMode::BestEffort);
+        assert_eq!(value(&copy, PATHS[0], "crop"), expected);
+    }
+}
