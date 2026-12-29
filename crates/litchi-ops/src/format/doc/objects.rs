@@ -259,3 +259,17 @@ pub(super) fn source(src: &str, maximum: usize) -> Result<Vec<u8>> {
     }
     crate::format::picture_bytes(src, maximum, bound)
 }
+
+impl Node<'_> {
+    pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
+        use crate::extract::damaged;
+        let Item::Picture(pic) = &self.item else {
+            return Ok(None);
+        };
+        let file = self.doc.reader()?.image_data(&pic.image).map_err(damaged)?;
+        Ok(Some(crate::extract::Content::new(
+            file.file_data().map_err(damaged)?.into_owned(),
+            file.name(),
+        )))
+    }
+}

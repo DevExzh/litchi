@@ -120,7 +120,6 @@ pub(in super::super) fn object_node<'f>(
     )
 }
 
-#[cfg(feature = "equation")]
 /// The part whose relationships the object of `node` names: `None` for the
 /// main document, else its header, footer or notes part.
 fn source_part(node: &Node<'_>) -> Result<Option<String>> {
@@ -293,4 +292,46 @@ pub(in super::super) fn unavailable() -> Error {
         "writing an equation object needs the `equation` cargo feature",
     )
     .with_suggestion("enable the `equation` cargo feature")
+}
+
+impl Node<'_> {
+    pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
+        let (id, name) = match &self.value {
+            Value::Picture(pic) => (pic.r_embed(), Some(pic.name()).filter(|n| n.contains('.'))),
+            Value::Mark(mark) => {
+                let super::super::marks::MarkValue::Ole(object) = mark.as_ref() else {
+                    return Ok(None);
+                };
+                if object
+                    .object_type()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("Link"))
+                {
+                    return Ok(None);
+                }
+                let Some(id) = object.ole_r_id() else {
+                    return Ok(None);
+                };
+                (id, None)
+            },
+            _ => return Ok(None),
+        };
+        let part = source_part(self)?;
+        let story = part.as_deref().map_or(
+            litchi_docx::image::Story::Main,
+            litchi_docx::image::Story::Part,
+        );
+        let target = super::super::parts::source_or(
+            self.docx,
+            |p| p.relationship_target(story, id),
+            |p| p.relationship_target(story, id),
+        )?;
+        let bytes = super::super::parts::source_or(
+            self.docx,
+            |p| p.related_part_payload(part.as_deref(), id),
+            |p| p.related_part_payload(part.as_deref(), id),
+        )?;
+        Ok(bytes.map(|b| {
+            crate::extract::Content::new(Arc::unwrap_or_clone(b), name.or(target.as_deref()))
+        }))
+    }
 }

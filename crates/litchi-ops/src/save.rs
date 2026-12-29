@@ -412,7 +412,7 @@ impl File {
     odf_objects,
     iwork_adapter
 ))]
-fn origin_path(file: &File, format: Option<FileFormat>) -> Result<PathBuf> {
+pub(crate) fn origin_path(file: &File, format: Option<FileFormat>) -> Result<PathBuf> {
     #[cfg(iwork_adapter)]
     if let Some(handle) = file.iwork() {
         return handle

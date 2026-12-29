@@ -230,3 +230,30 @@ pub(crate) fn picture_props(
     }
     super::super::feature_write::picture::replayable(&props).then_some((props, size * 2))
 }
+
+impl super::Node<'_> {
+    pub(crate) fn content(&self) -> crate::Result<Option<crate::extract::Content>> {
+        use super::{Data, Item};
+        use crate::extract::damaged;
+        let Item::Feature(feature) = self.item() else {
+            return Ok(None);
+        };
+        let Data::Picture(frame) = &feature.data else {
+            return Ok(None);
+        };
+        let Some(id) = frame.picture_id else {
+            return Ok(None);
+        };
+        let reader = self.file().owner().sheet_feature_reader()?;
+        let Some(store) = reader.pictures()? else {
+            return Ok(None);
+        };
+        let Some(file) = store.get(id).map_err(damaged)? else {
+            return Ok(None);
+        };
+        Ok(Some(crate::extract::Content::new(
+            file.file_data().map_err(damaged)?.into_owned(),
+            file.name(),
+        )))
+    }
+}

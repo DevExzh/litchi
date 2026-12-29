@@ -95,3 +95,76 @@ impl<'a> Style<'a> {
         })
     }
 }
+
+impl super::Node<'_> {
+    pub(crate) fn content(&self) -> crate::Result<Option<crate::extract::Content>> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let Some(object) = self.object() else {
+            return Ok(None);
+        };
+        let reference;
+        let href = if self.element() == super::spec::Kind::Ole {
+            // A frame's displayed image can replace its object in Object::href.
+            // Resolve the object itself, never its preview.
+            reference = object_reference(self.file().content_xml()?, object);
+            reference.as_deref()
+        } else {
+            object.href()
+        };
+        let bytes = if let Some(href) = href.filter(|s| !s.is_empty()) {
+            let Ok(path) = litchi_odf_common::package::resolve_package_path(href) else {
+                return Ok(None);
+            };
+            self.file().member(&path)?
+        } else if self.element() == super::spec::Kind::Picture
+            && let Some(raw) = self
+                .scene()
+                .inline_picture(self.file().content_xml()?, object)
+        {
+            let encoded: Vec<_> = raw
+                .iter()
+                .copied()
+                .take_while(|&b| b != b'<')
+                .filter(|b| !b.is_ascii_whitespace())
+                .collect();
+            Some(STANDARD.decode(encoded).map_err(crate::extract::damaged)?)
+        } else {
+            None
+        };
+        Ok(bytes.map(|b| {
+            crate::extract::Content::new(
+                b,
+                href.filter(|s| s.rsplit('/').next().is_some_and(|n| n.contains('.'))),
+            )
+        }))
+    }
+}
+
+fn object_reference(xml: &str, object: &Object) -> Option<String> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(xml.get(object.range())?);
+    let mut depth = 0usize;
+    loop {
+        match reader.read_event().ok()? {
+            Event::Start(tag) | Event::Empty(tag)
+                if depth == 1 && matches!(tag.local_name().as_ref(), b"object" | b"object-ole") =>
+            {
+                for attribute in tag.attributes() {
+                    let a = attribute.ok()?;
+                    if a.key.local_name().as_ref() == b"href" {
+                        return Some(
+                            a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                                .ok()?
+                                .into_owned(),
+                        );
+                    }
+                }
+                return None;
+            },
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth = depth.checked_sub(1)?,
+            Event::Eof => return None,
+            _ => {},
+        }
+    }
+}

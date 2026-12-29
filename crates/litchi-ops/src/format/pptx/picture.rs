@@ -494,3 +494,48 @@ pub(crate) struct Pictures {
     sources: std::collections::HashMap<String, String>,
     bytes: usize,
 }
+
+impl super::Node<'_> {
+    pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
+        use crate::extract::Content;
+        use litchi_opc::constants::relationship_type::{
+            IMAGE, OLE_OBJECT, PACKAGE, STRICT_IMAGE, STRICT_OLE_OBJECT, STRICT_PACKAGE,
+        };
+        let Item::Tree(tree) = self.item() else {
+            return Ok(None);
+        };
+        let Some(payload) = litchi_pptx::shape::raw::payload(tree.handle.view())
+            .map_err(crate::extract::damaged)?
+        else {
+            return Ok(None);
+        };
+        let id = payload.relationship_id().map_err(crate::extract::damaged)?;
+        let file = self.file();
+        file.finish(|| {
+            let Some(rel) = file
+                .picture_relationships(tree.container)
+                .and_then(|r| r.get(&id))
+            else {
+                return Ok(None);
+            };
+            if rel.is_external()
+                || !(if tree.kind == Kind::Picture {
+                    matches!(rel.reltype(), IMAGE | STRICT_IMAGE)
+                } else {
+                    matches!(
+                        rel.reltype(),
+                        OLE_OBJECT | PACKAGE | STRICT_PACKAGE | STRICT_OLE_OBJECT
+                    )
+                })
+            {
+                return Ok(None);
+            }
+            let uri = rel.target_partname()?;
+            match &file.0.owner {
+                super::PptxOwner::Eager(p) => Content::eager(p.opc()?, &uri),
+                super::PptxOwner::Source(p) => Content::source(p.source_backed_package(), &uri),
+            }
+            .map(Some)
+        })
+    }
+}

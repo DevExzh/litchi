@@ -192,3 +192,29 @@ pub(super) fn picture_value<'a>(
         _ => drawing::value(format, key.attr()?),
     }
 }
+
+impl super::Node<'_> {
+    pub(crate) fn content(&self) -> crate::Result<Option<crate::extract::Content>> {
+        use super::{Data, Item};
+        use crate::format::ods::OdsOwner;
+        let Item::Feature(feature) = self.item() else {
+            return Ok(None);
+        };
+        let Data::Drawing(frame) = &feature.data else {
+            return Ok(None);
+        };
+        let Some(href) = frame.drawing.image.as_deref() else {
+            return Ok(None);
+        };
+        let Ok(path) = litchi_odf_common::package::resolve_package_path(href) else {
+            return Ok(None);
+        };
+        let resource = match self.file().owner() {
+            OdsOwner::Eager { package, .. } => package.resource(&path),
+            #[cfg(any(unix, windows))]
+            OdsOwner::Source { spreadsheet, .. } => spreadsheet.embedded_picture(&path),
+            OdsOwner::Flat(_) => return Ok(None),
+        }?;
+        Ok(resource.map(|r| crate::extract::Content::new(r.as_bytes().to_vec(), Some(&path))))
+    }
+}

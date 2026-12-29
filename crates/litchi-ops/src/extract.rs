@@ -1,0 +1,289 @@
+//! Publish one picture or attachment at a time. Only the caller chooses a directory.
+
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use litchi_core::atomic;
+
+use crate::node::Node;
+use crate::{Code, ElementKind, Error, File, Overwrite, Result};
+
+#[cfg(any(feature = "docx", feature = "pptx", feature = "ppt", feature = "odp"))]
+mod package;
+
+impl File {
+    /// Write a picture or embedded file at a path, or every match of a selector.
+    ///
+    /// A node path accepts an output file or an existing directory. A selector
+    /// takes a directory, created if missing. Files are published individually
+    /// in document order. Earlier files remain if a later one fails.
+    /// Use a private destination and [`Overwrite::Refuse`] for untrusted files.
+    /// Linked resources are never fetched.
+    ///
+    /// # Errors
+    /// Returns a navigation, payload or output error, including `file_exists`
+    /// when an output already exists under [`Overwrite::Refuse`].
+    pub fn extract(
+        &self,
+        target: &str,
+        output: &Path,
+        overwrite: Overwrite,
+    ) -> Result<Vec<PathBuf>> {
+        if let Self::Signed(signed) = self {
+            return signed.file().extract(target, output, overwrite);
+        }
+        let mut files = Vec::new();
+        #[cfg(feature = "xlsx")]
+        let workbook = std::cell::OnceCell::new();
+        let mut names = HashSet::new();
+        let origin = crate::save::origin_path(self, self.format())
+            .ok()
+            .and_then(|p| p.canonicalize().ok());
+        let mut save = |node: Node<'_>, directory: bool| -> Result<()> {
+            let data = payload(
+                &node,
+                #[cfg(feature = "xlsx")]
+                &workbook,
+            )?;
+            let path = if directory {
+                let name = data.filename(&node);
+                let mut candidate = name.clone();
+                let mut number = names.len();
+                while !names.insert(candidate.to_lowercase()) {
+                    number += 1;
+                    candidate = format!("{number}-{name}");
+                }
+                output.join(candidate)
+            } else {
+                output.to_owned()
+            };
+            if origin.is_some() && path.canonicalize().ok() == origin {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "choose an output other than the input document",
+                ));
+            }
+            publish(&path, &data.bytes, overwrite)?;
+            files.push(path);
+            Ok(())
+        };
+        if let Ok(parsed) = crate::TargetArg::parse(target)
+            && let Some(path) = parsed.path()
+        {
+            if output.is_dir() && output.is_symlink() {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "choose a directory that is not a symbolic link",
+                ));
+            }
+            save(self.get(path.clone())?, output.is_dir())?;
+        } else {
+            let matches = self.query(target)?;
+            if !output.try_exists()? {
+                std::fs::create_dir_all(output)?;
+            }
+            if !output.symlink_metadata()?.is_dir() {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "choose a directory for a selector",
+                ));
+            }
+            for node in matches {
+                save(node?, true)?;
+            }
+        }
+        Ok(files)
+    }
+}
+
+fn publish(path: &Path, data: &[u8], overwrite: Overwrite) -> Result<()> {
+    let mode = match overwrite {
+        Overwrite::Refuse => atomic::Overwrite::Refuse,
+        Overwrite::Replace => atomic::Overwrite::Replace,
+    };
+    atomic::save::<_, atomic::Error, _, _>(
+        path,
+        Default::default(),
+        mode,
+        |writer| Ok(writer.write_all(data)?),
+        || Ok(()),
+    )
+    .map_err(|e| {
+        let code = match &e {
+            atomic::Error::Io(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                Code::FileExists
+            },
+            _ => Code::IoError,
+        };
+        Error::new(code, format!("cannot save {}: {e}", path.display()))
+    })
+}
+
+pub(crate) struct Content {
+    bytes: Vec<u8>,
+    name: Option<String>,
+}
+
+impl Content {
+    pub(crate) fn new(bytes: Vec<u8>, name: Option<&str>) -> Self {
+        Self {
+            bytes,
+            name: name.map(str::to_owned),
+        }
+    }
+
+    fn filename(&self, node: &Node<'_>) -> String {
+        if let Some(name) = self.name.as_deref().and_then(basename) {
+            return name;
+        }
+        let path = node.path().to_string();
+        let stem = path.trim_start_matches('/').replace('/', "-");
+        let ext = extension(&self.bytes);
+        format!("{}.{ext}", basename(&stem).as_deref().unwrap_or("embedded"))
+    }
+}
+
+fn basename(name: &str) -> Option<String> {
+    let name = name.rsplit(['/', '\\']).next()?.trim_matches([' ', '.']);
+    if name.is_empty() || name.len() > 200 {
+        return None;
+    }
+    let stem = name.split('.').next()?.trim_end().to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "NUL" | "AUX" | "PRN" | "CONIN$" | "CONOUT$"
+    ) || stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|n| {
+            n.len() == 1 && n.as_bytes()[0].is_ascii_digit() || matches!(n, "¹" | "²" | "³")
+        });
+    let safe = name.replace(|c: char| c.is_control() || "<>:\"|?*".contains(c), "_");
+    Some(if device { format!("_{safe}") } else { safe })
+}
+
+fn extension(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [0xff, 0xd8, ..] => "jpg",
+        [b'G', b'I', b'F', b'8', ..] => "gif",
+        [b'B', b'M', ..] => "bmp",
+        [b'I', b'I', 42, 0, ..] | [b'M', b'M', 0, 42, ..] => "tif",
+        _ if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") => "webp",
+        _ if bytes.starts_with(b"\xd7\xcd\xc6\x9a") || bytes.starts_with(&[1, 0, 9, 0]) => "wmf",
+        _ if bytes.get(40..44) == Some(b" EMF") => "emf",
+        _ if bytes.starts_with(b"%PDF-") => "pdf",
+        _ if bytes.starts_with(b"<svg") => "svg",
+        _ => crate::detect::functions::detect_file_format_from_bytes(bytes, &Default::default())
+            .map(crate::schema::format_name)
+            .unwrap_or(
+                if bytes.starts_with(litchi_core::detection::utils::OLE2_SIGNATURE) {
+                    "cfb"
+                } else {
+                    "bin"
+                },
+            ),
+    }
+}
+
+fn payload(
+    node: &Node<'_>,
+    #[cfg(feature = "xlsx")] workbook: &std::cell::OnceCell<litchi_opc::OpcPackage>,
+) -> Result<Content> {
+    if !matches!(node.kind(), ElementKind::Picture | ElementKind::Ole) {
+        return Err(Error::new(
+            Code::UnsupportedElement,
+            format!(
+                "select a picture or embedded object instead of {}",
+                node.path()
+            ),
+        ));
+    }
+    let data = match node {
+        #[cfg(feature = "docx")]
+        Node::Docx(n) => n.content()?,
+        #[cfg(feature = "pptx")]
+        Node::Pptx(n) => n.content()?,
+        #[cfg(feature = "xlsx")]
+        Node::Xlsx(n) => n.content(workbook)?,
+        #[cfg(feature = "xlsb")]
+        Node::Xlsb(n) => n.content()?,
+        #[cfg(feature = "doc")]
+        Node::Doc(n) => n.content()?,
+        #[cfg(feature = "ppt")]
+        Node::Ppt(n) => n.content()?,
+        #[cfg(feature = "xls")]
+        Node::Xls(n) => n.content()?,
+        #[cfg(feature = "rtf")]
+        Node::Rtf(n) => n.content(),
+        #[cfg(feature = "ods")]
+        Node::Ods(n) => n.content()?,
+        #[cfg(feature = "odt")]
+        Node::Odt(n) => n.content()?,
+        #[cfg(feature = "odp")]
+        Node::Odp(n) => n.content()?,
+        _ => None,
+    }
+    .filter(|data| !data.bytes.is_empty())
+    .ok_or_else(|| {
+        Error::new(
+            Code::UnsupportedElement,
+            format!(
+                "{} has no readable embedded file. Select an embedded picture or object",
+                node.path()
+            ),
+        )
+    })?;
+    #[cfg(any(feature = "docx", feature = "pptx", feature = "ppt", feature = "odp"))]
+    if node.kind() == ElementKind::Ole {
+        return package::unpack(data);
+    }
+    Ok(data)
+}
+
+#[cfg(any(feature = "pptx", feature = "xlsx", feature = "xlsb"))]
+impl Content {
+    pub(crate) fn eager(p: &litchi_opc::OpcPackage, uri: &litchi_opc::PackURI) -> Result<Self> {
+        let part = p.get_part(uri)?;
+        part.ensure_payload()?;
+        Ok(Self::new(part.blob().to_vec(), Some(uri.as_str())))
+    }
+    pub(crate) fn source(
+        p: &litchi_opc::SourceBackedPackage,
+        uri: &litchi_opc::PackURI,
+    ) -> Result<Self> {
+        Ok(Self::new(
+            p.part(uri)?.data()?.as_bytes().to_vec(),
+            Some(uri.as_str()),
+        ))
+    }
+}
+
+#[cfg(any(
+    feature = "doc",
+    feature = "ppt",
+    feature = "xls",
+    feature = "odp",
+    feature = "docx",
+    feature = "pptx"
+))]
+pub(crate) fn damaged(error: impl std::fmt::Display) -> Error {
+    Error::new(Code::CorruptFile, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::basename;
+
+    #[test]
+    fn keep_one_safe_component() {
+        assert_eq!(
+            basename(r"C:\Folder\..\report.txt").as_deref(),
+            Some("report.txt")
+        );
+        assert_eq!(basename("../../a:b?.txt").as_deref(), Some("a_b_.txt"));
+        assert_eq!(basename("NUL.txt").as_deref(), Some("_NUL.txt"));
+        assert_eq!(basename(".."), None);
+    }
+}

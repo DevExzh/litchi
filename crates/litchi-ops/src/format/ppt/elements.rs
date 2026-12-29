@@ -903,3 +903,46 @@ fn theme_value<'a>(theme: &'a litchi_ppt::theme::Theme, key: &str) -> Option<Val
         _ => None,
     }
 }
+
+impl Node<'_> {
+    pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
+        use crate::extract::{Content, damaged};
+        use litchi_ppt::embedded::object::{ContainerKind, ExternalObject};
+        let Some(picture) = self.shape().and_then(|s| s.as_picture()) else {
+            return Ok(None);
+        };
+        let ppt = self.file().reader()?;
+        if self.element() == Kind::Ole {
+            let Some(id) = picture.external_object_id() else {
+                return Ok(None);
+            };
+            let Some(objects) = ppt.ole_objects()? else {
+                return Ok(None);
+            };
+            let Some(object) = objects.objects.iter().find(|o| o.id() == id) else {
+                return Ok(None);
+            };
+            if !matches!(object, ExternalObject::Object(o) if !matches!(o.kind, ContainerKind::Linked(_)))
+            {
+                return Ok(None);
+            }
+            let Some(storage) = ppt.ole_storage(object.persist_id())? else {
+                return Ok(None);
+            };
+            let bytes = storage
+                .decompressed_bytes(ppt.source_limits().max_aggregate_payload_bytes())
+                .map_err(damaged)?;
+            return Ok(Some(Content::new(bytes, None)));
+        }
+        let Some(id) = picture.blip_id() else {
+            return Ok(None);
+        };
+        let Some(file) = ppt.image(id)? else {
+            return Ok(None);
+        };
+        Ok(Some(Content::new(
+            file.file_data().map_err(damaged)?.into_owned(),
+            file.name(),
+        )))
+    }
+}
