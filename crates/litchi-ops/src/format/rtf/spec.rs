@@ -1031,8 +1031,12 @@ pub(crate) static SECTION_PROPS: &[PropSpec] = &[
     prop("paperSrc.other", ValueType::Int, READ_SET_ADD),
 ];
 
-/// A bookmark: its name.
-pub(crate) static BOOKMARK_PROPS: &[PropSpec] = &[prop("name", ValueType::Text, READ_SET_ADD)];
+/// RTF identifies both endpoints by name.
+pub(crate) static BOOKMARK_PROPS: &[PropSpec] = &[
+    prop("name", ValueType::Text, READ_SET_ADD),
+    prop("id", ValueType::Text, Access::READ),
+    prop("text", ValueType::Text, ADD_ONLY),
+];
 
 /// A field: its type, instruction, lock and whether it has a result.
 pub(crate) static FIELD_PROPS: &[PropSpec] = &[
@@ -1400,10 +1404,10 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     &["bookmark"],
                     &[K::Document],
                     &[],
-                    &["/bookmark[N]", "/bookmark[@name=X]"],
+                    &["/bookmark[N]", "/bookmark[@name=X]", "/bookmark[@id=X]"],
                     BOOKMARK_PROPS,
                 ),
-                &["name"],
+                &["name", "id"],
             ),
             element(
                 K::Field,

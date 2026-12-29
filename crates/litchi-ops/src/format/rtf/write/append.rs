@@ -269,6 +269,7 @@ impl Appends {
     fn point(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> Option<usize> {
         if self.paragraphs.is_empty()
             || node.kind() != Some(ElementKind::Bookmark)
+            || !self.base.package().raw().bookmarks().bookmarks().is_empty()
             || node.props().len() != 1
             || !node
                 .props()

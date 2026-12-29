@@ -1911,7 +1911,15 @@ fn paragraph(
         out.docx_frames.defer(path, existing);
     }
     if doc.runs {
+        #[cfg(feature = "rtf")]
+        let first_run = out.items.len();
         inlines(out, node, path, doc)?;
+        #[cfg(feature = "rtf")]
+        if let Node::Rtf(native) = node
+            && parent == "/body"
+        {
+            rtf::objects::bookmarks::record(out, native, first_run);
+        }
         #[cfg(feature = "odt")]
         if out.format == FileFormat::Odt
             && (existing

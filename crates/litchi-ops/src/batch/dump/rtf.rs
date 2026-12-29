@@ -10,6 +10,7 @@ use litchi_rtf::{TableCellBorders, TableRowBorders, TableRowHeight};
 
 #[derive(Default)]
 pub(super) struct Tables {
+    labels: objects::bookmarks::Labels,
     pub(super) pending: Vec<(usize, super::BatchItem<'static>)>,
     bytes: usize,
     warned: bool,

@@ -432,6 +432,8 @@ pub(super) fn set(
             {
                 return publish(file, 0, limits, &|_| Ok(()));
             }
+            litchi_rtf::edit::InlineObject::bookmark(name.to_owned())
+                .map_err(|_| super::objects::Objects::invalid_name(key))?;
             if targets.iter().any(|target| {
                 bookmarks
                     .iter()
@@ -587,4 +589,33 @@ pub(super) fn add_tab(
         Step::new("tab").with(Predicate::Index(litchi_core::Position::new(at))),
     ]);
     Ok((commit, path))
+}
+
+pub(super) fn move_bookmark(
+    file: &Rtf,
+    index: usize,
+    placement: super::Placement<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    use super::Placement;
+    use litchi_core::Position;
+    let paragraph =
+        |path: &super::PathArg<'_>| super::paragraph_position(super::resolve_exact(file, path)?);
+    let (p, run) = match placement {
+        Placement::Into(path, position) => (paragraph(&path)?, position.map(Position::get)),
+        Placement::Before(path) => (paragraph(&path)?, Some(0)),
+        Placement::After(path) => (paragraph(&path)?, None),
+        Placement::Start => (0, Some(0)),
+        Placement::End => (file.package().paragraph_count().saturating_sub(1), None),
+        Placement::Position(_) => {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "move a bookmark into a body paragraph",
+            )
+            .with_format(FileFormat::Rtf));
+        },
+    };
+    super::bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+    let native = native_edit(file, limits)?.move_bookmark(index, p, run)?;
+    publish_format(file, native, limits)
 }

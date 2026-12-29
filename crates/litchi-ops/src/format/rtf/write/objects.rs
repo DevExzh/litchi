@@ -268,12 +268,37 @@ impl Objects {
         props: &'p Props<'_>,
     ) -> Result<(&'p str, &'p str, InlineObject)> {
         let mut name = None;
+        let mut text = None;
         for (key, value) in props.iter() {
             let key = key.as_str();
-            if !key.eq_ignore_ascii_case("name") || name.is_some() {
-                return Err(unsupported(key, "an RTF bookmark accepts one name"));
+            let field = if key.eq_ignore_ascii_case("name") {
+                &mut name
+            } else if key.eq_ignore_ascii_case("text") {
+                &mut text
+            } else {
+                return Err(unsupported(key, "an RTF bookmark accepts name and text"));
+            };
+            let value = value.as_text().ok_or_else(|| {
+                refuse(
+                    Code::InvalidValue,
+                    key,
+                    "an RTF bookmark requires text".into(),
+                )
+            })?;
+            if field.replace((key, value)).is_some() {
+                return Err(refuse(
+                    Code::InvalidValue,
+                    key,
+                    "repeated RTF bookmark property".into(),
+                ));
             }
-            name = Some((key, value.as_text().unwrap_or_default()));
+        }
+        let (text_key, text) = text.unwrap_or(("text", ""));
+        if text.chars().any(char::is_control) {
+            return Err(unsupported(
+                text_key,
+                "an RTF bookmark accepts plain text without controls",
+            ));
         }
         let (key, name) = name.ok_or_else(|| {
             refuse(
@@ -282,15 +307,17 @@ impl Objects {
                 "a bookmark needs its name".into(),
             )
         })?;
-        let object = InlineObject::bookmark(name.to_owned()).map_err(|_| {
-            refuse(
-                Code::InvalidValue,
-                key,
-                "a bookmark name has 1 to 255 characters without braces, backslashes and controls"
-                    .into(),
-            )
-        })?;
+        let object = InlineObject::bookmark_with_text(name.to_owned(), text.to_owned())
+            .map_err(|_| Self::invalid_name(key))?;
         Ok((key, name, object))
+    }
+
+    pub(super) fn invalid_name(key: &str) -> Error {
+        refuse(
+            Code::InvalidValue,
+            key,
+            "a bookmark name has 1 to 255 bytes without braces, backslashes or controls".into(),
+        )
     }
 
     pub(super) fn duplicate(key: &str) -> Error {

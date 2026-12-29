@@ -8,6 +8,8 @@ use litchi_rtf::edit::InlineObject;
 use litchi_rtf::{BodyStoryEvent as Event, ImageType, Package, Picture};
 use std::collections::HashSet;
 
+pub(in crate::batch::dump) mod bookmarks;
+
 /// The bytes that all objects may take in the one edit that replays them.
 const BUDGET: usize = 2 * 1024 * 1024;
 
@@ -97,6 +99,11 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         return;
     }
     let mut objects = objects(file).into_iter().peekable();
+    let mut labels = std::mem::take(&mut out.rtf_tables.labels.spans)
+        .into_iter()
+        .peekable();
+    let mut replaced = Vec::new();
+    let mut pending = Vec::new();
     let mut seen = HashSet::new();
     // The text position of a bookmark in a cell is that of the next paragraph.
     let placed = package.tables().is_empty() || !package.has_cell_marks();
@@ -153,10 +160,18 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             } else {
                 None
             };
-            let at_end = at >= last_text;
+            let label = if let Object::Bookmark(i) = object {
+                labels.next_if(|(index, _, _)| *index == i)
+            } else {
+                None
+            };
+            let at_end = label
+                .as_ref()
+                .map_or(at >= last_text, |(_, _, leading)| !leading);
             // Tables have their own run axes. An interior position in
             // such a document cannot be resolved by the body run map.
-            let item = if at_no_lines != range.start
+            let item = if label.is_none()
+                && at_no_lines != range.start
                 && !at_end
                 && (run.is_none() || !package.tables().is_empty())
                 || out.items.len() >= max
@@ -169,8 +184,8 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                         .bookmarks()
                         .bookmarks()
                         .get(i)
-                        .filter(|mark| placed && mark.content.is_empty())
-                        .and_then(|mark| bookmark(&mark.name)),
+                        .filter(|mark| placed && (mark.content.is_empty() || label.is_some()))
+                        .and_then(|mark| bookmark(&mark.name, &mark.content)),
                     Object::Picture(i) => package
                         .pictures()
                         .get(i)
@@ -233,11 +248,16 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 exact = false;
                 continue;
             };
-            let charge = props
+            let mut charge = props
                 .iter()
                 .map(|(_, value)| value.as_text().map_or(8, str::len))
                 .sum::<usize>()
                 .saturating_add(256);
+            // The plain label replaces run commands but also lives in the
+            // inline edit. An escaped UTF-16 unit costs at most nine bytes.
+            if label.is_some() {
+                charge = charge.saturating_mul(9);
+            }
             if charge > budget {
                 exact = false;
                 continue;
@@ -252,6 +272,9 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 };
                 history = left;
                 snapshots += 1;
+            }
+            if let Some((index, span, leading)) = label {
+                pending.push((index, span, leading, out.items.len()));
             }
             budget -= charge;
             let mut item = BatchItem::new("add");
@@ -268,6 +291,15 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             }
             item.props = Some(props);
             out.items.push(item);
+        }
+        if !pending.is_empty() {
+            exact &= bookmarks::settle(
+                out,
+                raw.bookmarks().bookmarks(),
+                range,
+                &mut pending,
+                &mut replaced,
+            );
         }
         // Each object at the start goes before the ones already there.
         let added = out.items.get_mut(first..).unwrap_or_default();
@@ -289,6 +321,16 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             exact &= link_style(package, field, props, &mut budget);
         }
     }
+    if !replaced.is_empty() || !exact {
+        let mut skip = replaced.into_iter().peekable();
+        let mut i = 0;
+        out.items.retain(|item| {
+            let keep = skip.next_if_eq(&i).is_none()
+                && !(item.kind.is_none() && item.command.as_str() == "add");
+            i += 1;
+            keep
+        });
+    }
     if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
@@ -307,10 +349,11 @@ fn push(props: &mut Props<'static>, key: &'static str, value: Option<&str>) {
     }
 }
 
-fn bookmark(name: &str) -> Option<Item> {
+fn bookmark(name: &str, text: &str) -> Option<Item> {
     InlineObject::bookmark(name.to_owned()).ok()?;
     let mut props = Props::new();
     push(&mut props, "name", Some(name));
+    push(&mut props, "text", Some(text));
     Some((ElementKind::Bookmark, props))
 }
 

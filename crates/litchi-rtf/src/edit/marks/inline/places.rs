@@ -82,8 +82,18 @@ impl InlinePlaces {
                 fields.get_or_insert_default().push(group.range.end);
             }
         }
-        let marks = super::super::bookmark_starts(&source);
-        let held = package.model().bookmarks().bookmarks().len();
+        let mut groups = source.groups_named(b"bkmkstart");
+        let marks = package
+            .model()
+            .bookmarks()
+            .markers
+            .iter()
+            .map(|&(at, _)| {
+                groups
+                    .find(|group| group.word_span.start == at as usize)
+                    .map(|group| group.range.end)
+            })
+            .collect();
         let notes = source
             .groups
             .iter()
@@ -137,8 +147,7 @@ impl InlinePlaces {
                 picture::ends(&source, package),
                 links,
                 fields,
-                (marks.len() == held)
-                    .then(|| marks.into_iter().map(|group| group.range.end).collect()),
+                marks,
                 (notes.len() == package.notes().len()).then_some(notes),
                 Some(breaks),
                 (comments.len() == package.annotations().len()).then_some(comments),

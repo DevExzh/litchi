@@ -32,6 +32,42 @@ fn paired_markers_follow_the_parser_even_with_nested_duplicate_names() {
 }
 
 #[test]
+fn bookmark_text_is_inserted_once_and_round_trips() {
+    let file = open_bytes(SOURCE).unwrap();
+    let label = "Café {東京} \\ 👋";
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for props in [
+            [("text", label), ("name", "Spot")],
+            [("name", "Spot"), ("text", label)],
+        ] {
+            let result = file.batch([item("bookmark", &props)], mode).unwrap();
+            let next = result.file();
+            assert_eq!(text(next, P), format!("A{label}"));
+            assert_eq!(text(next, "/bookmark[1]"), label);
+            assert_eq!(property(next, "/bookmark[1]", "id"), "Spot");
+            assert_eq!(next.query("bookmark[id=Spot]").unwrap().count(), 1);
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(next)
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                SOURCE
+            );
+            let dump = next.dump().unwrap();
+            let replay = create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(text(replay.file(), P), format!("A{label}"));
+            assert_eq!(text(replay.file(), "/bookmark[1]"), label);
+        }
+    }
+}
+
+#[test]
 fn a_duplicate_does_not_restart_the_body_or_inline_batch() {
     let mut commands = vec![r#"{"command":"meta","dumpVersion":2}"#.to_owned()];
     for i in 1..=120 {
@@ -71,4 +107,68 @@ fn a_duplicate_does_not_restart_the_body_or_inline_batch() {
         blank.batch(&items, BatchMode::Atomic).unwrap_err().item(),
         Some(22)
     );
+}
+
+#[test]
+fn moving_a_range_transfers_both_markers_and_preserves_other_bytes() {
+    use litchi_ops::Placement;
+    let src = open_bytes(SOURCE).unwrap();
+    for label in ["", "Café"] {
+        let added = src
+            .apply(item("bookmark", &[("name", "Spot"), ("text", label)]))
+            .unwrap();
+        let moved = added
+            .file()
+            .edit(|edit| edit.move_to("/bookmark[1]", Placement::inside("/body/p[2]")?))
+            .unwrap();
+        let direct = src
+            .add(
+                "/body/p[2]",
+                NewNode::wire("bookmark")
+                    .prop(Key::wire("name"), "Spot")
+                    .prop(Key::wire("text"), label),
+            )
+            .unwrap();
+        assert_eq!(
+            moved.file().to_bytes().unwrap(),
+            direct.file.to_bytes().unwrap()
+        );
+        assert_eq!(
+            moved
+                .patch()
+                .inverse()
+                .apply(moved.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            added.file().to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_skipped_label_never_reorders_text() {
+    for (body, expected) in [
+        (r"A{\*\bkmkstart M}X{\*\bkmkend M}B", "AXB"),
+        (
+            r"A{\*\bkmkstart M}X{\*\bkmkend M}{\*\bkmkstart N}{\b Y}{\*\bkmkend N}",
+            "AXY",
+        ),
+        (
+            r"A{\*\bkmkstart M}X{\*\bkmkend M}{\*\bkmkstart M}Y{\*\bkmkend M}",
+            "AXY",
+        ),
+    ] {
+        let file = open_bytes(format!(r"{{\rtf1\ansi\pard {body}\par}}").into_bytes()).unwrap();
+        assert!(file.get("/bookmark[@unknown=M]").is_err());
+        let dump = file.dump().unwrap();
+        assert!(!dump.warnings().is_empty());
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = create(FileFormat::Rtf)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            assert_eq!(text(replay.file(), P), expected);
+        }
+    }
 }

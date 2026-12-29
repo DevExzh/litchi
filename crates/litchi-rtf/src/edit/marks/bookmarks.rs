@@ -34,44 +34,81 @@ pub(super) fn bookmark_groups<'a>(
 
 /// Keep the destination's column and visibility controls. The skip count of a
 /// new Unicode spelling belongs inside the destination.
-pub(super) fn rename(source: &Source<'_>, group: &Group, name: &str) -> Result<Splice, Error> {
-    let mut start = group.word_span.end;
-    for (token, span) in source
+pub(super) fn rename(
+    source: &Source<'_>,
+    group: &Group,
+    name: &str,
+    splices: &mut Vec<Splice>,
+) -> Result<(), Error> {
+    let first = splices.len();
+    let mut previous = false;
+    let mut opaque = 0_u32;
+    for (index, (token, span)) in source
         .tokens
         .iter()
         .zip(&source.spans)
+        .enumerate()
         .take(group.close)
         .skip(group.open + 1)
     {
-        if span.end <= start {
+        if span.end <= group.word_span.end {
             continue;
         }
-        match token {
-            Token::Control(
-                ControlWord::BookmarkFirstColumn(_)
-                | ControlWord::BookmarkLastColumn(_)
-                | ControlWord::BookmarkPublic
-                | ControlWord::UnicodeSkip(_),
-            ) => start = span.end,
-            Token::OpenBrace | Token::Control(ControlWord::Unknown(..)) => {
-                return Err(Error::unsupported_source(
-                    "cannot replace nested or opaque bookmark syntax",
-                ));
-            },
-            _ => break,
+        if let Token::OpenBrace = token
+            && (opaque > 0
+                || matches!(
+                    source.tokens.get(index + 1),
+                    Some(Token::Control(
+                        ControlWord::IgnorableDestination | ControlWord::Unknown(..)
+                    ))
+                ))
+        {
+            opaque += 1;
+        } else if matches!(token, Token::CloseBrace) {
+            opaque = opaque.saturating_sub(1_u32);
         }
+        let text = opaque == 0
+            && match token {
+                Token::Text(t) => !t.trim_matches(['\r', '\n']).is_empty(),
+                Token::Control(ControlWord::Unicode(_)) => true,
+                Token::Control(word) => crate::parser::control_symbol_text(word).is_some(),
+                _ => false,
+            };
+        if text
+            && previous
+            && let Some(last) = splices.last_mut()
+        {
+            last.range.end = span.end;
+        } else if text {
+            let bytes = if first == splices.len() {
+                let prefix = if !name.is_ascii() {
+                    r"\uc1 "
+                } else if source
+                    .bytes()
+                    .get(span.start.wrapping_sub(1))
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                {
+                    " "
+                } else {
+                    ""
+                };
+                format!("{prefix}{}", escape(name))
+            } else {
+                String::new()
+            };
+            splices.push(Splice {
+                range: span.clone(),
+                bytes,
+            });
+        }
+        previous = text;
     }
-    let prefix = if !name.is_ascii() {
-        r"\uc1 "
-    } else if source.bytes().get(start.wrapping_sub(1)) == Some(&b' ') {
-        ""
-    } else {
-        " "
-    };
-    Ok(Splice {
-        range: start..group.range.end.saturating_sub(1),
-        bytes: format!("{prefix}{}", escape(name)),
-    })
+    if first == splices.len() {
+        return Err(Error::unsupported_source(
+            "the bookmark name is inside an opaque destination",
+        ));
+    }
+    Ok(())
 }
 
 /// Compare both endpoints and the attributes of every surviving bookmark.

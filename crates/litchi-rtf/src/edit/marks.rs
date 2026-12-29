@@ -604,14 +604,6 @@ fn field_group<'a>(
         ))
 }
 
-/// The `\bkmkstart` groups that name a bookmark, in source order.
-fn bookmark_starts<'a>(source: &'a Source<'_>) -> Vec<&'a Group> {
-    source
-        .groups_named(b"bkmkstart")
-        .filter(|group| !source.payload(group).is_empty())
-        .collect()
-}
-
 mod bookmarks;
 use bookmarks::{bookmark_groups, rename};
 
@@ -786,9 +778,9 @@ fn splice(package: &Package, input: &str, marks: &[Mark]) -> Result<Vec<u8>, Err
                         "another RTF bookmark already has this name",
                     ));
                 }
-                splices.push(rename(&source, start, name)?);
+                rename(&source, start, name, &mut splices)?;
                 if let Some(end) = end {
-                    splices.push(rename(&source, end, name)?);
+                    rename(&source, end, name, &mut splices)?;
                 }
             },
             Mark::RemoveBookmark { bookmark } => {
