@@ -257,3 +257,140 @@ fn flat_sheet_inline_images_belong_to_their_frames() {
         .unwrap();
     assert_eq!(fs::read(path).unwrap(), b"\x89PNG\r\n\x1a\n");
 }
+
+#[test]
+fn svg_relationship_is_preferred_to_the_preview() {
+    let svg = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/assets/svg-blue-yellow-007.svg");
+    let doc = litchi_ops::create(FileFormat::Docx)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("p").prop(Key::wire("text"), "drawing"),
+        )
+        .unwrap()
+        .into_file()
+        .add(
+            "/body/p[1]",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), svg.to_str().unwrap())
+                .prop(Key::wire("width"), "3cm")
+                .prop(Key::wire("height"), "3cm"),
+        )
+        .unwrap()
+        .into_file();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("drawing.svg");
+    doc.extract("/body/p[1]/picture[1]", &out, Overwrite::Refuse)
+        .unwrap();
+    assert_eq!(fs::read(out).unwrap(), fs::read(svg).unwrap());
+}
+
+#[cfg(feature = "pptx")]
+#[test]
+fn svg_only_powerpoint_picture_has_content() {
+    let path = "../../test-data/microsoft-office/powerpoint/powerpoint-modern-media.pptx";
+    let file = litchi_ops::open(path).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("slide.svg");
+    file.extract("/slide[5]/picture[1]", &out, Overwrite::Refuse)
+        .unwrap();
+    let svg = fs::read_to_string(out).unwrap();
+    assert!(svg.contains("<svg"));
+    assert_eq!(svg.len(), 418);
+}
+
+// Keep the producer's picture, relationships and anchor. Only replace its blip.
+fn patch_part(fixture: &str, mut change: impl FnMut(&str, Vec<u8>) -> Vec<u8>) -> litchi_ops::File {
+    use std::io::{Cursor, Read, Write};
+    let mut input = zip::ZipArchive::new(
+        fs::File::open(format!("../../test-data/microsoft-office/{fixture}")).unwrap(),
+    )
+    .unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    out.start_file("native.svg", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    out.write_all(include_bytes!(
+        "../../../test-data/microsoft-office/assets/svg-blue-yellow-007.svg"
+    ))
+    .unwrap();
+    for i in 0..input.len() {
+        let mut part = input.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        let mut bytes = Vec::new();
+        part.read_to_end(&mut bytes).unwrap();
+        out.start_file(&name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&change(&name, bytes)).unwrap();
+    }
+    litchi_ops::open_bytes(out.finish().unwrap().into_inner()).unwrap()
+}
+
+#[test]
+fn native_svg_with_or_without_fallback_in_office_xml() {
+    let svg = include_bytes!("../../../test-data/microsoft-office/assets/svg-blue-yellow-007.svg");
+    for (fixture, part) in [
+        ("word/word-visual-objects.docx", "word/document.xml"),
+        #[cfg(feature = "pptx")]
+        (
+            "powerpoint/powerpoint-visual-objects.pptx",
+            "ppt/slides/slide2.xml",
+        ),
+        #[cfg(feature = "xlsx")]
+        (
+            "excel/excel-conditional-drawings.xlsx",
+            "xl/drawings/drawing1.xml",
+        ),
+        #[cfg(feature = "xlsb")]
+        (
+            "excel/excel-conditional-drawings.xlsb",
+            "xl/drawings/drawing1.xml",
+        ),
+    ] {
+        for fallback in [true, false] {
+            let (folder, file) = part.rsplit_once('/').unwrap();
+            let rels = format!("{folder}/_rels/{file}.rels");
+            let doc = patch_part(fixture, |n, bytes| {
+                if n != part && n != rels && n != "[Content_Types].xml" {
+                    return bytes;
+                }
+                let mut text = String::from_utf8(bytes).unwrap();
+                if n == part {
+                    let i = text.find("<a:blip ").unwrap();
+                    let mut j = i + text[i..].find('>').unwrap() + 1;
+                    if !text[..j].ends_with("/>") {
+                        j += text[j..].find("</a:blip>").unwrap() + 9;
+                    }
+                    let id = text[i..j]
+                        .split_once("r:embed=\"")
+                        .unwrap()
+                        .1
+                        .split('"')
+                        .next()
+                        .unwrap();
+                    let attr = if fallback {
+                        format!(" r:embed=\"{id}\"")
+                    } else {
+                        String::new()
+                    };
+                    text.replace_range(i..j,&format!(r#"<a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"{attr}><a:extLst><a:ext uri="{{96DAC541-7B7A-43D3-8B79-37D633B846F1}}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdNative"/></a:ext></a:extLst></a:blip>"#));
+                } else if n == rels {
+                    text=text.replace("</Relationships>",r#"<Relationship Id="rIdNative" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="/native.svg"/></Relationships>"#);
+                } else {
+                    text = text.replace(
+                        "</Types>",
+                        r#"<Override PartName="/native.svg" ContentType="image/svg+xml"/></Types>"#,
+                    );
+                }
+                text.into_bytes()
+            });
+            let dir = tempfile::tempdir().unwrap();
+            doc.extract("picture[1]", dir.path(), Overwrite::Refuse)
+                .unwrap();
+            assert!(
+                fs::read(dir.path().join("native.svg")).is_ok_and(|b| b == svg.as_slice()),
+                "{fixture}, fallback={fallback}"
+            );
+        }
+    }
+}

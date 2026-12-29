@@ -297,7 +297,10 @@ pub(in super::super) fn unavailable() -> Error {
 impl Node<'_> {
     pub(crate) fn content(&self) -> Result<Option<crate::extract::Content>> {
         let (id, name) = match &self.value {
-            Value::Picture(pic) => (pic.r_embed(), Some(pic.name()).filter(|n| n.contains('.'))),
+            Value::Picture(pic) => (
+                pic.original_embed(),
+                Some(pic.name()).filter(|n| n.contains('.')),
+            ),
             Value::Mark(mark) => {
                 let super::super::marks::MarkValue::Ole(object) = mark.as_ref() else {
                     return Ok(None);

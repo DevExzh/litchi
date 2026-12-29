@@ -8,10 +8,10 @@ impl super::node::Node<'_> {
         let Data::Drawing(drawing) = &feature.data else {
             return Ok(None);
         };
-        let Some(image) = &drawing.image else {
+        let Some(image) = drawing.original_image_part() else {
             return Ok(None);
         };
-        let uri = litchi_opc::PackURI::new(&image.part).map_err(litchi_opc::OpcError::from)?;
+        let uri = litchi_opc::PackURI::new(image).map_err(litchi_opc::OpcError::from)?;
         let owner = &self.file().0.owner;
         owner.finish(|| {
             match owner {

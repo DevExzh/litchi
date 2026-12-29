@@ -76,9 +76,8 @@ impl super::Node<'_> {
         };
         let uri = match &feature.data {
             Data::Drawing(drawing) => drawing
-                .image
-                .as_ref()
-                .map(|image| litchi_opc::PackURI::new(&image.part))
+                .original_image_part()
+                .map(litchi_opc::PackURI::new)
                 .transpose()
                 .map_err(litchi_opc::OpcError::from)?,
             Data::Ole(item) => item.content.as_ref().map(|part| part.name.clone()),
