@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 ///
 /// Provides methods to create and modify DOC files.
 pub struct Builder {
+    pub(in crate::writer::core) template: bool,
     pub(in crate::writer::core) font_definitions: std::collections::BTreeMap<String, Vec<u8>>,
     /// Paragraphs in the document
     pub(in crate::writer::core) paragraphs: Vec<WritableParagraph>,
@@ -105,4 +106,11 @@ pub struct Builder {
 pub(in crate::writer::core) struct WriterEncryption {
     pub(in crate::writer::core) profile: EncryptionProfile,
     pub(in crate::writer::core) password: Zeroizing<String>,
+}
+
+impl Builder {
+    /// Mark the main document as a Word template (.dot).
+    pub fn set_template(&mut self, template: bool) {
+        self.template = template;
+    }
 }

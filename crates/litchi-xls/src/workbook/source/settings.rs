@@ -22,6 +22,7 @@ use crate::{CalculationMode, ObjectDisplayMode, SheetKind, SheetVisibility, Work
 pub(super) struct Globals {
     values: WorkbookSettings,
     seen: u8,
+    template: Option<bool>,
 }
 
 impl Default for Globals {
@@ -31,7 +32,11 @@ impl Default for Globals {
         values.lock_structure = Some(false);
         values.show_objects = Some(ObjectDisplayMode::ShowAll);
         values.full_precision = Some(true);
-        Self { values, seen: 0 }
+        Self {
+            values,
+            seen: 0,
+            template: Some(false),
+        }
     }
 }
 
@@ -47,6 +52,11 @@ impl Globals {
     pub(super) fn observe(&mut self, record: RecordRef<'_>, next: Option<&RecordRef<'_>>) {
         let kind = record.kind().get();
         let mask = match kind {
+            crate::environment::TEMPLATE_RECORD_TYPE => {
+                self.template =
+                    (record.payload().is_empty() && self.template == Some(false)).then_some(true);
+                return;
+            },
             WINDOW1 => 1,
             HIDE_OBJ => 2,
             PRECISION => 4,
@@ -83,6 +93,24 @@ impl Globals {
             PASSWORD_TYPE => self.values.password = word(data).is_some_and(|n| n != 0),
             _ => unreachable!(),
         }
+    }
+}
+
+impl crate::Package {
+    /// Whether the workbook globals contain the BIFF Template record.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source error for an unavailable or malformed record.
+    pub fn is_template(&self) -> crate::package::Result<bool> {
+        if let Some(source) = self.source_workbook() {
+            let owner = source.effective_inner()?;
+            let result = owner.settings.template.ok_or_else(|| {
+                SourceBackedError::InvalidData("invalid or repeated BIFF Template record".into())
+            });
+            return Ok(source.finish_projection(&owner, result, false)?);
+        }
+        Ok(self.workbook().reader_ref()?.environment().is_template())
     }
 }
 

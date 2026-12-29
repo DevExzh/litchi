@@ -68,6 +68,7 @@ impl Builder {
             proofing_tables: ProofingTables::default(),
             associated_strings: DocumentAssociatedStrings::default(),
             saved_by_table: None,
+            template: false,
             glossary_metadata: None,
             attached_glossary: None,
             section_formatting_revision: None,
