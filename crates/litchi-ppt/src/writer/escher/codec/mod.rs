@@ -24,6 +24,7 @@ pub(crate) mod wire;
 pub(crate) use client_data::build_client_data_with_hyperlink;
 #[cfg(test)]
 pub(crate) use client_data::build_client_data_with_placeholder;
+pub(crate) use client_data::interaction_data;
 #[cfg(test)]
 pub(crate) use drawing::create_dg_container_with_tables;
 #[cfg(test)]
@@ -39,9 +40,9 @@ pub(crate) use group::{create_dg_container_with_group, create_group_shape_contai
 pub(crate) use properties::build_shape_properties;
 #[cfg(test)]
 pub(crate) use shapes::create_user_shape_container;
+pub(crate) use text::{build_client_textbox, build_client_textbox_formatted_with_interactions};
 #[cfg(test)]
-pub(crate) use text::build_client_textbox_with_interactions;
-pub(crate) use text::{build_client_textbox, build_client_textbox_formatted};
+pub(crate) use text::{build_client_textbox_formatted, build_client_textbox_with_interactions};
 pub(crate) use wire::EscherBuilder;
 
-pub(crate) use shapes::append_user_shape_container;
+pub(crate) use shapes::{append_user_shape_container, frame_properties};
