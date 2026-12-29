@@ -116,6 +116,11 @@ pub(crate) fn fields(doc: &Doc) -> Result<Vec<FieldText>> {
         .into_iter()
         .filter(|field| field.field.story == FieldStory::Main)
         .collect();
+    if !doc.parsed().deleted_ranges().is_empty() {
+        for field in &mut fields {
+            super::tracked::project_result(doc, field);
+        }
+    }
     fields.sort_by_key(|field| field.field.start_cp);
     Ok(fields)
 }
@@ -145,6 +150,7 @@ pub(crate) fn outer_fields(doc: &Doc) -> Result<HashMap<u32, FieldText>> {
         if let Some(separator) = &mut text.field.separator_cp {
             *separator += origin;
         }
+        super::tracked::project_result(doc, &mut text);
         fields.insert(text.field.start_cp, text);
     }
     Ok(fields)
@@ -218,6 +224,7 @@ pub(super) fn links(doc: &Doc, paragraph: &litchi_doc::Paragraph) -> Result<Vec<
                         .find(|run| {
                             run.cp_range()
                                 .is_some_and(|span| span.start() >= from && span.start() < to)
+                                && run.properties().is_revision_deleted != Some(true)
                                 && run.text().is_ok_and(|text| !visible(text).is_empty())
                         })
                         .cloned()

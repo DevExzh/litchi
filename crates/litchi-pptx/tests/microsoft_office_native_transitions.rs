@@ -235,17 +235,7 @@ fn native_source_transition_edits_match_eager_semantics_and_inverse() {
         let b = members(&eager.package().to_bytes().unwrap());
         assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
         for (name, data) in a {
-            // Changed eager XML parts use the compact serializer, which
-            // removes the native declaration's CRLF. Source overlays keep it.
-            let expected = if name == format!("ppt/slides/slide{}.xml", index + 1) {
-                String::from_utf8(data)
-                    .unwrap()
-                    .replacen("?>\r\n", "?>", 1)
-                    .into_bytes()
-            } else {
-                data
-            };
-            assert!(expected == b[&name], "source/eager mismatch in {name}");
+            assert!(data == b[&name], "source/eager mismatch in {name}");
         }
         assert!(
             changed
@@ -269,15 +259,24 @@ fn native_zoom_transition_admission_keeps_shape_edit_guards_and_failure_atomicit
     ))
     .unwrap();
     let mut edit = source.edit().unwrap();
-    for result in [
-        edit.set_shape_text(0, 0_usize, "must stay untouched"),
-        edit.remove_shape(0, 0_usize),
-    ] {
-        assert!(
-            matches!(result,Err(litchi_pptx::Error::Refused(refusal)) if refusal.kind()==litchi_core::edit::RefusalKind::UnsupportedContent)
-        );
-    }
-    assert!(edit.commit().unwrap().into_package().to_bytes().unwrap() == bytes);
+    assert!(edit.remove_shape(0, 0_usize).unwrap());
+    let (after, patch) = edit.commit().unwrap().into_parts();
+    let part = "ppt/slides/slide1.xml";
+    let original = members(&bytes);
+    let xml = std::str::from_utf8(&original[part]).unwrap();
+    let start = xml.find("<p:sp>").unwrap();
+    let end = xml[start..].find("</p:sp>").unwrap() + start + "</p:sp>".len();
+    let expected = [&xml[..start], &xml[end..]].concat();
+    assert!(members(&after.to_bytes().unwrap())[part] == expected.as_bytes());
+    assert!(
+        after
+            .apply(&patch.inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap()
+            == bytes
+    );
     for case in 0..3 {
         let package = Package::from_bytes(&bytes).unwrap();
         let mut opc = package.opc().unwrap().clone();

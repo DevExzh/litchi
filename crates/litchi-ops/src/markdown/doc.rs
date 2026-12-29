@@ -242,6 +242,9 @@ impl<'d> DocContext<'d> {
         let mut deferred_notes = Vec::new();
 
         for (index, run) in runs.iter().enumerate() {
+            if run.properties().is_revision_deleted == Some(true) {
+                continue;
+            }
             if let Some(latex) = run.mtef_equation_latex() {
                 // The separator names the OLE storage. The following picture
                 // character is its result, and both belong to this field.

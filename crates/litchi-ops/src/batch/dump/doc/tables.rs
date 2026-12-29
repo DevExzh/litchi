@@ -176,9 +176,10 @@ impl Tables {
             if r != 0 {
                 data.push(';');
             }
+            let before = self.formatting.len();
             let mut cleared = 0;
             for (c, cell) in row.cells().ok()?.iter().enumerate() {
-                let value = cell.text().ok()?;
+                let value = crate::format::doc::cell_text(node.doc(), cell).ok()?;
                 if cell.direct_paragraph_indices().count()
                     != cell.paragraphs_including_nested().len()
                     || value.contains([',', ';', '\u{fffc}'])
@@ -190,7 +191,7 @@ impl Tables {
                 if c != 0 {
                     data.push(',');
                 }
-                data.push_str(value);
+                data.push_str(&value);
                 let cell_props = cell.properties()?;
                 if [
                     cell_props.padding_top,
@@ -227,7 +228,7 @@ impl Tables {
             }
             // Check the inline formatting page with the actual writer if
             // the grid or the added border modifiers could crowd it out.
-            self.check_layout |= cols > 8 || cleared > 4;
+            self.check_layout |= (cols > 8 && self.formatting.len() > before) || cleared > 4;
             if p != &expected {
                 self.omit("row or table formatting");
             }
@@ -346,6 +347,11 @@ impl Tables {
             None,
             false,
         );
+        // Only the four outer sides can produce edits here. A single
+        // modifier leaves room on the row's formatting page for later cells.
+        if edits.len() == 4 {
+            *edits = Props::from_wire([("border.all", "none")]);
+        }
     }
 
     // Each set retains both endpoints of a growing document. Bound the
@@ -382,7 +388,9 @@ impl Tables {
         }) {
             self.omit("paragraph formatting");
         }
-        let mut runs = para.iter_runs();
+        let mut runs = para
+            .iter_runs()
+            .filter(|r| r.properties().is_revision_deleted != Some(true));
         let Some(run) = runs.next() else { return };
         let ch = run.properties();
         if runs.any(|other| other.properties() != ch) {
