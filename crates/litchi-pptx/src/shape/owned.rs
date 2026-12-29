@@ -286,7 +286,7 @@ struct Data {
 // other drawings does not need to parse any unselected choice.
 struct Zooms {
     source: Xml,
-    frames: OnceLock<Box<[super::zoom::Frame]>>,
+    frames: OnceLock<Box<[super::zoom::frame::Located]>>,
 }
 
 enum Xml {
@@ -407,7 +407,9 @@ impl Scene {
         let source_math = processed.as_ref().map(|_| equation_markup(input.bytes()));
         let mut zooms = None;
         let xml = if let Some(processed) = processed {
-            if memchr::memmem::find(input.bytes(), b"Zm").is_some() {
+            if memchr::memmem::find(input.bytes(), b"Zm").is_some()
+                || memchr::memmem::find(input.bytes(), b"model3d").is_some()
+            {
                 zooms = Some(Box::new(Zooms {
                     source: input,
                     frames: OnceLock::new(),
@@ -607,12 +609,24 @@ impl Handle {
     /// The PowerPoint zoom represented by this fallback picture or group.
     #[must_use]
     pub fn zoom(&self) -> Option<&super::zoom::Frame> {
+        let (frame, model) = self.compatibility_frame()?;
+        model.is_none().then_some(frame)
+    }
+
+    /// PowerPoint frame and model metadata of a fallback picture. No media is read.
+    #[must_use]
+    pub fn model3d(&self) -> Option<(&super::zoom::Frame, &crate::model3d::Frame)> {
+        let (frame, model) = self.compatibility_frame()?;
+        Some((frame, model.as_ref()?))
+    }
+
+    fn compatibility_frame(&self) -> Option<&super::zoom::frame::Located> {
         let source = self.scene.data.zooms.as_ref()?;
         let id = self.view().id()?;
         let frames = source
             .frames
             .get_or_init(|| super::zoom::frame::list(source.source.bytes()));
-        frames.get(frames.binary_search_by_key(&id, |f| f.id).ok()?)
+        frames.get(frames.binary_search_by_key(&id, |f| f.0.id).ok()?)
     }
 
     /// Zero-based depth-first pre-order position in the owning scene.

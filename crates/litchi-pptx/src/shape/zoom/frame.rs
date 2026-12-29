@@ -2,7 +2,10 @@
 //! replaces them with pictures or groups. Keep offsets only while editing.
 pub(crate) use super::codec::{MAIN, SLIDE_NS};
 use super::codec::{MC, SECTION_NS, SUMMARY_NS};
-use crate::{Error, Result};
+use crate::{
+    Error, Result,
+    model3d::{Frame as ModelFrame, GRAPHIC_URI},
+};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::{
@@ -68,6 +71,9 @@ pub(crate) enum Tag {
     Extent,
     Graphic,
     Data,
+    Model,
+    Translation,
+    Rotation,
     Zoom,
     Object,
     Props,
@@ -93,6 +99,9 @@ pub(crate) enum Tag {
 #[derive(Default)]
 pub(crate) struct Site {
     pub frame: Frame,
+    pub model: Option<ModelFrame>,
+    pub model_key: Vec<u8>,
+    pub rotation_at: Option<usize>,
     pub block: Range<usize>,
     pub tags: Vec<(Tag, Range<usize>)>,
     pub link_key: Vec<u8>,
@@ -102,13 +111,15 @@ pub(crate) struct Site {
     pub creation: Option<u32>,
 }
 
-pub(crate) fn list(xml: &[u8]) -> Box<[Frame]> {
+pub(crate) type Located = (Frame, Option<ModelFrame>);
+
+pub(crate) fn list(xml: &[u8]) -> Box<[Located]> {
     let mut frames = Vec::new();
     let _ = scan_frames(xml, true, &mut |s| {
-        frames.push(s.frame);
+        frames.push((s.frame, s.model));
         Ok(())
     });
-    litchi_core::private::sort_by_key(&mut frames, |f| f.id);
+    litchi_core::private::sort_by_key(&mut frames, |f| f.0.id);
     frames.into_boxed_slice()
 }
 
@@ -125,6 +136,7 @@ fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<
     let mut stack = vec![Root];
     let mut site = Site::default();
     let mut choice_id = None;
+    let mut model_choice = false;
     let invalid = || Error::Invalid("malformed zoom frame".into());
     loop {
         let start = origin
@@ -138,7 +150,11 @@ fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<
         let e = match event {
             Event::Start(e) | Event::Empty(e) => e,
             Event::End(_) => {
-                if stack.pop() == Some(Block) && !site.frame.kind.is_empty() && site.frame.id != 0 {
+                let closed = stack.pop();
+                if closed == Some(Translation) && site.rotation_at.is_none() {
+                    site.rotation_at = Some(start);
+                }
+                if closed == Some(Block) && !site.frame.kind.is_empty() && site.frame.id != 0 {
                     site.block.end = end;
                     site.ambiguous |= choice_id != Some(site.frame.id)
                         || site.frame.bounds[2..].iter().any(|v| *v <= 0)
@@ -148,6 +164,9 @@ fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<
                                 || site.frame.target.is_none()
                                 || site.frame.return_to_parent.is_none()
                                 || site.frame.transition_ms.is_none()));
+                    if let Some(model) = &mut site.model {
+                        model.ambiguous = site.ambiguous;
+                    }
                     visit(std::mem::take(&mut site))?;
                 }
                 continue;
@@ -189,20 +208,52 @@ fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<
                 site = Site::default();
                 site.block.start = start;
                 choice_id = None;
+                model_choice = false;
                 Block
             },
             (Block, MC, b"Choice") => {
                 site.ambiguous |= attr(b"Requires").is_none_or(|requires| {
-                    !crate::opened::expanded::binds_as_spelled(
+                    model_choice = crate::opened::expanded::binds_as_spelled(
                         reader.resolver(),
                         requires.trim().as_bytes(),
-                        SLIDE_NS.as_bytes(),
-                    )
+                        GRAPHIC_URI.as_bytes(),
+                    );
+                    !model_choice
+                        && !crate::opened::expanded::binds_as_spelled(
+                            reader.resolver(),
+                            requires.trim().as_bytes(),
+                            SLIDE_NS.as_bytes(),
+                        )
                 });
                 Choice
             },
             (Block, MC, b"Fallback") => Fallback,
+            (Data, GRAPHIC_URI, b"model3d") => {
+                f.kind = "model3d";
+                site.ambiguous |= !model_choice;
+                site.model = Some(ModelFrame {
+                    rotation: [Some(0); 3],
+                    ..ModelFrame::default()
+                });
+                Model
+            },
+            (Model, GRAPHIC_URI, b"spPr") => Preview,
+            (Model, GRAPHIC_URI, b"raster") => PreviewFill,
+            (PreviewFill, GRAPHIC_URI, b"blip") => PreviewImage,
+            (Model, GRAPHIC_URI, b"trans") => Translation,
+            (Translation, GRAPHIC_URI, b"postTrans") => {
+                site.rotation_at = Some(start);
+                Other
+            },
+            (Translation, GRAPHIC_URI, b"rot") => {
+                if let Some(model) = &mut site.model {
+                    model.rotation =
+                        [b"ax", b"ay", b"az"].map(|k| attr(k).map_or(Some(0), |v| v.parse().ok()));
+                }
+                Rotation
+            },
             (Data, SLIDE_NS, b"sldZm") => {
+                site.ambiguous |= model_choice;
                 f.kind = "slide";
                 Zoom
             },
@@ -256,7 +307,8 @@ fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<
                 match (parent, local) {
                     (Frame, b"graphic") => Graphic,
                     (Graphic, b"graphicData") => {
-                        site.ambiguous |= attr(b"uri").as_deref() != Some(SLIDE_NS);
+                        site.ambiguous |= attr(b"uri").as_deref()
+                            != Some(if model_choice { GRAPHIC_URI } else { SLIDE_NS });
                         Data
                     },
                     (Transform, b"off") => {
@@ -282,8 +334,9 @@ fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<
             },
             _ => Other,
         };
-        if matches!(tag, Click | PreviewImage | PictureImage) {
+        if matches!(tag, Model | Click | PreviewImage | PictureImage) {
             let (name, dest) = match tag {
+                Model => (b"embed".as_slice(), &mut site.model_key),
                 Click => (b"id".as_slice(), &mut site.link_key),
                 _ => (
                     b"embed".as_slice(),
@@ -297,6 +350,14 @@ fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<
                 {
                     if key.as_ref() == name {
                         *dest = a.key.as_ref().to_vec();
+                        if let Some(model) = &mut site.model {
+                            match tag {
+                                Model => model.asset = attr(dest),
+                                PreviewImage => model.preview = attr(dest),
+                                PictureImage => model.fallback = attr(dest),
+                                _ => {},
+                            }
+                        }
                     } else if tag != Click && key.as_ref() == b"link" {
                         dest.clear();
                         break;
