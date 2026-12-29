@@ -1616,6 +1616,9 @@ impl Doc {
                 limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
                 return self.edit_metadata(Change::RemovePrint, limits);
             }
+            if let Some(commit) = self.remove_list(&target, limits)? {
+                return Ok(commit);
+            }
             if let Some(index) = self.style_target(&target)? {
                 limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
                 limit(LimitKind::Operations, 1, limits.max_operations())?;

@@ -35,6 +35,19 @@ impl Target {
         )
     }
 
+    fn remove(self, group: &mut ListEdits<'_>, limits: &SemanticLimits) -> Result<()> {
+        super::limit(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        super::limit(LimitKind::Operations, 1, limits.max_operations())?;
+        match self {
+            Self::Instance(index) if index < group.instances() => group.remove_instance(index)?,
+            Self::Definition(index) if index < group.definitions() => {
+                group.remove_definition(index)?
+            },
+            _ => return Err(gone()),
+        }
+        Ok(())
+    }
+
     /// The property `key` if this command can write it.
     fn property(self, key: &str) -> Option<&'static PropSpec> {
         let (own, seeds) = match self {
@@ -597,6 +610,23 @@ impl Doc {
         Ok(path.map(|path| (commit, path)))
     }
 
+    pub(super) fn remove_list(
+        &self,
+        path: &TargetArg<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<WriteCommit>> {
+        let Some(target @ (Target::Definition(_) | Target::Instance(_))) =
+            self.list_target(path)?
+        else {
+            return Ok(None);
+        };
+        let mut edit = self.native_edit(limits)?;
+        let mut group = edit.lists()?;
+        target.remove(&mut group, limits)?;
+        group.finish()?;
+        self.publish(edit, 1, limits).map(Some)
+    }
+
     pub(super) fn write_list(
         &self,
         target: Target,
@@ -624,8 +654,16 @@ impl Doc {
         let mut group = edit.lists().ok()?;
         let mut done = Vec::new();
         for item in items {
-            let Some(ListChange(target, props)) = item.doc_list_change() else {
-                break;
+            let (target, props) = match item.doc_list_change() {
+                Some(ListChange::Write(target, props)) => (target, props),
+                Some(ListChange::Remove(target)) => {
+                    if target.remove(&mut group, limits).is_err() {
+                        break;
+                    }
+                    done.push((true, None, Vec::new()));
+                    continue;
+                },
+                None => break,
             };
             let mut path = None;
             let staged = skipping(props, skip, target.adds(), &mut |props| {

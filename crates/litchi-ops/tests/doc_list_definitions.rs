@@ -408,6 +408,10 @@ fn a_paragraph_list_stays_apart_from_the_list_of_its_style() {
     let node = Props::from_wire([("numId", number.as_str())]);
     let joined = instance.set("/body/p[4]", node).unwrap();
     assert_eq!(labels(&joined), ["3.", "20.", "4.", "30."]);
+    let unlinked = joined.remove("/numbering/num[1]").unwrap();
+    assert_eq!(labels(&unlinked), ["", "20.", "", "30."]);
+    let unlinked = joined.remove(LIST).unwrap();
+    assert_eq!(labels(&unlinked), ["", "20.", "", ""]);
     // Without a list of its own, the paragraph shows none, not the one of
     // its style.
     let none = set(&joined, "/body/p[2]", "listStyle", "none");
@@ -504,4 +508,107 @@ fn restarting_after_every_upper_level_uses_words_default_encoding() {
         let original = saved.patch().inverse().apply(saved.file()).unwrap();
         assert!(original.to_bytes().unwrap() == base.to_bytes().unwrap());
     }
+}
+
+#[test]
+fn removing_lists_renumbers_survivors_and_undo_restores_the_snapshot() {
+    let setup = items(
+        r#"[
+        {"command":"add","parent":"/numbering","type":"abstractNum","props":{"name":"Gone"}},
+        {"command":"add","parent":"/numbering","type":"abstractNum","props":{"name":"Kept"}},
+        {"command":"add","parent":"/numbering","type":"num","props":{"abstractNumId":0}},
+        {"command":"add","parent":"/numbering","type":"num","props":{"abstractNumId":1,"start":12}},
+        {"command":"add","parent":"/numbering","type":"num","props":{"abstractNumId":0,"start":3}},
+        {"command":"add","parent":"/numbering","type":"num","props":{"abstractNumId":1,"start":26}},
+        {"command":"set","path":"/body/p[1]","props":{"text":"One","numId":1}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"Two","numId":2}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"Three","numId":3}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"Four","numId":4}}
+    ]"#,
+    );
+    let initial = blank().batch(&setup, BatchMode::Atomic).unwrap();
+    let file = initial.file();
+    assert_eq!(labels(file), ["1.", "12.", "3.", "26."]);
+    let one = file.remove("/numbering/num[1]").unwrap();
+    assert_eq!(labels(&one), ["", "12.", "3.", "26."]);
+    assert_eq!(prop(&one, "/body/p[4]", "numId").as_deref(), Some("3"));
+    let both = file.remove(LIST).unwrap();
+    assert_eq!(labels(&both), ["", "12.", "", "26."]);
+    assert_eq!(prop(&both, LIST, "name").as_deref(), Some("Kept"));
+    assert_eq!(
+        prop(&both, "/numbering/num[2]", "abstractNumId").as_deref(),
+        Some("0")
+    );
+    assert_eq!(labels(&replayed(&both)), labels(&both));
+    let remove = items(
+        r#"[
+        {"command":"remove","path":"/numbering/abstractNum[1]"},
+        {"command":"remove","path":"/numbering/num[1]"},
+        {"command":"add","parent":"/numbering","type":"num","props":{"abstractNumId":0,"start":8}},
+        {"command":"set","path":"/body/p[2]","props":{"numId":2}}
+    ]"#,
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch(&remove, mode).unwrap();
+        assert_eq!(labels(result.file()), ["", "8.", "", "26."]);
+        let restored = result.patch().inverse().apply(result.file()).unwrap();
+        assert!(restored.to_bytes().unwrap() == file.to_bytes().unwrap());
+    }
+    let empty = both.remove(LIST).unwrap();
+    assert_eq!(labels(&empty), ["", "", "", ""]);
+    assert_eq!(prop(&empty, "/numbering", "numCount").as_deref(), Some("0"));
+}
+
+#[test]
+fn removing_a_word_definition_follows_the_list_id_and_preserves_template_codes() {
+    let source = include_bytes!("../../../test-data/ole/doc/Lists.doc");
+    let file = open_bytes(source.to_vec()).unwrap();
+    let before = labels(&file);
+    let removed = file.remove("/numbering/abstractNum[3]").unwrap();
+    let mut expected = before.clone();
+    expected[6..9].fill(String::new());
+    assert_eq!(labels(&removed), expected);
+    assert_eq!(
+        prop(&removed, "/numbering", "numCount").as_deref(),
+        Some("4")
+    );
+    let original = Package::from_bytes(source).unwrap();
+    let mut codes = original
+        .document()
+        .list_templates()
+        .unwrap()
+        .entries()
+        .to_vec();
+    codes.remove(2);
+    let saved = Package::from_bytes(&removed.to_bytes().unwrap()).unwrap();
+    assert_eq!(saved.document().list_templates().unwrap().entries(), codes);
+    let instance = file.remove("/numbering/num[2]").unwrap();
+    assert_eq!(labels(&instance), expected);
+    assert_eq!(
+        prop(&instance, "/numbering", "abstractNumCount").as_deref(),
+        Some("5")
+    );
+}
+
+#[test]
+fn removing_unused_lists_checks_the_staged_positions() {
+    let file = open_bytes(include_bytes!("../../../test-data/ole/doc/Lists.doc").to_vec()).unwrap();
+    let commands = items(
+        r#"[
+        {"command":"add","parent":"/numbering","type":"num","props":{"name":"Temporary"}},
+        {"command":"remove","path":"/numbering/num[6]"},
+        {"command":"remove","path":"/numbering/num[6]"},
+        {"command":"remove","path":"/numbering/abstractNum[6]"}
+    ]"#,
+    );
+    let error = file.batch(&commands, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(2));
+    assert_eq!(error.code(), Code::PathNotFound);
+    let result = file.batch(&commands, BatchMode::BestEffort).unwrap();
+    assert_eq!(labels(result.file()), labels(&file));
+    for key in ["numCount", "abstractNumCount"] {
+        assert_eq!(prop(result.file(), "/numbering", key).as_deref(), Some("5"));
+    }
+    let restored = result.patch().inverse().apply(result.file()).unwrap();
+    assert!(restored.to_bytes().unwrap() == file.to_bytes().unwrap());
 }

@@ -415,9 +415,18 @@ Set the levels of any definition at
 of the levels, down to the level itself. A bullet is a single character.
 `lvlRestart` accepts the number of upper levels that restart the level, or
 0 to never restart it, and `isLgl` shows the numbers of upper levels in
-decimal. Indents are in twips. To add a `level` with its `ilvl` replaces
-the level of that number. A list with one level gains the others when you
-set another `type`, but a list with nine levels keeps them.
+decimal. Restarting after every upper level is the default. For example,
+setting `lvlRestart=1` on `level[2]` restores that default, so `get`
+and `dump` omit the override. Indents are in twips. Adding a `level` with
+its `ilvl` replaces the level of that number. A list with one level gains
+the others when you set another `type`, but a list with nine levels keeps
+them.
+
+Removing `/numbering/num[N]` leaves the paragraphs that used that
+instance unnumbered, including paragraphs numbered through a style.
+Removing `/numbering/abstractNum[N]` also removes every instance of that
+definition. Other lists keep their numbering. Later positions and IDs
+shift down, so read them again before using them in another command.
 
 DOC dumps recreate list definitions, instances and the lists of body
 paragraphs. A warning names the first part of the definitions that the dump
