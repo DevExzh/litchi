@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. XLSX accepts column widths in cm, mm, in, pt or px with supported default fonts and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
+- XLSX, XLS, XLSB and ODS accept a leading `=` in cell and conditional formatting formulas. Excel data bars distinguish numbers from percentages and percentiles. XLSX measures column widths in cm, mm, in, pt or px using the Normal style and closes missing quotes on simple number format suffixes. With `--unsupported warn`, a missing border line skips only the color.
 - XLSX cells and ranges accept `arrayformula` on add and set. Automatic placement skips the entire array. Partial value edits and imports are refused. Changes to input cells clear stale array results and update shared string counts. Dumps preserve cached values when an array cannot be replayed.
 - DOC users can accept or reject changes across stories by position, author or type, identify notes with deleted references, and remove whole headers, footers and notes with their tracked text.
 - XLSX pivot slicers follow the pivot’s filter and item order. You can add, edit, remove and replay them, including on reports with formatted amounts and dates.
