@@ -48,7 +48,8 @@ mod sorts;
     feature = "ods",
     feature = "pptx",
     feature = "odp",
-    feature = "xlsx"
+    feature = "xlsx",
+    feature = "xls"
 ))]
 mod trial;
 #[cfg(feature = "xlsb")]
@@ -2364,6 +2365,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         xls::workbook(out, root, sheet_settings, source, layout, book, sheets)?;
         xls::filters::emit(out, book, filters, source);
         xls::names::emit(out, book, source);
+        xls::tables::emit(out, book, source);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.

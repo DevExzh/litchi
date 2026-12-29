@@ -2,6 +2,7 @@
 
 pub(super) mod filters;
 pub(super) mod names;
+pub(super) mod tables;
 
 #[cfg(test)]
 mod tests;

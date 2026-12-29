@@ -1,0 +1,170 @@
+//! Worksheet ListObjects in new and Excel-authored BIFF8 workbooks.
+#![cfg(feature = "xls")]
+
+use litchi_core::FileFormat;
+use litchi_ops::{BatchMode, Code, File, Key, NewNode, Props, create, open_bytes};
+
+const TABLE: &str = "/Sheet1/table[1]";
+const REAL: &[u8] =
+    include_bytes!("../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xls");
+
+fn get(f: &File, path: &str, key: &str) -> String {
+    f.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .unwrap()
+        .to_string()
+}
+fn add() -> NewNode<'static> {
+    NewNode::wire("listobject")
+        .prop(Key::wire("range"), "A1:B4")
+        .prop(Key::wire("name"), "Sales")
+        .prop(Key::wire("columns"), "Product,Cost")
+}
+#[test]
+fn create_edit_reopen_replay_and_unlist() {
+    let file = create(FileFormat::Xls)
+        .unwrap()
+        .add("/Sheet1", add())
+        .unwrap();
+    for order in [
+        [("showTotals", "true"), ("ref", "A1:B8")],
+        [("ref", "A1:B8"), ("showTotals", "true")],
+    ] {
+        let edited = file.set(TABLE, Props::from_wire(order)).unwrap();
+        let edited = edited
+            .set(
+                TABLE,
+                Props::from_wire([
+                    ("columns", "Item,Amount"),
+                    ("bandRows", "false"),
+                    ("firstColumn", "true"),
+                    ("autoFilter", "false"),
+                ]),
+            )
+            .unwrap();
+        let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
+        assert_eq!(get(&reopened, TABLE, "ref"), "A1:B8");
+        assert_eq!(
+            reopened
+                .get("/Sheet1/B1")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            "Amount"
+        );
+        let dump = reopened.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = create(FileFormat::Xls)
+                .unwrap()
+                .batch(dump.items(), mode)
+                .unwrap();
+            for key in [
+                "name",
+                "columns",
+                "ref",
+                "totalRow",
+                "bandedRows",
+                "firstCol",
+                "autoFilter",
+            ] {
+                assert_eq!(
+                    get(commit.file(), TABLE, key),
+                    get(&reopened, TABLE, key),
+                    "{key}"
+                );
+            }
+        }
+        let plain = reopened.remove(TABLE).unwrap();
+        assert_eq!(
+            plain
+                .get("/Sheet1/A1")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            "Item"
+        );
+        assert!(plain.get(TABLE).is_err());
+    }
+}
+
+#[test]
+fn real_table_preserves_identical_values_and_undo() {
+    let file = open_bytes(REAL.to_vec()).unwrap();
+    for p in file.get(TABLE).unwrap().view().format().unwrap() {
+        let equal = file
+            .set(TABLE, Props::from_wire([(p.key(), p.to_string())]))
+            .unwrap();
+        assert_eq!(equal.to_bytes().unwrap().as_slice(), REAL, "{}", p.key());
+    }
+    let commit = file
+        .edit(|e| {
+            e.set(
+                TABLE,
+                Props::from_wire([
+                    ("displayName", "Orders"),
+                    ("style", "TableStyleDark3"),
+                    ("lastCol", "true"),
+                ]),
+            )?;
+            e.add(
+                "/Sheet1",
+                NewNode::wire("table").prop(Key::wire("ref"), "H2:I6"),
+            )?;
+            e.remove("/table[@name=Orders]")
+        })
+        .unwrap();
+    assert_eq!(get(commit.file(), TABLE, "ref"), "H2:I6");
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap()
+            .as_slice(),
+        REAL
+    );
+}
+
+#[test]
+fn contradictory_or_unsafe_edits_are_atomic() {
+    let book = create(FileFormat::Xls)
+        .unwrap()
+        .add("/Sheet1", add())
+        .unwrap();
+    for pair in [
+        [("bandrows", "true"), ("bandedRows", "false")],
+        [("bandedRows", "false"), ("bandrows", "true")],
+    ] {
+        assert_eq!(
+            book.set(TABLE, Props::from_wire(pair)).unwrap_err().code(),
+            Code::InvalidArgument
+        );
+    }
+    for pair in [
+        [("headerRow", "false"), ("autoFilter", "true")],
+        [("autoFilter", "true"), ("headerRow", "false")],
+    ] {
+        let e = book.set(TABLE, Props::from_wire(pair)).unwrap_err();
+        assert_eq!(e.property_wire(), Some("autoFilter"));
+        assert_eq!(e.code(), Code::UnsupportedProperty);
+    }
+    assert!(
+        book.add(
+            "/Sheet1",
+            NewNode::wire("table").prop(Key::wire("ref"), "B2:C5")
+        )
+        .is_err()
+    );
+    assert!(book.set(TABLE, Props::from_wire([("name", "A1")])).is_err());
+    assert_eq!(get(&book, TABLE, "name"), "Sales");
+}
