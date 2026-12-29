@@ -291,7 +291,7 @@ fn body(text: &str) -> &str {
 
 impl Results {
     fn name(&self, sheet: usize, token: &str) -> Option<usize> {
-        if self.names.is_empty() {
+        if self.names.is_empty() || token.starts_with('[') {
             return None;
         }
         let mut key = (sheet, token.trim_start_matches('$').to_lowercase());
@@ -300,6 +300,19 @@ impl Results {
             .or_else(|| {
                 key.0 = 0;
                 self.names.get(&key)
+            })
+            .or_else(|| {
+                // An explicit sheet qualifier selects that sheet's local
+                // definition, independently of the calling sheet.
+                let (sheet, name) = key.1.rsplit_once('.')?;
+                let unquoted;
+                let sheet = if let Some(s) = sheet.strip_prefix('\'') {
+                    unquoted = s.strip_suffix('\'')?.replace("''", "'");
+                    &unquoted
+                } else {
+                    sheet
+                };
+                self.names.get(&(*self.sheets.get(sheet)?, name.to_owned()))
             })
             .copied()
     }
@@ -367,8 +380,15 @@ impl Results {
             let mut lookup = None::<Lookup>;
             let mut direct = false;
             stack.clear();
-            for p in pieces(text) {
-                let token = p.text;
+            let mut tokens = pieces(text);
+            while let Some(p) = tokens.next() {
+                let mut token = p.text;
+                if token.starts_with('\'')
+                    && rest[token.len()..].starts_with('.')
+                    && let Some(suffix) = tokens.next()
+                {
+                    token = &rest[..token.len() + suffix.text.len()];
+                }
                 rest = &rest[token.len()..];
                 if literal != 0 {
                     literal = literal.saturating_sub(token.len());

@@ -492,12 +492,14 @@ fn local_then_global_definitions_shadow_database_names() {
     let local = r#"<table:named-expressions><table:named-range table:name="sALes" table:base-cell-address="$Data.$A$1" table:cell-range-address="$Data.$A$1:.$A$2"/></table:named-expressions>"#;
     let other = format!(
         r#"</table:table-row>{local}</table:table><table:table table:name="Third"><table:table-row>{}"#,
-        cell("ROWS(SALES)", 6)
+        cell("ROWS(SALES)", 6) + &cell("ROWS(Refs.Sales)", 2) + &cell("ROWS('refs'.SALES)", 2)
     );
     let f = sales(&(cell("ROWS(Sales)", 2) + &other), "");
     let out = f.add("/Data", NewNode::wire("row").at(pos(4))).must().file;
     assert_eq!(cache(&out, "/Refs/A1").as_deref(), Some("2"));
     assert_eq!(cache(&out, "/Third/A1"), None);
+    assert_eq!(cache(&out, "/Third/B1").as_deref(), Some("2"));
+    assert_eq!(cache(&out, "/Third/C1").as_deref(), Some("2"));
 
     let f = sales(&cell("ROWS(Sales)", 2), local);
     let out = f.add("/Data", NewNode::wire("row").at(pos(4))).must().file;
