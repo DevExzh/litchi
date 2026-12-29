@@ -102,7 +102,18 @@ fn add_at_either_end_and_replay() {
         .add(TABLE, NewNode::copy_from(SECOND).at(Placement::Start))
         .unwrap()
         .file;
-    let file = file.add(TABLE, NewNode::wire("row")).unwrap().file;
+    let file = file
+        .add(
+            TABLE,
+            NewNode::wire("row")
+                .with_props(Props::from_wire([
+                    ("height.exact", "400"),
+                    ("cantSplit", "true"),
+                ]))
+                .unwrap(),
+        )
+        .unwrap()
+        .file;
     let dump = file.dump().unwrap();
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
         let replay = create(FileFormat::Doc)
@@ -111,6 +122,10 @@ fn add_at_either_end_and_replay() {
             .unwrap();
         assert_eq!(cell(replay.file(), 1), "Apples");
         assert_eq!(cell(replay.file(), 5), "");
+        for key in ["height", "height.rule", "cantSplit"] {
+            let row = "/body/tbl[1]/tr[5]";
+            assert_eq!(property(replay.file(), row, key), property(&file, row, key));
+        }
     }
 }
 
@@ -216,4 +231,31 @@ fn unsafe_rows_identify_their_dependency() {
             .to_string()
             .contains("nested table")
     );
+}
+
+#[test]
+fn bookmark_ending_at_the_row_mark_is_not_detached() {
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("p").unwrap();
+    let table = builder.add_table_in_flow(2, 1).unwrap();
+    builder.set_table_cell_text(table, 0, 0, "a").unwrap();
+    builder.add_paragraph("after").unwrap();
+    // "p\r" followed by the first row's "a" and the two terminators.
+    builder.add_bookmark(litchi_doc::BookmarkEntry::new("ThroughRow", 0, 5));
+    let source = builder.build().unwrap();
+    let table = source.document().tables().unwrap().remove(0);
+    assert_eq!(
+        table.iter_rows().next().unwrap().cp_range().unwrap().end(),
+        5
+    );
+    let file = open_bytes(source.to_bytes().unwrap()).unwrap();
+    let mut add = BatchItem::new("add");
+    add.parent = Some(TABLE.into());
+    add.kind = Some("row".into());
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some(FIRST.into());
+    let err = file.batch(&[add, remove], BatchMode::Atomic).unwrap_err();
+    assert_eq!(err.item(), Some(1));
+    assert!(err.to_string().contains("bookmark"));
+    assert!(file.to_bytes().unwrap() == source.to_bytes().unwrap());
 }

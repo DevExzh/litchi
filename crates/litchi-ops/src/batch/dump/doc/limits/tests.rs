@@ -281,10 +281,11 @@ fn settings_of_marks_do_not_share_an_edit() {
 }
 
 #[test]
-fn small_tables_do_not_trigger_trial_replays() {
+fn row_overrides_do_not_add_trial_replays() {
     use litchi_doc::CharacterFormatting as Ch;
     for (paras, tables, formatted) in [
         (200, 1, false),
+        (700, 1, false),
         (100, 50, false),
         (30, 1, true),
         (200, 1, true),
@@ -323,6 +324,21 @@ fn small_tables_do_not_trigger_trial_replays() {
             }
         }
         let file = open_bytes(b.build().unwrap().to_bytes().unwrap()).unwrap();
+        // Near the history cap, the required table data alone can trigger
+        // trials. Adding a row override must never require another one.
+        let baseline = if paras == 700 {
+            trial::REPLAYS.set(0);
+            file.dump().unwrap();
+            trial::REPLAYS.get()
+        } else {
+            0
+        };
+        let file = if tables == 1 && !formatted {
+            file.set("/body/tbl[1]/tr[1]", Props::from_wire([("header", true)]))
+                .unwrap()
+        } else {
+            file
+        };
         trial::REPLAYS.set(0);
         let dump = file.dump().unwrap();
         let items = dump.items();
@@ -333,7 +349,14 @@ fn small_tables_do_not_trigger_trial_replays() {
                 .count(),
             tables
         );
-        assert_eq!(trial::REPLAYS.get(), 0, "{paras} {tables} {formatted}");
+        assert_eq!(
+            trial::REPLAYS.get(),
+            baseline,
+            "{paras} {tables} {formatted}"
+        );
+        if baseline > 0 {
+            continue;
+        }
         let blank = create(FileFormat::Doc).unwrap();
         let h = history(&mut items.iter());
         for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
