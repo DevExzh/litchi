@@ -554,3 +554,31 @@ fn outline_headings_take_precedence_over_cached_links() {
         "near limit",
     );
 }
+
+#[test]
+fn a_table_at_the_command_limit_leaves_room_for_headings() {
+    let plain = r#"<text:h text:outline-level="1">Header</text:h><text:p>Text</text:p>"#;
+    let mut body = plain.repeat(2499);
+    let cell = "<table:table-cell><text:p>Value</text:p></table:table-cell>";
+    body.push_str(&format!(
+        r#"<table:table table:name="Last"><table:table-row>{}</table:table-row></table:table>"#,
+        cell.repeat(5)
+    ));
+    let dump = dump_outline(&body);
+    let count = |kind| {
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some(kind))
+            .count()
+    };
+    assert_eq!(count("heading"), 2499);
+    assert_eq!(count("table"), 1);
+    assert_eq!(count("run"), 5);
+    assert_eq!(count("toc"), 1);
+    assert!(dump.items().len() <= 10_000);
+    check_charge(
+        &create(FileFormat::Odt).unwrap(),
+        dump.items(),
+        "cell boundary",
+    );
+}

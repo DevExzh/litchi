@@ -40,6 +40,25 @@ fn needs_body_room(body: litchi_odt::body::Body<'_>, limit: usize) -> bool {
             outline += 1;
             continue;
         }
+        if p.kind() == Kind::Table {
+            // The table add supplies one empty paragraph per cell.
+            // Populated cells still need at least one text command.
+            let mut cells = 0;
+            for row in p.children().filter(|r| r.kind() == Kind::Row) {
+                for cell in row.children().filter(|c| c.kind() == Kind::Cell) {
+                    if cell.children().any(|part| {
+                        part.kind() == Kind::Paragraph && part.children().any(|c| c.kind().is_run())
+                    }) {
+                        cells += 1;
+                    }
+                }
+            }
+            let commands = 1 + cells;
+            required += commands;
+            packed += commands;
+            outline += commands;
+            continue;
+        }
         if p.kind() != Kind::Paragraph {
             continue;
         }
