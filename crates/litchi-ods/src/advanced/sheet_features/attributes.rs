@@ -105,9 +105,11 @@ pub(super) fn bind_break_properties(
         for (key, uri) in super::tag_parts(head)?.1 {
             if let Some(prefix) = key.strip_prefix("xmlns:")
                 && !attrs.iter().any(|(name, _)| name == &key)
-                && attrs
-                    .iter()
-                    .any(|(name, _)| name.split_once(':').is_some_and(|(p, _)| p == prefix))
+                // The break is authored separately. Its declaration alone
+                // must not turn removal into a nonempty derived style.
+                && attrs.iter().any(|(name, _)| {
+                    name != "fo:break-before" && name.split_once(':').is_some_and(|(p, _)| p == prefix)
+                })
             {
                 *tag = super::bind_local(std::mem::take(tag), prefix, &super::escape_xml(&uri));
             }

@@ -261,3 +261,20 @@ fn break_styles_keep_property_prefixes_declared_on_the_source_style() {
         assert_eq!(xml.matches(size).count(), 2);
     }
 }
+
+#[test]
+fn removing_the_only_break_property_drops_its_local_binding_too() {
+    let xml = format!(
+        r#"<office:document-content xmlns:office="{OFFICENS}" xmlns:table="{TABLENS}" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="S"><table:table-column table:number-columns-repeated="4"/><table:table-row table:number-rows-repeated="4"><table:table-cell/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
+    );
+    let file = packed(&xml).must();
+    for (kind, key) in [("rowbreak", "row"), ("colbreak", "col")] {
+        let added = file
+            .add("/S", super::NewNode::wire(kind).prop(Key::wire(key), 2))
+            .must();
+        let result = added.file.remove(&added.path.to_string()).must();
+        let xml = part(&result, "content.xml");
+        check(&xml);
+        assert!(!xml.contains("Litchi_Break_"), "{xml}");
+    }
+}
