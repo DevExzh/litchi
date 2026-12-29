@@ -1,5 +1,7 @@
 //! Bounded, range-preserving XML codec for `MS-PPTX` 2.2.9.
 
+pub(super) mod creation;
+
 use std::collections::HashSet;
 use std::ops::Range;
 

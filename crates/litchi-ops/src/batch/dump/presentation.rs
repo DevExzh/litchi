@@ -17,6 +17,8 @@ mod paragraphs;
 mod runs;
 #[cfg(feature = "pptx")]
 mod tables;
+#[cfg(feature = "pptx")]
+mod zoom;
 
 #[derive(Default)]
 struct Omissions {
@@ -51,6 +53,7 @@ struct Choice {
 #[cfg(feature = "pptx")]
 struct Written {
     tables: tables::Tables,
+    zooms: zoom::Zooms,
     /// The place of each source slide in the replay, from one, or zero.
     numbers: Vec<usize>,
     /// Anything that a dump without full slides lacks.
@@ -91,6 +94,8 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
     let mut have_drawings = false;
     #[cfg(feature = "pptx")]
     let mut tables = tables::Tables::default();
+    #[cfg(feature = "pptx")]
+    let mut zooms = zoom::Zooms::default();
     #[cfg(feature = "pptx")]
     let mut animations = Vec::new();
     #[cfg(feature = "pptx")]
@@ -268,6 +273,8 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
         #[cfg(feature = "pptx")]
         let mut layer = drawings::Siblings::default();
         #[cfg(feature = "pptx")]
+        zooms.slide(&child);
+        #[cfg(feature = "pptx")]
         let first_link = omitted.links.len();
         #[cfg(feature = "pptx")]
         let timed = child.as_pptx().is_some_and(|s| s.has_timing());
@@ -433,6 +440,17 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
             .map(|(i, (shape, _))| (shape, placeholders_kept + i + 1));
         for (shape, _before) in added {
             #[cfg(feature = "pptx")]
+            // Resolve the native frame before either fallback writer sees it.
+            if matches!(shape.kind(), ElementKind::Picture | ElementKind::Group)
+                && zooms.capture(
+                    &shape,
+                    _before,
+                    count - placeholders_kept + picture_count + table_count + layer.drawings(),
+                )
+            {
+                continue;
+            }
+            #[cfg(feature = "pptx")]
             let Some(shape) = omitted.visible(shape)? else {
                 continue;
             };
@@ -543,6 +561,7 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
                 let place = (table_count + 1, source, order);
                 if tables.push(out, &shape, &path, place, full, &choice.dropped) {
                     table_count += 1;
+                    zooms.table();
                     layer.record(&shape, table_count);
                 }
                 continue;
@@ -583,6 +602,11 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
             }
             layer.placeholders(&targets[..slots]);
             layer.attach(out, &path, &mut omitted);
+            zooms.drawings(
+                count + picture_count + table_count + layer.drawings(),
+                picture_count,
+                if full { 0 } else { placeholders_kept },
+            );
         }
         #[cfg(feature = "pptx")]
         if timed && let Some(slide) = child.as_pptx() {
@@ -689,6 +713,7 @@ fn slides(out: &mut Out, root: &Node<'_>, format: FileFormat, choice: &Choice) -
         }
         Ok(Written {
             tables,
+            zooms,
             numbers: slide_numbers,
             more,
             repeated,

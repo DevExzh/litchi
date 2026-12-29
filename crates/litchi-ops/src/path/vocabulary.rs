@@ -1159,6 +1159,7 @@ pub(crate) static PRESENTATION: Vocabulary = Vocabulary {
         ("series", "series"),
         ("shape", "shape"),
         ("slide", "slide"),
+        ("slide-zoom", "zoom"),
         ("slidelayout", "slideLayout"),
         ("slidemaster", "slideMaster"),
         ("slidezoom", "zoom"),
