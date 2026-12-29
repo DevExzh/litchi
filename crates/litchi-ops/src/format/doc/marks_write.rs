@@ -403,22 +403,36 @@ impl Doc {
                     .iter()
                     .next()
                     .ok_or_else(|| unsupported("a revision needs an action"))?;
-                if props.len() != 1 || key.as_str() != "action" {
-                    return Err(unsupported(
+                if let Some((other, _)) = props
+                    .iter()
+                    .find(|(name, _)| !name.eq_ignore_ascii_case("action"))
+                {
+                    return Err(super::edit::unsupported_property(
+                        other.as_str(),
                         "set the DOC revision action to accept or reject",
                     ));
+                }
+                if props.len() != 1 {
+                    return Err(invalid("a DOC revision takes one action", key.as_str()));
                 }
                 let action = token(
                     value,
                     ValueType::Token(&super::spec::REVISION_ACTION),
-                    "action",
+                    key.as_str(),
                 )?;
+                if revision.end_cp > self.parsed().fib().get_main_doc_range().1 {
+                    return Err(super::edit::unsupported_property(
+                        key.as_str(),
+                        "DOC revisions outside the main story are read-only",
+                    ));
+                }
                 let disposition = if action == "accept" {
                     litchi_doc::body_text::RevisionDisposition::Accept
                 } else {
                     litchi_doc::body_text::RevisionDisposition::Reject
                 };
-                edit.dispose_revision_range(revision, disposition)?;
+                edit.dispose_revision_range(revision, disposition)
+                    .map_err(|e| section::state_error(e.into(), key.as_str()))?;
                 operations += 1;
             },
             (Kind::Picture, Item::Picture(pic)) => {
@@ -638,12 +652,7 @@ impl Doc {
         let paragraph = parent.native_paragraph()?.ok_or_else(|| {
             Error::new(Code::PathNotFound, "the DOC paragraph is gone").with_format(FileFormat::Doc)
         })?;
-        let length = u32::try_from(
-            parent
-                .paragraph_text()?
-                .map_or(0, |text| text.encode_utf16().count()),
-        )
-        .unwrap_or(u32::MAX);
+        let length = paragraph.content_cp_range().map_or(0, |range| range.len());
         let start = paragraph
             .content_cp_range()
             .map_or(0, |range| range.start());
@@ -734,7 +743,7 @@ impl Doc {
             // Under a paragraph: over the first occurrence of `text`, or an
             // empty bookmark at the paragraph's end.
             (Kind::Paragraph, Some(position), covered) => {
-                let paragraph = parent.paragraph_text()?.unwrap_or_default().into_owned();
+                let paragraph = parent.paragraph_text()?.unwrap_or_default();
                 let (start, end) = match covered {
                     Some(covered) => {
                         let byte = paragraph.find(covered).ok_or_else(|| {
@@ -748,12 +757,16 @@ impl Doc {
                         (end, end)
                     },
                 };
-                edit.add_bookmark(
-                    name,
-                    self.slot(position)?,
-                    u32::try_from(start).unwrap_or(u32::MAX),
-                    u32::try_from(end).unwrap_or(u32::MAX),
-                )?;
+                let mut start = u32::try_from(start).unwrap_or(u32::MAX);
+                let mut end = u32::try_from(end).unwrap_or(u32::MAX);
+                if let Some(range) = self.tracked_content(position)? {
+                    let spans = self.stored_spans(range, start, end);
+                    if let (Some(first), Some(last)) = (spans.first(), spans.last()) {
+                        start = first.0;
+                        end = last.1;
+                    }
+                }
+                edit.add_bookmark(name, self.slot(position)?, start, end)?;
             },
             _ => {
                 return Err(Error::new(
@@ -839,6 +852,21 @@ impl Doc {
             return Ok(None);
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
+        let paragraphs = match node.item() {
+            Item::Story { story, .. } => story.paragraphs(),
+            Item::Paragraph(p) => std::slice::from_ref(p.as_ref()),
+            _ => &[],
+        };
+        if !self.parsed().deleted_ranges().is_empty()
+            && paragraphs
+                .iter()
+                .any(|p| p.cp_range().is_some_and(|r| self.has_deletion(r)))
+        {
+            return Err(unsupported(
+                "removing this DOC story or paragraph would discard tracked deletions",
+            )
+            .with_property_wire("text"));
+        }
         if super::edit::story_text::holds(&node) {
             return super::edit::story_text::remove(&node, limits).map(Some);
         }
