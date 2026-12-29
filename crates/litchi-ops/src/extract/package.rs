@@ -85,9 +85,16 @@ fn native(mut stream: &[u8]) -> Option<Content> {
             )
         })
     }
-    // Some producers include padding in the stream length. The inner file
-    // length is checked against the actual stream before copying any bytes.
-    length(&mut stream)?;
+    // The outer size may include its own four bytes or exclude trailing
+    // padding. Never let the inner file extend into the padding.
+    let n = length(&mut stream)?;
+    if n != stream.len().checked_add(4)? {
+        let (body, padding) = stream.split_at_checked(n)?;
+        if padding.iter().any(|&b| b != 0) {
+            return None;
+        }
+        stream = body;
+    }
     let mut body = stream.strip_prefix(&[2, 0])?;
     let label = string(&mut body)?;
     string(&mut body)?; // The original path need never leave the document.
@@ -139,6 +146,8 @@ fn legacy_display_name_and_outer_padding() {
     assert_eq!(data.name.as_deref(), Some("café.txt"));
     stream.extend_from_slice(&[0; 16]);
     assert_eq!(native(&stream).unwrap().bytes, b"abc");
+    stream[4 + body.len()] = b'X';
+    assert!(native(&stream).is_none());
     stream.truncate(4 + body.len() - 1);
     assert!(native(&stream).is_none());
 }
