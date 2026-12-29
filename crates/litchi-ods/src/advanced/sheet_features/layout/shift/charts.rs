@@ -14,15 +14,12 @@ pub(in crate::advanced) fn chart_member(package: &sf::Archive, path: &str) -> Re
     let Some((root, file)) = path.rsplit_once('/') else {
         return Ok(false);
     };
-    if !matches!(file, "content.xml" | "meta.xml" | "styles.xml") && root != "ObjectReplacements" {
-        return Ok(false);
-    }
-    let reader = package.package().package()?;
-    Ok(if root == "ObjectReplacements" {
-        is_chart(reader.manifest(), file)
-    } else {
-        is_chart(reader.manifest(), root)
-    })
+    let object = match (root, file) {
+        ("ObjectReplacements", name) => name,
+        (folder, "content.xml" | "meta.xml" | "styles.xml") => folder,
+        _ => return Ok(false),
+    };
+    Ok(is_chart(package.package().package()?.manifest(), object))
 }
 
 impl Grid<'_> {
@@ -35,7 +32,7 @@ impl Grid<'_> {
         selected: bool,
         edits: &mut Vec<Splice>,
     ) -> Result<bool> {
-        if change.rows().is_some() || selected && matches!(change, Change::Copy(_)) {
+        if change.rows().is_some() {
             return Ok(false);
         }
         let mut object = None;
@@ -63,6 +60,11 @@ impl Grid<'_> {
             return invalid(format!(
                 "cannot locate the embedded chart '{path}'. Restore the chart or remove its frame before editing sheets"
             ));
+        }
+        if selected && matches!(change, Change::Copy(_)) {
+            return invalid(
+                "copying a sheet with its own embedded chart would share the chart. Copy the cells and add a separate chart",
+            );
         }
         if let Change::Rename(_) = change {
             for i in [frame, object] {
@@ -125,14 +127,20 @@ impl Grid<'_> {
         parts: &mut Vec<XmlSplicePublication>,
     ) -> Result<()> {
         let mut seen = BTreeSet::new();
-        for (i, _) in self
-            .spans
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| is_element(s, DRAW, "object"))
-        {
+        // Objects in the document preamble do not belong to the sheets.
+        let spreadsheet = self.spans[self.table]
+            .parent
+            .ok_or_else(|| sf::invalid_error("missing spreadsheet"))?;
+        for (i, object) in sf::drawing::descendants(self.spans, spreadsheet) {
+            if !is_element(object, DRAW, "object")
+                || !object
+                    .parent
+                    .is_some_and(|p| is_element(&self.spans[p], DRAW, "frame"))
+            {
+                continue;
+            }
             let path = self.chart_path(i)?;
-            if !seen.insert(path.clone()) {
+            if !chart_member(self.package, &path)? || !seen.insert(path.clone()) {
                 continue;
             }
             let part = XmlSourcePart::load(self.package.package(), path)?;

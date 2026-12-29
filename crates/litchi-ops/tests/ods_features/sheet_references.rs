@@ -520,6 +520,13 @@ fn a_macro_library_does_not_name_a_sheet() {
 }
 
 #[test]
+fn objects_outside_the_spreadsheet_do_not_own_chart_references() {
+    let styles = "<draw:frame><draw:object/></draw:frame>";
+    let file = Book { styles, ..PLAIN }.open();
+    assert!(xml(&rename(&file, "West").must()).contains(styles));
+}
+
+#[test]
 fn a_fresh_book_uses_the_same_references_as_a_calc_book_with_views() {
     let range = r#"<table:named-expressions><table:named-range table:name="Cost" table:cell-range-address="$Data.$A$2:.$B$4"/></table:named-expressions>"#;
     let rule = r#"<table:content-validations><table:content-validation table:name="v" table:condition="of:cell-content()&gt;[$Data.A2]" table:base-cell-address="Other.A1"/></table:content-validations>"#;

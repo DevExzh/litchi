@@ -224,7 +224,10 @@ fn calc_chart_ranges_follow_the_sheet_including_the_cache() {
     for path in ["content.xml", "Sales/content.xml"] {
         let expected = part(&file, path)
             .replace("Sheet1.", "&apos;O&apos;&apos;Brien &amp; Co&apos;.")
-            .replace(r#"table:name="Sheet1""#, r#"table:name="O&apos;Brien &amp; Co""#);
+            .replace(
+                r#"table:name="Sheet1""#,
+                r#"table:name="O&apos;Brien &amp; Co""#,
+            );
         assert_eq!(part(after, path), expected);
     }
     for path in ["Sales/styles.xml", "Sales/meta.xml"] {
@@ -301,5 +304,32 @@ fn charts_on_other_sheets_keep_their_data_source() {
             .must()
             .into_file();
         assert_eq!(replay.text().must(), after.text().must());
+    }
+}
+
+#[test]
+fn unreadable_chart_address_only_blocks_the_rename() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let path = "Sales/content.xml";
+    let xml = part(&super::chart_book(), path).replace("Sheet1.B2", "Sheet1.???");
+    let file = with_member(path, &xml, false);
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for props in [
+        [("NaMe", "West"), ("tabColor", "#11AA44")],
+        [("tabColor", "#11AA44"), ("NaMe", "West")],
+    ] {
+        let mut set = BatchItem::new("set");
+        set.path = Some("/Sheet1".into());
+        set.props = Some(Props::from_wire(props));
+        let single = file.apply_with(&set, &warn).must();
+        assert_eq!(single.value().warnings[0].property_wire(), Some("NaMe"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let after = file.batch_with([&set], &warn.mode(mode)).must().into_file();
+            assert_eq!(
+                prop(&after, "/Sheet1", "tabColor").as_deref(),
+                Some("#11AA44")
+            );
+            assert_eq!(part(&after, path), xml);
+        }
     }
 }
