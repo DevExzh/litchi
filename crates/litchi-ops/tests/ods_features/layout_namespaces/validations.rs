@@ -321,3 +321,15 @@ fn relative_conditions_start_at_the_first_bound_cell() {
         assert!(xml.contains("cell-content()&gt;100"));
     }
 }
+
+#[test]
+fn replacing_a_condition_accepts_space_between_producer_attributes() {
+    let xml = input("", "v").replace("t:name=\"v\" t:condition", "t:name=\"v\"  t:condition");
+    let file = packed(&xml).must();
+    let path = "/S/dataValidation[1]";
+    let changed = file
+        .set(path, props! { Key::wire("formula1")=>"200" })
+        .must();
+    check(&part(&changed, "content.xml"));
+    assert_eq!(prop(&changed, path, "formula1").as_deref(), Some("200"));
+}

@@ -75,7 +75,8 @@ pub(super) fn replacement(
     use super::attributes;
     use litchi_odf_common::namespace::OFNS;
     let span = &spans[i];
-    let mut tag = xml[span.start..span.tag_end].to_owned();
+    let original = &xml[span.start..span.tag_end];
+    let mut tag = original.to_owned();
     let mut scope = attributes::scope(xml, spans, i)?;
     if spec.condition != held.condition {
         let value = (!spec.condition.is_empty()).then_some(spec.condition.as_str());
@@ -115,6 +116,19 @@ pub(super) fn replacement(
                 || spec.error.3
         },
     };
+    // Reuse the original spelling whenever the authored fragment accepts
+    // it. Producers can separate attributes with extra spaces or newlines.
+    if tag != original || (tag.ends_with("/>") && (help || error)) {
+        let compact = if tag.ends_with("/>") {
+            super::AuthoredXmlFragment::markup(tag.as_bytes())
+        } else {
+            super::AuthoredXmlFragment::start_tag(tag.as_bytes())
+        };
+        if compact.is_err() {
+            let (name, attrs, empty) = super::tag_parts(&tag)?;
+            tag = super::render_tag(&name, &attrs, empty);
+        }
+    }
     let mut edits = Vec::new();
     if help || error {
         let (new_help, new_error) = super::messages(spec);
