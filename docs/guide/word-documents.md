@@ -111,12 +111,13 @@ exchanges the first paragraphs of two cells while keeping each cell's
 formatting in place.
 
 Address runs inside hyperlinks, smart tags and inline custom XML by their
-position in the paragraph. Adding or moving a run before or after one of
-these runs puts it inside the same wrapper. Removing a run leaves the
-wrapper in place. You can also add a run directly to
-`/body/p[1]/hyperlink[1]`. The returned path uses the paragraph's
-`r[N]` numbering. To move a whole field or bookmark, select a paragraph
-that contains both ends.
+position in the paragraph. When the parent is the paragraph, adding
+after the last run of a hyperlink puts the new text outside the link.
+To make the new text clickable, use the hyperlink as the parent, for
+example `/body/p[1]/hyperlink[1]`. You can append or specify a run in
+that link as an anchor. The returned path uses the paragraph's `r[N]`
+numbering. Removing a run leaves its wrapper in place. To move a whole
+field or bookmark, select a paragraph that contains both ends.
 
 Setting `bold`, `italic`, `underline`, `strike`, `size`, `font`, `color` or
 `highlight` on a DOCX paragraph formats all its runs, and its paragraph mark

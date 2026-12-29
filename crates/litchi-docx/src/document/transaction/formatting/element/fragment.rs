@@ -2,6 +2,7 @@
 //! ordinal is resolved by the same parser that builds the run selection,
 //! over the exact XML that will be spliced.
 
+use super::super::RunAnchor;
 use super::{
     ElementPath, ElementStep, NewRun, Position, Refusal, Removal, Result, Snapshot, bindings_at,
     inside_complex_field, invalid, not_found, paragraph_dependencies, refusal, run_dependencies,
@@ -36,7 +37,7 @@ impl Snapshot {
         };
         let (start, view) = self.raw_paragraph(paragraph)?;
         let (run, _) = view
-            .structural_run(ordinal)
+            .structural_run(ordinal, false)
             .map_err(super::Error::Document)?
             .ok_or_else(|| refusal(Refusal::ComplexContent))?;
         let span = start + run.start..start + run.end;
@@ -100,15 +101,36 @@ impl Snapshot {
     pub fn adjacent_run_slot(
         &self,
         paragraph: &ElementPath,
-        anchor: super::super::RunAnchor,
+        anchor: RunAnchor,
     ) -> Result<(usize, Position)> {
-        use super::super::RunAnchor;
+        self.relative_slot(paragraph, anchor, false)
+    }
+
+    /// Locate an insertion under a paragraph after a visible run. The last
+    /// run of a hyperlink anchors the insertion outside the link.
+    ///
+    /// # Errors
+    /// As for [`Self::adjacent_run_slot`].
+    pub fn after_paragraph_run(
+        &self,
+        paragraph: &ElementPath,
+        run: Position,
+    ) -> Result<(usize, Position)> {
+        self.relative_slot(paragraph, RunAnchor::After(run), true)
+    }
+
+    fn relative_slot(
+        &self,
+        paragraph: &ElementPath,
+        anchor: RunAnchor,
+        paragraph_after: bool,
+    ) -> Result<(usize, Position)> {
         let (start, view) = self.raw_paragraph(paragraph)?;
         let (RunAnchor::Before(ordinal) | RunAnchor::After(ordinal)) = anchor else {
             return Err(not_found());
         };
         let (span, after) = view
-            .structural_run(ordinal)
+            .structural_run(ordinal, paragraph_after)
             .map_err(super::Error::Document)?
             .ok_or_else(|| refusal(Refusal::ComplexContent))?;
         let (at, position) = if matches!(anchor, RunAnchor::After(_)) {

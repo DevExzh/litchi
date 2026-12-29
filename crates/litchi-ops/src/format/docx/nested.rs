@@ -280,27 +280,37 @@ impl Docx {
                 let Value::Paragraph { paragraph, .. } = &parent.value else {
                     return Err(refusal("the run parent holds no paragraph"));
                 };
-                if let Some(Placement::Before(path) | Placement::After(path)) = placement {
-                    let anchor = resolve_path(self, path)?;
-                    if Self::wrapped_anchor(paragraph, &anchor)? {
+                // Keep the native paragraph slot wherever it exists. In
+                // particular, after the last run of a link is outside it.
+                let relative = match placement {
+                    Some(Placement::Before(path) | Placement::After(path)) => Some(path),
+                    _ => None,
+                };
+                let locations = match run_locations(self, paragraph) {
+                    Err(e)
+                        if e.code() == Code::UnsupportedCapability
+                            && let Some(path) = relative =>
+                    {
+                        let anchor = resolve_path(self, path)?;
                         return self.add_beside_run(editor, parent, node, &anchor, budget);
-                    }
-                }
-                let locations = run_locations(self, paragraph)?;
+                    },
+                    result => result?,
+                };
                 let at = sibling_position(self, parent, Kind::Run, locations.len(), placement)?;
-                let direct = match at {
+                let ordinal = at.unwrap_or(locations.len());
+                let direct = match locations.get(ordinal).map(Vec::as_slice) {
                     None => None,
-                    Some(index) if index == locations.len() => None,
-                    Some(index) => match locations.get(index).map(Vec::as_slice) {
-                        Some([ElementStep::Run(run)]) => Some(*run),
-                        _ => {
-                            return Err(refusal(
-                                "a run can only be added beside a direct run of the paragraph",
-                            ));
-                        },
+                    Some([ElementStep::Run(run)]) => Some(*run),
+                    Some(_) if let Some(path) = relative => {
+                        let anchor = resolve_path(self, path)?;
+                        return self.add_beside_run(editor, parent, node, &anchor, budget);
+                    },
+                    _ => {
+                        return Err(refusal(
+                            "choose a direct run or use the hyperlink as parent",
+                        ));
                     },
                 };
-                let ordinal = at.unwrap_or(locations.len()).min(locations.len());
                 let run = new_run(node.props(), self.covers_fill(node.props(), parent)?)?;
                 self.owner().check_source()?;
                 let mut edit = WorkEdit::from(editor)?;

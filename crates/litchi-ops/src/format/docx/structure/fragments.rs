@@ -14,7 +14,6 @@ use super::{new_run, resolve_path};
 use crate::{NewNode, Placement, Result};
 use litchi_core::{Position, selector::Path};
 use litchi_docx::document::{ElementPath, RunAnchor, Snapshot};
-use litchi_docx::paragraph::RunLocation;
 use litchi_ooxml_common::mce::InScopeNamespaces;
 use std::ops::Range;
 
@@ -101,24 +100,6 @@ impl Fragment {
 }
 
 impl Docx {
-    pub(in super::super) fn wrapped_anchor(
-        paragraph: &litchi_docx::Paragraph,
-        anchor: &Node<'_>,
-    ) -> Result<bool> {
-        if anchor.kind != Kind::Run {
-            return Ok(false);
-        }
-        let step = anchor
-            .address
-            .steps()
-            .last()
-            .ok_or_else(|| refusal("missing run address"))?;
-        Ok(matches!(
-            paragraph.run_location(Position::new(step.ordinal as usize))?,
-            Some(RunLocation::Hyperlink(..) | RunLocation::Wrapped(_))
-        ))
-    }
-
     pub(in super::super) fn exchange_fragments(
         &self,
         editor: DocxEditor,
@@ -194,8 +175,10 @@ impl Docx {
         anchor: &Node<'_>,
         budget: usize,
     ) -> Result<(Commit, Path<'static>)> {
+        let paragraph = parent_node(self, anchor)?;
         if anchor.kind != Kind::Run
-            || path_with(parent, None) != path_with(&parent_node(self, anchor)?, None)
+            || (parent.kind == Kind::Paragraph
+                && path_with(parent, None) != path_with(&paragraph, None))
         {
             return Err(refusal(
                 "choose a run in the paragraph that receives the new run",
@@ -214,11 +197,16 @@ impl Docx {
         } else {
             RunAnchor::Before(position)
         };
-        let path = structural_path(parent)?;
-        let run = new_run(node.props(), self.covers_fill(node.props(), parent)?)?;
+        let path = structural_path(&paragraph)?;
+        let run = new_run(node.props(), self.covers_fill(node.props(), &paragraph)?)?;
         let mut ordinal = position;
         let commit = self.change_main(editor, budget, 1, |xml, _, source, _| {
-            let (offset, inserted) = source.adjacent_run_slot(&path, at)?;
+            let (offset, inserted) = match at {
+                RunAnchor::After(run) if parent.kind == Kind::Paragraph => {
+                    source.after_paragraph_run(&path, run)?
+                },
+                _ => source.adjacent_run_slot(&path, at)?,
+            };
             ordinal = inserted;
             splice(
                 xml,
@@ -226,7 +214,7 @@ impl Docx {
                 budget,
             )
         })?;
-        Ok((commit, path_with(parent, Some((Kind::Run, ordinal)))))
+        Ok((commit, path_with(&paragraph, Some((Kind::Run, ordinal)))))
     }
 
     pub(super) fn add_link_run(
@@ -251,7 +239,7 @@ impl Docx {
                 {
                     return Err(refusal("choose a direct run in the destination hyperlink"));
                 }
-                return self.add_beside_run(editor, &paragraph, node, &target, budget);
+                return self.add_beside_run(editor, link, node, &target, budget);
             },
             Some(Placement::Into(owner, index)) => {
                 if structural_path(&resolve_path(self, owner)?)? != path {

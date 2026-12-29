@@ -24,6 +24,8 @@ enum Frame {
     Run(usize),
     Wrapper,
     Hyperlink(usize, usize),
+    /// First candidate in a link when resolving a paragraph-relative add.
+    LinkEdge(usize),
     /// A tracked deletion or the source of a move.
     Removed,
     /// An element whose runs are not addressed as the paragraph's runs.
@@ -49,6 +51,7 @@ pub enum RunLocation {
 enum EditKind {
     Format,
     Structure,
+    ParagraphAfter,
 }
 
 /// A run found in document order, with whether it is addressable.
@@ -199,8 +202,14 @@ impl Paragraph {
     pub(crate) fn structural_run(
         &self,
         position: litchi_core::Position,
+        paragraph_after: bool,
     ) -> Result<Option<(std::ops::Range<usize>, litchi_core::Position)>> {
-        let candidates = self.run_candidates::<true>(EditKind::Structure)?;
+        let kind = if paragraph_after {
+            EditKind::ParagraphAfter
+        } else {
+            EditKind::Structure
+        };
+        let candidates = self.run_candidates::<true>(kind)?;
         let mut visible = candidates.iter().filter(|c| c.addressable);
         let Some(run) = visible.nth(position.get()).filter(|c| c.location.is_some()) else {
             return Ok(None);
@@ -292,6 +301,16 @@ impl Paragraph {
                     match stack.pop() {
                         Some(Frame::Run(index)) => candidates[index].end = event_end,
                         Some(Frame::Excluding) => excluding -= 1,
+                        Some(Frame::LinkEdge(first)) => {
+                            // Only an add under the paragraph extends the last
+                            // visible run's insertion boundary past the link.
+                            if let Some(last) =
+                                candidates[first..].iter_mut().rfind(|c| c.addressable)
+                            {
+                                last.location = Some(RunLocation::Wrapped(last.start..event_end));
+                                last.end = event_end;
+                            }
+                        },
                         Some(
                             Frame::Wrapper | Frame::Hyperlink(..) | Frame::Removed | Frame::Other,
                         ) => {},
@@ -382,9 +401,10 @@ impl Paragraph {
                             litchi_core::Position::new(*link),
                             position,
                         ))
-                    } else if stack[1..]
-                        .iter()
-                        .all(|frame| matches!(frame, Frame::Wrapper))
+                    } else if matches!(stack.last(), Some(Frame::LinkEdge(_)))
+                        || stack[1..]
+                            .iter()
+                            .all(|frame| matches!(frame, Frame::Wrapper))
                     {
                         Some(RunLocation::Wrapped(0..0))
                     } else {
@@ -425,6 +445,13 @@ impl Paragraph {
                         &fragment_prefix,
                     ) {
                         Frame::Other
+                    } else if local.as_ref() == b"hyperlink"
+                        && edit == EditKind::ParagraphAfter
+                        && stack[1..]
+                            .iter()
+                            .all(|frame| matches!(frame, Frame::Wrapper))
+                    {
+                        Frame::LinkEdge(candidates.len())
                     } else if local.as_ref() == b"hyperlink" && stack.len() == 1 {
                         let link = links;
                         links += 1;
