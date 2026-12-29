@@ -116,9 +116,13 @@ pub(crate) fn scan(xml: &[u8], visit: &mut dyn FnMut(Site) -> Result<()>) -> Res
     scan_frames(xml, false, visit)
 }
 
-// A dump can meet a zoom among the children of a group. The writer only
-// edits top-level frames, whose coordinates belong to the slide.
-fn scan_frames(xml: &[u8], grouped: bool, visit: &mut dyn FnMut(Site) -> Result<()>) -> Result<()> {
+// A dump or whole-frame removal can meet a zoom among the children of a
+// group. Position edits require top-level coordinates.
+pub(crate) fn scan_frames(
+    xml: &[u8],
+    grouped: bool,
+    visit: &mut dyn FnMut(Site) -> Result<()>,
+) -> Result<()> {
     use Tag::*;
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);

@@ -157,7 +157,8 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints, format: FileFormat) -> Res
             || (format == FileFormat::Pptx && hints.package != Some(true)));
     let (bytes, package) = if probe {
         let (bytes, detected) = office_archive(bytes);
-        if format == FileFormat::Xlsx && hints.extension.is_none() {
+        if hints.extension.is_none() && (format == FileFormat::Xlsx || hints.content_type.is_none())
+        {
             office = detected.or(office);
         }
         (bytes, detected.is_some())
