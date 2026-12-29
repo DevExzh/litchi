@@ -432,7 +432,9 @@ fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyT
     if name == "padding" && property.types.contains("length") {
         return KeyType::Plain("Length");
     }
-    if name == "height.exact" && property.types.contains("string") {
+    // The shared effective strike key was published for presentation text.
+    // Word styles have their own boolean key.
+    if matches!(name, "height.exact" | "effective.strike") && property.types.contains("string") {
         return KeyType::Plain("Text");
     }
     // Binary PowerPoint published integer image adjustments. Fractional
@@ -752,7 +754,11 @@ fn scoped_ident(element: &str, name: &str) -> String {
     } else if (element, name) == ("style", "font.latin") {
         // LATIN already selects lang.latin.
         "FONT_LATIN".to_owned()
-    } else if matches!(element, "shape" | "placeholder" | "run") && name.starts_with("effective.") {
+    } else if matches!(
+        element,
+        "shape" | "placeholder" | "run" | "paragraph" | "style"
+    ) && name.starts_with("effective.")
+    {
         // Preserve the writable font keys and distinguish every source pointer.
         let field = name.trim_end_matches(".src").rsplit('.').next().unwrap();
         let suffix = if last == "src" { "_SRC" } else { "" };
@@ -1124,7 +1130,8 @@ fn presentation_keys_keep_their_existing_types() {
         keys::picture::BRIGHTNESS,
         keys::picture::CONTRAST,
     ];
-    let _: [PropKey<Text>; 3] = [
+    let _: [PropKey<Text>; 4] = [
+        keys::effective::STRIKE,
         keys::placeholder::VALIGN,
         keys::tc::SPACE_AFTER,
         keys::tc::SPACE_BEFORE,
@@ -1137,6 +1144,14 @@ fn presentation_keys_keep_their_existing_types() {
     assert_eq!(keys::pptx::placeholder::VALIGN.name(), "valign");
     assert_eq!(keys::shape::EA.name(), "font.ea");
     assert_eq!(keys::shape::LATIN.name(), "font.latin");
+}
+
+#[test]
+fn paragraph_effective_keys_keep_direct_and_mark_keys_distinct() {
+    use litchi_ops::keys::paragraph;
+    assert_eq!(paragraph::ASCII.name(), "font.ascii");
+    assert_eq!(paragraph::H_ANSI.name(), "font.hAnsi");
+    assert_eq!(paragraph::RTL.name(), "markRPr.rtl");
 }
 
 #[test]

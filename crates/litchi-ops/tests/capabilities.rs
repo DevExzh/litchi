@@ -264,7 +264,20 @@ fn ordinary_reports_hide_native_selection_fields() {
         assert_eq!(operations.add, add, "{} add", element.name());
         assert_eq!(operations.remove, remove, "{} remove", element.name());
         for property in element.properties() {
-            if writable_element {
+            if property.name().starts_with("effective.")
+                || element.name() == "paragraph" && property.name() == "kern"
+                || element.name() == "run"
+                    && matches!(
+                        property.name(),
+                        "shading.val" | "shading.fill" | "shading.color"
+                    )
+            {
+                assert!(
+                    property.get() && !property.set() && !property.add(),
+                    "{}",
+                    property.name()
+                );
+            } else if writable_element {
                 let paragraph_initial_run = element.name() == "paragraph"
                     && matches!(
                         property.name(),
