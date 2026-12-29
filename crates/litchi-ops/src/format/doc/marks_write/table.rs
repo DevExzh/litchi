@@ -1,6 +1,7 @@
 //! Map DOC table properties to direct formatting on existing row marks.
 
 mod add;
+pub(in crate::format::doc) mod rows;
 pub(super) use add::add;
 
 use litchi_doc::body_text::TableValue as V;

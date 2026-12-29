@@ -19,6 +19,8 @@ mod sections;
 mod table_format;
 #[path = "docx_batches/table_merge_replay.rs"]
 mod table_merge_replay;
+#[path = "docx_batches/tracked.rs"]
+mod tracked;
 
 const XML: &str = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FIRST_PRIVATE</w:t></w:r><w:r><w:t>tail</w:t></w:r></w:p><!--between--><w:p><w:r><w:t>second</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#;
 

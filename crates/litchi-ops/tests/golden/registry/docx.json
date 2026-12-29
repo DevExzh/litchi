@@ -2500,6 +2500,40 @@
           "set": true,
           "get": false
         },
+        "revision.author": {
+          "type": "string",
+          "constraint": {
+            "maxChars": 255
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.date": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.id": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.type": {
+          "type": "enum",
+          "values": [
+            "ins"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "kern": {
           "type": "int",
           "add": false,
@@ -3250,6 +3284,40 @@
           "clearable": true,
           "add": true,
           "set": true,
+          "get": false
+        },
+        "revision.author": {
+          "type": "string",
+          "constraint": {
+            "maxChars": 255
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.date": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.id": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 2147483647
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "revision.type": {
+          "type": "enum",
+          "values": [
+            "ins"
+          ],
+          "add": true,
+          "set": false,
           "get": false
         },
         "effective.size": {

@@ -7,6 +7,7 @@
 //! the edited story, and the length the FIB records for it.
 
 mod review;
+mod rows;
 
 use super::reclaim::Reclaimed;
 use super::{
