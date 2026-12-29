@@ -2720,7 +2720,7 @@ pub mod bookmark {
     use super::*;
 
     /// `id` (string, read only), scoped to the `bookmark` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const ID: PropKey<Text> = PropKey::new("id");
 
     /// `name` (string), scoped to the `bookmark` element.
@@ -2728,7 +2728,7 @@ pub mod bookmark {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `text` (string), scoped to the `bookmark` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 }
 
