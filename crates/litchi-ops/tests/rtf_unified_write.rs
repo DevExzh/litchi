@@ -398,7 +398,7 @@ fn mixed_formatting_text_set_splices_the_paragraph_and_keeps_the_input() {
     );
     assert_eq!(source.to_bytes().unwrap(), input);
 
-    // A paragraph whose field would stay beside the text is refused.
+    // A replacement spanning a field would move it to the end of the text.
     let input = br"{\rtf1\ansi A{\field{\*\fldinst PAGE}{\fldrslt 1}}{\b B}C}";
     let source = open_bytes(input.as_slice()).unwrap();
     let error = source
@@ -407,8 +407,8 @@ fn mixed_formatting_text_set_splices_the_paragraph_and_keeps_the_input() {
             props! {litchi_ops::Key::wire("text") => "replacement"},
         )
         .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert!(matches!(error.leaf(), Source::RtfEdit(_)));
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("text"));
     assert_eq!(source.to_bytes().unwrap(), input);
 }
 

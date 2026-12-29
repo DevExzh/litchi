@@ -391,6 +391,13 @@ pub(super) struct ParagraphProperties<'a> {
     pub(super) appearance: Vec<(usize, &'a str, &'a PropValue<'a>)>,
 }
 
+pub(super) fn text_key<'a>(props: &'a Props<'_>) -> Option<&'a str> {
+    props
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .find(|name| matches!(super::appearance::field(name), Some((0, _))))
+}
+
 pub(super) fn paragraph_properties<'a>(props: &'a Props<'_>) -> Result<ParagraphProperties<'a>> {
     paragraph_fields(props, None)
 }

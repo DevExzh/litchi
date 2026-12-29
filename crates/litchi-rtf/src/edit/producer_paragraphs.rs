@@ -2215,6 +2215,7 @@ fn plan_segment_text(
     let mut deletions: Vec<Range<usize>> = Vec::new();
     let mut placements = Vec::new();
     let mut last_par = None;
+    let mut trailing_object = false;
     let mut previous: Option<(usize, &Range<usize>)> = None;
     for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
         if span.start < range.start {
@@ -2228,10 +2229,10 @@ fn plan_segment_text(
         let visible = match token {
             Token::OpenBrace => {
                 let after = bytes.get(span.end..).unwrap_or_default();
-                if !inside_kept && holds_visible_content(after) {
-                    return Err(Error::unsupported_source(
-                        "the paragraph holds a field, picture, object, shape or note that the text replacement would leave in place",
-                    ));
+                // An object at either edge has an unambiguous place.
+                // Never move an intervening object to one end of the text.
+                if !inside_kept && !deletions.is_empty() && holds_visible_content(after) {
+                    trailing_object = true;
                 }
                 let trimmed = after.trim_ascii_start();
                 kept.push(
@@ -2256,7 +2257,7 @@ fn plan_segment_text(
                 false
             },
             // A line break is part of the replaced text.
-            Token::Control(ControlWord::Line) => {
+            Token::Control(ControlWord::Line) if !trailing_object => {
                 deletions.push(span.clone());
                 false
             },
@@ -2266,6 +2267,15 @@ fn plan_segment_text(
             },
             Token::Binary(_) => false,
         };
+        if trailing_object
+            && (visible || (!inside_kept && matches!(token, Token::Control(ControlWord::Line))))
+        {
+            return Err(Error::Refused(super::Refusal::new(
+                super::RefusalKind::UnsupportedProperty,
+                "text",
+                "the paragraph text crosses an inline object, set the runs on each side separately",
+            )));
+        }
         if visible {
             placements.push(Placement {
                 offset: span.start,
@@ -2275,7 +2285,9 @@ fn plan_segment_text(
         }
         previous = Some((index, span));
     }
-    placements.extend(last_par);
+    if !trailing_object {
+        placements.extend(last_par);
+    }
     if placements.is_empty() {
         return Err(Error::unsupported_source(
             "the paragraph has no visible text or paragraph mark to replace",

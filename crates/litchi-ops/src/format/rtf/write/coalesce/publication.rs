@@ -183,8 +183,13 @@ pub(super) fn locate_failure(
         )
     {
         let failed = items.iter().find(|item| item.plan.changed).unwrap_or(first);
-        return super::super::scripts::named_refusal(failed.property_key.as_deref(), error)
-            .with_item(failed.index);
+        let key = if matches!(failed.plan.family, Family::Paragraph) && failed.plan.text.is_some() {
+            (error.code() == Code::UnsupportedProperty)
+                .then(|| failed.property_key.as_deref().unwrap_or("text"))
+        } else {
+            failed.property_key.as_deref()
+        };
+        return super::super::scripts::named_refusal(key, error).with_item(failed.index);
     }
     let middle = items.len() / 2;
     match replay(base, &items[..middle], limits) {

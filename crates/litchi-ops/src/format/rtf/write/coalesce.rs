@@ -598,6 +598,10 @@ impl Run {
             .saturating_add(plan.native_operations);
         let property_key = if matches!(plan.family, Family::Appearance(_)) {
             props.as_slice().first().map(|(k, _)| Box::from(k.as_str()))
+        } else if matches!(plan.family, Family::Paragraph) && plan.text.is_some() {
+            super::formatting::text_key(props)
+                .filter(|name| *name != "text")
+                .map(Box::from)
         } else if let Target::Run { paragraph, run } = plan.target {
             let active = self
                 .source

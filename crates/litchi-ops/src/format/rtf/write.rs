@@ -799,7 +799,13 @@ fn set_properties(
         edit.patch_body_paragraph_layouts(layouts.as_slice())
             .map_err(Error::from)?;
     }
-    let native = edit.commit().map_err(Error::from)?;
+    let native = edit.commit().map_err(|e| {
+        let error = Error::from(e);
+        if error.code() == Code::UnsupportedProperty && text.is_some() {
+            return scripts::named_refusal(formatting::text_key(&props), error);
+        }
+        error
+    })?;
 
     publish_format(file, native, limits)
 }
