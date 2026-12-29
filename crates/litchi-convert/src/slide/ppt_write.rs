@@ -3,6 +3,7 @@
 //!
 //! Slide masters and layouts are mapped to native master drawings.
 
+mod losses;
 mod placement;
 mod sounds;
 
@@ -23,9 +24,9 @@ use std::collections::HashMap;
 
 use super::model::Preset;
 use super::model::{
-    Align, Anchor, Arrow, ArrowSize, Autofit, Bullet, Color, Dash, Deck, Direction, Fill, Geometry,
-    Line, Link, PathCommand, PlaceholderKind, Run, Shape, ShapeKind, Spacing, Speed, TextBody,
-    TransitionEffect, Xfrm,
+    Align, Anchor, Arrow, ArrowSize, Autofit, Bullet, ClickSite, Color, Dash, Deck, Direction,
+    Fill, Geometry, Line, Link, PathCommand, PlaceholderKind, Run, Shape, ShapeKind, Spacing,
+    Speed, TextBody, TransitionEffect, Xfrm,
 };
 use super::presets;
 use crate::error::{Error, Result};
@@ -46,20 +47,33 @@ pub(crate) fn write(
     let deck = &source.deck;
     let width = i32::try_from(deck.width).unwrap_or(i32::MAX);
     let height = i32::try_from(deck.height).unwrap_or(i32::MAX);
+    let tips = std::mem::take(&mut source.actions.screen_tips);
     let mut writer = Writer {
         deck,
         recorder,
         builder: Builder::with_dimensions(width, height),
         fonts: HashMap::new(),
         pictures: HashMap::new(),
+        next_shape: 0,
+        navigation: &source.actions,
+        output_slide: 0,
+        tips,
         sounds: sounds::Sounds::new(&mut source.media),
     };
+    writer.builder.use_slide_ids_for_hyperlinks();
     let masters = writer.masters()?;
     writer.write(&masters)?;
     let package = writer
         .builder
         .build()
         .map_err(|error| Error::write(FileFormat::Ppt, error))?;
+    if writer.builder.hyperlink_cache_omitted() {
+        writer.recorder.unmapped(
+            Category::Metadata,
+            Location::Document,
+            "Office hyperlink cache",
+        )?;
+    }
     drop(writer.builder);
     finish(package, deck, recorder)
 }
@@ -296,6 +310,10 @@ struct Writer<'d, 'r, 'o> {
     recorder: &'r mut Recorder<'o>,
     builder: Builder,
     fonts: HashMap<String, u16>,
+    next_shape: usize,
+    navigation: &'d super::model::DrawingActions,
+    output_slide: usize,
+    tips: HashMap<ClickSite, String>,
     sounds: sounds::Sounds<'d>,
     pictures: HashMap<usize, Option<litchi_ppt::writer::PictureId>>,
 }
@@ -415,6 +433,7 @@ impl Writer<'_, '_, '_> {
         use litchi_ppt::PlaceholderKind as P;
         for shape in shapes {
             let Some(xfrm) = shape.xfrm.map(|x| space.apply(x)) else {
+                self.missing_links(shape, location)?;
                 if shape.placeholder.is_none() {
                     self.recorder.dropped(
                         Category::MastersLayouts,
@@ -424,6 +443,7 @@ impl Writer<'_, '_, '_> {
                 }
                 continue;
             };
+            self.frame_losses(shape, location, true)?;
             if let ShapeKind::Group { children, child } = &shape.kind {
                 if child.2 <= 0 || child.3 <= 0 {
                     self.recorder.dropped(
@@ -491,6 +511,8 @@ impl Writer<'_, '_, '_> {
                 };
                 options = options.placeholder(kind);
             }
+            self.recorder
+                .converted(Category::Hyperlinks, retained_clicks(&properties));
             out.push((properties, options));
         }
         Ok(())
@@ -550,11 +572,16 @@ impl Writer<'_, '_, '_> {
                 self.recorder.converted(Category::Backgrounds, 1);
             }
             let mut targets = HashMap::new();
-            for (shape_index, shape) in slide.shapes.iter().enumerate() {
-                let location = Location::Shape {
-                    container: ShapeContainer::Slide(index),
-                    index: shape_index,
-                };
+            self.next_shape = 0;
+            self.output_slide = index;
+            let source = self
+                .navigation
+                .source_slides
+                .get(index)
+                .copied()
+                .unwrap_or(index);
+            for shape in &slide.shapes {
+                let location = self.drawing_location(ShapeContainer::Slide(source));
                 let before = self
                     .builder
                     .slide_shape_count(number)
@@ -977,11 +1004,22 @@ impl Writer<'_, '_, '_> {
         space: Space,
         location: Location,
     ) -> Result<()> {
+        let Location::Shape { container, index } = location else {
+            unreachable!("slide drawing has a location")
+        };
+        let site = ClickSite::shape(slide, index as u32);
         let xfrm = shape.xfrm.map(|xfrm| space.apply(xfrm));
+        if xfrm.is_none() {
+            self.missing_links(shape, location)?;
+        } else if !matches!(shape.kind, ShapeKind::Group { .. } | ShapeKind::Table(_)) {
+            self.frame_losses(shape, location, false)?;
+        }
         match &shape.kind {
             ShapeKind::Group { children, child } => {
                 let Some(group) = xfrm else { return Ok(()) };
-                if placement::has_media(children, &self.sounds, slide) {
+                let flatten = placement::has_media(children, &self.sounds, slide);
+                self.frame_losses(shape, location, flatten)?;
+                if flatten {
                     self.recorder
                         .degraded(Category::Shapes, location, Reason::Approximated)?;
                     return self.flatten_media(
@@ -1004,14 +1042,14 @@ impl Writer<'_, '_, '_> {
                         i32::try_from(child.3.max(1)).unwrap_or(i32::MAX),
                     )
                     .map_err(write_error)?;
+                if let Some(frame) = self.group_frame(shape, site) {
+                    self.builder.set_group_frame(frame).map_err(write_error)?;
+                }
                 for child_shape in children {
-                    self.shape(slide, child_shape, Space::IDENTITY, location)?;
+                    let child_location = self.drawing_location(container);
+                    self.shape(slide, child_shape, Space::IDENTITY, child_location)?;
                 }
                 self.builder.end_group(slide).map_err(write_error)?;
-                if group.rotation != 0 || group.flip_h || group.flip_v {
-                    self.recorder
-                        .degraded(Category::Shapes, location, Reason::Approximated)?;
-                }
                 return Ok(());
             },
             ShapeKind::Chart(spec) => return self.chart(slide, xfrm, spec, location),
@@ -1020,9 +1058,10 @@ impl Writer<'_, '_, '_> {
                 let rows = table.rows.len();
                 let columns = table.columns.len();
                 if rows == 0 || columns == 0 {
-                    return Ok(());
+                    return self.missing_links(shape, location);
                 }
                 let Ok(mut converted) = PptTable::new(rows, columns) else {
+                    self.missing_links(shape, location)?;
                     self.recorder.dropped(
                         Category::Tables,
                         location,
@@ -1034,16 +1073,29 @@ impl Writer<'_, '_, '_> {
                     )?;
                     return Ok(());
                 };
+                self.frame_losses(shape, location, false)?;
+                if let Some(frame) = self.group_frame(shape, site) {
+                    converted.set_frame(frame);
+                }
                 for (column, width) in table.columns.iter().enumerate() {
                     let _ = converted.set_column_width(column, emu_to_points(*width).max(1));
                 }
                 let mut lossy = false;
                 for (row, (height, cells)) in table.rows.iter().enumerate() {
                     let _ = converted.set_row_height(row, emu_to_points(*height).max(1));
-                    for (column, cell) in cells.iter().enumerate().take(columns) {
-                        if cell.grid_span == 0 || cell.row_span == 0 {
+                    for (column, cell) in cells.iter().enumerate() {
+                        if !converted.has_cell(row, column)
+                            || cell.grid_span == 0
+                            || cell.row_span == 0
+                        {
+                            self.missing_text(
+                                &cell.text,
+                                location,
+                                "omitted table cell hyperlink",
+                            )?;
                             continue;
                         }
+                        self.cell_losses(cell, location)?;
                         if (cell.grid_span > 1 || cell.row_span > 1)
                             && converted
                                 .merge_cells(
@@ -1057,13 +1109,24 @@ impl Writer<'_, '_, '_> {
                             lossy = true;
                         }
                         if !cell.text.is_empty() {
+                            let actions = self.text_links(
+                                &cell.text,
+                                location,
+                                ClickSite {
+                                    cell: Some((row, column)),
+                                    ..site
+                                },
+                            )?;
+                            let count = actions.len() as u64;
                             converted
-                                .set_cell_paragraphs(
+                                .set_cell_content(
                                     row,
                                     column,
                                     self.paragraphs(&cell.text, location, TextOwner::TableCell)?,
+                                    actions,
                                 )
                                 .map_err(write_error)?;
+                            self.recorder.converted(Category::Hyperlinks, count);
                         }
                         if let Some(Fill::Solid { color, alpha }) = cell.fill.as_ref() {
                             if *alpha > 0 {
@@ -1073,11 +1136,6 @@ impl Writer<'_, '_, '_> {
                                     shape_color(*color).to_rgbx(),
                                 );
                             }
-                            if *alpha != 100_000 {
-                                lossy = true;
-                            }
-                        } else if !matches!(cell.fill, None | Some(Fill::None | Fill::Inherit)) {
-                            lossy = true;
                         }
                         for (index, border) in cell.borders.iter().enumerate() {
                             let Some(Line::Solid { color, width, .. }) = border else {
@@ -1171,19 +1229,16 @@ impl Writer<'_, '_, '_> {
                         Some(image) => self.picture(image.0, location)?,
                         None => None,
                     };
-                    if let Some(link) = &shape.click {
-                        // The PPT frame needs the media action to play on click.
-                        self.recorder.unmapped(
-                            Category::Media,
-                            location,
-                            &format!("{name} (click action {link:?})"),
-                        )?;
-                    }
                     self.sounds.frame(
                         index,
                         sounds::Frame {
                             slide,
                             rect: frame,
+                            name_location: shape
+                                .name
+                                .as_ref()
+                                .is_some_and(|s| !s.is_empty())
+                                .then_some(location),
                             hidden: shape.hidden,
                             position: self.builder.media_position(slide).map_err(write_error)?,
                             preview,
@@ -1234,27 +1289,12 @@ impl Writer<'_, '_, '_> {
             }
             return Ok(());
         };
-        if matches!(shape.kind, ShapeKind::Shape { text_box: true })
-            && let Some(body) = &shape.text
-        {
-            let paragraphs = self.paragraphs(body, location, TextOwner::Shape)?;
-            self.builder
-                .add_rich_textbox(
-                    slide,
-                    emu_to_points(xfrm.x),
-                    emu_to_points(xfrm.y),
-                    emu_to_points(xfrm.cx).max(1),
-                    emu_to_points(xfrm.cy).max(1),
-                    paragraphs,
-                )
-                .map_err(write_error)?;
-            self.recorder.converted(Category::Shapes, 1);
-            return Ok(());
-        }
         if let Some((properties, options)) = self.drawing_shape(shape, xfrm, location)? {
+            let retained = retained_clicks(&properties);
             self.builder
                 .add_shape_with(slide, properties, options)
                 .map_err(write_error)?;
+            self.recorder.converted(Category::Hyperlinks, retained);
             self.recorder.converted(Category::Shapes, 1);
         }
         Ok(())
@@ -1295,11 +1335,33 @@ impl Writer<'_, '_, '_> {
             flip_v: xfrm.flip_v,
             ..ShapeProperties::default()
         };
+        // The rich-text box builder rounds the origin and size independently
+        // in points, before the two edges are encoded in master units.
+        if matches!(shape.kind, ShapeKind::Shape { text_box: true })
+            && shape.text.is_some()
+            && matches!(
+                location,
+                Location::Shape {
+                    container: ShapeContainer::Slide(_),
+                    ..
+                }
+            )
+        {
+            use litchi_core::unit::pt_to_emu_i32;
+            properties.x = pt_to_emu_i32(emu_to_points(xfrm.x));
+            properties.y = pt_to_emu_i32(emu_to_points(xfrm.y));
+            properties.width = pt_to_emu_i32(emu_to_points(xfrm.cx).max(1));
+            properties.height = pt_to_emu_i32(emu_to_points(xfrm.cy).max(1));
+        }
         let mut options = ShapeOptions::new();
+        options.name.clone_from(&shape.name);
+        options.description.clone_from(&shape.description);
+        options.hidden = shape.hidden;
         let linear;
         match &shape.kind {
             ShapeKind::Picture { image, crop } => {
                 let Some(id) = self.picture(image.0, location)? else {
+                    self.missing_links(shape, location)?;
                     return Ok(None);
                 };
                 properties.shape_type = ShapeType::Picture;
@@ -1339,38 +1401,30 @@ impl Writer<'_, '_, '_> {
                 options = options.placeholder(kind);
             }
         }
+        let site = match location {
+            Location::Shape {
+                container: ShapeContainer::Slide(_),
+                index,
+            } => ClickSite::shape(self.output_slide, index as u32),
+            _ => ClickSite::shape(usize::MAX, shape.id),
+        };
         if let Some(body) = &shape.text {
+            self.layout_losses(body, location)?;
             if !body.paragraphs.is_empty() && !body.is_empty() {
                 properties.paragraphs = Some(self.paragraphs(body, location, TextOwner::Shape)?);
-                properties.text_interactions = self.text_links(body, location)?;
+                properties.text_interactions = self.text_links(body, location, site)?;
             }
             options = options.text_layout(text_layout(body));
         }
         if let Some(link) = &shape.click {
-            let hyperlink = match link {
-                Link::Url(url) => Some(Hyperlink::url(url.clone())),
-                Link::Slide(index) => Some(Hyperlink::slide(u32::try_from(index + 1).unwrap_or(1))),
-                Link::NextSlide => Some(Hyperlink::next_slide()),
-                Link::PreviousSlide => Some(Hyperlink::prev_slide()),
-                Link::FirstSlide => Some(Hyperlink {
-                    target: HyperlinkTarget::FirstSlide,
-                    ..Hyperlink::next_slide()
-                }),
-                Link::LastSlide => Some(Hyperlink {
-                    target: HyperlinkTarget::LastSlide,
-                    ..Hyperlink::next_slide()
-                }),
-                Link::EndShow => None,
-            };
-            match hyperlink {
-                Some(hyperlink) => {
-                    properties.hyperlink_id = Some(self.builder.add_hyperlink(hyperlink));
-                    self.recorder.converted(Category::Hyperlinks, 1);
-                },
-                None => {
-                    self.recorder
-                        .dropped(Category::Actions, location, Reason::NotYetSupported)?
-                },
+            if let Some(click) = self.interaction(link, site) {
+                properties.interactions.push(click);
+            } else {
+                self.recorder.unmapped(
+                    Category::Hyperlinks,
+                    location,
+                    &format!("missing shape click target {link:?}"),
+                )?;
             }
         }
         if properties.freeform_geometry.is_some() && properties.validate().is_err() {
@@ -1496,6 +1550,10 @@ impl Writer<'_, '_, '_> {
             Fill::None | Fill::Inherit => FillStyle::none(),
             Fill::Solid { color, alpha } => {
                 let style = FillStyle::solid(shape_color(*color));
+                if alpha % 1000 != 0 {
+                    self.recorder
+                        .unmapped(category, location, "fractional fill transparency")?;
+                }
                 if *alpha < 100_000 {
                     style.with_opacity(u8::try_from(alpha / 1000).unwrap_or(100))
                 } else {
@@ -1507,9 +1565,12 @@ impl Writer<'_, '_, '_> {
                     .first()
                     .map_or(Color::Rgb(RGBColor::new(0xFF, 0xFF, 0xFF)), |stop| stop.1);
                 let last = stops.last().map_or(first, |stop| stop.1);
-                if stops.len() > 2 {
+                if stops.len() > 2
+                    || stops.first().is_some_and(|s| s.0 != 0)
+                    || stops.last().is_some_and(|s| s.0 != 100_000)
+                {
                     self.recorder
-                        .degraded(category, location, Reason::Approximated)?;
+                        .unmapped(category, location, "gradient stop positions")?;
                 }
                 let degrees = (360 - (angle / 60000).rem_euclid(360)).rem_euclid(360);
                 FillStyle::gradient(
@@ -1699,70 +1760,131 @@ impl Writer<'_, '_, '_> {
         &mut self,
         body: &TextBody,
         location: Location,
+        site: ClickSite,
     ) -> Result<Vec<litchi_ppt::TextInteraction>> {
         let mut interactions = Vec::new();
+        if !losses::linked(body) {
+            return Ok(interactions);
+        }
+        let limits = litchi_ppt::TextInteractionLimits::default();
+        let oversized = body
+            .paragraphs
+            .iter()
+            .flat_map(|p| &p.runs)
+            .map(|r| r.text.len().max(1))
+            .sum::<usize>()
+            .saturating_add(body.paragraphs.len())
+            > limits.max_text_units as usize
+            && body.text().encode_utf16().count() > limits.max_text_units as usize;
         let mut offset = 0u32;
         for (index, paragraph) in body.paragraphs.iter().enumerate() {
-            if index > 0 {
-                offset += 1;
-            }
-            for run in &paragraph.runs {
-                let length = if run.line_break {
+            offset = offset.saturating_add(u32::from(index > 0));
+            for (run_index, run) in paragraph.runs.iter().enumerate() {
+                let start = offset;
+                offset = offset.saturating_add(if run.line_break {
                     1
                 } else {
                     u32::try_from(run.text.encode_utf16().count()).unwrap_or(u32::MAX)
-                };
+                });
                 if let Some(link) = &run.props.link {
-                    let interaction = self
-                        .hyperlink(link)
-                        .and_then(|id| self.builder.hyperlink_interaction(id));
-                    let range = litchi_ppt::TextRange::new(offset, offset.saturating_add(length));
-                    match (interaction, range) {
-                        (Some(interaction), Ok(range)) => {
-                            match litchi_ppt::TextInteraction::new(range, interaction) {
-                                Ok(value) => {
-                                    interactions.push(value);
-                                    self.recorder.converted(Category::Hyperlinks, 1);
-                                },
-                                Err(_) => self.recorder.dropped(
-                                    Category::Hyperlinks,
-                                    location,
-                                    Reason::NotRepresentable,
-                                )?,
-                            }
-                        },
-                        _ => self.recorder.dropped(
+                    if !oversized
+                        && interactions.len() < limits.max_interactions
+                        && let Ok(range) = litchi_ppt::TextRange::new(start, offset)
+                        && let Some(click) = self.interaction(
+                            link,
+                            ClickSite {
+                                run: Some((index, run_index)),
+                                ..site
+                            },
+                        )
+                        && let Ok(action) = litchi_ppt::TextInteraction::new(range, click)
+                    {
+                        interactions.push(action);
+                    } else {
+                        self.recorder.unmapped(
                             Category::Hyperlinks,
                             location,
-                            Reason::NotRepresentable,
-                        )?,
+                            &format!("text hyperlink range {link:?}"),
+                        )?;
                     }
                 }
-                offset = offset.saturating_add(length);
             }
         }
         Ok(interactions)
     }
 
-    /// Registers the hyperlink a link needs; `None` for an action the
-    /// builder's hyperlinks cannot name.
-    fn hyperlink(&mut self, link: &Link) -> Option<u32> {
-        let hyperlink = match link {
-            Link::Url(url) => Hyperlink::url(url.clone()),
-            Link::Slide(index) => Hyperlink::slide(u32::try_from(index + 1).unwrap_or(1)),
-            Link::NextSlide => Hyperlink::next_slide(),
-            Link::PreviousSlide => Hyperlink::prev_slide(),
-            Link::FirstSlide => Hyperlink {
-                target: HyperlinkTarget::FirstSlide,
-                ..Hyperlink::next_slide()
-            },
-            Link::LastSlide => Hyperlink {
-                target: HyperlinkTarget::LastSlide,
-                ..Hyperlink::next_slide()
-            },
-            Link::EndShow => return None,
+    fn group_frame(
+        &mut self,
+        shape: &Shape,
+        site: ClickSite,
+    ) -> Option<litchi_ppt::writer::shape_options::GroupFrame> {
+        if !shape.hidden
+            && shape.click.is_none()
+            && shape.name.as_deref().is_none_or(str::is_empty)
+            && shape.description.as_deref().is_none_or(str::is_empty)
+        {
+            return None;
+        }
+        let mut frame = litchi_ppt::writer::shape_options::GroupFrame::default();
+        frame.name.clone_from(&shape.name);
+        frame.description.clone_from(&shape.description);
+        frame.hidden = shape.hidden;
+        frame.click = shape
+            .click
+            .as_ref()
+            .and_then(|link| self.interaction(link, site));
+        Some(frame)
+    }
+
+    fn interaction(&mut self, link: &Link, site: ClickSite) -> Option<litchi_ppt::Interaction> {
+        use litchi_ppt::{
+            Interaction, InteractionAction, InteractionJump, InteractionLinkTarget,
+            InteractionTrigger,
         };
-        Some(self.builder.add_hyperlink(hyperlink))
+        let tip = self.tips.remove(&site);
+        // PowerPoint uses just the jump atom for history and end-show
+        // actions. A tip needs a definition to hold its extension.
+        if tip.is_none() && matches!(link, Link::LastSlideViewed | Link::EndShow) {
+            let mut click = Interaction::new(
+                InteractionTrigger::Click,
+                InteractionAction::Jump,
+                InteractionLinkTarget::Nil,
+            );
+            click.jump = if *link == Link::LastSlideViewed {
+                InteractionJump::LastSlideViewed
+            } else {
+                InteractionJump::EndShow
+            };
+            return Some(click);
+        }
+        let target = match link {
+            Link::Url(url) => HyperlinkTarget::Url(url.clone()),
+            Link::Slide(index) => {
+                self.deck.slides.get(*index)?;
+                HyperlinkTarget::Slide(u32::try_from(index.checked_add(1)?).ok()?)
+            },
+            Link::CustomShow(index) => {
+                let show = self.deck.custom_shows.get(*index)?;
+                if show.slides.is_empty() {
+                    return None;
+                }
+                HyperlinkTarget::CustomShow(show.name.clone())
+            },
+            Link::NextSlide => HyperlinkTarget::NextSlide,
+            Link::PreviousSlide => HyperlinkTarget::PrevSlide,
+            Link::FirstSlide => HyperlinkTarget::FirstSlide,
+            Link::LastSlide => HyperlinkTarget::LastSlide,
+            Link::LastSlideViewed => HyperlinkTarget::LastSlideViewed,
+            Link::EndShow => HyperlinkTarget::EndShow,
+        };
+        let id = self.builder.add_hyperlink_with_tip(
+            Hyperlink {
+                target,
+                ..Hyperlink::next_slide()
+            },
+            tip,
+        );
+        self.builder.hyperlink_interaction(id)
     }
 
     fn run(&mut self, run: &Run, lossy: &mut bool, owner: TextOwner) -> PptTextRun {
@@ -1825,12 +1947,16 @@ impl Writer<'_, '_, '_> {
     }
 }
 
+fn retained_clicks(properties: &ShapeProperties) -> u64 {
+    (properties.text_interactions.len() + properties.interactions.len()) as u64
+}
+
 fn clamp32(value: i64) -> i32 {
     i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
 }
 
 fn emu_to_points(value: i64) -> i32 {
-    clamp32((value + 6350).div_euclid(12_700))
+    clamp32(value.saturating_add(6350).div_euclid(12_700))
 }
 
 fn bmp_to_dib(bytes: &[u8]) -> Option<Vec<u8>> {

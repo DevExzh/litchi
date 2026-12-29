@@ -14,6 +14,7 @@ pub(super) enum Loss {
     Name,
     Formatting,
     Links,
+    ScreenTips,
     Appearance,
     Background,
     Design,
@@ -24,7 +25,7 @@ pub(super) enum Loss {
 }
 
 /// In the order of [`Loss`].
-static MESSAGES: [&str; 15] = [
+static MESSAGES: [&str; 16] = [
     "PPT dump leaves out pictures, tables, charts, groups, further placeholders and shapes that cannot be added",
     "PPT dump leaves out properties of shapes and connectors that cannot be set",
     "PPT dump leaves out connections of connectors to drawings that it leaves out",
@@ -33,6 +34,7 @@ static MESSAGES: [&str; 15] = [
     "PPT dump leaves out names of slides, and names and descriptions of placeholders, that cannot be set",
     "PPT dump leaves out paragraph formats, text languages and character formats that vary within a placeholder or shape",
     "PPT dump leaves out text hyperlinks and shape actions that cannot be set",
+    "PPT dump leaves out screen tips on slide-show jumps",
     "PPT dump leaves out fills, lines, margins, rotations and the stacking order of placeholders",
     "PPT dump leaves out picture backgrounds",
     "PPT dump leaves out slide masters with their fonts, colors and objects. A replay uses the master of a new presentation",
