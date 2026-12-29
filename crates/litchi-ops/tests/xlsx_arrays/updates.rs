@@ -399,3 +399,50 @@ fn refreshing_a_scalar_cache_keeps_unrelated_array_results() {
     );
     assert_eq!(prop(result.file(), "cachedValue").as_deref(), Some("13"));
 }
+
+#[test]
+fn shifting_a_whole_array_never_clears_the_cell_that_takes_its_place() {
+    let file = create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1/A3:A4", props! {Key::wire("value")=>3})
+        .unwrap()
+        .set(
+            "/Sheet1/B3:B4",
+            props! {Key::wire("arrayformula")=>"A3:A4*2"},
+        )
+        .unwrap()
+        .set("/Sheet1/B5", props! {Key::wire("value")=>"keep"})
+        .unwrap();
+    let mut shift = BatchItem::new("remove");
+    shift.path = Some("/Sheet1/A1:B1".into());
+    shift.props = Some(Props::new().with(Key::wire("shift"), "up"));
+    let after = file.apply(shift).unwrap();
+    assert_eq!(
+        after
+            .file()
+            .get("/Sheet1/B4")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("keep")
+    );
+    let node = after.file().get("/Sheet1/B2").unwrap();
+    assert!(
+        node.view()
+            .format()
+            .unwrap()
+            .any(|f| f.key() == "arrayref" && f.value().to_string() == "B2:B3")
+    );
+    assert_eq!(
+        after
+            .patch()
+            .inverse()
+            .apply(after.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+}

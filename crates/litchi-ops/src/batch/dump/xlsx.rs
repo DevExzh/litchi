@@ -12,7 +12,9 @@ mod history_tests;
 mod omitted;
 mod order;
 mod plan;
+mod reports;
 mod rows;
+pub(super) use reports::{Room, keep_merges, keep_reports};
 
 use omitted::Omissions;
 use omitted::{fallback, place};
@@ -552,47 +554,17 @@ impl Sheets {
         create
     }
 
-    /// Leave out the merged ranges that the added pivots make themselves.
-    #[cold]
-    fn omit_pivot_merges(&mut self, pivots: &[(usize, litchi_xlsx::Rect)]) {
-        self.items.retain_mut(|item| {
-            let Some(list) = item.props.get(Key::wire("merge")) else {
-                return true;
-            };
-            let areas = list.as_text().unwrap_or_default().split(',');
-            let rest: Vec<_> = areas
-                .filter(|area| {
-                    let area = litchi_xlsx::Rect::from_a1(area);
-                    !area.is_ok_and(|area| {
-                        let mut pivots = pivots.iter();
-                        pivots
-                            .any(|(sheet, all)| *sheet == item.index && all.contains(area.start()))
-                    })
-                })
-                .collect();
-            let rest = rest.join(",");
-            let keep = !rest.is_empty();
-            item.props = Props::new().with(Key::wire("merge"), rest);
-            keep
-        });
-    }
-
-    /// Add the optional commands to those of the grid, in the order that a
-    /// replay needs, as far as it takes them. `pivots` are the areas of the
-    /// pivots that `out` adds.
+    /// Settle the grid and its native additions before considering reports.
     #[inline(never)]
     pub(super) fn finish(
         mut self,
         out: &mut Out,
         book: &crate::format::xlsx::Node<'_>,
-        pivots: &[(usize, litchi_xlsx::Rect)],
+        controls: bool,
         tables: super::xlsx_tables::Tables,
         bars: super::data_bars::Bars,
         project: &dyn Fn() -> Option<Out>,
-    ) {
-        if !pivots.is_empty() {
-            self.omit_pivot_merges(pivots);
-        }
+    ) -> Option<Room> {
         // An extra edit per sheet would retain the growing workbook twice
         // more. Only split the page keys off when even the sheet creations
         // and grid alone approach the limit and need an optional fallback.
@@ -697,14 +669,47 @@ impl Sheets {
         let rows = labels.len() - (out.items.len() - required);
         if out.xlsx_core {
             core::project(&mut self, out, book, required, rows, &labels);
-            return;
+            return None;
         }
         let crowded = out.items.len() > SemanticLimits::default().max_operations();
         let mut tags = order::arrange(&mut out.items, required, rows, &labels, false);
+        let mut room = None;
         let modes = if crowded {
             None
         } else {
-            history::estimate(&out.items).check(out)
+            let mut bound = history::estimate(&out.items);
+            if controls
+                && !compact
+                && !bound.publication
+                && out.items.len() <= 8192
+                && !bound.fits()
+            {
+                // A new style per cell can exceed the history by orders
+                // of magnitude. Keep the grid intact if blocks do not fit.
+                let mut short = Out::new(out.format);
+                short.items = out.items.clone();
+                blocks::pack(&mut short);
+                let packed = history::estimate(&short.items);
+                if packed.fits() {
+                    out.items = short.items;
+                    bound = packed;
+                }
+            }
+            let modes = bound.check(out);
+            // A conservative bound can miss a grid accepted in both modes.
+            // Keep the trial result and price the additions in the full batch.
+            if controls && !compact && modes == Some(trial::Modes::Both) {
+                room = Some(Room {
+                    book: bound.endpoint,
+                    free: if bound.fits() {
+                        SemanticLimits::default().max_snapshot_bytes()
+                            - bound.atomic.max(bound.best)
+                    } else {
+                        0
+                    },
+                });
+            }
+            modes
         };
         if modes != Some(trial::Modes::Both) {
             let mut referenced_tables = std::collections::HashSet::new();
@@ -727,7 +732,7 @@ impl Sheets {
                     if trial::accepts(out.format, &out.items) {
                         self.skipped.emit(out);
                         book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
-                        return;
+                        return None;
                     }
                 }
                 blocks::separate_styles(out, &mut tags, &mut labels);
@@ -743,6 +748,7 @@ impl Sheets {
         }
         self.skipped.emit(out);
         book.dump_name_gaps(&out.items, &self.unnamed, &mut out.warnings);
+        room
     }
 
     /// Observe the item limit for the commands that the grid needs. Row

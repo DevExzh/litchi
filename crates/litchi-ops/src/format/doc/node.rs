@@ -850,6 +850,9 @@ impl<'a> NodeProps<'a> {
             Self::Note(number, note, doc) => match index {
                 2..=6 => run::uniform(&note.paragraphs, doc, index - 2),
                 1 => i64::try_from(number).ok().map(Value::Int),
+                16 => doc
+                    .reference_deleted(note.reference_position)
+                    .then_some(Value::Bool(true)),
                 _ => None,
             },
             Self::Comment { comment, doc } => match index {

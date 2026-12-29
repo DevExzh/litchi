@@ -5,6 +5,8 @@ pub(super) use read::replayable;
 mod rebuild;
 mod remove;
 pub(super) use remove::recalculate;
+mod slicer;
+pub(crate) use slicer::positions;
 mod tree;
 mod uses;
 

@@ -41,7 +41,7 @@ pub const SLICER_CACHE_CONTENT_TYPE: &str = "application/vnd.ms-excel.slicerCach
 pub const SLICER_CACHE_RELATIONSHIP_TYPE: &str =
     "http://schemas.microsoft.com/office/2007/relationships/slicerCache";
 
-const X14: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+pub(crate) const X14: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
 const XR10: &str = "http://schemas.microsoft.com/office/spreadsheetml/2016/revision10";
 const MAX_PART_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PIVOT_TABLES: usize = 65_536;

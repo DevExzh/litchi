@@ -2448,8 +2448,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if sorted {
             sorts::check_limit(out);
         }
-        let recreated = pivots.emit(out, file);
-        extras.finish(out, workbook, &recreated, tables, bars, &|| {
+        // A workbook without slicers uses the original grid replay.
+        // Controls follow the complete worksheet plan and its charts.
+        extras.omit_pivot_merges(&pivots.ordinary(out, file));
+        let room = extras.finish(out, workbook, pivots.has_controls(), tables, bars, &|| {
             let mut core = Out::new(format);
             core.xlsx_core = true;
             core.items.push(meta());
@@ -2458,6 +2460,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         });
         if !out.xlsx_core {
             std::mem::take(&mut out.charts).emit(out, 0);
+            pivots.emit(out, file, room);
         }
         if !out.arrays.is_empty() {
             xlsx::arrays::finish(out, file);

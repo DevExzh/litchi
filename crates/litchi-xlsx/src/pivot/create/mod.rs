@@ -16,17 +16,31 @@ use source::Source;
 
 #[cold]
 #[inline(never)]
-fn bad(key: &'static str, reason: &'static str) -> Error {
+pub(super) fn bad(key: &'static str, reason: &'static str) -> Error {
     Error::refused(RefusalKind::InvalidValue, key, reason)
 }
 
 #[cold]
 #[inline(never)]
-fn unsupported(key: &'static str, reason: &'static str) -> Error {
+pub(super) fn unsupported(key: &'static str, reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedProperty, key, reason)
 }
 
 impl Package {
+    /// Read the worksheet cache that would be used by a pivot add.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the destination or source cannot be resolved.
+    #[doc(hidden)]
+    pub fn pivot_source(&self, sheet: usize, request: &Create) -> Result<Source> {
+        let book = self.workbook_ref();
+        let target = book
+            .sheet(sheet)?
+            .ok_or_else(|| bad("position", "missing destination sheet"))?;
+        source::read(book, &target, request.source.trim(), &request.values)
+    }
+
     /// Create a pivot on a zero-based worksheet and return its commit and
     /// zero-based index in the worksheet's pivot collection.
     ///

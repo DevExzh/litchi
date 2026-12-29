@@ -114,6 +114,7 @@ impl Pptx {
                         step.name(),
                         "shape"
                             | "connector"
+                            | "ole"
                             | "picture"
                             | "table"
                             | "chart"
@@ -259,8 +260,17 @@ impl Pptx {
         if crate::format::chart::series_kind(node.kind_name()) {
             return self.add_series(parent, node, limits);
         }
+        if super::zoom::kind(node.kind_name()) {
+            return self.add_zoom(parent, node, limits);
+        }
         if super::animation::kind(node.kind_name()) {
             return self.add_animation(parent, node, limits);
+        }
+        if ["ole", "embed", "object", "oleobject"]
+            .iter()
+            .any(|k| node.kind_name().eq_ignore_ascii_case(k))
+        {
+            return self.add_ole(parent, &node, limits);
         }
         if !ADDABLE
             .iter()
@@ -271,7 +281,7 @@ impl Pptx {
                 "this element kind cannot be added to a PPTX presentation yet",
             )
             .with_suggestion(
-                "addable: slide, shape (textbox), group, animation, connector, picture, chart, equation, table (and its rows and columns), smartart (and its nodes), hyperlink, media, comment, modernComment, placeholder, notes, paragraph and run; capabilities() lists the gaps",
+                "addable: slide, shape (textbox), group, animation, connector, picture, ole, chart, equation, table (and its rows and columns), smartart (and its nodes), hyperlink, media, comment, modernComment, placeholder, notes, paragraph and run; capabilities() lists the gaps",
             ));
         }
         if ["connector", "connection"]

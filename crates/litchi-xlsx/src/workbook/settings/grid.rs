@@ -5,10 +5,15 @@ use crate::part_edit::{Staged, exclusively_owned};
 use crate::{EditOptions, Package, Result, raw};
 use litchi_sheet::{COLUMNS, ROWS, Rect};
 
+mod band;
 mod body;
 mod deletions;
+mod groups;
+mod links;
 mod markup;
+mod pivots;
 mod references;
+mod related;
 mod rules;
 #[cfg(test)]
 mod tests;
@@ -38,11 +43,22 @@ pub enum Change<'a> {
     DeleteLines { rows: bool, positions: &'a [u32] },
     /// Delete a rectangle and move its neighbors up or left within its band.
     Cells { area: Rect, up: bool },
+    /// Delete individual lines within one band at their then-current positions.
+    /// Requires a stored cell that moves on every cut. Use individual cell
+    /// deletions for shifts that need intermediate rule or object updates.
+    DeleteBand {
+        area: Rect,
+        up: bool,
+        positions: &'a [u32],
+    },
 }
 
 #[derive(Clone, Copy)]
 struct Shift<'a> {
+    context: Option<&'a markup::Context<'a>>,
     live: &'a [u32],
+    band: Option<Rect>,
+    cuts: &'a [deletions::Cut],
     first_cut: u32,
     at: u32,
     count: u32,
@@ -51,6 +67,19 @@ struct Shift<'a> {
 }
 
 impl Shift<'_> {
+    #[cold]
+    fn dependency(self, part: &litchi_opc::PackURI, error: crate::Error) -> crate::Error {
+        if self.band.is_some()
+            && let crate::Error::Refused(refusal) = &error
+        {
+            return crate::Error::GridDependency {
+                part: part.to_string(),
+                reason: refusal.reason(),
+            };
+        }
+        error
+    }
+
     fn limit(self) -> u32 {
         if self.rows { ROWS } else { COLUMNS }
     }
@@ -86,7 +115,15 @@ impl Package {
         change: Change<'_>,
         options: EditOptions,
     ) -> Result<crate::opc::Commit> {
+        let book = self.workbook_ref();
+        let sheets = &book.inner.sheets;
+        let tab = sheets.get(sheet).ok_or_else(invalid)?;
+        if matches!(change, Change::DeleteBand { .. }) {
+            deletions::check_metadata(self.opc().get_part(&tab.part_uri)?.blob())
+                .map_err(unsupported)?;
+        }
         let mut live = Vec::new();
+        let mut cuts = Vec::new();
         let (rows, at, count, insert) = match change {
             Change::Rows(at, lines) => {
                 let mut minimum_bytes = 0usize;
@@ -106,9 +143,18 @@ impl Package {
             },
             Change::Column(at, ..) => (false, at, 1, true),
             Change::Delete { rows, start, count } => (rows, start, count, false),
-            Change::DeleteLines { rows, positions } => {
-                live = deletions::plan(positions, if rows { ROWS } else { COLUMNS })
-                    .map_err(unsupported)?;
+            Change::DeleteLines { rows, positions }
+            | Change::DeleteBand {
+                up: rows,
+                positions,
+                ..
+            } => {
+                live = deletions::plan(
+                    positions,
+                    if rows { ROWS } else { COLUMNS },
+                    matches!(change, Change::DeleteBand { .. }).then_some(&mut cuts),
+                )
+                .map_err(unsupported)?;
                 (
                     rows,
                     *positions.iter().min().ok_or_else(invalid)?,
@@ -124,10 +170,36 @@ impl Package {
                 }
             },
         };
+        let change = match change {
+            Change::Cells { area, .. }
+                if (rows && area.columns() == COLUMNS) || (!rows && area.rows() == ROWS) =>
+            {
+                Change::Delete {
+                    rows,
+                    start: at,
+                    count,
+                }
+            },
+            other => other,
+        };
+        let band = match change {
+            Change::Cells { area, .. } | Change::DeleteBand { area, .. } => Some(area),
+            _ => None,
+        };
+        let context = band.map(|_| markup::Context {
+            book,
+            index: sheet,
+            catalog: sheets.iter().map(|s| s.name.as_str()).collect(),
+        });
         let shift = Shift {
+            context: context.as_ref(),
+            band,
+            cuts: &cuts,
             live: &live,
             first_cut: match change {
-                Change::DeleteLines { positions, .. } => positions[0],
+                Change::DeleteLines { positions, .. } | Change::DeleteBand { positions, .. } => {
+                    positions[0]
+                },
                 _ => at,
             },
             rows,
@@ -140,17 +212,31 @@ impl Package {
         }
         let mut staged = Staged::new_with_options(self, "edit_grid", options)?;
         let main = guard::owner(self.opc())?;
-        let book = self.workbook_ref();
-        let sheets = &book.inner.sheets;
-        let tab = sheets.get(sheet).ok_or_else(invalid)?;
         let name = &tab.name;
         let owner = &tab.part_uri;
-        if !exclusively_owned(self.opc(), [owner])? {
+        let mut parts = std::collections::HashMap::new();
+        if band.is_some() {
+            parts.insert(owner.as_str().to_ascii_lowercase(), false);
+        } else if !exclusively_owned(self.opc(), [owner])? {
             return Err(unsupported("shared worksheet ownership"));
         }
         for rel in self.opc().get_part(owner)?.rels().iter() {
             match rel.reltype().rsplit('/').next().unwrap_or_default() {
                 "hyperlink" | "printerSettings" => {},
+                "pivotTable" if band.is_some() => {
+                    let part = self.opc().get_part(&rel.target_partname()?)?;
+                    shift
+                        .pivot_location(part.blob())
+                        .map_err(|e| shift.dependency(part.partname(), e))?;
+                },
+                "table" | "comments" | "vmlDrawing" | "drawing" | "ctrlProp"
+                    if band.is_some() && live.is_empty() =>
+                {
+                    let key = rel.target_partname()?.as_str().to_ascii_lowercase();
+                    if parts.insert(key, false).is_some() {
+                        return Err(unsupported("duplicate worksheet relationship"));
+                    }
+                },
                 "table" => return Err(unsupported("cannot shift a worksheet table")),
                 "comments" | "vmlDrawing" => {
                     return Err(unsupported("cannot shift comments or VML anchors"));
@@ -169,11 +255,23 @@ impl Package {
                 },
             }
         }
-        let whole = !matches!(change, Change::Cells { .. });
-        if whole {
-            markup::check_parts(self.opc(), sheets, sheet, shift)?;
-        }
-        let mut changed = false;
+        markup::check_parts(self.opc(), sheets, sheet, shift, &parts)?;
+        let mut changed =
+            band.is_some() && shift.related(self, &mut staged, owner, name, &mut parts)?;
+        // Remove stale results at their source coordinates. The shift may
+        // move the whole array and put unrelated cells in its old place.
+        let invalidated = if let Some(area) = band {
+            let (top, left) = (area.start().row().get(), area.start().column().get());
+            let (bottom, right) = area.end();
+            let moved = if rows {
+                Rect::at(at, left, ROWS, right)?
+            } else {
+                Rect::at(top, at, bottom, COLUMNS)?
+            };
+            crate::workbook::edit::arrays::invalidate_region(book, &mut staged, sheet, &[moved])?
+        } else {
+            false
+        };
         let mut strings = raw::strings::edit::References::default();
         let sst = book.inner.shared_strings_uri.as_ref().filter(|_| !insert);
         for ws in sheets {
@@ -185,17 +283,28 @@ impl Package {
             if !selected && uri.is_equivalent_to(owner) {
                 return Err(unsupported("shared worksheet ownership"));
             }
-            if (selected || whole)
-                && let Some(bytes) = xml::rewrite(
-                    staged.blob(uri)?,
+            let source = staged.blob(uri)?;
+            // A cross-sheet A1 reference has a sheet separator, possibly escaped.
+            if selected || band.is_none() || memchr::memchr2(b'!', b'&', source).is_some() {
+                let expanded = groups::expand(
+                    source,
+                    shift,
+                    name,
+                    selected,
+                    raw::output_ceiling(&self.opc().read_limits()),
+                )?;
+                if let Some(bytes) = xml::rewrite(
+                    expanded.as_deref().unwrap_or(source),
                     shift,
                     selected.then_some(change),
                     name,
                     sheet,
                     false,
-                )?
-            {
-                changed |= staged.replace_blob(uri, bytes)?;
+                )
+                .map_err(|e| shift.dependency(uri, e))?
+                {
+                    changed |= staged.replace_blob(uri, bytes)?;
+                }
             }
             if sst.is_some() {
                 strings.include(raw::strings::edit::scan_references(
@@ -204,11 +313,8 @@ impl Package {
                 )?)?;
             }
         }
-        let workbook = if whole {
-            xml::rewrite(main.blob(), shift, None, name, sheet, true)?
-        } else {
-            None
-        };
+        let workbook = xml::rewrite(main.blob(), shift, None, name, sheet, true)
+            .map_err(|e| shift.dependency(main.partname(), e))?;
         if changed || workbook.is_some() {
             if let Some(uri) = sst {
                 let items = book.inner.shared_strings()?.ok_or_else(invalid)?;
@@ -229,20 +335,8 @@ impl Package {
                 raw::recalc::invalidate(workbook.as_deref().unwrap_or(main.blob()))?,
             )?;
             crate::workbook::edit::drop_chain(book, &mut staged)?;
-            if let Change::Cells { area, up } = change {
-                let (bottom, right) = area.end();
-                let moved = Rect::new(
-                    area.start(),
-                    if up { ROWS } else { bottom },
-                    if up { right } else { COLUMNS },
-                )?;
-                crate::workbook::edit::arrays::invalidate_region(
-                    book,
-                    &mut staged,
-                    sheet,
-                    &[moved],
-                )?;
-            }
+        } else if invalidated {
+            staged.reset();
         }
         Ok(crate::opc::Commit::new(staged.commit()?))
     }

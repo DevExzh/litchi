@@ -16,6 +16,13 @@ pub use tables::{NewTable, complete_columns, holds_total};
 
 family!("worksheet settings");
 
+pub(crate) fn table_rows_fit(rows: u32, headers: u32, totals: u32, allow_empty: bool) -> bool {
+    rows > totals
+        && headers
+            .checked_add(totals)
+            .is_some_and(|edges| rows > edges || (rows == edges && allow_empty))
+}
+
 /// A tab colour to store in a worksheet's properties.
 #[derive(Debug, Clone, Copy)]
 pub enum Color {
@@ -250,7 +257,7 @@ impl Edit {
         // A table that a file stores without data rows can still be changed.
         let empty = before_range.rows() <= before.header_row_count.unwrap_or(1) + old_totals;
         let inside = if grows { 0 } else { totals };
-        if range.rows() < headers + inside + u32::from(!empty) || range.rows() <= inside {
+        if !table_rows_fit(range.rows(), headers, inside, empty) {
             return Err(Error::Unsupported {
                 feature: "a table without a data row besides its header and totals",
             });

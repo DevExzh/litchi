@@ -202,6 +202,32 @@ to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
 
+## Shifting XLSX cells
+
+Deleting a cell normally leaves a gap. To move the cells below it up,
+supply `shift=up` on the removal. Use `shift=left` to move cells from
+the right. For a range, only the selected columns or rows move.
+
+```rust
+use litchi::{BatchItem, FileFormat, Key, Props, keys, props};
+
+fn main() -> litchi::Result<()> {
+    let book = litchi::create(FileFormat::Xlsx)?
+        .set("/Sheet1/A4", props! { keys::cell::VALUE => 7 })?
+        .set("/Sheet1/B1", props! { keys::FORMULA => "A4*10" })?;
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/Sheet1/A2".into());
+    remove.props = Some(Props::new().with(Key::wire("shift"), "up"));
+    let edit = book.apply(remove)?;
+    assert_eq!(edit.file().get("/Sheet1/A3")?.view().text()?.as_deref(), Some("7"));
+    Ok(())
+}
+```
+
+The formula in B1 becomes `A3*10`. References to deleted cells become
+`#REF!` and ranges shrink when an entire edge is removed. If an array
+formula or table would be split, the command leaves the workbook unchanged.
+
 ## Sorting XLSX rows
 
 Set `sort=B desc,C` on `/Sheet1/A1:D50` to order the rows by column B

@@ -24,98 +24,8 @@ use crate::{ImageFormat, Package};
 
 const PACKAGE_RELATIONSHIP: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package";
-/// The preview of an object without one: a frame with a page in it, which
-/// Word replaces when the object is opened.
-const PLACEHOLDER: &[u8] = include_bytes!("embedded_object/placeholder.png");
-
-/// What an embedded object holds: the bytes of its part, and how the part
-/// is named and typed.
-#[derive(Debug, Clone)]
-pub struct ObjectContent {
-    payload: Vec<u8>,
-    package: bool,
-    content_type: String,
-    stem: String,
-    extension: String,
-}
-
-impl ObjectContent {
-    /// An Office Open XML file, such as a workbook, stored as it is.
-    #[must_use]
-    pub fn package(payload: Vec<u8>, content_type: &str, extension: &str) -> Self {
-        Self {
-            payload,
-            package: true,
-            content_type: content_type.to_owned(),
-            stem: "package".to_owned(),
-            extension: extension.to_owned(),
-        }
-    }
-
-    /// A compound file: an older Office file, or the storage of an object.
-    #[must_use]
-    pub fn compound_file(payload: Vec<u8>, content_type: &str, extension: &str) -> Self {
-        Self {
-            package: false,
-            stem: "oleObject".to_owned(),
-            ..Self::package(payload, content_type, extension)
-        }
-    }
-
-    /// Name the part `stem` (`Microsoft_Excel_Worksheet`), with a number
-    /// when the name is taken.
-    #[must_use]
-    pub fn with_stem(mut self, stem: &str) -> Self {
-        stem.clone_into(&mut self.stem);
-        self
-    }
-
-    /// Whether an embedded part can have this content type.
-    ///
-    /// ```
-    /// use litchi_docx::document::ObjectContent;
-    ///
-    /// assert!(ObjectContent::accepts_content_type("application/vnd.ms-excel"));
-    /// assert!(!ObjectContent::accepts_content_type("spreadsheet"));
-    /// ```
-    #[must_use]
-    pub fn accepts_content_type(content_type: &str) -> bool {
-        // The XML parts of a document are typed so; an embedded file must
-        // not be read as one.
-        !content_type.ends_with("+xml")
-            && content_type
-                .split_once('/')
-                .is_some_and(|(kind, subtype)| word(kind, "-+.") && word(subtype, "-+._"))
-    }
-
-    /// Whether an embedded part can have this file name extension (`xlsx`).
-    ///
-    /// ```
-    /// use litchi_docx::document::ObjectContent;
-    ///
-    /// assert!(ObjectContent::accepts_extension("xls"));
-    /// assert!(!ObjectContent::accepts_extension("../xls"));
-    /// ```
-    #[must_use]
-    pub fn accepts_extension(extension: &str) -> bool {
-        // A `.rels` part holds relationships.
-        word(extension, "") && !extension.eq_ignore_ascii_case("rels")
-    }
-
-    fn is_valid(&self) -> bool {
-        Self::accepts_content_type(&self.content_type)
-            && Self::accepts_extension(&self.extension)
-            && word(&self.stem, "-_")
-    }
-}
-
-/// Whether `text` is made of 1 to 127 letters, digits and `extra`.
-fn word(text: &str, extra: &str) -> bool {
-    (1..128).contains(&text.len())
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
-}
+pub use litchi_ooxml_common::embedded::ObjectContent;
+use litchi_ooxml_common::embedded::PLACEHOLDER;
 
 /// An embedded object to insert.
 ///
@@ -233,19 +143,19 @@ fn points(emu: i64) -> Result<f64> {
 impl Edit<Package> {
     /// Stage the part of `content` and return its relationship.
     fn add_object_part(&mut self, owner: &Owner<'_>, content: &ObjectContent) -> Result<String> {
-        let relationship = if content.package {
+        let relationship = if content.is_package() {
             PACKAGE_RELATIONSHIP
         } else {
             super::equation_object::OLE_OBJECT_RELATIONSHIP
         };
-        let extension = format!(".{}", content.extension);
+        let extension = format!(".{}", content.extension());
         self.stage_part_of(
             owner,
             relationship,
-            ("embeddings/", &content.stem, &extension),
-            content.stem.starts_with("Microsoft"),
-            &content.content_type,
-            content.payload.clone(),
+            ("embeddings/", content.stem(), &extension),
+            content.stem().starts_with("Microsoft"),
+            content.content_type(),
+            content.bytes().to_vec(),
         )
         .map(|(_, id)| id)
     }
@@ -380,11 +290,11 @@ impl Edit<Package> {
             return Ok(false);
         };
         let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-        Ok(relationship.ends_with("/package") == content.package
-            && extension.eq_ignore_ascii_case(&content.extension)
+        Ok(relationship.ends_with("/package") == content.is_package()
+            && extension.eq_ignore_ascii_case(content.extension())
             && self
                 .part_payload(&name)?
-                .is_some_and(|payload| *payload == content.payload))
+                .is_some_and(|payload| payload.as_slice() == content.bytes()))
     }
 
     /// Remove the embedded object at `index` of

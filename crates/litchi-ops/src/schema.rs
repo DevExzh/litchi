@@ -238,6 +238,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
             "col" => XLSX_COLUMN_ALIASES,
             "picture" => SHEET_PICTURE_ALIASES,
             "table" => crate::format::xlsx::tables::ALIASES,
+            "slicer" => crate::format::xlsx::SLICER_ALIASES,
             _ => &[],
         };
     }
@@ -245,7 +246,9 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Pptx {
         return match canonical {
             "presentation" => crate::format::pptx::SETTINGS_ALIASES,
+            "zoom" => const { &crate::format::pptx::zoom::TABLE.prop_aliases() },
             "shape" | "placeholder" => crate::format::pptx::SHAPE_PROP_ALIASES,
+            "ole" => crate::format::pptx::OLE_ALIASES,
             "paragraph" => crate::format::pptx::PARAGRAPH_PROP_ALIASES,
             "run" => crate::format::pptx::RUN_PROP_ALIASES,
             "tc" => crate::format::pptx::CELL_PROP_ALIASES,
