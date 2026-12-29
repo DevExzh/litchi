@@ -384,7 +384,7 @@ impl Checks {
             );
         }
         self.check("table", &sales, TAB, &["ref=A1:B2"], "name=Orders");
-        self.check(
+        let pivot = self.check(
             "pivottable",
             &sales,
             TAB,
@@ -396,6 +396,15 @@ impl Checks {
             ],
             "name=Report",
         );
+        if self.format == Xlsx {
+            self.check(
+                "slicer",
+                &pivot,
+                TAB,
+                &["pivotTable=/Sheet1/pivottable[1]", "field=Region"],
+                "caption=Sales region",
+            );
+        }
     }
 
     fn slides(&mut self, f: &File) {
