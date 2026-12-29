@@ -1,0 +1,95 @@
+use super::{REV, doc_xml, open, reopened};
+use crate::{BatchItem, BatchMode, Code, ItemResult, Props, batch};
+
+pub(super) fn action(value: &'static str) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some("/revision".into());
+    item.props = Some(Props::from_wire([("revision.AcTiOn", value)]));
+    item
+}
+
+#[test]
+fn bulk_review_preserves_a_blocked_join_and_reports_its_original_position() {
+    for (kind, verb, text) in [("del", "accept", "new"), ("ins", "reject", "old")] {
+        let blocked = format!(
+            r#"<w:p><w:pPr><w:rPr><w:{kind} w:id="8" w:author="Ada"/></w:rPr></w:pPr><w:r><w:t>keep</w:t></w:r></w:p><w:sdt><w:sdtPr/><w:sdtContent><w:p/><w:p/></w:sdtContent></w:sdt>"#
+        );
+        let body = format!("<w:p>{REV}</w:p>{blocked}<w:p>{REV}</w:p>");
+        for eager in [false, true] {
+            let file = open(&body, eager);
+            let item = action(verb);
+            let one = file.apply(&item).unwrap();
+            let [warning] = &*one.value().warnings else {
+                panic!("{:?}", one.value())
+            };
+            assert_eq!(warning.property_wire(), Some("revision.AcTiOn"));
+            assert!(warning.message().contains("/revision[3]"));
+            assert!(warning.message().contains("w:sdt"));
+            let xml = doc_xml(one.file());
+            assert!(xml.contains(&blocked));
+            assert_eq!(xml.matches(&format!(">{text}<")).count(), 2);
+            assert_eq!(reopened(one.file()).query("revision").unwrap().count(), 1);
+            // No warning channel is available to a direct setter.
+            assert_eq!(
+                file.set("/revision", Props::from_wire([("action", verb)]))
+                    .unwrap_err()
+                    .code(),
+                Code::UnsupportedCapability
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let mut warned = item.clone();
+                warned
+                    .props
+                    .as_mut()
+                    .unwrap()
+                    .push(crate::Key::wire("nAtivePath"), "readonly");
+                let options = batch::Options::new()
+                    .mode(mode)
+                    .unsupported(batch::Unsupported::Warn);
+                let batch = file.batch_with(&[warned], &options).unwrap();
+                let ItemResult::Applied(result) = &batch.value()[0] else {
+                    panic!()
+                };
+                assert!(result.changed);
+                assert_eq!(result.warnings.len(), 2);
+                assert_eq!(result.warnings[0].property_wire(), Some("nAtivePath"));
+                assert_eq!(result.warnings[1].property_wire(), Some("revision.AcTiOn"));
+                assert_eq!(doc_xml(batch.file()), xml);
+                assert_eq!(
+                    batch
+                        .patch()
+                        .inverse()
+                        .apply(batch.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    file.to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_split_field_blocks_only_its_own_deletion() {
+    let field = r#"<w:del w:id="9" w:author="Ada"><w:r><w:fldChar w:fldCharType="begin"/></w:r></w:del><w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    let file = open(&format!("<w:p>{field}{REV}</w:p>"), false);
+    let result = file.apply(action("accept")).unwrap();
+    let xml = doc_xml(result.file());
+    assert!(xml.contains(field));
+    assert!(xml.contains(">new<") && !xml.contains(">old<"));
+    assert_eq!(result.value().warnings.len(), 1);
+    assert!(result.value().warnings[0].message().contains("field"));
+}
+
+#[test]
+fn repeated_controls_do_not_hide_safe_changes_later_in_the_document() {
+    let blocked = format!("<w:sdt><w:sdtContent><w:p>{REV}</w:p></w:sdtContent></w:sdt>");
+    let file = open(&format!("{blocked}<w:p>{REV}</w:p>").repeat(120), false);
+    let result = file.apply(action("accept")).unwrap();
+    let xml = doc_xml(result.file());
+    assert_eq!(xml.matches(&blocked).count(), 120);
+    assert_eq!(xml.matches(">new<").count(), 240);
+    assert_eq!(xml.matches(">old<").count(), 120);
+    assert_eq!(result.value().warnings.len(), 240);
+}

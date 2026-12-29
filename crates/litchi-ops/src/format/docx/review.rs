@@ -14,6 +14,7 @@ use std::{
     sync::Arc,
 };
 
+mod bulk;
 pub(super) mod selection;
 mod structural;
 fn unsupported(message: &'static str) -> Error {
@@ -27,6 +28,8 @@ impl Docx {
         nodes: &[Node<'_>],
         props: &Props<'_>,
         budget: usize,
+        all: bool,
+        warnings: Option<(&mut Vec<crate::Error>, usize)>,
     ) -> Result<Commit> {
         let mut accept = None;
         for (key, value) in props.iter() {
@@ -55,7 +58,8 @@ impl Docx {
             }
         }
         let review = accept.is_some() && !nodes.is_empty();
-        self.publish_main(
+        let mut bulk = bulk::Review::new(self, props, all, warnings);
+        let commit = self.publish_main(
             editor,
             budget,
             nodes.len(),
@@ -123,9 +127,10 @@ impl Docx {
                         })?;
                     selected.insert(at, raw.revision_type());
                 }
-                self.review_xml(before, limits, &selected, accept, budget)
+                bulk.apply(before, limits, selected, accept, budget, "document")
             },
-        )
+        )?;
+        bulk.finish(commit)
     }
 
     fn review_xml(

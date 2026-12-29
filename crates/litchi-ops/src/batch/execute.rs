@@ -575,6 +575,14 @@ impl Edit {
     ///
     /// The errors of the verb the operation runs.
     pub fn apply(&mut self, op: BatchOp<'_>) -> Result<Option<Path<'static>>> {
+        self.apply_reporting(op, None)
+    }
+
+    fn apply_reporting(
+        &mut self,
+        op: BatchOp<'_>,
+        warnings: Option<(&mut Vec<Error>, usize)>,
+    ) -> Result<Option<Path<'static>>> {
         match op {
             BatchOp::DumpVersion => {},
             #[cfg(feature = "xlsx")]
@@ -583,7 +591,7 @@ impl Edit {
             BatchOp::DocFonts(data) => self.initialize_doc_fonts(data)?,
             #[cfg(feature = "numbers")]
             BatchOp::Import { path, text } => self.import_numbers_csv(path, text)?,
-            BatchOp::Set { target, props } => self.set_command(target, props.as_ref())?,
+            BatchOp::Set { target, props } => self.set_command(target, props.as_ref(), warnings)?,
             BatchOp::Add { parent, node } => return self.add_command(parent, node).map(Some),
             BatchOp::Remove { target } => self.remove(target)?,
             BatchOp::Move { path, to } => self.move_to(path, to)?,
@@ -598,6 +606,7 @@ fn dispatch(
     edit: &mut Edit,
     verb: Verb,
     item: &BatchItem<'_>,
+    warnings: (&mut Vec<Error>, usize),
 ) -> Result<Option<Path<'static>>> {
     #[cfg(any(feature = "xls", feature = "xlsx"))]
     if verb == Verb::Remove
@@ -608,7 +617,7 @@ fn dispatch(
         return Ok(None);
     }
     let op = admit_on(verb, item, format, Some(edit))?;
-    edit.apply(op)
+    edit.apply_reporting(op, Some(warnings))
 }
 
 /// Check the envelope of `item` against its verb, in wire-compatible order:

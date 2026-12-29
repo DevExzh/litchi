@@ -922,15 +922,16 @@ impl Edit {
         _target: impl IntoTarget<'p>,
         _props: impl IntoProps<'v>,
     ) -> Result<()> {
-        self.set_with_policy(_target, _props, false)
+        self.set_with_policy(_target, _props, false, None)
     }
 
     pub(crate) fn set_command<'p, 'v>(
         &mut self,
         target: impl IntoTarget<'p>,
         props: impl IntoProps<'v>,
+        warnings: Option<(&mut Vec<crate::Error>, usize)>,
     ) -> Result<()> {
-        self.set_with_policy(target, props, true)
+        self.set_with_policy(target, props, true, warnings)
     }
 
     fn set_with_policy<'p, 'v>(
@@ -938,6 +939,7 @@ impl Edit {
         _target: impl IntoTarget<'p>,
         _props: impl IntoProps<'v>,
         _command_text: bool,
+        _warnings: Option<(&mut Vec<crate::Error>, usize)>,
     ) -> Result<()> {
         self.check()?;
         let index = self.operations;
@@ -1024,7 +1026,12 @@ impl Edit {
                 #[cfg(feature = "docx")]
                 File::Docx(handle) => {
                     let commit = if _command_text {
-                        handle.set_command_with_limits(&target, props, &operation_limits)?
+                        handle.set_command_with_limits(
+                            &target,
+                            props,
+                            &operation_limits,
+                            _warnings,
+                        )?
                     } else {
                         handle.set_with_limits(&target, props, &operation_limits)?
                     };

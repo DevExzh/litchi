@@ -48,23 +48,18 @@ pub(super) fn apply_item(
     } else {
         #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
         let notices = Notices::begin();
+        let mut warnings = Vec::new();
         let (path, changed) = edit
-            .isolated(|edit| dispatch(format, edit, verb, item))
+            .isolated(|edit| dispatch(format, edit, verb, item, (&mut warnings, index)))
             .map_err(|error| wire_error(item, error))?;
         #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
-        let warnings = notices.collect(item.props.as_ref(), index);
+        if warnings.is_empty() {
+            warnings = notices.collect(item.props.as_ref(), index).into_vec();
+        }
         Applied {
             path: path.map(Box::new),
             changed,
-            #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
-            warnings,
-            #[cfg(not(any(
-                feature = "docx",
-                feature = "xlsx",
-                feature = "xlsb",
-                feature = "pptx"
-            )))]
-            warnings: Box::default(),
+            warnings: warnings.into_boxed_slice(),
             found: 0,
         }
         .with_matched(edit.take_matched())
@@ -312,7 +307,9 @@ fn apply_skipping(
         }
         #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
         let notices = Notices::begin();
-        let error = match edit.isolated(|edit| dispatch(format, edit, verb, attempt)) {
+        let error = match edit
+            .isolated(|edit| dispatch(format, edit, verb, attempt, (&mut warnings, index)))
+        {
             Ok((path, changed)) => {
                 #[cfg(any(
                     feature = "docx",

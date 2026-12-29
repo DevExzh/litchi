@@ -1,0 +1,166 @@
+//! A bulk command can report the revisions left for manual review. A
+//! positional request or an API without diagnostics must remain atomic.
+
+use super::{Code, Docx, Error, HashMap, Props, R, Result};
+use litchi_docx::SemanticLimits;
+use std::sync::Arc;
+
+pub(super) struct Review<'a> {
+    doc: &'a Docx,
+    key: &'a str,
+    previous: usize,
+    warnings: Option<(&'a mut Vec<Error>, usize)>,
+}
+
+impl<'a> Review<'a> {
+    pub(super) fn new(
+        doc: &'a Docx,
+        props: &'a Props<'_>,
+        all: bool,
+        warnings: Option<(&'a mut Vec<Error>, usize)>,
+    ) -> Self {
+        Self {
+            doc,
+            key: props.iter().next().map_or("action", |(k, _)| k.as_str()),
+            previous: warnings.as_ref().map_or(0, |(w, _)| w.len()),
+            warnings: warnings.filter(|_| all),
+        }
+    }
+
+    pub(super) fn finish(self, commit: super::Commit) -> Result<super::Commit> {
+        if commit.operations() == 0
+            && let Some((warnings, _)) = self.warnings
+            && warnings.len() > self.previous
+            && let Some(last) = warnings.pop()
+        {
+            return Err(last);
+        }
+        Ok(commit)
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        before: &Arc<Vec<u8>>,
+        limits: &SemanticLimits,
+        mut selected: HashMap<usize, R>,
+        accept: bool,
+        budget: usize,
+        part: &str,
+    ) -> Result<Arc<Vec<u8>>> {
+        if selected.is_empty() {
+            return Ok(before.clone());
+        }
+        let doc = self.doc;
+        let plan = |selection: &HashMap<usize, R>| {
+            doc.review_xml(before, limits, selection, accept, budget)
+        };
+        let original = match plan(&selected) {
+            Err(e) if e.code() == Code::UnsupportedCapability && self.warnings.is_some() => e,
+            result => return result,
+        };
+        // Probe disjoint groups on the immutable source. Never renumber the
+        // input, splice the results of separate probes together or retry a
+        // resource, protection or XML error as an unsupported revision.
+        let mut records: Vec<_> = selected.iter().map(|(&at, &kind)| (at, kind)).collect();
+        records.sort_unstable_by_key(|r| r.0);
+        let mut failed = HashMap::new();
+        // A whole series of inline revisions can share an unsupported
+        // enclosing control. Identify all of them in one walk.
+        blocked_wrappers(before, &records, &mut failed)?;
+        let mut subset = HashMap::new();
+        let mut pending = vec![(0..records.len(), original)];
+        while let Some((range, error)) = pending.pop() {
+            if range.len() == 1 {
+                failed.entry(records[range.start].0).or_insert(error);
+                continue;
+            }
+            let middle = range.start + range.len() / 2;
+            for half in [middle..range.end, range.start..middle] {
+                subset.clear();
+                subset.extend(
+                    records[half.clone()]
+                        .iter()
+                        .copied()
+                        .filter(|(at, _)| !failed.contains_key(at)),
+                );
+                if subset.is_empty() {
+                    continue;
+                }
+                match plan(&subset) {
+                    Ok(_) => {},
+                    Err(e) if e.code() == Code::UnsupportedCapability => pending.push((half, e)),
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        for (i, (at, kind)) in records.iter().enumerate() {
+            if let Some(error) = failed.remove(at) {
+                selected.remove(at);
+                self.skipped(&format!("{part} /revision[{}] ({kind})", i + 1), error)?;
+            }
+        }
+        // Recheck ranges and dependencies across group boundaries in one
+        // final plan. This is the only candidate that can be published.
+        if selected.is_empty() {
+            Ok(before.clone())
+        } else {
+            plan(&selected)
+        }
+    }
+
+    pub(super) fn skipped(&mut self, part: &str, error: Error) -> Result<()> {
+        let Some((warnings, index)) = self.warnings.as_mut() else {
+            return Err(error);
+        };
+        warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!("Left {part} for review in Word. {}", error.message()),
+            )
+            .with_item(*index)
+            .with_property_wire(self.key)
+            .with_format(litchi_core::FileFormat::Docx),
+        );
+        Ok(())
+    }
+}
+
+fn blocked_wrappers(
+    xml: &[u8],
+    records: &[(usize, R)],
+    failed: &mut HashMap<usize, Error>,
+) -> Result<()> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::NsReader::from_reader(xml);
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
+    let mut records = records.iter().peekable();
+    loop {
+        match reader.read_event().map_err(super::bad_xml)? {
+            Event::Start(tag) => {
+                let (ns, name) = reader.resolver().resolve_element(tag.name());
+                if matches!(name.as_ref(), b"fldSimple" | b"sdt" | b"sdtContent") && super::word(ns)
+                {
+                    let span = reader.read_to_end(tag.name()).map_err(super::bad_xml)?;
+                    let start = origin
+                        .offset(span.start)
+                        .ok_or_else(|| super::unsupported("invalid control offset"))?;
+                    let end = origin
+                        .offset(span.end)
+                        .ok_or_else(|| super::unsupported("invalid control end"))?;
+                    while let Some(&(at, kind)) = records.next_if(|&&(at, _)| at < end) {
+                        if at >= start && matches!(kind, R::Insert | R::Delete) {
+                            failed.insert(
+                                at,
+                                super::unsupported(
+                                    "the change is inside a field or content control",
+                                ),
+                            );
+                        }
+                    }
+                }
+            },
+            Event::Eof => return Ok(()),
+            _ => {},
+        }
+    }
+}

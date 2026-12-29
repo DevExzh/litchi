@@ -289,7 +289,7 @@ impl Docx {
         // makes a source revision win over every failure path too: target
         // resolution, property admission, leaf staging, and commit errors
         // cannot leak a stale leaf error after the input changed.
-        let result = self.set_inner(target, props, false, limits);
+        let result = self.set_inner(target, props, false, limits, None);
         self.owner().finish(result)
     }
 
@@ -311,7 +311,7 @@ impl Docx {
             Some(position) => {
                 self.set_paragraph_text(position, &props, limits.max_snapshot_bytes())
             },
-            None => self.set_inner(target, props, false, limits),
+            None => self.set_inner(target, props, false, limits, None),
         };
         self.owner().finish(result)
     }
@@ -384,9 +384,10 @@ impl Docx {
         target: &TargetArg<'p>,
         props: impl IntoProps<'v>,
         limits: &SemanticLimits,
+        warnings: Option<(&mut Vec<crate::Error>, usize)>,
     ) -> Result<Commit> {
         self.owner()
-            .finish(self.set_inner(target, props, true, limits))
+            .finish(self.set_inner(target, props, true, limits, warnings))
     }
 
     fn set_inner<'p, 'v, O: Publish>(
@@ -395,6 +396,7 @@ impl Docx {
         props: impl IntoProps<'v>,
         command_text: bool,
         limits: &SemanticLimits,
+        warnings: Option<(&mut Vec<crate::Error>, usize)>,
     ) -> Result<O> {
         let snapshot_budget = limits.max_snapshot_bytes();
         // Build the editor first. Besides preserving the signed exact-no-op
@@ -425,7 +427,14 @@ impl Docx {
         };
         if nodes.iter().all(|node| node.kind == Kind::Revision) {
             return self
-                .review(editor, &nodes, &props, snapshot_budget)
+                .review(
+                    editor,
+                    &nodes,
+                    &props,
+                    snapshot_budget,
+                    super::review::selection::all(target),
+                    warnings,
+                )
                 .map(O::from_commit);
         }
         if nodes.iter().all(|node| node.kind == Kind::Sdt) {
