@@ -867,6 +867,10 @@ impl BodyEdits {
         check_detachable(a)?;
         check_detachable(b)?;
         let (ra, rb) = (a.block_range(), b.block_range());
+        if body.index_at(ra.start) != body.index_at(rb.start) {
+            body.check_index_boundary(ra.start)?;
+            body.check_index_boundary(rb.start)?;
+        }
         if overlaps(&ra, &rb) {
             return Err(invalid(
                 "one ODT body node cannot swap with a node it contains",

@@ -670,3 +670,19 @@ fn ordinary_inline_replay_keeps_single_edit_history() {
     };
     assert_eq!(history(&rows), history(&rows[start..]));
 }
+
+#[test]
+fn swaps_cannot_put_body_text_in_a_generated_index() {
+    for name in ["table-of-content", "illustration-index"] {
+        let file = document(
+            "",
+            &format!(
+                r#"<text:{name}><text:index-body><text:p>Cached</text:p></text:index-body></text:{name}><text:p>Body</text:p>"#
+            ),
+        );
+        let (a, b) = ("/body/p[1]", "/body/p[2]");
+        for (from, to) in [(a, b), (b, a)] {
+            assert!(file.swap(from, to).unwrap_err().message().contains(name));
+        }
+    }
+}

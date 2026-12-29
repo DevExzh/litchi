@@ -85,13 +85,20 @@ impl Body<'_> {
         })
     }
 
+    pub(super) fn index_at(self, at: usize) -> Option<usize> {
+        let ranges = &self.tree().indexes;
+        let i = ranges.partition_point(|r| (r.start as usize) < at);
+        ranges[..i]
+            .last()
+            .filter(|r| at < r.end as usize)
+            .map(|r| r.start as usize)
+    }
+
     // Paragraphs in a generated result are visible through the normal body
     // paths. They are not insertion points for permanent body content.
     pub(super) fn check_index_boundary(self, at: usize) -> Result<()> {
-        let ranges = &self.tree().indexes;
-        let i = ranges.partition_point(|r| (r.start as usize) < at);
-        if let Some(r) = ranges[..i].last().filter(|r| at < r.end as usize) {
-            let name = xml::tag_name(&self.content()[r.start as usize..]);
+        if let Some(start) = self.index_at(at) {
+            let name = xml::tag_name(&self.content()[start..]);
             return Err(invalid(format!(
                 "cannot insert inside {name}. Choose a position outside the index"
             )));
