@@ -19,7 +19,7 @@ use litchi_core::{FileFormat, Position};
 use litchi_xlsx::Address;
 
 use super::node::{Grid, Item, Node, Sheet, SheetHandle};
-use super::write::Commit;
+use super::write::{Commit, array};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::cell_add::{self, cell_path};
@@ -40,10 +40,37 @@ impl Xlsx {
         limits: &SemanticLimits,
     ) -> Result<(Commit, Path<'static>)> {
         let sheet = parent.sheet_position();
-        let (reference, props) = cell_add::split_ref(FileFormat::Xlsx, node)?;
+        let array = array::key(node.props()).is_some();
+        let parent_area = parent
+            .write_range_target()
+            .filter(|_| array)
+            .map(|(_, a)| a);
+        let (area, props) = if array {
+            cell_add::validate_placement(FileFormat::Xlsx, node)?;
+            if !matches!(node.placement(), None | Some(Placement::End)) {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "place an array with a cell path or ref",
+                )
+                .with_format(FileFormat::Xlsx));
+            }
+            array::split(node.props())?
+        } else {
+            let (at, props) = cell_add::split_ref(FileFormat::Xlsx, node)?;
+            (at.map(litchi_xlsx::Rect::single), props)
+        };
+        if parent_area.is_some() && area.is_some() && parent_area != area {
+            return Err(super::write::invalid_property(
+                "ref",
+                "array reference disagrees with its parent",
+            ));
+        }
+        let area = area.or(parent_area);
+        let reference = area.map(|a| a.start());
         let from_parent = match parent.item() {
             Item::Cell(_) => parent.write_cell_target().map(|(_, at)| at),
             Item::Sheet(_) | Item::Row(_) => None,
+            Item::Range(_) if array => reference,
             _ => {
                 return Err(Error::new(
                     Code::UnsupportedType,
@@ -67,6 +94,18 @@ impl Xlsx {
             )
             .with_property_wire("value")
             .with_format(FileFormat::Xlsx));
+        }
+        if let Some(area) = area.filter(|r| *r != litchi_xlsx::Rect::single(at)) {
+            let grid = parent_grid(parent)?;
+            if grid.cells(area)?.any(|(_, c)| super::node::has_content(c)) {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "the array would overwrite occupied cells",
+                ));
+            }
+            let route = array::path(sheet, area);
+            let commit = self.set_with_limits(route.as_str().into_target()?, props, limits)?;
+            return Ok((commit, cell_path(sheet, at)));
         }
         if occupied(parent, at)? {
             return Err(Error::new(
@@ -127,13 +166,12 @@ impl Xlsx {
     }
 }
 
-/// The first column of `row` without a stored record (OfficeCLI's
-/// auto-assign).
+/// The first column without a record or an array owner.
 fn first_empty(parent: &Node<'_>, row: u32) -> Result<Address> {
     let grid = parent_grid(parent)?;
     for column in 0..=LAST_COLUMN {
         let at = Address::at(row, column).map_err(super::children::coordinate)?;
-        if grid.record(at)?.is_none() {
+        if grid.record(at)?.is_none() && grid.array_at(at)?.is_none() {
             return Ok(at);
         }
     }
@@ -164,4 +202,34 @@ fn parent_grid(parent: &Node<'_>) -> Result<Grid> {
             Sheet::new(file, position, handle).grid()?.clone()
         },
     })
+}
+
+impl Node<'_> {
+    pub(crate) fn array_retry(
+        &self,
+        item: &mut crate::BatchItem<'_>,
+    ) -> Result<Option<(String, Path<'static>)>> {
+        let Some(props) = &mut item.props else {
+            return Ok(None);
+        };
+        if item.kind.is_none()
+            && self.write_cell_target().is_none()
+            && self.write_range_target().is_none()
+        {
+            return Ok(None);
+        }
+        let (reference, _) = array::split(props)?;
+        let Some(area) = reference.or_else(|| self.write_range_target().map(|(_, area)| area))
+        else {
+            return Ok(None);
+        };
+        let sheet = self.sheet_position();
+        props.retain(&mut |k, _| {
+            !k.eq_ignore_ascii_case("ref") && !k.eq_ignore_ascii_case("address")
+        });
+        Ok(Some((
+            array::path(sheet, area),
+            cell_path(sheet, area.start()),
+        )))
+    }
 }
