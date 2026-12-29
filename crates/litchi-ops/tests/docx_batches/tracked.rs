@@ -233,3 +233,27 @@ fn a_numbering_insertion_does_not_belong_to_the_paragraph_mark() {
         assert_eq!(err.property_wire(), Some("revision.author"));
     }
 }
+
+#[test]
+fn warning_fallback_does_not_hide_duplicate_keys_or_invalid_dates() {
+    use litchi_ops::{
+        BatchItem, Code,
+        batch::{Options, Unsupported},
+    };
+    let file = open("<w:p/>");
+    for other in [("revision.date", "later"), ("Revision.Type", "ins")] {
+        for keys in [
+            [other, ("revision.type", "del")],
+            [("revision.type", "del"), other],
+        ] {
+            let mut item = BatchItem::new("add");
+            item.parent = Some("/body".into());
+            item.kind = Some("paragraph".into());
+            item.props = Some(Props::from_wire(keys).with(Key::wire("text"), "NEW"));
+            let err = file
+                .apply_with(&item, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+        }
+    }
+}

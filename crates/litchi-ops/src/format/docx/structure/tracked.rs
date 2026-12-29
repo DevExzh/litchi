@@ -1,7 +1,7 @@
 //! Add a main-story insertion using the ordinary writer's physical position.
 //! The run and paragraph properties are encoded and checked by that writer.
 
-use super::{PlannedAnchor, PlannedNode, internal, paragraph_path};
+use super::{PlannedAnchor, PlannedNode, paragraph_path};
 use crate::format::docx::{
     Docx, DocxEditor, Kind, element, main_part,
     node::Node,
@@ -58,11 +58,14 @@ impl<'a> Insertion<'a> {
             id: None,
         };
         let mut seen = 0u8;
+        let mut refused = None;
         for (key, value) in props.iter() {
             let name = key.as_str();
-            let Some((_, entry)) = RUN_REGISTRY
-                .lookup(name)
-                .filter(|(_, e)| matches!(e.access, Access::Add(Setter::Insertion(_))))
+            let Some((entry, field)) =
+                RUN_REGISTRY.lookup(name).and_then(|(_, e)| match e.access {
+                    Access::Add(Setter::Insertion(field)) => Some((e, field)),
+                    _ => None,
+                })
             else {
                 rest.push(key.reborrow(), value.reborrow());
                 continue;
@@ -70,18 +73,25 @@ impl<'a> Insertion<'a> {
             if seen == 0 {
                 result.key = name.to_owned();
             }
-            entry
-                .prepare(Operation::Add, value, |setter, value| {
-                    let Setter::Insertion(field) = setter else {
-                        return Err(internal("expected revision metadata"));
-                    };
-                    if seen & (1 << field) != 0 {
-                        return Err(Error::new(
-                            Code::InvalidValue,
-                            "duplicate revision property",
-                        ));
-                    }
-                    seen |= 1 << field;
+            if seen & (1 << field) != 0 {
+                return Err(
+                    Error::new(Code::InvalidValue, "duplicate revision property")
+                        .with_property_wire(name),
+                );
+            }
+            seen |= 1 << field;
+            // Validate the entire metadata group before a warning can drop it.
+            if field == 3
+                && value.as_text().is_some_and(|text| {
+                    ["del", "format", "moveFrom", "moveTo"]
+                        .iter()
+                        .any(|kind| kind.eq_ignore_ascii_case(text))
+                })
+            {
+                refused = Some(unsupported(name, "add supports only revision.type=ins"));
+                continue;
+            }
+            entry.prepare(Operation::Add,value,|_,value|{
                     match (field, value) {
                         (0, Some(Scalar::Text(text))) => {
                             if text
@@ -98,7 +108,7 @@ impl<'a> Insertion<'a> {
                         (1, Some(Scalar::Text(text))) if DateTime::new(text.to_owned()).is_ok() => {
                             let date=text.trim();
                             if date.starts_with("0001-") {
-                                return Err(unsupported(name, "Word displays revision year 0001 as 1900. Supply a different date or omit it"));
+                                refused.get_or_insert_with(||unsupported(name, "Word displays revision year 0001 as 1900. Supply a different date or omit it"));
                             }
                             result.date = Some(date.into());
                         },
@@ -113,19 +123,10 @@ impl<'a> Insertion<'a> {
                     }
                     Ok(())
                 })
-                .map_err(|e| {
-                    if matches!(entry.access, Access::Add(Setter::Insertion(3)))
-                        && value.as_text().is_some_and(|text| {
-                            ["del", "format", "moveFrom", "moveTo"]
-                                .iter()
-                                .any(|s| s.eq_ignore_ascii_case(text))
-                        })
-                    {
-                        unsupported(name, "add supports only revision.type=ins")
-                    } else {
-                        e.with_property_wire(name)
-                    }
-                })?;
+                .map_err(|e| e.with_property_wire(name))?;
+        }
+        if let Some(error) = refused {
+            return Err(error);
         }
         // OfficeCLI treats a lone empty author on add as an ordinary insertion.
         let ordinary = seen == 1 && result.author.is_empty();
