@@ -75,6 +75,7 @@ fn automatic_cell_placement_skips_unstored_followers() {
         }
     }
 }
+
 #[test]
 fn changing_inputs_invalidates_unchanged_arrays_in_both_orders() {
     let book = inputs()
@@ -277,4 +278,63 @@ fn pivot_results_invalidate_arrays_that_reference_the_report() {
     assert_eq!(added.query("cell[cachedValue]").unwrap().count(), 1);
     let removed = added.remove("/Sheet1/pivottable[1]").unwrap();
     assert_eq!(removed.query("cell[cachedValue]").unwrap().count(), 0);
+}
+
+#[test]
+fn unrelated_tail_does_not_suppress_array_results() {
+    let book = inputs()
+        .set("/Sheet1/A2", props! {Key::wire("value")=>6})
+        .unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let copy = book
+            .batch(
+                [
+                    set("/Sheet1/B1:B2", "arrayformula", "A1:A2*2"),
+                    set("/Sheet1/D1", "value", 8),
+                ],
+                mode,
+            )
+            .unwrap();
+        assert_eq!(prop(copy.file(), "cachedValue").as_deref(), Some("6"));
+        assert_eq!(
+            copy.file()
+                .get("/Sheet1/B2")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("12")
+        );
+    }
+}
+
+#[test]
+fn a_failed_disjoint_set_does_not_change_the_previous_cache_or_item_order() {
+    let result = inputs()
+        .batch(
+            [
+                set("/Sheet1/B1:B2", "arrayformula", "A1:A2*2"),
+                set("/Sheet1/D1", "formula", "=NA"),
+                set("/Sheet1/E1", "value", "7"),
+            ],
+            BatchMode::BestEffort,
+        )
+        .unwrap();
+    assert!(matches!(
+        result.value()[1],
+        litchi_ops::ItemResult::Failed(_)
+    ));
+    assert_eq!(prop(result.file(), "cachedValue").as_deref(), Some("6"));
+    assert_eq!(
+        result
+            .file()
+            .get("/Sheet1/E1")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("7")
+    );
 }

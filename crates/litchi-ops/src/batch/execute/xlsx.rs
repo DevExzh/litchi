@@ -63,9 +63,8 @@ impl<'a, 'i> Input<'a, 'i> {
         }
     }
 
-    /// Only look ahead through a bounded tail of direct array assignments.
-    /// These commands never join a row or scalar group. An unknown tail
-    /// leaves calculation to Excel, including for an earlier literal input.
+    /// Inspect a bounded tail of direct cell and array assignments.
+    /// Leave calculation to Excel when the tail is unknown.
     #[cfg(feature = "eval")]
     pub(super) fn array_budget(
         &mut self,
@@ -78,12 +77,12 @@ impl<'a, 'i> Input<'a, 'i> {
             if *i >= limits.max_operations()
                 || self.cells.len() >= 32
                 || bytes > limits.max_staged_bytes()
-                || array_target(item).is_none()
+                || assignment_target(item).is_none()
             {
                 return 0;
             }
             self.cells
-                .push_back(self.source.next().expect("peeked array"));
+                .push_back(self.source.next().expect("peeked assignment"));
         }
         if self.cells.is_empty() {
             return usize::MAX;
@@ -92,7 +91,7 @@ impl<'a, 'i> Input<'a, 'i> {
             return 0;
         };
         for (_, item) in &self.cells {
-            let Some(target) = array_target(item) else {
+            let Some(target) = assignment_target(item) else {
                 return 0;
             };
             if inputs
@@ -117,6 +116,10 @@ impl<'a, 'i> Input<'a, 'i> {
         options: &Options,
         results: &mut Vec<ItemResult>,
     ) -> Result<bool> {
+        // Do not pull commands past a buffered tail into an earlier group.
+        if !self.cells.is_empty() {
+            return Ok(false);
+        }
         let Some((run, sheet)) = candidate(first) else {
             return Ok(false);
         };
@@ -370,11 +373,13 @@ fn single(
 }
 
 #[cfg(feature = "eval")]
-fn array_target(item: &BatchItem<'_>) -> Option<litchi_xlsx::Rect> {
+fn assignment_target(item: &BatchItem<'_>) -> Option<litchi_xlsx::Rect> {
     let props = item.props.as_ref()?;
     if Verb::of(item) != Verb::Set
         || props.len() != 1
-        || props.get(crate::Key::wire("arrayformula")).is_none()
+        || !props
+            .iter()
+            .all(|(k, _)| matches!(k.as_str(), "arrayformula" | "value" | "formula" | "clear"))
     {
         return None;
     }
