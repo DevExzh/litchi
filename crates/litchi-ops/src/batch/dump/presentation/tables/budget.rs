@@ -74,7 +74,13 @@ fn grid(props: &Props<'_>) -> Option<(usize, usize)> {
     {
         return None;
     }
-    let empty = data.split([',', ';']).filter(|s| s.is_empty()).count();
+    let mut empty = 0;
+    for cell in data.split([',', ';']) {
+        if cell.trim().len() != cell.len() {
+            return None;
+        }
+        empty += usize::from(cell.is_empty());
+    }
     let bytes = data.len() + 5 * data.bytes().filter(|b| b"&<>\"'\r".contains(b)).count();
     // table_fragment writes 100 markup bytes per cell and a paragraph
     // end mark for an empty cell. A row includes its height in EMUs.
@@ -105,15 +111,30 @@ mod tests {
     }
 
     fn table(out: &mut Out, n: usize, data: &str) {
-        let props = Props::from_wire([("name", "Table 1"), ("rowHeight", "0.5pt")])
-            .with(Key::wire("data"), data.to_owned());
+        let rows = 1 + data.matches(';').count();
+        let cols = 1 + data.split(';').next().unwrap().matches(',').count();
+        let props = Props::from_wire([
+            ("name", "Table 1"),
+            ("rowHeight", "0.5pt"),
+            ("x", "1.27cm"),
+            ("y", "126pt"),
+            ("width", "8.33cm"),
+            ("height", "225pt"),
+        ])
+        .with(Key::wire("rows"), rows as i64)
+        .with(Key::wire("cols"), cols as i64)
+        .with(Key::wire("firstRow"), true)
+        .with(Key::wire("bandedRows"), true)
+        .with(Key::wire("colWidths"), vec!["300000emu"; cols].join(","))
+        .with(Key::wire("data"), data.to_owned());
         out.add(&format!("/slide[{n}]"), ElementKind::Table, props);
     }
 
     #[test]
     fn single_table_cost_encloses_both_native_charges() {
         let blank = create(FileFormat::Pptx).unwrap();
-        for data in ["a,b;c,d", ",;,", "A & B,λ;C,D"] {
+        let large = vec![["x"; 10].join(","); 450].join(";");
+        for data in ["a,b;c,d", ",;,", "A & B,λ;C,D", &large] {
             let mut out = Out::new(FileFormat::Pptx);
             slide(&mut out, 1);
             table(&mut out, 1, data);
@@ -126,8 +147,13 @@ mod tests {
                         .diagnostics()
                         .snapshot_bytes()
                 };
-                let extra = cost(3) - cost(2);
-                assert!((low..=high).contains(&extra), "{low} {extra} {high}");
+                let slide = cost(2);
+                let full = cost(3);
+                assert!((17_708..=18_008).contains(&slide));
+                assert!(
+                    (slide + low..=slide + high).contains(&full),
+                    "{slide} + {low}..={high}, charged {full}"
+                );
             }
         }
     }

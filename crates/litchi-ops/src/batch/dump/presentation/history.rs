@@ -310,7 +310,7 @@ pub(super) fn paired_tables_fit(items: &[BatchItem<'static>]) -> bool {
             };
             if property(item, "text").is_some()
                 || next.kind.is_some()
-                || !next.props.as_ref().is_some_and(|p| p.len() == 1)
+                || next.props.as_ref().is_none_or(|p| p.len() != 1)
                 || !property(next, "text")
                     .and_then(crate::PropValue::as_text)
                     .is_some_and(|s| !s.is_empty() && s.len() <= 256)
