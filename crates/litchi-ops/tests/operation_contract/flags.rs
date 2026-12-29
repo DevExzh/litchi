@@ -398,6 +398,13 @@ impl Checks {
         );
         if self.format == Xlsx {
             self.check(
+                "ole",
+                f,
+                TAB,
+                &["src=data:text/plain;base64,TGl0Y2hp", "anchor=B2:E7"],
+                "anchor=C3:F8",
+            );
+            self.check(
                 "slicer",
                 &pivot,
                 TAB,

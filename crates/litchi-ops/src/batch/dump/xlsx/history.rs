@@ -439,6 +439,12 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                     // The cache has at most one button per source row.
                     // The frame, view and links have fixed overhead too.
                     Some("slicer") => n += 8192 + growth / 4 + 4 * len,
+                    // VML, drawing, worksheet, image and payload, their
+                    // relationships and content type declarations.
+                    Some("ole") => {
+                        n += 16384 + len;
+                        additional += 4 * edit + 8 * PART;
+                    },
                     Some("comment") => n += 2048 + 8 * len,
                     Some("chart") => {
                         // The chart, its style and colour parts and the frame.
@@ -488,6 +494,61 @@ pub(super) fn with_reports(items: &[BatchItem<'static>], growth: usize) -> Bound
                         || memchr::memchr2(b'\'', b'"', s.as_bytes()).is_some()
                 }));
     total
+}
+
+// Give the accepted worksheet plan priority over attachment edits. In
+// particular a large formatted cell block may fit only as a single import.
+impl super::Drawings {
+    pub(in crate::batch::dump) fn emit_attachments(out: &mut Out) {
+        let objects = std::mem::take(&mut out.xlsx_drawings.attachments);
+        if objects.is_empty() {
+            return;
+        }
+        let count = out.items.len();
+        let mut ranks = vec![0; count];
+        let at = out
+            .items
+            .iter()
+            .position(|i| {
+                i.props
+                    .as_ref()
+                    .is_some_and(|p| p.get(Key::wire("protect")).is_some())
+            })
+            .unwrap_or(count);
+        for (i, (sheet, props)) in objects.into_iter().enumerate() {
+            out.add(&format!("/sheet[{sheet}]"), crate::ElementKind::Ole, props);
+            ranks.push(i as u32 + 1);
+        }
+        out.items[at..].rotate_left(count - at);
+        ranks[at..].rotate_left(count - at);
+        // The scalar bound does not include cache growth from pivot source
+        // rows or the results of an array formula.
+        let near = !estimate(&out.items).fits()
+            || out.items.iter().any(|i| {
+                i.kind.as_deref() == Some("pivottable")
+                    || i.props
+                        .as_ref()
+                        .is_some_and(|p| p.get(Key::wire("arrayformula")).is_some())
+            });
+        let mut omitted = super::Omissions::default();
+        trial::settle(
+            out.format,
+            &mut out.items,
+            &mut ranks,
+            near,
+            &|items, _| super::order::history(items),
+            &mut |_, _, item| {
+                let parent = item.parent.as_deref().unwrap_or_default();
+                omitted.count(
+                    sheet_number(parent).unwrap_or(0),
+                    "embedded objects",
+                    1,
+                    &|| parent.to_owned(),
+                );
+            },
+        );
+        omitted.emit(out);
+    }
 }
 
 #[cfg(test)]

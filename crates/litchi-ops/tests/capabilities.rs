@@ -1012,6 +1012,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 | "mergeCell"
                 | "pivottable"
                 | "sparkline"
+                | "ole"
                 | "slicer"
         ) {
             continue;
