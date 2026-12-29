@@ -318,3 +318,49 @@ fn hidden_prefixes_respect_nested_groups_and_local_resets() {
         assert!(bytes.contains(expected), "{bytes}");
     }
 }
+
+#[test]
+fn new_text_does_not_join_an_existing_revision() {
+    let input = br"{\rtf1\ansi\pard A{\revised\revauth1 ins}\par}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    let added = file.add("/body/p[1]", add_run()).unwrap();
+    let bytes = String::from_utf8(added.file.to_bytes().unwrap()).unwrap();
+    assert!(bytes.contains(r"{\revised\revauth1 ins}"), "{bytes}");
+}
+
+#[test]
+fn a_deleted_run_is_named_if_it_prevents_insertion() {
+    let input = br"{\rtf1\ansi\pard A{\deleted old} End\par}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    let error = file.add("/body/p[1]", add_run()).unwrap_err();
+    assert!(
+        matches!(error.leaf(),litchi_ops::error::Source::RtfEdit(litchi_rtf::edit::Error::Refused(r)) if r.reason().contains("tracked changes")),
+        "{error}"
+    );
+}
+
+#[test]
+fn listed_paragraph_append_preserves_the_tracked_insert() {
+    let input = br"{\rtf1\ansi{\*\listtable{\list\listtemplateid1{\listlevel\levelnfc0\levelstartat1{\leveltext\'02\'00.;}{\levelnumbers\'01;}}\listid7}}{\*\listoverridetable{\listoverride\listid7\listoverridecount0\ls1}}\pard\ls1\ilvl0 A{\revised\revauth1 ins}\par}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    let added = file.add("/body/p[1]", add_run()).unwrap();
+    let package = litchi_rtf::Package::from_bytes(&added.file.to_bytes().unwrap()).unwrap();
+    assert_eq!(package.revisions()[0].content, "ins");
+    assert_eq!(text(&added.file, "/body/p[1]"), "AinsX");
+}
+
+#[test]
+fn an_insertion_inside_a_reviewed_group_is_refused() {
+    let input = br"{\rtf1\ansi\pard {\revised\revauth1 A{\b B}}\par}";
+    let file = open_bytes(input.as_slice()).unwrap();
+    let error = file
+        .add(
+            "/body/p[1]",
+            add_run().at(litchi_ops::Placement::before("/body/p[1]/r[2]").unwrap()),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(error.leaf(),litchi_ops::error::Source::RtfEdit(litchi_rtf::edit::Error::Refused(r)) if r.reason().contains("tracked changes"))
+    );
+    assert_eq!(file.to_bytes().unwrap(), input);
+}

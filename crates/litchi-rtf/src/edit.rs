@@ -5926,7 +5926,11 @@ fn ordinary_run_insertion_source_offsets(
         .map(|p| p.runs().count())
         .collect::<Vec<_>>();
     let mut paragraph_boundaries = Vec::new();
-    let source_runs = mapped_run_sources(source, Some(&mut paragraph_boundaries))?;
+    let source_runs =
+        mapped_run_sources(source, Some(&mut paragraph_boundaries)).map_err(|e| match e {
+            Error::Refused(_) if !source.revisions().is_empty() => run_fields::tracked(),
+            _ => e,
+        })?;
     let mut offsets = Vec::new();
     offsets
         .try_reserve_exact(operations.len())
@@ -5977,7 +5981,9 @@ fn ordinary_run_insertion_source_offsets(
                 })?;
             if *run < run_count {
                 (candidate.source.start, false)
-            } else if !adjacent && candidate.trailing {
+            } else if (!adjacent && candidate.trailing)
+                || (candidate.revised && !candidate.trailing)
+            {
                 (mark()?, true)
             } else {
                 (candidate.source.end, false)
@@ -6099,6 +6105,7 @@ fn commit_body_run_insertions(
     let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
     run_fields::verify(&edit.source, &snapshot)?;
+    run_fields::verify_revisions(&edit.source, &snapshot)?;
     validate_run_insert_candidate(&edit.source, &snapshot, &edit.operations)?;
     Ok(Commit::new(
         edit.source,
@@ -8152,6 +8159,7 @@ fn ordinary_paragraph_source_map_inner(
 
 #[derive(Debug, Clone)]
 struct OrdinaryRunSource {
+    revised: bool,
     trailing: bool,
     detached_result: bool,
     ambiguous_anchor: bool,
@@ -8412,6 +8420,7 @@ fn scan_run_sources(
     let mut text_state_stack = Vec::new();
     let mut ignored_group_depth = 0usize;
     let mut detached = run_fields::Detached::default();
+    let mut revised = false;
     let mut text_offset = 0usize;
     let mut suffix_start = None;
     let mut token_index = 1usize;
@@ -8425,7 +8434,7 @@ fn scan_run_sources(
         let ignored_before = ignored_group_depth;
         match token {
             crate::lexer::Token::OpenBrace => {
-                text_state_stack.push((unicode_skip, encoding, cell));
+                text_state_stack.push((unicode_skip, encoding, cell, revised));
                 if ignored_before != 0
                     || ((ordinary_run_group_is_destination(&tokens, token_index)
                         || marks::inline::holds_no_text(source_bytes.get(absolute_span.end..)))
@@ -8436,7 +8445,7 @@ fn scan_run_sources(
             },
             crate::lexer::Token::CloseBrace => {
                 detached.close(text_state_stack.len());
-                (unicode_skip, encoding, cell) = text_state_stack.pop().ok_or(
+                (unicode_skip, encoding, cell, revised) = text_state_stack.pop().ok_or(
                     Error::unsupported_source("ordinary run source has an unmatched closing group"),
                 )?;
                 if ignored_before != 0 {
@@ -8668,6 +8677,7 @@ fn scan_run_sources(
             crate::lexer::Token::Control(crate::lexer::ControlWord::UnicodeSkip(value)) => {
                 unicode_skip = (*value).max(0) as usize;
             },
+            crate::lexer::Token::Control(crate::lexer::ControlWord::Revised(on)) => revised = *on,
             crate::lexer::Token::Control(crate::lexer::ControlWord::Line) if run_offset == 0 => {
                 position += 1
             },
@@ -8773,6 +8783,7 @@ fn scan_run_sources(
                     Some(end)
                 };
                 result.push(OrdinaryRunSource {
+                    revised,
                     trailing: boundaries.is_some()
                         && run + 1 == selected_paragraph.len()
                         && run_boundary::has_trailing_content(&tokens, token_index + 1),

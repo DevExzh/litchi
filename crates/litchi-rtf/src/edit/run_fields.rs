@@ -9,11 +9,34 @@ pub(super) fn sources(
     boundaries: Option<&mut Vec<usize>>,
 ) -> Result<Vec<OrdinaryRunSource>, Error> {
     if !script_edit && !source.revisions().is_empty() {
-        return Err(Error::unsupported_source(
-            "resolve tracked changes before editing RTF runs",
-        ));
+        return Err(tracked());
     }
     mapped_run_sources(source, boundaries)
+}
+
+pub(super) const fn tracked() -> Error {
+    Error::unsupported_source("resolve tracked changes before editing RTF runs")
+}
+
+/// An insertion can shift a revision, but must never become part of it.
+/// Check the actual result too, since even a paragraph mark can be revised.
+pub(super) fn verify_revisions(source: &Package, next: &Package) -> Result<(), Error> {
+    if source.revisions().len() != next.revisions().len()
+        || source
+            .revisions()
+            .iter()
+            .zip(next.revisions())
+            .any(|(a, b)| {
+                a.revision_type != b.revision_type
+                    || a.id != b.id
+                    || a.author != b.author
+                    || a.date != b.date
+                    || a.content != b.content
+            })
+    {
+        return Err(tracked());
+    }
+    Ok(())
 }
 
 /// Table membership is inherited by formatting groups. Row definitions
