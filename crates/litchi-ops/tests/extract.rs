@@ -214,7 +214,8 @@ fn excel_object_preview_uses_the_stored_blip() {
     book.extract("/sheet[1]/picture[1]", &path, Overwrite::Refuse)
         .unwrap();
     let data = fs::read(path).unwrap();
-    assert_eq!(data.len(), 33303);
+    assert_eq!(data.len(), 69_384);
+    assert_eq!(&data[48..52], &69_384u32.to_le_bytes());
     assert_eq!(&data[40..44], b" EMF");
 }
 
