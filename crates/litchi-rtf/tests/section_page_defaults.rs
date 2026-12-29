@@ -184,7 +184,9 @@ fn note_edits_allow_scoped_script_selection_and_preserve_the_reference_group() {
     let mut edit = scoped.edit();
     edit.set_note_text(0, "changed").unwrap();
     assert_eq!(scoped.tables().len(), 1);
+    let commit = edit.commit().unwrap();
+    assert_eq!(commit.package().notes()[0].content, "changed");
     assert!(
-        matches!(edit.commit(),Err(litchi_rtf::edit::Error::Refused(r)) if r.kind()==litchi_core::edit::RefusalKind::UnsupportedContent && r.reason()=="destination text contains a structural or state-changing control")
+        String::from_utf8_lossy(&commit.package().to_bytes().unwrap()).contains(r"changed\fcs1 ")
     );
 }

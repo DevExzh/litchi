@@ -263,6 +263,8 @@ fn formatting(
     let first = first_token_at_or_after(spans, range.start);
     let mut prefix = Vec::new();
     let mut suffix = Vec::new();
+    let mut depth = 0isize;
+    let mut keep = false;
     for (token, span) in tokens.iter().zip(spans).skip(first) {
         if span.start >= range.end {
             break;
@@ -275,7 +277,11 @@ fn formatting(
         let word = source.get(span.clone()).ok_or(Error::PatchConflict)?;
         match token {
             Token::Text(_) => continue,
-            Token::OpenBrace | Token::CloseBrace => {},
+            Token::OpenBrace => depth += 1,
+            Token::CloseBrace => {
+                depth -= 1;
+                keep |= depth < 0;
+            },
             Token::Binary(_) => {
                 return Err(Error::unsupported_source(
                     "destination text contains binary data",
@@ -284,7 +290,10 @@ fn formatting(
             Token::Control(_) => match control_name(word) {
                 None if word != br"\*" => continue,
                 Some(name) if is_text_control(name) => continue,
-                Some(name) if is_character_format_control(name) => {},
+                // The writer scopes Unicode fallbacks in their own groups.
+                // These belong to the text and disappear with it on undo.
+                Some(b"uc") if depth > 0 => {},
+                Some(name) if is_character_format_control(name) => keep = true,
                 _ => {
                     return Err(Error::unsupported_source(
                         "destination text contains a structural or state-changing control",
@@ -297,6 +306,10 @@ fn formatting(
         } else {
             suffix.extend_from_slice(word);
         }
+    }
+    if !keep && depth == 0 {
+        prefix.clear();
+        suffix.clear();
     }
     Ok((prefix, suffix))
 }
