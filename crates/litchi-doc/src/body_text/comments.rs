@@ -140,8 +140,8 @@ impl Edit {
             let Some((_, body)) = old.split_once('\u{5}') else {
                 return Err(Error::Refused(Refusal::StructuralContent));
             };
-            let units =
-                u32::try_from(body.encode_utf16().count()).map_err(|_| super::cp_overflow())?;
+            let units = u32::try_from(body.encode_utf16().count())
+                .map_err(|_overflow| super::cp_overflow())?;
             let start = r
                 .text_end_cp
                 .checked_sub(units)
