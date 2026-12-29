@@ -45,6 +45,12 @@ pub enum RunLocation {
     Wrapped(std::ops::Range<usize>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditKind {
+    Format,
+    Structure,
+}
+
 /// A run found in document order, with whether it is addressable.
 struct Candidate {
     location: Option<RunLocation>,
@@ -140,7 +146,7 @@ impl Paragraph {
     /// of a source-backed paragraph.
     pub fn addressable_runs(&self) -> Result<SmallVec<[Run; 8]>> {
         let source = self.xml_data.xml_ref()?;
-        let candidates = self.run_candidates::<false>()?;
+        let candidates = self.run_candidates::<false>(EditKind::Format)?;
         let mut runs = SmallVec::new();
         for candidate in candidates.iter().filter(|candidate| candidate.addressable) {
             Self::push_run_slice(&mut runs, &source, candidate.start, candidate.end)?;
@@ -161,7 +167,7 @@ impl Paragraph {
         &self,
         before: Option<litchi_core::Position>,
     ) -> Result<litchi_core::Position> {
-        let candidates = self.run_candidates::<true>()?;
+        let candidates = self.run_candidates::<true>(EditKind::Format)?;
         let count = candidates.iter()
             .take_while(|candidate| !matches!(candidate.location, Some(RunLocation::Direct(at)) if Some(at) == before))
             .filter(|candidate| candidate.addressable)
@@ -176,7 +182,7 @@ impl Paragraph {
     /// Returns the same XML and resource errors as [`Self::addressable_runs`].
     pub fn run_location(&self, position: litchi_core::Position) -> Result<Option<RunLocation>> {
         Ok(self
-            .run_candidates::<true>()?
+            .run_candidates::<true>(EditKind::Format)?
             .into_iter()
             .filter(|c| c.addressable)
             .nth(position.get())
@@ -188,7 +194,62 @@ impl Paragraph {
             }))
     }
 
-    fn run_candidates<const LOCATE: bool>(&self) -> Result<SmallVec<[Candidate; 8]>> {
+    /// A tracked insertion can be formatted in place, but its text must
+    /// never cross the revision boundary as part of a structural edit.
+    pub(crate) fn structural_run(
+        &self,
+        position: litchi_core::Position,
+    ) -> Result<Option<(std::ops::Range<usize>, litchi_core::Position)>> {
+        let candidates = self.run_candidates::<true>(EditKind::Structure)?;
+        let mut visible = candidates.iter().filter(|c| c.addressable);
+        let Some(run) = visible.nth(position.get()).filter(|c| c.location.is_some()) else {
+            return Ok(None);
+        };
+        // A ruby run may itself contain other addressable runs.
+        let after = position.get() + 1 + visible.take_while(|c| c.start < run.end).count();
+        Ok(Some((
+            run.start..run.end,
+            litchi_core::Position::new(after),
+        )))
+    }
+
+    /// Resolve an insertion in a hyperlink before writing it. Positions on
+    /// the paragraph axis skip comment references, even inside the link.
+    pub(crate) fn hyperlink_slot(
+        &self,
+        link: std::ops::Range<usize>,
+        index: Option<usize>,
+    ) -> Result<Option<(Option<litchi_core::Position>, litchi_core::Position, usize)>> {
+        use litchi_core::Position;
+        let mut ordinal = 0;
+        let mut within = 0;
+        for run in self.run_candidates::<true>(EditKind::Structure)? {
+            if run.start >= link.end {
+                break;
+            }
+            if !run.addressable {
+                continue;
+            }
+            if run.start >= link.start {
+                if index == Some(within) {
+                    let Some(RunLocation::Hyperlink(_, position)) = run.location else {
+                        return Ok(None);
+                    };
+                    return Ok(Some((Some(position), Position::new(ordinal), run.start)));
+                }
+                within += 1;
+            }
+            ordinal += 1;
+        }
+        Ok(index
+            .is_none_or(|at| at == within)
+            .then_some((None, Position::new(ordinal), link.end)))
+    }
+
+    fn run_candidates<const LOCATE: bool>(
+        &self,
+        edit: EditKind,
+    ) -> Result<SmallVec<[Candidate; 8]>> {
         let xml = self.xml_bytes();
         let source = self.xml_data.xml_ref()?;
         let _parser_admission = source.parser_admission()?;
@@ -369,7 +430,9 @@ impl Paragraph {
                         let link = links;
                         links += 1;
                         Frame::Hyperlink(link, 0)
-                    } else if matches!(local.as_ref(), b"ins" | b"customXml" | b"smartTag") {
+                    } else if matches!(local.as_ref(), b"customXml" | b"smartTag")
+                        || (edit == EditKind::Format && local.as_ref() == b"ins")
+                    {
                         Frame::Wrapper
                     } else {
                         Frame::Other

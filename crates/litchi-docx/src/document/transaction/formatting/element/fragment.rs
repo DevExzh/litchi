@@ -1,0 +1,129 @@
+//! Source positions for structural edits inside paragraphs. The visible
+//! ordinal is resolved by the same parser that builds the run selection,
+//! over the exact XML that will be spliced.
+
+use super::{
+    ElementPath, ElementStep, NewRun, Position, Refusal, Removal, Result, Snapshot, bindings_at,
+    inside_complex_field, invalid, not_found, paragraph_dependencies, refusal, run_dependencies,
+    run_markup, spliced,
+};
+use std::ops::Range;
+
+impl Snapshot {
+    /// The exact source range of a movable paragraph, or of one addressable
+    /// run in it. The run position counts visible runs across inline wrappers.
+    ///
+    /// # Errors
+    /// Refuses unproven owners, field interiors and fragments with dependencies
+    /// that cannot travel with them. The caller must preserve inherited namespaces.
+    pub fn movable_range(
+        &self,
+        paragraph: &ElementPath,
+        run: Option<Position>,
+    ) -> Result<Range<usize>> {
+        if !matches!(paragraph.steps().last(), Some(ElementStep::Paragraph(_))) {
+            return Err(not_found());
+        }
+        let xml = self.xml_bytes();
+        let Some(ordinal) = run else {
+            let range = self.element_range(paragraph)?;
+            let inherited = bindings_at(xml, range.start)?;
+            paragraph_dependencies(&xml[range.clone()], &inherited)
+                .refuse(Removal::Move)
+                .map_err(refusal)?;
+            return Ok(range);
+        };
+        let (start, view) = self.raw_paragraph(paragraph)?;
+        let (run, _) = view
+            .structural_run(ordinal)
+            .map_err(super::Error::Document)?
+            .ok_or_else(|| refusal(Refusal::ComplexContent))?;
+        let span = start + run.start..start + run.end;
+        self.check_field_boundary(span.start)?;
+        run_dependencies(&xml[span.clone()], &bindings_at(xml, span.start)?).map_err(refusal)?;
+        Ok(span)
+    }
+
+    fn raw_paragraph(&self, path: &ElementPath) -> Result<(usize, crate::Paragraph)> {
+        let range = self.element_range(path)?;
+        let inherited = bindings_at(self.xml_bytes(), range.start)?;
+        let view = crate::Paragraph::from_arc_range_with_context(
+            self.shared_xml()?,
+            u32::try_from(range.start).map_err(|_| invalid("paragraph offset overflow"))?,
+            u32::try_from(range.len()).map_err(|_| invalid("paragraph length overflow"))?,
+            inherited.into(),
+        );
+        Ok((range.start, view))
+    }
+
+    fn check_field_boundary(&self, at: usize) -> Result<()> {
+        let xml = self.xml_bytes();
+        if xml.windows(b"fldChar".len()).any(|part| part == b"fldChar")
+            && inside_complex_field(xml, at, &[]).map_err(refusal)?
+        {
+            return Err(refusal(Refusal::FieldInterior));
+        }
+        Ok(())
+    }
+
+    /// Resolve the physical and visible insertion positions inside a hyperlink.
+    ///
+    /// # Errors
+    /// Refuses an unknown hyperlink, a non-direct insertion point or a field interior.
+    pub fn hyperlink_run_slot(
+        &self,
+        hyperlink: &ElementPath,
+        index: Option<Position>,
+    ) -> Result<(Option<Position>, Position)> {
+        let Some((paragraph, ElementStep::Hyperlink(_))) = hyperlink.split_last() else {
+            return Err(not_found());
+        };
+        let link = self.element_range(hyperlink)?;
+        let (start, view) = self.raw_paragraph(&paragraph)?;
+        let (at, ordinal, offset) = view
+            .hyperlink_slot(
+                link.start - start..link.end - start,
+                index.map(Position::get),
+            )
+            .map_err(super::Error::Document)?
+            .ok_or_else(|| refusal(Refusal::RunNotFound))?;
+        self.check_field_boundary(start + offset)?;
+        Ok((at, ordinal))
+    }
+
+    /// The insertion offset and visible position on either side of an
+    /// addressable run, leaving the anchor itself in place.
+    ///
+    /// # Errors
+    /// Refuses ambiguous wrappers or an insertion that cuts a complex field.
+    pub fn adjacent_run_slot(
+        &self,
+        paragraph: &ElementPath,
+        anchor: super::super::RunAnchor,
+    ) -> Result<(usize, Position)> {
+        use super::super::RunAnchor;
+        let (start, view) = self.raw_paragraph(paragraph)?;
+        let (RunAnchor::Before(ordinal) | RunAnchor::After(ordinal)) = anchor else {
+            return Err(not_found());
+        };
+        let (span, after) = view
+            .structural_run(ordinal)
+            .map_err(super::Error::Document)?
+            .ok_or_else(|| refusal(Refusal::ComplexContent))?;
+        let (at, position) = if matches!(anchor, RunAnchor::After(_)) {
+            (start + span.end, after)
+        } else {
+            (start + span.start, ordinal)
+        };
+        self.check_field_boundary(at)?;
+        Ok((at, position))
+    }
+
+    /// Encode a run with its own Word namespace for insertion in any inline scope.
+    ///
+    /// # Errors
+    /// Returns the same text and formatting errors as a direct run insertion.
+    pub fn standalone_run(&self, run: &NewRun) -> Result<Vec<u8>> {
+        run_markup(&[], self.conformance, run).map_err(spliced(Position::new(0)))
+    }
+}
