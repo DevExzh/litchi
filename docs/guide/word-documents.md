@@ -179,6 +179,18 @@ the transport of compressed RTF documents. Cell, header and note text
 can span several character formatting groups. Replacement text takes
 the first group's formatting.
 
+Add an RTF `style` under `/styles` with a unique `name` and a `type` of
+`paragraph` (the default) or `character`. Use the same formatting keys
+as on a paragraph or run. For example, `fill` sets paragraph shading on
+a paragraph style and character shading on a character style. Use
+`/styles/Display` to change a style named Display, including its name.
+Renaming keeps references intact. Removing an unlocked non-default style
+leaves the direct formatting in place. Detach dependent styles in Word
+before removing their parent.
+
+On a body run, `rStyle` selects a character style by name. An explicit
+run setting in the same command takes precedence. Changing a style
+definition leaves the direct formatting of existing text intact.
 On RTF paragraphs, `style` selects an existing style by name or number.
 Heading, Title and Subtitle styles can supply separate fonts for each
 script, kerning and references to existing list numbering. Direct run
@@ -187,7 +199,7 @@ spacing and kerning use the RTF defaults. Sparse styles can inherit them
 from a parent. An outline level of 9 means body text.
 
 Styles that need an undefined list override,
-a character border, patterned character shading, underline color or
+a character border, patterned character shading or
 character scaling cannot be applied. Document protection and paragraph
 boundaries inside a continuing group can also prevent the change.
 With `--unsupported warn` the CLI skips the style and keeps the other
@@ -200,8 +212,7 @@ and `font.hAnsi` separately. Use `font.ea` for East Asian text and
 `kern` is the threshold in half-points. The `lang.latin`, `lang.ea` and
 `lang.cs` properties take a Windows language tag such as `ja-JP` or a
 decimal language identifier. With proofing disabled, language reads retain
-the language Word saved for when proofing resumes. Style edits use fonts
-already in the file.
+the language Word saved for when proofing resumes. Style edits can also add fonts and colours.
 The `font.asciiTheme`, `font.hAnsiTheme`, `font.eaTheme` and `font.csTheme`
 properties select existing theme fonts, for example `majorEastAsia`.
 Reapplying a role preserves the font’s character set. A new selection uses
@@ -1177,6 +1188,28 @@ For paragraph additions and edits, `listStyle` accepts `bullet`, `ordered` or
 `none`. Use `numId` to select an existing list, `numLevel` for a level from
 zero through eight, and `start` to restart numbering. New tables can take
 `align` and an `indent` in twips.
+
+Add an `abstractNum` under `/numbering` to define a nine-level list.
+Use `format` for the number format, `text` for the first label, `start`
+for its starting value and `indent` for the left indent in twips.
+A new `num` takes the definition’s `id` as `abstractNumId`. Its own
+`id` is the `numId` to use on paragraphs. These IDs can differ from the
+one-based positions in paths.
+
+```sh
+litchi add report.rtf /numbering --type abstractNum --prop id=12 --prop format=upperRoman --prop 'text=%1)'
+litchi add report.rtf /numbering --type num --prop id=9 --prop abstractNumId=12
+litchi set report.rtf '/body/p[1]' --prop numId=9
+```
+
+For the first definition and instance, use
+`/numbering/abstractNum[1]/level[1]` to set `numFmt`, `lvlText`, `start`
+or `indent`, and `/numbering/num[1]` to restart the first level with
+`start`. The label can use `%1` through the current level, up to `%9`.
+A bullet takes one character. Remove unused instances before removing
+their definition. Older `\pn` numbering belongs to an individual
+paragraph. It has no shared definition or instance to edit at these paths
+and stays in the source when editing the modern lists.
 
 ## Section settings in binary Word documents
 
