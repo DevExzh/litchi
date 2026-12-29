@@ -1802,7 +1802,7 @@
         "slideLayout"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1838,13 +1838,13 @@
         },
         "columns": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1856,25 +1856,25 @@
         },
         "rows": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "x": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1928,14 +1928,26 @@
         },
         "colWidths": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "rowHeight": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
+          "get": false
+        },
+        "rowHeights": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "data": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         }
       },

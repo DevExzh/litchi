@@ -13,6 +13,7 @@
 use std::ops::Range;
 
 pub(crate) mod section;
+pub(crate) mod visibility;
 
 /// Source bytes that produced one retained destination text story.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -55,6 +56,11 @@ pub(crate) struct TableSource {
 /// lookups binary-search without an index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TextProvenance {
+    /// Local targets of fields embedded in another field's instruction.
+    pub(crate) nested_targets: Vec<String>,
+    pub(crate) links: Vec<LinkSpan>,
+    pub(crate) link_ranges: Vec<LinkRange>,
+    pub(crate) link_omissions: std::collections::BTreeSet<Box<str>>,
     /// Explicit horizontal margin controls, independently of parser defaults.
     pub(crate) document_margins: u8,
     pub(crate) section_geometry: Vec<u8>,
@@ -89,6 +95,60 @@ pub(crate) struct TextProvenance {
     pub(crate) zero_color_transitions: Vec<usize>,
     pub(crate) flattened_story_paragraphs: bool,
     pub(crate) discarded_field_result_controls: bool,
+}
+
+/// A visibility or deletion run. Offsets are UTF-8 bytes in the complete
+/// field result. Unmarked, visible results require no additional storage.
+#[derive(Debug, Clone)]
+pub(crate) struct LinkRange {
+    pub(crate) field: u16,
+    pub(crate) bytes: Range<u32>,
+    pub(crate) hidden: Option<bool>,
+    pub(crate) deleted: bool,
+}
+
+/// One contiguous piece of field text. Ranges refer to the parser transport.
+#[derive(Debug, Clone)]
+pub(crate) struct LinkSpan {
+    // Both field count and decoded instruction bytes are bounded by 65,536.
+    pub(crate) field: u16,
+    pub(crate) bytes: Range<usize>,
+    pub(crate) part: LinkPart,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum LinkPart {
+    // The last byte of a maximum-length instruction still fits in u16.
+    Instruction(std::ops::RangeInclusive<u16>),
+    Text(LinkFormat),
+    Destination,
+    Cache { stale: bool },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct LinkFormat {
+    pub(crate) deleted: bool,
+    pub(crate) font: Option<u16>,
+    pub(crate) color: Option<u16>,
+    pub(crate) size: Option<std::num::NonZeroU16>,
+    pub(crate) bold: Option<bool>,
+    pub(crate) italic: Option<bool>,
+    pub(crate) underline: Option<crate::UnderlineStyle>,
+}
+
+impl LinkFormat {
+    pub(crate) fn inherited(f: crate::Formatting) -> Self {
+        let plain = crate::Formatting::default();
+        Self {
+            deleted: false,
+            font: (f.font_ref != plain.font_ref).then_some(f.font_ref),
+            color: (f.color_ref != plain.color_ref).then_some(f.color_ref),
+            size: (f.font_size != plain.font_size).then_some(f.font_size),
+            bold: f.bold.then_some(true),
+            italic: f.italic.then_some(true),
+            underline: (f.underline != plain.underline).then_some(f.underline),
+        }
+    }
 }
 
 impl TextProvenance {
@@ -248,6 +308,15 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
+    /// Names of unsupported character controls and destinations in body link labels.
+    pub fn hyperlink_omissions(&self) -> impl Iterator<Item = &str> {
+        self.model()
+            .text_provenance()
+            .link_omissions
+            .iter()
+            .map(AsRef::as_ref)
+    }
+
     /// Whether the comment at this index is anchored in a table cell.
     #[must_use]
     pub fn annotation_in_cell(&self, index: usize) -> bool {

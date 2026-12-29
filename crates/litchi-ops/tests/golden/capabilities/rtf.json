@@ -2353,7 +2353,7 @@
       "parent": "paragraph",
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -2367,13 +2367,13 @@
         "text": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "url": {
           "type": "string",
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "anchor": {
@@ -2392,6 +2392,68 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "docLocation": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -3284,6 +3346,18 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "id": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -3955,15 +4029,6 @@
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF story lifecycle editor",
       "reason": "A note containing drawings, fields or page breaks cannot be replaced as plain text, so simplify the note in Word first."
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "hyperlink",
-      "context": "native-field-editor",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "The hyperlink target is read-only on the link, so change the instruction on its field."
     },
     {
       "subject": "operation",

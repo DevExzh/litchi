@@ -7,8 +7,12 @@ use litchi_ops::{
     BatchItem, BatchMode, Code, File, ItemResult, Key, NewNode, open_bytes, wire_props,
 };
 
+#[path = "rtf_inline_objects/bookmarks.rs"]
+mod bookmarks;
 #[path = "rtf_inline_objects/fields.rs"]
 mod fields;
+#[path = "rtf_inline_objects/links.rs"]
+mod links;
 #[path = "rtf_inline_objects/places.rs"]
 mod places;
 
@@ -203,7 +207,14 @@ fn warn_names_only_unsupported_assignments() {
             ("uRl", "https://example.org"),
         ),
         ("hyperlink", ("anchor", "Here"), ("ToolTip", "a\nb")),
+        (
+            "hyperlink",
+            ("url", "https://example.org"),
+            ("tEXt", "a\nb"),
+        ),
         ("bookmark", ("name", "Here"), ("Other", "x")),
+        ("bookmark", ("name", "Here"), ("iD", "2")),
+        ("bookmark", ("name", "Here"), ("TeXt", "one\ntwo")),
     ] {
         let cmd = item(kind, &[keep, skip]);
         assert_eq!(

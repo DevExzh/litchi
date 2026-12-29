@@ -46,6 +46,7 @@ mod sorts;
     feature = "docx",
     feature = "odt",
     feature = "ods",
+    feature = "ppt",
     feature = "pptx",
     feature = "odp",
     feature = "xlsx"
@@ -1919,7 +1920,15 @@ fn paragraph(
         out.docx_frames.defer(path, existing);
     }
     if doc.runs {
+        #[cfg(feature = "rtf")]
+        let first_run = out.items.len();
         inlines(out, node, path, doc)?;
+        #[cfg(feature = "rtf")]
+        if let Node::Rtf(native) = node
+            && parent == "/body"
+        {
+            rtf::objects::bookmarks::record(out, native, first_run);
+        }
         #[cfg(feature = "odt")]
         if out.format == FileFormat::Odt
             && (existing
@@ -2468,6 +2477,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         if !out.arrays.is_empty() {
             xlsx::arrays::finish(out, file);
+        }
+        if !out.xlsx_core {
+            xlsx::Drawings::emit_attachments(out);
         }
     }
     Ok(())
