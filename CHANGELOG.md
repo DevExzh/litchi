@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Save pictures and embedded files by path or selector with `litchi get --save`, Rust’s `File::extract` or Python’s `File.extract`.
+- DOC users can remove list instances and definitions without renumbering unrelated paragraphs. Nested labels stay visible in Word when every upper level restarts the list.
 - `litchi create` makes Word, Excel and PowerPoint templates, and `create --from` starts a document from an Office XML template while preserving its content and any VBA project.
 - ODP and FODP slides accept new shapes, pictures, connectors and groups at a drawing index or immediately before or after another drawing.
 - XLS worksheets support adding, editing, removing and replaying ordinary tables with styles, filter arrows and populated totals rows. Column names follow heading edits and table ranges follow whole-table shifts and row insertions.
@@ -976,6 +977,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX respects custom default table fonts. PPTX recognizes renamed Office attachments and removes click-triggered effects and grouped zoom previews.
 - PPTX single commands and batches can remove pictures, charts, SmartArt and embedded files without disturbing adjacent equations, embedded objects, zooms or shared media.
 - DOCX conversions to DOC, RTF and ODT preserve table styles’ cell shading, borders, margins, vertical alignment, bold, italics, theme colours and font size. Strict conversion reports circular styles and row layout differences.
 - `capabilities` and `schema` now recognize DOC structural edits and give more accurate reasons and error codes for refused operations across Word, Excel and PowerPoint formats.
