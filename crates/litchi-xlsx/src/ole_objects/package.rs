@@ -5,9 +5,7 @@ use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part};
 use std::collections::{HashMap, HashSet};
 
-use super::codec::{
-    crate_conformance, insert_collection, parse_document, parse_ole_objects, write_ole_objects,
-};
+use super::codec::{insert_collection, parse_ole_objects, scan, write_ole_objects};
 use super::invalid;
 use super::model::{
     OleObjectConformance, OleObjectRelationshipKind, OleObjectResource, OleObjectTarget,
@@ -205,8 +203,7 @@ pub(crate) fn store_ole_objects(
         return Err(invalid("worksheet already contains OLE objects"));
     }
     let worksheet = package.get_part(worksheet_name)?;
-    let root = parse_document(worksheet.blob())?;
-    if crate_conformance(&root)? != conformance {
+    if scan::conformance(worksheet.blob())? != conformance {
         return Err(invalid(
             "requested conformance does not match worksheet namespace",
         ));

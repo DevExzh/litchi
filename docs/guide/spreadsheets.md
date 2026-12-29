@@ -15,7 +15,8 @@ Before sharing an edited XLS workbook, see
 
 A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 `Sheet1!B2` form is accepted too). Cells take `value` and `formula`
-properties.
+properties. Write a formula with or without its initial `=`. For example,
+`formula==A1+1` and `formula=A1+1` both store `A1+1` in Excel workbooks.
 
 In XLSX, set `arrayformula` to an expression without a leading `=` to
 enter a classic Excel array. For example, set `arrayformula=A1:A3*2` on
@@ -267,7 +268,27 @@ The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
 again after editing the data. Set `sort=none` or pass an empty `sort`
 value to clear the saved setting without rearranging the rows.
 
+## XLSX cell formats
+
+A number format ending in a literal unit such as `0.00" kg` gets its
+missing closing quote. Include both quotes when the suffix has digits,
+punctuation or more than one possible ending.
+
+A border color needs a visible line. For example, set `border.left=thin`
+and `border.left.color=#2370BA` together. If a targeted side has no line,
+`--unsupported warn` skips the color and applies the other properties.
+
 ## XLSX column widths
+
+Use `width=12` for a column in character units or `height=18` for a row in
+points. Both also accept `cm`, `mm`, `in`, `pt` and `px`. A column width
+such as `width=1in` includes padding. Litchi rounds the length to whole
+pixels at 96 dpi and stores the width in character units using the
+workbook’s Normal style. This works on new files and with Calibri or
+Aptos Narrow at 11 or 12 points, Arial at 10 points and Verdana at 10
+points. Give the width as a plain number of characters if Normal is bold,
+uses another font, has incomplete font information or names a different
+font from the one its theme specifies.
 
 Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width
 from the longest line of formatted text or cached formula results. Wide
@@ -747,8 +768,12 @@ It warns about other charts.
 
 ## Excel rule formulas
 
-Use a formula without a leading `=` for a conditional format. For a list
-validation, use `formula1=Red,Green` for literal choices or
+Conditional formats accept an optional leading `=` in the formula, comparison
+values and formula thresholds. For data bars, `min=10` sets a number,
+`min=10%` a percentage, `min=percentile:10` a percentile and
+`min=formula:=$A$1` a formula. The same applies to `max`.
+
+For a list validation, use `formula1=Red,Green` for literal choices or
 `formula1==$A$1:$A$5` for a reference. A bare area such as `A1:B2` can
 also be a condition. In XLSX, a `time` validation accepts clock bounds such
 as `09:00:00` and returns the fraction of a day Excel stores, here `0.375`.
@@ -797,6 +822,42 @@ XLSX dump replays classic conditional formats and supported linked bars in
 priority order, including multiple rules on the same range. Warnings identify
 sheets with skipped rule settings or data bars. An XLSB dump warns that it leaves conditional
 formatting out.
+
+## XLSX embedded objects
+
+Use `query ole` to list worksheet attachments. Each `/Sheet1/ole[N]` has a
+`shapeId` and a relationship ID (`relId`). For a resolved attachment, `get`
+reports the stored `partName`, `contentType`, `fileSize` in bytes,
+`oleKind` and `embedExt`. The preview image has its own `previewPart`.
+Pass either part name to `raw` with `--out` to extract that part.
+
+```sh
+litchi add book.xlsx /Sheet1 --type ole --prop src=memo.docx --prop anchor=B2:F7
+litchi get book.xlsx '/Sheet1/ole[1]'
+litchi set book.xlsx '/Sheet1/ole[1]' --prop src=totals.xlsx --prop ref=C4:G9
+litchi remove book.xlsx '/Sheet1/ole[1]'
+```
+
+The element aliases are `object`, `oleobject` and `embed`. Supply a local
+file or base64 data URI as `src` (alias `path`). Litchi stores unprotected
+Office files directly. Older formats such as `.xls` and `.doc` also keep
+their original bytes when password-protected.
+Password-protected Office Open XML files, ZIP archives and OpenDocument
+files go inside a named OLE Package. Set `progId` to override
+the program inferred from the file. Use `preview` on add to supply an
+image. Replacing the file keeps the existing image.
+
+Use an inclusive cell range for `anchor` (alias `ref`), or give zero-based
+`x` and `y` and positive `width` and `height` in cells. The default is four
+columns and two rows at A1. A range reports all covered cells, including
+partial cells. A dump carries the file and preview as data URIs with
+`oleKind` and `embedExt`. When several objects share an image, replay uses
+that preview once and the default icon for the other files. The dump warns
+about omitted previews, settings such as icon display or alternative text,
+and parts beyond the replay budget.
+
+Remove each `ole` node before deleting its worksheet to remove the stored
+files as well. Shifting cells on a sheet with attachments is unsupported.
 
 ## XLS, XLSX and XLSB pictures
 

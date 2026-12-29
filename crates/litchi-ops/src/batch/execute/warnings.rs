@@ -101,7 +101,13 @@ pub(super) fn apply_item(
             ..result
         });
     }
-    #[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
+    #[cfg(any(
+        feature = "ppt",
+        feature = "xls",
+        feature = "xlsb",
+        feature = "ods",
+        feature = "rtf"
+    ))]
     if result.changed
         && let Some(warning) = step_warning(edit)
     {
@@ -206,8 +212,19 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
 }
 
 /// What the latest native edit could not do although it succeeded.
-#[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
+#[cfg(any(
+    feature = "ppt",
+    feature = "xls",
+    feature = "xlsb",
+    feature = "ods",
+    feature = "rtf"
+))]
 fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "rtf")]
+    if let Some(warning) = edit.bookmark_warning() {
+        return Some(warning.clone());
+    }
+
     #[cfg(feature = "ods")]
     if let Some(displaced) = edit.calc_only_rule() {
         let message = if displaced.is_empty() {
@@ -437,6 +454,12 @@ fn apply_skipping(
         warnings.try_reserve(1).map_err(|source| {
             Error::from(TransactionError::Allocation { source }).with_item(index)
         })?;
+        #[cfg(feature = "docx")]
+        let (error, rest) = if format == Some(litchi_core::FileFormat::Docx) && verb == Verb::Add {
+            crate::format::docx::warnings::added(error, rest, index, &mut warnings)
+        } else {
+            (error, rest)
+        };
         let mut next = attempt.clone();
         next.props = Some(rest);
         // A range on a cell add is meaningful only with the array expression.
@@ -587,6 +610,7 @@ fn formula_warning(
     };
     let valid = |text: &str| {
         use litchi_sheet::formula::Expr;
+        let text = crate::format::workbook::formula_input::expression(text);
         !text.starts_with('=')
             && text.encode_utf16().count() <= 8192
             && litchi_sheet::formula::text::parse(text)

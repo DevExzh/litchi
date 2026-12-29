@@ -148,9 +148,14 @@ pub(super) fn independent(item: &BatchItem<'_>, verb: Verb) -> bool {
             .as_deref()
             .is_some_and(|p| p.starts_with("/field[")),
         Verb::Add => {
-            item.before.is_some()
-                && item.parent.as_deref() == Some("/body")
+            item.parent.as_deref() == Some("/body")
                 && matches!(item.kind.as_deref(), Some("p" | "paragraph"))
+                && (item.before.is_some()
+                    || item.props.as_ref().is_some_and(|props| {
+                        props
+                            .iter()
+                            .any(|(k, _)| k.eq_ignore_ascii_case("revision.author"))
+                    }))
         },
         _ => false,
     };
@@ -175,7 +180,12 @@ pub(super) fn apply(
         });
     } else if let Some(done) = edit.docx_group(items.len(), verb == Verb::Add, |file, budget| {
         if verb == Verb::Add {
-            let (commit, paths) = file.insert_before_group(items, budget, &mut |item| {
+            let insert = if items[0].before.is_some() {
+                crate::format::docx::Docx::insert_before_group
+            } else {
+                crate::format::docx::Docx::tracked_appends
+            };
+            let (commit, paths) = insert(file, items, budget, &mut |item| {
                 let BatchOp::Add { parent, node } = admit(verb, item, format).ok()? else {
                     return None;
                 };
