@@ -14,6 +14,7 @@ mod comments;
 pub use breaks::BreakKind;
 pub use comments::CommentPatch;
 mod field;
+mod links;
 mod story_text;
 pub use story_text::StoryText;
 mod picture;
@@ -63,7 +64,12 @@ pub struct InlineObject {
 #[derive(Debug)]
 enum Expected {
     Picture(Box<super::picture::PicturePatch>),
-    Field(String, String),
+    Field {
+        code: String,
+        text: String,
+        format: Option<Box<crate::edit::RunFormatPatch>>,
+        result_at: usize,
+    },
     Bookmark(String),
     Note(bool, String),
     Break(BreakKind),
@@ -79,7 +85,7 @@ impl InlineObject {
     #[must_use]
     pub fn instruction(&self) -> Option<&str> {
         match &self.expected {
-            Expected::Field(code, _) => Some(code),
+            Expected::Field { code, .. } => Some(code),
             _ => None,
         }
     }
@@ -109,6 +115,7 @@ pub enum InlineChange<'a> {
 #[derive(Clone, Copy, Default)]
 struct Scope {
     destination: bool,
+    visibility: crate::model::provenance::visibility::Visibility,
     in_table: bool,
     level: i32,
 }
@@ -241,6 +248,9 @@ impl Edit {
             bookmark::admit(&package, items)?;
             picture::unwrap_neighbors(&package, items);
             for (ordinal, (place, object)) in items.iter_mut().enumerate() {
+                if places.hidden_at(place.at) {
+                    object.show_link_label();
+                }
                 self.charge_replacement(object.encoded_len())
                     .map_err(|e| e.at_update(ordinal))?;
                 let at = place.at + grown;
@@ -353,7 +363,7 @@ fn verify(
     for (i, (place, object)) in items.iter().enumerate() {
         let (list, kind) = match object.expected {
             Expected::Picture(_) => (0, InlineKind::Picture),
-            Expected::Field(..) => (1, InlineKind::Field),
+            Expected::Field { .. } => (1, InlineKind::Field),
             Expected::Bookmark(_) => (2, InlineKind::Bookmark),
             Expected::Note(..) => (3, InlineKind::Note),
             Expected::Comment(_) => (4, InlineKind::Comment),
@@ -399,10 +409,18 @@ impl Expected {
                         == patch.alt.as_deref().unwrap_or_default()
                     && pic.display_twips() == patch.extent
             }),
-            Self::Field(code, text) => package
-                .fields()
-                .get(index)
-                .is_some_and(|f| f.instruction == *code && f.result == *text),
+            Self::Field {
+                code, text, format, ..
+            } => package.fields().get(index).is_some_and(|f| {
+                f.instruction == *code
+                    && f.result == *text
+                    && format.as_ref().is_none_or(|p| {
+                        package
+                            .hyperlink_formats(index)
+                            .next()
+                            .is_some_and(|f| !p.changes(f))
+                    })
+            }),
             Self::Bookmark(name) => package
                 .model()
                 .bookmarks()
