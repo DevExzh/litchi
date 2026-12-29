@@ -381,6 +381,12 @@ fn view_warning(file: &File) {
 fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.file)?;
     if let Some(path) = &args.save {
+        if path == Path::new("-") {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "--save requires a filename or directory. Use ./- to name a file literally -",
+            ));
+        }
         let mode = if args.force {
             Overwrite::Replace
         } else {

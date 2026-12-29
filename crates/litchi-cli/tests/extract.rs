@@ -26,3 +26,19 @@ fn save_one_or_all() {
     assert!(run(path, &["--force"]).status.success());
     assert!(std::fs::read(&files[0]).unwrap().starts_with(&[0xff, 0xd8]));
 }
+
+#[test]
+fn output_dash_is_not_a_filename() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/word/word-visual-objects.docx");
+    let output = Command::new(env!("CARGO_BIN_EXE_litchi"))
+        .current_dir(dir.path())
+        .arg("get")
+        .arg(source)
+        .args(["/body/p[3]/picture[1]", "--save", "-"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!dir.path().join("-").exists());
+}
