@@ -60,6 +60,9 @@ fn sample(name: &str, ty: ValueType) -> &'static str {
         | "totalColor" => "114477",
         "gradient" | "gradients" => "114477-336699:45",
         "axisNumFmt" => "0.00",
+        "plotLayout" => "0.1,0.2,0.7,0.6",
+        "title.x" | "title.y" | "legend.x" | "legend.y" | "legend.w" | "legend.h"
+        | "plotArea.x" | "plotArea.y" | "plotArea.w" | "plotArea.h" => "0.2",
         "axisPosition" => "right",
         "majorTickMark" | "minorTickMark" => "out",
         "axisOrientation" => "maxMin",

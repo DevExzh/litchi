@@ -153,7 +153,7 @@ fn word(tree: &Tree, i: usize, prefix: &[u8]) -> bool {
 
 // Default namespaces apply to elements only. In particular neither a bare
 // val nor an extension's val is the WordprocessingML attribute.
-fn attribute<'a>(tree: &'a Tree, i: usize, key: &[u8]) -> Option<(&'a str, &'a str)> {
+pub(crate) fn attribute<'a>(tree: &'a Tree, i: usize, key: &[u8]) -> Option<(&'a str, &'a str)> {
     tree.elements[i]
         .attributes
         .iter()
@@ -177,7 +177,7 @@ fn mode_entry(tree: &Tree, compat: usize) -> Option<usize> {
     }))
 }
 
-fn scan(xml: &[u8]) -> crate::Result<Tree> {
+pub(crate) fn scan(xml: &[u8]) -> crate::Result<Tree> {
     let mut tree = part_scan::scan_qualified(xml, 2, |_| true)?;
     for i in 0..tree.elements.len() {
         let e = &tree.elements[i];
