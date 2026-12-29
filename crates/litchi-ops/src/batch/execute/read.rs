@@ -65,9 +65,16 @@ impl Write for Buffer {
     }
 }
 
-fn limit(_: impl fmt::Display) -> Error {
+fn limit(_: io::Error) -> Error {
     Error::new(Code::LimitExceeded, "cannot retain the batch read output")
         .with_suggestion("reduce the read depth or split the batch")
+}
+
+fn serialization(error: serde_json::Error) -> Error {
+    if error.is_io() {
+        return limit(error.into());
+    }
+    Error::new(Code::InternalError, "serializing the batch result failed")
 }
 
 fn node(out: &mut BufWriter<&mut dyn Write>, node: &Node<'_>, options: ViewOptions) -> Result<()> {
@@ -79,7 +86,7 @@ fn node(out: &mut BufWriter<&mut dyn Write>, node: &Node<'_>, options: ViewOptio
         .serialize_into(&mut serde_json::Serializer::pretty(out))
         .map_err(|error| match error {
             SerializeError::View(error) => error,
-            SerializeError::Serializer(error) => limit(error),
+            SerializeError::Serializer(error) => serialization(error),
         })
 }
 
@@ -94,7 +101,8 @@ pub(super) fn run(
         bytes: Vec::new(),
         remaining: *remaining,
     };
-    let mut out = BufWriter::new(&mut buffer as &mut dyn Write);
+    let sink: &mut dyn Write = &mut buffer;
+    let mut out = BufWriter::new(sink);
     let mut warnings = Vec::new();
     let options = || {
         u32::try_from(item.depth.unwrap_or(1))
@@ -138,7 +146,8 @@ pub(super) fn run(
                 None => Mode::Text,
                 Some(mode) => mode.known().ok_or_else(|| invalid("unknown view mode"))?,
             };
-            serde_json::to_writer_pretty(&mut out, &file.view_json(mode)?).map_err(limit)?;
+            serde_json::to_writer_pretty(&mut out, &file.view_json(mode)?)
+                .map_err(serialization)?;
         },
         Command::Raw => {
             fields(item, &["part"])?;
@@ -159,14 +168,14 @@ pub(super) fn run(
                     content_type: part.content_type(),
                     xml,
                 };
-                serde_json::to_writer_pretty(&mut out, &value).map_err(limit)?;
+                serde_json::to_writer_pretty(&mut out, &value).map_err(serialization)?;
             } else {
-                serde_json::to_writer_pretty(&mut out, &file.parts()?).map_err(limit)?;
+                serde_json::to_writer_pretty(&mut out, &file.parts()?).map_err(serialization)?;
             }
         },
         Command::Validate => {
             fields(item, &[])?;
-            serde_json::to_writer_pretty(&mut out, &file.validate()?).map_err(limit)?;
+            serde_json::to_writer_pretty(&mut out, &file.validate()?).map_err(serialization)?;
         },
         Command::Dump => {
             fields(item, &["path"])?;
@@ -178,7 +187,7 @@ pub(super) fn run(
                 .with_suggestion("dump / or omit the path"));
             }
             let dump = file.dump()?;
-            serde_json::to_writer_pretty(&mut out, &dump).map_err(limit)?;
+            serde_json::to_writer_pretty(&mut out, &dump).map_err(serialization)?;
             warnings.extend_from_slice(dump.warnings());
         },
         _ => unreachable!("only read commands enter this branch"),
@@ -193,7 +202,7 @@ pub(super) fn run(
     drop(out);
     let invalid_json = || Error::new(Code::InternalError, "serializing the batch result failed");
     let json = String::from_utf8(buffer.bytes).map_err(|_| invalid_json())?;
-    let value = RawValue::from_string(json).map_err(|_| invalid_json())?;
+    let value = RawValue::from_string(json).map_err(serialization)?;
     *remaining = buffer.remaining;
     Ok(Box::new(ReadOutput {
         value,

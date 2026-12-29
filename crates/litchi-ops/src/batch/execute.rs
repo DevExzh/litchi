@@ -25,7 +25,6 @@ mod read;
 mod rtf;
 #[cfg(any(feature = "xls", feature = "xlsx"))]
 mod shift;
-pub use read::ReadOutput;
 mod stream;
 mod text;
 mod warnings;
@@ -35,6 +34,7 @@ mod xls;
 mod xlsb;
 #[cfg(feature = "xlsx")]
 mod xlsx;
+pub use read::ReadOutput;
 use warnings::{apply_item, style_warning};
 
 use super::Command as BatchCommand;
