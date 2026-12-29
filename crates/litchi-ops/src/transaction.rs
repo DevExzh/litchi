@@ -4599,6 +4599,12 @@ fn same_security_disposition(left: &File, right: &File) -> bool {
     if left.is_signed() != right.is_signed() {
         return false;
     }
+    #[cfg(encrypted_ooxml)]
+    match (left.protection(), right.protection()) {
+        (Some(a), Some(b)) => return a.same_policy(b),
+        (None, None) => {},
+        _ => return false,
+    }
     match (left, right) {
         #[cfg(all(feature = "pptx", feature = "encryption"))]
         (File::Pptx(left), File::Pptx(right)) => {

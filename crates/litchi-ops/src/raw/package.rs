@@ -39,7 +39,7 @@ impl Container {
         if is_opc(format) {
             #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "xlsb"))]
             {
-                let bytes = file.to_bytes()?;
+                let bytes = file.package_bytes()?;
                 return Ok(Self::Opc {
                     format,
                     package: Box::new(open_opc(bytes, file.ooxml_read_limits())?),

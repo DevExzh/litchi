@@ -14,7 +14,6 @@
 //! |---|---|---|
 //! | `open` (path) on `unix`/`windows`, `open_bytes`, `open_prepared` | source-backed OPC package | `Docx::from_source` |
 //! | [`SourceMode::Eager`], and paths elsewhere | eager `OpcPackage` | `Docx::from_opc_package` |
-//! | `Locked::unlock` | decrypted package | `Docx::from_owned_package` |
 //!
 //! `SourceMode::Eager` reaches this handle through the eager detection
 //! route, so the owning package keeps the input's ZIP layout. Only
@@ -183,7 +182,7 @@ pub(crate) use spec::SPEC;
 /// source-backed document each read checks that the file has not changed
 /// since it was opened and reports [`Code::IoError`] when it has.
 #[derive(Clone)]
-pub struct Docx(Arc<Opened<DocxState>>);
+pub struct Docx(pub(super) Arc<Opened<DocxState>>);
 
 /// Shared state behind a [`Docx`] handle.
 pub(crate) struct DocxState {
@@ -477,8 +476,7 @@ impl Docx {
     }
 
     /// Adopt an owning package, validating its main story with one text pass
-    /// as the eager route does. [`crate::Locked::unlock`] uses this for a
-    /// package the leaf decrypted, which keeps its encryption profile.
+    /// as the eager route does.
     pub(crate) fn from_owned_package(
         package: litchi_docx::Package,
         options: &OpenOptions,
@@ -486,9 +484,7 @@ impl Docx {
         Self::from_owned_package_with_origin(package, options, None)
     }
 
-    /// Adopt an owning package with an optional path origin. This is used by
-    /// the encrypted OOXML unlock path once its security wrapper forwards the
-    /// origin captured at path open.
+    /// Adopt an owning package with an optional path origin.
     pub(crate) fn from_owned_package_with_origin(
         package: litchi_docx::Package,
         options: &OpenOptions,
@@ -887,8 +883,7 @@ impl Docx {
     /// Returns [`Code::DocumentProtected`] while the document is still
     /// signed, with a suggestion naming `Signed::unsign`;
     /// [`Code::UnsupportedCapability`] when it was opened with
-    /// `retain_source(false)`, or when an unlocked encrypted document would
-    /// lose its encryption profile in the unsigned copy; [`Code::IoError`]
+    /// `retain_source(false)`, [`Code::IoError`]
     /// when the source changed; and the leaf's typed failures otherwise.
     /// Leaf document admission is deferred until its first projection,
     /// mutation or commit.

@@ -38,6 +38,8 @@ pub mod doc;
 pub mod docx;
 #[cfg(any(feature = "docx", feature = "pptx"))]
 mod embedded;
+#[cfg(encrypted_ooxml)]
+pub(crate) mod encrypted;
 #[cfg(any(
     feature = "doc",
     feature = "docx",

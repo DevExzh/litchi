@@ -143,7 +143,7 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
         #[cfg(feature = "docx")]
         FileFormat::Docx => {
             let limits = file.ooxml_read_limits();
-            let bytes = Arc::new(file.to_bytes()?);
+            let bytes = Arc::new(file.package_bytes()?);
             let leaf = litchi_docx::validation::validate_read_at(
                 Arc::new(litchi_core::OwnedSource::from_arc(Arc::clone(&bytes))),
                 limits,
@@ -156,7 +156,7 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
         #[cfg(feature = "pptx")]
         FileFormat::Pptx => {
             let limits = file.ooxml_read_limits();
-            let bytes = Arc::new(file.to_bytes()?);
+            let bytes = Arc::new(file.package_bytes()?);
             let leaf = litchi_pptx::validation::validate_source(
                 Arc::new(litchi_core::OwnedSource::from_arc(Arc::clone(&bytes))),
                 litchi_pptx::validation::Limits::default().with_read_limits(limits),
@@ -168,7 +168,7 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
         #[cfg(any(feature = "xlsx", feature = "xlsb"))]
         FileFormat::Xlsx | FileFormat::Xlsb => {
             let limits = file.ooxml_read_limits();
-            let bytes = Arc::new(file.to_bytes()?);
+            let bytes = Arc::new(file.package_bytes()?);
             let leaf = litchi_opc::validate_read_at(
                 Arc::new(litchi_core::OwnedSource::from_arc(Arc::clone(&bytes))),
                 limits,

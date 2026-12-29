@@ -2324,27 +2324,6 @@ pub(crate) fn write_to<W: Write>(file: &Xlsb, mut sink: W) -> Result<()> {
 /// source freshness fence runs before replacement; no post-replacement fence
 /// is run against a path-backed source whose file has just been replaced.
 pub(crate) fn save_to(file: &Xlsb, path: &FilePath, options: &SaveOptions) -> Result<u64> {
-    #[cfg(feature = "encryption")]
-    let encrypted = match (&file.0.owner, options.reencrypt.as_ref()) {
-        (XlsbOwner::Eager(package), Some(password)) if package.encryption().is_some() => {
-            if file.signature() == super::Signature::RemovalAuthorized {
-                return Err(Error::new(
-                    Code::DocumentProtected,
-                    "encrypted XLSB signature removal requires an unsupported native edit",
-                )
-                .with_format(FileFormat::Xlsb));
-            }
-            Some(package.to_reencrypted(password.as_str())?)
-        },
-        (_, Some(_)) => {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                "re-encryption requires an encrypted workbook",
-            )
-            .with_format(FileFormat::Xlsb));
-        },
-        _ => None,
-    };
     file.0.owner.ensure_current()?;
     let context = match &file.0.owner {
         XlsbOwner::Source(workbook) => workbook
@@ -2355,12 +2334,6 @@ pub(crate) fn save_to(file: &Xlsb, path: &FilePath, options: &SaveOptions) -> Re
     };
     let mut bytes = 0_u64;
     let write = |sink: &mut litchi_opc::atomic::AtomicSink<'_>| -> Result<()> {
-        #[cfg(feature = "encryption")]
-        if let Some(output) = &encrypted {
-            sink.write_all(output)?;
-            bytes = output.len() as u64;
-            return Ok(());
-        }
         let mut counted = Counted { sink, bytes: 0 };
         write_to(file, &mut counted)?;
         bytes = counted.bytes;

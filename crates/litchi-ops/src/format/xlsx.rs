@@ -15,7 +15,6 @@
 //! |---|---|---|
 //! | `open` (path) on `unix`/`windows`, `open_bytes`, `open_prepared` | source-backed OPC package | `Xlsx::from_source_package` |
 //! | [`SourceMode::Eager`], and paths elsewhere | eager `OpcPackage` | `Xlsx::from_opc_package` |
-//! | `Locked::unlock` | decrypted package | `Xlsx::from_package` |
 //!
 //! The facade's filesystem route read the core properties while it built the
 //! catalog; the unified route reads them from the same package in
@@ -137,10 +136,10 @@ use sheet::Sheet;
 /// # }
 /// ```
 #[derive(Clone)]
-pub struct Xlsx(Arc<Opened<XlsxState>>);
+pub struct Xlsx(pub(super) Arc<Opened<XlsxState>>);
 
 /// Shared state behind an [`Xlsx`] handle.
-struct XlsxState {
+pub(super) struct XlsxState {
     links: super::workbook::links::Links,
     owner: XlsxOwner,
     /// Worksheet names in catalog order, built on the first generic-trait
@@ -419,44 +418,6 @@ impl Xlsx {
             XlsxOwner::Eager(workbook),
             Metadata::default(),
             MetadataRepairs::default(),
-            options,
-            ooxml_limits,
-        )
-        .with_origin(origin))
-    }
-
-    /// Adopt an owning package another route built, reading its core
-    /// properties now. [`crate::Locked::unlock`] uses this for a package the
-    /// leaf decrypted: the snapshot keeps its encryption provenance.
-    #[cfg(feature = "encryption")]
-    pub(crate) fn from_package(package: xlsx::Package, options: &OpenOptions) -> Result<Self> {
-        Self::from_package_with_origin(package, options, None)
-    }
-
-    /// Adopt an owning package with its optional path origin.
-    #[cfg(feature = "encryption")]
-    pub(crate) fn from_package_with_origin(
-        package: xlsx::Package,
-        options: &OpenOptions,
-        origin: Option<Arc<Path>>,
-    ) -> Result<Self> {
-        let ooxml_limits = package.source_limits();
-        let mut metadata_repairs = MetadataRepairs::default();
-        let metadata = package
-            .core_properties_with_report(&mut metadata_repairs)?
-            .unwrap_or_default();
-        let metadata = match package.app_props() {
-            Ok(Some(app)) => {
-                let mut metadata = metadata;
-                app.project_into(&mut metadata);
-                metadata
-            },
-            _ => metadata,
-        };
-        Ok(Self::with_owner(
-            XlsxOwner::Eager(package),
-            metadata,
-            metadata_repairs,
             options,
             ooxml_limits,
         )
@@ -852,8 +813,7 @@ impl Xlsx {
     /// An owning copy of the workbook whose signature the leaf removed
     /// explicitly ([`xlsx::Package::unsign`]): promoted through the
     /// source-preserving OPC conversion for a source-backed owner, copied from
-    /// the eager snapshot otherwise. An unlocked encrypted snapshot refuses,
-    /// as its edits do.
+    /// the eager snapshot otherwise.
     fn unsigned_workbook(&self) -> Result<xlsx::Package> {
         let cache = self.0.unsigned_promotion.get_or_init(|| Mutex::new(None));
         let mut cached = cache

@@ -1,13 +1,9 @@
 //! Publication through the existing leaf owners.
 
 use super::{Docx, DocxOwner};
-#[cfg(feature = "encryption")]
-use crate::Code;
 use crate::format::signature::Signature;
 use crate::save::{Overwrite, SaveOptions};
 use crate::{Error, Result};
-#[cfg(feature = "encryption")]
-use litchi_core::Durability;
 use litchi_core::ExecutionContext;
 use std::io::{self, Write};
 use std::path::Path;
@@ -73,11 +69,6 @@ fn publish_source(
     options: &SaveOptions,
     fence: impl FnOnce() -> Result<()>,
 ) -> Result<u64> {
-    #[cfg(feature = "encryption")]
-    if options.reencrypt.is_some() {
-        return Err(reencrypt_source_refused());
-    }
-
     let mut bytes = 0_u64;
     let context = package.execution_context();
     let write = |sink: &mut litchi_opc::atomic::AtomicSink<'_>| {
@@ -100,62 +91,12 @@ fn publish_owned(
     context: Option<&ExecutionContext>,
     fence: impl FnOnce() -> Result<()>,
 ) -> Result<u64> {
-    #[cfg(feature = "encryption")]
-    {
-        match (package.encryption(), options.reencrypt.as_ref()) {
-            (Some(_), Some(password)) => {
-                return publish_reencrypted(
-                    package,
-                    path,
-                    options,
-                    context,
-                    fence,
-                    password.as_str(),
-                );
-            },
-            (Some(_), None) => return Err(sensitive_save_refused()),
-            (None, Some(_)) => return Err(reencrypt_plain_refused()),
-            (None, None) => {},
-        }
-    }
-
     let mut bytes = 0_u64;
     let write = |sink: &mut litchi_opc::atomic::AtomicSink<'_>| {
         let mut counted = Counted::new(sink);
         package.write_to(&mut counted).map_err(Error::from)?;
         bytes = counted.written;
         Ok(())
-    };
-    publish_atomic(path, options, context, write, fence)?;
-    Ok(bytes)
-}
-
-#[cfg(feature = "encryption")]
-fn publish_reencrypted(
-    package: &mut litchi_docx::Package,
-    path: &Path,
-    options: &SaveOptions,
-    context: Option<&ExecutionContext>,
-    fence: impl FnOnce() -> Result<()>,
-    password: &str,
-) -> Result<u64> {
-    // The leaf's re-encryption API currently promises full durability only.
-    // Refuse weaker policies before generating any output so the destination
-    // cannot be changed by an unsupported combination.
-    if options.durability != Durability::Full {
-        return Err(Error::new(
-            Code::InvalidArgument,
-            "re-encrypted DOCX publication requires full durability",
-        )
-        .with_format(litchi_core::FileFormat::Docx));
-    }
-
-    // Generate ciphertext in memory through the leaf.  Only ciphertext is
-    // handed to the atomic staging sink; no plaintext temporary is created.
-    let output = package.to_reencrypted(password).map_err(Error::from)?;
-    let bytes = output.len() as u64;
-    let write = move |sink: &mut litchi_opc::atomic::AtomicSink<'_>| {
-        sink.write_all(&output).map_err(Error::from)
     };
     publish_atomic(path, options, context, write, fence)?;
     Ok(bytes)
@@ -195,34 +136,6 @@ where
             fence,
         ),
     }
-}
-
-#[cfg(feature = "encryption")]
-fn sensitive_save_refused() -> Error {
-    Error::new(
-        Code::DocumentProtected,
-        "the document is encrypted; pass a password to re-encrypt it or consume it as plaintext",
-    )
-    .with_format(litchi_core::FileFormat::Docx)
-    .with_suggestion("use `SaveOptions::reencrypt` for encrypted publication")
-}
-
-#[cfg(feature = "encryption")]
-fn reencrypt_plain_refused() -> Error {
-    Error::new(
-        Code::InvalidArgument,
-        "re-encryption requires an encrypted document",
-    )
-    .with_format(litchi_core::FileFormat::Docx)
-}
-
-#[cfg(feature = "encryption")]
-fn reencrypt_source_refused() -> Error {
-    Error::new(
-        Code::InvalidArgument,
-        "re-encryption is unavailable for a source-backed DOCX publication",
-    )
-    .with_format(litchi_core::FileFormat::Docx)
 }
 
 struct Counted<W> {

@@ -24,7 +24,7 @@ use crate::{File, OpenOptions};
 // format dispatch across all caller path, buffer and ZipTail types.
 type ZipClassifier<'a> = dyn Fn(&[u8]) -> Option<FileFormat> + 'a;
 
-mod bytes;
+pub(crate) mod bytes;
 #[cfg(any(
     feature = "doc",
     feature = "ppt",
@@ -683,7 +683,7 @@ fn flat_odf_unsupported(format: FileFormat) -> Error {
 pub(crate) fn unlock_with_origin(
     container: crate::locked::Container,
     bytes: Vec<u8>,
-    password: &str,
+    password: crate::Password,
     format: Option<FileFormat>,
     options: &OpenOptions,
     origin: Option<Arc<Path>>,
@@ -691,125 +691,31 @@ pub(crate) fn unlock_with_origin(
     use crate::locked::Container;
 
     match container {
-        Container::Ooxml => unlock_ooxml_with_origin(bytes, password, format, options, origin),
+        #[cfg(encrypted_ooxml)]
+        Container::Ooxml => {
+            let _ = format;
+            crate::format::encrypted::Protection::open(bytes, password, options, origin)
+        },
+        #[cfg(not(encrypted_ooxml))]
+        Container::Ooxml => {
+            let _ = origin;
+            litchi_crypto::ooxml::open(bytes, password.as_str(), &options.ooxml_encryption_limits)?;
+            Err(format.map_or_else(
+                || {
+                    Error::unsupported_format(None).with_suggestion(
+                        "enable the `docx`, `pptx`, `xlsx` or `xlsb` cargo feature",
+                    )
+                },
+                not_enabled,
+            ))
+        },
         Container::Doc | Container::Ppt | Container::Xls => {
-            let file = cfb::unlock(container, bytes, password, options)?;
+            let file = cfb::unlock(container, bytes, password.as_str(), options)?;
             #[cfg(any(feature = "doc", feature = "ppt", feature = "xls"))]
             if let Some(origin) = origin {
                 return Ok(attach_origin(file, origin));
             }
             Ok(file)
         },
-    }
-}
-
-/// Decrypt an OOXML package with an optional path origin for DOCX.
-#[cfg(feature = "encryption")]
-fn unlock_ooxml_with_origin(
-    bytes: Vec<u8>,
-    password: &str,
-    format: Option<FileFormat>,
-    options: &OpenOptions,
-    origin: Option<Arc<Path>>,
-) -> Result<File> {
-    #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "pptx")))]
-    let _ = &origin;
-    let opened = litchi_crypto::ooxml::open(bytes, password, &options.ooxml_encryption_limits)?;
-    #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
-    {
-        let limits = options.ooxml_limits.unwrap_or_default();
-        let detected = crate::detect::ooxml::try_detect_zip_format(opened.bytes(), &limits)?;
-        let Some(detected) = detected else {
-            return Err(Error::unsupported_format(None));
-        };
-        let _ = format;
-        match detected {
-            #[cfg(feature = "docx")]
-            FileFormat::Docx => {
-                let package = litchi_docx::Package::from_decrypted(
-                    opened,
-                    litchi_docx::OpenOptions::default()
-                        .source_limits(limits)
-                        .encryption_limits(options.ooxml_encryption_limits),
-                )?;
-                let signed = package.is_signed();
-                let docx = crate::format::docx::Docx::from_owned_package_with_origin(
-                    package, options, origin,
-                )?;
-                Ok(signed_if(
-                    File::Docx(docx),
-                    FileFormat::Docx,
-                    signed,
-                    crate::SignatureOrigin::Opc,
-                ))
-            },
-            #[cfg(feature = "pptx")]
-            FileFormat::Pptx => {
-                let package = litchi_pptx::Package::from_decrypted(
-                    opened,
-                    litchi_pptx::OpenOptions::default()
-                        .source_limits(limits)
-                        .encryption_limits(options.ooxml_encryption_limits),
-                )?;
-                let signed = package.opc()?.is_signed();
-                let pptx =
-                    crate::format::pptx::Pptx::from_package(package, options)?.with_origin(origin);
-                Ok(signed_if(
-                    File::Pptx(pptx),
-                    FileFormat::Pptx,
-                    signed,
-                    crate::SignatureOrigin::Opc,
-                ))
-            },
-            #[cfg(feature = "xlsx")]
-            FileFormat::Xlsx => {
-                let package = litchi_xlsx::Package::from_decrypted(
-                    opened,
-                    litchi_xlsx::OpenOptions::new()
-                        .source_limits(limits)
-                        .encryption_limits(options.ooxml_encryption_limits),
-                )?;
-                let signed = package.is_signed();
-                let xlsx =
-                    crate::format::xlsx::Xlsx::from_package(package, options)?.with_origin(origin);
-                Ok(signed_if(
-                    File::Xlsx(xlsx),
-                    FileFormat::Xlsx,
-                    signed,
-                    crate::SignatureOrigin::Opc,
-                ))
-            },
-            #[cfg(feature = "xlsb")]
-            FileFormat::Xlsb => {
-                let package = litchi_xlsb::Package::from_decrypted(
-                    opened,
-                    litchi_xlsb::OpenOptions::new()
-                        .source_limits(limits)
-                        .encryption_limits(options.ooxml_encryption_limits),
-                )?;
-                let signed = package.is_signed();
-                let xlsb =
-                    crate::format::xlsb::Xlsb::from_package(package, options)?.with_origin(origin);
-                Ok(signed_if(
-                    File::Xlsb(xlsb),
-                    FileFormat::Xlsb,
-                    signed,
-                    crate::SignatureOrigin::Opc,
-                ))
-            },
-            other => Err(not_enabled(other)),
-        }
-    }
-    #[cfg(not(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb")))]
-    {
-        drop(opened);
-        let _ = options;
-        Err(format.map_or_else(
-            || {
-                Error::unsupported_format(None)
-                    .with_suggestion("enable the `docx`, `pptx`, `xlsx` or `xlsb` cargo feature")
-            },
-            not_enabled,
-        ))
     }
 }

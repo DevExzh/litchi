@@ -23,7 +23,6 @@
 //! |---|---|---|
 //! | `open` (path) on `unix`/`windows`, `open_bytes`, `open_prepared` | source-backed OPC package | `Pptx::from_source_package` |
 //! | [`SourceMode::Eager`](crate::SourceMode::Eager), and paths elsewhere | eager `OpcPackage` | `Pptx::from_opc_package` |
-//! | `Locked::unlock` | decrypted package | `Pptx::from_package` |
 //!
 //! # Source freshness
 //!
@@ -303,7 +302,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [crate::node::s
 /// Cloning is one reference-count increment; clones share the opened source,
 /// its indexed catalog and the cached metadata.
 #[derive(Clone)]
-pub struct Pptx(Arc<Opened<PptxState>>);
+pub struct Pptx(pub(super) Arc<Opened<PptxState>>);
 
 const _: () = {
     const fn assert_handle<T: Send + Sync + Clone>() {}
@@ -311,7 +310,7 @@ const _: () = {
     assert!(size_of::<Pptx>() == size_of::<usize>());
 };
 
-struct PptxState {
+pub(super) struct PptxState {
     owner: PptxOwner,
     source_guard: Option<pptx::SourceBackedPresentation>,
     /// Core-properties metadata. Filled at open for the eager owner and on
@@ -610,7 +609,7 @@ impl Pptx {
 
     fn adopt_owner(&self, owner: PptxOwner, resumed: bool) -> Self {
         let source_guard = self.eager_source_guard();
-        Self(Opened::new(PptxState {
+        Self(self.0.committed(PptxState {
             owner,
             resumed,
             source_guard,
@@ -632,7 +631,6 @@ impl Pptx {
             cells: Mutex::new(None),
             notes: Mutex::new(None),
         }))
-        .with_origin(self.origin())
     }
 
     pub(crate) fn write_to(&self, mut writer: impl Write) -> Result<()> {
@@ -815,8 +813,7 @@ impl Pptx {
 
     /// Adopts an owning package another route built, reading its core
     /// properties now as [`Self::from_opc_package`] does.
-    /// Creation adopts its canonical native graph here. `Locked::unlock`
-    /// also uses this route, retaining the leaf's encryption provenance.
+    /// Creation adopts its canonical native graph here.
     pub(crate) fn from_package(package: pptx::Package, options: &OpenOptions) -> Result<Self> {
         let ooxml_limits = package.opc()?.read_limits();
         let metadata = litchi_ooxml_common::properties::read_with_report(

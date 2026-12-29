@@ -85,6 +85,8 @@ pub struct SaveOptions {
     /// Password for re-encrypting a sensitive OOXML package.
     #[cfg(feature = "encryption")]
     pub(crate) reencrypt: Option<crate::Password>,
+    #[cfg(encrypted_ooxml)]
+    pub(crate) remove_password: bool,
 }
 
 impl SaveOptions {
@@ -102,6 +104,8 @@ impl SaveOptions {
             xlsx_xml_attribute_limit: None,
             #[cfg(feature = "encryption")]
             reencrypt: None,
+            #[cfg(encrypted_ooxml)]
+            remove_password: false,
         }
     }
 
@@ -126,8 +130,17 @@ impl SaveOptions {
         self
     }
 
-    /// Supply the password used to re-encrypt a sensitive package with its
-    /// retained encryption profile.
+    /// Explicitly publish an unlocked OOXML snapshot without encryption.
+    /// This affects only this save. Combining it with `reencrypt` is an error.
+    #[cfg(encrypted_ooxml)]
+    #[must_use]
+    pub const fn remove_password(mut self) -> Self {
+        self.remove_password = true;
+        self
+    }
+
+    /// Change the password for this save, retaining the source encryption
+    /// parameters. By default an unlocked OOXML file keeps its password.
     #[cfg(feature = "encryption")]
     #[must_use]
     pub fn reencrypt(mut self, password: crate::Password) -> Self {
@@ -348,6 +361,25 @@ impl File {
                 },
             };
 
+            #[cfg(encrypted_ooxml)]
+            if let Some(protection) = self.protection() {
+                if options.remove_password && options.reencrypt.is_some() {
+                    return Err(Error::new(
+                        Code::InvalidArgument,
+                        "choose either a new password or password removal",
+                    ));
+                }
+                return Ok(Saved {
+                    bytes: protection.save(self, &destination, options)?,
+                    path: destination,
+                });
+            } else if options.remove_password || options.reencrypt.is_some() {
+                return Err(Error::new(
+                    Code::InvalidArgument,
+                    "changing a password requires an unlocked encrypted OOXML file",
+                ));
+            }
+
             let bytes = match self {
                 #[cfg(feature = "doc")]
                 Self::Doc(handle) => save_doc(handle, &destination, options)?,
@@ -413,6 +445,13 @@ impl File {
     iwork_adapter
 ))]
 fn origin_path(file: &File, format: Option<FileFormat>) -> Result<PathBuf> {
+    #[cfg(encrypted_ooxml)]
+    if let Some(protection) = file.protection() {
+        return protection
+            .origin()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| file_required(format));
+    }
     #[cfg(iwork_adapter)]
     if let Some(handle) = file.iwork() {
         return handle
