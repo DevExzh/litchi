@@ -108,8 +108,7 @@ fn the_first_comment_honours_a_narrower_xml_policy() {
                 .prop(Key::wire("author"), "Jo")
                 .prop(Key::wire("text"), "No"),
         )
-        .err()
-        .expect("explicit token limit");
+        .expect_err("explicit token limit");
     assert!(error.message().contains("token"), "{error}");
 }
 

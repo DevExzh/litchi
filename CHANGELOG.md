@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- ODP dumps preserve formatted speaker notes, slide comments, layout names, text placeholder roles and supported transitions, and warn about omitted details. ODP edits resolve layouts by name or number and report unchanged slide settings.
+- ODP dumps preserve formatted speaker notes, slide comments, layout names, text placeholder roles and supported transitions, and warn about omitted details. Comment edits work alongside long slide text. ODP edits resolve layouts by name or number and report unchanged slide settings.
 - DOCX, PPTX, XLSX and XLSB charts support manual plot, title and legend placement. XLSX dumps replay reproducible layouts with inline data.
 - DOCX paragraphs support floating frames and drop caps through `framePr.*`. Dimensions accept twips or physical units. Dumps preserve cell shading and headers before fitting frame settings and warn about omissions.
 - PPTX slides report transition speed, duration and Morph mode. Custom animation paths also appear under `d` and keep their original spelling when reapplied.
