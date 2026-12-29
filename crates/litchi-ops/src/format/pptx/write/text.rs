@@ -1669,8 +1669,11 @@ impl Pptx {
         let source = self.editable_owner_for_write()?;
         let native_limit = super::native_snapshot_budget(limits);
         let mut operations = 0;
-        let materialized = match (&source, notes.is_empty()) {
-            (Editable::Source(package), no_notes) if !no_notes || self.edits_images(groups)? => {
+        let splice = (matches!(source, Editable::Source(_)) || self.preserves_slide_xml())
+            && notes.is_empty()
+            && !self.edits_images(groups)?;
+        let materialized = match &source {
+            Editable::Source(package) if !splice => {
                 let bytes = package.to_bytes()?;
                 Some(super::super::eager_package_from_source(
                     bytes,
@@ -1709,7 +1712,12 @@ impl Pptx {
                     let chunks: Vec<&[TextAssignment<'_>]> = edits.chunks(capacity).collect();
                     operations += edit.set_notes_text_property_chunks(*slide, &chunks)?;
                 }
-                let (target, patch) = edit.commit()?.into_parts();
+                let (target, patch) = if splice {
+                    edit.commit_preserving_slide_xml()
+                } else {
+                    edit.commit()
+                }?
+                .into_parts();
                 let changed = !patch.is_noop();
                 (
                     Editable::Eager(Arc::new(target)),
