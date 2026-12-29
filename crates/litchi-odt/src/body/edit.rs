@@ -872,7 +872,9 @@ impl BodyEdits {
             && let Some(start) = left_index.or(right_index)
         {
             let name = xml::tag_name(&body.content()[start..]);
-            return Err(invalid(format!("cannot swap across the boundary of {name}")));
+            return Err(invalid(format!(
+                "cannot swap across the boundary of {name}"
+            )));
         }
         if overlaps(&ra, &rb) {
             return Err(invalid(
