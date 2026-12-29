@@ -289,10 +289,7 @@ pub(super) fn set(
     if text.is_none() {
         return Ok(commit);
     }
-    let key = props
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("text"))
-        .map_or("text", |(k, _)| k.as_str());
+    let key = write::table_cells::key(props);
     commit.follow_table_cell(sheet, run.reference()?, Some(key), limits)
 }
 
@@ -352,9 +349,10 @@ pub(super) fn add(
         Step::new(cell.label().as_str().to_owned()),
         Step::new("run").with(Predicate::Index(Position::new(placed))),
     ]);
+    let key = write::table_cells::key(node.props());
     Ok((
         file.publish_features(edit.commit().map_err(native)?, limits)?
-            .follow_table_cell(sheet, reference, Some("text"), limits)?,
+            .follow_table_cell(sheet, reference, Some(key), limits)?,
         path,
     ))
 }

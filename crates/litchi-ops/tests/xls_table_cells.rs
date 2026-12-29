@@ -450,3 +450,24 @@ fn replay_keeps_table_positions_when_only_the_second_has_totals() {
         assert_eq!(read(replay.file(), "/Sheet1/table[2]", "name"), "Second");
     }
 }
+
+#[test]
+fn rejected_heading_edits_report_the_original_property() {
+    let file = book();
+    for (path, key, other) in [
+        ("/Sheet1/B1", "dIsplay", ("link", "https://example.org")),
+        ("/", "rEplace", ("find", "Qty")),
+    ] {
+        for fields in [[other, (key, "Item")], [(key, "Item"), other]] {
+            let error = file.set(path, Props::from_wire(fields)).unwrap_err();
+            assert_eq!(error.property_wire(), Some(key));
+        }
+    }
+    let error = file
+        .add(
+            "/Sheet1/B1",
+            NewNode::wire("run").prop(Key::wire("TeXt"), "x".repeat(255)),
+        )
+        .unwrap_err();
+    assert_eq!(error.property_wire(), Some("TeXt"));
+}

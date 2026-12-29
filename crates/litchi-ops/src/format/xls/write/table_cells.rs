@@ -3,16 +3,22 @@ use super::{Code, Error, NativeValue, Props, Reference, Result, SemanticLimits, 
 use crate::format::xls::feature_write::native;
 use std::collections::BTreeMap;
 
-pub(super) fn key<'a>(props: &'a Props<'_>) -> &'a str {
-    props
+pub(in crate::format::xls) fn key<'a>(props: &'a Props<'_>) -> &'a str {
+    // A type conversion can stand alone or accompany an explicit value.
+    let mut fallback = "type";
+    for (k, _) in props.iter() {
+        if k.eq_ignore_ascii_case("type") {
+            fallback = k.as_str();
+        } else if [
+            "value", "clear", "formula", "runs", "display", "text", "replace",
+        ]
         .iter()
-        .map(|(k, _)| k.as_str())
-        .find(|k| {
-            ["value", "clear", "formula", "runs"]
-                .iter()
-                .any(|n| n.eq_ignore_ascii_case(k))
-        })
-        .unwrap_or("type")
+        .any(|n| k.eq_ignore_ascii_case(n))
+        {
+            return k.as_str();
+        }
+    }
+    fallback
 }
 
 // The entries of a row are disjoint, even when several tables start on it.

@@ -109,7 +109,8 @@ pub(super) fn set_cells_with_limits(
             1,
             &budget,
         )?;
-        result = result.follow_table_cell(cell.sheet, cell.reference, Some("display"), &budget)?;
+        let key = super::table_cells::key(&links);
+        result = result.follow_table_cell(cell.sheet, cell.reference, Some(key), &budget)?;
         result.patch = super::StepPatch::Sequence(Box::new((commit.patch, result.patch)));
         result.before = commit.before;
         result.snapshot_bytes += commit.snapshot_bytes;

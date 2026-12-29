@@ -376,16 +376,16 @@ pub(crate) fn set(
                 .map(|(commit, _)| crate::File::Xlsb(commit.into_file()))
         },
         #[cfg(feature = "xls")]
-        crate::File::Xls(handle) => crate::format::xls::write::find::find_replace(
-            handle, &target, &spec, &limits,
-        )
-        .map(|(commits, _)| {
-            crate::File::Xls(
-                commits
-                    .last()
-                    .map_or_else(|| handle.clone(), |commit| commit.after.clone()),
-            )
-        }),
+        crate::File::Xls(handle) => {
+            crate::format::xls::write::find::find_replace(handle, &target, &spec, props, &limits)
+                .map(|(commits, _)| {
+                    crate::File::Xls(
+                        commits
+                            .last()
+                            .map_or_else(|| handle.clone(), |commit| commit.after.clone()),
+                    )
+                })
+        },
         #[cfg(feature = "ods")]
         crate::File::Ods(handle) => {
             crate::format::ods::write::find::find_replace(handle, &target, &spec, &limits)
