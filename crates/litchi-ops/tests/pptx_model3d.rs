@@ -56,7 +56,7 @@ fn model() -> BatchItem<'static> {
 #[test]
 fn native_and_new_frames_replay_and_undo() {
     let blank = new();
-    let fresh = blank.apply(&model()).unwrap();
+    let fresh = blank.apply(model()).unwrap();
     assert!(
         fresh
             .patch()
@@ -141,7 +141,7 @@ fn native_and_new_frames_replay_and_undo() {
 
 #[test]
 fn conflicting_axes_and_invalid_input_are_atomic() {
-    let f = new().apply(&model()).unwrap().into_file();
+    let f = new().apply(model()).unwrap().into_file();
     for keys in [
         ["roty=5", "rotation=0"],
         ["rotation=0", "roty=5"],
