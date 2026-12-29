@@ -388,3 +388,28 @@ fn numeric_and_tabbed_bookmark_text_replays() {
         }
     }
 }
+
+#[test]
+fn moving_plain_text_keeps_its_original_encoded_bytes() {
+    for label in [
+        br"Caf\'e9".as_slice(),
+        b"Caf\xe9",
+        br"Caf\u233x",
+        br"a\tab b",
+    ] {
+        let span = [br"{\*\bkmkstart A}".as_slice(), label, br"{\*\bkmkend A}"].concat();
+        let head = br"{\rtf1\ansi\ansicpg1252\pard Caf\'e9 ".as_slice();
+        let source = [head, &span, br"\par Next\par}"].concat();
+        let file = open_bytes(source).unwrap();
+        let moved = file
+            .move_to(
+                "/bookmark[1]",
+                litchi_ops::Placement::inside("/body/p[2]").unwrap(),
+            )
+            .unwrap();
+        assert_eq!(
+            moved.to_bytes().unwrap(),
+            [head, br"\par Next", &span, br"\par}"].concat()
+        );
+    }
+}

@@ -1,10 +1,12 @@
 //! Move a point or a self-contained text range as one indivisible span.
 
-use super::super::super::{Splice, assemble, bookmark_groups, escape};
+use super::super::super::{bookmark_groups, escape};
 use super::super::{
-    Bump, Commit, Edit, Error, InlinePlaces, Package, Source, ensure_changed_publication_allowed,
-    source_text,
+    Bump, Commit, Edit, Error, InlinePlaces, Package, Source, byte_offsets, delimiters,
+    ensure_changed_publication_allowed, source_text, splice_body_ranges,
 };
+
+use crate::lexer::{ControlWord, Token};
 
 fn ambiguous() -> Error {
     Error::unsupported_source("moving an RTF bookmark requires an isolated pair around plain text")
@@ -51,18 +53,25 @@ impl Edit {
         let len = mark.content.len();
         // Word can put either end inside an unrelated formatting group.
         // Only cut a complete plain label, never its neighbours' controls.
-        let raw = view
-            .get(range.clone())
-            .filter(|s| s.is_ascii())
-            .ok_or_else(ambiguous)?;
-        self.charge_replacement(raw.len())?;
+        self.charge_replacement(range.len())?;
+        let literal = source
+            .tokens
+            .get(start.close + 1..end.open)
+            .is_some_and(|tokens| {
+                tokens.iter().all(|token| {
+                    matches!(
+                        token,
+                        Token::Text(_) | Token::Control(ControlWord::Unicode(_) | ControlWord::Tab)
+                    )
+                })
+            });
         let label = view
             .get(start.range.end..end.range.start)
             .ok_or_else(ambiguous)?;
         let text = escape(&mark.content);
         if range.contains(&at)
-            || mark.content.chars().any(char::is_control)
-            || !(label == text || label == format!(r"{{\plain\uc1 {text}}}"))
+            || mark.content.chars().any(|c| c.is_control() && c != '\t')
+            || !(literal || label == text || label == format!(r"{{\plain\uc1 {text}}}"))
         {
             return Err(ambiguous());
         }
@@ -75,20 +84,33 @@ impl Edit {
             .count(crate::edit::InlineKind::Bookmark, paragraph, place)
             .ok_or_else(ambiguous)?;
         let moved = before - usize::from(before > index);
-        let output = assemble(
-            &view,
-            bytes,
-            vec![
-                Splice {
-                    range,
-                    bytes: String::new(),
-                },
-                Splice {
-                    range: at..at,
-                    bytes: raw.to_owned(),
-                },
-            ],
-        )?;
+        // Map the reader's offsets back to transport bytes before copying
+        // the span. A code-page byte need not be valid UTF-8.
+        let space = !delimiters(view.as_bytes(), std::slice::from_ref(&range)).is_empty();
+        let earlier = at < range.start;
+        let mut edits = [
+            (range, if space { vec![b' '] } else { Vec::new() }),
+            (at..at, Vec::new()),
+        ];
+        if earlier {
+            edits.swap(0, 1);
+        }
+        if view.len() != bytes.len() {
+            byte_offsets(
+                &view,
+                &mut edits
+                    .iter_mut()
+                    .flat_map(|(r, _)| [&mut r.start, &mut r.end]),
+            )?;
+        }
+        let [first, last] = &mut edits;
+        let (cut, insert) = if earlier {
+            (last, first)
+        } else {
+            (first, last)
+        };
+        insert.1 = bytes.get(cut.0.clone()).ok_or_else(ambiguous)?.to_vec();
+        let output = splice_body_ranges(bytes, &edits, package.limits())?;
         let next = Package::from_bytes_with_options(&output, package.options())?;
         let after = next.model().bookmarks().bookmarks();
         let kept = marks
