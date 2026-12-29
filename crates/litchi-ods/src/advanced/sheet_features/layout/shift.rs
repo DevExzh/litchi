@@ -18,6 +18,7 @@ mod parts;
 mod pictures;
 mod references;
 mod removal;
+mod results;
 use references::Origin;
 
 use super::compact;
@@ -119,6 +120,10 @@ pub(in crate::advanced) struct Grid<'a> {
 impl Grid<'_> {
     #[inline(never)]
     pub(in crate::advanced) fn plan(&self, change: Change<'_>) -> Result<Vec<Splice>> {
+        self.plan_with_rows(change, &[])
+    }
+
+    fn plan_with_rows(&self, change: Change<'_>, added: &[crate::Row]) -> Result<Vec<Splice>> {
         if !matches!(change, Change::Drop)
             && self.spans.iter().any(sf::drawing::grid_object)
             && !self.package.standard_drawing_prefixes()
@@ -135,14 +140,21 @@ impl Grid<'_> {
             return invalid("ODS sheet edit cannot update scripts or event listeners");
         }
         let mut edits = Vec::new();
-        self.databases(change, &mut edits)?;
         if matches!(change, Change::Drop) {
+            self.databases(change, &mut edits, None)?;
             self.removal(&mut edits)?;
         } else {
             let parent = self.spans[self.table]
                 .parent
                 .ok_or_else(|| super::invalid_error("missing spreadsheet"))?;
-            self.tags(self.xml, self.spans, change, Some(parent), &mut edits)?;
+            self.tags(
+                self.xml,
+                self.spans,
+                change,
+                Some(parent),
+                &mut edits,
+                added,
+            )?;
         }
         sf::sort_edits(&mut edits);
         Ok(edits)
@@ -156,6 +168,7 @@ impl Grid<'_> {
         change: Change<'_>,
         parent: Option<usize>,
         edits: &mut Vec<Splice>,
+        added: &[crate::Row],
     ) -> Result<()> {
         let sheet = &self.spans[self.table];
         let mut database_end = 0;
@@ -163,6 +176,16 @@ impl Grid<'_> {
         let mut column = 0u32;
         let mut deleted_row = false;
         let mut positions = None;
+        let mut results = (parent.is_some()
+            && change.rows().is_some()
+            && xml.contains("table:formula")
+            && sf::map_namespaces(xml, None))
+        .then(results::Results::default);
+        // Register database ranges first so explicit definitions win even
+        // when they appear before the database catalog in the document.
+        if parent.is_some() {
+            self.databases(change, edits, results.as_mut())?;
+        }
         for (index, s) in spans.iter().enumerate() {
             if parent.is_some_and(|i| s.start >= spans[i].end) {
                 break;
@@ -292,9 +315,13 @@ impl Grid<'_> {
                         || !rows && advance(&mut column, "table:number-columns-repeated");
                 }
             }
+            if let Some(results) = &mut results {
+                results.collect(self, index, &attrs, change, edits.len(), deleted);
+            }
             let mut origin = Origin {
                 local: selected,
                 fixed_offsets: named,
+                planes: results.is_some() && (s.local == "table-cell" || named),
             };
             if map || validation || conditional || named {
                 let base = attrs
@@ -383,6 +410,14 @@ impl Grid<'_> {
                 put(edits, s.start..s.tag_end, tag);
             }
         }
+        // The existing limit applies to reference rewrites. Discarding
+        // a result such as ROW() does not require rewriting its address.
+        if !edits.is_empty() && !added.is_empty() && !matches!(added, [r] if r.repeat()==1) {
+            return invalid("ODS range updates require a single logical row insertion");
+        }
+        if let Some(results) = results {
+            results.finish(self, change, edits, added)?;
+        }
         Ok(())
     }
 }
@@ -423,7 +458,7 @@ pub(in crate::advanced) fn shift(
     if operations.len() > 1 {
         return insert::batch(source, &grid, operations, max);
     }
-    let (index, insert) = match operations {
+    let (index, insert, added) = match operations {
         [LogicalRowOperation::Move { at, count: 1, to }] => {
             let action = Action::Move {
                 from: u32::try_from(*at).unwrap_or(u32::MAX),
@@ -451,9 +486,9 @@ pub(in crate::advanced) fn shift(
                 },
                 _ => write_rows_bounded(rows, max)?,
             };
-            (*at, Some(markup))
+            (*at, Some(markup), rows.as_slice())
         },
-        [LogicalRowOperation::Remove { at, count: 1 }] => (*at, None),
+        [LogicalRowOperation::Remove { at, count: 1 }] => (*at, None, &[][..]),
         _ => return invalid("grouped sheets require a single row insertion or removal"),
     };
     let sheet = &spans[table];
@@ -464,12 +499,7 @@ pub(in crate::advanced) fn shift(
     } else {
         Action::Remove(at)
     };
-    let mut edits = grid.plan(Change::Line { rows: true, action })?;
-    if !edits.is_empty()
-        && matches!(operations,[LogicalRowOperation::Insert{rows,..}] if !matches!(rows.as_slice(), [r] if r.repeat()==1))
-    {
-        return invalid("ODS range updates require a single logical row insertion");
-    }
+    let mut edits = grid.plan_with_rows(Change::Line { rows: true, action }, added)?;
     let total = rows.last().map_or(0, |r| r.first.saturating_add(r.repeat));
     // A database may extend far beyond the last materialized row.
     if at >= total && (at > total || insert.is_none()) {
