@@ -105,6 +105,9 @@ pub struct SemanticLimits {
     snapshot_bytes: usize,
     expanded_targets: usize,
     staged_bytes: usize,
+    /// Maximum optional XLSX result bytes for the current batch item.
+    #[cfg(all(feature = "xlsx", feature = "eval"))]
+    pub(crate) array_cache_bytes: usize,
 }
 impl Default for SemanticLimits {
     fn default() -> Self {
@@ -113,6 +116,8 @@ impl Default for SemanticLimits {
             snapshot_bytes: 256 * 1024 * 1024,
             expanded_targets: 65_536,
             staged_bytes: 16 * 1024 * 1024,
+            #[cfg(all(feature = "xlsx", feature = "eval"))]
+            array_cache_bytes: usize::MAX,
         }
     }
 }
@@ -172,10 +177,8 @@ impl SemanticLimits {
     /// it can reject an oversized native capture before allocating it.
     pub(crate) const fn with_snapshot_budget(self, snapshot_bytes: usize) -> Self {
         Self {
-            operations: self.operations,
             snapshot_bytes,
-            expanded_targets: self.expanded_targets,
-            staged_bytes: self.staged_bytes,
+            ..self
         }
     }
 }

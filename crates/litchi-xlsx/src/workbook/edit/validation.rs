@@ -25,6 +25,7 @@ pub(super) struct SheetActions {
     pub(super) defaults: Option<DefaultsAction>,
     pub(super) web: Option<WebBindings>,
     pub(super) cells: BTreeMap<Address, Action>,
+    pub(super) array_edit: Option<Rect>,
     /// Deferred typed font changes. These are lowered to concrete shared
     /// styles only after the transaction has planned the complete stylesheet.
     pub(super) fonts: BTreeMap<Address, FontChange>,
