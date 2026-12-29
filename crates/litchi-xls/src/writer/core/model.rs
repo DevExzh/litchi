@@ -1212,25 +1212,11 @@ impl CustomTableStyles {
     }
 }
 
-fn is_builtin_table_style(name: &str) -> bool {
-    [
-        ("TableStyleLight", 21u16),
-        ("TableStyleMedium", 28),
-        ("TableStyleDark", 11),
-    ]
-    .iter()
-    .any(|(prefix, maximum)| {
-        name.strip_prefix(prefix)
-            .and_then(|suffix| suffix.parse::<u16>().ok())
-            .is_some_and(|value| (1..=*maximum).contains(&value))
-    })
-}
-
 pub(super) fn validate_list_object_style(
     name: &str,
     custom: Option<&CustomTableStyles>,
 ) -> Result<()> {
-    if is_builtin_table_style(name)
+    if crate::ListObjectStyleOptions::is_builtin(name)
         || custom.is_some_and(|styles| {
             styles.catalog().custom_styles().iter().any(|style| {
                 style.name().eq_ignore_ascii_case(name) && style.is_available_for_tables()

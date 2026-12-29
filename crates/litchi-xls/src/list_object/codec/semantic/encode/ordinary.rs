@@ -84,6 +84,13 @@ impl ListObject {
         payload.extend_from_slice(&0u16.to_le_bytes());
         append_range(&mut payload, self.range);
         payload.extend_from_slice(&feature);
+        Self::feature_records(rt, payload)
+    }
+
+    pub(in crate::list_object) fn feature_records(
+        rt: u16,
+        payload: Vec<u8>,
+    ) -> Result<Vec<Vec<u8>>> {
         if payload.len() > MAX_FEATURE_BYTES {
             return Err(invalid(
                 rt,

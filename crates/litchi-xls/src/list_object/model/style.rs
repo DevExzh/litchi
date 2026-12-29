@@ -177,3 +177,21 @@ impl ListObjectStyleOptions {
         self.default_style
     }
 }
+
+impl ListObjectStyleOptions {
+    /// Whether the name identifies an Excel built-in worksheet table style.
+    #[must_use]
+    pub fn is_builtin(name: &str) -> bool {
+        [
+            ("TableStyleLight", 21u16),
+            ("TableStyleMedium", 28),
+            ("TableStyleDark", 11),
+        ]
+        .iter()
+        .any(|(prefix, maximum)| {
+            name.strip_prefix(prefix)
+                .and_then(|suffix| suffix.parse::<u16>().ok())
+                .is_some_and(|value| (1..=*maximum).contains(&value))
+        })
+    }
+}
