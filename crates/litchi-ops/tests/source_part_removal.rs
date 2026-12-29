@@ -394,10 +394,9 @@ fn data(relative: &str) -> Vec<u8> {
 
 /// LibreOffice relates each slide's SmartArt drawing without writing the
 /// drawing Part (its content-types override stays). Removing the SmartArt
-/// frames, in either order, one at a time or in one edit, keeps that dangling
-/// edge, succeeds, saves, undoes and redoes exactly.
+/// frames also removes their drawing relationships.
 #[test]
-fn pptx_smartart_removals_keep_a_dangling_drawing_edge_consistent() {
+fn pptx_smartart_removals_drop_dangling_drawing_edges() {
     let input = data("ooxml/pptx/smartart-autoTxRot.pptx");
     for order in [
         ["/slide[1]/smartart[1]", "/slide[2]/smartart[1]"],
@@ -417,6 +416,12 @@ fn pptx_smartart_removals_keep_a_dangling_drawing_edge_consistent() {
         let (together, patch, ()) = commit.into_parts();
         let saved = together.to_bytes().unwrap();
         assert_eq!(members(&separate.to_bytes().unwrap()), members(&saved));
+        let parts = members(&saved);
+        for slide in 1..=3 {
+            let name = format!("ppt/slides/_rels/slide{slide}.xml.rels");
+            let rels = std::str::from_utf8(&parts[&name]).unwrap();
+            assert_eq!(rels.contains("/diagramDrawing"), slide == 3);
+        }
         let reopened = litchi_ops::open_bytes(saved.clone()).unwrap();
         // The third slide keeps its SmartArt.
         assert_eq!(reopened.query("smartart").unwrap().count(), 1);

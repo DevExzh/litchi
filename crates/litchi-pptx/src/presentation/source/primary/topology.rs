@@ -676,13 +676,12 @@ fn released_ids(
             }
         }
     }
-    // A dangling edge (its target is missing from the package, as some
-    // producers leave a SmartArt drawing) owns nothing; it stays, so the
-    // content types and every other member stay consistent.
+    // Some producers omit the cached drawing. Its relationship still
+    // belongs to the removed SmartArt, even without a part to delete.
     let mut kept = Vec::new();
     for id in released {
         let dangling = match edges.iter().find(|edge| edge.0 == id) {
-            Some((_, _, Some(part), _)) => !exists(part)?,
+            Some((_, kind, Some(part), _)) => !kind.ends_with("/diagramDrawing") && !exists(part)?,
             _ => false,
         };
         if !dangling {
