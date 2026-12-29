@@ -75,6 +75,12 @@ fn map_text_output_error<E: Into<crate::Error>>(
     }
 }
 
+/// Apply the same authoring limits as Word's DOCX adapter. Hidden names
+/// already in the file are still readable and reserve their spelling.
+pub(crate) fn bookmark_name(name: &str) -> bool {
+    !name.starts_with('_') && name.chars().take(41).count() <= 40
+}
+
 /// An opened RTF document. Cheap to clone (one `Arc` bump); `Send + Sync`.
 #[derive(Clone)]
 pub struct Rtf(Arc<RtfState>);

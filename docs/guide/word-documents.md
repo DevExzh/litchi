@@ -959,7 +959,8 @@ litchi set report.rtf '/bookmark[1]' --prop name=Opening
 litchi move report.rtf '/bookmark[@name=Opening]' --to '/body/p[2]'
 ```
 
-A name in any story, including a header or a field result, is already
+Use 1 to 40 characters for a new name. Word reserves names starting with
+an underscore. A name in any story, including a header or a field result, is already
 taken. Renaming leaves field instructions unchanged. The CLI and batch
 results warn how many REF, PAGEREF, NOTEREF and local HYPERLINK fields
 still refer to the old name.

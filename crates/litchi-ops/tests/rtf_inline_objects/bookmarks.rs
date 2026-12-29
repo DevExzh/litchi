@@ -328,3 +328,40 @@ fn rename_reports_only_references_that_keep_the_old_name() {
         assert_eq!(result.file().to_bytes().unwrap(), source.as_bytes());
     }
 }
+
+#[test]
+fn new_names_obey_word_limits_but_existing_hidden_names_can_be_read() {
+    let bytes = br"{\rtf1\ansi\pard A{\*\bkmkstart _Old}{\*\bkmkend _Old}\par}";
+    let file = open_bytes(bytes).unwrap();
+    assert_eq!(
+        file.set("/bookmark[1]", wire_props! {"name"=>"_Old"})
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    for name in ["_Hidden".to_string(), "é".repeat(41)] {
+        let added = file
+            .add(
+                P,
+                NewNode::wire("bookmark").prop(Key::wire("NaMe"), name.as_str()),
+            )
+            .unwrap_err();
+        let renamed = file
+            .set("/bookmark[1]", wire_props! {"NaMe"=>name.as_str()})
+            .unwrap_err();
+        for e in [added, renamed] {
+            assert_eq!(e.code(), Code::InvalidValue);
+            assert_eq!(e.property_wire(), Some("NaMe"));
+        }
+    }
+    let dump = file.dump().unwrap();
+    assert!(!dump.warnings().is_empty());
+    assert!(
+        dump.items()
+            .iter()
+            .all(|i| i.kind.as_deref() != Some("bookmark"))
+    );
+    file.set("/bookmark[1]", wire_props! {"name"=>"é".repeat(40)})
+        .unwrap();
+}

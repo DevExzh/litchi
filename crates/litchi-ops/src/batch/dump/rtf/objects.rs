@@ -386,6 +386,9 @@ fn push(props: &mut Props<'static>, key: &'static str, value: Option<&str>) {
 }
 
 fn bookmark(name: &str, text: &str) -> Option<Item> {
+    if !crate::format::rtf::bookmark_name(name) {
+        return None;
+    }
     InlineObject::bookmark(name.to_owned()).ok()?;
     let mut props = Props::new();
     push(&mut props, "name", Some(name));
