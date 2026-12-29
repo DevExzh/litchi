@@ -37,6 +37,24 @@ fn a_frame_click_hover_and_transition_share_one_sound() {
 }
 
 #[test]
+fn no_action_does_not_cancel_a_sound_or_create_a_second_loss() {
+    let src = rewrite_slide(&with_cues(), |xml| {
+        xml.replace(
+            "<a:hlinkHover ",
+            r#"<a:hlinkHover action="ppaction://noaction" "#,
+        )
+    });
+    let ppt = convert_ok(&src, FileFormat::Ppt, "inert sound action");
+    assert_eq!(ppt.report.converted(Category::Media), 4);
+    assert_eq!(ppt.report.findings_in(Category::Hyperlinks).count(), 0);
+    assert!(
+        !ppt.report
+            .findings_in(Category::Media)
+            .any(|f| f.to_string().contains("noaction"))
+    );
+}
+
+#[test]
 fn unsupported_animation_sound_has_its_own_finding() {
     let source = rewrite_slide(&authored(vec![audio(2, WAV, None)]), |xml| {
         xml.replace("</p:sld>",r#"<p:timing><p:tnLst><p:audio><p:cMediaNode><p:tgtEl><p:sndTgt name="Chime" r:embed="rId2"/></p:tgtEl></p:cMediaNode></p:audio></p:tnLst></p:timing></p:sld>"#)
