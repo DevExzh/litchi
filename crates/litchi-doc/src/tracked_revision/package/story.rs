@@ -6,6 +6,8 @@
 //! change of length moves every later CP of that space, the CPs relative to
 //! the edited story, and the length the FIB records for it.
 
+mod rows;
+
 use super::reclaim::Reclaimed;
 use super::{
     CpTable, FIB_CCP_TEXT, FcRun, MAX_TEXT_UNITS, PLCFFLD_MOM, PapxRun, Result, RevisionEditor,

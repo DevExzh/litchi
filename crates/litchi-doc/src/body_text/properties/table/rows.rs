@@ -1,0 +1,190 @@
+//! Splice whole top-level rows, including their cell marks and row PAPX.
+use super::{
+    COMPLEX, Edit, Error, INVALID, Refusal, Result, TableValue, VerticalMergeStatus, external,
+};
+use crate::body_text::{has_structural_content, stories};
+use crate::parts::tap::CellMergeStatus;
+use crate::tracked_revision::{StorySlot, StoryText};
+use crate::{CpRange, Row, Table};
+use litchi_core::Position;
+
+fn check_merge(row: &Row) -> Result<()> {
+    if row.cells_slice().iter().any(|c| {
+        c.vertical_merge_status()
+            .is_some_and(|s| s != VerticalMergeStatus::None)
+    }) {
+        return Err(Error::Refused(Refusal::VerticallyMergedRow));
+    }
+    Ok(())
+}
+
+impl Edit {
+    fn row_range(&self, row: &Row) -> Result<CpRange> {
+        let r = row
+            .cp_range()
+            .filter(|r| !r.is_empty() && r.end < self.editor.main_story_cp_len())
+            .ok_or(COMPLEX)?;
+        external::row_mark(&self.editor, r.end - 1)?;
+        if r.start != 0 {
+            let prev = r.start - 1;
+            let unit = self
+                .editor
+                .main_units(prev, r.start)
+                .map_err(Error::Invalid)?;
+            match unit.as_slice() {
+                [7] => {
+                    external::row_mark(&self.editor, prev)?;
+                },
+                [13] => {},
+                [12] if self
+                    .editor
+                    .after_section_breaks(prev, r.start)
+                    .map_err(Error::Invalid)?
+                    == r.start => {},
+                _ => return Err(COMPLEX),
+            }
+        }
+        Ok(r)
+    }
+
+    fn check_row_content(&self, range: CpRange) -> Result<()> {
+        if let Some(dependency) = self.editor.row_dependency(range) {
+            return Err(Error::Refused(Refusal::TransferDependency { dependency }));
+        }
+        for cp in [range.start, range.end] {
+            if self
+                .editor
+                .is_inside_field(StorySlot::Main, cp)
+                .map_err(Error::Invalid)?
+            {
+                return Err(Error::Refused(Refusal::ComplexField));
+            }
+        }
+        self.refuse_tracked(range.start, range.end)
+    }
+
+    pub(crate) fn remove_table_rows(&mut self, rows: &[Row]) -> Result<()> {
+        let first = self.row_range(rows.first().ok_or(COMPLEX)?)?;
+        let last = self.row_range(rows.last().ok_or(COMPLEX)?)?;
+        let range = first.cover(last);
+        self.check_row_content(range)?;
+        self.splice((range.start, range.end), &StoryText::default())
+    }
+
+    pub(crate) fn remove_table_row(&mut self, row: &Row) -> Result<()> {
+        check_merge(row)?;
+        self.remove_table_rows(std::slice::from_ref(row))
+    }
+
+    pub(crate) fn insert_table_row(
+        &mut self,
+        table: &Table,
+        position: Position,
+        copy: Option<&Row>,
+        cells: &[&str],
+        values: &[TableValue],
+    ) -> Result<()> {
+        let rows = table.iter_rows().as_slice();
+        let (template, at) = match rows.get(position.get()) {
+            Some(row) => (row, self.row_range(row)?.start),
+            None if position.get() == rows.len() => {
+                let row = rows.last().ok_or(COMPLEX)?;
+                (row, self.row_range(row)?.end)
+            },
+            None => return Err(INVALID),
+        };
+        if rows.get(position.get()).is_some_and(|r| {
+            r.cells_slice()
+                .iter()
+                .any(|c| c.vertical_merge_status() == Some(VerticalMergeStatus::Merged))
+        }) {
+            return Err(Error::Refused(Refusal::VerticallyMergedRow));
+        }
+        self.check_row_content(CpRange { start: at, end: at })?;
+        let source = copy.unwrap_or(template);
+        if source.cells_slice().iter().any(|c| {
+            c.properties()
+                .is_some_and(|p| p.merge_status != CellMergeStatus::None)
+        }) {
+            return Err(Error::Refused(Refusal::TransferDependency {
+                dependency: "horizontal merge",
+            }));
+        }
+        check_merge(source)?;
+        let r = self.row_range(source)?;
+        if source
+            .cells_slice()
+            .iter()
+            .any(|c| c.direct_paragraph_indices().count() != c.paragraphs_including_nested().len())
+        {
+            return Err(Error::Refused(Refusal::NestedTable));
+        }
+        let text = if copy.is_some() {
+            if !cells.is_empty() {
+                return Err(INVALID);
+            }
+            self.ensure_replacement_capacity(r.len() as usize)?;
+            self.check_row_content(r)?;
+            self.editor.capture_row(r).map_err(stories::anchored)?
+        } else {
+            self.refuse_tracked(r.start, r.end)?;
+            self.new_row_text(source, r, cells)?
+        };
+        if values.is_empty() {
+            return self.splice((at, at), &text);
+        }
+        // A formatting failure must also roll back the insertion. The new
+        // mark is located by the actual number of UTF-16 units written.
+        let mut candidate = self.clone();
+        candidate.splice((at, at), &text)?;
+        let mut inserted = source.clone();
+        inserted.set_cp_range(CpRange::new(at, at + text.len().map_err(Error::Invalid)?));
+        candidate.set_rows(&[inserted], None, values)?;
+        *self = candidate;
+        Ok(())
+    }
+
+    fn new_row_text(&self, row: &Row, r: CpRange, cells: &[&str]) -> Result<StoryText> {
+        if cells.len() > row.cells_slice().len() || cells.iter().any(|s| has_structural_content(s))
+        {
+            return Err(INVALID);
+        }
+        let length = cells.iter().fold(row.cells_slice().len() + 1, |n, s| {
+            n.saturating_add(s.encode_utf16().count())
+        });
+        self.ensure_replacement_capacity(length)?;
+        let mut text = StoryText::default();
+        let mut start = r.start;
+        for (i, cell) in row.cells_slice().iter().enumerate() {
+            let range = cell
+                .cp_range()
+                .filter(|c| c.start == start && c.end > start && c.end < r.end)
+                .ok_or(COMPLEX)?;
+            let mark = range.end - 1;
+            if self
+                .editor
+                .main_units(mark, range.end)
+                .map_err(Error::Invalid)?
+                != [7]
+            {
+                return Err(COMPLEX);
+            }
+            if let Some(value) = cells.get(i) {
+                let chpx = self
+                    .editor
+                    .character_grpprl_at(start)
+                    .map_err(Error::Invalid)?;
+                text.text(value, &stories::plain(&chpx)?);
+            }
+            text.table_mark(&self.editor, mark)
+                .map_err(Error::Invalid)?;
+            start = range.end;
+        }
+        if start != r.end - 1 {
+            return Err(COMPLEX);
+        }
+        text.table_mark(&self.editor, start)
+            .map_err(Error::Invalid)?;
+        Ok(text)
+    }
+}

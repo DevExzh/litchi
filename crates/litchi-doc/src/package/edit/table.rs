@@ -61,3 +61,49 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .map_err(Error::from)
     }
 }
+
+#[allow(private_bounds)]
+impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Remove a complete top-level main-story table from the current document.
+    ///
+    /// # Errors
+    ///
+    /// Refuses incomplete row marks, tracked text and anchored content that
+    /// cannot be removed together with its records.
+    pub fn remove_table(&mut self, table: &crate::Table) -> Result<()> {
+        self.inner_mut()?
+            .remove_table_rows(table.iter_rows().as_slice())
+            .map_err(Error::from)
+    }
+
+    /// Remove a top-level main-story row, or its table if this is the last row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [Self::remove_table] and refuses vertical merges.
+    pub fn remove_table_row(&mut self, row: &crate::Row) -> Result<()> {
+        self.inner_mut()?.remove_table_row(row).map_err(Error::from)
+    }
+
+    /// Insert a row before the zero-based position, or append at the row count.
+    /// A new row inherits the following row's layout, or the last row's at
+    /// the end. Supply a source row and empty `cells` to copy text and runs.
+    /// Use the table and row of the current main story.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid positions, structural cell text, nested or vertically
+    /// merged templates and copies with dependencies that cannot be duplicated.
+    pub fn insert_table_row(
+        &mut self,
+        table: &crate::Table,
+        position: litchi_core::Position,
+        copy: Option<&crate::Row>,
+        cells: &[&str],
+        values: &[body_text::TableValue],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .insert_table_row(table, position, copy, cells, values)
+            .map_err(Error::from)
+    }
+}
