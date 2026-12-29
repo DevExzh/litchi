@@ -79,10 +79,7 @@ impl Pptx {
                 || matches!(self.0.owner, PptxOwner::Eager(_)))
     }
 
-    /// Whether this owner can add a top-level text-box shape.  Keep this
-    /// separate from slide insertion because the two native transactions
-    /// have different admission rules (groups, masters and layouts remain
-    /// outside this capability).
+    /// Drawing insertion has separate admission rules from slide insertion.
     pub(crate) fn supports_shape_add(&self) -> bool {
         self.0.retain_source
             && self.signature() != super::Signature::Signed

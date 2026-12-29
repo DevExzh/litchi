@@ -157,16 +157,15 @@ pub struct Capabilities {
     /// For a file report, whether the PPTX owner can add slides.  Source
     /// owners have this capability through the source-native transaction.
     pptx_slide_add: Option<bool>,
-    /// For a file report, whether the PPTX owner can add top-level text-box
-    /// shapes through the native source or eager transaction.
+    /// Whether the PPTX owner admits drawing insertion. Each command also
+    /// resolves the target slide, group, master or layout.
     pptx_shape_add: Option<bool>,
     /// For a file report, whether the PPTX owner can remove dependency-free
     /// slides. Removal and slide or top-level text-box insertion have
     /// source-native paths.
     pptx_slide_remove: Option<bool>,
-    /// For a file report, whether the PPTX owner can remove top-level slide
-    /// shapes. The native path still refuses grouped, master/layout, and
-    /// dependency-bearing shapes during operation admission.
+    /// Whether the PPTX owner admits drawing removal. Placeholder use and
+    /// drawing dependencies are checked against the selected owner.
     pptx_shape_remove: Option<bool>,
     coverage: Coverage,
     ordinary_output_protected: bool,
