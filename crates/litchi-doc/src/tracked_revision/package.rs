@@ -1407,9 +1407,9 @@ impl RevisionEditor {
         self.decode_text_range(0, self.main_ccp)
     }
 
-    /// Returns one of the seven FIB story ranges in global piece-table CPs.
+    /// Returns a FIB story slot range in global piece-table CPs.
     pub(crate) fn story_range(&self, story_index: usize) -> Result<(u32, u32)> {
-        if story_index >= 7 {
+        if story_index >= 8 {
             return Err(corrupted("story index is out of range"));
         }
         let mut start = 0u32;
@@ -3298,6 +3298,10 @@ impl RevisionEditor {
     /// Lists character and PAPX property revisions, merging adjacent runs with
     /// identical metadata even when the range crosses piece boundaries.
     pub(crate) fn revisions(&self) -> Result<Vec<Revision>> {
+        self.revisions_in(0..self.main_ccp)
+    }
+
+    pub(crate) fn revisions_in(&self, story: std::ops::Range<u32>) -> Result<Vec<Revision>> {
         let mut output = Vec::new();
         for run in &self.chpx {
             let group = super::codec::strict_grpprl(&run.grpprl)?;
@@ -3343,7 +3347,7 @@ impl RevisionEditor {
                         rsid_op,
                         &self.authors,
                     )?;
-                    self.push_fc_revision(&mut output, run.start, run.end, kind, metadata)?;
+                    self.push_fc_revision(&mut output, &story, run.start, run.end, kind, metadata)?;
                 }
             }
             for opcode in [SPRM_C_PROP_RMARK90, SPRM_C_PROP_RMARK_CURRENT] {
@@ -3357,6 +3361,7 @@ impl RevisionEditor {
                         )?;
                         self.push_fc_revision(
                             &mut output,
+                            &story,
                             run.start,
                             run.end,
                             RevisionKind::CharacterFormatting,
@@ -3411,7 +3416,7 @@ impl RevisionEditor {
                         rsid.unwrap_or(0),
                         &self.authors,
                     )?;
-                    self.push_fc_revision(&mut output, run.start, run.end, kind, metadata)?;
+                    self.push_fc_revision(&mut output, &story, run.start, run.end, kind, metadata)?;
                 }
             }
         }
@@ -3857,6 +3862,7 @@ impl RevisionEditor {
     fn push_fc_revision(
         &self,
         output: &mut Vec<Revision>,
+        story: &std::ops::Range<u32>,
         fc_start: u32,
         fc_end: u32,
         kind: RevisionKind,
@@ -3878,8 +3884,12 @@ impl RevisionEditor {
             }
             let start_cp = piece.start + (left - piece.fc) / width;
             let end_cp = piece.start + (right - piece.fc) / width;
-            if start_cp < self.main_ccp {
-                output.push(metadata.to_revision(kind, start_cp, end_cp.min(self.main_ccp)));
+            if start_cp < story.end && end_cp > story.start {
+                output.push(metadata.to_revision(
+                    kind,
+                    start_cp.max(story.start),
+                    end_cp.min(story.end),
+                ));
             }
         }
         Ok(())

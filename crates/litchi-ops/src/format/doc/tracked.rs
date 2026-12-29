@@ -8,6 +8,10 @@ use super::{Doc, marks::visible};
 use crate::Result;
 
 impl Doc {
+    pub(super) fn reference_deleted(&self, at: u32) -> bool {
+        CpRange::new(at, at.saturating_add(1)).is_some_and(|r| self.has_deletion(r))
+    }
+
     pub(super) fn has_deletion(&self, range: CpRange) -> bool {
         let ranges = self.parsed().deleted_ranges();
         let first = ranges.partition_point(|r| r.end() <= range.start());
