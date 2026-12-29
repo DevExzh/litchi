@@ -13,6 +13,10 @@ const HIDDEN: &str = "del😀";
 const STORIES: [&str; 4] = ["/header[1]", "/footer[1]", "/footnote[1]", "/endnote[1]"];
 
 fn source(left: &str, right: &str) -> Vec<u8> {
+    marked(left, right, "del")
+}
+
+fn marked(left: &str, right: &str, kind: &str) -> Vec<u8> {
     let body = format!("{left}{HIDDEN}{right}");
     let mut writer = Builder::new();
     let change = TextRevision::new("Ada").with_timestamp(DateTime {
@@ -29,7 +33,13 @@ fn source(left: &str, right: &str) -> Vec<u8> {
                 (
                     "seed".into(),
                     CharacterFormatting {
-                        deletion_revision: Some(change),
+                        preserved_properties_for_revision: (kind == "format")
+                            .then(|| Box::new(CharacterFormatting::default())),
+                        bold: (kind == "format").then_some(true),
+                        insertion_revision: (kind == "ins").then_some(change.clone()),
+                        deletion_revision: (kind == "del").then_some(change),
+                        formatting_revision: (kind == "format")
+                            .then(|| litchi_doc::writer::FormattingRevision::new("Ada")),
                         ..Default::default()
                     },
                 ),
@@ -165,13 +175,35 @@ fn story_assignments_preserve_deletions() {
     }
 }
 
+fn checked_edit(original: &[u8], item: litchi_ops::BatchItem<'_>) -> litchi_ops::File {
+    let file = open_bytes(original.to_vec()).unwrap();
+    let single = file.apply(&item).unwrap();
+    let saved = single.file().to_bytes().unwrap();
+    assert_ne!(saved, original);
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let result = file.batch(std::slice::from_ref(&item), mode).unwrap();
+        assert_eq!(result.file().to_bytes().unwrap(), saved);
+        let undone = result.patch().inverse().apply(result.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), original);
+    }
+    open_bytes(saved).unwrap()
+}
+
 #[test]
-fn destructive_story_removal_names_the_deletion() {
-    let file = open_bytes(source("a", "b")).unwrap();
+fn remove_whole_stories_including_their_deletions() {
+    let original = source("a", "b");
+    let file = open_bytes(original.clone()).unwrap();
     for path in STORIES {
-        let err = file.remove(path).expect_err("a tracked story was removed");
-        assert!(err.message().contains("tracked"), "{path}: {err}");
-        assert_eq!(err.property_wire(), Some("text"));
+        let mut item = litchi_ops::BatchItem::new("remove");
+        item.path = Some(path.into());
+        let saved = checked_edit(&original, item);
+        assert!(saved.get(path).is_err(), "{path}");
+        assert_eq!(saved.query("revision").unwrap().count(), 6);
+        for other in STORIES {
+            if path != other {
+                assert_eq!(text(&saved, other), "ab");
+            }
+        }
         let p = format!("{path}/p[1]");
         let err = file.remove(p.as_str()).unwrap_err();
         assert!(err.message().contains("tracked"), "{p}: {err}");
@@ -297,11 +329,237 @@ fn each_story_revision_has_a_readable_path() {
         assert_eq!(path, &format!("/revision[{}]", index + 1));
         if index > 0 {
             assert_eq!(text(&file, path), HIDDEN);
-            let err = file
-                .set(path.as_str(), Props::from_wire([("AcTion", "accept")]))
-                .unwrap_err();
-            assert_eq!(err.property_wire(), Some("AcTion"));
-            assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
         }
     }
+}
+
+const NOTE: &[u8] = include_bytes!(
+    "../../../../test-data/libreoffice-core/sw/qa/extras/ww8import/data/changes-in-footnote.doc"
+);
+
+#[test]
+fn removing_a_note_reference_run_names_the_tracked_text() {
+    let file = open_bytes(NOTE.to_vec()).unwrap();
+    let err = file.remove("/body/p[1]/r[2]").unwrap_err();
+    assert!(err.message().contains("tracked text"), "{err}");
+    assert_eq!(file.to_bytes().unwrap(), NOTE);
+}
+
+const TARGETS: [&str; 6] = [
+    "/footnote[1]",
+    "/header[1]",
+    "/footer[1]",
+    "/comments/comment[1]",
+    "/endnote[1]",
+    "/body/textbox[1]",
+];
+
+#[test]
+fn review_one_story_preserves_body_and_other_stories() {
+    for kind in ["del", "ins", "format"] {
+        let original = marked("😀", "b", kind);
+        for action in ["accept", "reject"] {
+            let keeps = kind == "format" || (action == "accept") == (kind == "ins");
+            for (i, path) in TARGETS.iter().enumerate() {
+                let rev = format!("/revision[{}]", i + 2);
+                let saved =
+                    checked_edit(&original, set(&rev, Props::from_wire([("AcTion", action)])));
+                assert_eq!(text(&saved, "/revision[1]"), "seed");
+                assert_eq!(saved.query("revision").unwrap().count(), 6);
+                if kind == "format" {
+                    let native = Package::from_bytes(&saved.to_bytes().unwrap()).unwrap();
+                    let doc = native.document();
+                    let runs = doc.paragraphs().unwrap();
+                    let bold = runs
+                        .iter()
+                        .flat_map(|p| p.iter_runs())
+                        .filter(|r| {
+                            r.text().unwrap() == HIDDEN && r.properties().is_bold == Some(true)
+                        })
+                        .count();
+                    assert_eq!(bold, if action == "accept" { 6 } else { 5 });
+                }
+                for other in TARGETS {
+                    let visible = if *path == other { keeps } else { kind != "del" };
+                    assert_eq!(
+                        text(&saved, other),
+                        if visible { "😀del😀b" } else { "😀b" },
+                        "{kind} {action} {path} -> {other}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn review_all_uses_the_original_ranges() {
+    let original = source("a", "b");
+    for path in [
+        "/revision",
+        "/revision[@author=ada][@type=del]",
+        "/revision[@type=del][@author=Ada]",
+    ] {
+        let saved = checked_edit(
+            &original,
+            set(path, Props::from_wire([("action", "accept")])),
+        );
+        assert_eq!(saved.query("revision").unwrap().count(), 0);
+        for story in TARGETS {
+            assert_eq!(text(&saved, story), "ab");
+        }
+    }
+}
+
+#[test]
+fn rejected_formatting_from_word_leaves_no_revision() {
+    let file = super::word_review();
+    let formats = file.query("revision[@type=format]").unwrap().count();
+    let all = file.query("revision").unwrap().count();
+    assert!(formats > 0 && all > formats);
+    for (path, left) in [("/revision[@type=format]", all - formats), ("/revision", 0)] {
+        let edited = super::word_review()
+            .set(path, Props::from_wire([("action", "reject")]))
+            .unwrap();
+        assert_eq!(edited.query("revision").unwrap().count(), left, "{path}");
+    }
+}
+
+#[test]
+fn a_protected_document_refuses_reviews_for_its_protection() {
+    use litchi_doc::parts::document_properties::ProtectionSettings;
+    let deleted = CharacterFormatting {
+        deletion_revision: Some(TextRevision::new("Ada")),
+        ..Default::default()
+    };
+    let mut writer = Builder::new();
+    writer
+        .add_paragraph_runs(
+            vec![
+                ("gone".into(), deleted),
+                ("kept".into(), Default::default()),
+            ],
+            Default::default(),
+        )
+        .unwrap();
+    writer
+        .set_protection(ProtectionSettings {
+            comments_or_read_only: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let file = open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    for path in ["/revision[1]", "/revision"] {
+        let error = file
+            .set(path, Props::from_wire([("action", "accept")]))
+            .unwrap_err();
+        assert!(error.message().contains("protected"), "{}", error.message());
+        assert!(error.suggestion().is_some());
+    }
+}
+
+#[test]
+fn mixed_changes_in_one_footnote() {
+    let original = NOTE;
+    for (filter, action, deleted, inserted, count) in [
+        ("/revision[@type=ins]", "reject", false, false, 1),
+        ("/revision[@type=del]", "reject", true, true, 1),
+        ("/revision", "reject", true, false, 0),
+        ("/revision", "accept", false, true, 0),
+    ] {
+        let saved = checked_edit(
+            original,
+            set(filter, Props::from_wire([("action", action)])),
+        );
+        let note = text(&saved, "/footnote[1]");
+        assert_eq!(note.contains("dolor sit amet"), deleted);
+        assert_eq!(note.contains("newly added text here"), inserted);
+        assert_eq!(saved.query("revision").unwrap().count(), count);
+    }
+}
+
+#[test]
+fn deleted_reference_leaves_an_addressable_definition_until_review() {
+    use litchi_doc::tracked_revision::{RevisionKind, RevisionMetadata};
+    for endnote in [false, true] {
+        let mut writer = Builder::new();
+        writer.add_paragraph("before after").unwrap();
+        for (at, body, n) in [(1, "keep", 1), (6, "pending", 2)] {
+            let note = FootnoteEntry::new(at, body, n);
+            if endnote {
+                writer.add_endnote(note);
+            } else {
+                writer.add_footnote(note);
+            }
+        }
+        let bytes = writer.build().unwrap().to_bytes().unwrap();
+        let package = Package::from_bytes(&bytes).unwrap();
+        let doc = package.document();
+        let (name, notes) = if endnote {
+            ("endnote", doc.endnotes().unwrap())
+        } else {
+            ("footnote", doc.footnotes().unwrap())
+        };
+        let at = notes[1].reference_position;
+        let mut edit = package.edit_tracked_revisions().unwrap();
+        edit.add(
+            at,
+            at + 1,
+            RevisionKind::Deletion,
+            RevisionMetadata::new("Ada"),
+        )
+        .unwrap();
+        let original = edit.commit().unwrap().package().to_bytes().unwrap();
+        let file = open_bytes(original.clone()).unwrap();
+        let path = format!("/{name}[2]");
+        assert_eq!(text(&file, &path), "pending");
+        let property = |file: &litchi_ops::File| {
+            file.get(path.as_str())
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "referenceDeleted")
+                .map(|p| p.to_string())
+        };
+        assert_eq!(property(&file).as_deref(), Some("true"));
+        let restored = checked_edit(
+            &original,
+            set("/revision[1]", Props::from_wire([("action", "reject")])),
+        );
+        assert_eq!(text(&restored, &path), "pending");
+        assert_eq!(property(&restored), None);
+        let mut remove = litchi_ops::BatchItem::new("remove");
+        remove.path = Some(path.clone().into());
+        for item in [
+            remove,
+            set("/revision[1]", Props::from_wire([("action", "accept")])),
+        ] {
+            let saved = checked_edit(&original, item);
+            assert_eq!(text(&saved, &format!("/{name}[1]")), "keep");
+            assert!(saved.get(path.as_str()).is_err());
+            assert_eq!(saved.query("revision").unwrap().count(), 0);
+            assert_eq!(text(&saved, "/body/p[1]"), text(&file, "/body/p[1]"));
+        }
+    }
+}
+
+#[test]
+fn native_review_requires_a_nonempty_current_selection() {
+    use litchi_doc::body_text::RevisionDisposition::Reject;
+    let original = source("a", "b");
+    let package = Package::from_bytes(&original).unwrap();
+    let mut edit = package.edit().unwrap();
+    let mut changes = package.document().all_story_revisions().unwrap();
+    assert!(edit.dispose_revision_ranges(&[], Reject).is_err());
+    let first = changes.first_mut().unwrap();
+    first.start_cp += 1;
+    assert!(edit.dispose_revision_ranges(&changes, Reject).is_err());
+    let last = changes.last_mut().unwrap();
+    last.end_cp = u32::MAX;
+    assert!(edit.dispose_revision_range(last, Reject).is_err());
+    assert_eq!(
+        edit.commit().unwrap().package().to_bytes().unwrap(),
+        original
+    );
 }
