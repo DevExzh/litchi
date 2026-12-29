@@ -12,6 +12,8 @@ pub(in crate::batch::dump) struct Plan {
     bookmarks: Vec<BatchItem<'static>>,
     headings: usize,
     anchor: usize,
+    omit_cache: bool,
+    skip_until: usize,
     seen: usize,
     origins: Vec<(usize, usize)>,
 }
@@ -33,7 +35,20 @@ impl Plan {
         if body.contents_ranges().len() == 0 {
             return None;
         }
-        let mut plan = Self::default();
+        // Even one add per paragraph cannot fit. Reserve the original body
+        // before spending any commands on the regenerable index results.
+        let limit = crate::transaction::SemanticLimits::default().max_operations();
+        let omit_cache = body.len() >= limit
+            && body
+                .root()
+                .children()
+                .filter(|c| c.kind() == Kind::Paragraph)
+                .nth(limit - 1)
+                .is_some();
+        let mut plan = Self {
+            omit_cache,
+            ..Self::default()
+        };
         let Ok(parts) = Parts::contents(body) else {
             for ordinal in 1..=body.contents_ranges().len() {
                 skipped(warnings, ordinal);
@@ -91,6 +106,9 @@ impl Plan {
             return Ok(false);
         };
         let start = leaf.range().start;
+        if start < self.skip_until {
+            return Ok(true);
+        }
         while self.indexes.last().is_some_and(|(r, _, _)| r.start < start) {
             let Some((range, mut props, ordinal)) = self.indexes.pop() else {
                 break;
@@ -118,9 +136,18 @@ impl Plan {
                 skipped(warnings, ordinal);
                 continue;
             }
+            if self.omit_cache {
+                warnings.push(Error::new(Code::UnsupportedElement,
+                    format!("dump skipped cached entries of the toc at /toc[{ordinal}] to stay within replay limits")));
+                self.skip_until = range.end;
+                count = 0;
+            }
             props.push(Key::wire("count"), count);
             self.origins.push((ordinal, 0));
             self.pending.push(item("toc", props));
+        }
+        if start < self.skip_until {
+            return Ok(true);
         }
         if leaf.kind() == Kind::Heading {
             self.seen += 1;

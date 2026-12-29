@@ -597,3 +597,55 @@ fn changing_a_writer_index_reports_stale_entries_only_on_change() {
     );
     assert!(plain.apply(&item).unwrap().value().warnings.is_empty());
 }
+
+#[test]
+fn large_outline_reserves_the_body_before_the_generated_cache() {
+    let mut body = String::new();
+    for i in 0..5000 {
+        body.push_str(&format!(
+            r#"<text:h text:outline-level="1">Header {i}</text:h><text:p>Keep {i}</text:p>"#
+        ));
+    }
+    let mut first = add("/body", "toc", &[("title", "Contents")]);
+    first.index = Some(0);
+    let source = apply(&document("", &body), &[first]);
+    let dump = source.dump().unwrap();
+    assert!(dump.items().len() <= 10_000, "{}", dump.items().len());
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("/toc[1]"))
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let done = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), mode)
+            .unwrap();
+        assert!(
+            done.value()
+                .iter()
+                .all(|v| matches!(v, ItemResult::Applied(_)))
+        );
+        assert_eq!(text(done.file(), "/body/p[5000]"), "Keep 4999");
+    }
+}
+
+#[test]
+fn replay_refusals_keep_their_wire_positions_and_neighbours() {
+    let blank = create(FileFormat::Odt).unwrap();
+    let mut rows = blank.dump().unwrap().items().to_vec();
+    rows.extend([
+        add("/body", "p", &[("text", "A")]),
+        add("/body", "p", &[("text", "B")]),
+    ]);
+    let mut bad = add("/body", "heading", &[("level", "11"), ("text", "bad")]);
+    bad.before = Some("/body/p[1]".into());
+    let at = rows.len();
+    rows.push(bad);
+    rows.push(add("/body", "p", &[("text", "C")]));
+    let failed = blank.batch(&rows, BatchMode::Atomic).unwrap_err();
+    assert_eq!(failed.item(), Some(at));
+    let result = blank.batch(&rows, BatchMode::BestEffort).unwrap();
+    assert!(matches!(&result.value()[at], ItemResult::Failed(e) if e.item()==Some(at)));
+    assert_eq!(text(result.file(), "/body/p[3]"), "C");
+}
