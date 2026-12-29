@@ -605,6 +605,13 @@ fn lost_grid() -> Error {
 }
 
 impl Xlsx {
+    pub(super) fn theme_fields(&self) -> xlsx::Result<theme::Fields> {
+        match &self.0.owner {
+            XlsxOwner::Source(w) => w.theme_fields(),
+            XlsxOwner::Eager(p) => p.theme_fields(),
+        }
+    }
+
     pub(super) fn base_display_code(&self) -> Result<&str> {
         if let Some(code) = self.0.base_number_format.get() {
             return Ok(code);
@@ -1286,12 +1293,7 @@ impl<'f> Node<'f> {
                     // A damaged optional theme must not hide independent
                     // workbook properties. The enclosing source fence still
                     // reports a changed source. Writers load the part strictly.
-                    match &file.0.owner {
-                        XlsxOwner::Source(w) => w.theme_fields(),
-                        XlsxOwner::Eager(p) => p.theme_fields(),
-                    }
-                    .ok()
-                    .map(Box::new)
+                    file.theme_fields().ok().map(Box::new)
                 } else {
                     None
                 };

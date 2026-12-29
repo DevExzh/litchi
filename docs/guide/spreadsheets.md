@@ -249,8 +249,9 @@ such as `width=1in` includes padding. Litchi rounds the length to whole
 pixels at 96 dpi and stores the width in character units using the
 workbook’s Normal style. This works on new files and with Calibri or
 Aptos Narrow at 11 or 12 points, Arial at 10 points and Verdana at 10
-points. If Normal is bold, uses another font or has incomplete font
-information, give the width as a plain number of characters.
+points. Give the width as a plain number of characters if Normal is bold,
+uses another font, has incomplete font information or names a different
+font from the one its theme specifies.
 
 Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width
 from the longest line of formatted text or cached formula results. Wide

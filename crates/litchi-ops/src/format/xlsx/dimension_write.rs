@@ -490,6 +490,21 @@ fn physical_width(file: &Xlsx, value: &PropValue<'_>) -> Result<Option<PropValue
     ];
     let mut normal_font = None;
     file.inspect_styles(&mut |xml| normal_font = normal::font(xml))?;
+    use xlsx::style::stylesheet::Scheme;
+    if let Some(font) = &normal_font
+        && let Some(scheme @ (Scheme::Major | Scheme::Minor)) = font.scheme
+    {
+        // Fields lists the Latin faces in the major and minor pairs.
+        let slot = if scheme == Scheme::Major { 0 } else { 2 };
+        if let Some(face) = &file.theme_fields()?.fonts[slot]
+            && !font
+                .name
+                .as_ref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(face))
+        {
+            normal_font = None;
+        }
+    }
     let digit = normal_font.filter(|font| !font.bold).and_then(|font| {
         match (font.name.as_deref(), font.size) {
             (None, None) => Some(7.0),

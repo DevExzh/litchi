@@ -79,3 +79,19 @@ fn unmeasured_normal_fonts_reject_only_the_physical_width() {
         assert_eq!(error.property_wire(), Some("width"));
     }
 }
+
+#[test]
+fn theme_mismatch_keeps_the_width_undetermined() {
+    let font = r#"<sz val="11"/><name val="Calibri"/><scheme val="minor"/>"#;
+    let file = open_bytes_owner(workbook(font, 0, 0), false)
+        .set(
+            "/",
+            props! {Key::wire("theme.font.minor.latin")=>"Other Font"},
+        )
+        .unwrap();
+    let err = file
+        .set("/Sheet1/col[B]", props! {Key::wire("WiDtH")=>"1in"})
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("WiDtH"));
+}
