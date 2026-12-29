@@ -432,8 +432,7 @@ fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyT
     // DOC and RTF published free-text page formats before DOCX added
     // a closed vocabulary. Keep the shared key source-compatible.
     // DOCX row heights were published as text. ODF also has a length key.
-    if matches!(name, "pageNumFmt" | "opacity" | "height.exact" | "autoFilter")
-        && property.types.contains("string")
+    if matches!(name, "pageNumFmt" | "opacity" | "autoFilter") && property.types.contains("string")
     {
         return KeyType::Plain("Text");
     }
