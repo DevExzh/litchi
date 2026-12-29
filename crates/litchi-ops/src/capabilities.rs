@@ -3009,11 +3009,18 @@ impl Element {
     /// The declared properties, in the order the node view emits them;
     /// write-only entries remain visible with `get == false`.
     pub fn properties(&self) -> Properties {
+        let retains_source = self.retains_source;
+        #[cfg(feature = "ppt")]
+        let retains_source = if self.legacy && self.index == metadata::INDEX {
+            Some(false)
+        } else {
+            retains_source
+        };
         Properties {
             aliases: self.data().prop_aliases,
             props: self.data().props.iter().chain(self.data().seeds),
             element: *self,
-            retains_source: self.retains_source,
+            retains_source,
         }
     }
 

@@ -655,7 +655,13 @@ fn spec_tables_agree_with_their_vocabularies() {
                 .unwrap_or_else(|| panic!("{format:?}: {} is reported", element.name()));
             assert_eq!(found.name(), element.name());
         }
-        assert_eq!(capabilities.elements().count(), spec.elements.len());
+        let metadata = capabilities.element_named("metadata").unwrap();
+        assert!(metadata.operations().get && metadata.operations().query);
+        let explicit = !spec.elements.iter().any(|e| e.name() == "metadata");
+        assert_eq!(
+            capabilities.elements().count(),
+            spec.elements.len() + usize::from(explicit)
+        );
     }
 
     #[cfg(feature = "doc")]

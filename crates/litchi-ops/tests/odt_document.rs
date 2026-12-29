@@ -216,22 +216,41 @@ fn changing_an_existing_metadata_part_keeps_the_original_manifest() {
 }
 
 #[test]
-fn metadata_path_validates_each_assignment_and_the_last_one_wins() {
+fn metadata_path_rejects_repeats_but_allows_later_changes() {
     for file in [create(FileFormat::Odt).unwrap(), flat("")] {
         for second in ["title", "TITLE"] {
+            let duplicate = file
+                .set(
+                    "/metadata",
+                    props! {keys::TITLE => "old", Key::wire(second) => "new"},
+                )
+                .unwrap_err();
+            assert_eq!(duplicate.code(), Code::InvalidArgument);
+            assert_eq!(duplicate.property_wire(), Some(second));
             let edited = file
                 .set(
                     "/metadata",
-                    props! {
-                        keys::TITLE => "old", Key::wire(second) => "new",
-                        keys::KEYWORDS => vec!["one"], keys::KEYWORDS => vec!["two"]
-                    },
+                    props! {keys::TITLE => "old", keys::KEYWORDS => vec!["one"]},
+                )
+                .unwrap()
+                .set(
+                    "/metadata",
+                    props! {Key::wire(second) => "new", keys::KEYWORDS => vec!["two"]},
                 )
                 .unwrap();
             let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
             assert_eq!(property(&reopened, "title").as_deref(), Some("new"));
             assert_eq!(reopened.metadata().unwrap().unwrap().keywords, ["two"]);
         }
+        let duplicate = file
+            .set(
+                "/metadata",
+                props! {
+                    keys::KEYWORDS => vec!["one"], keys::KEYWORDS => vec!["two"]
+                },
+            )
+            .unwrap_err();
+        assert_eq!(duplicate.property_wire(), Some("keywords"));
         let bad = file
             .set(
                 "/metadata",
