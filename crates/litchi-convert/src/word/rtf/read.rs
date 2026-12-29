@@ -136,19 +136,27 @@ fn note_blocks(
 
 fn field(
     index: usize,
-    raw: &r::Tree<'_>,
+    source: &litchi_rtf::Package,
     styles: &Styles,
     rec: &mut Recorder<'_>,
     depth: usize,
     budget: &mut Budget,
 ) -> Result<Vec<Inline>> {
+    let raw = source.raw();
     let Some(f) = raw.fields().get(index) else {
         unsupported(rec, Category::Fields)?;
         return Ok(Vec::new());
     };
     let p = &if let Some(format) = raw.field_character_format(index) {
         audit_run(format, raw, Location::Document, None, rec)?;
-        styles.run(format, raw)
+        let mut props = styles.run(format, raw);
+        // A link can inherit \v at the field opening and reset it in
+        // fldrslt. Only override it for a confirmed visible label run.
+        if format.hidden && !f.result.is_empty() && source.hyperlink_formats(index).next().is_some()
+        {
+            props.hidden = Some(false);
+        }
+        props
     } else {
         RunProps::default()
     };
@@ -197,7 +205,7 @@ fn field(
             let (position, inlines) = match event {
                 r::StoryEvent::Field(nested) => (
                     nested.position,
-                    field(nested.field_index, raw, styles, rec, depth + 1, budget)?,
+                    field(nested.field_index, source, styles, rec, depth + 1, budget)?,
                 ),
                 r::StoryEvent::PageBreak(b) => {
                     budget.charge(size_of::<Inline>() + retained::run_heap(p))?;
@@ -792,7 +800,7 @@ pub(super) fn lower(
         .enumerate()
         .filter(|(_, f)| f.owner == r::FieldOwner::Body)
     {
-        for i in field(index, raw, &styles, rec, 0, budget)? {
+        for i in field(index, source, &styles, rec, 0, budget)? {
             budget.reserve(&mut events, 1)?;
             events.push(((f.position, order(Anchor::Field, index)), Event::Inline(i)));
         }
@@ -1218,7 +1226,7 @@ pub(super) fn lower(
         if let Some(i) = index
             && let Some(s) = source.sections().get(i)
         {
-            section_props(s, &mut section, raw, &styles, rec, budget)?;
+            section_props(s, &mut section, source, &styles, rec, budget)?;
             // Word-compatible import uses one inch for omitted horizontal
             // margins. An explicit 1.25 inches equals the native parser
             // fallback, so preserve control presence separately.
@@ -1718,7 +1726,7 @@ fn table(
                     },
                     CellStoryEvent::Field(f) => {
                         if f.field_index < source.fields().len() {
-                            for i in field(f.field_index, source.raw(), styles, rec, 0, budget)? {
+                            for i in field(f.field_index, source, styles, rec, 0, budget)? {
                                 budget.reserve(&mut events, 1)?;
                                 events.push((f.position, Event::Inline(i)));
                             }
@@ -1814,11 +1822,12 @@ fn table(
 fn section_props(
     s: &r::Section<'_>,
     out: &mut Section,
-    raw: &r::Tree<'_>,
+    source: &litchi_rtf::Package,
     styles: &Styles,
     rec: &mut Recorder<'_>,
     budget: &mut Budget,
 ) -> Result<()> {
+    let raw = source.raw();
     let p = &s.properties;
     if p.note_options != Default::default() {
         unsupported(rec, Category::FootnotesEndnotes)?;
@@ -1943,7 +1952,7 @@ fn section_props(
                     if f.field_index < raw.fields().len() {
                         additions.push((
                             f.position,
-                            field(f.field_index, raw, styles, rec, 0, budget)?,
+                            field(f.field_index, source, styles, rec, 0, budget)?,
                         ));
                     }
                 },
