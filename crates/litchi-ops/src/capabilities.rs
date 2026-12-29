@@ -1860,72 +1860,18 @@ const _: () = {
     }
 };
 
-/// DOC structural and batch contexts outside the deliberately narrow body
-/// paragraph text setter. `batch` remains supported for atomic text sets;
-/// structural commands are listed here so the report does not overclaim it.
+/// DOC metadata is read through the metadata API.
 #[cfg(feature = "doc")]
-static DOC_WRITE_GAPS: [GapSpec; 6] = [
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Get,
-            element: ElementKind::Metadata,
-            context: "path-read",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "File::metadata(); /metadata node reads with the shared metadata vocabulary",
-        reason: "`set(\"/metadata\", ..)` writes the OLE document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata()",
+static DOC_WRITE_GAPS: [GapSpec; 1] = [GapSpec {
+    subject: Subject::Operation {
+        verb: Verb::Get,
+        element: ElementKind::Metadata,
+        context: "path-read",
     },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Add,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not add elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not remove elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Move,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not move elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Swap,
-            element: ElementKind::Body,
-            context: "structural-edit",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural body editing",
-        reason: "the DOC write adapter currently replaces existing ordinary paragraph text and does not reorder elements",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Batch,
-            element: ElementKind::Body,
-            context: "non-text-command",
-        },
-        code: Code::UnsupportedCapability,
-        follow_up: "DOC structural batch commands",
-        reason: "DOC atomic batches currently admit paragraph text sets only; structural and read commands remain refused",
-    },
-];
+    code: Code::UnsupportedCapability,
+    follow_up: "File::metadata(); /metadata node reads with the shared metadata vocabulary",
+    reason: "`set(\"/metadata\", ..)` writes the OLE document properties (root-metadata keys and custom.<name>); the path is set-only, and reads go through File::metadata()",
+}];
 
 /// DOCX creator options that are intentionally refused by the leaf creator.
 /// They are format-level operation gaps rather than element properties: the
