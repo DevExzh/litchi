@@ -278,9 +278,11 @@ boxes. Read the paths again after an edit.
 
 Use `/revision` to review all changes together, or filter by author and type.
 For example, setting `action=reject` on `/revision[@author=Ada][@type=del]`
-restores Ada's deleted text. Both filters ignore case. If removing text would
-split a field, cross a text box boundary or erase another revision, the
-whole selection stays unchanged.
+restores Ada's deleted text. Both filters ignore case. If the selection
+removes a paragraph mark, holds moved text, or would split a field, cross a
+text box boundary or erase another revision, all of it stays unchanged.
+Accepting the deletion of a note reference also removes the note with every
+change inside it.
 
 In DOC headers, footers, footnotes and endnotes, replacing or clearing visible
 text keeps tracked deletions. You can remove the entire header, footer or

@@ -91,21 +91,12 @@ pub(super) fn set(
         if error.code() != Code::UnsupportedProperty {
             return error;
         }
-        let fib = doc.parsed().fib();
-        let boxes = [fib.get_textbox_range(), fib.get_header_textbox_range()];
-        if boxes.into_iter().flatten().any(|(start, end)| {
-            selected
-                .iter()
-                .any(|r| start < r.end_cp && r.start_cp < end)
-        }) {
-            let message = if selected.len() == 1 {
-                "the DOC text box cannot safely apply this revision action"
-            } else {
-                "the DOC selection includes a text box and cannot be reviewed as a whole"
-            };
-            return unsupported_property(key, message);
-        }
-        error
+        let message = if selected.len() == 1 {
+            "a DOC revision cannot be reviewed when it removes a paragraph mark, holds a field or moved text, or crosses a text box boundary"
+        } else {
+            "DOC revisions cannot be reviewed together when one removes a paragraph mark, holds a field or moved text, or crosses a text box boundary; review the others one by one"
+        };
+        unsupported_property(key, message)
     })?;
     doc.publish(edit, selected.len(), limits)
 }

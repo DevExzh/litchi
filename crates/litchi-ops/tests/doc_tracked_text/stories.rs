@@ -412,6 +412,20 @@ fn review_all_uses_the_original_ranges() {
 }
 
 #[test]
+fn rejected_formatting_from_word_leaves_no_revision() {
+    let file = super::word_review();
+    let formats = file.query("revision[@type=format]").unwrap().count();
+    let all = file.query("revision").unwrap().count();
+    assert!(formats > 0 && all > formats);
+    for (path, left) in [("/revision[@type=format]", all - formats), ("/revision", 0)] {
+        let edited = super::word_review()
+            .set(path, Props::from_wire([("action", "reject")]))
+            .unwrap();
+        assert_eq!(edited.query("revision").unwrap().count(), left, "{path}");
+    }
+}
+
+#[test]
 fn mixed_changes_in_one_footnote() {
     let original = NOTE;
     for (filter, action, deleted, inserted, count) in [
