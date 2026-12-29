@@ -21,6 +21,28 @@ const MARGINS: [usize; 4] = [16, 16, 4, 2];
 /// do not count, as each mode needs one at most.
 const WORK: usize = 2;
 
+/// Space left after charging the required edits, then each optional edit
+/// in priority order. A refusal leaves the remaining space unchanged.
+pub(super) struct Budget(usize);
+
+impl Budget {
+    pub(super) fn history() -> Self {
+        Self(SemanticLimits::default().max_snapshot_bytes())
+    }
+
+    fn repeated(self, count: usize) -> Self {
+        Self(self.0.saturating_mul(count))
+    }
+
+    pub(super) fn take(&mut self, bytes: usize) -> bool {
+        let Some(left) = self.0.checked_sub(bytes) else {
+            return false;
+        };
+        self.0 = left;
+        true
+    }
+}
+
 /// How many times over the limit the required items must weigh to be tried
 /// first. The measure is coarse, and below that they can still replay.
 const FAR: usize = 2;
@@ -135,7 +157,6 @@ fn try_replays(
     omit: &mut dyn FnMut(&mut Items, u32, BatchItem<'static>),
     mut kept: usize,
 ) -> bool {
-    let limits = SemanticLimits::default();
     let Ok(blank) = create(format) else {
         return false;
     };
@@ -156,7 +177,7 @@ fn try_replays(
         blank,
         modes,
         weigh,
-        work: 0,
+        work: Budget::history().repeated(WORK),
         required: [None, None],
         strict,
         clean: false,
@@ -169,10 +190,8 @@ fn try_replays(
         if kept == 0 {
             return false;
         }
-        let spent = trials.work > WORK * limits.max_snapshot_bytes();
         kept = match (margin, refusal) {
             (None, _) | (_, Refusal::Always) => 0,
-            _ if spent => 0,
             // The items before the refused one show how much fits.
             (Some(margin), Refusal::At(mode, Some(at))) => {
                 let before = |stopped| weigh(&mut items[..at].iter(), Replay { mode, stopped });
@@ -216,7 +235,7 @@ fn try_replays(
 }
 
 /// Keep the optional items of the first `kept` ranks.
-fn cut(
+pub(super) fn cut(
     items: &mut Items,
     ranks: &mut Vec<u32>,
     kept: usize,
@@ -246,15 +265,15 @@ type Outcome = Result<Vec<usize>, Option<usize>>;
 enum Refusal {
     /// The mode, and where it stopped or what failed.
     At(BatchMode, Option<usize>),
-    /// The required items alone are refused as well.
+    /// The required items alone were refused or the work budget ran out.
     Always,
 }
 
 struct Trials<'a> {
     blank: File,
     weigh: Weigh<'a>,
-    /// What the refused replays have retained so far.
-    work: usize,
+    /// Remaining work for refused replays.
+    work: Budget,
     modes: [Option<BatchMode>; 2],
     /// Whether the required items alone stay within the limits, atomically and
     /// in best effort.
@@ -328,7 +347,10 @@ impl Trials<'_> {
                     let seen = &mut items[..at.unwrap_or(items.len())].iter();
                     // No replay retains more than the limit, whatever the
                     // measure says.
-                    self.work += (self.weigh)(seen, Replay { mode, stopped }).min(limit);
+                    let cost = (self.weigh)(seen, Replay { mode, stopped }).min(limit);
+                    if !self.work.take(cost) {
+                        return Some(Refusal::Always);
+                    }
                     return Some(Refusal::At(mode, at));
                 }
             }
@@ -563,7 +585,7 @@ fn a_refused_docx_prefix_needs_no_second_replay() {
         blank: create(FileFormat::Docx).unwrap(),
         modes: [Some(BatchMode::BestEffort), Some(BatchMode::Atomic)],
         weigh: &|_, _| 1,
-        work: 0,
+        work: Budget::history().repeated(WORK),
         required: [None, None],
         strict: false,
         clean: false,

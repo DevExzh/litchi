@@ -40,6 +40,9 @@ impl Bound {
         if self.fits() {
             return Some(Modes::Both);
         }
+        if oversized_grid(&out.items) {
+            return None;
+        }
         let limit = SemanticLimits::default().max_snapshot_bytes();
         let atomic = || {
             (!self.publication && self.atomic <= limit)
@@ -64,6 +67,54 @@ impl Bound {
             (false, false) => None,
         }
     }
+}
+
+/// A lower bound for the scalar projection, even after every optional
+/// command is removed. Each address occurs once. A formatted value ends
+/// the streaming run and retains both workbook endpoints and both images
+/// of the changed sheet. Typed dates can still join a run.
+pub(super) fn oversized_grid(items: &[BatchItem<'_>]) -> bool {
+    let mut room = trial::Budget::history();
+    let mut book = 5 * 1024;
+    let mut pages = vec![0; 2];
+    for item in items {
+        if item.kind.is_some() {
+            continue;
+        }
+        let Some(path) = item.path.as_deref() else {
+            continue;
+        };
+        let Some(sheet) = sheet_number(path) else {
+            continue;
+        };
+        let Some((_, at)) = path.rsplit_once('/') else {
+            continue;
+        };
+        let Some(props) = &item.props else { continue };
+        let Some(((key, value), style)) = props.as_slice().split_last() else {
+            continue;
+        };
+        if !matches!(key.as_str(), "value" | "formula") || litchi_sheet::Cell::from_a1(at).is_err()
+        {
+            continue;
+        }
+        if pages.len() <= sheet {
+            pages.resize(sheet + 1, 0);
+        }
+        let page = &mut pages[sheet];
+        let typed = props.get(Key::wire("type")).is_some();
+        if !typed && !style.is_empty() && !room.take(2 * (book + *page)) {
+            return true;
+        }
+        let bytes = if !typed && key.as_str() == "value" && matches!(value, PropValue::Text(_)) {
+            r#"<c r="" t="inlineStr"><is><t xml:space="preserve"></t></is></c>"#.len()
+        } else {
+            r#"<c r=""><v/></c>"#.len()
+        } + at.len();
+        *page += bytes;
+        book += bytes;
+    }
+    false
 }
 
 #[derive(Default)]
@@ -208,6 +259,12 @@ fn cell_size(fields: Fields<'_>, at: &str, page: &mut Page) -> usize {
     let payload = match fields.split_last() {
         Some(((key, v), _)) if matches!(key.as_str(), "formula" | "value") => {
             let bytes = match v {
+                // Typed dates and errors store their text in v. Charging
+                // inline strings here repeats the extra markup at every
+                // subsequent edit of a pivot source.
+                PropValue::Text(_) if fields.iter().any(|(k, _)| k.as_str() == "type") => {
+                    r#"<c r="" t="d"><v></v></c>"#.len()
+                },
                 PropValue::Text(_) if key.as_str() == "value" => {
                     r#"<c r="" t="inlineStr"><is><t xml:space="preserve"></t></is></c>"#.len()
                 },

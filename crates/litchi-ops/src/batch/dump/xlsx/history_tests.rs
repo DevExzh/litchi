@@ -378,3 +378,56 @@ fn charts_and_slicers_share_the_formatted_grid_budget() {
         assert_eq!(replay.file().query("chart").unwrap().count(), 1);
     }
 }
+
+#[test]
+fn oversized_formatted_grids_go_straight_to_imports() {
+    for name in ["49609", "Excel_file_with_trash_item"] {
+        let path = format!(
+            "{}/../../test-data/poi/test-data/spreadsheet/{name}.xlsx",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let source = open_bytes(std::fs::read(path).unwrap()).unwrap();
+        trial::REPLAYS.set(0);
+        let dump = source.dump().unwrap();
+        assert!(
+            dump.items()
+                .iter()
+                .any(|item| item.kind.as_deref() == Some("cells"))
+        );
+        assert!(
+            trial::REPLAYS.get() <= 2,
+            "{name} used {} trials",
+            trial::REPLAYS.get()
+        );
+    }
+}
+
+#[test]
+fn typed_dates_in_a_pivot_source_fit_beside_the_amounts() {
+    let mut out = Out::new(FileFormat::Xlsx);
+    for row in 1..=300 {
+        for (col, props) in [
+            ("A", Props::new().with(Key::wire("value"), "South")),
+            ("B", Props::new().with(Key::wire("value"), "G")),
+            (
+                "C",
+                Props::from_wire([
+                    ("numberformat", "yyyy-mm-dd"),
+                    ("type", "date"),
+                    ("value", "2024-01-02"),
+                ]),
+            ),
+            ("D", Props::new().with(Key::wire("value"), 2)),
+            (
+                "E",
+                Props::new()
+                    .with(Key::wire("numberformat"), "0.00")
+                    .with(Key::wire("value"), 10),
+            ),
+        ] {
+            out.set(&format!("/sheet[1]/{col}{row}"), props);
+        }
+    }
+    check_charge(&out.items[..100], false);
+    assert!(history::estimate(&out.items).fits());
+}
