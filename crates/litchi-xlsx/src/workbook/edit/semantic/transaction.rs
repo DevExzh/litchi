@@ -7020,6 +7020,7 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::Encryption(_) | Error::EncryptionPolicy { .. } => JoinNormalization::Other,
         Error::TableFormulaReference(_)
         | Error::InternalLink { .. }
+        | Error::GridDependency { .. }
         | Error::UnreadableFormulas { .. } => JoinNormalization::Other,
     }
 }

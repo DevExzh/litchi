@@ -4,11 +4,21 @@ use super::{VmlLimits, note_ref_span, scan, shapes, unambiguous_note_names};
 use crate::{Address, Result, error::invalid, workbook::settings::splice};
 
 pub(crate) fn notes(xml: &[u8], dest: &dyn Fn(Address) -> Address) -> Result<Vec<u8>> {
+    shift_notes(xml, &|at| Some(dest(at)))
+}
+
+pub(crate) fn shift_notes(
+    xml: &[u8],
+    dest: &dyn Fn(Address) -> Option<Address>,
+) -> Result<Vec<u8>> {
     crate::part_edit::core_edit_names(xml, &[b"commentList", b"comment"])?;
     let mut edits = Vec::new();
-    for (reference, _, opening) in scan(xml)?.comments {
+    for (reference, span, opening) in scan(xml)?.comments {
         let from = Address::from_a1(&reference)?;
-        let to = dest(from);
+        let Some(to) = dest(from) else {
+            edits.push((span, String::new()));
+            continue;
+        };
         if from != to {
             let span = note_ref_span(xml, opening, &reference)
                 .ok_or_else(|| invalid("ambiguous note address"))?;
@@ -24,6 +34,15 @@ pub(crate) fn boxes(
     dest: &dyn Fn(Address) -> Address,
     single: Option<Address>,
 ) -> Result<Vec<u8>> {
+    shift_boxes(xml, limits, &|at| Some(dest(at)), single)
+}
+
+pub(crate) fn shift_boxes(
+    xml: &[u8],
+    limits: &VmlLimits,
+    dest: &dyn Fn(Address) -> Option<Address>,
+    single: Option<Address>,
+) -> Result<Vec<u8>> {
     let ambiguous = || invalid("ambiguous VML note anchor");
     let mut boxes = shapes(xml, limits)?;
     let mut edits = Vec::new();
@@ -33,7 +52,10 @@ pub(crate) fn boxes(
         if single == Some(from) {
             return Err(ambiguous());
         }
-        let to = dest(from);
+        let Some(to) = dest(from) else {
+            edits.push((std::mem::take(&mut shape.span), String::new()));
+            continue;
+        };
         if from == to {
             continue;
         }
@@ -65,7 +87,7 @@ pub(crate) fn boxes(
     if !shapes(&moved, limits)?
         .iter()
         .map(|s| s.note)
-        .eq(boxes.iter().map(|s| s.note))
+        .eq(boxes.iter().filter(|s| !s.span.is_empty()).map(|s| s.note))
     {
         return Err(ambiguous());
     }

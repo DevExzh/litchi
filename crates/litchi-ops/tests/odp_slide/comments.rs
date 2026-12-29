@@ -1,6 +1,6 @@
 //! Resolve annotation and position names in the comment's own namespace scope.
 use super::{FIRST, FLAT, check, presentations, xml};
-use litchi_ops::{Key, NewNode, props};
+use litchi_ops::{BatchMode, Key, NewNode, props};
 
 #[test]
 fn comment_coordinates_keep_private_svg_and_source_lexemes() {
@@ -148,6 +148,30 @@ fn expanding_empty_annotations_keeps_source_tag_spacing() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn a_dump_preserves_absent_and_explicit_comment_initials() {
+    let data=FLAT.replace("</d:page>",r#"<office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Ö &amp; Co</dc:creator><text:p>One</text:p></office:annotation>
+    <office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><dc:creator>Lee</dc:creator><meta:creator-initials>XX</meta:creator-initials><text:p>Two</text:p></office:annotation></d:page>"#);
+    let blank = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for source in presentations(&data) {
+        let dump = source.dump().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let replay = blank.batch(dump.items(), mode).unwrap();
+            assert!(
+                !replay
+                    .file()
+                    .get("/slide[1]/comment[1]")
+                    .unwrap()
+                    .view()
+                    .format()
+                    .unwrap()
+                    .any(|p| p.key() == "initials")
+            );
+            check(replay.file(), "/slide[1]/comment[2]", "initials", "XX");
         }
     }
 }

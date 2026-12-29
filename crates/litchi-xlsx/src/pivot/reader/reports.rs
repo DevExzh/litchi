@@ -25,7 +25,7 @@ pub(crate) fn table_names(rels: &Relationships) -> Result<Vec<PackURI>> {
     related_names(rels, &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE])
 }
 
-fn cache_name(rels: &Relationships) -> Option<PackURI> {
+pub(crate) fn cache_name(rels: &Relationships) -> Option<PackURI> {
     let mut links = rels.iter().filter(|r| {
         matches!(
             r.reltype(),
@@ -41,7 +41,7 @@ fn cache_name(rels: &Relationships) -> Option<PackURI> {
 
 // Probe only the definition. Plain pivots and sheets with multiple
 // reports keep their saved cells without opening the cache.
-pub(crate) fn candidate(xml: &[u8]) -> bool {
+pub(crate) fn candidate(xml: &[u8], sheet: &Relationships) -> bool {
     static MARKERS: &[&[u8]] = &[
         b"sortType",
         b"showDataAs",
@@ -54,9 +54,12 @@ pub(crate) fn candidate(xml: &[u8]) -> bool {
         b"mergeItem='true",
     ];
     xml.len() <= 1024 * 1024
-        && MARKERS
+        && (sheet
             .iter()
-            .any(|needle| memchr::memmem::find(xml, needle).is_some())
+            .any(|r| r.reltype() == crate::slicer_cache::views::SLICERS_RELATIONSHIP_TYPE)
+            || MARKERS
+                .iter()
+                .any(|needle| memchr::memmem::find(xml, needle).is_some()))
         && crate::pivot::edit::replayable(xml)
 }
 
@@ -86,7 +89,7 @@ pub(crate) fn source(
     name: &str,
     labels: &LabelBudget,
 ) -> Result<Report> {
-    source_report(package, uri, name, labels, false)?.ok_or_else(|| invalid("missing pivot table"))
+    source_report(package, uri, name, labels, None)?.ok_or_else(|| invalid("missing pivot table"))
 }
 
 pub(crate) fn source_report(
@@ -94,11 +97,11 @@ pub(crate) fn source_report(
     uri: &PackURI,
     name: &str,
     labels: &LabelBudget,
-    replay: bool,
+    replay: Option<&Relationships>,
 ) -> Result<Option<Report>> {
     let part = package.part(uri)?;
     let data = part.data()?;
-    if replay && !candidate(data.as_bytes()) {
+    if replay.is_some_and(|sheet| !candidate(data.as_bytes(), sheet)) {
         return Ok(None);
     }
     let cache = cache_name(part.rels())
@@ -214,6 +217,9 @@ enum Tag {
     Cache,
     CacheSource,
     WorksheetSource,
+    Consolidation,
+    RangeSets,
+    RangeSet,
     CacheFields,
     CacheField,
     Group,
@@ -265,6 +271,9 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                         (None, b"pivotCacheDefinition") => Cache,
                         (Some(Cache), b"cacheSource") => CacheSource,
                         (Some(CacheSource), b"worksheetSource") => WorksheetSource,
+                        (Some(CacheSource), b"consolidation") => Consolidation,
+                        (Some(Consolidation), b"rangeSets") => RangeSets,
+                        (Some(RangeSets), b"rangeSet") => RangeSet,
                         (Some(Cache), b"cacheFields") => CacheFields,
                         (Some(CacheFields), b"cacheField") => CacheField,
                         (Some(CacheField), b"fieldGroup") => Group,
@@ -296,7 +305,15 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                 } else if local.as_ref() == b"AlternateContent"
                     && matches!(
                         parent,
-                        Some(Root | Fields | Field | Items | Cache | CacheSource)
+                        Some(
+                            Root | Fields
+                                | Field
+                                | Items
+                                | Cache
+                                | CacheSource
+                                | Consolidation
+                                | RangeSets
+                        )
                     )
                 {
                     Alternate
@@ -332,7 +349,7 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
 // Keep only the field names and source. The full cache reader also
 // materializes every shared item, which a report never needs.
 #[derive(Default)]
-struct Cache {
+pub(crate) struct Cache {
     groups: bool,
     root: usize,
     fields: Vec<String>,
@@ -340,9 +357,72 @@ struct Cache {
     enable_refresh: bool,
     worksheet: bool,
     linked: bool,
-    source_ref: Option<String>,
-    source_worksheet: Option<String>,
-    source_name: Option<String>,
+    pub(crate) source_ref: Option<String>,
+    pub(crate) source_worksheet: Option<String>,
+    pub(crate) source_name: Option<String>,
+}
+
+impl Cache {
+    fn read_source(&mut self, e: &quick_xml::events::BytesStart<'_>) -> Result<()> {
+        let decoder = e.decoder();
+        self.linked = false;
+        for attr in e.checked_attributes() {
+            let attr = attr.map_err(malformed)?;
+            if attr.key.local_name().as_ref() == b"id" {
+                self.linked = true;
+            }
+        }
+        self.source_ref = unqualified_attribute_value(e, b"ref", decoder)?;
+        self.source_name = optional_xstring(e, b"name", decoder)?;
+        self.source_worksheet = optional_xstring(e, b"sheet", decoder)?;
+        Ok(())
+    }
+}
+
+// The grid needs each consolidation range but no field names or cache records.
+pub(crate) fn cache_sources(xml: &[u8], check: &mut dyn FnMut(&Cache) -> Result<()>) -> Result<()> {
+    let mut cache = Cache::default();
+    let mut kind = None;
+    let mut seen = false;
+    visit(xml, &mut |tag, e, _| {
+        let Some(e) = e else { return Ok(()) };
+        let bad = || invalid("ambiguous pivot cache source");
+        match tag {
+            Tag::Alternate => return Err(bad()),
+            Tag::CacheSource => {
+                if kind.is_some() {
+                    return Err(bad());
+                }
+                kind = Some(
+                    match unqualified_attribute_value(e, b"type", e.decoder())?.as_deref() {
+                        Some("external" | "scenario") => {
+                            seen = true;
+                            Tag::Other
+                        },
+                        Some("consolidation") => Tag::RangeSet,
+                        Some("worksheet") => Tag::WorksheetSource,
+                        _ => return Err(bad()),
+                    },
+                );
+            },
+            Tag::WorksheetSource | Tag::RangeSet => {
+                if kind != Some(tag) || seen && tag == Tag::WorksheetSource {
+                    return Err(bad());
+                }
+                seen = true;
+                cache.read_source(e)?;
+                if !cache.linked {
+                    check(&cache)?;
+                }
+            },
+            _ => {},
+        }
+        Ok(())
+    })?;
+    if !seen {
+        return Err(invalid("missing pivot cache source"));
+    }
+    Ok(())
 }
 
 fn cache_metadata(xml: &[u8]) -> Result<Cache> {
@@ -371,16 +451,7 @@ fn cache_metadata(xml: &[u8]) -> Result<Cache> {
             },
             Tag::WorksheetSource => {
                 mark_once(&mut worksheet, "worksheetSource")?;
-                // Preserve field names even when the source points outside the workbook.
-                for attr in e.checked_attributes() {
-                    let attr = attr.map_err(malformed)?;
-                    if attr.key.local_name().as_ref() == b"id" {
-                        cache.linked = true;
-                    }
-                }
-                cache.source_ref = unqualified_attribute_value(e, b"ref", decoder)?;
-                cache.source_name = optional_xstring(e, b"name", decoder)?;
-                cache.source_worksheet = optional_xstring(e, b"sheet", decoder)?;
+                cache.read_source(e)?;
             },
             Tag::Group => cache.groups = true,
             Tag::CacheField => cache.fields.push(
@@ -400,7 +471,7 @@ fn cache_metadata(xml: &[u8]) -> Result<Cache> {
 // The report projection tolerates absent or unrecognized optional values.
 // Keep one decoding path for all the attributes visited by the projection.
 #[inline(never)]
-fn attribute(e: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> {
+pub(crate) fn attribute(e: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> {
     unqualified_attribute_value(e, key, e.decoder())
         .ok()
         .flatten()
