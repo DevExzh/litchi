@@ -1611,6 +1611,9 @@ pub const RECORD_KIND: PropKey<Text> = PropKey::new("recordKind");
 /// `ref` (string): cell, comment, conditionalFormatting, dataValidation, detectedtable, hyperlink, mergeCell, namedrange, pivottable, range, table in numbers, ods, xls, xlsb, xlsx.
 pub const REF: PropKey<Text> = PropKey::new("ref");
 
+/// `referenceDeleted` (bool, read only): endnote, footnote in doc.
+pub const REFERENCE_DELETED: PropKey<bool> = PropKey::new("referenceDeleted");
+
 /// `reflection` (string): picture, placeholder, shape in ods, pptx, xls, xlsb, xlsx.
 pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
 
@@ -5455,6 +5458,10 @@ pub mod endnote {
     /// Declared by doc, rtf.
     pub const NUMBER: PropKey<i64> = PropKey::new("number");
 
+    /// `referenceDeleted` (bool, read only), scoped to the `endnote` element.
+    /// Declared by doc.
+    pub const REFERENCE_DELETED: PropKey<bool> = PropKey::new("referenceDeleted");
+
     /// `scope` (string), scoped to the `endnote` element.
     /// Declared by pages.
     pub const SCOPE: PropKey<Text> = PropKey::new("scope");
@@ -5869,6 +5876,10 @@ pub mod footnote {
     /// `number` (int, read only), scoped to the `footnote` element.
     /// Declared by doc, rtf.
     pub const NUMBER: PropKey<i64> = PropKey::new("number");
+
+    /// `referenceDeleted` (bool, read only), scoped to the `footnote` element.
+    /// Declared by doc.
+    pub const REFERENCE_DELETED: PropKey<bool> = PropKey::new("referenceDeleted");
 
     /// `size` (font-size), scoped to the `footnote` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.

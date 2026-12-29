@@ -8,6 +8,23 @@ use litchi_core::Position;
 
 #[allow(private_bounds)]
 impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Accept or reject a selection from [`crate::Document::all_story_revisions`]
+    /// in document order. All ranges refer to the same staged document.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for stale ranges or edits that would
+    /// split a structural element or discard another change.
+    pub fn dispose_revision_ranges(
+        &mut self,
+        selected: &[crate::Revision],
+        action: body_text::RevisionDisposition,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .dispose_revision_ranges(selected, action)
+            .map_err(Error::from)
+    }
+
     /// Give a section a header or footer of its own. A first-page or
     /// even-page one also turns on different first pages in the section, or
     /// different odd and even pages in the document. Undo restores the exact
@@ -34,7 +51,7 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     /// # Errors
     ///
     /// Returns a typed refusal when the section has none of its own, or
-    /// when it holds a drawing or tracked text.
+    /// when it holds a drawing or the end of an anchored range.
     pub fn remove_header_footer(
         &mut self,
         section: Position,
@@ -269,8 +286,8 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     ///
     /// # Errors
     ///
-    /// Returns a typed refusal when there is no such note, or when it holds
-    /// tracked text or the end of another range.
+    /// Returns a typed refusal when there is no such note or its reference
+    /// cannot be removed safely.
     pub fn remove_note(&mut self, index: Position, endnote: bool) -> Result<()> {
         self.inner_mut()?
             .remove_note(index.get(), endnote)

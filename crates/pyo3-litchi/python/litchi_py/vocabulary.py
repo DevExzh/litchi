@@ -1729,6 +1729,7 @@ PropertyKey: TypeAlias = Literal[
     "recalcFields",
     "recordKind",
     "ref",
+    "referenceDeleted",
     "reflection",
     "refreshOnLoad",
     "regex",
