@@ -1,5 +1,5 @@
 //! Stacking positions count all sibling drawings. Paths count one kind.
-use super::node::{Item, TreeItem, is_content};
+use super::node::{Item, TreeContainer, TreeItem, is_content};
 use super::spec::Kind;
 use super::steps::{siblings, tree_kind};
 use super::structure::error;
@@ -212,6 +212,14 @@ fn arrange(
     Ok((commit, ordinal))
 }
 
+fn owner(item: &Item) -> Option<(TreeContainer, Option<Position>)> {
+    match item {
+        Item::Slide(s) => Some((TreeContainer::Slide(s.position), None)),
+        Item::Tree(t) if t.kind == Kind::Group => Some((t.container, Some(t.handle.position()))),
+        _ => None,
+    }
+}
+
 impl Pptx {
     pub(super) fn set_order(
         &self,
@@ -254,11 +262,11 @@ impl Pptx {
         placement: &Placement<'_>,
     ) -> Result<Option<Order<'static>>> {
         let nav = Nav::new(self);
-        let owner = crate::path::resolve::get(&nav, parent)?;
-        let Item::Slide(slide) = owner.item() else {
+        let resolved = crate::path::resolve::get(&nav, parent)?;
+        let Some(parent) = owner(resolved.item()) else {
             return Err(error(
                 Code::UnsupportedType,
-                "drawing placement requires a slide parent",
+                "drawing placement requires a slide or group parent",
             ));
         };
         let order = match placement {
@@ -270,14 +278,13 @@ impl Pptx {
                 let invalid = || {
                     error(
                         Code::UnsupportedType,
-                        "placement requires a top-level drawing on the same slide",
+                        "placement requires a drawing with the same parent",
                     )
                 };
                 let Item::Tree(tree) = anchor.item() else {
                     return Err(invalid());
                 };
-                if tree.container.slide() != Some(slide.position) || tree.handle.parent().is_some()
-                {
+                if (tree.container, tree.handle.parent().map(|h| h.position())) != parent {
                     return Err(invalid());
                 }
                 let at = siblings(&tree.handle)
@@ -286,17 +293,98 @@ impl Pptx {
                 Order::Sibling(at + usize::from(matches!(placement, Placement::After(_))))
             },
             Placement::Into(path, position) => {
-                if !matches!(crate::path::resolve::get(&nav, path)?.item(), Item::Slide(other) if other.position == slide.position)
-                {
+                if owner(crate::path::resolve::get(&nav, path)?.item()) != Some(parent) {
                     return Err(error(
                         Code::UnsupportedType,
-                        "placement must name the parent slide",
+                        "placement must name the drawing parent",
                     ));
                 }
                 return Ok(position.map(|p| Order::Position(p.get())));
             },
         };
         Ok(Some(order))
+    }
+
+    fn add_member(
+        &self,
+        parent: PathArg<'_>,
+        node: &NewNode<'_>,
+        kind: Kind,
+        order: Option<Order<'_>>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, Path<'static>)> {
+        let resolved = crate::path::resolve::get(&Nav::new(self), &parent)?;
+        let Item::Tree(group) = resolved.item() else {
+            return Err(error(Code::UnsupportedType, "expected a group"));
+        };
+        let slide = group
+            .container
+            .slide()
+            .ok_or_else(|| error(Code::UnsupportedType, "expected a group on a slide"))?
+            as usize;
+        let children = || group.handle.children();
+        let count = children().filter(is_content).count();
+        let index = match order {
+            None => children().count(),
+            Some(Order::Sibling(n)) => n,
+            Some(order) => {
+                let n = match order {
+                    Order::Property(value) => destination(value, count, count + 1)?,
+                    Order::Position(n) if n <= count => n,
+                    _ => {
+                        return Err(error(
+                            Code::OutOfRange,
+                            "drawing index exceeds the group's child count",
+                        ));
+                    },
+                };
+                children()
+                    .enumerate()
+                    .filter(|(_, h)| is_content(h))
+                    .nth(n)
+                    .map_or_else(|| children().count(), |(i, _)| i)
+            },
+        };
+        let ordinal = children()
+            .take(index)
+            .filter(|h| tree_kind(h) == Some(kind))
+            .count();
+        let mut path = parent.path().clone().into_owned();
+        push(&mut path, numbered(kind.name(), ordinal))?;
+        // Reuse the ordinary writer for the drawing and its relationships.
+        // The temporary slide append and the group splice publish as one edit.
+        let root = Path::from_steps([numbered("slide", slide)]);
+        let added = NewNode::wire(node.kind_name()).with_props(remaining(node.props()))?;
+        let (first, appended) = if kind == Kind::Connector {
+            self.add_connector((&root).into(), &added, limits, Some(&group.handle))?
+        } else {
+            self.add_inner((&root).into(), added, limits)?
+        };
+        let file = &first.after;
+        let inserted = crate::path::resolve::get(&Nav::new(file), &PathArg::from(&appended))?;
+        let id = inserted
+            .shape()
+            .and_then(|h| h.view().id())
+            .ok_or_else(|| error(Code::InternalError, "the new drawing has no ID"))?;
+        let source = file.editable_owner_for_write()?;
+        let limits = limits.with_snapshot_budget(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(first.snapshot_bytes()),
+        );
+        let mut edit = file.native_edit(&source, &limits)?;
+        edit.nest_drawing(slide, group.handle.position(), id, index)?;
+        let next = file.commit_native(source, edit)?;
+        let result = crate::path::resolve::get(&Nav::new(&next.after), &PathArg::from(&path))?;
+        if result.shape().and_then(|h| h.view().id()) != Some(id) {
+            return Err(error(
+                Code::UnsupportedCapability,
+                "the group cannot address the new drawing",
+            ));
+        }
+        drop(result);
+        drop(inserted);
+        Ok((first.then(next), path))
     }
 
     pub(super) fn add_ordered(
@@ -314,7 +402,11 @@ impl Pptx {
         // Batch adds supply End when no placement was specified.
         let placement = node.placement().unwrap_or(&Placement::End);
         let placed = !matches!(placement, Placement::End);
-        if order.is_none() && !placed {
+        let grouped = parent
+            .path()
+            .last()
+            .is_some_and(|step| step.name().eq_ignore_ascii_case("group"));
+        if order.is_none() && !placed && !grouped {
             return self.add_inner(parent, node, limits);
         }
         let kind = Kind::VOCABULARY
@@ -329,6 +421,15 @@ impl Pptx {
                 "drawing placement was assigned twice",
             )
             .with_property_wire(duplicate.as_str()));
+        }
+        if grouped && let Some(kind) = kind.filter(|k| *k != Kind::Group) {
+            let order = match order {
+                Some((_, value)) => Some(Order::Property(value)),
+                None => self.drawing_position(&parent, placement)?,
+            };
+            return self
+                .add_member(parent, &node, kind, order, limits)
+                .map_err(|e| super::write::request::spelled(node.props(), e));
         }
         let (order, added) = if let Some((_, value)) = order {
             (

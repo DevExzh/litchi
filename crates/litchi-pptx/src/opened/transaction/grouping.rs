@@ -199,6 +199,87 @@ impl Edit {
         Ok((id, Position::new(at)))
     }
 
+    /// Put the newly appended drawing into a group at a zero-based child
+    /// position. Its bounds are in the group's child coordinates.
+    ///
+    /// # Errors
+    /// Refuses an ambiguous source span, an invalid position or a group
+    /// whose transform cannot be refitted without moving the other members.
+    #[doc(hidden)]
+    pub fn nest_drawing(
+        &mut self,
+        slide: usize,
+        group: Position,
+        id: u32,
+        index: usize,
+    ) -> Result<()> {
+        let part = self.resolve_slide(slide.into())?.part_name;
+        let xml = self.working.get_part(&part)?.blob();
+        let limits = self.semantic_limits().shape();
+        let scene = Scene::read(xml, limits)?;
+        let Some(Shape::Group(parent)) = scene.iter().nth(group.get()) else {
+            return Err(invalid("the parent drawing is not a group"));
+        };
+        let child = scene
+            .iter()
+            .last()
+            .filter(|s| {
+                s.id() == Some(id)
+                    && s.common().parent_index().is_none()
+                    && s.placeholder().is_none()
+                    && !matches!(s, Shape::Group(_))
+            })
+            .ok_or_else(|| invalid("expected the appended drawing at the end of the slide"))?;
+        let mut children = parent.shapes();
+        let (anchor, before) = match children.nth(index) {
+            Some(shape) => (shape, true),
+            None if index == parent.shapes().count() => (
+                parent
+                    .shapes()
+                    .last()
+                    .ok_or_else(|| refused("the group has no child to place the drawing beside"))?,
+                false,
+            ),
+            None => return Err(invalid("child position is outside the group")),
+        };
+        let spans = ranges(
+            &scene,
+            xml,
+            &[anchor.common().index(), child.common().index()],
+        )?;
+        let at = if before { spans[0].start } else { spans[0].end };
+        let from = &spans[1];
+        if at > from.start {
+            return Err(refused(
+                "the group and drawing share an alternate representation",
+            ));
+        }
+        let mut placed = xml.to_vec();
+        placed[at..from.end].rotate_right(from.len());
+        let scene = Scene::read(&placed, limits)?;
+        let Shape::Group(parent) = scene.shape(group.get())? else {
+            return Err(invalid("the inserted drawing changed its group"));
+        };
+        if parent.shapes().nth(index).and_then(|s| s.id()) != Some(id) {
+            return Err(refused(
+                "alternate content changed the group insertion position",
+            ));
+        }
+        let next = crate::opened::group_bounds::refit(
+            &placed,
+            &scene,
+            &[],
+            &BTreeSet::new(),
+            limits.output_bytes(),
+            None,
+            Some(group.get()),
+        )?;
+        Scene::read(&next, limits)?;
+        self.working.get_part_mut(&part)?.set_blob(next);
+        self.preserve_timing(&part);
+        Ok(())
+    }
+
     /// Set the position and size of the drawing with a native ID: `x`, `y`,
     /// width and height in the coordinates of its parent, or `None` to keep
     /// one. Every branch of its alternate content takes them, as for the

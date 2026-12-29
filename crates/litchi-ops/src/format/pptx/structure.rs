@@ -289,7 +289,7 @@ impl Pptx {
             .any(|k| node.kind_name().eq_ignore_ascii_case(k))
         {
             return self
-                .add_connector(parent, &node, limits)
+                .add_connector(parent, &node, limits, None)
                 .map_err(|e| super::write::request::spelled(node.props(), e));
         }
         if node.kind_name().eq_ignore_ascii_case("group") {

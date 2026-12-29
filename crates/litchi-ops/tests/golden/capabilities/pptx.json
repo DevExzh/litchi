@@ -8387,8 +8387,8 @@
       "element": "shape",
       "context": "non-slide-parent",
       "code": "unsupported_type",
-      "followUp": "PPTX group/master/layout shape creation",
-      "reason": "A shape cannot be inserted into a group, master or layout, so add it directly to a slide."
+      "followUp": "PPTX master and layout shape creation",
+      "reason": "A shape cannot be inserted into a master or layout, so add it to a slide or a group on the slide."
     },
     {
       "subject": "operation",

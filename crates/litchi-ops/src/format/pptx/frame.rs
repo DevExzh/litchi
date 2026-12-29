@@ -336,6 +336,7 @@ impl Pptx {
         parent: crate::path::PathArg<'_>,
         node: &NewNode<'_>,
         limits: &SemanticLimits,
+        group: Option<&Handle>,
     ) -> Result<(Commit, Path<'static>)> {
         let parent = crate::path::resolve::get(&Nav::new(self), &parent)?;
         let Item::Slide(slide) = parent.item() else {
@@ -384,7 +385,7 @@ impl Pptx {
         } = values;
         drawing.validate()?;
         let slide = slide.position as usize;
-        let mut endpoints = connections.resolve(self, slide, None)?;
+        let mut endpoints = connections.resolve(self, slide, None, group)?;
         let defaults = if (axes.contains(&None) && endpoints.sites != [None; 2])
             || connections.sides != [None; 2]
         {
@@ -726,7 +727,7 @@ impl Pptx {
                 continue;
             }
             let mut drawing = drawing;
-            let mut endpoints = connections.resolve(file, slide, Some(shape))?;
+            let mut endpoints = connections.resolve(file, slide, Some(shape), None)?;
             let mut local = local;
             if let Some(bounds) = endpoints.retarget(&connections, &mut drawing)? {
                 let explicit = local.unwrap_or(bounds);

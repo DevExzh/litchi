@@ -28,6 +28,7 @@ impl Connections {
         file: &Pptx,
         slide: usize,
         connector: Option<Position>,
+        group: Option<&Handle>,
     ) -> Result<Endpoints> {
         let mut endpoints = Endpoints::default();
         if self.targets.iter().all(Option::is_none)
@@ -71,14 +72,17 @@ impl Connections {
             .as_ref()
             .and_then(Handle::parent)
             .map(|h| h.position());
-        let available = |h: &Handle| h.parent().is_none_or(|p| Some(p.position()) == parent);
+        let available = |h: &Handle| match group {
+            Some(owner) => h.parent().is_some_and(|p| p.position() == owner.position()),
+            None => h.parent().is_none_or(|p| Some(p.position()) == parent),
+        };
         let mut ids = current.map(|end| end.map(|site| site.0));
         let mut retargeted = None;
         for (i, previous) in current.into_iter().enumerate() {
             let invalid = || {
                 error(
                     Code::InvalidValue,
-                    "expected a top-level drawing on the connector's slide",
+                    "expected a drawing in the connector's parent",
                 )
                 .with_property_wire(["from", "to"][i])
             };
@@ -126,7 +130,11 @@ impl Connections {
                         }
                         // Only an unused ID can be a one-based frame position.
                         by_id
-                            .or_else(|| scene.roots().nth(n.checked_sub(1)? as usize))
+                            .or_else(|| {
+                                group
+                                    .map_or_else(|| scene.roots(), Handle::children)
+                                    .nth(n.checked_sub(1)? as usize)
+                            })
                             .ok_or_else(invalid)?
                     } else {
                         let path = crate::path::raw::path(reference)?;

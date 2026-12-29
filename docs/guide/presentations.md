@@ -230,10 +230,10 @@ equation leaves other text in the shape intact.
 
 ## Drawing order and connections in PPTX
 
-When adding a text box, shape, picture, table, chart or connector to a slide,
+When adding a text box, shape, picture, table, chart or connector to a slide or group,
 use `--index`, `--before` or `--after` to choose its place. The index starts
 at zero at the back and counts all drawings together. A group counts once.
-The anchor must be a top-level drawing on that slide. Omit placement to
+The anchor must have the same parent as the new drawing. Omit placement to
 append at the front. Use only one placement option and leave out `zorder`
 when you supply one.
 
@@ -315,10 +315,19 @@ litchi add deck.pptx "/slide[1]" --type group --prop "shapes=1,/slide[1]/picture
 The group needs at least two drawings with the same parent. It takes the
 place of the topmost one in the drawing order, its frame is the box around
 them, and nothing moves on the slide. Animations and connectors of the
-members keep working. Placeholders and tables cannot be in a group, and a drawing with a
-comment is refused. `add` also takes the properties that `set` knows, such as
+members keep working. Grouping existing drawings excludes placeholders,
+tables and drawings with comments. `add` also takes the properties that `set` knows, such as
 `rotation`, `zorder` and `link`. Drawings that are now in the group have paths
 below it, and the numbers of the drawings after them change.
+
+To add a new drawing directly to a group, use the group as the parent.
+Supply coordinates in the group's child coordinate system. The group and
+its ancestors resize around the children while the other members keep
+their positions. A new connector can attach to siblings in the same group.
+
+```sh
+litchi add deck.pptx '/slide[1]/group[1]' --type shape --prop x=1cm --prop y=1cm --prop width=3cm --prop height=2cm --index 0
+```
 
 Set `ungroup=true` on a group, and nothing else, to put its members back in
 its place. They keep the position, size, rotation and mirroring they had in a

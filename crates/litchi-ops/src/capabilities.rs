@@ -3836,8 +3836,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 13] = [
             context: "non-slide-parent",
         },
         code: Code::UnsupportedType,
-        follow_up: "PPTX group/master/layout shape creation",
-        reason: "A shape cannot be inserted into a group, master or layout, so add it directly to a slide.",
+        follow_up: "PPTX master and layout shape creation",
+        reason: "A shape cannot be inserted into a master or layout, so add it to a slide or a group on the slide.",
     },
     GapSpec {
         subject: Subject::Operation {
