@@ -567,7 +567,7 @@ fn locked_save_refuses_before_destination_policy_validation() {
 
 #[cfg(feature = "encryption")]
 #[test]
-fn encrypted_docx_save_requires_reencryption_and_preserves_origin() {
+fn encrypted_docx_save_keeps_password_and_preserves_origin() {
     let password = "save-password";
     let encrypted = litchi_crypto::ooxml::encrypt(
         fixture(),
@@ -588,23 +588,10 @@ fn encrypted_docx_save_requires_reencryption_and_preserves_origin() {
     let unlocked = locked
         .unlock(litchi_ops::Password::new(password.to_owned()))
         .expect("unlock encrypted origin");
-    assert_code(
-        unlocked
-            .save()
-            .expect_err("origin is retained but encrypted"),
-        Code::DocumentProtected,
-    );
-
+    unlocked.save().unwrap();
     let default_destination = directory.path().join("default.docx");
-    std::fs::write(&default_destination, b"default destination remains")
-        .expect("write default destination");
-    assert_code(
-        unlocked
-            .save_as(&default_destination)
-            .expect_err("encrypted publication needs an explicit password"),
-        Code::DocumentProtected,
-    );
-    assert_bytes(&default_destination, b"default destination remains");
+    unlocked.save_as(&default_destination).unwrap();
+    assert_bytes(&default_destination, &encrypted);
     assert_bytes(&origin, &encrypted);
 
     let reencrypted = directory.path().join("reencrypted.docx");
@@ -632,19 +619,18 @@ fn encrypted_docx_save_requires_reencryption_and_preserves_origin() {
     );
 
     let weak_destination = directory.path().join("weak.docx");
-    std::fs::write(&weak_destination, b"weak destination remains").expect("write weak destination");
-    assert_code(
-        unlocked
-            .save_with(
-                SaveTo::Path(&weak_destination),
-                &SaveOptions::new()
-                    .durability(Durability::FileOnly)
-                    .reencrypt(litchi_ops::Password::new(password.to_owned())),
-            )
-            .expect_err("reencryption requires full durability"),
-        Code::InvalidArgument,
-    );
-    assert_bytes(&weak_destination, b"weak destination remains");
+    unlocked
+        .save_with(
+            SaveTo::Path(&weak_destination),
+            &SaveOptions::new()
+                .durability(Durability::FileOnly)
+                .reencrypt(litchi_ops::Password::new(password.to_owned())),
+        )
+        .unwrap();
+    assert!(matches!(
+        litchi_ops::open(&weak_destination).unwrap(),
+        File::Locked(_)
+    ));
 
     let plain_destination = directory.path().join("plain-reencrypt.docx");
     assert_code(

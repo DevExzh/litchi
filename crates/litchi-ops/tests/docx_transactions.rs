@@ -808,7 +808,7 @@ fn locked_input_refuses_before_closure_execution() {
 
 #[cfg(feature = "encryption")]
 #[test]
-fn unlocked_encrypted_input_refuses_without_dropping_publication_protection() {
+fn unlocked_encrypted_input_keeps_protection_across_edits_and_undo() {
     let encrypted = litchi_crypto::ooxml::encrypt(
         bytes(),
         "transaction",
@@ -822,28 +822,26 @@ fn unlocked_encrypted_input_refuses_without_dropping_publication_protection() {
     let file = locked
         .unlock(litchi_ops::Password::new("transaction".to_owned()))
         .unwrap();
-    let error = file
-        .edit::<()>(|_| panic!("unsupported encrypted closure ran"))
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert_eq!(
-        file.to_bytes().unwrap_err().code(),
-        Code::UnsupportedCapability
-    );
+    let original = file.to_bytes().unwrap();
+    let commit = file
+        .edit(|tx| {
+            tx.set(
+                "/body/p[1]",
+                props! {litchi_ops::Key::wire("text") => "edited"},
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), original);
     let plain = open(false);
     let noop = plain.edit(|_| Ok(())).unwrap();
-    assert_eq!(
-        noop.patch().apply(&file).unwrap_err().code(),
-        Code::UnsupportedCapability,
-        "a no-op patch must not bypass encrypted publication policy"
-    );
-    let report = serde_json::to_value(file.capabilities()).unwrap();
+    conflict(noop.patch().apply(&file).unwrap_err());
+    conflict(commit.patch().apply(&plain).unwrap_err());
     assert!(
-        report["gaps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|gap| gap["verb"] == "edit" && gap["context"] == "unlocked-encrypted-owner")
+        file.capabilities()
+            .verb(litchi_ops::capabilities::Verb::Edit)
+            .is_supported()
     );
 }
 

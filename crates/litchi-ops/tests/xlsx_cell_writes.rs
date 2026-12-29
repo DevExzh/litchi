@@ -6067,7 +6067,7 @@ fn stale_source_and_released_source_are_refused_before_cell_edit() {
 
 #[cfg(feature = "encryption")]
 #[test]
-fn unlocked_encrypted_xlsx_refuses_cell_edit_and_transaction_admission() {
+fn unlocked_encrypted_xlsx_supports_cell_edits_and_transactions() {
     let password = "xlsx-cell-write-password";
     let encrypted = litchi_xlsx::Package::from_bytes(&fixture())
         .expect("open clear XLSX through native package")
@@ -6086,33 +6086,28 @@ fn unlocked_encrypted_xlsx_refuses_cell_edit_and_transaction_admission() {
         litchi_ops::capabilities::Verb::Batch,
         litchi_ops::capabilities::Verb::Save,
     ] {
-        assert!(matches!(
-            unlocked.capabilities().verb(verb),
-            litchi_ops::capabilities::Support::Unsupported {
-                code: Code::DocumentProtected,
-                ..
-            }
-        ));
+        assert!(unlocked.capabilities().verb(verb).is_supported());
     }
-    assert_eq!(
-        unlocked.to_bytes().unwrap_err().code(),
-        Code::DocumentProtected
-    );
-    assert_eq!(
-        unlocked
-            .set(
+    let commit = unlocked
+        .edit(|tx| {
+            tx.set(
                 CELL_A1,
-                props! { litchi_ops::Key::wire("value") => "refused" }
-            )
-            .expect_err("encrypted owner must refuse cell mutation")
-            .code(),
-        Code::DocumentProtected
-    );
+                props! { litchi_ops::Key::wire("value") => "edited" },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let File::Locked(locked) = litchi_ops::open_bytes(commit.file().to_bytes().unwrap()).unwrap()
+    else {
+        panic!("edited workbook must stay locked")
+    };
+    let edited = locked
+        .unlock(litchi_ops::Password::new(password.to_owned()))
+        .unwrap();
     assert_eq!(
-        unlocked
-            .edit::<()>(|_| panic!("protected XLSX transaction closure ran"))
-            .expect_err("encrypted owner must refuse transaction admission")
-            .code(),
-        Code::DocumentProtected
+        edited.get(CELL_A1).unwrap().view().text().unwrap().unwrap(),
+        "edited"
     );
+    let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(restored.to_bytes().unwrap(), unlocked.to_bytes().unwrap());
 }
