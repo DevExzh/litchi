@@ -10,9 +10,20 @@ use crate::options::OpenOptions;
 impl Docx {
     pub(crate) fn template_info(&self) -> Result<(Option<&'static str>, bool)> {
         self.owner().finish(Ok(match self.owner() {
-            super::DocxOwner::Source(doc) => {
-                let main = doc.source_backed_package()?.main_document_part()?;
-                create::ooxml::template_info(main.content_type(), main.rels())
+            super::DocxOwner::Source(doc) => match doc.source_backed_package() {
+                Ok(package) => {
+                    let main = package.main_document_part()?;
+                    create::ooxml::template_info(main.content_type(), main.rels())
+                },
+                // An edit can leave a prepared graph. Only ask for it when
+                // present, since preparing one on an untouched file walks the catalog.
+                Err(litchi_docx::Error::Opc(
+                    litchi_opc::OpcError::SourceBackedOverlayUnavailable { .. },
+                )) => {
+                    let main = doc.document_topology()?.main_document_part()?;
+                    create::ooxml::template_info(main.content_type(), main.rels())
+                },
+                Err(error) => return Err(error.into()),
             },
             super::DocxOwner::Eager(doc) => {
                 let main = doc.opc_package().main_document_part()?;

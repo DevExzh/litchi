@@ -38,6 +38,47 @@ fn create_infers_template_names_and_rejects_conflicts() {
 }
 
 #[test]
+fn edited_word_templates_save_to_a_copy_of_the_same_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    for ext in ["dotx", "dotm"] {
+        let source = dir.path().join(format!("source.{ext}"));
+        let copy = dir.path().join(format!("copy.{ext}"));
+        expect(0, ["create", arg(&source)]);
+        for text in ["text=First", "text=Second"] {
+            expect(
+                0,
+                [
+                    "add",
+                    arg(&source),
+                    "/body",
+                    "--type",
+                    "paragraph",
+                    "--prop",
+                    text,
+                ],
+            );
+        }
+        let before = std::fs::read(&source).unwrap();
+        expect(
+            0,
+            ["remove", arg(&source), "/body/p[1]", "--out", arg(&copy)],
+        );
+        assert_eq!(super::text_of(&copy, "/body/p[1]"), "Second");
+        assert!(before == std::fs::read(&source).unwrap());
+        expect(
+            4,
+            [
+                "remove",
+                arg(&source),
+                "/body/p[1]",
+                "--out",
+                arg(&copy.with_extension("docx")),
+            ],
+        );
+    }
+}
+
+#[test]
 fn copying_an_office_template_changes_only_the_main_content_type() {
     let dir = tempfile::tempdir().unwrap();
     for (name, extension) in [
