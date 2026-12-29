@@ -12,6 +12,16 @@ use crate::{
 use litchi_core::{FileFormat, Position};
 use litchi_ppt::slide_order::TableChange;
 
+/// PPT separates paragraphs with CR. Preserve a producer's literal LF
+/// when a caller writes back the text reported by the reader.
+pub(super) fn cell_text(text: String, current: Option<&str>) -> String {
+    if text.contains('\n') && current != Some(text.as_str()) {
+        text.replace("\r\n", "\r").replace('\n', "\r")
+    } else {
+        text
+    }
+}
+
 fn target(node: &Node<'_>) -> Result<super::NativeTarget> {
     node.native_shape_target()
         .ok_or_else(|| unsupported_target("select a top-level PPT table"))
@@ -148,7 +158,7 @@ pub(super) fn insert(
                         if texts.len() <= col {
                             texts.resize(col + 1, String::new());
                         }
-                        text.clone_into(&mut texts[col]);
+                        texts[col] = cell_text(text.to_owned(), None);
                     },
                     _ => {},
                 }

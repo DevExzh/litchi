@@ -2,7 +2,7 @@
 use super::{BatchItem, BatchMode, File, NewNode, eager, fixture};
 use litchi_core::FileFormat;
 use litchi_ops::{
-    Code, ItemResult, Props,
+    Code, ItemResult, Key, Props,
     batch::{Options, Unsupported},
 };
 
@@ -148,5 +148,68 @@ fn warning_keeps_the_grid_and_names_the_original_property() {
             assert_eq!(change.warnings[0].property_wire(), Some(name));
             assert_eq!(result.file().query("tr").unwrap().count(), 2);
         }
+    }
+}
+
+#[test]
+fn new_and_edited_cells_use_the_same_paragraph_marks() {
+    let table = "/slide[1]/table[1]";
+    let cell = "/slide[1]/table[1]/tr[1]/tc[1]";
+    let file = blank()
+        .add(
+            "/slide[1]",
+            NewNode::wire("table").prop(Key::wire("data"), "a\nb,other"),
+        )
+        .unwrap()
+        .file;
+    let same = file
+        .set(cell, Props::from_wire([("text", "a\nb")]))
+        .unwrap();
+    assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+    let changed = file
+        .edit(|edit| {
+            edit.set(
+                "/slide[1]/table[1]/tr[1]",
+                Props::from_wire([("c2", "a\r\nb")]),
+            )?;
+            edit.add(table, NewNode::wire("tr").prop(Key::wire("c1"), "a\nb"))?;
+            edit.set(
+                "/slide[1]/table[1]/tr[2]/tc[2]",
+                Props::from_wire([("text", "a\r\nb")]),
+            )?;
+            edit.add(
+                table,
+                NewNode::wire("col").prop(Key::wire("text"), "a\r\nb"),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let reopened = eager(&changed.file().to_bytes().unwrap());
+    let mut count = 0;
+    for cell in reopened.query("tc").unwrap() {
+        assert_eq!(
+            cell.unwrap().view().text().unwrap().as_deref(),
+            Some("a\rb")
+        );
+        count += 1;
+    }
+    assert_eq!(count, 6);
+}
+
+#[test]
+fn existing_literal_lf_is_an_exact_noop() {
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    let mut grid = litchi_ppt::writer::Table::new(1, 1).unwrap();
+    grid.set_cell_text(0, 0, "a\nb").unwrap();
+    writer.add_table(slide, 0, 0, grid).unwrap();
+    let bytes = writer.build().unwrap().to_bytes().unwrap();
+    let file = eager(&bytes);
+    for (path, key) in [
+        ("/slide[1]/table[1]/tr[1]", "c1"),
+        ("/slide[1]/table[1]/tr[1]/tc[1]", "text"),
+    ] {
+        let same = file.set(path, Props::from_wire([(key, "a\nb")])).unwrap();
+        assert!(same.to_bytes().unwrap() == bytes);
     }
 }

@@ -350,6 +350,7 @@ fn plan_rows(
             }
         }
         for (col, text) in columns {
+            let text = super::table::cell_text(text, table.cell(*row, col));
             targets.push((target, Position::new(*row), Position::new(col), text));
         }
     }
@@ -423,8 +424,12 @@ fn plan_cells(
             )));
         }
         if let Some(text) = values.text {
+            let current = super::super::elements::table(node)?.cell(row.get(), column.get());
             targets.push(super::Plan::Element(Action::CellText(
-                target, row, column, text,
+                target,
+                row,
+                column,
+                super::table::cell_text(text, current),
             )));
         }
         if !values.drawing.is_empty() {

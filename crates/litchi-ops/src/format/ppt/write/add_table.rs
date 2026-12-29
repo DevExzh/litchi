@@ -192,7 +192,7 @@ pub(super) fn add(
                 .with_format(FileFormat::Ppt)
                 .with_property_wire(data_key));
             }
-            *cell = text.replace("\r\n", "\r").replace('\n', "\r");
+            *cell = super::table::cell_text(text.to_owned(), None);
         }
     }
     let mut at = 0;
