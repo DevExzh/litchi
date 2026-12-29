@@ -259,7 +259,7 @@ impl Xls {
         key: &str,
     ) -> Result<Style> {
         let previous = old.and_then(ListObject::style);
-        let style_name = match &change.name {
+        let mut style_name = match &change.name {
             None => previous.map_or("TableStyleMedium2", Style::name),
             Some(Some(s)) if !s.eq_ignore_ascii_case("none") => s.as_str(),
             Some(_) => "",
@@ -267,20 +267,23 @@ impl Xls {
         if !style_name.is_empty()
             && previous.is_none_or(|s| s.name() != style_name)
             && !Style::is_builtin(style_name)
-            && !self
+        {
+            style_name = self
                 .owner()
                 .reader_ref()?
                 .table_styles()
-                .is_some_and(|set| {
-                    set.custom_styles()
-                        .iter()
-                        .any(|s| s.name() == style_name && s.is_available_for_tables())
+                .and_then(|styles| {
+                    styles.custom_styles().iter().find(|s| {
+                        s.name().eq_ignore_ascii_case(style_name) && s.is_available_for_tables()
+                    })
                 })
-        {
-            return Err(unsupported(
-                key,
-                "choose a built-in table style or a table style in this workbook",
-            ));
+                .ok_or_else(|| {
+                    unsupported(
+                        key,
+                        "choose a built-in table style or a table style in this workbook",
+                    )
+                })?
+                .name();
         }
         let style = if style_name.is_empty() {
             Style::default()

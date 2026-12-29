@@ -237,3 +237,27 @@ fn an_empty_excel_style_is_preserved_and_can_be_restored() {
         "TableStyleMedium9"
     );
 }
+
+#[test]
+fn resolve_custom_style_using_the_workbook_spelling() {
+    use litchi_xls::{Builder, TableStyle, writer::CustomTableStyles};
+    let mut writer = Builder::new();
+    let style = TableStyle::try_new("SalesStyle", true, false, vec![]).unwrap();
+    writer
+        .set_custom_table_styles(
+            CustomTableStyles::try_from_styles(
+                vec![],
+                "SalesStyle",
+                "PivotStyleLight16",
+                vec![style],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    writer.add_worksheet("Sheet1").unwrap();
+    let book = open_bytes(writer.build().unwrap().to_bytes().unwrap()).unwrap();
+    let edited = book
+        .add("/Sheet1", add().prop(Key::wire("tableStyle"), "salesstyle"))
+        .unwrap();
+    assert_eq!(get(&edited, TABLE, "style"), "SalesStyle");
+}
