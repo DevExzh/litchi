@@ -15,6 +15,11 @@ pub fn padded(input: &str) -> Cow<'_, str> {
     let mut output = String::new();
     let mut start = 0;
     for field in 0..=separators.len() {
+        if bytes.get(pos) == Some(&b' ') && bytes.get(pos + 1).is_some_and(u8::is_ascii_digit) {
+            output.push_str(&input[start..pos]);
+            pos += 1;
+            start = pos;
+        }
         if !bytes.get(pos).is_some_and(u8::is_ascii_digit) {
             break;
         }
@@ -37,6 +42,11 @@ pub fn padded(input: &str) -> Cow<'_, str> {
             break;
         }
         pos += 1;
+    }
+    if input.ends_with('z') {
+        output.push_str(&input[start..input.len() - 1]);
+        output.push('Z');
+        return Cow::Owned(output);
     }
     if output.is_empty() {
         Cow::Borrowed(input)

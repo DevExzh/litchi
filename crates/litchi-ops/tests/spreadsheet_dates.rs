@@ -532,3 +532,16 @@ fn new_dates_inherit_the_column_number_format() {
         assert_eq!(read(&file, B, "numberformat"), "yyyy-mm-dd");
     }
 }
+
+#[test]
+fn xlsx_normalizes_space_padded_numbers_and_utc_designators() {
+    let file = create(Xlsx).unwrap();
+    for (raw, expected) in [
+        ("2024- 3- 5", "2024-03-05"),
+        ("2024-03-05T 1:02:03", "2024-03-05T01:02:03"),
+        ("2024-03-05t14:30:15z", "2024-03-05T14:30:15Z"),
+    ] {
+        let written = file.set(A, typed(raw)).unwrap();
+        assert_eq!(read(&written, A, "text"), expected);
+    }
+}

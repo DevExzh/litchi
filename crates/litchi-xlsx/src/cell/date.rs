@@ -6,7 +6,9 @@ impl Date {
     pub(crate) fn excel_text(&self) -> Result<std::borrow::Cow<'_, str>> {
         let text = litchi_sheet::number_format::iso::padded(self.as_str());
         let b = text.as_bytes();
-        if b.get(4) != Some(&b'-')
+        if !b.first().is_some_and(u8::is_ascii_digit)
+            || b.iter().any(u8::is_ascii_whitespace)
+            || b.get(4) != Some(&b'-')
             || b.get(7) != Some(&b'-')
             || (b.len() != 10
                 && (b.get(10) != Some(&b'T')
