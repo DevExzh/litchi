@@ -250,12 +250,44 @@ hidden drill buttons, values on rows, the classic layout, formats of single
 areas and external or OLAP sources. Settings such as `style` and
 `layout` can still change on such pivots.
 
-Slicers, timelines, pivot charts and `GETPIVOTDATA` formulas that use a pivot
-refuse both its change and its removal. Litchi cannot remove slicers and
-timelines, so remove those in Excel first.
+Before rebuilding or removing a pivot, remove any slicers, timelines, pivot
+charts and `GETPIVOTDATA` formulas that use it. You can remove XLSX pivot
+slicers with Litchi. Remove timelines in Excel.
 
 Removing a pivot also removes its cells, their formats and a cache that no
 other pivot uses. Removing an XLSX sheet removes its pivots.
+
+## Pivot slicers in XLSX
+
+Add a slicer under a worksheet. Use the pivot's path or its name on that
+sheet. The field must have shared items in the pivot cache. Its name is
+case-insensitive and it can be absent from the displayed report.
+
+```rust
+use litchi::{ElementKind, NewNode, keys::slicer};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/xlsx/Pivot2_Row.xlsx")?;
+    let control = NewNode::new(ElementKind::Slicer)
+        .prop(slicer::PIVOT_TABLE, "/Sheet2/pivottable[1]")
+        .prop(slicer::FIELD, "Type")
+        .prop(slicer::POSITION, "H2");
+    let added = file.add("/Sheet2", control)?;
+    assert_eq!(added.file.query("slicer")?.count(), 1);
+    Ok(())
+}
+```
+
+Use `set` to change the name, caption, position, button height, column
+count or built-in light or dark style. Changing `pivotTable` keeps the
+field. Choose another field by adding a new slicer. Removing the last
+view releases its pivot slicer cache. Select the visible items in Excel.
+When several reports share a slicer cache, adding another view reuses it.
+In that case `get` omits `pivotTable` because there is no single target.
+
+Removing a worksheet also removes its pivot slicers. Views on other
+sheets keep their shared cache. Table slicers are read-only. A dump
+warns when it cannot recreate a slicer, including one resized in Excel.
 
 ## Chart layout
 
@@ -536,7 +568,7 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
-`File::dump` (DOC, DOCX, PPT, PPTX, RTF, XLS, XLSX, XLSB, ODT and ODS) writes
+`File::dump` (DOC, DOCX, PPT, PPTX, RTF, XLS, XLSX, XLSB, ODT, ODS and ODP) writes
 a document out as such a batch: replaying it onto
 `litchi::create(format)` rebuilds the body, sheets or slides. Content the
 write verbs cannot rebuild is listed in the dump's warnings, never dropped

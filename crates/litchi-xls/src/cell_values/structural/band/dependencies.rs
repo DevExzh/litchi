@@ -93,7 +93,7 @@ impl Band {
             return Ok(());
         }
         let formula = results
-            .scan(tokens, kind, xti, self, tab)
+            .scan(tokens, xti, self)
             .ok_or_else(|| refused("shift cannot read the references of this XLS formula"))?;
         if !formula.same.is_empty() && matches!(kind, LBL | BRAI) {
             return Err(refused(
@@ -181,7 +181,7 @@ impl Band {
         let name = decode_bound_name(record_payload(workbook, &bounds[tab].record, "BoundSheet")?)?;
         let mut changed = false;
         let mut depth = 0usize;
-        let mut results = results::Results::new(&bounds);
+        let mut results = results::Results::new(&bounds, tab);
         let mut ruleset = rule::Rules::default();
         for (i, rec) in records.iter().enumerate() {
             match rec.kind {
@@ -208,7 +208,8 @@ impl Band {
                 } else {
                     col
                 };
-                changed |= self.touches(Area::new(row, col, row, last));
+                results.cells_moved |= self.touches(Area::new(row, col, row, last));
+                changed |= results.cells_moved;
             }
             match k {
                 CONDFMT | rules::CONDFMT12 | rules::CFEX => ruleset.header(k, p)?,

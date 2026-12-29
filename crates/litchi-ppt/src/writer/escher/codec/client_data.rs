@@ -103,11 +103,15 @@ pub(crate) fn build_client_data_with_hyperlink(
     hyperlink_type: u8,
 ) -> Result<Vec<u8>, Error> {
     let interaction = legacy_hyperlink_interaction(hyperlink_id, action, jump, hyperlink_type)?;
+    interaction_data(&interaction)
+}
+
+pub(crate) fn interaction_data(interaction: &crate::Interaction) -> Result<Vec<u8>, Error> {
     let mut client_data = None;
     append_client_data_payload(
         &mut client_data,
         &interaction
-            .to_bytes(&crate::InteractionLimits::default())
+            .to_bytes_with_limits(crate::InteractionLimits::default())
             .map_err(|error| std::io::Error::other(error.to_string()))?,
     )?;
     client_data.ok_or_else(|| std::io::Error::other("missing ClientData record"))

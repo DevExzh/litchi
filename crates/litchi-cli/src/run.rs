@@ -96,7 +96,7 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
             write(
                 &args.file,
                 item,
-                cli::UnsupportedArg::Refuse,
+                args.policy.unsupported,
                 &args.output,
                 "remove",
                 json,
@@ -174,7 +174,14 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             .findings()
             .iter()
             .filter(|f| {
-                (show_pivots && f.category == Category::Pivots)
+                ((exported.target == litchi_core::FileFormat::Ppt
+                    || (exported.target == litchi_core::FileFormat::Pptx
+                        && f.category == Category::Hyperlinks))
+                    && matches!(
+                        f.reason,
+                        litchi_ops::conversion::Reason::UnmappedSourceItem { .. }
+                    ))
+                    || (show_pivots && f.category == Category::Pivots)
                     || (matches!(
                         exported.target,
                         litchi_core::FileFormat::Xls | litchi_core::FileFormat::Xlsx

@@ -1,14 +1,24 @@
 //! Slide settings on shared and private drawing-page styles.
 #![cfg(feature = "odp")]
 
+#[path = "odp_slide/comment_limits.rs"]
+mod comment_limits;
 #[path = "odp_slide/comments.rs"]
 mod comments;
 #[path = "odp_slide/connectors.rs"]
 mod connectors;
+#[path = "odp_slide/content.rs"]
+mod content;
 #[path = "odp_slide/fills.rs"]
 mod fills;
+#[path = "odp_slide/layouts.rs"]
+mod layouts;
 #[path = "odp_slide/links.rs"]
 mod links;
+#[path = "odp_slide/losses.rs"]
+mod losses;
+#[path = "odp_slide/note_groups.rs"]
+mod note_groups;
 #[path = "odp_slide/outline.rs"]
 mod outline;
 #[path = "odp_slide/paint.rs"]
@@ -17,6 +27,8 @@ mod paint;
 mod pictures;
 #[path = "odp_slide/placement.rs"]
 mod placement;
+#[path = "odp_slide/reporting.rs"]
+mod reporting;
 #[path = "odp_slide/sequence.rs"]
 mod sequence;
 #[path = "odp_slide/warnings.rs"]
@@ -595,7 +607,7 @@ fn comment_updates_keep_the_other_comment_and_restore_the_source() {
                 .iter()
                 .filter(|e| e.to_string().contains("comments on /slide[1]"))
                 .count(),
-            1
+            0
         );
         check(&saved, "/slide[1]/comment[2]", "text", "Two");
         check(&saved, "/slide[1]/comment[2]", "initials", "LC");

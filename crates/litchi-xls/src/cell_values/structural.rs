@@ -1142,12 +1142,21 @@ pub(super) fn certify_shift(
     let limits = source.raw_record_limits()?;
     let mut history = History::read(restore)?;
     let mut book = history.book.record();
-    patch_workbook_dependencies(&mut candidate, workbook_index, &limits, shift, &mut book)?;
-    book.finish()?;
     let records = raw_records(workbook)?;
     let bounds = bound_sheets_in(workbook, &records)?;
-    history.caches =
-        band::axis::Caches::prepare(source, workbook_index, shift, restore, &records, &bounds)?;
+    let mut scan = band::axis::Scan::new(&bounds, workbook_index, shift);
+    patch_dependencies(
+        &mut candidate,
+        workbook_index,
+        &limits,
+        shift,
+        &mut book,
+        &records,
+        &bounds,
+        Some(&mut scan),
+    )?;
+    book.finish()?;
+    history.caches = band::axis::Caches::prepare(source, scan, sheet, restore, &records, &bounds)?;
     let bound = bounds
         .get(workbook_index)
         .ok_or(Error::Internal("worksheet dependency owner disappeared"))?;
@@ -2063,6 +2072,7 @@ fn rewrite_worksheet(
 struct ExternSheets {
     self_book: Option<u16>,
     entries: Vec<(u16, i16, i16)>,
+    average_if_names: Vec<u32>,
 }
 
 const SUP_BOOK: u16 = 0x01ae;
@@ -2076,11 +2086,25 @@ fn extern_sheets(workbook: &[u8], records: &[RawRecord]) -> Result<ExternSheets>
     let mut sheets = ExternSheets {
         self_book: None,
         entries: Vec::new(),
+        average_if_names: Vec::new(),
     };
     let mut books = 0_u16;
+    let mut name = 0;
     for (position, record) in records.iter().enumerate() {
         match record.kind {
             EOF => break,
+            LBL => {
+                // A defined formula can call AVERAGEIF before its hidden name appears.
+                const AVERAGE_IF: &str = "_xlfn.AVERAGEIF";
+                name += 1;
+                if let Some(p) = workbook.get(record.start + 4..record.end)
+                    && p.get(3) == Some(&(AVERAGE_IF.len() as u8))
+                    && crate::sheet_features::edit::defined_name(p)
+                        .is_some_and(|s| s.eq_ignore_ascii_case(AVERAGE_IF))
+                {
+                    sheets.average_if_names.push(name);
+                }
+            },
             SUP_BOOK => {
                 let payload = record_payload(workbook, record, "SupBook")?;
                 if payload.len() == 4 && payload[2..4] == [0x01, 0x04] {
@@ -2163,9 +2187,14 @@ fn patch_3d_references(
     tab: usize,
     shift: AxisShift,
     name_formula: bool,
+    scan: Option<&mut band::axis::Scan>,
     edges: &mut EdgeCursor<'_>,
 ) -> Result<bool> {
-    let references = crate::formula::formula_reference_spans(tokens).ok_or_else(|| {
+    let references = match scan {
+        Some(scan) => scan.references(tokens, sheets),
+        None => crate::formula::formula_reference_spans(tokens),
+    }
+    .ok_or_else(|| {
         Error::refused(
             RefusalKind::UnsupportedOperation,
             "edit cells",
@@ -2233,18 +2262,31 @@ fn patch_workbook_dependencies(
     shift: AxisShift,
     edges: &mut EdgeCursor<'_>,
 ) -> Result<()> {
+    let records = raw_records(workbook)?;
+    let bounds = bound_sheets_in(workbook, &records)?;
+    patch_dependencies(workbook, tab, limits, shift, edges, &records, &bounds, None)
+}
+
+fn patch_dependencies(
+    workbook: &mut [u8],
+    tab: usize,
+    limits: &SourceLimits,
+    shift: AxisShift,
+    edges: &mut EdgeCursor<'_>,
+    records: &[RawRecord],
+    bounds: &[BoundSheet],
+    mut scan: Option<&mut band::axis::Scan>,
+) -> Result<()> {
     // AutoFilter keeps column positions relative to a filter range this
     // owner does not shift; it stays refused in the shifted worksheet and
     // wherever a 3-D reference can reach it.
     const GLOBAL_OR_CROSS_SHEET_DEPENDENCIES: &[u16] = &[0x009e];
-    let records = raw_records(workbook)?;
-    let sheets = extern_sheets(workbook, &records)?;
+    let sheets = extern_sheets(workbook, records)?;
     // A record of another worksheet reaches the shifted one only through a
     // 3-D reference, which needs an XTI of this workbook covering its tab;
     // the shifted worksheet's own records are certified with it
     // (`certify_coordinate_shift`).
-    let bounds = bound_sheets_in(workbook, &records)?;
-    let target = worksheet_range_in(&bounds, workbook.len(), tab)?;
+    let target = worksheet_range_in(bounds, workbook.len(), tab)?;
     let target_name = bounds
         .get(tab)
         .map(|bound| {
@@ -2286,6 +2328,14 @@ fn patch_workbook_dependencies(
             .start
             .checked_add(4)
             .ok_or_else(|| Error::InvalidData("dependency payload offset overflow".into()))?;
+        if let Some(scan) = &mut scan {
+            scan.begin(
+                position,
+                record,
+                &workbook[payload_start..record.end],
+                &sheets,
+            )?;
+        }
         match record.kind {
             SUP_BOOK => {
                 let payload = record_payload(workbook, record, "SupBook")?;
@@ -2334,7 +2384,15 @@ fn patch_workbook_dependencies(
                 } else {
                     shift
                 };
-                let touched = patch_3d_references(tokens, &sheets, tab, general, true, edges)?;
+                let touched = patch_3d_references(
+                    tokens,
+                    &sheets,
+                    tab,
+                    general,
+                    true,
+                    scan.as_deref_mut(),
+                    edges,
+                )?;
                 if let Some(source) = source
                     && touched
                 {
@@ -2370,7 +2428,7 @@ fn patch_workbook_dependencies(
                         "row/column movement cannot close a sheet-less chart reference",
                     ));
                 }
-                patch_3d_references(tokens, &sheets, tab, shift, false, edges)?;
+                patch_3d_references(tokens, &sheets, tab, shift, false, None, edges)?;
             },
             FORMULA => {
                 let payload = workbook
@@ -2379,8 +2437,20 @@ fn patch_workbook_dependencies(
                 let length = formula_tokens(payload)?.len();
                 let tokens = &mut payload[22..22 + length];
                 // A PtgExp or PtgTbl cell holds no 3-D reference.
-                if formula_anchor(tokens).is_none() {
-                    patch_3d_references(tokens, &sheets, tab, shift, false, edges)?;
+                if let Some((row, col)) = formula_anchor(tokens) {
+                    if let Some(scan) = &mut scan {
+                        scan.anchor(row, col);
+                    }
+                } else {
+                    patch_3d_references(
+                        tokens,
+                        &sheets,
+                        tab,
+                        shift,
+                        false,
+                        scan.as_deref_mut(),
+                        edges,
+                    )?;
                 }
             },
             HLINK => {

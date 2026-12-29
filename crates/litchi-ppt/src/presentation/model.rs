@@ -744,7 +744,7 @@ impl Presentation {
         &self,
         interactions: &[crate::hyperlink::Interaction],
     ) -> Result<Option<crate::hyperlink::ClickAction>> {
-        let hyperlinks = self.hyperlinks()?;
+        let hyperlinks = self.click_definitions()?;
         let slide_ids = self
             .slide_directory()
             .entries()
@@ -752,7 +752,7 @@ impl Presentation {
             .map(crate::SlideDirectoryEntry::slide_id)
             .collect::<Vec<_>>();
         Ok(interactions.iter().find_map(|interaction| {
-            crate::hyperlink::ClickAction::resolve(interaction, &hyperlinks, &slide_ids)
+            crate::hyperlink::ClickAction::resolve(interaction, hyperlinks, &slide_ids)
         }))
     }
 

@@ -10,11 +10,13 @@
 //! one of its paragraphs, a paragraph and one of its runs) closes the run
 //! first, so it resolves against the published result.
 
+mod notes;
+
 use std::collections::{HashMap, HashSet};
 
 use litchi_odp::scene::{Attribute, Change, ObjectRef, StoryRef};
 
-use super::{Plan, WriteCommit, commit_changes, plan_set, resolve_nodes};
+use super::{Plan, WriteCommit, plan_set, resolve_nodes};
 use crate::error::Result;
 use crate::format::odp::Odp;
 use crate::props::Props;
@@ -61,9 +63,9 @@ impl Footprint {
                 Self::Graphic(object.clone())
             },
             Change::SetTableProperties { target, .. } => Self::Table(target.clone()),
-            Change::SetPageSettings { page, .. } | Change::SetPageName { page, .. } => {
-                Self::PageName(*page)
-            },
+            Change::SetPageLayout { page, .. }
+            | Change::SetPageSettings { page, .. }
+            | Change::SetPageName { page, .. } => Self::PageName(*page),
             Change::SetTextProperties {
                 story, paragraph, ..
             } => Self::Format(story.clone(), *paragraph),
@@ -94,9 +96,12 @@ impl StoryWrites {
 #[derive(Default)]
 struct Index {
     stories: HashMap<StoryRef, StoryWrites>,
-    pages: HashSet<usize>,
+    // Page writes always close the run on overlap. Keep the wire index of
+    // any item whose outcome depends on the page style alone.
+    pages: HashMap<usize, Option<usize>>,
     names: HashSet<String>,
     linked: bool,
+    roles: bool,
     /// Objects with a new coordinate or extent, and whether they also have a
     /// new turn or mirror.
     placed: HashMap<ObjectRef, bool>,
@@ -159,7 +164,7 @@ impl Index {
             Footprint::Table(target) => {
                 self.positions.contains_key(footprint) || self.stories.contains_key(target)
             },
-            Footprint::PageName(page) => self.pages.contains(page),
+            Footprint::PageName(page) => self.pages.contains_key(page),
             Footprint::Format(story, paragraph) => self
                 .stories
                 .get(story)
@@ -190,9 +195,7 @@ impl Index {
                 }
             },
             Footprint::Alt(_) | Footprint::Click(_) | Footprint::Graphic(_) => {},
-            Footprint::PageName(page) => {
-                self.pages.insert(*page);
-            },
+            Footprint::PageName(_) => {},
             Footprint::Table(story) => self.formats.entry(story.clone()).or_default().whole = true,
             Footprint::Format(story, paragraph) => {
                 self.formats
@@ -209,6 +212,9 @@ impl Index {
 enum Append {
     Drawings { shapes: usize, connectors: usize },
     GroupsBefore(usize),
+    Comments(usize),
+    Notes,
+    NoteRuns { paragraph: usize, next: usize },
 }
 
 /// A pending run of coalesced sets on one base snapshot.
@@ -218,6 +224,7 @@ pub(crate) struct Run {
     changes: Vec<Change>,
     index: Index,
     first_index: Option<usize>,
+    last_set: Option<usize>,
     staged: usize,
 }
 
@@ -231,6 +238,7 @@ impl Odp {
         target: &TargetArg<'_>,
         props: &Props<'_>,
         limits: &SemanticLimits,
+        replay: bool,
     ) -> Result<Option<Plan>> {
         if crate::format::odf_metadata::is_target(target) {
             return Ok(None);
@@ -258,7 +266,11 @@ impl Odp {
         }) {
             return Ok(None);
         }
-        let plan = plan_set(&nodes, props, limits)?;
+        let mut plan = plan_set(&nodes, props, limits, replay)?;
+        plan.placeholder_path = path.path().steps().iter().any(|step| {
+            step.name().eq_ignore_ascii_case("ph")
+                || step.name().eq_ignore_ascii_case("placeholder")
+        });
         Ok((!plan.separate && plan.cell_text.is_empty()).then_some(plan))
     }
 }
@@ -271,6 +283,7 @@ impl Run {
             changes: Vec::new(),
             index: Index::default(),
             first_index: None,
+            last_set: None,
             staged: 0,
         }
     }
@@ -285,9 +298,26 @@ impl Run {
         node: &crate::NewNode<'_>,
         limits: &SemanticLimits,
         index: usize,
+        replay: bool,
     ) -> Option<crate::path::Path<'static>> {
         use super::{Item, Kind, Nav, object_kind};
+        if !matches!(node.placement(), None | Some(crate::Placement::End))
+            || self.append.is_none() && !self.changes.is_empty()
+        {
+            return None;
+        }
         let kind = match node.kind_name() {
+            "notes" => return self.append_note(parent, node, limits, index),
+            "run"
+                if parent
+                    .path()
+                    .steps()
+                    .get(1)
+                    .is_some_and(|p| p.name().eq_ignore_ascii_case("notes")) =>
+            {
+                return self.append_note(parent, node, limits, index);
+            },
+            "comment" => Kind::Comment,
             "connector" => Kind::Connector,
             "group" => Kind::Group,
             "shape"
@@ -315,15 +345,45 @@ impl Run {
             },
             _ => return None,
         };
-        if !matches!(node.placement(), None | Some(crate::Placement::End))
-            || self.append.is_none() && !self.changes.is_empty()
-        {
-            return None;
-        }
         let slide = crate::path::resolve::get(&Nav::new(&self.base), parent).ok()?;
         let Item::Slide(page) = *slide.item() else {
             return None;
         };
+        if kind == Kind::Comment {
+            let ordinal = match self.append {
+                None => super::super::node::page_comments(&self.base, page)
+                    .ok()?
+                    .count(),
+                Some((on, Append::Comments(n))) if page == on => n,
+                _ => return None,
+            };
+            let bytes = node
+                .props()
+                .iter()
+                .map(|(_, v)| v.as_text().map_or(0, str::len))
+                .sum::<usize>();
+            let staged = self.staged.checked_add(bytes)?;
+            if staged > limits.max_staged_bytes() {
+                return None;
+            }
+            let Change::WriteComment { annotation, .. } =
+                super::comments::plan(&slide, node.props(), limits, replay).ok()??
+            else {
+                return None;
+            };
+            if let Some(Change::AppendComments { comments, .. }) = self.changes.last_mut() {
+                comments.push(*annotation);
+            } else {
+                self.changes.push(Change::AppendComments {
+                    page,
+                    comments: vec![*annotation],
+                });
+            }
+            self.first_index.get_or_insert(index);
+            self.staged = staged;
+            self.append = Some((page, Append::Comments(ordinal + 1)));
+            return Some(super::drawing_path(&slide, kind, ordinal));
+        }
         // Every insertion into an indexed list resolves its visible
         // slot before subsequent positional references are interpreted.
         if node.props().get(crate::Key::wire("zorder")).is_some()
@@ -491,6 +551,13 @@ impl Run {
     /// would exceed its staging bound.
     pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
         if self.append.is_some()
+            || self.index.roles
+                && (plan.placeholder_path
+                    || plan.style_read.is_some()
+                    || plan
+                        .changes
+                        .iter()
+                        .any(|c| matches!(c, Change::SetGraphicProperties { .. })))
             || self.changes.len() + plan.changes.len() > limits.max_expanded_targets()
             || self.staged.saturating_add(plan.staged) > limits.max_staged_bytes()
         {
@@ -536,7 +603,11 @@ impl Run {
 
     /// Stage a plan admitted by [`Self::requires_barrier`]: a set of a text
     /// target already pending replaces the pending value.
-    pub(crate) fn stage(&mut self, plan: Plan, index: usize) {
+    pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
+        self.last_set = Some(index);
+        let mut changed = false;
+        let mut slide = None;
+        let mut settings = false;
         self.first_index.get_or_insert(index);
         self.staged = self.staged.saturating_add(plan.staged);
         for change in plan.changes {
@@ -544,15 +615,35 @@ impl Run {
                 self.index.names.insert(name.clone());
             }
             self.index.linked |= matches!(change, Change::SetShapeClick { .. });
+            self.index.roles |= matches!(
+                change,
+                Change::SetAttribute {
+                    attribute: Attribute::Placeholder,
+                    ..
+                }
+            );
             let Some(footprint) = Footprint::of(&change) else {
                 if matches!(change, Change::AreaFill { .. }) {
                     self.changes.push(change);
                 }
                 continue;
             };
+            match &change {
+                Change::SetPageSettings { .. } => settings = true,
+                Change::SetPageLayout { page, name } => {
+                    changed |=
+                        self.base.scene()?.page(*page).and_then(|p| p.layout()) != name.as_deref();
+                },
+                Change::SetPageName { page, name } => {
+                    changed |= self.base.scene()?.page(*page).and_then(|p| p.name()) != Some(name);
+                },
+                _ if !changed => changed = self.changes_input(&footprint, &change)?,
+                _ => {},
+            }
             let indexed = matches!(
                 footprint,
-                Footprint::Story(_)
+                Footprint::Attribute(_, Attribute::Name | Attribute::Placeholder)
+                    | Footprint::Story(_)
                     | Footprint::Paragraph(..)
                     | Footprint::Run(..)
                     | Footprint::Graphic(_)
@@ -569,26 +660,100 @@ impl Run {
                     .positions
                     .insert(footprint.clone(), self.changes.len());
             }
-            self.index.record(&footprint);
+            if let Footprint::PageName(page) = footprint {
+                slide = Some(page);
+            } else {
+                self.index.record(&footprint);
+            }
             self.changes.push(change);
         }
+        // A second assignment on this slide always starts another run. Let
+        // the planner report equality when it resolves the page style.
+        if let Some(page) = slide {
+            self.index
+                .pages
+                .insert(page, (!changed && settings).then_some(index));
+        }
+        Ok(changed || settings)
+    }
+
+    fn changes_input(&self, key: &Footprint, change: &Change) -> Result<bool> {
+        if let Some(&i) = self.index.positions.get(key) {
+            return Ok(self.changes[i] != *change);
+        }
+        let scene = self.base.scene()?;
+        Ok(match change {
+            Change::SetAttribute {
+                object,
+                attribute: Attribute::Name,
+                value,
+            } => scene.object(object).and_then(|o| o.name()) != value.as_deref(),
+            Change::SetAttribute {
+                object,
+                attribute: Attribute::Placeholder,
+                value,
+            } => scene.object(object).and_then(|o| o.class()) != value.as_deref(),
+            Change::SetStoryText { story, text } => {
+                scene.story(story).is_none_or(|s| s.text() != *text)
+            },
+            Change::SetParagraphText {
+                story,
+                paragraph,
+                text,
+            } => scene
+                .story(story)
+                .and_then(|s| s.paragraphs().get(*paragraph))
+                .is_none_or(|p| p.text() != text),
+            Change::SetRunText {
+                story,
+                paragraph,
+                run,
+                text,
+            } => scene
+                .story(story)
+                .and_then(|s| s.paragraphs().get(*paragraph))
+                .and_then(|p| p.runs().get(*run))
+                .is_none_or(|r| r.text() != text),
+            _ => true,
+        })
     }
 
     /// Publish the run as one leaf commit.
-    pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Odp, WriteCommit)> {
+    pub(crate) fn commit(
+        self,
+        limits: &SemanticLimits,
+        reported: &mut Vec<(usize, bool)>,
+    ) -> Result<(Odp, WriteCommit)> {
+        let mut unchanged = Vec::new();
         // Independent stories can all be replaced in one splice before
         // formatting their new paragraphs. Overlaps already closed the run.
-        let commit = if !self.index.formats.is_empty() && !self.index.stories.is_empty() {
+        let commit = if matches!(self.append, Some((_, Append::NoteRuns { .. })))
+            || !self.index.formats.is_empty() && !self.index.stories.is_empty()
+        {
             let (text, rest): (Vec<_>, Vec<_>) = self.changes.into_iter().partition(|change| {
                 matches!(
                     change,
-                    Change::SetStoryText { .. } | Change::SetParagraphText { .. }
+                    Change::SetStoryText { .. }
+                        | Change::SetParagraphText { .. }
+                        | Change::InsertRun { .. }
                 )
             });
-            super::commit_scene(&self.base, &text, &rest, limits)?
+            super::commit_reporting(&self.base, &text, &rest, limits, &mut unchanged)?
         } else {
-            commit_changes(&self.base, &self.changes, limits)?
+            super::commit_reporting(&self.base, &[], &self.changes, limits, &mut unchanged)?
         };
+        if let Some(index) = self.last_set
+            && Some(index) == self.first_index
+            && commit.patch.is_noop()
+        {
+            reported.push((index, false));
+        } else {
+            for page in unchanged {
+                if let Some(&Some(index)) = self.index.pages.get(&page) {
+                    reported.push((index, false));
+                }
+            }
+        }
         Ok((self.base, commit))
     }
 }
