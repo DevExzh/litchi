@@ -295,7 +295,10 @@ fn shape_addition_has_strict_properties_placement_and_atomic_limits() {
                 .prop(litchi_ops::Key::wire("x"), 2),
             Code::InvalidArgument,
         ),
-        (shape().at(Placement::Start), Code::UnsupportedCapability),
+        (
+            shape().at(Placement::Position(Position::new(1))),
+            Code::OutOfRange,
+        ),
     ] {
         assert_eq!(source.add("/slide[1]", node).unwrap_err().code(), code);
         assert_eq!(source.to_bytes().unwrap(), before);
@@ -711,3 +714,6 @@ fn a_connector_takes_no_text() {
         assert!(format!("{error}").contains("text box"), "{error}");
     }
 }
+
+#[path = "pptx_shape_add/placement.rs"]
+mod placement;

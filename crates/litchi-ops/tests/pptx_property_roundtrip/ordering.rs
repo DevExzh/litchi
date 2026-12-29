@@ -325,6 +325,31 @@ fn warning_mode_only_skips_the_unavailable_drawing_assignment() {
 }
 
 #[test]
+fn after_the_last_numbered_drawing_precedes_trailing_ink() {
+    let bytes = edit_part(&fixture(CONNECTIONS), SLIDE, |s| {
+        replace(
+            s,
+            "</p:spTree>",
+            r#"<p:contentPart r:id="rId9"/></p:spTree>"#,
+        )
+    });
+    for file in owners(&bytes) {
+        let added = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("connector")
+                    .prop(Key::wire("name"), "Last line")
+                    .at(litchi_ops::Placement::after(SECOND).unwrap()),
+            )
+            .unwrap();
+        let xml = slide_xml(&added.file);
+        let line = xml.find("Last line").unwrap();
+        assert!(xml.find("Rectangle 8").unwrap() < line);
+        assert!(line < xml.find("contentPart").unwrap());
+    }
+}
+
+#[test]
 fn moves_pass_ink_and_a_later_edit_preserves_xml_trivia() {
     let bytes = edit_part(&fixture(CONNECTIONS), SLIDE, |s| {
         replace(
