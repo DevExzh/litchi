@@ -1,4 +1,4 @@
-//! Apply ODP additions and consecutive slide role assignments in runs.
+//! Apply ODP additions and consecutive slide settings in runs.
 use super::{
     Applied, BatchItem, BatchOp, Edit, FileFormat, ItemResult, Options, Result, TransactionError,
     Verb, admit, apply_item, fatal,
@@ -18,8 +18,11 @@ pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
     if Verb::of(item) == Verb::Set {
         return note_paragraph(item.path.as_deref())
             || item.props.as_ref().is_some_and(|props| {
-                props.len() == 1
-                    && matches!(props.as_slice()[0].0.as_str(), "layout" | "placeholderType")
+                props.len() == 1 && props.as_slice()[0].0.as_str() == "placeholderType"
+                    || (1..=2).contains(&props.len())
+                        && props
+                            .iter()
+                            .all(|(key, _)| matches!(key.as_str(), "layout" | "transition"))
             });
     }
     (matches!(
@@ -87,7 +90,7 @@ fn apply(
                         let Ok((path, props)) = super::set_fields(item) else {
                             break;
                         };
-                        let Some(changed) = tx.coalesce_set(path, props, results.len())? else {
+                        let Ok(Some(changed)) = tx.coalesce_set(path, props, results.len()) else {
                             break;
                         };
                         results.push(ItemResult::Applied(Applied {
@@ -113,6 +116,10 @@ fn apply(
                         warnings: Box::default(),
                     }));
                 }
+                // Only the page style planner knows which transitions were
+                // unchanged. Collect its answers before isolation ends.
+                tx.flush_pending()?;
+                super::report_changes(tx, results);
                 Ok(())
             });
             if grouped.is_err() {
