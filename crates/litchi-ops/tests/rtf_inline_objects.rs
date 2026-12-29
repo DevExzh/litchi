@@ -213,6 +213,8 @@ fn warn_names_only_unsupported_assignments() {
             ("tEXt", "a\nb"),
         ),
         ("bookmark", ("name", "Here"), ("Other", "x")),
+        ("bookmark", ("name", "Here"), ("iD", "2")),
+        ("bookmark", ("name", "Here"), ("TeXt", "one\ntwo")),
     ] {
         let cmd = item(kind, &[keep, skip]);
         assert_eq!(

@@ -253,10 +253,24 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 .map(|(_, value)| value.as_text().map_or(8, str::len))
                 .sum::<usize>()
                 .saturating_add(256);
-            // The plain label replaces run commands but also lives in the
-            // inline edit. An escaped UTF-16 unit costs at most nine bytes.
-            if label.is_some() {
-                charge = charge.saturating_mul(9);
+            // Escape braces and backslashes and allow up to nine bytes
+            // per Unicode unit without charging plain ASCII that rate.
+            if label.is_some()
+                && let Object::Bookmark(i) = object
+                && let Some(mark) = raw.bookmarks().bookmarks().get(i)
+            {
+                let extra = mark
+                    .content
+                    .bytes()
+                    .map(|b| match b {
+                        b'{' | b'}' | b'\\' => 1,
+                        b if b.is_ascii() => 0,
+                        _ => 4,
+                    })
+                    .sum::<usize>();
+                charge = charge
+                    .saturating_add(extra)
+                    .saturating_add(mark.name.len() * 10);
             }
             if charge > budget {
                 exact = false;

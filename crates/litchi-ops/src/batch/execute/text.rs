@@ -108,9 +108,17 @@ pub(super) fn add_text_props<'a>(
         return Ok(std::borrow::Cow::Borrowed(props));
     }
     if format == Some(FileFormat::Rtf)
-        && ["cell", "tc", "footnote", "endnote", "comment", "hyperlink"]
-            .iter()
-            .any(|name| kind.eq_ignore_ascii_case(name))
+        && [
+            "cell",
+            "tc",
+            "footnote",
+            "endnote",
+            "comment",
+            "hyperlink",
+            "bookmark",
+        ]
+        .iter()
+        .any(|name| kind.eq_ignore_ascii_case(name))
     {
         return Ok(inline_text_props(props));
     }
