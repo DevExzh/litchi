@@ -191,8 +191,7 @@ same neutral picture. An image marked as a custom cover stays in place.
 
 PowerPoint stores each zoom and its fallback together in one block. You can
 edit zooms, change the stacking order, and add, change, move and remove other
-drawings beside them. To remove a picture, chart, SmartArt or embedded file
-from such a slide, remove the zoom first and add it again afterwards.
+drawings beside them.
 
 Query `zoom` to list frames. The read-only `type` identifies `slide`,
 `section` and `summary` zooms. Only slide zooms can be edited, removed
@@ -229,6 +228,17 @@ Replacing the content accepts `latex`, `formula` or `omml`. Removing an
 equation leaves other text in the shape intact.
 
 ## Drawing order and connections in PPTX
+
+When adding a text box, shape, picture, table, chart or connector to a slide,
+use `--index`, `--before` or `--after` to choose its place. The index starts
+at zero at the back and counts all drawings together. A group counts once.
+The anchor must be a top-level drawing on that slide. Omit placement to
+append at the front. Use only one placement option and leave out `zorder`
+when you supply one.
+
+```sh
+litchi add deck.pptx '/slide[1]' --type textbox --prop text=Caption --prop width=4cm --prop height=1cm --after '/slide[1]/picture[1]'
+```
 
 Use `zorder=1` or `back` to put a drawing behind its siblings. Use `front`
 to bring it above them, or `forward` and `backward` to move one position.
