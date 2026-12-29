@@ -525,7 +525,7 @@ pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 /// `d` (string): animation in pptx.
 pub const D: PropKey<Text> = PropKey::new("d");
 
-/// `data` (string): chart, table in doc, docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
+/// `data` (string): chart, row, table in doc, docx, keynote, ods, pages, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
 /// `dataCaption` (string, read only): pivottable in xls, xlsb, xlsx.
@@ -10193,6 +10193,10 @@ pub mod row {
     /// `customHeight` (bool, read only), scoped to the `row` element.
     /// Declared by xls, xlsb, xlsx.
     pub const CUSTOM_HEIGHT: PropKey<bool> = PropKey::new("customHeight");
+
+    /// `data` (string), scoped to the `row` element.
+    /// Declared by doc.
+    pub const DATA: PropKey<Text> = PropKey::new("data");
 
     /// `gridAfter` (string), scoped to the `row` element.
     /// Declared by docx.
